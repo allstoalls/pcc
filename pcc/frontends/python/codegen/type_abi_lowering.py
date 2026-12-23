@@ -76,6 +76,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.layer1_support import _import_from_module_or_empty, _stmt_kind_name
+from pcc.frontends.python.codegen.return_lowering import emit_return_handoff
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -769,7 +770,7 @@ class TypeAbiLoweringMixin:
         for root in reversed(roots):
             self._emit_gc_frame_leave_for_slot(root)
         self.builder.store(self.builder.load(output), handoff)
-        first_handoff = None
+        handoff_pending = True
         # Take the leaves in reverse order; two may alias the same object.
         # No operation after the first take can park or invoke Python. The
         # one collector moves and pins nothing, so no prior pin is read
@@ -778,14 +779,15 @@ class TypeAbiLoweringMixin:
             _slot, flag, _lifo = self._slot_call_root_record(root)
             if flag is not None:
                 self.builder.store(ir.Constant(_I1, 0), flag)
-            current = self.builder.call(self.runtime["pcc_gc_take_slot"], [self._as_gc_ptr(root)],
-                                        name=self._fresh("value.return.take"))
-            if first_handoff is None:
-                first_handoff = self.builder._block._instrs[-1]
+            if handoff_pending:
+                current = emit_return_handoff(self, self._as_gc_ptr(root), self._fresh("value.return.take"))
+                handoff_pending = False
+            else:
+                current = self.builder.call(self.runtime["pcc_gc_take_slot"], [self._as_gc_ptr(root)],
+                                            name=self._fresh("value.return.take"))
             indices = [ir.Constant(_I32, 0)] + [ir.Constant(_I32, index) for index in path]
             field = self.builder.gep(handoff, indices, inbounds=True, name=self._fresh("value.return.field"))
             self.builder.store(current, field)
-        self._return_handoff_sites.append((self.current_function, self.builder._block, first_handoff))
         self.builder.ret(self.builder.load(handoff, name=self._fresh("value.return.payload")))
 
     def _emit_valueclass_payload_expr(self, expr, ty):

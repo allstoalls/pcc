@@ -161,6 +161,7 @@ from .self_backend_precise_stackmaps import (
     build_aarch64_stack_map_section,
     build_function_stack_map_plan,
     build_stack_map_plans,
+    unpublished_stack_map_plan,
     render_aarch64_stack_map_section,
 )
 from .self_backend_target_passes import (
@@ -1325,6 +1326,17 @@ def retire_aarch64_module_state() -> None:
     )
 
 
+def _stack_map_plan(func, globals_, tables: bool) -> FunctionStackMapPlan:
+    identity = _function_symbol(func.name)
+    if tables:
+        return build_function_stack_map_plan(
+            func, globals_, target="aarch64-darwin", identity_name=identity,
+        )
+    return unpublished_stack_map_plan(
+        func, target="aarch64-darwin", identity_name=identity,
+    )
+
+
 def _emit_prepared_aarch64_darwin_lines(
     prepared: PreparedSelfBackendModule,
     optimize: bool = True,
@@ -1490,16 +1502,21 @@ def _emit_prepared_aarch64_darwin_lines_active(
                 and not native_sink.fragments.semantics.verify_each):
             transfer = native_sink._span_owner_transfer
             reuse_frame_plan = transfer.valid and transfer.flat_sequence and flat_methods_stable()
-    stack_map_plans = {
-        plan.function_name: plan
-        for plan in build_stack_map_plans(
-            functions,
-            globals_,
-            target="aarch64-darwin",
-            function_symbol=_function_symbol,
-            _share_globals_index=True,
-        )
-    }
+    if emit_stack_map_tables:
+        stack_map_plans = {
+            plan.function_name: plan
+            for plan in build_stack_map_plans(
+                functions,
+                globals_,
+                target="aarch64-darwin",
+                function_symbol=_function_symbol,
+                _share_globals_index=True,
+            )
+        }
+    else:
+        stack_map_plans = {
+            func.name: _stack_map_plan(func, globals_, False) for func in functions
+        }
     if phase_timing is not None:
         phase_timing.add(5, phase_start)
 
@@ -1529,9 +1546,8 @@ def _emit_prepared_aarch64_darwin_lines_active(
                 previous_plan = stack_map_plans[func.name]
                 if phase_timing is not None:
                     phase_start = phase_timing.start()
-                stack_map_plans[func.name] = build_function_stack_map_plan(
-                    func, globals_, target="aarch64-darwin",
-                    identity_name=_function_symbol(func.name),
+                stack_map_plans[func.name] = _stack_map_plan(
+                    func, globals_, emit_stack_map_tables,
                 )
                 if phase_timing is not None:
                     phase_timing.add(5, phase_start)
@@ -1574,9 +1590,8 @@ def _emit_prepared_aarch64_darwin_lines_active(
                     if capture_remaps:
                         remapped = try_remap_owned_stack_map_plan(func, previous_plan, frame_layout)
                     if remapped is None:
-                        stack_map_plans[func.name] = build_function_stack_map_plan(
-                            func, globals_, target="aarch64-darwin",
-                            identity_name=_function_symbol(func.name),
+                        stack_map_plans[func.name] = _stack_map_plan(
+                            func, globals_, emit_stack_map_tables,
                         )
                         if previous_plan.packed_records is not None:
                             previous_plan.packed_records.close()

@@ -337,7 +337,6 @@ class ModuleGlobalLoweringMixin:
                         "inspect",
                         "contextlib",
                         "contextvars",
-                        "enum",
                         "warnings",
                         "textwrap",
                     ):

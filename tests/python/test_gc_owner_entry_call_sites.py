@@ -92,9 +92,10 @@ def test_runtime_auto_calls_target_the_defined_module_symbol_not_the_python_name
                 by_caller[fn.name] = calls
     # Deliberate inventory of these direct edges in this module/target, not
     # a global count: new callers must be reviewed and added. The automatic
-    # collection calls it once without generations and once for a young
-    # collection.
-    assert {name: len(calls) for name, calls in by_caller.items()} == {auto: 2}
+    # collection calls it once without generations, once for a young
+    # collection and once for each further piece of a full collection's
+    # garbage.
+    assert {name: len(calls) for name, calls in by_caller.items()} == {auto: 3}
     actual = [call for calls in by_caller.values() for call in calls]
     declaration = next(f for f in module.functions if f.name == EXPLICIT)
     signature = (declaration.ret_type.describe(),

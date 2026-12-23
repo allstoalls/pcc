@@ -215,11 +215,13 @@ def test_previously_gated_nonempty_aggregate_now_has_a_checked_initializer():
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", AGGREGATE_CASES,
                          ids=[case[0] for case in AGGREGATE_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_aggregate_owned_execution_matches_cpp17_reference(name, source, value, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + ".cpp", source),), value)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_previously_gated_nonempty_aggregate_executes_through_separate_observer(tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch,
                        (("previous-capability.cpp", PREVIOUS_CAPABILITY_SOURCE),

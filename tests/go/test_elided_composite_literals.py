@@ -69,6 +69,7 @@ def test_reference_toolchain_computes_the_same_values(function, expected, tmp_pa
 
 @pytest.mark.integration
 @pytest.mark.parametrize('function,expected', EXPECTED)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_fixture_executes_linux_owned_observers(function, expected, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

@@ -55,6 +55,7 @@ def test_variadic_default_promotions_compile_with_real_ellipsis(owned_only):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_variadic_caller_abi_matches_real_cpp17_reference(tmp_path):
     artifact = compile_host_cpp((('caller.cpp',SOURCE),), owned_support_assembly=(OBSERVER,))
     binary = tmp_path/'owned'
@@ -112,6 +113,7 @@ def test_original_variadic_declaration_has_explicit_c_abi_artifact(owned_only):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_variadic_declaration_links_with_same_cpp17_reference(tmp_path, monkeypatch):
     from tests.cpp.test_cpp_class_execution import execute_and_record
     execute_and_record(tmp_path, monkeypatch, ORIGINAL_UNITS, 42)
@@ -134,6 +136,7 @@ def test_preserved_variadic_definition_and_cpp_declaration_originals(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('source',NEWLY_SUPPORTED_ORIGINALS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_preserved_variadic_originals_execute_against_cpp17_reference(source,tmp_path,monkeypatch):
     from tests.cpp.test_cpp_class_execution import execute_and_record
     entry='int cpp_test_entry(){return f(7)+42;}' if source.startswith('extern') else 'int cpp_test_entry(){return 42;}'

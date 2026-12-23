@@ -58,9 +58,9 @@ def test_scaffold_result_roots_reference(tmp_path):
 
 @pytest.mark.integration
 def test_scaffold_result_roots_native_five_gc(tmp_path):
-    requested = os.environ.get("PCC_SCAFFOLD_NATIVE_COMPILER", "")
+    requested = os.environ.get("PCC_CURRENT_PCC1", "")
     if not requested:
-        pytest.fail("set PCC_SCAFFOLD_NATIVE_COMPILER to a qualified pcc1 or pcc3 executable")
+        pytest.fail("set PCC_CURRENT_PCC1 to a qualified pcc1 or pcc3 executable")
     compiler = Path(requested).resolve(strict=True)
     source = tmp_path / "scaffold_result_roots.py"
     binary = tmp_path / "scaffold_result_roots"

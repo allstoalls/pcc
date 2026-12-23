@@ -80,6 +80,7 @@ def test_static_function_originals_have_owned_elf_artifacts(name, units):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[p[0] for p in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_static_function_originals_match_cpp17(tmp_path, name, units):
     artifact = compile_host_cpp(units)
     owned = tmp_path / 'owned'

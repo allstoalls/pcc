@@ -331,7 +331,7 @@ def _table_use(body, identities, *, imported_section=None):
     consumers = ('py_set_contains', 'py_obj_contains', 'py_dict_contains', 'py_dict_getitem',
                  'py_obj_getitem', 'py_obj_getitem_i64', 'py_obj_subscript', 'py_obj_subscript_i64',
                  'py_tuple_getitem', 'py_obj_len',
-                 'py_tuple_len', 'py_dict_keys', 'py_dict_get', 'py_dict_get_default', 'py_dict_get_default_slots', 'py_obj_iter',
+                 'py_tuple_len', 'py_dict_keys', 'py_dict_get', 'py_dict_get_default', 'py_dict_get_default_slots', 'py_obj_iter', 'py_dict_loop_source',
                  'py_dict_update', 'py_dict_update_slots')
     assert any(callee in consumers and any(flow.reaches(arg, identities, rooted=callee.endswith('_slots'))
                for arg in args) for _result, callee, args, _line in flow.calls), 'no bound table operation'
@@ -1654,8 +1654,11 @@ def _require_windows_signature_subscript(source, section, body):
                        if line.strip() == key_status + ' = ' + key_instruction])
     entry = _Flow('\n'.join(lines[:key_line]), exact_addresses=True)
     assert _binding_origin(entry, key_args[1], {'%intrinsic'}, rooted=True) == '%intrinsic'
+    # The table is a dict display, so either read returns an owned value or
+    # raises KeyError.
     lookup, operands, lookup_instruction = unique([(r,a,line) for r,c,a,line in flow.calls
-        if r and c == 'py_obj_subscript' and len(a) == 2 and r + ' = ' + line in blocks[lookup_block]])
+        if r and c in ('py_obj_subscript', 'py_dict_getitem') and len(a) == 2
+        and r + ' = ' + line in blocks[lookup_block]])
     for operand, copied in zip(operands, (receiver, key)):
         loaded = unique(list(_tokens(operand)))
         assert assignments.get(loaded) == 'load ptr, ptr ' + copied

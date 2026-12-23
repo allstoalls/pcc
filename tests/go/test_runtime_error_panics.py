@@ -81,6 +81,7 @@ def test_apple_arm64_dynamic_division_exits_through_libsystem():
 @pytest.mark.integration
 @pytest.mark.parametrize('name,original,expected', [('quotients', QUOTIENTS, QUOTIENTS_STDERR), *PANICS],
                          ids=['quotients', *[row[0] for row in PANICS]])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_runtime_error_panics_execute_natively(name, original, expected, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -135,6 +136,7 @@ def test_signed_shift_guards_before_the_clamped_shift_and_keeps_other_targets_cl
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_signed_dynamic_shifts_match_official_go_and_terminal_line(tmp_path, monkeypatch):
     import os
     from tests.go.owned_execution import compile_owned, compile_reference, run, write_artifact

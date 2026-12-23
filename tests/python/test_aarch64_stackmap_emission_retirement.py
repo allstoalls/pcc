@@ -17,6 +17,9 @@ from tests.python.test_precise_stackmap_abi import (
     _target_final_stackmap_ir,
 )
 
+# These tests read the table that objects carry on request.
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 _EMISSION = (
     "reload_scalars", "entry_routes", "suffix_routes", "terminator_routes",

@@ -61,6 +61,7 @@ UNSAFE_INTRINSICS = frozenset(
         "wrapping_mul_i64",
         "logical_shift_right_i64",
         "logical_shift_left_i64",
+        "sha256_compress_block",
         "unsigned_div_i64",
         "unsigned_rem_i64",
         "unsigned_greater_i64",
@@ -148,7 +149,6 @@ UNSAFE_INTRINSICS = frozenset(
         "fstat_fields",
         "stat_fields",
         "lstat_fields",
-        "stat_path_basic",
         "socket_open",
         "socket_connect",
         "socket_bind",
@@ -310,6 +310,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'wrapping_mul_i64',
         'logical_shift_right_i64',
         'logical_shift_left_i64',
+        'sha256_compress_block',
         'unsigned_div_i64',
         'unsigned_rem_i64',
         'unsigned_greater_i64',
@@ -429,7 +430,6 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'fstat_fields',
         'stat_fields',
         'lstat_fields',
-        'stat_path_basic',
     ),
     (
         'socket_open',
@@ -2050,6 +2050,22 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_i64_arg(expr.args[0]),
                 self._unsafe_i64_arg(expr.args[1]),
                 name=self._fresh("unsafe.shl.i64"),
+            )
+        if intrinsic == "sha256_compress_block":
+            self._unsafe_expect_arity(intrinsic, expr, 3)
+            arguments = [self._unsafe_ptr_arg(arg) for arg in expr.args]
+            # Every Apple arm64 CPU has FEAT_SHA256. Elsewhere it is optional.
+            if (self._target_sys_platform_text() != "darwin"
+                    or self._target_machine_text() not in ("arm64", "aarch64")):
+                return ir.Constant(_I64, 0)
+            compress = self.module.globals.get("llvm.pcc.sha256.block")
+            if compress is None:
+                compress = ir.Function(
+                    self.module, ir.FunctionType(_I64, [_CSTR, _CSTR, _CSTR]),
+                    name="llvm.pcc.sha256.block",
+                )
+            return self.builder.call(
+                compress, arguments, name=self._fresh("unsafe.sha256"),
             )
         if intrinsic in ("unsigned_div_i64", "unsigned_rem_i64"):
             self._unsafe_expect_arity(intrinsic, expr, 2)
@@ -3741,9 +3757,6 @@ class UnsafeIntrinsicMixin:
             return self._emit_unsafe_fstat_fields(expr)
         if intrinsic in ("stat_fields", "lstat_fields"):
             return self._emit_unsafe_path_stat_fields(intrinsic, expr)
-        if intrinsic == "stat_path_basic":
-            # Windows has a separate owned platform provider.
-            return ir.Constant(_I64, -38)
         raise NotImplementedError(
             "pcc.unsafe internal intrinsic family mismatch"
         )

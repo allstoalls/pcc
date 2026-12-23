@@ -127,17 +127,24 @@ double atanh(double x);
 /* Owned normalized binary64 cube root. */
 double cbrt(double x);
 
+/* The C99 real functions, whether the owned runtime or the platform's
+ * library supplies them. Without a prototype a call would go through the
+ * implicit-int path and lose its result; a function that nobody supplies
+ * fails at link time instead. The long double forms need libSystem. */
 #ifdef __APPLE__
-/* libSystem provides every C99 real function in all three real types.
- * Without a prototype a float or long double call would go through the
- * implicit-int path and lose its result. */
+#define __PCC_MATH_LONG(...) __VA_ARGS__
+#else
+#define __PCC_MATH_LONG(...)
+#endif
 #define __PCC_MATH_REAL1(name) \
-    double name(double x); float name##f(float x); long double name##l(long double x);
+    double name(double x); float name##f(float x); \
+    __PCC_MATH_LONG(long double name##l(long double x);)
 #define __PCC_MATH_REAL2(name) \
     double name(double x, double y); float name##f(float x, float y); \
-    long double name##l(long double x, long double y);
+    __PCC_MATH_LONG(long double name##l(long double x, long double y);)
 #define __PCC_MATH_INTEGER(type, name) \
-    type name(double x); type name##f(float x); type name##l(long double x);
+    type name(double x); type name##f(float x); \
+    __PCC_MATH_LONG(type name##l(long double x);)
 __PCC_MATH_REAL1(acos)
 __PCC_MATH_REAL1(asin)
 __PCC_MATH_REAL1(atan)
@@ -189,25 +196,27 @@ __PCC_MATH_INTEGER(long long, llround)
 #undef __PCC_MATH_REAL1
 #undef __PCC_MATH_REAL2
 #undef __PCC_MATH_INTEGER
+#undef __PCC_MATH_LONG
 float frexpf(float x, int *exponent);
-long double frexpl(long double x, int *exponent);
 float ldexpf(float x, int n);
-long double ldexpl(long double x, int n);
 float modff(float x, float *integral);
-long double modfl(long double x, long double *integral);
-long double scalbnl(long double x, int n);
 float scalblnf(float x, long n);
-long double scalblnl(long double x, long n);
 double remquo(double x, double y, int *quotient);
 float remquof(float x, float y, int *quotient);
-long double remquol(long double x, long double y, int *quotient);
 double nan(const char *payload);
 float nanf(const char *payload);
+double fma(double x, double y, double z);
+float fmaf(float x, float y, float z);
+#ifdef __APPLE__
+long double frexpl(long double x, int *exponent);
+long double ldexpl(long double x, int n);
+long double modfl(long double x, long double *integral);
+long double scalbnl(long double x, int n);
+long double scalblnl(long double x, long n);
+long double remquol(long double x, long double y, int *quotient);
 long double nanl(const char *payload);
 double nexttoward(double x, long double y);
 float nexttowardf(float x, long double y);
 long double nexttowardl(long double x, long double y);
-double fma(double x, double y, double z);
-float fmaf(float x, float y, float z);
 long double fmal(long double x, long double y, long double z);
 #endif

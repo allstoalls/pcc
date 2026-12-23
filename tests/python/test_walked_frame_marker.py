@@ -1,8 +1,8 @@
 """Program code drops its mapped frame entries only under a published table.
 
 The stack walk is the only root source of a mapped frame once main publishes
-the stack-map table, which only the owned Darwin link does. Program code
-compiled for it carries ``__pcc_owned_gc_walked_frames_v1`` and the AArch64
+the stack-map table, which only the owned Darwin link does, on request
+(PCC_PRECISE_STACKMAP_TABLES=1). Program code compiled for it carries ``__pcc_owned_gc_walked_frames_v1`` and the AArch64
 self backend emits nothing for its mapped entries. Library and runtime
 modules can be linked without a table (a C host, ``PCC_SELF_LINK=cc``), so
 they keep the entries and the runtime registers those frames while no table
@@ -38,7 +38,10 @@ _DARWIN = "arm64-apple-darwin"
 
 def _ir(tmp_path, monkeypatch, *, link="pcc", library=False, target=_DARWIN):
     monkeypatch.setenv("PCC_SELF_LINK", link)
-    monkeypatch.delenv("PCC_PRECISE_STACKMAP_TABLES", raising=False)
+    if target == _DARWIN:
+        monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
+    else:
+        monkeypatch.delenv("PCC_PRECISE_STACKMAP_TABLES", raising=False)
     source = tmp_path / "program.py"
     source.write_text(_SOURCE, encoding="utf-8")
     output = tmp_path / "program.ll"
@@ -81,7 +84,7 @@ def test_library_modules_keep_mapped_entries_unmarked(tmp_path, monkeypatch):
 
 
 def test_linux_program_code_registers_its_frames(tmp_path, monkeypatch):
-    # ELF links publish no table, so frames use the plain entries.
+    # Without a table the frames use the plain entries.
     text = _ir(tmp_path, monkeypatch, target="aarch64-unknown-linux-gnu")
     assert not _mapped_calls(text)
     assert not _marked(text)

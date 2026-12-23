@@ -134,7 +134,6 @@ def _build_artifacts(cache_root: Path, *, timeout: int) -> tuple[Path, Path, str
         str(ALLOCATOR_SOURCE),
         str(allocator_ir),
         emit_llvm_only=True,
-        libpython_mode="off",
         python_library=True,
     )
     allocator_asm.write_text(

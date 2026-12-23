@@ -22,6 +22,7 @@ from tests.cpp.test_cpp_static_members import STATIC_CASES
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', STATIC_CASES, ids=[row[0] for row in STATIC_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_static_original_program_matches_explicit_reference(tmp_path, monkeypatch, name, source):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)
 
@@ -29,6 +30,7 @@ def test_static_original_program_matches_explicit_reference(tmp_path, monkeypatc
 @pytest.mark.integration
 @pytest.mark.parametrize('access', ('pick(&trace)->f(argument(&trace))',
                                     '(*pick(&trace)).f(argument(&trace))'))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_static_object_postfix_evaluates_once_before_arguments(tmp_path, monkeypatch, access):
     header = 'struct S{int unused;static int f(int);};'
     source = (header + 'extern "C" S*fixture();int S::f(int n){return n;}'
@@ -45,6 +47,7 @@ def test_static_object_postfix_evaluates_once_before_arguments(tmp_path, monkeyp
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonstatic_body_can_call_static_without_forwarding_this(tmp_path, monkeypatch):
     header = 'struct S{static int f(int);int g();};'
     source = (header + 'extern "C" S*fixture();int S::f(int n){return n;}'
@@ -77,6 +80,7 @@ def _execute_foreign_fixture(tmp_path, monkeypatch, units, reference_support, as
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_static_abi_registers_and_stack_have_no_hidden_object(tmp_path, monkeypatch):
     header = 'struct S{static int check(int,int,int,int,int,int,int,int);};'
     caller = header + 'int cpp_test_entry(){return S::check(1,2,3,4,5,6,7,14);}'
@@ -91,6 +95,7 @@ def test_static_abi_registers_and_stack_have_no_hidden_object(tmp_path, monkeypa
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_static_methods_link_across_independent_translation_units(tmp_path, monkeypatch):
     header = 'namespace n{struct S{static int add(int,int);};}'
     units = (

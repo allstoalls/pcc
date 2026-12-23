@@ -88,11 +88,13 @@ entry:
 
 
 def test_runtime_receipts_invalidate_when_emitter_policy_changes(monkeypatch):
+    from pcc.driver import bootstrap_cache_identity
+
     monkeypatch.setattr(provenance, "_CODEGEN_CHECKSUM_CACHE", {})
-    monkeypatch.setattr(provenance, "_runtime_emitter_source_identity", lambda _root=None: "first")
+    monkeypatch.setattr(bootstrap_cache_identity, "runtime_compiler_sha256", lambda _root=None: "1" * 64)
     before = provenance.codegen_checksum()
     provenance._CODEGEN_CHECKSUM_CACHE.clear()
-    monkeypatch.setattr(provenance, "_runtime_emitter_source_identity", lambda _root=None: "second")
+    monkeypatch.setattr(bootstrap_cache_identity, "runtime_compiler_sha256", lambda _root=None: "2" * 64)
     after = provenance.codegen_checksum()
     assert before != after
     assert provenance.manifest_is_stale_for_current_codegen({"members": [{"codegen_checksum": before}]})

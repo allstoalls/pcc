@@ -68,6 +68,7 @@ def test_bit_field_storage_and_uses_are_deterministic(owned_only, name):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", CASES)
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_bit_field_execution_against_reference(tmp_path, monkeypatch, name):
     # Default member initializers on bit-fields are a C++20 extension.
     standard = "c++20" if name == "constructor" else "c++17"

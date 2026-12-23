@@ -1,12 +1,7 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
-/* Minimal address-family / socket-type / function placeholders so pcc's
- * C parser can lower sources that use BSD socket APIs (e.g.
- * pcc/runtime/src/py_http.c). Values come from BSD/Darwin defaults
- * and are wide enough for both glibc and macOS at the codegen layer;
- * the actual numeric values come from the system compiler's real
- * headers at link time. */
+/* These constants become part of the generated object. Use the target ABI. */
 #ifndef __PCC_FAKE_LIBC_SOCKET_DEFINED
 #define __PCC_FAKE_LIBC_SOCKET_DEFINED
 
@@ -23,6 +18,19 @@
 /* py_asyncio_io.c reads it with getsockopt to complete a non-blocking
  * connect(); its absence blocked the pcc-C runtime archive build. */
 #define SO_ERROR 0x1007
+
+#if defined(__APPLE__)
+#define SO_KEEPALIVE 0x0008
+#define SO_TYPE 0x1008
+#define SO_RCVBUF 0x1002
+#define SO_RCVTIMEO 0x1006
+#define SO_SNDTIMEO 0x1005
+#define SOMAXCONN 128
+#define MSG_PEEK 0x02
+#define MSG_NOSIGNAL 0x80000
+#elif defined(__linux__)
+#define MSG_NOSIGNAL 0x4000
+#endif
 
 #define SHUT_RD 0
 #define SHUT_WR 1

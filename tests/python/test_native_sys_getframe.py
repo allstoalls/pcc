@@ -14,6 +14,8 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
+
 from pcc.frontends.python.pipeline import compile_python
 
 
@@ -76,12 +78,42 @@ _PROGRAM = textwrap.dedent(
 )
 
 
-def test_sys_getframe_matches_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
+# The function as a value of the module object, reached from a function that
+# imports it.
+_VALUE_PROGRAM = textwrap.dedent(
+    """
+    import types
+
+
+    def name(frame):
+        return frame.f_code.co_name
+
+
+    def outer():
+        import sys
+        from sys import _getframe
+        read = sys._getframe
+        print(name(_getframe()), name(_getframe(1)), name(read(0)), name(read(-5)), name(sys._getframe(True)))
+        for depth in ("x", 99):
+            try:
+                read(depth)
+            except (TypeError, ValueError) as exc:
+                print(type(exc).__name__, exc)
+
+
+    outer()
+    print(types.SimpleNamespace(a=1))
+    """
+)
+
+
+@pytest.mark.parametrize("program", (_PROGRAM, _VALUE_PROGRAM), ids=("call", "value"))
+def test_sys_getframe_matches_cpython(tmp_path, monkeypatch, pcc_runtime_archive, program):
     monkeypatch.setenv("PCC_RUNTIME_CC", "pcc")
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
     src = tmp_path / "frames.py"
     exe = tmp_path / "frames"
-    src.write_text(_PROGRAM, encoding="utf-8")
+    src.write_text(program, encoding="utf-8")
 
     expected = subprocess.run(
         [sys.executable, str(src)], capture_output=True, text=True, timeout=60,

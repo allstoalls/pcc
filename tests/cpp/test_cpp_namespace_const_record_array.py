@@ -30,6 +30,7 @@ def test_namespace_record_array_is_static_storage_without_initializer_function()
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_namespace_record_array_matches_explicit_cpp17(tmp_path):
     units = (("record-array.cpp", PROGRAM),)
     artifact = compile_host_cpp(units)

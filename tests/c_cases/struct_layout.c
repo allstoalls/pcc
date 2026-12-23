@@ -43,7 +43,7 @@ int main() {
     if (sizeof(struct Node) != 24) errors++;
     if (sizeof(struct TValue) != 16) errors++;
     if (sizeof(int) != 4) errors++;
-    if (sizeof(long) != 8) errors++;
+    if (sizeof(long long) != 8) errors++;
 
     /* offsetof via pointer arithmetic */
     struct Mixed m;

@@ -135,6 +135,7 @@ def test_grouped_names_never_drop_unimplemented_or_invalid_semantics(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,units,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_grouped_cpp_names_owned_execution_matches_explicit_cpp17_oracle(
     tmp_path, monkeypatch, name, units, value
 ):

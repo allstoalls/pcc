@@ -17,6 +17,7 @@ from tests.cpp.test_cpp_template_array_bounds import INVALID, PROGRAMS
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_template_array_bound_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 

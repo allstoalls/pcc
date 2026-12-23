@@ -312,6 +312,7 @@ OBSERVERS = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize('entry,expected', OBSERVERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_tagged_record_helpers_execute_full_width_native_values(entry, expected, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -330,6 +331,7 @@ def test_tagged_record_helpers_execute_full_width_native_values(entry, expected,
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_and_exact_former_originals_execute_owned_native(tmp_path, monkeypatch):
     originals = (units(), units(SPELLINGS_FIXTURE)) + tuple((('original.go', item),) for item in historical_originals())
     for index, original in enumerate(originals):
@@ -343,6 +345,7 @@ def test_complete_and_exact_former_originals_execute_owned_native(tmp_path, monk
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_literal_spelling_original_executes_full_width_native_value(tmp_path, monkeypatch):
     original = units(SPELLINGS_FIXTURE)
     with monkeypatch.context() as denied:
@@ -357,6 +360,7 @@ def test_complete_literal_spelling_original_executes_full_width_native_value(tmp
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_and_former_originals_match_official_raw_execution(tmp_path, monkeypatch):
     originals = (units(), units(SPELLINGS_FIXTURE)) + tuple((('original.go', item),) for item in historical_originals())
     for index, original in enumerate(originals):
@@ -379,6 +383,7 @@ def test_identical_complete_and_former_originals_match_official_raw_execution(tm
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_package_graph_matches_official_raw_execution(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

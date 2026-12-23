@@ -98,6 +98,7 @@ def test_nontrivial_record_arrays_still_require_lifetime_ownership():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_preserved_va_list_storage_original_executes_against_cpp17_reference(tmp_path,monkeypatch):
     import os
     import shutil

@@ -75,6 +75,7 @@ RAW=[('ValueCopy',710),('Temporary',0xfedcba9876543210),('MethodExpression',0xfe
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected',RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_value_methods_have_independent_full_width_observation(name,expected,tmp_path,monkeypatch):
     original=units(('methods.go',))
     with monkeypatch.context() as denied:
@@ -89,6 +90,7 @@ def test_original_value_methods_have_independent_full_width_observation(name,exp
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_method_program_main_executes(tmp_path,monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied);artifact=compile_owned(units(('methods.go',)))
@@ -114,6 +116,7 @@ def test_original_methods_have_real_arm64_darwin_object(monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_imported_method_project_executes(tmp_path,monkeypatch):
     from tests.go.owned_execution import compile_module
     with monkeypatch.context() as denied:

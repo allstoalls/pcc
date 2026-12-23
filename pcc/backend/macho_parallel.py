@@ -170,6 +170,30 @@ class ShardedSymbolDefinitions:
         return definitions[0] if definitions else None
 
 
+class OrderedSymbolDefinitions:
+    """Definition owners collected on one thread, in input and symbol order.
+
+    ``owner`` agrees with :class:`ShardedSymbolDefinitions` over the same
+    definitions: the first strong one, or the first weak one when no strong
+    definition exists. ``add`` must see definitions in increasing
+    ``(input_index, symbol_index)`` order, which makes "first" the minimum.
+    """
+
+    def __init__(self) -> None:
+        self._owners: dict[str, SymbolDefinition] = {}
+
+    def add(self, name: str, definition: SymbolDefinition) -> None:
+        if not name:
+            raise ParallelLinkError("symbol definition name must be non-empty text")
+        existing = self._owners.get(name)
+        if existing is None or (
+                existing.weak_definition and not definition.weak_definition):
+            self._owners[name] = definition
+
+    def owner(self, name: str) -> SymbolDefinition | None:
+        return self._owners.get(name)
+
+
 def _validate_nonnegative_integer(value: object, context: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ParallelLinkError(f"{context} must be a non-negative integer")
@@ -519,6 +543,7 @@ def write_mmap_output(
 
 
 __all__ = [
+    "OrderedSymbolDefinitions",
     "OutputRegion",
     "PARALLEL_JOBS_ENV",
     "ParallelLinkError",

@@ -2241,8 +2241,6 @@ class ClassInfo:
         # lowering. Keep this as a declared pcc field; dynamic post-init
         # attributes are not reliable in the native object layout.
         self.extern_method_defs: dict[str, FuncDef] = {}
-        self.enum_members: dict[str, int] = {}
-        self.enum_string_members: dict[str, str] = {}
         self.protocol_members: list[str] = []
         self.runtime_decorators: tuple[Expr, ...] = ()
         self.metaclass_name: Optional[str] = None
@@ -2738,19 +2736,24 @@ class ClassLowering:
         """Metaclass operands without a local class declaration.
 
         An imported ABCMeta can also arrive via an ordinary variable. Use
-        its current value, not an import alias frozen at compile time.
+        its current value, not an import alias frozen at compile time. Any
+        expression other than a name, such as an attribute of a module, has
+        only a value too.
         """
         if info.metaclass_name is not None:
             return None
         expr = self._class_metaclass_expr(cd)
         if expr is None:
             return None
-        if self._abc_marker(expr) == "abc.ABCMeta":
+        if self._abc_marker(expr) == "abc.ABCMeta" or not _is_ast_node(expr, Name):
             return expr
-        if _is_ast_node(expr, Name) and (
-            expr.ident in self.module_value_names() or expr.ident in self.parent.env
-        ):
+        if expr.ident in self.module_value_names() or expr.ident in self.parent.env:
             return expr
+        for statement in self.parent.ast_module.body:
+            if _is_ast_node(statement, FuncDef) and statement.name == expr.ident:
+                raise ClassLoweringError(
+                    "class " + cd.name + " has the function " + expr.ident + " as its metaclass; "
+                    "only a class is supported")
         return None
 
     def _metaclass_is_abcmeta(self, value) -> bool:
@@ -2848,6 +2851,41 @@ class ClassLowering:
         )
         self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
 
+    def _class_body_outgrows_namespace(self, cd: ClassDef) -> bool:
+        """Whether the class body binds names that
+        _emit_prepared_namespace_statements leaves to the finished class."""
+        for statement in cd.body:
+            if _is_ast_node(statement, Assign):
+                if statement.has_value and (
+                        len(statement.targets) != 1 or not _is_ast_node(statement.targets[0], Name)):
+                    return True
+            elif not (_is_ast_node(statement, FuncDef) or _is_ast_node(statement, Delete)
+                        or _is_ast_node(statement, Pass)
+                        or _classgen_factory_capture_statement(statement) is not None
+                        or (_is_ast_node(statement, ExprStmt) and _is_ast_node(statement.expr, StrLit))):
+                return True
+        return False
+
+    def _emit_class_set_names(self, cd: ClassDef, class_root, abort_flag) -> None:
+        """Call ``__set_name__`` of each value the class body bound.
+
+        type.__new__ does it once the body has run and before
+        ``__init_subclass__`` (Language Reference 3.3.3.6). The hook can
+        retain the class, so the definition error edge must no longer
+        dismantle it.
+        """
+        if not _class_body_may_bind_descriptor(cd.body):
+            return
+        builder = self.parent.builder
+        if abort_flag is not None:
+            builder.store(ir.Constant(ir.IntType(1), 0), abort_flag)
+        current_class = builder.load(class_root, name=self._fresh("set_names.class.current"))
+        status = builder.call(
+            self.parent.runtime["py_class_set_names"], [current_class],
+            name=self._fresh("set_names.status"),
+        )
+        self.parent._slot_call_check_status(status, "__set_name__", cd.span)
+
     def _metaclass_defines_init(self, info: ClassInfo) -> bool:
         """Whether the class's metaclass, or a metaclass it derives from,
         defines ``__init__`` in this module."""
@@ -2867,6 +2905,11 @@ class ClassLowering:
             pending.extend(self._class_declared_base_names(meta_info))
         return False
 
+    def may_have_unseen_metaclass(self, info: ClassInfo) -> bool:
+        """Whether only the class object knows its metaclass: the class, or a
+        base from another module, has one that this module cannot see."""
+        return info.metaclass_name is None and _classgen_has_dynamic_field_layout(self, info)
+
     def _emit_class_metaclass_init(self, cd: ClassDef, info: ClassInfo, class_root, abort_flag) -> None:
         """Run the metaclass's ``__init__`` on the class just made.
 
@@ -2875,14 +2918,16 @@ class ClassLowering:
         retain the class, so the definition error edge must no longer
         dismantle it.
         """
-        if info.dynamic_layout or not self._metaclass_defines_init(info):
+        unseen = self.may_have_unseen_metaclass(info)
+        if not unseen and (info.dynamic_layout or not self._metaclass_defines_init(info)):
             return
         builder = self.parent.builder
         if abort_flag is not None:
             builder.store(ir.Constant(ir.IntType(1), 0), abort_flag)
         current_class = builder.load(class_root, name=self._fresh("metaclass.init.class.current"))
         status = builder.call(
-            self.parent.runtime["py_class_metaclass_init"], [current_class],
+            self.parent.runtime["py_class_metaclass_init"],
+            [current_class, ir.Constant(_I64, 1 if unseen else 0)],
             name=self._fresh("metaclass.init.status"),
         )
         self.parent._slot_call_check_status(status, "__init__", cd.span)
@@ -2981,16 +3026,7 @@ class ClassLowering:
             if export is not None:
                 module_name, exported = export
                 if exported.get("kind") == "class":
-                    owner = exported.get("owning_module", module_name)
-                    class_name = exported.get("class_name", base.name)
-                    base_info = self.declare_extern_class(
-                        owning_module=owner,
-                        class_name=class_name,
-                        field_names=exported.get("field_names", ()),
-                        methods=exported.get("methods", ()),
-                        local_name=owner + "." + class_name,
-                        field_types=exported.get("field_types", ()),
-                    )
+                    base_info = self._declare_exported_class(export, base.name)
                     base = Name(base.span, base.ty, base_info.name)
                     changed = True
                 elif exported.get("kind") == "module_global":
@@ -3022,6 +3058,21 @@ class ClassLowering:
                               self._class_body_with_orig_bases(cd), cd.decorators,
                               cd.source_name)
         return normalized, runtime_attributes
+
+    def _declare_exported_class(self, export, name: str) -> ClassInfo:
+        """The class another module exports as ``name``, declared here under
+        its qualified name."""
+        module_name, exported = export
+        owner = exported.get("owning_module", module_name)
+        class_name = exported.get("class_name", name)
+        return self.declare_extern_class(
+            owning_module=owner,
+            class_name=class_name,
+            field_names=exported.get("field_names", ()),
+            methods=exported.get("methods", ()),
+            local_name=owner + "." + class_name,
+            field_types=exported.get("field_types", ()),
+        )
 
     def _typing_collections_abc_base(self, target):
         """``collections.abc.X`` for a base naming typing's alias of it.
@@ -3328,6 +3379,11 @@ class ClassLowering:
             if value.ident in self.classes:
                 return value.ident
             return self._resolve_module_class_alias_before(value.ident, cd)
+        if _is_ast_node(value, Attr):
+            export = self.parent._native_module_expr_export_info(value.obj, value.name)
+            if export is not None and export[1].get("kind") == "class":
+                return self._declare_exported_class(export, value.name).name
+            return None
         if _is_ast_node(value, Call) and _is_ast_node(value.func, Name):
             return self._resolve_function_returning_class_name_before(
                 value.func.ident,
@@ -4323,9 +4379,7 @@ class ClassLowering:
         self, cd: ClassDef, info: ClassInfo
     ) -> None:
         """Scan the class body to find declared fields and methods."""
-        enum_like = self._is_enum_like_class(cd)
         protocol_like = self._is_protocol_like_class(cd)
-        next_enum_value = 1
         abstract_methods: list[str] = []
         rebound = _rebound_class_names(cd.body)
         info.attribute_names = frozenset(class_attribute_names(info.name, cd.body))
@@ -4436,21 +4490,6 @@ class ClassLowering:
                             continue
                         if t.ident == "__slots__":
                             self._declare_slots(info, stmt.value)
-                        if enum_like and not t.ident.startswith("_"):
-                            enum_value = self._enum_member_value(
-                                stmt.value,
-                                next_enum_value,
-                            )
-                            if enum_value is not None:
-                                info.enum_members[t.ident] = enum_value
-                                next_enum_value = max(
-                                    next_enum_value,
-                                    enum_value + 1,
-                                )
-                            elif _is_ast_node(stmt.value, StrLit):
-                                info.enum_string_members[t.ident] = str(
-                                    stmt.value.value
-                                )
                         if (
                             protocol_like
                             and _classgen_annotation_or_none(stmt) is not None
@@ -4536,49 +4575,11 @@ class ClassLowering:
             if _is_ast_node(stmt, AugAssign):
                 add_target(stmt.target, stmt.value)
 
-    def _is_enum_like_class(self, cd: ClassDef) -> bool:
-        for base in cd.bases:
-            if _is_ast_node(base, Name) and base.ident in ("Enum", "IntEnum"):
-                return True
-            if (
-                _is_ast_node(base, Attr)
-                and base.name in ("Enum", "IntEnum")
-                and _is_ast_node(base.obj, Name)
-                and self.parent._native_builtin_module_for_name(base.obj.ident)
-                == "enum"
-            ):
-                return True
-        return False
-
     def _is_protocol_like_class(self, cd: ClassDef) -> bool:
         for base in cd.bases:
             if _is_ast_node(base, Name) and base.ident == "Protocol":
                 return True
         return False
-
-    def _enum_member_value(self, value_expr: Expr, next_auto: int) -> Optional[int]:
-        if _is_ast_node(value_expr, BoolLit):
-            return 1 if value_expr.value else 0
-        if _is_ast_node(value_expr, IntLit):
-            return int(value_expr.value)
-        if (
-            _is_ast_node(value_expr, Call)
-            and not value_expr.args
-            and not value_expr.kwargs
-        ):
-            if _is_ast_node(value_expr.func, Name) and value_expr.func.ident == "auto":
-                return next_auto
-            if (
-                _is_ast_node(value_expr.func, Attr)
-                and value_expr.func.name == "auto"
-                and _is_ast_node(value_expr.func.obj, Name)
-                and self.parent._native_builtin_module_for_name(
-                    value_expr.func.obj.ident
-                )
-                == "enum"
-            ):
-                return next_auto
-        return None
 
     def _func_is_abstract(self, fd: FuncDef) -> bool:
         for dec in fd.decorators:
@@ -6141,8 +6142,7 @@ class ClassLowering:
             or info.metaclass_name is not None or info.expanded_cd is not None
             or info.owning_module is not None or info.valueclass
             or info.dataclass_generated_init or info.dataclass_init_args is not None
-            or info.struct_sequence or info.enum_members or info.enum_string_members
-            or info.protocol_members
+            or info.struct_sequence or info.protocol_members
         ):
             return False
         # An ordinary base may itself have a dynamic default, so it need not
@@ -6180,8 +6180,7 @@ class ClassLowering:
                 or base_info.valueclass or base_info.expanded_cd is not None
                 or base_info.dataclass_generated_init
                 or base_info.dataclass_init_args is not None
-                or base_info.struct_sequence or base_info.enum_members
-                or base_info.enum_string_members or base_info.protocol_members
+                or base_info.struct_sequence or base_info.protocol_members
                 or base_info.runtime_decorators
             ):
                 return False
@@ -7001,22 +7000,7 @@ class ClassLowering:
             cls_ptr, prepared_attr_objects = prepared
             annotation_targets_prepared = True
         else:
-            generic_prepared = (
-                self._maybe_emit_metaclass_generic_prepared_namespace_constructor(
-                    cd,
-                    info,
-                    prepared_method_objects,
-                )
-            )
-            if generic_prepared is not None:
-                cls_ptr, prepared_attr_objects = generic_prepared
-                annotation_targets_prepared = True
-            else:
-                cls_ptr = self._maybe_emit_metaclass_dynamic_constructor(cd, info)
-            if cls_ptr is None:
-                cls_ptr = self._maybe_emit_metaclass_static_constructor(cd, info)
-            if cls_ptr is None:
-                cls_ptr = self._maybe_emit_metaclass_inherited_constructor(cd, info)
+            cls_ptr = self._maybe_emit_metaclass_dynamic_constructor(cd, info)
             if cls_ptr is None:
                 cls_ptr = self._maybe_emit_metaclass_keyword_constructor(cd, info)
         fresh_builtin_class = cls_ptr is None
@@ -7102,7 +7086,10 @@ class ClassLowering:
         # The constructor's NEW owner must be rooted before metaclass or
         # header metadata can allocate or report an exception.
         self.parent._cpy_operand_cleanup_block = class_body_cleanup
-        self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
+        if fresh_builtin_class:
+            # A class its metaclass's __new__ returned has its own already,
+            # which is not that metaclass when __new__ called type(...).
+            self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
         if info.slots_only:
             builder.call(runtime["py_class_mark_slots_only"], [cls_ptr])
         if info.valueclass:
@@ -7404,7 +7391,12 @@ class ClassLowering:
                 name=self._fresh("structseq.class.current"))
             builder.call(seal, [current_class])
             self.parent._emit_post_call_err_check()
-        self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
+        if fresh_builtin_class:
+            self._emit_class_set_names(cd, class_body_root, class_abort_flag)
+        if fresh_builtin_class or prepared is None or self._class_body_outgrows_namespace(cd):
+            # The type.__new__ a metaclass's own __new__ called ran both
+            # hooks, on a class without what the statement still adds here.
+            self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
         self._emit_class_abc_init(cd, info, class_body_root)
         self._emit_class_metaclass_init(cd, info, class_body_root, class_abort_flag)
         if info.dynamic_layout:
@@ -7809,8 +7801,6 @@ class ClassLowering:
         if (info.expanded_cd is not None and self._class_metaclass_expr(info.expanded_cd) is not None
                 and not self._metaclass_hooks_stores(info)):
             return False
-        if attr_name in info.enum_members or attr_name in info.enum_string_members:
-            return False
         found = self.lookup_class_attr(info, attr_name)
         declared_ty = found[1] if found is not None else None
         for candidate_ty in (value_ty, declared_ty):
@@ -7912,26 +7902,6 @@ class ClassLowering:
             # Keep the declaration address for exact lexical binding identity,
             # without publishing any object into that module-lifetime slot.
             parent.env[attr_name] = (info.class_attrs[attr_name][0], _PTR, value_expr.ty)
-            leases = []
-            for source_root in (class_root, value):
-                parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, tuple(leases))
-                parent._cpy_operand_cleanup_block = parent._try_err_block
-                # One collector: an address lease is token 0 and its release answers 0.
-                token = ir.Constant(_I64, 0)
-                parent._slot_call_check_status(token, "class set-name argument lease", value_expr.span)
-                leases.append((source_root, token))
-            parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, tuple(leases))
-            parent._cpy_operand_cleanup_block = parent._try_err_block
-            self._maybe_emit_set_name(
-                info, attr_name, parent.builder.load(value), parent.builder.load(class_root),
-            )
-            while leases:
-                source_root, token = leases.pop()
-                # One collector: an address lease is token 0 and its release answers 0.
-                released = ir.Constant(_I64, 0)
-                parent._try_err_block = parent._slot_call_cleanup_block((), cleanup, tuple(leases))
-                parent._cpy_operand_cleanup_block = parent._try_err_block
-                parent._slot_call_check_status(released, "class set-name argument release", value_expr.span)
             parent._release_slot_call_roots((value,))
         finally:
             parent._try_err_block = previous
@@ -7973,22 +7943,7 @@ class ClassLowering:
         builder = self.parent.builder
         runtime = self.parent.runtime
         gv, _attr_ty = info.class_attrs[attr_name]
-        if attr_name in info.enum_members:
-            # Enum members load as their int value so identity /
-            # equality (``x == E.A``) behaves; a None placeholder
-            # made every member compare equal. ``E.A.name`` /
-            # ``E.A.value`` stay statically lowered in
-            # _maybe_emit_enum_member_attr.
-            obj = builder.call(
-                runtime["py_int_from_i64"],
-                [ir.Constant(_I64, int(info.enum_members[attr_name]))],
-                name=self._fresh("enum." + attr_name),
-            )
-        elif attr_name in info.enum_string_members:
-            obj = self.parent._emit_str_literal(
-                info.enum_string_members[attr_name]
-            )
-        elif attr_name in prepared_attr_objects:
+        if attr_name in prepared_attr_objects:
             obj = prepared_attr_objects[attr_name]
         else:
             raw = self.parent._emit_expr(value_expr)
@@ -8005,7 +7960,6 @@ class ClassLowering:
             [cls_ptr, self._cname_ptr(attr_name), obj],
         )
         self.parent.env[attr_name] = (gv, _PTR, value_expr.ty)
-        self._maybe_emit_set_name(info, attr_name, obj, cls_ptr)
 
     def _load_class_object(
         self,
@@ -8426,6 +8380,9 @@ class ClassLowering:
             return False
         if _is_ast_node(expr, Name):
             return False
+        if _is_ast_node(expr, Attr):
+            # A class read from a module; anything else has only a value.
+            return self._resolve_metaclass_expr_name(cd, expr) is None
         return True
 
     def _prepare_namespace_class_name(
@@ -8981,43 +8938,22 @@ class ClassLowering:
         info: ClassInfo,
         method_objects: dict[str, ir.Value],
     ) -> Optional[tuple[ir.Value, dict[str, ir.Value]]]:
+        """Run the class body into the namespace its metaclass's ``__new__``
+        receives, or None when that metaclass has no ``__new__`` here."""
         if self._class_header_kwargs(cd):
             return None
         metaclass_name = info.metaclass_name
         if metaclass_name is None:
             return None
         meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
+        if meta_info is None or "__new__" not in meta_info.methods:
             return None
-        if "__prepare__" not in meta_info.methods or "__new__" not in meta_info.methods:
-            return None
-        ns_class_name = self._prepare_namespace_class_name(meta_info, cd)
-        if ns_class_name is None:
-            return None
-        ns_info = self.classes.get(ns_class_name)
-        if ns_info is None:
+        ns_info = None
+        if "__prepare__" in meta_info.methods:
+            ns_info = self.classes.get(self._prepare_namespace_class_name(meta_info, cd))
+        if ns_info is None and self._class_metaclass_expr_needs_runtime_eval(cd):
             return None
         return self._emit_prepared_namespace_constructor(cd, info, meta_info, ns_info, method_objects)
-
-    def _maybe_emit_metaclass_generic_prepared_namespace_constructor(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-        method_objects: dict[str, ir.Value],
-    ) -> Optional[tuple[ir.Value, dict[str, ir.Value]]]:
-        if self._class_header_kwargs(cd):
-            return None
-        if self._class_metaclass_expr_needs_runtime_eval(cd):
-            return None
-        metaclass_name = info.metaclass_name
-        if metaclass_name is None:
-            return None
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
-            return None
-        if "__prepare__" not in meta_info.methods or "__new__" not in meta_info.methods:
-            return None
-        return self._emit_prepared_namespace_constructor(cd, info, meta_info, None, method_objects)
 
     def _emit_prepared_namespace_constructor(self, cd, info, meta_info, ns_info, method_objects):
         parent = self.parent
@@ -9035,11 +8971,18 @@ class ClassLowering:
         name_expr = self._class_name_expr(cd)
         bases_expr = self._class_bases_tuple_expr(cd)
         try:
-            parent._emit_direct_method_call(
-                meta_info.methods["__prepare__"], meta_cls_ptr, meta_info,
-                "__prepare__", (name_expr, bases_expr), kwargs=(),
-                result_slot=namespace_root,
-            )
+            if "__prepare__" in meta_info.methods:
+                parent._emit_direct_method_call(
+                    meta_info.methods["__prepare__"], meta_cls_ptr, meta_info,
+                    "__prepare__", (name_expr, bases_expr), kwargs=(),
+                    result_slot=namespace_root,
+                )
+            else:
+                # type.__prepare__ returns an empty dict.
+                parent.builder.store(
+                    parent.builder.call(parent.runtime["py_dict_new"], [], name=self._fresh("namespace.new")),
+                    namespace_root,
+                )
             parent._guard_cpy_value_not_null(parent.builder.load(namespace_root))
             # Existing mapping hook ABIs accept raw operands. One counted
             # lease keeps the namespace address stable for the entire body;
@@ -9140,100 +9083,6 @@ class ClassLowering:
             return result
         return None
 
-    def _maybe_emit_metaclass_static_constructor(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-    ) -> Optional[ir.Value]:
-        if self._class_header_kwargs(cd):
-            return None
-        if self._class_metaclass_expr(cd) is None:
-            return None
-        if self._class_metaclass_expr_needs_runtime_eval(cd):
-            return None
-        metaclass_name = info.metaclass_name
-        if metaclass_name is None:
-            return None
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
-            return None
-        if "__new__" not in meta_info.methods:
-            return None
-        meta_cls_ptr = self._load_class_object(
-            meta_info,
-            f".meta.{metaclass_name}",
-        )
-        name_expr = self._class_name_expr(cd)
-        bases_expr = self._class_bases_tuple_expr(cd)
-        if "__prepare__" in meta_info.methods:
-            self.parent._emit_direct_method_call(
-                meta_info.methods["__prepare__"],
-                meta_cls_ptr,
-                meta_info,
-                "__prepare__",
-                (name_expr, bases_expr),
-                kwargs=(),
-            )
-        ns_expr = self._class_namespace_expr(cd, info)
-        result = self.parent._emit_direct_method_call(
-            meta_info.methods["__new__"],
-            meta_cls_ptr,
-            meta_info,
-            "__new__",
-            (name_expr, bases_expr, ns_expr),
-            kwargs=(),
-        )
-        result_ty = _classgen_value_type_or_none(result)
-        if result_ty is not None and _classgen_ir_type_is_pointer(result_ty):
-            return result
-        return None
-
-    def _maybe_emit_metaclass_inherited_constructor(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-    ) -> Optional[ir.Value]:
-        if self._class_header_kwargs(cd):
-            return None
-        if self._class_metaclass_expr(cd) is not None:
-            return None
-        metaclass_name = info.metaclass_name
-        if metaclass_name is None:
-            return None
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
-            return None
-        if "__new__" not in meta_info.methods:
-            return None
-        meta_cls_ptr = self._load_class_object(
-            meta_info,
-            f".meta.{metaclass_name}",
-        )
-        name_expr = self._class_name_expr(cd)
-        bases_expr = self._class_bases_tuple_expr(cd)
-        if "__prepare__" in meta_info.methods:
-            self.parent._emit_direct_method_call(
-                meta_info.methods["__prepare__"],
-                meta_cls_ptr,
-                meta_info,
-                "__prepare__",
-                (name_expr, bases_expr),
-                kwargs=(),
-            )
-        ns_expr = self._class_namespace_expr(cd, info)
-        result = self.parent._emit_direct_method_call(
-            meta_info.methods["__new__"],
-            meta_cls_ptr,
-            meta_info,
-            "__new__",
-            (name_expr, bases_expr, ns_expr),
-            kwargs=(),
-        )
-        result_ty = _classgen_value_type_or_none(result)
-        if result_ty is not None and _classgen_ir_type_is_pointer(result_ty):
-            return result
-        return None
-
     def _maybe_emit_metaclass_keyword_constructor(
         self,
         cd: ClassDef,
@@ -9279,35 +9128,6 @@ class ClassLowering:
         if result_ty is not None and _classgen_ir_type_is_pointer(result_ty):
             return result
         return None
-
-    def _maybe_emit_set_name(
-        self,
-        owner_info: ClassInfo,
-        attr_name: str,
-        attr_obj: ir.Value,
-        cls_ptr: ir.Value,
-    ) -> None:
-        value_expr = owner_info.class_attr_values.get(attr_name)
-        if not (_is_ast_node(value_expr, Call) and _is_ast_node(value_expr.func, Name)):
-            return
-        desc_info = self.classes.get(value_expr.func.ident)
-        if desc_info is None:
-            return
-        set_name = desc_info.methods.get("__set_name__")
-        if set_name is None:
-            return
-        context = getattr(self.parent, "_class_definition_abort_context", None)
-        if context is not None and context[0] is owner_info and context[1] is not None:
-            # __set_name__ can retain its class argument. Once exposed, the
-            # definition error edge must not dismantle that live class.
-            self.parent.builder.store(ir.Constant(ir.IntType(1), 0), context[1])
-        name_obj = self.parent._emit_str_literal(attr_name)
-        self.parent._call_user(
-            set_name,
-            [attr_obj, cls_ptr, name_obj],
-            "",
-            None,
-        )
 
     # -- small-object globals ------------------------------------------
 
@@ -11021,6 +10841,30 @@ def _slot_names_from_expr(expr: Expr) -> Optional[list[str]]:
             out.append(elem.value)
         return out
     return None
+
+
+def _class_body_may_bind_descriptor(body) -> bool:
+    """Whether a value a class body binds can define ``__set_name__``. The
+    functions of its ``def`` statements and literals do not."""
+    for stmt in body:
+        if _is_ast_node(stmt, Assign):
+            if stmt.has_value and not _is_plain_literal(stmt.value):
+                return True
+        elif _is_ast_node(stmt, ClassDef) or run_call_parts(stmt) is not None:
+            return True
+    return False
+
+
+def _is_plain_literal(expr) -> bool:
+    if _is_ast_node(expr, TupleExpr) or _is_ast_node(expr, ListExpr):
+        for item in expr.elems:
+            if not _is_plain_literal(item):
+                return False
+        return True
+    if _is_ast_node(expr, UnaryOp):
+        return _is_plain_literal(expr.operand)
+    return (_is_ast_node(expr, IntLit) or _is_ast_node(expr, FloatLit) or _is_ast_node(expr, BoolLit)
+            or _is_ast_node(expr, StrLit) or _is_ast_node(expr, NoneLit))
 
 
 def _rebound_class_names(body):

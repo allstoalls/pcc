@@ -65,7 +65,7 @@ def test_commonpath_windows_provider_matches_lexical_oracle(paths, native):
     assert outcome(lambda: provider.path.commonpath(paths)) == outcome(lambda: ntpath.commonpath(paths))
 
 
-def runtime_commonpath_model(paths):
+def runtime_commonpath_model(paths, windows=1):
     """Execute unchanged port control flow with bounded synthetic byte memory."""
     memory = bytearray(64)
 
@@ -77,8 +77,11 @@ def runtime_commonpath_model(paths):
     def store_i64(pointer, offset, value):
         memory[pointer + offset:pointer + offset + 8] = value.to_bytes(8, "little")
 
+    def text_bytes(pointer, size):
+        return bytes(memory[pointer:pointer + size])
+
     def text(pointer, size):
-        return bytes(memory[pointer:pointer + size]).decode("utf-8")
+        return text_bytes(pointer, size).decode("utf-8")
 
     def new_string(pointer, size):
         result = allocate(40 + size)
@@ -100,7 +103,8 @@ def runtime_commonpath_model(paths):
         raise error
 
     namespace = {
-        "_path_windows": lambda: 1,
+        "_path_windows": lambda: windows,
+        "memcmp_c": lambda a, b, size: text_bytes(a, size) != text_bytes(b, size),
         "_path_seq_len": len, "_path_seq_borrow": lambda values, index: values[index],
         "_coerce_path_str": coerce, "ptr_is_null": lambda pointer: pointer == 0,
         "ptr_add": lambda pointer, offset: pointer + offset,
@@ -114,8 +118,8 @@ def runtime_commonpath_model(paths):
         "py_raise_owned": fail, "py_exc_new": lambda kind, message: ValueError(message),
         "cstr": lambda value: value,
     }
-    names = {"_path_sep", "_path_drive_length", "_windows_component_spans",
-             "_windows_commonpath", "py_os_path_commonpath"}
+    names = {"_path_sep", "_path_drive_length", "_path_component_spans",
+             "_path_component_equal", "py_os_path_commonpath"}
     body = [node for node in ast.parse((ROOT / "pcc/runtime/py/py_os_path.py").read_text()).body
             if isinstance(node, ast.FunctionDef) and node.name in names]
     assert {node.name for node in body} == names
@@ -129,6 +133,20 @@ def runtime_commonpath_model(paths):
 @pytest.mark.parametrize("paths", CASES)
 def test_existing_windows_runtime_algorithm_matches_component_oracle(paths):
     assert outcome(lambda: runtime_commonpath_model(paths)) == outcome(lambda: ntpath.commonpath(paths))
+
+
+POSIX_CASES = (
+    ("/a", "/b"), ("/a/b", "/a/c"), ("a/b/", "a/b"), ("a/./b", "a/b"),
+    ("a//b", "a/b/c"), ("a", "b"), ("/",), ("//a", "/a"), ("目录/x", "目录/y"),
+    ("/srv/pkg", "/srv/package"), ("a/../b", "a/../c"), ("A/b", "a/b"),
+    ("a\\b", "a\\c"), ("/a", "b"), ("", "leaf"), (),
+)
+
+
+@pytest.mark.parametrize("paths", POSIX_CASES)
+def test_posix_runtime_algorithm_matches_component_oracle(paths):
+    assert outcome(lambda: runtime_commonpath_model(paths, windows=0)) == outcome(
+        lambda: posixpath.commonpath(paths))
 
 
 def test_windows_commonpath_adapts_iterables_path_protocol_and_errors():
@@ -164,20 +182,23 @@ def test_windows_commonpath_adapts_iterables_path_protocol_and_errors():
         provider.path.commonpath(["C:\\root"])
 
 
-def test_posix_commonpath_body_is_unchanged():
+def test_posix_commonpath_uses_the_runtime_provider():
     provider = modeled_windows_provider()
     provider._platform_name = "linux"
+    calls = []
 
-    def forbidden(values):
-        raise AssertionError("POSIX entered Windows adapter")
+    def runtime(values):
+        calls.append(tuple(values))
+        return posixpath.commonpath(values)
 
-    provider._path_commonpath = forbidden
+    provider._path_commonpath = runtime
     for paths in (("a/b/c", "a/b/d"), ("/root/a", "/root/b"),
                   ("a\\b/x", "a\\b/y")):
         assert provider.path.commonpath(paths) == posixpath.commonpath(paths)
-    # Preserve the existing explicitly documented narrow POSIX behavior.
-    assert provider.path.commonpath(["/root", "relative"]) == ""
-    with pytest.raises(ValueError, match="empty sequence"):
+        assert calls.pop() == paths
+    with pytest.raises(ValueError, match="mix absolute and relative"):
+        provider.path.commonpath(["/root", "relative"])
+    with pytest.raises(ValueError, match="empty"):
         provider.path.commonpath([])
 
 

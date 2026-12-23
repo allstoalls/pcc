@@ -256,7 +256,7 @@ def test_attribute_store_uses_both_rooted_operands():
 
 
 def test_no_implicit_poll_build_parity_and_early_borrowed_publication():
-    build = (ROOT / 'pcc/frontends/python/owned_runtime_build.py').read_text()
+    build = (ROOT / 'pcc/frontends/python/runtime_object_step.py').read_text()
     make = (ROOT / 'pcc/runtime/Makefile').read_text()
     assert '"py_cleanup_runtime", "py_exc_traceback"' in build
     rule = make.split('$(OBJDIR_PY)/py_exc_traceback.o:', 1)[1].split('\n\n', 1)[0]

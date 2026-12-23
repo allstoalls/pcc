@@ -641,19 +641,16 @@ def probe():
     assert '@pcc_gc_foreign_lease_acquire(' not in probe
 
 
-@pytest.mark.parametrize('operator,helper', [
-    ('|=', 'py_set_update'),
-    ('&=', 'py_set_intersection_update'),
-    ('^=', 'py_set_symmetric_difference_update'),
-])
-def test_imported_set_augassign_preserves_inplace_dispatch(tmp_path, monkeypatch, operator, helper):
+@pytest.mark.parametrize('operator,code', [('|=', 6), ('&=', 7), ('^=', 8)])
+def test_imported_set_augassign_preserves_inplace_dispatch(tmp_path, monkeypatch, operator, code):
     monkeypatch.setitem(PROVIDERS, 'provider', 'value = {1, 2}\n')
     probe = body(emit(tmp_path, monkeypatch,
                      'from provider import value as members\ndef probe():\n    global members\n    members ' +
                      operator + ' {2, 3}\n'), 'user_consumer_probe')
-    assert '@' + helper + '(' in probe
-    assert re.search(r'@pcc_gc_root_copy(?:_local)?\(', probe), (
-        'in-place result must retain the original set identity')
+    assert re.search(r'@py_obj_inplace_op\(ptr [^,]+, ptr [^,]+, i64 ' + str(code) + r'\)', probe)
+    # The operation returns the set it updated; the name is bound to that result.
+    assert re.search(r'@pcc_gc_store_root\(ptr @\.modvar\.consumer\.members, ptr %[\w.]+\)', probe)
+    assert '@py_set_union(' not in probe and '@py_set_copy(' not in probe
 
 
 def test_definition_rebinding_retires_import_staging_owner(tmp_path, monkeypatch):

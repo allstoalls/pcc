@@ -352,3 +352,50 @@ def test_int_and_float_subclasses_match_cpython(tmp_path: Path):
     assert "True from_bytes bool True" in expected
     assert "fromhex new Twice 2.0" in expected
     assert _run_pcc(source, tmp_path) == expected
+
+
+# int.__format__, float.__format__ and str.__format__ of an empty spec are
+# str(self), so the subclass's own __str__ or __repr__ answers.
+FORMAT_PROGRAM = '''\
+class I(int):
+    def __str__(self):
+        return "I!"
+
+
+class J(int):
+    def __repr__(self):
+        return "J!"
+
+
+class Fl(float):
+    def __str__(self):
+        return "Fl!"
+
+
+class S(str):
+    def __str__(self):
+        return "S!"
+
+
+class Below(I):
+    pass
+
+
+class Plain(str):
+    pass
+
+
+for v in (I(3), J(4), Fl(1.5), S("a"), Below(5), Plain("t"), True, 7, 2.5, "x"):
+    print(f"{v}", format(v), "{}".format(v), "%s" % v, str(v), f"{v!s}", v.__format__(""), f"{v:>4}")
+print(int.__format__(I(3), ""), str.__format__(S("a"), ""), float.__format__(Fl(1.5), ""))
+print(type(f"{Plain('t')}") is str, type(format(Plain("t"))) is str)
+'''
+
+
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_formatting_a_subclass_uses_its_own_str(tmp_path: Path):
+    source = tmp_path / "subclass_format.py"
+    source.write_text(FORMAT_PROGRAM, encoding="utf-8")
+    expected = _run_cpython(source)
+    assert expected.startswith("I! I! I! I! I! I! I!    3\n")
+    assert _run_pcc(source, tmp_path) == expected

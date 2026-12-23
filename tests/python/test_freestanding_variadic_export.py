@@ -24,9 +24,10 @@ def test_freestanding_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
     source.write_text(
         "from pcc.extern import c_abi_variadic_export\n"
         "from pcc.unsafe import va_start, va_arg_i64, va_end\n"
+        "from pcc import i64\n"
         "__pcc_freestanding__ = True\n"
         "@c_abi_variadic_export('pcc_sum_varargs')\n"
-        "def pcc_sum_varargs(seed: int) -> int:\n"
+        "def pcc_sum_varargs(seed: i64) -> i64:\n"
         "    cursor = va_start()\n"
         "    first = va_arg_i64(cursor)\n"
         "    second = va_arg_i64(cursor)\n"
@@ -44,7 +45,7 @@ def test_freestanding_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
     definition = next(
         line for line in ir_text.splitlines() if "pcc_sum_varargs" in line and line.startswith("define ")
     )
-    assert "define i64 @pcc_sum_varargs(i64 " in definition
+    assert "define external i64 @pcc_sum_varargs(i64 " in definition
     assert "..." in definition
     assert "llvm.va_start" in ir_text
     assert "va_arg" in ir_text
@@ -57,9 +58,9 @@ def test_freestanding_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
     assert build.returncode == 0, build.stdout + build.stderr
     harness.write_text(
         r"""
-long pcc_sum_varargs(long seed, ...);
+long long pcc_sum_varargs(long long seed, ...);
 int main(void) {
-    return pcc_sum_varargs(5, 7L, 11L) == 23 ? 0 : 1;
+    return pcc_sum_varargs(5, 7LL, 11LL) == 23 ? 0 : 1;
 }
 """,
         encoding="utf-8",
@@ -92,9 +93,10 @@ def test_self_backend_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
     source.write_text(
         "from pcc.extern import c_abi_variadic_export\n"
         "from pcc.unsafe import va_start, va_arg_i64, va_end\n"
+        "from pcc import i64\n"
         "__pcc_freestanding__ = True\n"
         "@c_abi_variadic_export('pcc_sum_varargs_self')\n"
-        "def pcc_sum_varargs_self(seed: int) -> int:\n"
+        "def pcc_sum_varargs_self(seed: i64) -> i64:\n"
         "    cursor = va_start()\n"
         "    first = va_arg_i64(cursor)\n"
         "    second = va_arg_i64(cursor)\n"
@@ -121,9 +123,9 @@ def test_self_backend_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
     assert build.returncode == 0, build.stdout + build.stderr
     harness.write_text(
         r"""
-long pcc_sum_varargs_self(long seed, ...);
+long long pcc_sum_varargs_self(long long seed, ...);
 int main(void) {
-    return pcc_sum_varargs_self(5, 7L, 11L) == 23 ? 0 : 1;
+    return pcc_sum_varargs_self(5, 7LL, 11LL) == 23 ? 0 : 1;
 }
 """,
         encoding="utf-8",
@@ -153,9 +155,10 @@ def test_fixed_va_list_cursor_reads_pointer_float_and_integer(tmp_path: Path):
     source.write_text(
         "from pcc.extern import c_abi_export\n"
         "from pcc.unsafe import load_i8, va_cursor, va_arg_ptr, va_arg_f64, va_arg_i64\n"
+        "from pcc import i64\n"
         "__pcc_freestanding__ = True\n"
         "@c_abi_export('pcc_read_va_list')\n"
-        "def pcc_read_va_list(ap) -> int:\n"
+        "def pcc_read_va_list(ap) -> i64:\n"
         "    cursor = va_cursor(ap)\n"
         "    label = va_arg_ptr(cursor)\n"
         "    ratio = va_arg_f64(cursor)\n"
@@ -181,9 +184,9 @@ def test_fixed_va_list_cursor_reads_pointer_float_and_integer(tmp_path: Path):
     harness.write_text(
         r"""
 #include <stdarg.h>
-long pcc_read_va_list(va_list ap);
-static long call_reader(int marker, ...) {
-    long result;
+long long pcc_read_va_list(va_list ap);
+static long long call_reader(int marker, ...) {
+    long long result;
     va_list ap;
     va_start(ap, marker);
     result = pcc_read_va_list(ap);
@@ -191,7 +194,7 @@ static long call_reader(int marker, ...) {
     return result;
 }
 int main(void) {
-    return call_reader(0, "owned", 3.5, 9L) == 9 ? 0 : 1;
+    return call_reader(0, "owned", 3.5, 9LL) == 9 ? 0 : 1;
 }
 """,
         encoding="utf-8",
@@ -223,9 +226,10 @@ def test_typed_c_abi_export_preserves_narrow_integer_and_pointer_abi(
     source.write_text(
         "from pcc.extern import c_abi_typed_export\n"
         "from pcc.unsafe import ptr_is_null\n"
+        "from pcc import i64\n"
         "__pcc_freestanding__ = True\n"
         "@c_abi_typed_export('pcc_typed_i32', 'i32', ('i32', 'ptr'))\n"
-        "def pcc_typed_i32(value: int, marker) -> int:\n"
+        "def pcc_typed_i32(value: i64, marker) -> i64:\n"
         "    if ptr_is_null(marker):\n"
         "        return 99\n"
         "    return value + 1\n",
@@ -238,7 +242,7 @@ def test_typed_c_abi_export_preserves_narrow_integer_and_pointer_abi(
         python_library=True,
     )
     ir_text = llvm_ir.read_text(encoding="utf-8")
-    assert "define i32 @pcc_typed_i32(i32" in ir_text
+    assert "define external i32 @pcc_typed_i32(i32" in ir_text
     assert "ptr %marker" in ir_text
     build = subprocess.run(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
@@ -280,10 +284,11 @@ def test_typed_and_variadic_exports_compose_for_narrow_fixed_arguments(
     source.write_text(
         "from pcc.extern import c_abi_typed_export, c_abi_variadic_export\n"
         "from pcc.unsafe import va_start, va_arg_i32, va_end\n"
+        "from pcc import i64\n"
         "__pcc_freestanding__ = True\n"
         "@c_abi_typed_export('pcc_typed_varargs', 'i32', ('i32',))\n"
         "@c_abi_variadic_export('pcc_typed_varargs')\n"
-        "def pcc_typed_varargs(seed: int) -> int:\n"
+        "def pcc_typed_varargs(seed: i64) -> i64:\n"
         "    cursor = va_start()\n"
         "    value = va_arg_i32(cursor)\n"
         "    va_end(cursor)\n"
@@ -302,7 +307,7 @@ def test_typed_and_variadic_exports_compose_for_narrow_fixed_arguments(
         for line in ir_text.splitlines()
         if "pcc_typed_varargs" in line and line.startswith("define ")
     )
-    assert "define i32 @pcc_typed_varargs(i32 " in definition
+    assert "define external i32 @pcc_typed_varargs(i32 " in definition
     assert "..." in definition
     build = subprocess.run(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],

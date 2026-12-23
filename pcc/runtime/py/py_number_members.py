@@ -106,6 +106,9 @@ py_obj_abs = extern("py_obj_abs", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
+py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_obj_format = extern("py_obj_format", (c_ptr, c_ptr), c_ptr)
 py_builtin_round = extern("py_builtin_round", (c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
@@ -688,7 +691,15 @@ def _unary(operation: int, owner: int, value, args):
         if operation == _NUMBER_ROUND:
             result = py_builtin_round(value, argument)
         else:
-            result = py_obj_format(value, argument)
+            spec = py_str_payload(argument)
+            if ptr_is_null(spec) == 0 and py_str_byte_len(spec) == 0:
+                # An empty spec is str(self), so a subclass's __str__ answers.
+                receiver = py_tuple_get(args, 0)
+                if ptr_is_null(receiver) == 0:
+                    result = py_obj_str(receiver)
+                    py_decref(receiver)
+            else:
+                result = py_obj_format(value, argument)
         py_decref(argument)
         return result
     if owner != PY_TYPE_FLOAT:

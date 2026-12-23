@@ -33,6 +33,7 @@ from scripts.ci_bootstrap_partition import (
     BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
 )
 from scripts.ci_pytest_shards import ShardCollection, parse_shard, shard_files
+from scripts.ci_test_temp import fixture_directory
 
 TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}
 FROZEN_SOURCE = "pcc/ir/optimization/integer_fold_contract.py"
@@ -91,10 +92,12 @@ def marker_command(directory, marker, partition="all"):
     paths = {"bootstrap": list(BOOTSTRAP_NODES), "pressure": [PRESSURE_MODULE]}.get(partition, ["tests"])
     # A job with many tests reports every failure in one run.
     stop = ["-x"] if partition in OWNERS else []
+    # The bootstrap owner's stage logs are uploaded from its report directory.
+    fixtures = directory / "tmp" if partition == "bootstrap" else fixture_directory(directory)
     return [sys.executable, "-m", "pytest", *stop, "-vv", "--tb=short",
             "-p", "scripts.pytest_live_report", "--pcc-live-report", str(directory / "live.jsonl"),
             "-p", "scripts.ci_pytest_markers", "--junitxml", str(directory / "junit.xml"),
-            "--basetemp", str(directory / "tmp"), "-m", marker, *paths]
+            "--basetemp", str(fixtures), "-m", marker, *paths]
 
 
 def execution_command(directory, marker, partition="all"):
@@ -391,7 +394,7 @@ def verify_pressure_routing(path, compiler, runtime, *, fixture_root=None):
     require(inputs["compiler"] == {"path": str(compiler.resolve(strict=True)), "sha256": digest(compiler)}
             and inputs["runtime"] == {"path": str(runtime.resolve(strict=True)), "sha256": digest(runtime)},
             "pressure compiler or archive bytes differ")
-    root = (path.parent / "tmp" if fixture_root is None else fixture_root).resolve(strict=True)
+    root = (fixture_directory(path.parent) if fixture_root is None else fixture_root).resolve(strict=True)
     output = complete["output"]
     require(attempt["output_path"] == complete["output_path"] == output["path"],
             "pressure output identity differs")

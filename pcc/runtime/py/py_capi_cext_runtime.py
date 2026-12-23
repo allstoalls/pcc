@@ -1215,6 +1215,7 @@ def PyObject_GenericSetAttr(o, name, value) -> int:
             if ptr_is_null(dict_obj):
                 return -1
             pcc_gc_store_ptr(o, dict_slot, dict_obj)
+            py_decref(dict_obj)  # the object keeps it
         py_dict_set(dict_obj, name, value)
         return 0
     py_raise_owned(py_exc_new(6, attr))  # PY_EXC_ATTRIBUTEERROR

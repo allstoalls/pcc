@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_reinterpret_pointer_casts import DEFERRED, INVALID, PROG
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_reinterpret_pointer_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_reinterpret_pointer_casts_at_both_optimization_levels(opt, tmp_path, monkeypatch):
     source = ('int main(){char a[1]={42};const char*p=a;'
               'const unsigned char*q=reinterpret_cast<const unsigned char*>(p);return *q;}')

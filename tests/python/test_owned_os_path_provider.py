@@ -184,16 +184,11 @@ def test_original_join_and_normpath_limits_remain_explicit():
     assert provider.path.join("a/", "b") == "a/b"
     assert provider.path.normpath("a/./b/../c") == "a/c"
     assert provider.path.normpath("/a/../../b") == "/b"
-    # These are retained source-provider differences, not changes introduced
-    # by the missing-entry completion. They require their own repair scope.
-    assert provider.path.join() == ""
     with pytest.raises(TypeError):
-        posixpath.join()
-    assert provider.path.normpath("//a//b") == "/a/b"
-    assert posixpath.normpath("//a//b") == "//a/b"
-    assert provider.path.commonpath(["/root", "relative"]) == ""
+        provider.path.join()
+    assert provider.path.normpath("//a//b") == posixpath.normpath("//a//b") == "//a/b"
     with pytest.raises(ValueError):
-        posixpath.commonpath(["/root", "relative"])
+        provider.path.commonpath(["/root", "relative"])
 
 
 @pytest.mark.parametrize("parts", (
@@ -218,7 +213,7 @@ def test_native_windows_join_matches_target_lexical_oracle(parts):
     assert calls == [parts]
 
 
-def test_native_windows_join_preserves_protocol_error_and_zero_argument_contract():
+def test_native_windows_join_preserves_protocol_errors_and_requires_a_path():
     provider = load_provider(native=True)
     provider._platform_name = "win32"
     events = []
@@ -236,7 +231,9 @@ def test_native_windows_join_preserves_protocol_error_and_zero_argument_contract
         return ntpath.join(*values)
 
     provider._path_join = helper
-    assert provider.path.join() == "" and events == []
+    with pytest.raises(TypeError):
+        provider.path.join()
+    assert events == []
     assert provider.path.join(Part(), "child") == ntpath.join("C:/base", "child")
     assert events == ["fspath", ("C:/base", "child")]
     with pytest.raises(NotImplementedError, match="bytes paths"):
@@ -265,7 +262,8 @@ def test_original_join_body_unchanged_outside_native_windows(native, platform):
     assert provider.path.join("a", "b", "c") == "a/b/c"
     assert provider.path.join("", "child") == "child"
     assert provider.path.join("base", "") == "base/"
-    assert provider.path.join() == ""
+    with pytest.raises(TypeError):
+        provider.path.join()
 
 
 def test_path_basics_join_uses_compiled_windows_provider(tmp_path):

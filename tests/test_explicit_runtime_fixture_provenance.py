@@ -76,7 +76,7 @@ def runtime_tree(tmp_path, monkeypatch):
     compiler = tmp_path / "pcc1"
     compiler.write_bytes(b"\x7fELFfixture-prefix-only")
     compiler.chmod(0o700)
-    monkeypatch.setenv("PCC_PATH_OWNERSHIP_COMPILER", str(compiler))
+    monkeypatch.setenv("PCC_CURRENT_PCC1", str(compiler))
     monkeypatch.setenv("PCC_PATH_OWNERSHIP_SOURCE_ROOT", str(source_root))
     return root
 

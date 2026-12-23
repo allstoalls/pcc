@@ -28,6 +28,7 @@ class NamespaceMemory(DictMemory):
         self.fail_write = False
         self.cleanup_error = False
         self.abc_inits = []
+        self.named = []
         self.subclass_inits = []
         self.ns.update({
             'c_ptr': object,
@@ -45,7 +46,10 @@ class NamespaceMemory(DictMemory):
             'py_class_new_runtime_layout': self.class_new,
             'py_frame_top': lambda: None,
             'py_class_init_abc': self.init_abc,
+            'py_class_set_names': self.set_names,
             'py_class_init_subclass': self.init_subclass,
+            # No base here has a metaclass that makes the class instead.
+            '_bases_hooked_metaclass': lambda bases: None,
             '_ptr_is_class': lambda value: isinstance(value, Object) and value.alive and value.tag == abi.PY_TYPE_CLASS,
             '_ptr_can_have_header': lambda value: isinstance(value, Object) and value.alive,
             # This model is the general slot protocol; the GC0 transaction
@@ -252,10 +256,18 @@ class NamespaceMemory(DictMemory):
             assert self.read(bases, index * 8).alive
         return self.make_class(name.value)
 
+    def set_names(self, cls):
+        # type.__new__ calls the values' __set_name__ first.
+        assert cls.alive and cls not in self.subclass_inits
+        assert self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields
+        self.named.append(cls)
+        return 0
+
     def init_subclass(self, cls):
         # type.__new__ calls the parent's __init_subclass__ once the
         # namespace is published and before ABCMeta's step.
         assert cls.alive and cls not in self.abc_inits
+        assert self.named[-1:] == [cls]
         assert self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields
         self.subclass_inits.append(cls)
         return 0

@@ -112,6 +112,7 @@ struct termios {
 #define _POSIX_VDISABLE 0xff
 #endif
 
+#define ECHO 0x0008
 #define TCSANOW 0
 #define TCSADRAIN 1
 #define TCOOFF 0

@@ -436,6 +436,11 @@ class DirectIndexedFunctionBuilder:
         )
         return self._append_metadata("alloca", dest_id, dest_id)
 
+    def is_alloca(self, value_ref: _ir.Value) -> bool:
+        """Whether a published alloca of this function defines ``value_ref``."""
+        value_id = value_ref._direct_value_id
+        return value_id >= 0 and self.seed.is_alloca_value(value_id)
+
     def publish_store(
         self,
         value_type,

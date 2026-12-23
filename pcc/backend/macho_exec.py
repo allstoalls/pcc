@@ -32,8 +32,9 @@ import sys
 from dataclasses import dataclass
 
 from pcc.unsafe import (
-    abi_constant, darwin_libsystem_symbol, free, load_i8, load_i32, load_i64,
-    load_ptr, malloc, null, ptr_is_null, store_i8, store_i32, store_i64,
+    abi_constant, darwin_libsystem_symbol, free, int_to_ptr, load_i8, load_i32,
+    load_i64, load_ptr, malloc, null, ptr_is_null, ptr_to_int, store_i8,
+    store_i32, store_i64,
 )
 
 from . import macho_spec as spec
@@ -482,6 +483,82 @@ def _pageoff12(word: int, byte_off: int) -> int:
             raise LinkError(f"scaled PAGEOFF12 imm {imm} out of range")
         return (word & ~(0xFFF << 10)) | (imm << 10)
     return _addimm12(word, byte_off)
+
+
+def _apply_native_text_rows(rows: bytes, runs, data: bytearray, address: int, names, sym_addr):
+    """Patch proven text rows with raw word stores; return the rows left over.
+
+    The native counterpart of ``macho_host_text.apply_defined_text_rows``. The
+    ordered-text proof makes every row name its own aligned word, so patches
+    commute. The rows returned keep the general loop's order: it still owns
+    imports, GOT relaxation, thunks and every diagnostic. None means nothing
+    was patched.
+    """
+    if (not _NATIVE_PATCH_WORDS or sys.byteorder != "little"
+            or type(rows) is not bytes or type(data) is not bytearray
+            or not ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset")))):
+        return None
+    symbol_count: int = len(names)
+    row_count: int = len(rows) // 12
+    size: int = len(data)
+    remaining = []
+    table: int = ptr_to_int(malloc(symbol_count * 8 + 8))
+    if table == 0:
+        raise MemoryError("text relocation target allocation failed")
+    try:
+        symbol: int = 0
+        while symbol < symbol_count:
+            target: int = sym_addr.get(names[symbol], -1)
+            store_i64(int_to_ptr(table), symbol * 8, target)
+            symbol += 1
+        rows_base: int = abi_constant("object.bytes.data_offset")
+        data_base: int = abi_constant("object.bytearray.data_offset")
+        position: int = len(runs)
+        while position > 0:
+            position -= 1
+            run = runs[position]
+            index: int = int(run[0])
+            stop: int = index + int(run[1])
+            if index < 0 or stop > row_count:
+                raise LinkError("text relocation run is outside its rows")
+            while index < stop:
+                cursor: int = rows_base + index * 12
+                offset: int = load_i32(rows, cursor) & 0xFFFFFFFF
+                symbol = load_i32(rows, cursor + 4) & 0xFFFFFFFF
+                kind: int = load_i8(rows, cursor + 11) & 0xFF
+                patched: int = 0
+                target = -1
+                if symbol < symbol_count and offset <= size - 4:
+                    target = load_i64(int_to_ptr(table), symbol * 8)
+                if target >= 0:
+                    word: int = load_i32(data, data_base + offset) & 0xFFFFFFFF
+                    if kind == 2:  # BRANCH26
+                        delta: int = target - address - offset
+                        if delta >= -0x8000000 and delta < 0x8000000 and (delta & 3) == 0:
+                            word = (word & 0xFC000000) | ((delta >> 2) & 0x03FFFFFF)
+                            patched = 1
+                    elif kind == 3:  # PAGE21
+                        pages: int = (target >> 12) - ((address + offset) >> 12)
+                        word = (word & 0x9F00001F) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5)
+                        patched = 1
+                    elif kind == 4:  # PAGEOFF12, scaled by a load or store's width
+                        low: int = target & 0xFFF
+                        scale: int = 0
+                        if (word & 0x3B000000) == 0x39000000:
+                            scale = word >> 30
+                            if (word & 0x04800000) == 0x04800000:
+                                scale = 4
+                        if (low & ((1 << scale) - 1)) == 0:
+                            word = (word & 0xFFC003FF) | ((low >> scale) << 10)
+                            patched = 1
+                    if patched != 0:
+                        store_i32(data, data_base + offset, word)
+                if patched == 0:
+                    remaining.append(index)
+                index += 1
+    finally:
+        free(int_to_ptr(table))
+    return remaining
 
 
 def _ldr_uimm12(word: int, value: int, scale: int) -> int:
@@ -1692,7 +1769,11 @@ def _prepare_executable_image(
                             obj, rows, ordered=True,
                         )
                     else:
-                        relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
+                        relocations = _apply_native_text_rows(
+                            rows, text_runs, out.data, out.addr, names_all, sym_addr,
+                        )
+                        if relocations is None:
+                            relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
                         import sys as execution_runtime
                         if execution_runtime.implementation.name == "cpython":
                             from .macho_host_text import apply_defined_text_rows

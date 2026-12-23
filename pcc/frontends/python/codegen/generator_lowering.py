@@ -67,6 +67,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
     mark_local_bound,
     prepare_generator_boundness,
 )
+from pcc.frontends.python.codegen.return_lowering import emit_return_handoff
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key
 from pcc.frontends.python.codegen.vthread_tcp_frame import TCP_ARGUMENTS, TCP_FIELDS
@@ -3590,15 +3591,7 @@ class GeneratorLoweringMixin:
                 take_slot = self.builder.load(shared["take"], name=self._fresh("gen.exit.take.load"))
             # A null slot takes nothing (pcc_gc_take_slot returns null): that
             # park returns its value instead.
-            taken = self.builder.call(
-                self.runtime["pcc_gc_take_slot"],
-                [take_slot],
-                name=self._fresh("gen.yield.owner"),
-            )
-            self._return_handoff_sites.append((
-                self.current_function, self.builder._block,
-                self.builder._block._instrs[-1],
-            ))
+            taken = emit_return_handoff(self, take_slot, self._fresh("gen.yield.owner"))
             if sole_owner is not None:
                 self.builder.ret(taken)
                 continue
@@ -3968,15 +3961,9 @@ class GeneratorLoweringMixin:
             if worker_timing:
                 sys.stderr.write("pcc frontend generator yield add-case done\n")
             if result_slot is not None:
-                value = self.builder.call(
-                    self.runtime["pcc_gc_take_slot"],
-                    [self._as_gc_ptr(result_slot)],
-                    name=self._fresh("gen.yield.owner"),
+                value = emit_return_handoff(
+                    self, self._as_gc_ptr(result_slot), self._fresh("gen.yield.owner"),
                 )
-                self._return_handoff_sites.append((
-                    self.current_function, self.builder._block,
-                    self.builder._block._instrs[-1],
-                ))
             self.builder.ret(value)
             self.builder.position_at_end(cont_bb)
         if resume_args_target is not None:

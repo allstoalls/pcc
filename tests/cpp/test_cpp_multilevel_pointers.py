@@ -43,6 +43,7 @@ def test_deep_pointer_rule_originals_have_byte_stable_owned_artifacts(name,sourc
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',CASES,ids=[x[0] for x in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_deep_pointer_rule_originals_match_real_cpp17_reference(name,source,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',source),),42)
 
@@ -55,6 +56,7 @@ def test_original_formerly_rejected_source_is_preserved(name,original,entry,resu
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,original,entry,result',ORIGINALS,ids=[x[0] for x in ORIGINALS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_formerly_rejected_source_matches_real_cpp17(name,original,entry,result,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',original),('entry.cpp',entry)),result)
 

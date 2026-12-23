@@ -282,9 +282,9 @@ def main() -> None:
                 if stdout != expected:
                     raise RuntimeError(f"native {program.name} printed {stdout!r}, expected {expected!r}")
         if os.name != "nt":
-            # The compiler's own tools compile on first use, from its package.
+            # The compiler's own tools are part of the executable.
             report = json.loads(_run([str(native), "inspect", str(output), "--json"], cwd=root,
-                                     env=environment, timeout=600))
+                                     env=environment, timeout=60))
             if report["kind"] != "executable" or any(
                 "libpython" in dependency["name"] for dependency in report["declared_dependencies"]
             ):

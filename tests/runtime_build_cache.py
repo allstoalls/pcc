@@ -5,8 +5,13 @@ builder's copied runtime directory/archive is reused when its explicit
 arguments and build-relevant environment are identical.  A failed builder is
 never cached.
 
-A failed source-addressed runtime build (``cached_pcc_python_runtime``)
-reports its compiler and linker diagnostics first and keeps the full Make
+``cached_pcc_python_runtime`` returns a snapshot of the runtime sources with
+the archive built from them. The snapshot's directory is named after
+everything the archive depends on and never changes. A new one starts from
+the compiled modules of the checkout's previous snapshot, and the owned
+builder compiles only those an edit affects (``runtime_step_records``).
+
+A failed build reports its compiler diagnostics first and keeps the full
 log in a file. A compiler diagnostic (``error: PCC-...``) is a property of
 the cache key's sources and compiler, so it is recorded for the rest of the
 pytest run: every other dependent test, in every xdist worker, fails with
@@ -17,6 +22,8 @@ recorded.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import ctypes
 import hashlib
 from functools import lru_cache, wraps
 import json
@@ -30,15 +37,21 @@ import sys
 import tempfile
 from typing import Callable, ParamSpec, TypeVar
 
-from pcc.backend.precise_stackmap import precise_stackmap_tables_enabled
+from pcc.backend.precise_stackmap import (
+    PRECISE_STACKMAP_TABLES_ENV,
+    precise_stackmap_tables_enabled,
+)
 from pcc.backend.self_backend_cache_identity import (
     self_backend_emitter_source_identity,
 )
+from pcc.frontends.python.owned_runtime_build import _RUNTIME_IR_OUTPUT_ENV
 from pcc.frontends.python.pipeline_runtime_archive import target_id, write_target_stamp
+from pcc.frontends.python.runtime_step_records import step_environment
 from pcc.tools.runtime_archive_provenance import (
     ProvenanceError,
     capi_inventory_path_for_archive,
     codegen_checksum,
+    manifest_codegen_staleness_reason,
     manifest_path_for_archive,
     verify_runtime_archive_manifest,
 )
@@ -66,10 +79,13 @@ _PCC_PY_ARCHIVE_ENV_KEYS = (
     "PCC_REFCOUNT_KIND",
     "PCC_IR_TO_OBJ_EMITTER",
 )
+# Settings of a test that say nothing about the archive it links. Every back
+# end and collector label uses the same one, and every runtime is threaded.
+_NOT_ARCHIVE_SETTINGS = ("PCC_BACKEND", "PCC_GC_BACKEND", "PCC_WITH_THREADS")
 
 _REPO_ROOT = Path(__file__).absolute().parents[1]
 _RUNTIME_DIR = _REPO_ROOT / "pcc" / "runtime"
-_PCC_RUNTIME_CACHE_MARKER_SCHEMA = "pcc.runtime-build-cache.v4"
+_PCC_RUNTIME_CACHE_MARKER_SCHEMA = "pcc.runtime-build-cache.v5"
 
 
 def _sha256_file(path: Path) -> str:
@@ -333,6 +349,25 @@ def _pcc_runtime_source_key(
     return digest.hexdigest()[:24]
 
 
+def _runtime_build_environment() -> dict[str, str]:
+    """What a runtime build runs with: this environment without the settings
+    that do not concern the archive, and the stack-map policy spelled out."""
+    environment = dict(os.environ)
+    for name in _NOT_ARCHIVE_SETTINGS:
+        environment.pop(name, None)
+    environment[PRECISE_STACKMAP_TABLES_ENV] = "1" if precise_stackmap_tables_enabled() else "0"
+    inherited = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = str(_REPO_ROOT) + (os.pathsep + inherited if inherited else "")
+    return environment
+
+
+def _runtime_build_settings() -> str:
+    """The part of ``_runtime_build_environment`` that a compile can depend on."""
+    environment = _runtime_build_environment()
+    names = {*step_environment(_RUNTIME_IR_OUTPUT_ENV), PRECISE_STACKMAP_TABLES_ENV}
+    return json.dumps({name: environment[name] for name in names if name in environment}, sort_keys=True)
+
+
 def _pcc_runtime_cache_key(
     pcc_bin: Path, *, variant: str, runtime_source: Path | None = None,
 ) -> str:
@@ -352,9 +387,8 @@ def _pcc_runtime_cache_key(
     # archive that the explicit-runtime fixture correctly rejects as stale.
     digest.update(b"\0codegen\0")
     digest.update(codegen_checksum().encode("ascii"))
-    # A table-enabled runtime emits different objects from the same compiler.
-    if precise_stackmap_tables_enabled():
-        digest.update(b"\0precise-stackmap-tables\0")
+    digest.update(b"\0settings\0")
+    digest.update(_runtime_build_settings().encode("utf-8"))
     return digest.hexdigest()[:24] + "-" + variant
 
 
@@ -488,11 +522,131 @@ def _admitted_runtime_view(explicit: str) -> Path:
         source = _REPO_ROOT / "pcc" / "runtime"
         links = {name: source / name for name in ("include", "py", "src")}
         links.update((path.name, path) for path in archive.parent.glob(archive.name + "*"))
-        links["build_py"] = archive.with_name(archive.name + ".objects")
+        # A Make build keeps its objects and IR in build_py beside the archive.
+        links.setdefault(archive.name + ".objects", archive.with_name("build_py"))
         for name, target in links.items():
             (root / name).symlink_to(target)
         _ADMITTED_VIEWS[explicit] = view
     return Path(_ADMITTED_VIEWS[explicit].name)
+
+
+try:
+    _clonefile = ctypes.CDLL(None).clonefile  # macOS: a copy that shares its blocks
+except (AttributeError, OSError, TypeError):
+    _clonefile = None
+
+
+def _copy_file(source: str, target: str) -> str:
+    if _clonefile is None or _clonefile(os.fsencode(source), os.fsencode(target), 0) != 0:
+        shutil.copy2(source, target)
+    return target
+
+
+@contextmanager
+def _exclusive_lock(path: Path):
+    with path.open("a", encoding="utf-8") as stream:
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover - POSIX test environment
+            fcntl = None
+        if fcntl is not None:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def _copy_runtime_sources(selected_runtime: Path, target: Path) -> None:
+    if target.exists():
+        _make_runtime_staging_writable(target)
+        shutil.rmtree(target)
+    shutil.copytree(
+        selected_runtime,
+        target,
+        ignore=shutil.ignore_patterns(
+            "_native",
+            "__pycache__",
+            "build",
+            "build_*",
+            ".pcc-runtime-build.lock",
+            "*.a",
+            "*.a.target",
+            "*.a.provenance.json",
+            "*.a.capi_syms",
+        ),
+        copy_function=_copy_file,
+    )
+    _make_runtime_staging_writable(target)
+
+
+def _copy_compiled_modules(previous: Path, archive: Path) -> None:
+    """Give a new build the modules compiled for ``previous``.
+
+    The builder compares each one with its record and today's inputs, so a
+    copy that is missing or incomplete costs time and nothing else.
+    """
+    objects = Path(str(archive) + ".objects")
+    try:
+        shutil.copytree(previous / objects.name, objects, copy_function=_copy_file)
+    except OSError:
+        shutil.rmtree(objects, ignore_errors=True)
+
+
+def _build_runtime_snapshot(
+    *, pcc_bin: Path, variant: str, key: str, selected_runtime: Path, work: Path,
+) -> Path:
+    """Build ``key``'s snapshot in ``work`` and return it, ready to publish.
+
+    ``work`` belongs to one checkout and one set of build settings, and the
+    caller holds its lock. A module's IR names its source file, so the sources
+    are compiled at the same path every time. The outputs go to a directory of
+    their own: a builder that outlives a killed test run cannot reach the
+    outputs of the next build.
+    """
+    for abandoned in work.glob("build-*"):
+        shutil.rmtree(abandoned, ignore_errors=True)
+    sources = work / "py_runtime"
+    _copy_runtime_sources(selected_runtime, sources)
+    if _pcc_runtime_cache_key(pcc_bin, variant=variant, runtime_source=sources) != key:
+        raise RuntimeBuildFailed("sources changed while their runtime was looked up; run the tests again")
+    work_runtime = Path(tempfile.mkdtemp(prefix="build-", dir=str(work))) / "py_runtime"
+    shutil.copytree(sources, work_runtime, copy_function=_copy_file)
+    work_archive = work_runtime / "libpy_runtime_pcc_py.a"
+    last_build = work / "last-build"
+    if last_build.is_file():
+        _copy_compiled_modules(work.parent / last_build.read_text(encoding="utf-8"), work_archive)
+    result = subprocess.run(
+        [
+            sys.executable, "-P", "-m", "pcc.frontends.python.owned_runtime_build",
+            "--runtime-dir", str(sources), "--output", str(work_archive),
+        ],
+        env=_runtime_build_environment(),
+        capture_output=True,
+        text=True,
+        timeout=1800,
+    )
+    if result.returncode != 0:
+        raise RuntimeBuildFailed(
+            _record_runtime_build_failure(work.parent, key, result.stdout + result.stderr)
+        )
+    verified = verify_runtime_archive_manifest(work_archive, runtime_root=work_runtime)
+    stale = manifest_codegen_staleness_reason(verified)
+    if stale:
+        raise RuntimeBuildFailed("the compiler changed during this test run; run it again: " + stale)
+    manifest_target = verified.get("target_triple")
+    if not isinstance(manifest_target, str):
+        raise ProvenanceError("runtime archive manifest target triple is missing")
+    expected_target = target_id(manifest_target)
+    write_target_stamp(str(work_archive), expected_target)
+    work_target = Path(str(work_archive) + ".target")
+    if (
+        not work_target.is_file()
+        or work_target.read_text(encoding="utf-8") != expected_target + "\n"
+    ):
+        raise OSError("failed to publish runtime target stamp")
+    return work_runtime
 
 
 def _cached_pcc_python_runtime(
@@ -519,105 +673,41 @@ def _cached_pcc_python_runtime(
     runtime = cache_root / key
     marker = runtime / (".pcc-" + variant + "-complete")
     archive = runtime / "libpy_runtime_pcc_py.a"
-    lock_path = cache_root / (key + ".lock")
 
-    with lock_path.open("a", encoding="utf-8") as lock_file:
-        try:
-            import fcntl
-        except ImportError:  # pragma: no cover - POSIX test environment
-            fcntl = None
-        if fcntl is not None:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-        staging_root: Path | None = None
-        try:
-            if _pcc_runtime_cache_is_complete(
-                runtime=runtime,
-                archive=archive,
-                marker=marker,
-                key=key,
-            ):
-                return runtime
-            recorded = _recorded_runtime_build_failure(cache_root, key)
-            if recorded is not None:
-                raise RuntimeBuildFailed(recorded)
-            require_native_provisioning_allowed()
-            if runtime.exists():
-                shutil.rmtree(runtime)
-            staging_root = Path(tempfile.mkdtemp(prefix=key + ".", dir=str(cache_root)))
-            work_runtime = staging_root / "py_runtime"
-            shutil.copytree(
-                selected_runtime,
-                work_runtime,
-                ignore=shutil.ignore_patterns(
-                    "_native",
-                    "__pycache__",
-                    "build",
-                    "build_*",
-                    "*.a",
-                    "*.a.target",
-                    "*.a.provenance.json",
-                    "*.a.capi_syms",
-                ),
-            )
-            _make_runtime_staging_writable(work_runtime)
-            # Module rules are independent (.py -> .ll -> .o); the archive
-            # recipe holds its own lock, so a bounded -j is safe and turns a
-            # ~15 minute serial cold build into a few minutes.
-            command = [
-                "make",
-                "-C",
-                str(work_runtime),
-                "-j" + str(min(8, os.cpu_count() or 1)),
-                f"PCC={pcc_bin}",
-                f"PYTHON={sys.executable}",
-                f"PCC_REPO_ROOT={_REPO_ROOT}",
-            ]
-            command.append("PCC_WITH_THREADS=1")
-            command.append("libpy_runtime_pcc_py.a")
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=900,
-            )
-            if result.returncode != 0:
-                raise RuntimeBuildFailed(
-                    _record_runtime_build_failure(
-                        cache_root, key, result.stdout + result.stderr
-                    )
-                )
-            work_archive = work_runtime / archive.name
-            verified = verify_runtime_archive_manifest(
-                work_archive,
-                runtime_root=work_runtime,
-            )
-            manifest_target = verified.get("target_triple")
-            if not isinstance(manifest_target, str):
-                raise ProvenanceError(
-                    "runtime archive manifest target triple is missing"
-                )
-            expected_target = target_id(manifest_target)
-            write_target_stamp(str(work_archive), expected_target)
-            work_target = Path(str(work_archive) + ".target")
-            if (
-                not work_target.is_file()
-                or work_target.read_text(encoding="utf-8")
-                != expected_target + "\n"
-            ):
-                raise OSError("failed to publish runtime target stamp")
-            _write_pcc_runtime_cache_marker(
-                work_runtime / marker.name,
-                key=key,
-                archive=work_archive,
-            )
-            os.replace(work_runtime, runtime)
-            _clear_runtime_build_failure(cache_root, key)
+    with _exclusive_lock(cache_root / (key + ".lock")):
+        if _pcc_runtime_cache_is_complete(
+            runtime=runtime,
+            archive=archive,
+            marker=marker,
+            key=key,
+        ):
             return runtime
-        finally:
-            if staging_root is not None:
-                shutil.rmtree(staging_root, ignore_errors=True)
-            if fcntl is not None:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        recorded = _recorded_runtime_build_failure(cache_root, key)
+        if recorded is not None:
+            raise RuntimeBuildFailed(recorded)
+        require_native_provisioning_allowed()
+        if runtime.exists():
+            shutil.rmtree(runtime)
+        owner = str(_REPO_ROOT.resolve()) + "\0" + _runtime_build_settings()
+        work = cache_root / ("work-" + hashlib.sha256(owner.encode("utf-8")).hexdigest()[:24])
+        work.mkdir(exist_ok=True)
+        with _exclusive_lock(work / "lock"):
+            try:
+                work_runtime = _build_runtime_snapshot(
+                    pcc_bin=pcc_bin, variant=variant, key=key, selected_runtime=selected_runtime, work=work,
+                )
+                _write_pcc_runtime_cache_marker(
+                    work_runtime / marker.name,
+                    key=key,
+                    archive=work_runtime / archive.name,
+                )
+                os.replace(work_runtime, runtime)
+                (work / "last-build").write_text(key, encoding="utf-8")
+            finally:
+                for finished in work.glob("build-*"):
+                    shutil.rmtree(finished, ignore_errors=True)
+        _clear_runtime_build_failure(cache_root, key)
+        return runtime
 
 
 def runtime_source_root(archive: Path) -> Path:

@@ -1342,6 +1342,18 @@ class MethodCallExpressionLoweringMixin:
             return self.builder.load(output, name=self._fresh(label + ".output"))
         return self._take_slot_call_root(output)
 
+    def _cls_is_the_receiving_class(self, current_class) -> bool:
+        """Whether ``cls`` is the parameter through which the function being
+        lowered received its class: ``current_class`` or a subclass."""
+        function = getattr(self, "current_func_def", None)
+        if function is None or not function.args or function.args[0].name != "cls":
+            return False
+        if (function.name not in ("__new__", "__init_subclass__", "__class_getitem__")
+                and current_class.method_kinds.get(function.name) != "classmethod"):
+            return False
+        from pcc.frontends.python.pipeline_exports import scope_binding_counts
+        return "cls" not in scope_binding_counts(function.body, (), False)
+
     def _emit_method_call(self, expr: Call) -> ir.Value:
         """Lower ``obj.method(args)`` using the class method registry.
 
@@ -1353,36 +1365,6 @@ class MethodCallExpressionLoweringMixin:
         """
         attr = expr.func
         assert isinstance(attr, Attr)
-
-        if (
-            attr.name == "__call__"
-            and _method_is_name(attr.obj)
-            and _method_ident(attr.obj) == "type"
-            and len(expr.args) >= 1
-        ):
-            callable_obj = self._emit_as_object(expr.args[0])
-            call_args = expr.args[1:]
-            kwdict_unpack = self._split_starstar_kwargs_unpack(call_args)
-            arg_exprs = call_args
-            kwargs_expr = None
-            if kwdict_unpack is not None:
-                arg_exprs, kwargs_expr = kwdict_unpack
-            args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-            kwargs_obj = self._emit_dynamic_call_kwargs_object(
-                expr.kwargs,
-                kwargs_expr,
-                self._expr_span_or_none(expr),
-            )
-            result = self.builder.call(
-                self.runtime["py_obj_call"],
-                [callable_obj, args_tuple, kwargs_obj],
-                name=self._fresh("type.call"),
-            )
-            self._gc_release(args_tuple)
-            if expr.kwargs:
-                self._gc_release(kwargs_obj)
-            self._emit_post_call_err_check(self._expr_span_or_none(expr))
-            return result
 
         if (
             attr.name == "__new__"
@@ -2349,12 +2331,11 @@ class MethodCallExpressionLoweringMixin:
                         park_expr=expr,
                     )
 
-        # Case 1b: ``cls.method(...)`` inside a ``@classmethod`` body.
-        # ``cls`` is the class the caller used, which can be a subclass of
-        # this one: a classmethod gets that value, a staticmethod drops it.
-        # In a metaclass's ordinary method ``cls`` is a class made by the
-        # metaclass, whose own attributes come before the metaclass's: only
-        # the run-time lookup finds the right one.
+        # Case 1b: ``cls.method(...)``. In a classmethod ``cls`` is the class
+        # the call came through, often a subclass of the one with this body,
+        # and a classmethod called on it receives that same class. Any other
+        # ``cls``, such as the receiver of a metaclass method, is a value like
+        # any other, and a plain function read from a class is not bound.
         if (
             current_class is not None
             and _method_is_name(attr.obj)
@@ -2362,12 +2343,10 @@ class MethodCallExpressionLoweringMixin:
         ):
             method_info = self._resolve_method_mro(current_class.name, attr.name)
             if method_info is not None:
-                if (
-                    (getattr(self, "current_method_kind", None) or "instance") == "instance"
-                    or self.class_lowering.method_overridden_by_subclass(
-                        current_class, attr.name
-                    )
-                ):
+                kind = method_info.method_kinds.get(attr.name, "instance")
+                if (kind not in ("static", "classmethod")
+                        or not self._cls_is_the_receiving_class(current_class)
+                        or self.class_lowering.method_overridden_by_subclass(current_class, attr.name)):
                     return self._emit_callable_attribute_call(
                         attr.obj,
                         attr.name,
@@ -2376,9 +2355,8 @@ class MethodCallExpressionLoweringMixin:
                         expr.span,
                         call_expr=expr,
                     )
-                kind = method_info.method_kinds.get(attr.name, "instance")
+                method_fn = method_info.methods[attr.name]
                 if kind == "static":
-                    method_fn = method_info.methods[attr.name]
                     return self._emit_static_method_call(
                         method_fn,
                         method_info,
@@ -2387,27 +2365,15 @@ class MethodCallExpressionLoweringMixin:
                         kwargs=expr.kwargs,
                         park_expr=expr,
                     )
-                if kind == "classmethod":
-                    method_fn = method_info.methods[attr.name]
-                    return self._emit_direct_method_call(
-                        method_fn,
-                        self._emit_expr(attr.obj),
-                        method_info,
-                        attr.name,
-                        expr.args,
-                        kwargs=expr.kwargs,
-                        park_expr=expr,
-                    )
-                # An instance method read through the class is the plain
-                # function: the first argument is its ``self``.
-                method_fn = method_info.methods[attr.name]
-                return self._emit_static_method_call(
+                return self._emit_direct_method_call(
                     method_fn,
+                    self._emit_direct_method_receiver(attr.obj, method_info, attr.name),
                     method_info,
                     attr.name,
                     expr.args,
                     kwargs=expr.kwargs,
                     park_expr=expr,
+                    receiver_expr=attr.obj,
                 )
 
         # Case 2: ``ClassName.method(...)`` — direct static/classmethod

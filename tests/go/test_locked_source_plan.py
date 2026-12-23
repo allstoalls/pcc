@@ -63,6 +63,7 @@ def test_public_compiler_keeps_explicit_supply_and_default_no_host_fallback(monk
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_full_verified_nonruntime_source_snapshot_produces_real_owned_elf_and_native_reference(tmp_path,monkeypatch):
     root=tmp_path/'release';recipe=tiny(root)
     with monkeypatch.context() as denied:

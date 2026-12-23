@@ -104,5 +104,6 @@ def test_compound_assignment_does_not_erase_unimplemented_dependencies(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_compound_assignment_executes_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)

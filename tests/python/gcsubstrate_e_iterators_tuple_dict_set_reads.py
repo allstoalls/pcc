@@ -3,7 +3,126 @@
 Split from ``test_gc_threading_substrate.py``; collected only through
 that facade so pytest node ids stay stable.
 """
+import re as _re
+
 from _gc_substrate_common import *  # noqa: F401,F403
+from tests.python.runtime_body_model import load_functions as _load_functions
+from tests.python.test_set_binary_result_roots import BinaryMemory as _BinaryMemory
+from tests.python.test_set_call_slot_roots import (
+    Block as _Block,
+    Collision as _Collision,
+    Object as _Object,
+)
+
+
+class _SharedSet(_BinaryMemory):
+    """Runs py_set.py's public entry points on one set that other threads use.
+
+    The set may change only under its lock: the graph lock, or in container
+    mode the set's own lock. Its table and counters must agree whenever a
+    lock is released, before a removed key is dropped, and while user code
+    runs, because another thread or a finalizer can look at the set then.
+    """
+
+    def __init__(self, values, container_mode):
+        super().__init__("none")
+        self.target = None
+        self.mode.fields[0] = container_mode
+        self.releases = 0
+        self.at_finish = []
+        flags = {"pcc_gc_refcount_atomic": 1, "pcc_gc_foreign_lease_active": 0,
+                 "pcc_diagnostics_runtime_log_fast_state": 0}
+        words = {name: _Block() for name in flags}
+        for name, value in flags.items():
+            words[name].fields[0] = value
+        global_addr = self.ns["global_addr"]
+        self.ns.update(
+            global_addr=lambda name: words[name] if name in words else global_addr(name),
+            atomic_load_i64=lambda ptr, offset, _order: self.read(ptr, offset),
+            pcc_gc_try_init_ptr_locked=self.try_init,
+        )
+        _load_functions(RUNTIME_DIR / "py" / "py_set.py",
+                        ["py_set_add", "py_set_contains", "py_set_remove"], self.ns)
+        self.target = self.wrap(values)
+
+    def run(self, entry, key):
+        result = self.ns[entry](self.target, self.wrap(key))
+        assert self.error is None and not self.frames
+        assert self.depth == 0 and not self.container_held
+        assert self.target.leases == 0
+        self.check()
+        return result
+
+    def check(self):
+        words, entries = self.target.fields, self.target.fields[40].fields
+        slots = [(entries.get(index * 16), entries.get(index * 16 + 8))
+                 for index in range(words[24])]
+        live = [(hash_value, key) for hash_value, key in slots
+                if key is not None and key is not self.dummy]
+        assert words[16] == len(live), "size"
+        assert words[32] == sum(key is not None for _hash, key in slots), "fill"
+        for hash_value, key in live:
+            assert hash_value == hash(key.value if isinstance(key, _Object) else key), "hash"
+
+    def replace_table(self, values):
+        """Another thread's finished transaction."""
+        fresh = self.wrap(values)
+        for offset in (16, 24, 32, 40):
+            self.target.fields[offset] = fresh.fields[offset]
+
+    def write(self, ptr, offset, value):
+        block, _offset = self.location(ptr, offset)
+        if self.target is not None and (block is self.target or block is self.target.fields[40]):
+            if self.mode.fields[0] != 0:
+                assert self.container_held == [self.target], "changed without the set's lock"
+            else:
+                assert self.depth > 0, "changed without the graph lock"
+        super().write(ptr, offset, value)
+
+    def container_lock(self, objs):
+        # An add or contains of an int or str holds this lock alone. The
+        # other commits need the graph lock too (Memory.plan_commit).
+        assert not self.container_held
+        self.container_held = objs
+
+    def container_unlock(self, objs):
+        super().container_unlock(objs)
+        self.releases += 1
+        self.check()
+
+    def unlock(self):
+        assert not self.container_held
+        super().unlock()
+        self.releases += 1
+        self.check()
+
+    def try_init(self, field, source):
+        assert self.read(field, 0) is None
+        value = self.read(source, 0)
+        if isinstance(value, _Object):
+            value.refs += 1
+        self.write(field, 0, value)
+        return 1
+
+    def plan_finish(self, plan):
+        assert not self.container_held
+        self.check()
+        self.at_finish.append(self.values(self.target))
+        super().plan_finish(plan)
+
+    def user_code(self, *operands):
+        if any(isinstance(operand, _Object) for operand in operands):
+            assert self.target.leases > 0, "the set is not rooted"
+            assert self.depth == 0 and not self.container_held
+            self.check()
+
+    def hash(self, obj):
+        self.user_code(obj)
+        return super().hash(obj)
+
+    def equal(self, lhs, rhs):
+        self.user_code(lhs, rhs)
+        return super().equal(lhs, rhs)
 
 
 def test_py_obj_next_roots_internal_iterator_state_across_call_and_equality():
@@ -44,77 +163,71 @@ def test_dict_get_contains_use_rooted_restartable_hash_equality_lookup():
 
 
 def test_set_contains_uses_rooted_restartable_hash_equality_lookup():
+    # The model fails when an operand has no lease while __hash__ or __eq__
+    # runs. All keys here share one hash.
+    for container_mode in (0, 1):
+        # The comparison with 1 replaces the table. Probing on in the old
+        # table would miss 2, which is now in the first slot.
+        shared = _SharedSet({_Collision(1)}, container_mode)
+        shared.on_equal = lambda: shared.replace_table({_Collision(2)})
+        assert shared.run("py_set_contains", _Collision(2)) == 1
+        assert shared.on_equal is None
 
-    py_source = (RUNTIME_DIR / "py" / "py_set.py").read_text(encoding="utf-8")
-    py_read = py_source.split(
-        "def _set_lookup_rooted(s, item, mode: int, hash_val: int, "
-        "hash_known: int) -> int:",
-        1,
-    )[1].split("def _rehash_find_empty_slot", 1)[0]
-    # The legacy ABI now enters the same leased lookup as variadic methods.
-    assert "return _set_scalar_rooted(s, item, mode, hash_val, hash_known)" in py_read
-    scalar = py_source.split("def _set_scalar_rooted(", 1)[1].split("def _set_pop_owned(", 1)[0]
-    # Before it, a tagged int or an exact str has one transaction without a callback.
-    held = scalar.index("_set_hold_binary_operands(")
-    guard = scalar.index("if hash_known == 0:", held)
-    hashed = scalar.index("hash_value = py_obj_hash(_set_call_load(slots, 7))", guard)
-    lookup = scalar.index("_set_call_lookup(slots, tokens, 0, hash_value, mode)", hashed)
-    assert held < guard < hashed < lookup
-    core = py_source.split("def _set_call_lookup(", 1)[1].split("def _set_call_bulk_register", 1)[0]
-    candidate = core.index("_set_call_copy_prepare(")
-    unlock = core.index("_set_graph_table_unlock(", candidate)
-    eq = core.index("py_obj_eq(_set_call_load(slots, 9), _set_call_load(slots, 7))", unlock)
-    lock = core.index("_set_graph_table_lock(", eq)
-    stable = core.index("load_i64(entries, capacity * 16) != version", lock)
-    assert candidate < unlock < eq < lock < stable
+        # The equal key is removed while it is compared.
+        shared = _SharedSet({_Collision(1)}, container_mode)
+        shared.on_equal = lambda: shared.replace_table(set())
+        assert shared.run("py_set_contains", _Collision(1)) == 0
+        assert shared.on_equal is None
 
 
 def test_set_remove_commits_tombstone_and_size_before_decref_finish():
-
-    py_source = (RUNTIME_DIR / "py" / "py_set.py").read_text(encoding="utf-8")
-    py_remove = py_source.split("def _set_remove_rooted_slot(", 1)[1].split(
-        "def _set_lookup_rooted", 1
-    )[0]
-    plan = py_remove.index("pcc_gc_store_ptr_plan_init")
-    lock = py_remove.index("_set_graph_table_lock(", plan)
-    commit = py_remove.index("pcc_gc_store_ptr_plan_commit_sentinel_aware_locked", lock)
-    size = py_remove.index('atomic_store_i64(s, 16, size - 1, "release")', commit)
-    unlock = py_remove.index("_set_graph_table_unlock(", size)
-    finish = py_remove.index("pcc_gc_store_ptr_plan_finish", unlock)
-    assert plan < lock < commit < size < unlock < finish
+    for container_mode in (0, 1):
+        for key in (_Collision(2), 7):
+            shared = _SharedSet({_Collision(1), key}, container_mode)
+            assert shared.run("py_set_remove", key) == 0
+            # Finish drops the removed key and can run its finalizer, which
+            # must find the set without the key and unlocked.
+            assert shared.at_finish == [{_Collision(1)}]
+            size, fill = shared.target.fields[16], shared.target.fields[32]
+            assert (size, fill) == (1, 2), "the slot keeps a tombstone"
 
 
 def test_set_add_commits_key_hash_and_counters_under_graph_lock():
-
-    py_source = (RUNTIME_DIR / "py" / "py_set.py").read_text(encoding="utf-8")
-    lookup = py_source.split("def _set_call_lookup(", 1)[1].split("def _set_call_bulk_register(", 1)[0]
-    lock = lookup.index("_set_graph_table_lock(")
-    prepare = lookup.index("_set_call_insert_prepare(", lock)
-    unlock = lookup.index("_set_graph_table_unlock(", prepare)
-    finish = lookup.index("_set_call_insert_finish(", unlock)
-    assert lock < prepare < unlock < finish
-    insert = py_source.split("def _set_call_insert_prepare(", 1)[1].split("def _set_call_insert_finish(", 1)[0]
-    plan = insert.index("pcc_gc_store_ptr_plan_init")
-    commit = insert.index("pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(", plan)
-    entry_hash = insert.index("store_i64(entries, position * 16, hash_value)", commit)
-    size = insert.index('atomic_store_i64(s, 16, load_i64(s, 16) + 1, "release")', entry_hash)
-    fill = insert.index("store_i64(s, 32, load_i64(s, 32) + 1)", size)
-    assert plan < commit < entry_hash < size < fill
-    assert "_set_graph_table_unlock(" not in insert[:fill]
-
+    # An int takes the one-transaction path, the other key the rooted one.
+    for container_mode in (0, 1):
+        for key in (_Collision(2), 7):
+            shared = _SharedSet({_Collision(1)}, container_mode)
+            shared.run("py_set_add", key)
+            assert shared.values(shared.target) == {_Collision(1), key}
+            assert shared.releases > 0
+            # A second add after a removal takes the tombstone: fill stays.
+            assert shared.run("py_set_remove", key) == 0
+            shared.run("py_set_add", key)
+            assert shared.values(shared.target) == {_Collision(1), key}
+            assert shared.target.fields[32] == 2
 
 
 def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
-    sources = [
-        RUNTIME_DIR / "py" / "py_capi_contextvar_runtime.py",
-        RUNTIME_DIR / "py" / "py_capi_seqiter_runtime.py",
-        RUNTIME_DIR / "py" / "py_capi_slice_runtime.py",
-    ]
-    for path in sources:
-        source = path.read_text(encoding="utf-8")
-        assert "4611686018427387904" in source
-        assert "0x1000000" not in source
-    fake_python = (
-        REPO_ROOT / "utils" / "fake_libc_include" / "Python.h"
-    ).read_text(encoding="utf-8")
-    assert "#define PCC_TPFLAGS_MANAGED_DEALLOC (1UL << 62)" in fake_python
+    header = (REPO_ROOT / "utils" / "fake_libc_include" / "Python.h").read_text(encoding="utf-8")
+    flags = {name: 1 << int(shift) for name, shift in
+             _re.findall(r"#define (P\w+_TPFLAGS_\w+) \(1UL << (\d+)\)", header)}
+    managed = flags["PCC_TPFLAGS_MANAGED_DEALLOC"]
+    assert managed == 1 << 62
+    # The runtime's own extension types publish the flag. Deallocation does
+    # not depend on it: tp_dealloc runs for every extension type, as in
+    # CPython (test_pcc_native_extension_loader.py runs both kinds).
+    for name in ("contextvar", "seqiter", "slice"):
+        words = {}
+
+        def store(_type, offset, value):
+            words[offset] = value
+
+        namespace = {
+            "global_addr": str, "cstr": str, "function_addr": str,
+            "load_i64": lambda _type, _offset: 0, "store_i64": store, "store_ptr": store,
+            "pcc_capi_cext_tag_for": lambda _type: 0, "_fill_methods": lambda: None,
+        }
+        _load_functions(RUNTIME_DIR / "py" / f"py_capi_{name}_runtime.py", [f"_{name}_type"], namespace)
+        namespace[f"_{name}_type"]()
+        expected = flags["Py_TPFLAGS_READY"] | flags["Py_TPFLAGS_HAVE_GC"] | managed
+        assert words[176] == expected, name

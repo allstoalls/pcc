@@ -47,3 +47,13 @@ struct sockaddr_in6 {
 };
 
 #endif
+
+#if defined(__APPLE__)
+#define IPPROTO_IP 0
+#define IPPROTO_TCP 6
+#define IPPROTO_UDP 17
+#define IPPROTO_IPV6 41
+#define IPV6_V6ONLY 27
+#define INADDR_ANY 0x00000000U
+#define INADDR_LOOPBACK 0x7f000001U
+#endif

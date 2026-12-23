@@ -11,6 +11,10 @@ PLATFORM_MACHINE_ABIS = {
     # Owned C startup/lifecycle: exact finite raw-pointer and i32 boundaries.
     "exit": ("(c_int32,)", "c_void"),
     "fflush": ("(c_ptr,)", "c_int32"),
+    # Owned numeric leaves behind the Windows C library's float functions.
+    "ceil": ("(c_double,)", "c_double"),
+    "fabs": ("(c_double,)", "c_double"),
+    "trunc": ("(c_double,)", "c_double"),
     # Standard caller-buffer getcwd: borrowed raw buffer or NULL with errno.
     # Linux/Windows provide owned leaves; Darwin uses the named libSystem ABI.
     "getcwd": ("(c_ptr,c_size_t)", "c_ptr"),
@@ -65,6 +69,7 @@ PLATFORM_MACHINE_ABIS = {
     'GetExitCodeProcess': ('(c_ptr,c_ptr)', 'c_int'),
     'GetFileAttributesExW': ('(c_ptr,c_int,c_ptr)', 'c_int'),
     'GetFileAttributesW': ('(c_ptr,)', 'c_int'),
+    'GetFileInformationByHandle': ('(c_ptr,c_ptr)', 'c_int'),
     'GetFileInformationByHandleEx': ('(c_ptr,c_int,c_ptr,c_int)', 'c_int'),
     'GetFileType': ('(c_ptr,)', 'c_int'),
     'GetFinalPathNameByHandleW': ('(c_ptr,c_ptr,c_int,c_int)', 'c_int'),
@@ -129,6 +134,8 @@ PLATFORM_MACHINE_ABIS = {
     'pcc_platform_abort': ('()', 'c_void'),
     'pcc_platform_env_init': ('(c_ptr,)', 'c_int'),
     'pcc_platform_getenv': ('(c_ptr,)', 'c_ptr'),
+    'pcc_platform_setenv': ('(c_ptr,c_ptr,c_int64)', 'c_int64'),
+    'pcc_platform_unsetenv': ('(c_ptr,)', 'c_int64'),
     'pcc_platform_wall_time_us': ('()', 'c_int64'),
     'pcc_time_breakdown': ('(c_int64,c_int64,c_int64,c_ptr,c_ptr)', 'c_int64'),
     'pcc_time_days_from_civil': ('(c_int64,c_int64,c_int64)', 'c_int64'),

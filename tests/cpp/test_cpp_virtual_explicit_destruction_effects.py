@@ -26,6 +26,7 @@ def source_for(base_body, exception_specification=""):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_virtual_explicit_closed_destructor_executes_final_overrider(tmp_path):
     units = (("closed.cpp", source_for("*total=*total*10+2;")),)
     binary = tmp_path / "owned"
@@ -36,6 +37,7 @@ def test_virtual_explicit_closed_destructor_executes_final_overrider(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_virtual_explicit_helper_needs_no_effect_proof_for_nonthrowing_d1(tmp_path):
     units = (("helper.cpp", source_for("mark(total);")),)
     reference = compile_reference_with_new(units, tmp_path / "reference")
@@ -65,6 +67,7 @@ def source_for_internal_helper(specifier, effect, exception_specification=""):
 @pytest.mark.integration
 @pytest.mark.parametrize("specifier", ("", "virtual"))
 @pytest.mark.parametrize("exception_specification", ("", "noexcept(false)"))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_explicit_destructor_executes_proved_internal_leaf_call(tmp_path, specifier, exception_specification):
     # The virtual case names a final destructor, so no unknown override can
     # acquire the static owner's proof. Nonvirtual destruction is already a
@@ -91,6 +94,7 @@ INTERNAL_HELPERS = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("specifier", "effect", "extra"), INTERNAL_HELPERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_explicit_destructor_allows_external_callees_and_open_overrides(tmp_path, specifier, effect, extra):
     units = (("unproved.cpp", source_for_internal_helper(specifier, effect)),) + extra
     binary = tmp_path / "owned"
@@ -124,6 +128,7 @@ def late_member_source(member_body, exception_specification=""):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("exception_specification", ("", "noexcept(false)"))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_late_nonvirtual_member_leaf_effect_has_a_real_definition(tmp_path, exception_specification):
     # Both the destructor definition and its call precede the helper
     # definition. Admission depends on its exact bound TU identity.
@@ -144,6 +149,7 @@ LATE_MEMBERS = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize("body,extra", LATE_MEMBERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_d1_member_effects_can_resolve_across_translation_units(tmp_path, body, extra):
     units = (("no-proof.cpp", late_member_source(body)), ("extra.cpp", extra))
     binary = tmp_path / "owned"
@@ -183,6 +189,7 @@ def recursive_member_source(body, exception_specification=""):
     "void O::right(int n){left(n);}",
 ], ids=("self", "mutual"))
 @pytest.mark.parametrize("exception_specification", ("", "noexcept(false)"))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_recursive_direct_member_component_matches_cpp17(tmp_path, members, exception_specification):
     units = (("recursive.cpp", recursive_member_source(members, exception_specification)),)
     binary = tmp_path / "owned"
@@ -202,6 +209,7 @@ RECURSIVE_MEMBERS = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize("members,extra", RECURSIVE_MEMBERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_recursive_member_component_can_resolve_outgoing_edges(tmp_path, members, extra):
     units = (("unproved-recursion.cpp", recursive_member_source(members)), ("extra.cpp", extra))
     binary = tmp_path / "owned"
@@ -219,6 +227,7 @@ def test_potentially_throwing_recursive_member_component_keeps_unknown_edges_gat
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_open_virtual_explicit_destructor_can_select_override_in_another_tu(tmp_path):
     header = PREFIX + (
         "struct Base{Base(int*p):out(p){}int*out;virtual ~Base();};"

@@ -4560,6 +4560,7 @@ py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
 py_obj_ge = extern("py_obj_ge", (c_ptr, c_ptr), c_int64)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_format = extern("py_obj_format", (c_ptr, c_ptr), c_ptr)
 
 
@@ -5153,6 +5154,9 @@ def _str_member_special(operation: int, text, args):
     spec = _member_text_arg(value, cstr("__format__() argument must be str, not "), cstr(""))
     if ptr_is_null(spec) != 0:
         return null()
+    if py_str_byte_len(spec) == 0:
+        # An empty spec is str(self), so a subclass's __str__ answers.
+        return py_obj_str(_member_arg(args, 0))
     return py_obj_format(text, spec)
 
 

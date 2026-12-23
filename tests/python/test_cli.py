@@ -47,7 +47,7 @@ def test_python_m_help_does_not_import_click():
     assert "click blocked" not in result.stderr
 
 
-def test_installed_cli_launcher_help_does_not_import_click():
+def test_installed_cli_launcher_help_does_not_import_click(host_compiler):
     repo_root = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )

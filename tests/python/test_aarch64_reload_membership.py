@@ -25,6 +25,9 @@ from tests.c.test_self_backend_aarch64_regalloc import (
     _scan_reuse_function,
 )
 
+# These tests read the table that objects carry on request.
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 def _list_note(func, plan):
     """The pre-index first-seen algorithm, including the packed projection."""

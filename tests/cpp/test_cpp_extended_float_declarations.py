@@ -31,6 +31,7 @@ def test_original_extended_declaration_has_real_ir_type_not_double(owned_only):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_extended_declaration_matches_real_cpp17(tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,UNITS,42)
 
@@ -43,6 +44,7 @@ def test_extended_type_only_originals_are_byte_stable(name,source,owned_only):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',CASES,ids=[x[0] for x in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_extended_type_only_originals_match_real_cpp17(name,source,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',source),),42)
 
@@ -78,6 +80,7 @@ def test_x86_linux_extended_array_members_use_real_elf_storage(owned_only):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_x86_linux_extended_array_members_match_cpp17(tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, (("extended_array.cpp", ARRAY_STORAGE),), 42)
 

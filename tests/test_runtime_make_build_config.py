@@ -307,6 +307,18 @@ def test_make_recovers_missing_receipt_with_non_dry_run_flags(tmp_path, flags):
     )
 
 
+def test_make_and_the_owned_builder_turn_off_the_same_automatic_polls():
+    # Read from the rules, so the modules of every target count. Make refuses
+    # to build the GC pressure module (first lines of the Makefile).
+    makefile = (ROOT / "pcc/runtime/Makefile").read_text(encoding="utf-8")
+    without_polls = set()
+    for rule in re.split(r"\n(?=\$\(OBJDIR_PY\)/)", makefile):
+        targets, _, recipe = rule.partition(":")
+        if "PCC_IMPLICIT_THREAD_SAFEPOINTS=0" in recipe:
+            without_polls.update(re.findall(r"\$\(OBJDIR_PY\)/(\w+)\.o", targets))
+    assert without_polls | {"freestanding_gc_pressure"} == set(owned._NO_IMPLICIT_POLL_MODULES)
+
+
 @pytest.mark.parametrize("threads, refcount", [(True, "atomic"), (True, "local")])
 def test_real_make_recipes_record_archive_configuration(tmp_path, monkeypatch, threads, refcount):
     # Native archive tools consume native objects, including Mach-O on macOS.

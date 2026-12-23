@@ -129,8 +129,8 @@ PROGRAMS = {
         'int main(void){printf("%d\\n",f());return 0;}',
         '1082\n'),
     "unroll-long": (
-        'long f(void){long s=0;for(long i=1;i<4;i++){s+=i<<33;}return s;}\n'
-        'int main(void){printf("%ld\\n",f());return 0;}',
+        'long long f(void){long long s=0;for(long long i=1;i<4;i++){s+=i<<33;}return s;}\n'
+        'int main(void){printf("%lld\\n",f());return 0;}',
         '51539607552\n'),
     "del-empty": (
         'int f(void){for(unsigned char i=0;i<200;i++){}return 4;}\n'
@@ -237,7 +237,7 @@ PROGRAMS = {
         'int main(void){printf("%d %d %d\\n",f(3),f(9),g());return 0;}',
         '409 9 5\n'),
     "nested-same-name": (
-        'int h(int n){int s=0;for(int i=0;i<2;i++)for(int i=0;i<3;i++)s+=i;for(long i=0;i<3;\n'
+        'int h(int n){int s=0;for(int i=0;i<2;i++)for(int i=0;i<3;i++)s+=i;for(long long i=0;i<3;\n'
         '    i++)s+=sizeof i;return s+n;}\n'
         'int main(void){printf("%d\\n",h(1));return 0;}',
         '31\n'),

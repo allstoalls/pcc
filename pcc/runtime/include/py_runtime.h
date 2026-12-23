@@ -2302,13 +2302,10 @@ void py_exc_append_frame(PyObject *exc,
                          const char *func_name,
                          const char *filename,
                          int32_t line);
-void py_exc_append_frame_indexed(PyObject *exc,
-                                 const char *func_name,
-                                 const char *filename,
-                                 const int32_t *lines,
-                                 const char *const *sources,
-                                 const int64_t *carets,
-                                 int32_t index);
+/* Append the frame the current exception leaves. `site` is the function's
+ * constant record of its name, file and the module's line, source and caret
+ * tables; `index` selects the raise site in those tables. */
+void py_exc_append_current_frame(const void *site, int32_t index);
 void py_exc_append_frame_source(PyObject *exc,
                                 const char *func_name,
                                 const char *filename,

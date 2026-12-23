@@ -24,9 +24,13 @@ def test_immediate_lease_avoids_object_and_mode_protocol(backend, word, active):
         raise AssertionError('address-free value entered object/mode protocol')
 
     for name in ('pcc_gc_config_ensure', 'pcc_py_gc_minor_graph_lock',
-                 'atomic_load_i64', 'atomic_cas_i64', 'load_i32',
+                 'atomic_load_i64', 'atomic_cas_i64',
                  'pcc_gc_resolve_root_slot_unlocked'):
         model.ns[name] = unexpected
+    # The collector's settings, named globals here, may be read; an object
+    # header may not.
+    model.ns['load_i32'] = lambda base, offset: (
+        model.load(base, offset) if isinstance(base, str) else unexpected())
     before = dict(model.memory)
     assert model.acquire(slot) == 0
     assert model.release(slot, 0) == 0

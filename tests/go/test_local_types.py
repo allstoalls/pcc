@@ -127,6 +127,7 @@ def test_import_name_and_type_qualifier_obey_the_lexical_cut(monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_owned_native_uses_distinct_generic_symbols_and_returns_full_width_result(tmp_path,monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied);art=compile_owned((('scope.go',PROGRAM),),observe_result=True)
@@ -139,6 +140,7 @@ def test_owned_native_uses_distinct_generic_symbols_and_returns_full_width_resul
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('name,text',tuple(('graduated-'+str(i)+'.go',s) for i,s in enumerate(GRADUATED))+
                          (('bug167.go',UPSTREAM.read_text()),('scope.go',PROGRAM)))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_upstream_graduated_and_scoped_programs_run_both_owners(name,text,tmp_path,monkeypatch):
     inputs=((name,text),)
     with monkeypatch.context() as denied:

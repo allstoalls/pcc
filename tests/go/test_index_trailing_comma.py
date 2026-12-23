@@ -51,6 +51,7 @@ def test_single_trailing_comma_keeps_index_semantics(original, monkeypatch):
     (ORIGINAL, None, b''), (OBSERVABLE, None, b''),
     (OBSERVABLE, ('Result', ()), (1217).to_bytes(8, 'little')),
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_index_comma_originals_execute_owned(original, observe, expected, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -64,6 +65,7 @@ def test_index_comma_originals_execute_owned(original, observe, expected, tmp_pa
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('original', [ORIGINAL, OBSERVABLE])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_official_go_executes_the_identical_trailing_comma_original(original, tmp_path, monkeypatch):
     originals = (('original.go', original),)
     with monkeypatch.context() as denied:

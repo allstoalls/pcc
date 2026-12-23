@@ -19,6 +19,7 @@ from tests.cpp.test_cpp_integral_template_arguments import CASES, NEGATIVE_CASES
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source", CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_integral_nttp_original_program_matches_cpp17(name, source, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, ((name + ".cpp", source),))
 

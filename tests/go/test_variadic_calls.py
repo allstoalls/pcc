@@ -87,6 +87,7 @@ def test_call_retains_span_storage_and_direct_pointer_forwarding(monkeypatch):
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_real_owned_call_frames_and_forwarded_mutation_match_original_go(tmp_path,monkeypatch):
     with monkeypatch.context() as blocked:
         forbid_external_compiler(blocked)

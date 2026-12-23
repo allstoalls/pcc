@@ -202,7 +202,6 @@ def _source_files(root, files):
 
 def _runtime(archive, root, config, files):
     from pcc.backend.elf_x86_64 import ElfError, parse_relocatable, read_archive_payloads
-    from pcc.driver.bootstrap_cache_identity import runtime_compiler_source_sha256
     from pcc.frontends.python import owned_runtime_build
     from pcc.tools import runtime_archive_provenance as provenance
 
@@ -218,11 +217,9 @@ def _runtime(archive, root, config, files):
     _require(owned_runtime_build._manifest_matches_config(
         manifest, str(root / "pcc/runtime"), TARGET, config,
     ), "runtime target, member inventory or thread/refcount profile mismatch")
-    # codegen_checksum caches by process lifetime. Re-derive its documented
-    # source formula so an earlier checkout state cannot bless a stale archive.
-    current_codegen = hashlib.sha256((
-        runtime_compiler_source_sha256() + ":" + provenance._runtime_emitter_source_identity()
-    ).encode("ascii")).hexdigest()
+    # codegen_checksum caches by process lifetime. Read the sources again so an
+    # earlier checkout state cannot bless a stale archive.
+    current_codegen = provenance.codegen_checksum_for_root(provenance._codegen_source_root())
     _require(provenance.codegen_checksum() == current_codegen,
              "cached codegen identity does not match current source")
     _require(not provenance.manifest_is_stale_for_current_codegen(manifest),

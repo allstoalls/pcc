@@ -65,6 +65,7 @@ def test_go_failure_never_publishes_an_artifact(tmp_path):
 @pytest.mark.integration
 @pytest.mark.parametrize("names,expected", CASES)
 @pytest.mark.parametrize("observe_result", [False, True], ids=["original-main", "full-i64-observer"])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_go_unchanged_program_executes_owned_native_code(tmp_path, monkeypatch, names, expected, observe_result):
     from tests.go.test_labels import observed
     assert sys.platform == "linux" and platform.machine() == "x86_64", "requires real Linux x86_64 execution"
@@ -83,6 +84,7 @@ def test_go_unchanged_program_executes_owned_native_code(tmp_path, monkeypatch, 
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
 @pytest.mark.xdist_group(name="go-reference")
 @pytest.mark.parametrize("names,expected", CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_go_explicit_official_compiler_oracle_receives_identical_program(tmp_path, monkeypatch, names, expected):
     from tests.go.test_labels import observed
     del expected

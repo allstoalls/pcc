@@ -94,6 +94,7 @@ def test_polymorphic_classes_without_user_constructors_compile_to_stable_artifac
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_polymorphic_classes_without_user_constructors_execute_against_real_cpp17_reference(name, source, tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
     execute_row_pair(tmp_path, monkeypatch, ((name + '.cpp', source),))

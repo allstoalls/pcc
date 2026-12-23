@@ -252,7 +252,13 @@ _read_py_ast_wire = _pipeline_ast_wire._read_py_ast_wire
 
 
 def _load_pcc_kernel_ir_entry_module():
-    return importlib.import_module("pcc.kernel_ir.entry")
+    try:
+        return importlib.import_module("pcc.kernel_ir.entry")
+    except ModuleNotFoundError:
+        raise PyPipelineError(
+            "this compiler was built without GPU kernel support; use the pcc "
+            "command of the python-cc package for --gpu-backend=metal"
+        ) from None
 
 
 def _load_pcc_gpu_runtime_host_module():

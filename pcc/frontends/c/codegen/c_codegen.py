@@ -2144,6 +2144,9 @@ class CCodeGenerator(
 
         # Two-pass: first types/typedefs, then everything else
         pass1 = set()
+        # A later typedef may use sizeof on an earlier file-scope object.
+        # Resolve these types lazily, including bounds inferred from initializers.
+        self._preceding_objects = {}
         for i, ext in enumerate(node.ext):
             is_type_def = False
             if isinstance(ext, c_ast.Decl):
@@ -2160,6 +2163,10 @@ class CCodeGenerator(
             if is_type_def:
                 self.codegen(ext)
                 pass1.add(i)
+            elif (isinstance(ext, c_ast.Decl) and ext.name is not None
+                  and not isinstance(ext.type, c_ast.FuncDecl)):
+                self._preceding_objects[ext.name] = ext
+        self._preceding_objects = {}
         remaining_exts = [ext for i, ext in enumerate(node.ext) if i not in pass1]
         self._collect_file_scope_function_ir_types(remaining_exts)
         self._collect_file_scope_object_ir_types(remaining_exts)
@@ -3062,6 +3069,15 @@ class CCodeGenerator(
 
         return result, result_ptr
 
+    def _unbound_sizeof_type(self, name):
+        decl = getattr(self, "_preceding_objects", {}).get(name)
+        if decl is not None:
+            return self._static_local_ir_type(decl.type, decl.init)
+        decl_type = self._lookup_decl_ast_type(name)
+        if decl_type is None:
+            raise SemanticError(f"use of undeclared identifier '{name}'")
+        return self._resolve_ast_type(decl_type)
+
     def _codegen_sizeof(self, expr):
         """Return sizeof as an i64 constant (always unsigned in C)."""
         from pcc.frontends.c.codegen.c_types import direct_complex_query_names
@@ -3078,10 +3094,7 @@ class CCodeGenerator(
             try:
                 ir_type, binding = self.lookup(expr.name)
             except SemanticError:
-                decl_type = self._lookup_decl_ast_type(expr.name)
-                if decl_type is None:
-                    raise
-                ir_type = self._resolve_ast_type(decl_type)
+                ir_type = self._unbound_sizeof_type(expr.name)
             if self._is_vla_binding(binding):
                 runtime_size = self._vla_byte_size(binding)
                 if runtime_size is not None:
@@ -4619,10 +4632,7 @@ class CCodeGenerator(
                     return UnevaluatedVLAType(binding.type.pointee,
                                               self._lookup_decl_ast_type(node.name), binding)
             except SemanticError:
-                decl_type = self._lookup_decl_ast_type(node.name)
-                if decl_type is None:
-                    raise
-                ir_type = self._resolve_ast_type(decl_type)
+                ir_type = self._unbound_sizeof_type(node.name)
             return ir_type
 
         if isinstance(node, c_ast.CompoundLiteral):

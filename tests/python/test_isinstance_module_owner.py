@@ -182,8 +182,8 @@ def test_host_owned_minimal_c_enum_ir_and_execution(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 def test_new_native_compiler_minimal_c_enum_ir_and_execution(tmp_path, monkeypatch):
-    requested = os.environ.get("PCC_CLASS_OWNER_COMPILER", "")
-    assert requested, "set PCC_CLASS_OWNER_COMPILER to rebuilt native pcc1; no host substitution"
+    requested = os.environ.get("PCC_CURRENT_PCC1", "")
+    assert requested, "set PCC_CURRENT_PCC1 to rebuilt native pcc1; no host substitution"
     compiler = Path(requested).resolve(strict=True)
     with compiler.open("rb") as stream:
         magic = stream.read(4)

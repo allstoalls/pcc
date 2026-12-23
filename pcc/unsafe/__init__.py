@@ -138,6 +138,16 @@ def logical_shift_left_i64(value: int, bits: int) -> int:
     _trap("logical_shift_left_i64")
 
 
+def sha256_compress_block(state: Any, block: Any, constants: Any) -> int:
+    """Compress one 64-byte block with the target's SHA-256 instructions.
+
+    ``state`` is eight native 32-bit words, updated in place; ``constants`` is
+    the 64-word round table. Returns 1 when done. On a target without
+    guaranteed instructions it is the constant 0 and touches nothing.
+    """
+    _trap("sha256_compress_block")
+
+
 def unsigned_div_i64(value: int, divisor: int) -> int:
     """Return raw i64 unsigned division; caller proves divisor is nonzero."""
     _trap("unsigned_div_i64")
@@ -659,7 +669,10 @@ def fstat_fields(fd: int, fields: Any) -> int:
     The slots, in order: st_mode, st_ino, st_dev, st_nlink, st_uid, st_gid,
     st_size, the access, modification and change times as (seconds,
     nanoseconds) pairs, st_blksize, st_blocks and st_rdev; Darwin also fills
-    st_flags, st_gen and the birth time (seconds, nanoseconds). Narrow fields
+    st_flags, st_gen and the birth time (seconds, nanoseconds). Windows has no
+    st_blksize, st_blocks, st_rdev, st_flags or st_gen. It puts the high half
+    of st_ino in the first of these slots and st_file_attributes and
+    st_reparse_tag in the last two, and fills the birth time. Narrow fields
     are sign- or zero-extended as their C type is signed or unsigned; 64-bit
     fields keep their bits. Returns zero, or a negative errno with FIELDS
     untouched.
@@ -675,15 +688,6 @@ def stat_fields(path: Any, fields: Any) -> int:
 def lstat_fields(path: Any, fields: Any) -> int:
     """Fill the same normalized record without following the final symlink."""
     _trap("lstat_fields")
-
-
-def stat_path_basic(path: Any, fields: Any) -> int:
-    """Owned Windows path metadata: mode/type, size, mtime seconds and ns.
-
-    Returns zero or a negative errno, with fields untouched on failure.
-    Other targets have no provider for this narrow Windows record.
-    """
-    _trap("stat_path_basic")
 
 
 def socket_open(family: int, socket_type: int, protocol: int) -> int:
@@ -1645,6 +1649,7 @@ __all__ = [
     "wrapping_mul_i64",
     "logical_shift_right_i64",
     "logical_shift_left_i64",
+    "sha256_compress_block",
     "unsigned_div_i64",
     "unsigned_rem_i64",
     "unsigned_greater_i64",
@@ -1735,7 +1740,6 @@ __all__ = [
     "fstat_fields",
     "stat_fields",
     "lstat_fields",
-    "stat_path_basic",
     "socket_open",
     "socket_connect",
     "socket_bind",

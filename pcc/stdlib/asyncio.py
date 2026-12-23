@@ -4,7 +4,7 @@ This module intentionally covers the object model used by pcc's
 no-libpython path: coroutine driving, futures/tasks, events, queues,
 streams, and protocol/transport base classes. The TCP stream support is
 deliberately small: a read that finds no data waits for readability on the
-event loop, and writes block. It exists so native no-libpython programs can
+event loop, and writes queue under backpressure. It exists so native no-libpython programs can
 serve simple stream workloads without falling back to CPython.
 """
 from __future__ import annotations
@@ -906,7 +906,21 @@ class StreamReader:
             return b""
         if n is None or n <= 0:
             n = 65536
-        data = _fd_recv(fd, n)
+        transport = self._transport
+        if transport._tls is None:
+            data = _fd_recv(fd, n)
+        else:
+            # Try the provider even without fd readiness. A partial record
+            # read can leave decrypted bytes inside the provider.
+            try:
+                want, data = transport._tls.read(n)
+            except OSError as error:
+                transport._tls_error = error
+                transport.abort()
+                raise
+            if want:
+                transport._tls_read_want = want
+                return _WOULD_BLOCK
         if len(data) == 0:
             self._eof = True
         else:
@@ -919,6 +933,10 @@ class StreamReader:
         fd = self._fd()
         if _is_none(fd) or self._eof:
             return True
+        if self._transport._upgrading:
+            raise RuntimeError("read during TLS upgrade")
+        if self._transport._tls is not None:
+            return True
         return _fd_readable(fd) != 0
 
     def _wait_readable(self):
@@ -927,7 +945,10 @@ class StreamReader:
             loop = get_event_loop()
         fd = self._fd()
         future = loop.create_future()
-        loop.add_reader(fd, _reader_ready, loop, fd, future)
+        if self._transport._tls is not None:
+            self._transport._tls_wait_read(future)
+        else:
+            loop.add_reader(fd, _reader_ready, loop, fd, future)
         return future
 
     def _complete(self, step, argument):
@@ -942,7 +963,12 @@ class StreamReader:
     async def _complete_when_readable(self, step, argument):
         result = _WOULD_BLOCK
         while result is _WOULD_BLOCK:
-            await self._wait_readable()
+            waiter = self._wait_readable()
+            try:
+                await waiter
+            finally:
+                if self._transport._tls is not None:
+                    self._transport._tls_cancel_read(waiter)
             result = step(argument)
         return result
 
@@ -955,7 +981,8 @@ class StreamReader:
             size = n
             if size is None or size <= 0:
                 size = 65536
-            self._fill_once(size)
+            if self._fill_once(size) is _WOULD_BLOCK:
+                return _WOULD_BLOCK
         return self._buffer.take(n)
 
     def _readexactly_step(self, n):
@@ -964,7 +991,8 @@ class StreamReader:
         while len(self._buffer) < n and not self._eof:
             if not self._readable():
                 return _WOULD_BLOCK
-            self._fill_once(n - len(self._buffer))
+            if self._fill_once(n - len(self._buffer)) is _WOULD_BLOCK:
+                return _WOULD_BLOCK
         data = self._buffer.take(n)
         if len(data) < n:
             raise IncompleteReadError(data, n)
@@ -976,7 +1004,8 @@ class StreamReader:
         while len(self._buffer) < n and not self._eof:
             if not self._readable():
                 return _WOULD_BLOCK
-            self._fill_once(n - len(self._buffer))
+            if self._fill_once(n - len(self._buffer)) is _WOULD_BLOCK:
+                return _WOULD_BLOCK
         return self._buffer.take(n)
 
     def _readuntil_step(self, separator):
@@ -985,7 +1014,8 @@ class StreamReader:
         while _bytes_find(self._buffer._data, separator) < 0 and not self._eof:
             if not self._readable():
                 return _WOULD_BLOCK
-            self._fill_once(4096)
+            if self._fill_once(4096) is _WOULD_BLOCK:
+                return _WOULD_BLOCK
         return self._buffer.take_until(separator)
 
     def read(self, n=-1):
@@ -1111,14 +1141,113 @@ class _SocketTransport(Transport):
         self._close_waiters = []
         self._high_water = _WRITE_HIGH_WATER
         self._low_water = _WRITE_LOW_WATER
+        self._tls = None
+        self._upgrading = False
+        self._tls_error = None
+        self._tls_read_want = 0
+        self._tls_read_waiter = None
+        self._tls_write_want = 0
+        self._shutdown_timer = None
+        self._shutdown_timeout = 30.0
         _fd_set_nonblocking(fd)
+
+    async def _upgrade(self, context, hostname):
+        # drain() alone may return with a short plaintext tail still queued.
+        while self._pending_size:
+            waiter = _current_loop().create_future()
+            self._drain_waiters.append(waiter)
+            await waiter
+        if self._closed or self._write_error is not None:
+            raise ConnectionError("stream closed before TLS upgrade")
+        self._tls = context._start_tls(self._fd, hostname)
+        loop = _current_loop()
+        while not self._closed:
+            want = self._tls.handshake()
+            if want == 0:
+                self._extra["sslcontext"] = context
+                self._upgrading = False
+                return
+            waiter = loop.create_future()
+            self._tls_read_want = want
+            self._tls_wait_read(waiter)
+            try:
+                await waiter
+            finally:
+                self._tls_cancel_read(waiter)
+        raise ConnectionError("stream closed during TLS upgrade")
+
+    def _tls_wait_read(self, waiter):
+        if self._tls_read_waiter is not None:
+            raise RuntimeError("concurrent TLS read")
+        self._tls_read_waiter = waiter
+        self._tls_watch()
+
+    def _tls_cancel_read(self, waiter):
+        if self._tls_read_waiter is waiter:
+            self._tls_read_waiter = None
+            self._tls_watch()
+
+    def _tls_watch(self):
+        # Both SSL_read and SSL_write can need either direction. Keep one
+        # registration per direction so the two waiters never overwrite one
+        # another. WANT_READ and WANT_WRITE are 1 and 2 in provider v1.
+        if self._socket_closed:
+            return
+        interest = self._tls_write_want
+        if self._tls_read_waiter is not None:
+            interest |= self._tls_read_want
+        loop = _current_loop()
+        if interest & 1:
+            loop.add_reader(self._fd, self._tls_ready, 1)
+        else:
+            loop.remove_reader(self._fd)
+        if interest & 2:
+            loop.add_writer(self._fd, self._tls_ready, 2)
+        else:
+            loop.remove_writer(self._fd)
+
+    def _tls_ready(self, direction):
+        if self._socket_closed:
+            return
+        if self._tls_write_want == direction:
+            self._tls_write_want = 0
+            if self._pending_size:
+                self._on_writable()
+            elif self._closed:
+                self._finish_close()
+        waiter = self._tls_read_waiter
+        if waiter is not None and self._tls_read_want == direction:
+            self._tls_read_waiter = None
+            if not waiter.done():
+                waiter.set_result(None)
+        self._tls_watch()
+
+    def _finish_close(self):
+        if self._tls is not None and not self._upgrading and self._write_error is None:
+            try:
+                status = self._tls.shutdown()
+                if status == 1 or status == 2:
+                    self._tls_write_want = status
+                    self._tls_watch()
+                    return
+            except OSError as error:
+                self._tls_error = error
+        self._close_socket()
+
+    def _tls_shutdown_expired(self):
+        if not self._socket_closed:
+            self._tls_error = TimeoutError("TLS shutdown timed out")
+            self.abort()
 
     def close(self):
         if self._closed:
             return
         self._closed = True
+        if self._tls is not None and not self._upgrading:
+            self._shutdown_timer = _current_loop().call_later(
+                self._shutdown_timeout, self._tls_shutdown_expired)
         if self._pending_size == 0:
-            self._close_socket()
+            self._finish_close()
         # Otherwise the writer callback closes the socket after the flush.
 
     def abort(self):
@@ -1138,6 +1267,16 @@ class _SocketTransport(Transport):
         if self._socket_closed:
             return
         self._socket_closed = True
+        if self._shutdown_timer is not None:
+            self._shutdown_timer.cancel()
+            self._shutdown_timer = None
+        waiter = self._tls_read_waiter
+        self._tls_read_waiter = None
+        if waiter is not None and not waiter.done():
+            waiter.set_result(None)
+        if self._tls is not None:
+            self._tls.close()
+            self._tls = None
         self._stop_writing()
         _current_loop()._fd_closing(self._fd)
         self._socket.close()
@@ -1146,18 +1285,27 @@ class _SocketTransport(Transport):
         self._close_waiters = []
         for waiter in waiters:
             if not waiter.done():
-                waiter.set_result(None)
+                if self._tls_error is not None:
+                    waiter.set_exception(self._tls_error)
+                else:
+                    waiter.set_result(None)
 
     def write(self, data):
         if self._closed or self._write_error is not None:
             return None
+        if self._upgrading:
+            raise RuntimeError("write during TLS upgrade")
         if not isinstance(data, bytes):
             data = bytes(data)
         if len(data) == 0:
             return None
-        if self._pending_size > 0:
+        if self._pending_size > 0 or self._tls is not None:
+            # Retain the same bytes and offset across TLS retries.
+            empty = self._pending_size == 0
             self._pending.append(data)
             self._pending_size += len(data)
+            if empty:
+                self._on_writable()
             return None
         try:
             sent = _fd_send_some(self._fd, data, 0)
@@ -1179,7 +1327,13 @@ class _SocketTransport(Transport):
         while self._pending:
             chunk = self._pending[0]
             try:
-                sent = _fd_send_some(self._fd, chunk, self._pending_offset)
+                if self._tls is None:
+                    sent = _fd_send_some(self._fd, chunk, self._pending_offset)
+                else:
+                    want, sent = self._tls.write(chunk, self._pending_offset)
+                    if want:
+                        self._tls_write_want = want
+                        self._tls_watch()
             except OSError as error:
                 self._fail(error)
                 return None
@@ -1190,23 +1344,26 @@ class _SocketTransport(Transport):
             if self._pending_offset == len(chunk):
                 self._pending.pop(0)
                 self._pending_offset = 0
-        if self._pending_size <= self._low_water:
+        if self._pending_size == 0 or (
+                not self._upgrading and self._pending_size <= self._low_water):
             self._wake_drain_waiters()
         if self._pending_size == 0:
             self._stop_writing()
             if self._closed:
-                self._close_socket()
+                self._finish_close()
         return None
 
     def _fail(self, error):
         self._write_error = error
+        if self._tls is not None:
+            self._tls_error = error
         self._pending = []
         self._pending_offset = 0
         self._pending_size = 0
         self._stop_writing()
         self._wake_drain_waiters()
-        if self._closed:
-            self._close_socket()
+        if self._closed or self._tls is not None:
+            self.abort()
 
     def _wake_drain_waiters(self):
         waiters = self._drain_waiters
@@ -1229,6 +1386,8 @@ class _SocketTransport(Transport):
         return waiter
 
     def _wait_closed(self):
+        if self._tls_error is not None:
+            raise self._tls_error
         if self._socket_closed or not self._closed:
             return _completed_future(None)
         waiter = _current_loop().create_future()
@@ -1293,6 +1452,34 @@ class StreamWriter:
             return transport._drain()
         return _completed_future(None)
 
+    async def start_tls(self, sslcontext, *, server_hostname=None,
+                        ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        transport = self._transport
+        if not isinstance(transport, _SocketTransport) or transport._closed:
+            raise RuntimeError("TLS upgrade needs an open TCP stream")
+        if transport._tls is not None or transport._upgrading:
+            raise RuntimeError("stream already uses TLS")
+        if ssl_handshake_timeout is None:
+            ssl_handshake_timeout = 60.0
+        if ssl_shutdown_timeout is None:
+            ssl_shutdown_timeout = 30.0
+        if ssl_handshake_timeout <= 0 or ssl_shutdown_timeout <= 0:
+            raise ValueError("TLS timeouts must be positive")
+        transport._upgrading = True
+        transport._shutdown_timeout = ssl_shutdown_timeout
+        try:
+            if self._reader is None or len(self._reader._buffer) or self._reader._eof:
+                raise ConnectionError("unconsumed plaintext or EOF before TLS upgrade")
+            if transport._fd in _current_loop()._readers:
+                raise RuntimeError("pending read before TLS upgrade")
+            await wait_for(transport._upgrade(sslcontext, server_hostname),
+                           ssl_handshake_timeout)
+        except BaseException as error:
+            if transport._tls is not None and isinstance(error, OSError):
+                transport._tls_error = error
+            transport.abort()
+            raise
+
     def wait_closed(self):
         transport = self._transport
         if isinstance(transport, _SocketTransport):
@@ -1316,7 +1503,9 @@ def _stream_relay_endpoint(awaitable):
         if isinstance(reader, StreamReader) and isinstance(writer, StreamWriter):
             transport = writer._transport
             if (isinstance(transport, _SocketTransport) and not transport._closed
-                    and transport._pending_size == 0):
+                    and transport._pending_size == 0 and transport._tls is None
+                    and not transport._upgrading and reader._transport is not None
+                    and reader._transport._tls is None and not reader._transport._upgrading):
                 read_fd = reader._fd()
                 write_fd = transport._fd
                 if not _is_none(read_fd) and not _is_none(write_fd):

@@ -148,6 +148,7 @@ DATA_PLANE_CLASS_CONTRACT = {
     "self_backend_wide_int.py:_WideModule": "phase_shell",
     "self_backend_wide_int.py:_WideFunction": "phase_shell",
     "self_backend_parse.py:_FunctionBlockPlane": "native_arena",
+    "self_backend_parse.py:_TextPattern": "target_control",
     # Original source metadata is a retained semantic sidecar, not a lazy
     # instruction projection or packed native storage. Module/function/block
     # owners retain its ordinary Python records and coordinate collections.

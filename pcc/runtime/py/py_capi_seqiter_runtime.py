@@ -11,7 +11,7 @@ Owned surface (stable C ABI names):
   pcc_capi_seqiter_dealloc, pcc_capi_seqiter_traverse
 
 Constants:
-  Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x2000,
+  Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x4000,
   PCC_TPFLAGS_MANAGED_DEALLOC = 1 << 62
 """
 
@@ -92,7 +92,7 @@ def _seqiter_type() -> c_ptr:
     store_i64(t, 0, 1)  # refcount
     store_ptr(t, 32, cstr("iterator"))
     store_i64(t, 40, 40)  # tp_basicsize
-    store_i64(t, 176, 0x1000 | 0x2000 | 4611686018427387904)
+    store_i64(t, 176, 0x1000 | 0x4000 | 4611686018427387904)
     store_ptr(t, 56, function_addr("pcc_capi_seqiter_dealloc"))
     store_ptr(t, 192, function_addr("pcc_capi_seqiter_traverse"))
     tag: int = pcc_capi_cext_tag_for(t)

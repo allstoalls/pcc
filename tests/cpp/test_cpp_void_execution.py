@@ -178,6 +178,7 @@ def test_cpp_void_diagnostic_precedes_emission_and_publishes_no_binary(
 @pytest.mark.parametrize(
     "name,source,value,observe", CASES, ids=[case[0] for case in CASES]
 )
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_void_effects_match_explicit_cpp17_reference(
     tmp_path, monkeypatch, name, source, value, observe
 ):

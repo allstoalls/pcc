@@ -109,5 +109,6 @@ def test_switch_rules_precede_emission(source, code, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_switch_executes_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)

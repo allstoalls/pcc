@@ -49,6 +49,7 @@ def compare_observer(tmp_path, monkeypatch, source, assembly, reference):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_enum_small_and_wide_argument_abi_observed_by_owned_assembly(tmp_path, monkeypatch):
     source = (DECLARATIONS + "int inspect(Small,Wide);"
               "int cpp_test_entry(){return inspect(Small::Value,Wide::Value);}")
@@ -69,6 +70,7 @@ def test_enum_small_and_wide_argument_abi_observed_by_owned_assembly(tmp_path, m
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_enum_field_storage_alignment_observed_independently(tmp_path, monkeypatch):
     declarations = DECLARATIONS + "struct Record{char tag;Small small;Wide wide;};"
     source = (declarations + "int inspect(const Record*);"
@@ -93,6 +95,7 @@ def test_enum_field_storage_alignment_observed_independently(tmp_path, monkeypat
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nominal_enum_parameters_and_returns_across_independent_units(tmp_path, monkeypatch):
     declaration = "namespace n{enum class E:unsigned char{Value=42};E echo(E); }"
     units = (("helper.cpp", declaration + "namespace n{E echo(E e){return e;}}"),

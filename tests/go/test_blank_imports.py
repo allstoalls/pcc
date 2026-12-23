@@ -272,6 +272,7 @@ def test_complete_normal_math_bits_stays_at_real_symbol_ownership_boundary(monke
 
 @pytest.mark.integration
 @pytest.mark.parametrize('row', CORPUS['programs'], ids=lambda row: row['name'])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_static_blank_graphs_have_full_width_owned_native_results(row, tmp_path, monkeypatch):
     packages = graph(row)
     with monkeypatch.context() as denied:
@@ -284,6 +285,7 @@ def test_static_blank_graphs_have_full_width_owned_native_results(row, tmp_path,
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_graphs_and_exact_former_boundaries_execute_owned_main(tmp_path, monkeypatch):
     for index, packages in enumerate(positive_graphs()):
         with monkeypatch.context() as denied:
@@ -298,6 +300,7 @@ def test_complete_graphs_and_exact_former_boundaries_execute_owned_main(tmp_path
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_blank_import_graphs_match_official_processes(tmp_path, monkeypatch):
     for index, packages in enumerate(positive_graphs()):
         original = flattened(packages)
@@ -351,6 +354,7 @@ def test_actual_initialization_frontiers_remain_reference_only(tmp_path):
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('original', INERT + (LINKNAME,) + tuple(row['source'] for row in PLACEMENT['standalone']))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_inert_and_one_name_directives_match_official_processes(original, tmp_path, monkeypatch):
     originals = (('original.go', original),)
     with monkeypatch.context() as denied:

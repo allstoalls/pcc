@@ -186,6 +186,7 @@ def _owned_artifact(units, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units,value', CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_member_template_identical_tus_execute_owned_and_cpp17(
     tmp_path, monkeypatch, name, units, value,
 ):

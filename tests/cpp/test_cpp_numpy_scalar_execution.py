@@ -100,6 +100,7 @@ def test_numpy_scalar_host_owned_output_is_deterministic(owned_only):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_numpy_scalar_all_half_patterns_owned_execution_and_cpp17_reference(
     tmp_path, monkeypatch
 ):
@@ -131,6 +132,7 @@ def test_numpy_scalar_all_half_patterns_owned_execution_and_cpp17_reference(
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_stream_observer_preserves_signed_and_full_width_bytes(
     tmp_path, monkeypatch
 ):

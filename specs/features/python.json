@@ -361,6 +361,11 @@
       "id": "capi.exception-exports",
       "title": "Standard exception objects",
       "url": "https://docs.python.org/3.15/c-api/exceptions.html#standard-exceptions"
+    },
+    {
+      "id": "library.asyncio.streams",
+      "title": "StreamWriter.start_tls",
+      "url": "https://docs.python.org/3.15/library/asyncio-stream.html#asyncio.StreamWriter.start_tls"
     }
   ],
   "features": [
@@ -2862,6 +2867,64 @@
       ],
       "diagnostics": [],
       "evidence": []
+    },
+    {
+      "id": "python.asyncio.verified-stream-upgrade",
+      "title": "Verified client TLS upgrade on an existing asyncio TCP stream",
+      "chapter_ids": [
+        "library.asyncio.streams"
+      ],
+      "scope": "In-band client upgrade with an explicit ASCII DNS identity, trusted roots, no ALPN and a pinned pcc-native-tls-v1 provider. The event loop owns its nonblocking socket. This row excludes direct TLS connects, TLS servers, client certificates and general SSL socket wrapping.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b4f5395330d5ded55c666283ee88da458fda74292950d5c38732e3a90ab8ebe8",
+        "sources": [
+          {
+            "path": "pcc/stdlib/ssl.py",
+            "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
+          },
+          {
+            "path": "pcc/stdlib/asyncio.py",
+            "sha256": "e9267473da6ba289db6a47c36891d6115995146f4159198fd73fd8785d5f86b7"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_asyncio_start_tls.py::test_native_tls_requires_peer_and_hostname_checks",
+        "tests/python/test_native_asyncio_start_tls.py::test_tls_waiters_share_readiness_and_retry_identical_bytes",
+        "tests/python/test_native_asyncio_start_tls.py::test_native_start_tls_matches_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.asyncio.verified-stream-upgrade.limitations",
+      "title": "Additional native TLS context modes",
+      "chapter_ids": [
+        "library.asyncio.streams"
+      ],
+      "scope": "Unverified or hostname-disabled client upgrade, server or client certificate authentication, and in-memory or directory CA sources.",
+      "implementation": {
+        "status": "explicitly_unimplemented",
+        "source_revision": "sha256:b4f5395330d5ded55c666283ee88da458fda74292950d5c38732e3a90ab8ebe8",
+        "sources": [
+          {
+            "path": "pcc/stdlib/ssl.py",
+            "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
+          },
+          {
+            "path": "pcc/stdlib/asyncio.py",
+            "sha256": "e9267473da6ba289db6a47c36891d6115995146f4159198fd73fd8785d5f86b7"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_native_asyncio_start_tls.py::test_native_tls_requires_peer_and_hostname_checks"
+      ],
+      "diagnostics": [],
+      "evidence": []
     }
   ],
   "diagnostics": {
@@ -2917,7 +2980,35 @@
         }
       }
     ],
-    "message_only": []
+    "message_only": [
+      {
+        "message": "native TLS requires peer and hostname verification",
+        "reason": "The v1 stream upgrade accepts verified clients with system roots or a PEM file.",
+        "source": {
+          "path": "pcc/stdlib/ssl.py",
+          "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
+        },
+        "feature_id": "python.asyncio.verified-stream-upgrade.limitations"
+      },
+      {
+        "message": "native TLS supports server authentication only",
+        "reason": "The v1 stream upgrade accepts verified clients with system roots or a PEM file.",
+        "source": {
+          "path": "pcc/stdlib/ssl.py",
+          "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
+        },
+        "feature_id": "python.asyncio.verified-stream-upgrade.limitations"
+      },
+      {
+        "message": "native TLS supports cafile only",
+        "reason": "The v1 stream upgrade accepts verified clients with system roots or a PEM file.",
+        "source": {
+          "path": "pcc/stdlib/ssl.py",
+          "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
+        },
+        "feature_id": "python.asyncio.verified-stream-upgrade.limitations"
+      }
+    ]
   },
   "evidence": []
 }

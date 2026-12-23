@@ -136,6 +136,7 @@ RAW_STRINGS = [("Byte",(index,),value,1) for index,value in enumerate(bytes.from
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,args,expected,width",RAW_STRINGS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_string_helpers_have_independent_exact_native_bytes(name,args,expected,width,tmp_path,monkeypatch):
     original=original_units()
     with monkeypatch.context() as denied:
@@ -153,6 +154,7 @@ def test_original_string_helpers_have_independent_exact_native_bytes(name,args,e
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_string_main_executes_owned_native(tmp_path,monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied);artifact=compile_owned(original_units())
@@ -180,6 +182,7 @@ def test_original_string_program_has_real_darwin_cross_object(monkeypatch):
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
 @pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_raw_and_interpreted_source_carriage_returns_keep_original_bytes(tmp_path,monkeypatch):
     original=source('if len(`a\r\nb`)!=3 || "a\rb"[1]!=13 {for{}}')
     units=(("carriage.go",original),)

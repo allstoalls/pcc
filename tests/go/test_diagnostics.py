@@ -232,6 +232,7 @@ def test_registry_and_feature_ledger_are_bijective_and_source_hash_bound():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_diagnostic_control_has_independent_full_width_native_result(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -245,6 +246,7 @@ def test_complete_diagnostic_control_has_independent_full_width_native_result(tm
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_same_complete_control_program_matches_official_raw_process_streams(tmp_path, monkeypatch):
     originals=units(('diagnostic_control.go',))
     with monkeypatch.context() as denied:

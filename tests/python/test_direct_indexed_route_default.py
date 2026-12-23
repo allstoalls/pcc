@@ -118,7 +118,7 @@ def test_public_multi_route_covers_the_closure_and_restores_on_error(
     ("none", ("1", "1", "1")),
     ("metal", (None, None, None)),
 ])
-def test_single_file_package_keeps_its_selected_route(monkeypatch, tmp_path, gpu, expected):
+def test_single_file_package_keeps_its_selected_route(monkeypatch, tmp_path, host_compiler, gpu, expected):
     from pcc.frontends.python import pipeline
 
     entry = tmp_path / "entry.py"

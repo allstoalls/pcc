@@ -2384,6 +2384,12 @@ def py_obj_vars(o):
 
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch",
+    (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr),
+    c_ptr,
+)
 py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_generic_delattr = extern("py_obj_generic_delattr", (c_ptr, c_ptr), c_int64)
 py_obj_default_repr = extern("py_obj_default_repr", (c_ptr,), c_ptr)
@@ -2502,12 +2508,12 @@ def _descriptor_call_get(descriptor, obj, owner):
                     descriptor,
                     ptr_add(descriptor, PYPROPERTYOBJECT_FGET_OFFSET),
                 )
-                if ptr_is_null(fget) != 0:
-                    py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
-                    return null()
                 if ptr_eq(obj, global_load_ptr("py_None")) != 0:
                     py_incref(descriptor)
                     return descriptor
+                if ptr_is_null(fget) != 0:
+                    py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
+                    return null()
                 # A property calls its getter with exactly the receiver.
                 # Reuse the existing proven positional vector entry for an
                 # ordinary compiled function, retaining the live getter across
@@ -2573,6 +2579,10 @@ def _property_refuses(obj, name, ending) -> None:
     store_ptr(parts, 0, cstr("property '"))
     store_ptr(parts, C_POINTER_SIZE, name)
     store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' of '"))
+    if ptr_is_null(name) != 0:
+        store_ptr(parts, 0, cstr("property"))
+        store_ptr(parts, C_POINTER_SIZE, cstr(""))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" of '"))
     store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
     store_ptr(parts, 4 * C_POINTER_SIZE, ending)
     _super_raise_message(6, parts, 5)
@@ -3166,13 +3176,14 @@ def py_class_getattr(cls, name):
     if ptr_is_null(metaclass) == 0:
         meta_attr = _class_attr_lookup_in_mro(metaclass, name)
         if ptr_is_null(meta_attr) == 0:
-            if is_tagged_int(meta_attr) == 0:
-                if (load_i32(meta_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
-                        and _function_binds_instance(meta_attr) != 0):
-                    # A method of the metaclass, whose instance is the class.
-                    bound = py_instance_bind_method(meta_attr, cls, name)
-                    py_decref(meta_attr)
-                    return bound
+            if (is_tagged_int(meta_attr) == 0
+                    and load_i32(meta_attr, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+                    and _function_binds_instance(meta_attr) != 0):
+                # A class is an instance of its metaclass, whose functions
+                # bind to it as a class's do to an instance.
+                out = py_instance_bind_method(meta_attr, cls, name)
+                py_decref(meta_attr)
+                return out
             out = _descriptor_call_get(meta_attr, cls, metaclass)
             if ptr_is_null(out) == 0 or py_err_occurred() != 0:
                 py_decref(meta_attr)
@@ -3182,6 +3193,11 @@ def py_class_getattr(cls, name):
     if ptr_is_null(method) == 0:
         py_incref(method)
         return method
+    if py_err_occurred() == 0 and py_class_derives_type(cls) != 0:
+        # type's own methods come before object's: type.__init__.
+        own_member = _type_namespace_get(name)
+        if ptr_is_null(own_member) == 0:
+            return own_member
     if py_err_occurred() == 0:
         builtin_member = _builtin_mro_member(cls, name, 1)
         if ptr_is_null(builtin_member) == 0:
@@ -3198,15 +3214,13 @@ def py_class_getattr(cls, name):
         if _strs_eq(name, cstr("__qualname__")) != 0:
             return _builtin_type_name_part(cls, 0)
     if py_err_occurred() == 0 and _type_check_member_name(name) != 0:
-        # type's own methods: plain functions on type and every metaclass
-        # (their MRO holds type), bound to any other class (its metaclass is
-        # type), as no class or metaclass before type defines them.
+        # Any other class binds them (its metaclass is type), as no class or
+        # metaclass before type defines them.
         type_member = _type_namespace_get(name)
-        if ptr_is_null(type_member) == 0 and py_class_derives_type(cls) == 0:
+        if ptr_is_null(type_member) == 0:
             type_bound = py_instance_bind_method(type_member, cls, name)
             py_decref(type_member)
             return type_bound
-        return type_member
     return null()
 
 
@@ -3564,22 +3578,50 @@ def py_type_new_from_objects(metatype, name_obj, bases_obj, namespace):
         py_raise_owned(py_exc_new(3, message))
         return null()
     if py_builtin_type_class_tag(metatype) == PY_TYPE_CLASS:
-        return py_class_new_from_objects(name_obj, bases_obj, namespace)
+        return _class_new_from_objects(null(), name_obj, bases_obj, namespace)
     return _class_new_from_objects(metatype, name_obj, bases_obj, namespace)
 
 
+def _metaclass_hook_was_skipped(cls, metaclass) -> int:
+    """1, with NotImplementedError set, when ``metaclass`` has a Python
+    ``__new__`` or ``__prepare__`` that should have made ``cls``."""
+    index: int = 0
+    while index < 2:
+        name = cstr("__new__") if index == 0 else cstr("__prepare__")
+        hook = _class_lookup_in_mro(metaclass, name)
+        if ptr_is_null(hook) == 0:
+            parts = stack_alloc(6 * C_POINTER_SIZE)
+            store_ptr(parts, 0, cstr("the statement of class '"))
+            store_ptr(parts, C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+            store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' finds its metaclass '"))
+            store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(metaclass, PYCLASSOBJECT_NAME_OFFSET))
+            store_ptr(parts, 4 * C_POINTER_SIZE, cstr("' only when it runs, too late to call its "))
+            store_ptr(parts, 5 * C_POINTER_SIZE, name)
+            _super_raise_message(11, parts, 6)
+            return 1
+        index = index + 1
+    return 0
+
+
 @c_abi_export("py_class_metaclass_init")
-def py_class_metaclass_init(cls) -> int:
+def py_class_metaclass_init(cls, unseen: int) -> int:
     """``type(cls).__init__(cls, name, bases, namespace)`` for a class a
     class statement made, as type.__call__ runs it after ``__new__``.
 
     Only a metaclass's own ``__init__`` runs; type's only checks its
     arguments. The namespace is a copy of the class's, as type.__new__
     copies the one it was given. 0, or -1 with the hook's exception set.
+
+    ``unseen`` is 1 when the class statement could not know the metaclass,
+    which a base of another module or an expression gave it. Its
+    ``__prepare__`` and ``__new__`` have not run then, and cannot any more.
     """
     metaclass = py_class_metaclass(cls)
     if ptr_is_null(metaclass) != 0:
         return 0
+    if unseen != 0 and _metaclass_hook_was_skipped(cls, metaclass) != 0:
+        py_decref(metaclass)
+        return -1
     init = py_class_lookup(metaclass, cstr("__init__"))
     py_decref(metaclass)
     if (ptr_is_null(init) != 0 or is_tagged_int(init) != 0
@@ -4212,12 +4254,12 @@ def _instance_lookup_descriptor(descriptor, inst, cls, slots, owned):
     method = null()
     if tag == PY_TYPE_PROPERTY:
         method = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FGET_OFFSET))
-        if ptr_is_null(method) != 0:
-            py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
-            return null()
         if ptr_eq(inst, global_load_ptr("py_None")) != 0:
             py_incref(descriptor)
             return descriptor
+        if ptr_is_null(method) != 0:
+            py_raise_owned(py_exc_new(6, cstr("unreadable attribute")))
+            return null()
         count = 1
     else:
         method = _descriptor_method(descriptor, cstr("__get__"))
@@ -5713,11 +5755,41 @@ def _type_call_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # again (a metaclass __call__ reaches it through super()).
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
-    result = py_obj_call_default(
-        load_ptr(slots, 0), load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE),
-    )
+    result = null()
+    if _type_receiver_check(slots, 0, cstr("__call__")) != 0:
+        result = py_obj_call_default(
+            load_ptr(slots, 0), load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE),
+        )
     _object_call_release(slots)
     return result
+
+
+def _type_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # type.__init__(cls, name, bases, namespace): type.__new__ has made the
+    # class, so only the arguments are checked.
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _type_receiver_check(slots, 0, cstr("__init__")) != 0:
+        given: int = _member_call_given(slots)
+        if given == 1 and _member_call_keywords(slots) != 0:
+            py_raise_owned(py_exc_new(3, cstr("type.__init__() takes no keyword arguments")))
+        elif given != 1 and given != 3:
+            py_raise_owned(py_exc_new(3, cstr("type.__init__() takes 1 or 3 arguments")))
+        else:
+            result = _object_new_ref(global_load_ptr("py_None"))
+    _object_call_release(slots)
+    return result
+
+
+def _type_receiver_check(slots, kind: int, name) -> int:
+    """1 when a member of type got a class; else 0 with CPython's TypeError."""
+    receiver = load_ptr(slots, 0)
+    if ptr_is_null(receiver) == 0 and is_tagged_int(receiver) == 0:
+        if _ptr_is_class(receiver) or pcc_capi_is_type_object_value(receiver) != 0:
+            return 1
+    _member_receiver_error(kind, cstr("type"), name, receiver)
+    return 0
 
 
 def _builtin_type_name_part(cls, module: int):
@@ -5746,13 +5818,7 @@ def _type_check_entry(args, name, subclass: int):
     _object_call_args(args, slots)
     result = null()
     receiver = load_ptr(slots, 0)
-    is_type: int = 0
-    if ptr_is_null(receiver) == 0 and is_tagged_int(receiver) == 0:
-        if _ptr_is_class(receiver) or pcc_capi_is_type_object_value(receiver) != 0:
-            is_type = 1
-    if is_type == 0:
-        _member_receiver_error(1, cstr("type"), name, receiver)
-    elif _member_call_check(slots, cstr("type"), name, 1, 1) == 0:
+    if _type_receiver_check(slots, 1, name) != 0 and _member_call_check(slots, cstr("type"), name, 1, 1) == 0:
         operand = _object_call_arg(slots, 0)
         matched: int = 0
         if subclass != 0:
@@ -5851,13 +5917,14 @@ def _type_check_member_name(name) -> int:
 
 def _type_namespace_get(name):
     """A NEW member of builtin type's namespace, or NULL: ``__call__``,
-    ``__setattr__`` and ``__delattr__``, which super() reaches from a
-    metaclass, and ``__instancecheck__`` and ``__subclasscheck__``, which
+    ``__init__``, ``__setattr__`` and ``__delattr__``, which super() reaches
+    from a metaclass, and ``__instancecheck__`` and ``__subclasscheck__``, which
     every class also reads as an attribute."""
     is_call: int = _strs_eq(name, cstr("__call__"))
     is_store: int = _strs_eq(name, cstr("__setattr__"))
     is_delete: int = _strs_eq(name, cstr("__delattr__"))
-    if is_call + is_store + is_delete == 0 and _type_check_member_name(name) == 0:
+    is_init: int = _strs_eq(name, cstr("__init__"))
+    if is_call + is_store + is_delete + is_init == 0 and _type_check_member_name(name) == 0:
         return null()
     captures = _object_member_captures(cstr("self"))
     if ptr_is_null(captures) != 0:
@@ -5865,6 +5932,8 @@ def _type_namespace_get(name):
     function = null()
     if is_call != 0:
         function = py_func_new_bound(_type_call_entry, captures, cstr("__call__"), null())
+    elif is_init != 0:
+        function = py_func_new_bound(_type_init_entry, captures, cstr("__init__"), null())
     elif is_store != 0:
         function = py_func_new_bound(_type_setattr_entry, captures, cstr("__setattr__"), null())
     elif is_delete != 0:
@@ -5875,6 +5944,120 @@ def _type_namespace_get(name):
         function = py_func_new_bound(_type_subclasscheck_entry, captures, cstr("__subclasscheck__"), null())
     py_decref(captures)
     return function
+
+
+def _property_own_name(descriptor):
+    """A NEW str: the name of a property's getter, or NULL."""
+    getter = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FGET_OFFSET))
+    if ptr_is_null(getter) != 0:
+        return null()
+    name = py_obj_getattr(getter, cstr("__name__"))
+    if ptr_is_null(name) != 0:
+        py_clear_exception()
+    elif _object_is_str(name) == 0:
+        py_decref(name)
+        return null()
+    return name
+
+
+def _descriptor_get_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    # descriptor.__get__(instance, owner=None) of a builtin descriptor.
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    given: int = _member_call_given(slots)
+    none = global_load_ptr("py_None")
+    if given == 0 or given > 2 or _member_call_keywords(slots) != 0:
+        if _member_call_keywords(slots) != 0:
+            py_raise_owned(py_exc_new(3, cstr("wrapper __get__() takes no keyword arguments")))
+        elif given == 0:
+            py_raise_owned(py_exc_new(3, cstr("__get__ expected at least 1 argument, got 0")))
+        else:
+            decimal = stack_alloc(24)
+            _member_decimal(decimal, given)
+            parts = stack_alloc(2 * C_POINTER_SIZE)
+            store_ptr(parts, 0, cstr("__get__ expected at most 2 arguments, got "))
+            store_ptr(parts, C_POINTER_SIZE, decimal)
+            _super_raise_message(3, parts, 2)
+    else:
+        instance = _object_call_arg(slots, 0)
+        owner = _object_call_arg(slots, 1) if given == 2 else _object_new_ref(none)
+        if ptr_eq(owner, none) != 0:
+            if ptr_eq(instance, none) != 0:
+                py_raise_owned(py_exc_new(3, cstr("__get__(None, None) is invalid")))
+            else:
+                py_decref(owner)
+                owner = py_type_builtin(instance)
+        if py_err_occurred() == 0:
+            result = _descriptor_call_get(load_ptr(slots, 0), instance, owner)
+        py_decref(owner)
+        py_decref(instance)
+    _object_call_release(slots)
+    return result
+
+
+def _property_store_entry(args: c_ptr, operation, count: int) -> c_ptr:
+    # property.__set__(instance, value) and property.__delete__(instance).
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _member_call_check(slots, cstr("property"), operation, 0, count) == 0:
+        descriptor = load_ptr(slots, 0)
+        instance = _object_call_arg(slots, 0)
+        name = _property_own_name(descriptor)
+        shown = null() if ptr_is_null(name) != 0 else py_str_utf8(name)
+        status: int = 0
+        if count == 2:
+            value = _object_call_arg(slots, 1)
+            status = _descriptor_call_set(descriptor, instance, shown, value)
+            py_decref(value)
+        else:
+            status = _descriptor_call_delete(descriptor, instance, shown)
+        if status == 0:
+            result = _object_new_ref(global_load_ptr("py_None"))
+        if ptr_is_null(name) == 0:
+            py_decref(name)
+        py_decref(instance)
+    _object_call_release(slots)
+    return result
+
+
+def _property_set_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _property_store_entry(args, cstr("__set__"), 2)
+
+
+def _property_delete_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _property_store_entry(args, cstr("__delete__"), 1)
+
+
+@c_abi_export("py_descriptor_protocol_method")
+def py_descriptor_protocol_method(descriptor, name):
+    """``__get__`` of a property, classmethod or staticmethod object, or a
+    property's ``__set__`` and ``__delete__``, bound to ``descriptor``: a new
+    reference, or NULL for any other name."""
+    is_get: int = _strs_eq(name, cstr("__get__"))
+    is_set: int = _strs_eq(name, cstr("__set__"))
+    is_delete: int = _strs_eq(name, cstr("__delete__"))
+    if is_get + is_set + is_delete == 0:
+        return null()
+    if is_get == 0 and load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:
+        return null()
+    captures = _object_member_captures(cstr("self"))
+    if ptr_is_null(captures) != 0:
+        return null()
+    function = null()
+    if is_get != 0:
+        function = py_func_new_bound(_descriptor_get_entry, captures, cstr("__get__"), null())
+    elif is_set != 0:
+        function = py_func_new_bound(_property_set_entry, captures, cstr("__set__"), null())
+    else:
+        function = py_func_new_bound(_property_delete_entry, captures, cstr("__delete__"), null())
+    py_decref(captures)
+    if ptr_is_null(function) != 0:
+        return null()
+    bound = py_instance_bind_method(function, descriptor, name)
+    py_decref(function)
+    return bound
 
 
 def _object_repr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -6493,7 +6676,7 @@ def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
                   keywords: int) -> int:
     """0 when a member call fits; else raise CPython's TypeError and return -1.
 
-    ``kind`` 0 is a slot wrapper ("expected 1 argument, got 0", "__setattr__
+    ``kind`` 0 is a slot wrapper ("expected 1 argument, got 0", "__set__
     expected 2 arguments, got 1", "wrapper __eq__() takes no keyword
     arguments"); 1 a bound method descriptor and 2 a classmethod ("T.__format__()
     takes exactly one argument (0 given)", "C.__init_subclass__() takes no
@@ -6520,7 +6703,8 @@ def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
             store_ptr(parts, 3 * C_POINTER_SIZE, cstr("() takes no keyword arguments"))
             count = 4
     elif kind == 0:
-        if _strs_eq(name, cstr("__setattr__")) != 0 or _strs_eq(name, cstr("__setitem__")) != 0:
+        if (_strs_eq(name, cstr("__setattr__")) != 0 or _strs_eq(name, cstr("__setitem__")) != 0
+                or _strs_eq(name, cstr("__set__")) != 0):
             store_ptr(parts, 0, name)
             store_ptr(parts, C_POINTER_SIZE, cstr(" "))
             count = 2
@@ -8880,6 +9064,20 @@ def _refuse_final_base(base) -> int:
     return -1
 
 
+def _class_mro_holds(cls, base) -> int:
+    """1 when ``base`` is on the MRO of ``cls``, a class or NULL."""
+    if ptr_is_null(cls) != 0:
+        return 0
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)), base) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
 @c_abi_export("py_class_new")
 def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     # Fixed frames reuse ordinary tuple/slot contracts; class and MergeSeq
@@ -8951,6 +9149,7 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
         pcc_py_gc_minor_graph_lock()
         c = pcc_gc_load_ptr(null(), roots)
         owners = pcc_gc_load_ptr(null(), ptr_add(roots, 8))
+        inherited = null()
         index = 0
         while index < n_bases:
             base = pcc_gc_load_ptr(owners, ptr_add(owners, 24 + index * C_POINTER_SIZE))
@@ -8958,15 +9157,16 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
             # py_class_dealloc.
             py_incref(base)
             store_ptr(copied, index * C_POINTER_SIZE, base)
-            # Like the bases, the inherited metaclass is a counted owner
-            # on this fresh class, visible even inside __init_subclass__.
-            if ((load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & _ABC_MANAGED_CLASS_FLAG) != 0
-                    and ptr_is_null(load_ptr(c, PYCLASSOBJECT_METACLASS_OFFSET)) != 0):
-                inherited = pcc_gc_load_ptr(base, ptr_add(base, PYCLASSOBJECT_METACLASS_OFFSET))
-                if ptr_is_null(inherited) == 0:
-                    py_incref(inherited)
-                    store_ptr(c, PYCLASSOBJECT_METACLASS_OFFSET, inherited)
+            candidate = pcc_gc_load_ptr(base, ptr_add(base, PYCLASSOBJECT_METACLASS_OFFSET))
+            if ptr_is_null(inherited) != 0 or _class_mro_holds(candidate, inherited) != 0:
+                inherited = candidate
             index = index + 1
+        # Like the bases, the metaclass is a counted owner on this fresh
+        # class, visible even inside __init_subclass__. A metaclass the class
+        # statement names replaces it (py_class_set_metaclass).
+        if ptr_is_null(inherited) == 0:
+            py_incref(inherited)
+            store_ptr(c, PYCLASSOBJECT_METACLASS_OFFSET, inherited)
         store_ptr(c, PYCLASSOBJECT_BASES_OFFSET, copied)
         pcc_py_gc_minor_graph_unlock()
     if n_fields > 0 and ptr_is_null(field_names) == 0:
@@ -9315,9 +9515,12 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         # to the collector.
         py_class_abort_definition_slots(ptr_add(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
         return status
-    # type.__new__ then calls the parent's __init_subclass__, which can
-    # retain the class, so a later error leaves the class intact.
-    status = py_class_init_subclass(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
+    # type.__new__ then calls the values' __set_name__ and the parent's
+    # __init_subclass__, which can retain the class, so a later error leaves
+    # the class intact.
+    status = py_class_set_names(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
+    if status == 0:
+        status = py_class_init_subclass(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
     if status == 0:
         # type(name, bases, ns) over an ABCMeta-managed base runs
         # ABCMeta.__new__, so the new class gets its __abstractmethods__.
@@ -9325,9 +9528,55 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     return status
 
 
+def _bases_hooked_metaclass(bases):
+    """The most derived metaclass of the classes in ``bases`` when a
+    ``__new__`` or ``__init__`` of its own makes their subclasses: a new
+    reference, or NULL."""
+    if not _ptr_can_have_header(bases) or load_i32(bases, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return null()
+    found = null()
+    count: int = py_tuple_len(bases)
+    index: int = 0
+    while index < count:
+        base = py_tuple_get(bases, index)
+        if _ptr_is_class(base):
+            candidate = py_class_metaclass(base)
+            if ptr_is_null(candidate) == 0:
+                if ptr_is_null(found) != 0:
+                    found = candidate
+                elif _class_mro_holds(candidate, found) != 0:
+                    py_decref(found)
+                    found = candidate
+                else:
+                    py_decref(candidate)
+        py_decref(base)
+        index = index + 1
+    if ptr_is_null(found) != 0:
+        return null()
+    if (ptr_is_null(_class_lookup_in_mro(found, cstr("__new__"))) == 0
+            or ptr_is_null(_class_lookup_in_mro(found, cstr("__init__"))) == 0):
+        return found
+    py_decref(found)
+    return null()
+
+
 @c_abi_export("py_class_new_from_objects")
 def py_class_new_from_objects(name_obj, bases_obj, namespace):
-    return _class_new_from_objects(null(), name_obj, bases_obj, namespace)
+    """``type(name, bases, namespace)``. The metaclass the bases supply makes
+    the class, as its own ``__new__`` and ``__init__`` may have work to do."""
+    metaclass = _bases_hooked_metaclass(bases_obj)
+    if ptr_is_null(metaclass) != 0:
+        return _class_new_from_objects(null(), name_obj, bases_obj, namespace)
+    made = null()
+    args = py_tuple_new(3)
+    if ptr_is_null(args) == 0:
+        py_tuple_set_item(args, 0, name_obj)
+        py_tuple_set_item(args, 1, bases_obj)
+        py_tuple_set_item(args, 2, namespace)
+        made = py_obj_call(metaclass, args, global_load_ptr("py_None"))
+        py_decref(args)
+    py_decref(metaclass)
+    return made
 
 
 def _class_new_from_objects(metatype, name_obj, bases_obj, namespace):
@@ -9815,6 +10064,111 @@ def _implicit_classmethod_bind(method, cls, name):
     bound = py_instance_bind_method(method, cls, name)
     py_decref(method)
     return bound
+
+
+def _note_set_name_failure(cls, name, value) -> None:
+    """Tell which attribute's ``__set_name__`` raised the current exception."""
+    error = py_current_exception()
+    if ptr_is_null(error) != 0:
+        return
+    py_incref(error)
+    py_clear_exception()
+    shown = py_obj_type_name(value)
+    if ptr_is_null(shown) != 0:
+        py_clear_exception()
+        py_raise_owned(error)
+        return
+    parts = stack_alloc(7 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("Error calling __set_name__ on '"))
+    store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
+    store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' instance '"))
+    store_ptr(parts, 3 * C_POINTER_SIZE, py_str_utf8(name))
+    store_ptr(parts, 4 * C_POINTER_SIZE, cstr("' in '"))
+    store_ptr(parts, 5 * C_POINTER_SIZE, _super_class_name(cls))
+    store_ptr(parts, 6 * C_POINTER_SIZE, cstr("'"))
+    total: int = 1
+    index: int = 0
+    while index < 7:
+        total = total + strlen(load_ptr(parts, index * C_POINTER_SIZE))
+        index = index + 1
+    text = malloc(total)
+    if ptr_is_null(text) == 0:
+        at: int = 0
+        index = 0
+        while index < 7:
+            at = _super_append(text, at, load_ptr(parts, index * C_POINTER_SIZE))
+            index = index + 1
+        store_i8(text, at, 0)
+        note = py_str_new(text, at)
+        free(text)
+        if ptr_is_null(note) == 0:
+            # The entry takes its receiver, then the other arguments' tuple.
+            given = py_tuple_new(1)
+            args = py_tuple_new(2)
+            if ptr_is_null(given) == 0 and ptr_is_null(args) == 0:
+                py_tuple_set_item(given, 0, note)
+                py_tuple_set_item(args, 0, error)
+                py_tuple_set_item(args, 1, given)
+                result = _exception_add_note_entry(null(), args)
+                if ptr_is_null(result) == 0:
+                    py_decref(result)
+            if ptr_is_null(args) == 0:
+                py_decref(args)
+            if ptr_is_null(given) == 0:
+                py_decref(given)
+            py_decref(note)
+    py_decref(shown)
+    # The hook's exception outranks a failure to describe it.
+    py_clear_exception()
+    py_raise_owned(error)
+
+
+@c_abi_export("py_class_set_names")
+def py_class_set_names(cls) -> int:
+    """type.__new__'s step before ``__init_subclass__``: each value of the
+    class's namespace whose type defines ``__set_name__`` learns the class
+    and the name it was bound to.
+
+    Language Reference 3.3.3.6. The hooks see the values the body bound, in
+    order, whatever an earlier hook stores in the class. 0, or -1 with the
+    hook's exception set.
+    """
+    if not _ptr_is_class(cls):
+        return 0
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    namespace = py_dict_new()
+    if ptr_is_null(namespace) != 0:
+        return -1
+    py_dict_update(namespace, attrs)
+    names = null()
+    if py_err_occurred() == 0:
+        names = py_dict_keys(namespace)
+    if ptr_is_null(names) != 0:
+        py_decref(namespace)
+        return -1
+    status: int = 0
+    count: int = py_list_len(names)
+    handled = stack_alloc(8)
+    index: int = 0
+    while status == 0 and index < count:
+        name = py_list_get(names, index)
+        value = py_dict_get(namespace, name)
+        if ptr_is_null(value) == 0:
+            if py_obj_special_state(value, cstr("__set_name__")) != 0:
+                store_i64(handled, 0, 0)
+                py_user_special_dispatch(
+                    value, cstr("__set_name__"), cls, name, 2, 5, null(), handled)
+                if py_err_occurred() != 0:
+                    _note_set_name_failure(cls, name, value)
+                    status = -1
+            py_decref(value)
+        py_decref(name)
+        index = index + 1
+    py_decref(names)
+    py_decref(namespace)
+    return status
 
 
 @c_abi_export("py_class_init_subclass")

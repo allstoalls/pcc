@@ -511,7 +511,6 @@ class ImportLoweringMixin:
             "inspect",
             "contextlib",
             "contextvars",
-            "enum",
             "warnings",
             "textwrap",
             "traceback",

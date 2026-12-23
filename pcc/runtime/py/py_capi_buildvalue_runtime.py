@@ -72,6 +72,8 @@ PyBool_FromLong = extern("PyBool_FromLong", (c_int64,), c_ptr)
 PyUnicode_FromOrdinal = extern("PyUnicode_FromOrdinal", (c_int32,), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 PyTuple_Check = extern("PyTuple_Check", (c_ptr,), c_int32)
+PyErr_GetRaisedException = extern("PyErr_GetRaisedException", (), c_ptr)
+PyErr_SetRaisedException = extern("PyErr_SetRaisedException", (c_ptr,), c_void)
 
 
 def _value_error(message) -> None:
@@ -142,6 +144,28 @@ def _build_skip(p_ptr) -> None:
             return
 
 
+def _build_ignore_rest(p_ptr, cursor, terminator: int) -> None:
+    """Build and drop the items left before ``terminator`` once one failed,
+    as CPython's do_ignore: "N" takes over its reference even then. The
+    first error stays the pending one."""
+    error = PyErr_GetRaisedException()
+    while True:
+        _build_skip(p_ptr)
+        p = load_ptr(p_ptr, 0)
+        if ptr_is_null(p):
+            break
+        c: int = load_i8(p, 0)
+        if c == terminator and terminator != 0:
+            store_ptr(p_ptr, 0, ptr_add(p, 1))
+            break
+        if c == 0:
+            break
+        item = _build_one(p_ptr, cursor)
+        if not ptr_is_null(item):
+            py_decref(item)
+    PyErr_SetRaisedException(error)
+
+
 def _build_many(p_ptr, cursor, terminator: int, force_tuple: int) -> c_ptr:
     """The items up to ``terminator`` (NUL for the whole format): a tuple,
     or with ``force_tuple`` 0 the one item alone and None for no item, as
@@ -162,13 +186,15 @@ def _build_many(p_ptr, cursor, terminator: int, force_tuple: int) -> c_ptr:
     while i < count:
         item = _build_one(p_ptr, cursor)
         if ptr_is_null(item):
+            _build_ignore_rest(p_ptr, cursor, terminator)
             # Release what was built: the unfilled slots hold None.
             while i < count:
-                py_tuple_set_item(out, i, _build_none())
+                py_tuple_set_item(out, i, global_load_ptr("py_None"))
                 i += 1
             py_decref(out)
             return null()
         py_tuple_set_item(out, i, item)
+        py_decref(item)  # the tuple took its own reference
         i += 1
     if terminator != 0:
         _build_skip(p_ptr)
@@ -218,6 +244,7 @@ def _build_one(p_ptr, cursor) -> c_ptr:
                 return null()
             key = _build_one(p_ptr, cursor)
             if ptr_is_null(key):
+                _build_ignore_rest(p_ptr, cursor, 125)
                 py_decref(dict_obj)
                 return null()
             _build_skip(p_ptr)  # the ':' between key and value too
@@ -225,11 +252,13 @@ def _build_one(p_ptr, cursor) -> c_ptr:
             if ptr_is_null(p4) or load_i8(p4, 0) == 125 or load_i8(p4, 0) == 0:
                 # A key with no following value ('}' or NUL) is the error case.
                 _system_error(cstr("Bad dict format"))
+                _build_ignore_rest(p_ptr, cursor, 125)
                 py_decref(key)
                 py_decref(dict_obj)
                 return null()
             value = _build_one(p_ptr, cursor)
             if ptr_is_null(value):
+                _build_ignore_rest(p_ptr, cursor, 125)
                 py_decref(key)
                 py_decref(dict_obj)
                 return null()
@@ -237,6 +266,7 @@ def _build_one(p_ptr, cursor) -> c_ptr:
             py_decref(key)
             py_decref(value)
             if rc != 0:
+                _build_ignore_rest(p_ptr, cursor, 125)
                 py_decref(dict_obj)
                 return null()
         py_decref(dict_obj)
@@ -357,5 +387,6 @@ def pcc_capi_build_call_args(format, cursor) -> c_ptr:
             py_decref(item)
             return null()
         py_tuple_set_item(out, 0, item)
+        py_decref(item)  # the tuple took its own reference
         return out
     return _build_many(p_ptr, cursor, 0, 1)

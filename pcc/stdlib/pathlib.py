@@ -340,16 +340,6 @@ class PurePosixPath(PurePath):
         return self.__class__(self._raw, other)
 
 
-class _StatResult:
-    """The ``os.stat_result`` fields ``Path.stat`` provides."""
-
-    def __init__(self, mode: int, size: int, mtime: float, mtime_ns: int) -> None:
-        self.st_mode = mode
-        self.st_size = size
-        self.st_mtime = mtime
-        self.st_mtime_ns = mtime_ns
-
-
 class Path(PurePath):
     @property
     def parents(self) -> list:
@@ -537,11 +527,7 @@ class Path(PurePath):
         os.chmod(self._raw, mode)
 
     def stat(self):
-        """Read exact metadata, including integer modification nanoseconds."""
-        if sys.implementation.name == "pcc" and os.name == "nt":
-            # The Windows provider still lacks full os.stat_result identity.
-            mode, size, mtime, mtime_ns = os._stat_path_basic(self._raw)
-            return _StatResult(mode, size, mtime, mtime_ns)
+        """Return the os.stat_result of this path."""
         return os.stat(self._raw)
 
     def open(self, mode: str = "r", buffering: int = -1, encoding=None,

@@ -18,14 +18,14 @@ void fill(int n) {
     for (i = 0; i < 90000; i++) bytes[i] = i * n | 1;
     if (bytes[n] == 77) printf("unused");
 }
-int flat(void) { long a[1024] = {0}; return COUNT(a); }
-int first(void) { long a[1024] = {-1}; return COUNT(a); }
-int last(void) { long a[1024] = {[1023] = 1}; return COUNT(a) * 10 + (int)a[1023]; }
-int nested(void) { long a[8][256] = {{0}}; return COUNT(a); }
+int flat(void) { long long a[1024] = {0}; return COUNT(a); }
+int first(void) { long long a[1024] = {-1}; return COUNT(a); }
+int last(void) { long long a[1024] = {[1023] = 1}; return COUNT(a) * 10 + (int)a[1023]; }
+int nested(void) { long long a[8][256] = {{0}}; return COUNT(a); }
 int rows(void) { int a[40][40][3] = {{{1}}, {{2, 3}}}; return COUNT(a) * 100 + a[1][0][1]; }
 int bytes(void) { char a[70001] = "ab"; return COUNT(a); }
-int record(void) { struct { long a[600]; int b; } r = {{5}, 6}; return COUNT(r) * 100 + r.b; }
-int records(void) { struct { long a[300]; short b; } r[3] = {{{0}, 1}, {{2}}}; return COUNT(r) * 10 + (int)r[1].a[0]; }
+int record(void) { struct { long long a[600]; int b; } r = {{5}, 6}; return COUNT(r) * 100 + r.b; }
+int records(void) { struct { long long a[300]; short b; } r[3] = {{{0}, 1}, {{2}}}; return COUNT(r) * 10 + (int)r[1].a[0]; }
 int main(void) {
     int (*tests[8])(void) = {flat, first, last, nested, rows, bytes, record, records}; int i;
     for (i = 0; i < 8; i++) { fill(3); printf("%d ", tests[i]()); }

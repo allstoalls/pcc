@@ -26,7 +26,26 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
+
+from pcc import i64
+from pcc.extern import c_int64, c_obj, c_rawptr, extern
+from pcc.unsafe import (
+    abi_constant,
+    free,
+    int_to_ptr,
+    load_i8,
+    load_i32,
+    load_i64,
+    malloc,
+    null,
+    ptr_is_null,
+    ptr_to_int,
+    store_i8,
+    store_i64,
+)
+
+_py_str_new: "extern" = extern("py_str_new", (c_rawptr, c_int64), c_obj)
 
 # --- file/CPU identity -----------------------------------------------------
 
@@ -186,7 +205,12 @@ class MachOStruct:
 
     def unpack(self, data: bytes, offset: int = 0) -> dict[str, Any]:
         values = struct.unpack_from(self.format, data, offset)
-        return dict(zip((name for name, _ in self.fields), values))
+        row = {}
+        index = 0
+        for name, _format in self.fields:
+            row[name] = values[index]
+            index += 1
+        return row
 
     def pack(self, values: dict[str, Any]) -> bytes:
         missing = [name for name, _ in self.fields if name not in values]
@@ -455,6 +479,113 @@ class LoadCommand:
         return self.raw
 
 
+def _native_payload_reads_available() -> bool:
+    # Host Python's pcc.unsafe stubs raise; pcc lowers them to direct loads.
+    try:
+        return ptr_is_null(null()) != 0
+    except NotImplementedError:
+        return False
+
+
+_NATIVE_PAYLOAD_READS = _native_payload_reads_available()
+
+
+# ``i64`` locals are wrapping machine words. A Python ``int`` local carries an
+# overflow check and an object slot, ten times the cost in these byte loops;
+# every offset here is bounded by the caller's checks against ``len(data)``.
+# ``cast`` keeps a loaded word raw; ``i64(...)`` would convert it as an object.
+
+
+def _copy_ascii_bytes(data: bytes, source: i64, target: i64, size: i64) -> i64:
+    """Copy ``size`` payload bytes to raw memory; 1 if every one is ASCII."""
+    seen: i64 = 0
+    at: i64 = 0
+    while at + 8 <= size:
+        word: i64 = cast(i64, load_i64(data, source + at))
+        store_i64(int_to_ptr(target), at, word)
+        seen |= word
+        at += 8
+    while at < size:
+        byte: i64 = cast(i64, load_i8(data, source + at))
+        store_i8(int_to_ptr(target), at, byte)
+        if byte < 0:
+            return 0
+        at += 1
+    # The sign bits of all eight bytes: 0x8080808080808080 as a signed word.
+    return 1 if (seen & -0x7F7F7F7F7F7F7F80) == 0 else 0
+
+
+def _ascii_name_end(names: i64, start: i64, limit: i64) -> i64:
+    """Offset of the first zero byte at or after ``start``, else ``limit``."""
+    at: i64 = start
+    while at + 4 <= limit:
+        # ASCII bytes cannot carry into a neighbour, so each byte of the sum
+        # has its top bit set exactly when the name byte is not zero.
+        word: i64 = cast(i64, load_i32(int_to_ptr(names), at))
+        if ((word + 0x7F7F7F7F) & 0x80808080) != 0x80808080:
+            break
+        at += 4
+    while at < limit:
+        if cast(i64, load_i8(int_to_ptr(names), at)) == 0:
+            return at
+        at += 1
+    return limit
+
+
+def _ascii_symbol_rows(data: bytes, cursor: i64, count: i64, names: i64, strsize: i64):
+    out = []
+    end: i64 = cursor + count * 16
+    while cursor < end:
+        n_strx: i64 = cast(i64, load_i32(data, cursor)) & 0xFFFFFFFF
+        n_value: i64 = cast(i64, load_i64(data, cursor + 8))
+        if n_strx >= strsize or n_value < 0:
+            return None
+        stop: i64 = _ascii_name_end(names, n_strx, strsize)
+        if stop >= strsize:
+            return None
+        name = _py_str_new(int_to_ptr(names + n_strx), stop - n_strx)
+        if ptr_is_null(name):
+            raise MemoryError("Mach-O symbol name allocation failed")
+        fields: i64 = cast(i64, load_i32(data, cursor + 4))
+        out.append({
+            "n_strx": n_strx,
+            "n_type": fields & 0xFF,
+            "n_sect": (fields >> 8) & 0xFF,
+            "n_desc": (fields >> 16) & 0xFFFF,
+            "n_value": n_value,
+            "name": name,
+        })
+        cursor = cursor + 16
+    return out
+
+
+def _native_symbol_rows(data: bytes, base: int, count: int, stroff: int, strsize: int):
+    """``MachOObject.symbols`` over raw loads, or None to use the generic reader.
+
+    Only a table that lies inside ``data``, with an ASCII string table,
+    terminated names and values below 2**63, is read here. Anything else,
+    malformed or merely unusual, returns None, so the generic reader alone
+    defines its result.
+    """
+    size: int = len(data)
+    if (base < 0 or base > size or count < 0 or count > (size - base) // 16
+            or stroff < 0 or stroff > size or strsize <= 0 or strsize > size - stroff):
+        return None
+    # Creating a name can move ``data`` under a compacting collector, so the
+    # names are read from a private copy of the string table.
+    names: int = ptr_to_int(malloc(strsize))
+    if names == 0:
+        raise MemoryError("Mach-O string table allocation failed")
+    try:
+        payload = abi_constant("object.bytes.data_offset")
+        if _copy_ascii_bytes(data, i64(payload + stroff), i64(names), i64(strsize)) == 0:
+            return None
+        return _ascii_symbol_rows(
+            data, i64(payload + base), i64(count), i64(names), i64(strsize))
+    finally:
+        free(int_to_ptr(names))
+
+
 @dataclass
 class MachOObject:
     header: dict[str, Any]
@@ -481,6 +612,10 @@ class MachOObject:
         out = []
         stroff = body["stroff"]
         strsize = body["strsize"]
+        if _NATIVE_PAYLOAD_READS and type(self.data) is bytes:
+            rows = _native_symbol_rows(self.data, body["symoff"], body["nsyms"], stroff, strsize)
+            if rows is not None:
+                return rows
         strtab = self.data[stroff:stroff + strsize]
         # One reader and stride for the whole table: per symbol,
         # NLIST_64.unpack rebuilt its format and zipped a generator into a
@@ -501,11 +636,25 @@ class MachOObject:
             })
         return out
 
+    def _reads_native_rows(self, base: int, size: int) -> bool:
+        """Whether raw loads may read this file range; else the generic reader
+        reads it and reports a range outside the file."""
+        return (_NATIVE_PAYLOAD_READS and type(self.data) is bytes
+                and 0 <= base <= len(self.data) - size)
+
     def relocations(self, section: dict[str, Any]) -> list[dict[str, Any]]:
         out = []
         # MachOStruct.size rebuilds its format and calls calcsize; read it once.
         stride = _RELOCATION_READER.size
         base = section["reloff"]
+        if self._reads_native_rows(base, section["nreloc"] * stride):
+            data = self.data
+            cursor = abi_constant("object.bytes.data_offset") + base
+            for _row in range(section["nreloc"]):
+                out.append(unpack_relocation(
+                    load_i32(data, cursor + 4) & 0xFFFFFFFF, load_i32(data, cursor)))
+                cursor += 8
+            return out
         for i in range(section["nreloc"]):
             # Read the two wire words once and build the final row directly.
             # The former path built two intermediate dicts and snapshotted
@@ -519,6 +668,13 @@ class MachOObject:
         out = []
         stride = _RELOCATION_READER.size
         base = section["reloff"]
+        if self._reads_native_rows(base, section["nreloc"] * stride):
+            data = self.data
+            cursor = abi_constant("object.bytes.data_offset") + base + 4
+            for _row in range(section["nreloc"]):
+                out.append(load_i32(data, cursor) & 0xFFFFFFFF)
+                cursor += 8
+            return out
         for i in range(section["nreloc"]):
             _address, info = _RELOCATION_READER.unpack_from(self.data, base + i * stride)
             out.append(info)

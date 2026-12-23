@@ -28,6 +28,7 @@ PLACEMENT_DECLARATIONS = DECLARATION + 'void* operator new[](size_type,void*) no
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_composite_placement_originals_execute_against_cpp17(name, units, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):

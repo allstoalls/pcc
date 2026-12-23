@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_local_statics import DEFERRED, INVALID, PROGRAMS
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_local_statics_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_static_storage_persists(opt, tmp_path, monkeypatch):
     source = ('int next(){static int n=16;return ++n;}int main(){'
               'if(next()!=17)return 1;return next()+24;}')

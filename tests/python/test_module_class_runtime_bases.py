@@ -148,9 +148,27 @@ PACKAGE = {
             print(z.total(), z.value, z.extra, z.own, x.extra, x.f(), [c.__name__ for c in Z.__mro__])
         """
     ).lstrip(),
-    "main.py": "from b import run\n\nrun()\n",
+    # The base's qualified name binds nothing in the module.
+    "c.py": textwrap.dedent(
+        """
+        import a
+
+
+        class C(a.X):
+            pass
+        """
+    ).lstrip(),
+    "main.py": textwrap.dedent(
+        """
+        import c
+        from b import run
+
+        run()
+        print(sorted(name for name in vars(c) if not name.startswith("__")), c.C(5).extra)
+        """
+    ).lstrip(),
 }
-PACKAGE_OUTPUT = "113 3 6 4 2 101 ['Z', 'X', 'Made', 'A', 'object']\n"
+PACKAGE_OUTPUT = "113 3 6 4 2 101 ['Z', 'X', 'Made', 'A', 'object']\n['C', 'a'] 10\n"
 
 # ``__slots__`` on classes with a run-time base, one of them an attribute of
 # a module value: the slots follow the base's layout, and the instances have

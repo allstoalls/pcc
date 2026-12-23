@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_deduced_local_arrays import DEFERRED, INVALID, PROGRAMS
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_deduced_local_arrays_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_deduced_array_initializer_order(opt, tmp_path, monkeypatch):
     source = ('int take(int*p,int digit,int value){*p=*p*10+digit;return value;}'
               'int main(){int trace=0;int a[]={take(&trace,1,17),take(&trace,2,25)};'

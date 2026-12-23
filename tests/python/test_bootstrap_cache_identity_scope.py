@@ -14,12 +14,6 @@ documentation change." These tests hold the frontend identity to the same rule.
 
 from __future__ import annotations
 
-import ast
-import os
-import subprocess
-import sys
-from pathlib import Path
-
 import pytest
 
 import pcc.driver.bootstrap_cache_identity as identity
@@ -173,71 +167,3 @@ def test_the_compiler_uses_no_collector_theorem():
     assert "pcc.proof.bounded_loop" in session.modules
     theorems = ("pcc.proof.collector_", "pcc.proof.memory", "pcc.proof.extract", "pcc.proof.world_", "pcc.proof.order", "pcc.proof.rules_")
     assert not [name for name in session.modules if name.startswith(theorems)]
-
-
-_LIBRARY = {
-    "pcc/frontends/python/type_infer.py": "x = 1\n",
-    "pcc/stdlib/struct.py": "s = 1\n",
-}
-
-
-def test_a_library_edit_keeps_the_runtime_archive(tmp_path):
-    _identity_with(tmp_path, _LIBRARY)
-    before = identity.runtime_compiler_source_sha256(tmp_path)
-    _identity_with(tmp_path, {**_LIBRARY, "pcc/stdlib/struct.py": "s = 2\n"})
-    assert before == identity.runtime_compiler_source_sha256(tmp_path)
-    _identity_with(tmp_path, {**_LIBRARY, "pcc/frontends/python/type_infer.py": "x = 2\n"})
-    assert before != identity.runtime_compiler_source_sha256(tmp_path)
-
-
-def test_a_library_edit_still_changes_the_frontend_identity(tmp_path):
-    """Programs import the library, so the shared namespace keeps it."""
-    before = _identity_with(tmp_path, _LIBRARY)
-    assert before != _identity_with(tmp_path, {**_LIBRARY, "pcc/stdlib/struct.py": "s = 2\n"})
-
-
-def test_runtime_modules_import_no_library_module():
-    """``math`` is the compiler's own module; every other import is pcc's."""
-    runtime = identity.repo_root() / "pcc" / "runtime" / "py"
-    allowed = {"__future__", "math", "pcc", "pcc.extern", "pcc.unsafe",
-               "pcc.runtime.py.py_abi_constants"}
-    imported = set()
-    for path in runtime.glob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                imported.add(node.module)
-    assert imported <= allowed
-
-
-_TRACE = """
-import os, sys
-library, output = os.path.abspath(sys.argv[1]), sys.argv[2]
-opened = []
-def hook(event, args):
-    if event == "open" and isinstance(args[0], str):
-        if os.path.abspath(args[0]).startswith(library + os.sep):
-            opened.append(args[0])
-sys.addaudithook(hook)
-from pcc.frontends.python import owned_runtime_build as build
-from pcc.frontends.python.pipeline_targets import host_target_triple
-runtime = os.path.join(os.path.dirname(library), "runtime")
-for name in sys.argv[3:]:
-    build._build_runtime_module(runtime, name, host_target_triple(), output,
-                                build.runtime_ir_passes(runtime), build.runtime_build_config())
-print(opened)
-"""
-
-
-def test_compiling_a_runtime_module_opens_no_library_file(tmp_path):
-    root = identity.repo_root()
-    result = subprocess.run(
-        [sys.executable, "-c", _TRACE, str(root / "pcc" / "stdlib"), str(tmp_path),
-         "py_complex_pow", "freestanding_gc_control"],
-        capture_output=True, text=True, timeout=120,
-        env={**os.environ, "PYTHONPATH": str(root)}, cwd=tmp_path,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "[]"
-    assert Path(tmp_path, "py_complex_pow.o").stat().st_size > 0

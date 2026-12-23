@@ -69,12 +69,9 @@ def test_native_root_reads_preserve_immediates_and_tracked_objects(tmp_path, pcc
 def _reader_module_ir(pcc_runtime_archive):
     """Keep the real compiled readers and turn unrelated bodies into externs."""
     archive = Path(str(pcc_runtime_archive))
-    # build_owned keeps module IR beside the archive; the test runtime cache
-    # builds through the runtime Makefile, which keeps it under build_py/.
-    candidates = (archive.parent / (archive.name + ".objects") / "py_obj.ll",
-                  archive.parent / "build_py" / "py_obj.ll")
-    path = next((candidate for candidate in candidates if candidate.is_file()), None)
-    assert path is not None, f"no py_obj.ll beside {archive}"
+    # The owned builder keeps module IR beside the archive.
+    path = archive.parent / (archive.name + ".objects") / "py_obj.ll"
+    assert path.is_file(), f"no py_obj.ll beside {archive}"
     text = path.read_text()
 
     def keep_reader(match):

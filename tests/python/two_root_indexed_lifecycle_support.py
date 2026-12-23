@@ -176,6 +176,9 @@ class _Graph:
 
 
 def _cleanup_site(graph):
+    """The one helper call that releases both operand roots, and the calls that
+    end their registration there. A direct record registers no root frame; a
+    record parsed from IR text registers both roots and retires both."""
     candidates = []
     for call in graph.calls:
         if call.symbol != _HELPER:
@@ -196,7 +199,16 @@ def _cleanup_site(graph):
                 graph.signature(entry, 2)
                 if graph.original(entry.args[1][1]) == root:
                     entries.append(entry)
-            assert len(entries) == 1, "root must have exactly one frame enter"
+            if not entries:
+                assert not any(
+                    entry.symbol.startswith((_ENTER, _LEAVE)) and any(
+                        graph.is_type(ty, "ptr") and graph.original(ref) == root
+                        for ty, ref in entry.args)
+                    for entry in graph.calls
+                ), "unregistered root has a frame call"
+                suffixes.append(None)
+                continue
+            assert len(entries) == 1, "root must have at most one frame enter"
             entry = entries[0]
             suffix = entry.symbol[len(_ENTER):]
             assert suffix in _LOCAL_SUFFIXES, "wrong local frame enter ABI"
@@ -218,13 +230,17 @@ def _cleanup_site(graph):
         leaves = [item for item in block_calls if item.symbol.startswith(_LEAVE)]
         for leave in leaves:
             graph.signature(leave, 1)
-        assert tuple(graph.original(item.args[0][1]) for item in leaves) == roots[::-1], (
-            "roots are not retired exactly once in reverse order"
-        )
-        assert all(item.symbol == _LEAVE + suffixes[0] for item in leaves), "leave ABI"
-        assert all(call.instruction.position < item.instruction.position for item in leaves), (
-            "cleanup occurs after retirement"
-        )
+        if suffixes[0] is None:
+            assert not leaves, "unregistered roots are retired"
+            leaves = [call]
+        else:
+            assert tuple(graph.original(item.args[0][1]) for item in leaves) == roots[::-1], (
+                "roots are not retired exactly once in reverse order"
+            )
+            assert all(item.symbol == _LEAVE + suffixes[0] for item in leaves), "leave ABI"
+            assert all(call.instruction.position < item.instruction.position for item in leaves), (
+                "cleanup occurs after retirement"
+            )
         assert all(item.symbol not in ("py_tls_exc_swap_slot", "pcc_gc_store_root")
                    for item in block_calls), "inline cleanup bypass"
         graph.no_edges(block, stop=leaves[-1].instruction.position + 1)
@@ -285,6 +301,26 @@ def _pending_error_target(graph, fail):
             start = 0
 
 
+def _traceback_tables(graph, site):
+    """The line, source and caret tables that a function's site record names."""
+    assert (site.is_internal and site.is_constant and not site.tls_model
+            and site.type.kind == "struct" and len(site.type.fields) == 5), "invalid traceback site"
+    initializer = site.initializer.strip()
+    assert initializer.startswith("{") and initializer.endswith("}"), "unsupported traceback site"
+    names = []
+    for entry in initializer[1:-1].split(","):
+        match = re.fullmatch(r"\s*ptr\s+(null|@([\w.$-]+))\s*", entry)
+        assert match is not None, "traceback site entry is not a typed pointer"
+        names.append(match[2])
+    assert len(names) == 5, "traceback site cardinality"
+    tables = []
+    for name in names[2:]:
+        found = [item for item in graph.module.globals_ if item.name == name]
+        assert len(found) == 1, "missing or ambiguous traceback table"
+        tables.append(found[0])
+    return tables
+
+
 def _landing(graph, block, payload, source_line):
     """Bind a shared traceback landing to this edge's actual payload slot."""
     kernel = graph.kernel
@@ -301,23 +337,21 @@ def _landing(graph, block, payload, source_line):
         if row.kind in (STORE, STORE_ATOMIC):
             assert graph.original(graph.fixed(row).fourth) != slot, "landing overwrites payload"
     calls = [call for call in graph.calls if call.instruction.block == block
-             and call.symbol == "py_exc_append_frame_indexed"]
+             and call.symbol == "py_exc_append_current_frame"]
     assert len(calls) == 1, "unsupported shared landing consumer"
     call = calls[0]
-    assert (not call.indirect and not call.vararg and call.fixed_args == 7
-            and len(call.args) == 7 and graph.is_type(call.result_type, "void")
-            and all(graph.is_type(ty, "ptr") for ty, _ in call.args[:6])
-            and graph.is_type(call.args[6][0], "int", 32)
-            and call.args[6][1] == load.dest), "landing does not consume its payload"
-    lines = graph.global_(call.args[3][1])
-    sources = graph.global_(call.args[4][1])
+    assert (not call.indirect and not call.vararg and call.fixed_args == 2
+            and len(call.args) == 2 and graph.is_type(call.result_type, "void")
+            and graph.is_type(call.args[0][0], "ptr")
+            and graph.is_type(call.args[1][0], "int", 32)
+            and call.args[1][1] == load.dest), "landing does not consume its payload"
+    lines, sources, carets = _traceback_tables(graph, graph.global_(call.args[0][1]))
     assert (lines.is_internal and lines.is_constant and not lines.tls_model
             and lines.type.kind == "array" and lines.type.elem.kind == "int"
             and lines.type.elem.width == 32), "invalid traceback line table"
     assert (sources.is_internal and sources.is_constant and not sources.tls_model
             and sources.type.kind == "array" and sources.type.elem.kind == "ptr"
             and sources.type.count == lines.type.count), "invalid traceback source table"
-    carets = graph.global_(call.args[5][1])
     assert (carets.is_internal and carets.is_constant and not carets.tls_model
             and carets.type.kind == "array" and carets.type.elem.kind == "int"
             and carets.type.elem.width == 64 and carets.type.count == lines.type.count), (

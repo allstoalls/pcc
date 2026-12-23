@@ -157,6 +157,7 @@ def test_cpp_control_rejection_precedes_object_emission(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_control_owned_execution_matches_explicit_cpp17_reference(
     tmp_path, monkeypatch, name, source, value,
 ):

@@ -53,6 +53,7 @@ def test_stdarg_header_preserves_one_nominal_cursor_and_owned_emission(header, o
 
 @pytest.mark.integration
 @pytest.mark.parametrize('header', HEADERS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_stdarg_originals_execute_against_real_cpp17_reference(header, tmp_path, monkeypatch):
     source = header + BODY
     units = (('stdarg.cpp', source),)

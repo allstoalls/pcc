@@ -173,6 +173,7 @@ def test_invalid_record_arrays_fail_as_source_errors(declarations, body, message
 
 @pytest.mark.integration
 @pytest.mark.parametrize('filename,name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_record_arrays_execute_independent_full_width_observers(filename, name, expected, tmp_path, monkeypatch):
     originals = units((filename,))
     with monkeypatch.context() as denied:
@@ -193,6 +194,7 @@ def test_record_arrays_execute_independent_full_width_observers(filename, name, 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,originals', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_record_array_programs_execute_owned(name, originals, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -206,6 +208,7 @@ def test_complete_record_array_programs_execute_owned(name, originals, tmp_path,
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('name,originals', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_record_array_programs_match_official(name, originals, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

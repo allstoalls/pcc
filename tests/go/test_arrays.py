@@ -96,6 +96,7 @@ RAW_ARRAY_CASES = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,args,expected", RAW_ARRAY_CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_array_helpers_return_independent_full_width_bytes(tmp_path, monkeypatch, name, args, expected):
     original = units(("arrays.go",))
     with monkeypatch.context() as owned:
@@ -116,6 +117,7 @@ def test_original_array_helpers_return_independent_full_width_bytes(tmp_path, mo
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_array_program_main_executes(tmp_path, monkeypatch):
     with monkeypatch.context() as owned:
         forbid_external_compiler(owned)

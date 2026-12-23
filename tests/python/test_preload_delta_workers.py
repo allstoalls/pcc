@@ -149,15 +149,15 @@ def test_class_preload_surface_preserves_recursive_owners_and_enum_ambiguity(tmp
         "functions": tmp_path / "functions.py",
     }
     sources["owner"].write_text(
-        "class _AutoValue:\n    other: int\n"
+        "class Enum:\n    other: int\n"
         "class Record:\n    value: str\n"
         "def make() -> str:\n    return 'record'\n"
     )
     sources["facade"].write_text("from owner import Record as Alias\n")
     sources["consumer"].write_text(
         "import enum as standard_enum\nfrom facade import Alias\n"
-        # _AutoValue keeps its own name as a base; an Enum subclass is rewritten.
-        "class Color(standard_enum._AutoValue):\n    def label(self) -> str:\n        return 'color'\n"
+        # Literal members would expand the class and leave out its enum base.
+        "class Color(standard_enum.Enum):\n    def label(self) -> str:\n        return 'color'\n"
         "class Child(Alias):\n    ref: Alias\n"
     )
     sources["functions"].write_text("def f() -> int:\n    return 1\n")
@@ -165,14 +165,14 @@ def test_class_preload_surface_preserves_recursive_owners_and_enum_ambiguity(tmp
         [str(path) for path in sources.values()], list(sources),
     )
     assert exports["facade"]["Alias"]["owning_module"] == "owner"
-    assert exports["consumer"]["Color"]["base_names"] == ("enum._AutoValue",)
+    assert exports["consumer"]["Color"]["base_names"] == ("enum.Enum",)
     # The same leaf is exported by two distinct modules. Resolving a
-    # qualified recursive base must not bind an ambiguous bare _AutoValue.
+    # qualified recursive base must not bind an ambiguous bare Enum.
     preload = type_infer.preload_global_by_key(
         type_infer.build_unique_external_class_preload(exports)
     )
-    assert "_AutoValue" not in preload
-    assert preload["enum._AutoValue"][2] == "enum"
+    assert "Enum" not in preload
+    assert preload["enum.Enum"][2] == "enum"
     assert preload["Color"][4][0][2] == "enum"
     assert preload["Child"][4][0][2] == "owner"
     projected = type_infer.preload_class_export_surface(exports)

@@ -1324,11 +1324,7 @@ def _runtime_signatures_part_31():
         [_PYOBJ, _CSTR, _CSTR, _CSTR, _I32],
         False,
     ),
-    "py_exc_append_frame_indexed": (
-        _VOID,
-        [_PYOBJ, _CSTR, _CSTR, _CSTR, _CSTR, _CSTR, _I32],
-        False,
-    ),
+    "py_exc_append_current_frame": (_VOID, [_PTR, _I32], False),
     "py_exc_append_frame_carets": (
         _VOID,
         [_PYOBJ, _CSTR, _CSTR, _CSTR, _I32, _I64],
@@ -1359,7 +1355,7 @@ def _runtime_signatures_part_31():
     "py_class_abort_definition_slots": (_VOID, [_PTR], False),
     "py_class_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_type_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_class_metaclass_init": (_I64, [_PYOBJ], False),
+    "py_class_metaclass_init": (_I64, [_PYOBJ, _I64], False),
     "py_class_mark_slots_only": (_VOID, [_PYOBJ], False),
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_valueclass": (_VOID, [_PYOBJ], False),
@@ -1541,6 +1537,9 @@ def _runtime_signatures_part_34():
     # computes ``__abstractmethods__`` for an ABCMeta-managed class; -1 on
     # error.
     "py_class_init_abc": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
+    # py_class_set_names(cls): calls __set_name__ of each attribute value of a
+    # class just created; -1 with the hook's exception.
+    "py_class_set_names": (_I64, [_PYOBJ], False),
     # py_class_init_subclass(cls): calls the parent's __init_subclass__ on a
     # class just created; -1 with its exception.
     "py_class_init_subclass": (_I64, [_PYOBJ], False),
@@ -2701,6 +2700,39 @@ RUNTIME_MUTABLE_GLOBALS = frozenset(
 )
 
 
+# Entries whose whole effect the one collector fixes: reference counting with
+# the cycle collector (docs/architecture/04-runtime-and-gc.md, "Selection").
+# It moves nothing, has no store or load barrier, and finds an object a stack
+# slot holds through the object's count, so it registers no frame. Direct call
+# records publish the effect (pcc/ir/ir.py, DIRECT_ANSWER_*); the
+# fused-protocol pass does the same for IR text.
+_DIRECT_ANSWERS = (
+    ("pcc_gc_frame_enter", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_lifo", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_local", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_lifo_local", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_lifo_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_local_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_enter_lifo_local_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_lifo", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_local", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_lifo_local", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_lifo_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_local_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_frame_leave_lifo_local_mapped", ir.DIRECT_ANSWER_NOTHING),
+    ("pcc_gc_resolve_owned_ptr", ir.DIRECT_ANSWER_ARGUMENT),
+    ("pcc_gc_load_ptr", ir.DIRECT_ANSWER_LOAD_SLOT),
+    ("pcc_gc_load_borrowed_ptr", ir.DIRECT_ANSWER_LOAD_SLOT),
+    ("pcc_gc_store_return_root", ir.DIRECT_ANSWER_STORE_SLOT),
+    ("pcc_gc_temp_root_enter_fresh", ir.DIRECT_ANSWER_STORE_SLOT),
+    ("pcc_gc_temp_root_leave_fresh", ir.DIRECT_ANSWER_CLEAR_SLOT),
+    ("pcc_gc_take_slot", ir.DIRECT_ANSWER_TAKE_SLOT),
+)
+
+
 def declare_runtime(module: ir.Module) -> dict[str, ir.Function]:
     """Declare all runtime library functions in ``module``.
 
@@ -2736,6 +2768,8 @@ def declare_runtime(module: ir.Module) -> dict[str, ir.Function]:
         fn.linkage = "external"
         _apply_runtime_function_attrs(fn, name)
         funcs[name] = fn
+    for name, answer in _DIRECT_ANSWERS:
+        funcs[name].direct_answer = answer
     return funcs
 
 

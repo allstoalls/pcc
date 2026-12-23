@@ -36,6 +36,7 @@ CASES = [
 
 
 @pytest.mark.parametrize("name,source,expected", CASES)
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_public_cli_emits_stable_owned_cpp_object_and_executes(tmp_path, monkeypatch, name, source, expected):
     from pcc.driver.cli_core import cli_main
     unit = tmp_path / (name + ".cpp")
@@ -75,6 +76,7 @@ def test_public_cli_diagnostic_keeps_unsupported_cpp_unpublished(tmp_path, capsy
     assert "cpp.unsupported.exceptions" in capsys.readouterr().err
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_dependency_public_route_never_uses_system_cpp(tmp_path, monkeypatch):
     from pcc.driver.cli_core import cli_main
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator

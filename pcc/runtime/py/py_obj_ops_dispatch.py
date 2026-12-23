@@ -21,6 +21,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL,
+    PYCLASSMETHODOBJECT_FUNC_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYPROPERTYOBJECT_FGET_OFFSET,
@@ -446,6 +447,7 @@ py_runtime_error_if_unset = extern(
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
+py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, c_ptr), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
 py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
@@ -5711,11 +5713,19 @@ def _py_obj_getattr_impl(o, name, fallback):
         if field_offset >= 0:
             return _property_accessor_get(o, field_offset)
 
-    if tag == PY_TYPE_STATICMETHOD:
+    if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         if strcmp(name, cstr("__func__")) == 0 or strcmp(name, cstr("__wrapped__")) == 0:
-            func = pcc_gc_load_ptr(o, ptr_add(o, PYSTATICMETHODOBJECT_FUNC_OFFSET))
+            func_offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
+            if tag == PY_TYPE_CLASSMETHOD:
+                func_offset = PYCLASSMETHODOBJECT_FUNC_OFFSET
+            func = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
             py_incref(func)
             return func
+
+    if tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
+        protocol_method = py_descriptor_protocol_method(o, name)
+        if ptr_is_null(protocol_method) == 0 or py_err_occurred() != 0:
+            return protocol_method
 
     type_attr = pcc_capi_type_object_getattr(o, name)
     if ptr_is_null(type_attr) == 0 or py_err_occurred() != 0:

@@ -35,6 +35,7 @@ def test_concrete_template_id_base_boundaries(name):
     assert caught.value.code==code
 @pytest.mark.integration
 @pytest.mark.parametrize('name',POSITIVE)
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_concrete_template_id_base_same_original_execution(name,tmp_path,monkeypatch):
     from tests.cpp.owned_execution import Execution
     from tests.cpp.test_cpp_class_execution import record_execution

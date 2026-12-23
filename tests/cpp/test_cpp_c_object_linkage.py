@@ -230,6 +230,7 @@ def test_c_linkage_external_object_public_pipeline_keeps_undefined_symbol(name, 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_objects_execute_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)
 
@@ -241,6 +242,7 @@ def test_internal_prior_linkage_original_is_rejected_by_reference(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_objects_cross_translation_units_and_namespaces(tmp_path, monkeypatch):
     units = (
         ('define.cpp', 'namespace a{extern "C"{int value=17;extern const int delta=25;}}'),
@@ -251,6 +253,7 @@ def test_c_objects_cross_translation_units_and_namespaces(tmp_path, monkeypatch)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_object_external_names_and_storage_have_an_independent_observer(tmp_path, monkeypatch):
     source = ('namespace api{extern "C"{int marker=-123456789;'
               'unsigned long long wide=0xfedcba9876543210ULL;'

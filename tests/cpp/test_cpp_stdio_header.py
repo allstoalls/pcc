@@ -146,6 +146,7 @@ def test_stdio_originals_have_stable_owned_artifacts(units, owned_only):
     *((('stdio.cpp', header + BODY),) for header in HEADERS),
     CROSS_UNITS,
 ), ids=('repeated', 'stdio-first', 'cstdio-first', 'cross-object'))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_stdio_originals_execute_against_system_header_reference(units, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):

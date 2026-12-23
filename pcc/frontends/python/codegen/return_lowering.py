@@ -43,6 +43,21 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 _CSTR = ir.IntType(8).as_pointer()
 
 
+def emit_return_handoff(host, slot, name: str):
+    """Take a function's result out of its root, the last step before ``ret``.
+
+    Frame leaves and recursion accounting discovered later must run before the
+    take, never after it, so its first instruction is recorded for them.
+    """
+    block = host.builder._block
+    start = len(block._instrs)
+    value = host.builder.call(host.runtime["pcc_gc_take_slot"], [slot], name=name)
+    host._return_handoff_sites.append(
+        (host.current_function, block, block._instrs[start])
+    )
+    return value
+
+
 def _boxed_int_conversion_is_builtin(host, fd, value) -> bool:
     """Prove that a one-argument conversion can select the native builtin."""
     return (
@@ -824,13 +839,9 @@ class ReturnLoweringMixin:
             # exit would run after it. The one collector moves and pins
             # nothing, so no prior pin is read (item 2 (d)).
             self._emit_owned_local_cleanup(skip_name=hidden)
-            result = self.builder.call(
-                self.runtime["pcc_gc_take_slot"], [self._as_gc_ptr(slot)],
-                name=self._fresh("return.cleanup.take"),
+            result = emit_return_handoff(
+                self, self._as_gc_ptr(slot), self._fresh("return.cleanup.take"),
             )
-            # Later-discovered frame leaves and recursion accounting must run
-            # before the no-park ownership handoff, never after it.
-            self._return_handoff_sites.append((self.current_function, self.builder._block, self.builder._block._instrs[-1]))
             self.builder.ret(result)
         continuation = self.builder._block
         self.builder.position_at_end(error)

@@ -31,6 +31,7 @@ def test_named_value_embedded_field_uses_existing_owned_record_storage():
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
 @pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_named_value_embedded_field_matches_official_go(tmp_path, monkeypatch):
     units = (("original.go", ORIGINAL),)
     reference = compile_reference(units, tmp_path / "reference",

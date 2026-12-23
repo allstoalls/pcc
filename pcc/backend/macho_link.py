@@ -45,10 +45,11 @@ from .macho_obj import (
     Section,
     TextSymbol,
     new_relocation,
+    new_text_symbol,
 )
 from .macho_parallel import (
+    OrderedSymbolDefinitions,
     ParallelLinkError,
-    ShardedSymbolDefinitions,
     SymbolDefinition,
     cpu_bound_link_jobs,
     ordered_parallel_map,
@@ -175,16 +176,25 @@ class _InspectedLinkInput:
     section_addrs: tuple[int, ...] = ()
     # One-based Mach-O code sections proven by ``ordered_macho_text_targets``.
     ordered_text_sections: frozenset[int] = frozenset()
+    # (name, provenance) of each external definition, in symbol order.
+    definitions: tuple = ()
 
 
 # Each accessor tests the concrete classes one at a time.  A tuple isinstance
 # narrows to a union, and pcc1 cannot pick a field offset for a union: every
 # ``symbol.section_index`` became a dynamic getattr -- 9% of a Stage2 link
 # (_symbol_type alone 2%).  Packed inputs come first: they are what the owned
-# link consumes.
+# link consumes. A parsed Mach-O row is a plain dict, which one exact type
+# test settles before either class is tried.
+
+
+_N_WEAK_REF = spec.N_WEAK_REF
+_N_WEAK_DEF = spec.N_WEAK_DEF
 
 
 def _symbol_is_weak_reference(symbol) -> bool:
+    if type(symbol) is dict:
+        return bool(symbol["n_desc"] & _N_WEAK_REF)
     if isinstance(symbol, PackedNativeSymbol):
         return symbol.weak_reference
     if isinstance(symbol, NativeSymbol):
@@ -193,6 +203,8 @@ def _symbol_is_weak_reference(symbol) -> bool:
 
 
 def _symbol_is_weak_definition(symbol) -> bool:
+    if type(symbol) is dict:
+        return bool(symbol["n_desc"] & _N_WEAK_DEF)
     if isinstance(symbol, PackedNativeSymbol):
         return symbol.weak_definition
     if isinstance(symbol, NativeSymbol):
@@ -201,6 +213,8 @@ def _symbol_is_weak_definition(symbol) -> bool:
 
 
 def _symbol_name(symbol) -> str:
+    if type(symbol) is dict:
+        return symbol["name"]
     if isinstance(symbol, PackedNativeSymbol):
         return symbol.name
     if isinstance(symbol, NativeSymbol):
@@ -220,6 +234,8 @@ def _native_symbol_type(section_index: int, external: bool, private_external: bo
 
 
 def _symbol_type(symbol) -> int:
+    if type(symbol) is dict:
+        return symbol["n_type"]
     if isinstance(symbol, PackedNativeSymbol):
         return _native_symbol_type(
             symbol.section_index, symbol.external, symbol.private_external
@@ -232,6 +248,8 @@ def _symbol_type(symbol) -> int:
 
 
 def _symbol_section_index(symbol) -> int:
+    if type(symbol) is dict:
+        return symbol["n_sect"]
     if isinstance(symbol, PackedNativeSymbol):
         return symbol.section_index
     if isinstance(symbol, NativeSymbol):
@@ -476,6 +494,21 @@ def _place_merged_section(
     return merged_key, target, base, padding, text_chunk_index, text_chunk_key
 
 
+def _macho_relocation_names(symbols, local_rename: dict[str, str]) -> list[str]:
+    """``_relocation_symbol_name`` of every row of one parsed Mach-O table."""
+    if not local_rename:
+        return [symbol["name"] for symbol in symbols]
+    names = []
+    linkage_mask = spec.N_TYPE | spec.N_EXT
+    local_definition = spec.N_SECT
+    for symbol in symbols:
+        name = symbol["name"]
+        if (symbol["n_type"] & linkage_mask) == local_definition:
+            name = local_rename.get(name, name)
+        names.append(name)
+    return names
+
+
 def _relocation_symbol_name(
     symbols,
     symbol_index: int,
@@ -520,28 +553,29 @@ def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
     """
     # The external spellings are already the initial used-name set.
     # Do not keep a second full set alive throughout local renaming.
-    used_names = {
-        _symbol_name(symbol)
-        for symbols in symbol_tables
-        for symbol in symbols
-        if _symbol_type(symbol) & spec.N_EXT
-    }
-    reserved_names = {
-        _symbol_name(symbol)
-        for symbols in symbol_tables
-        for symbol in symbols
-    }
+    used_names: set[str] = set()
+    reserved_names: set[str] = set()
+    local_tables: list[list[str]] = []
+    type_mask = spec.N_TYPE
+    section_type = spec.N_SECT
+    external_bit = spec.N_EXT
+    for symbols in symbol_tables:
+        local_table: list[str] = []
+        for symbol in symbols:
+            name = _symbol_name(symbol)
+            symbol_type: int = _symbol_type(symbol)
+            reserved_names.add(name)
+            if symbol_type & external_bit:
+                used_names.add(name)
+            elif (symbol_type & type_mask) == section_type:
+                local_table.append(name)
+        local_tables.append(local_table)
     renames: list[dict[str, str]] = []
 
-    for input_index, symbols in enumerate(symbol_tables):
+    for input_index, local_table in enumerate(local_tables):
         mapping: dict[str, str] = {}
         local_names: set[str] = set()
-        for symbol in symbols:
-            if (_symbol_type(symbol) & spec.N_TYPE) != spec.N_SECT:
-                continue
-            if _symbol_type(symbol) & spec.N_EXT:
-                continue
-            name = _symbol_name(symbol)
+        for name in local_table:
             if name in local_names:
                 raise LinkError(
                     f"input {input_index} defines local symbol {name!r} twice"
@@ -1002,7 +1036,8 @@ def _validate_weak_definition_object(obj):
     symbols = obj.symbols if is_native else obj.symbols()
     sections = obj.sections if is_native else obj.sections()
     weak_indices = set()
-    for index, symbol in enumerate(symbols):
+    for index in range(len(symbols)):
+        symbol = symbols[index]
         if not _symbol_is_weak_definition(symbol):
             continue
         section_index = _symbol_section_index(symbol)
@@ -1043,6 +1078,11 @@ def _validate_weak_definition_object(obj):
     return symbols
 
 
+def _owns_definition(owner, index: int, symbol_index: int) -> bool:
+    return (owner is not None and owner.input_index == index
+            and owner.symbol_index == symbol_index)
+
+
 def _replaced_function_ids(index, symbols, external_definitions) -> set[int]:
     """Stack-map ids of the weak functions whose name binds to another body.
 
@@ -1050,36 +1090,39 @@ def _replaced_function_ids(index, symbols, external_definitions) -> set[int]:
     claim the id of the prevailing body, which has an entry of its own.
     """
     replaced = set()
-    for symbol_index, symbol in enumerate(symbols):
+    for symbol_index in range(len(symbols)):
+        symbol = symbols[symbol_index]
         if not _symbol_is_weak_definition(symbol):
             continue
         name = _symbol_name(symbol)
-        if external_definitions.owner(name) != SymbolDefinition(index, symbol_index, True):
+        if not _owns_definition(external_definitions.owner(name), index, symbol_index):
             replaced.add(stack_map_function_id(name))
     return replaced
 
 
 def _inspect_link_input(
-    item: tuple[int, LinkInput, ShardedSymbolDefinitions],
+    item: tuple[int, LinkInput],
 ) -> _InspectedLinkInput:
     """Parse and validate one input without mutating global link state."""
 
-    index, data, definitions = item
+    index, data = item
+    definitions = []
     obj = _coerce_link_object(data, index)
     symbols = _validate_weak_definition_object(obj)
     if isinstance(obj, PackedNativeObject):
         targeted = obj.relocation_target_indices
         for symbol_index, symbol in enumerate(symbols):
             if symbol.section_index and symbol.external:
-                definitions.add(
+                definitions.append((
                     symbol.name,
                     SymbolDefinition(index, symbol_index, symbol.weak_definition),
-                )
+                ))
         return _InspectedLinkInput(
             obj,
             symbols,
             targeted,
             _native_section_addrs(obj),
+            definitions=tuple(definitions),
         )
 
     if isinstance(obj, NativeObject):
@@ -1092,15 +1135,16 @@ def _inspect_link_input(
                     targeted.add(entry.minuend_index)
         for symbol_index, symbol in enumerate(symbols):
             if symbol.section_index and symbol.external:
-                definitions.add(
+                definitions.append((
                     symbol.name,
                     SymbolDefinition(index, symbol_index, symbol.weak_definition),
-                )
+                ))
         return _InspectedLinkInput(
             obj,
             symbols,
             frozenset(targeted),
             _native_section_addrs(obj),
+            definitions=tuple(definitions),
         )
 
     if obj.header["filetype"] != spec.MH_OBJECT:
@@ -1115,11 +1159,25 @@ def _inspect_link_input(
             f"cpusubtype={obj.header['cpusubtype']})"
         )
 
-    for symbol in symbols:
-        if (symbol["n_type"] & spec.N_TYPE) != spec.N_UNDF:
+    type_mask = spec.N_TYPE
+    undefined_type = spec.N_UNDF
+    section_type = spec.N_SECT
+    external_bit = spec.N_EXT
+    for symbol_index in range(len(symbols)):
+        symbol = symbols[symbol_index]
+        symbol_type = symbol["n_type"]
+        kind = symbol_type & type_mask
+        if kind == section_type:
+            if symbol_type & external_bit:
+                definitions.append((
+                    symbol["name"],
+                    SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(symbol)),
+                ))
+            continue
+        if kind != undefined_type:
             continue
         if (
-            not (symbol["n_type"] & spec.N_EXT)
+            not (symbol_type & external_bit)
             or symbol["n_sect"] != spec.NO_SECT
             or symbol["n_value"] != 0
         ):
@@ -1131,6 +1189,10 @@ def _inspect_link_input(
     targeted: set[int] = set()
     symbol_count = len(symbols)
     ordered_text: set[int] = set()
+    extern_shift = spec.RELOC_EXTERN_SHIFT
+    type_shift = spec.RELOC_TYPE_SHIFT
+    addend_type = spec.ARM64_RELOC_ADDEND
+    symbol_mask = spec.RELOC_SYMBOLNUM_MASK
     for section_index, section in enumerate(obj.sections(), start=1):
         if (section["nreloc"] and _section_key(section) == _TEXT_KEY
                 and section["flags"] & spec.S_ATTR_PURE_INSTRUCTIONS
@@ -1145,10 +1207,10 @@ def _inspect_link_input(
         # Only extern/type/symbolnum are needed here; skip per-row dicts.
         for info in obj.relocation_infos(section):
             if (
-                (info >> spec.RELOC_EXTERN_SHIFT) & 0x1
-                and ((info >> spec.RELOC_TYPE_SHIFT) & 0xF) != spec.ARM64_RELOC_ADDEND
+                (info >> extern_shift) & 0x1
+                and ((info >> type_shift) & 0xF) != addend_type
             ):
-                symbol_index = info & spec.RELOC_SYMBOLNUM_MASK
+                symbol_index = info & symbol_mask
                 # Only the index check matters here; resolving the name for
                 # every relocation was discarded work.
                 if not 0 <= symbol_index < symbol_count:
@@ -1159,17 +1221,9 @@ def _inspect_link_input(
                         context=f"input {index} relocation",
                     )
                 targeted.add(symbol_index)
-    for symbol_index, symbol in enumerate(symbols):
-        if (
-            (symbol["n_type"] & spec.N_TYPE) == spec.N_SECT
-            and symbol["n_type"] & spec.N_EXT
-        ):
-            definitions.add(
-                symbol["name"],
-                SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(symbol)),
-            )
     return _InspectedLinkInput(
         obj, symbols, frozenset(targeted), (), frozenset(ordered_text),
+        tuple(definitions),
     )
 
 
@@ -1221,22 +1275,34 @@ def _merge_input_symbols(
     weak_references, strong_references,
 ) -> None:
     """Shared symbol provenance/order step after one input's sections."""
-    for symbol_index, sym in enumerate(symbols):
+    # A final link walks tens of thousands of symbols. Module constants cost
+    # an attribute lookup each, and a section's key, address and merged
+    # target are the same for all of its symbols: resolve both once.
+    type_mask = spec.N_TYPE
+    undefined_type = spec.N_UNDF
+    section_type = spec.N_SECT
+    external_bit = spec.N_EXT
+    private_bit = spec.N_PEXT
+    placements: dict = {}
+    for symbol_index in range(len(symbols)):
+        sym = symbols[symbol_index]
         name = _symbol_name(sym)
         sym_type = _symbol_type(sym)
-        if (sym_type & spec.N_TYPE) == spec.N_UNDF:
+        kind = sym_type & type_mask
+        if kind == undefined_type:
             referenced.add(name)
             if _symbol_is_weak_reference(sym):
                 weak_references.add(name)
             else:
                 strong_references.add(name)
             continue
-        if (sym_type & spec.N_TYPE) != spec.N_SECT:
+        if kind != section_type:
             raise LinkError(f"symbol {name!r} has an unsupported type")
+        external = bool(sym_type & external_bit)
         if (
-            name[:1] in ("l", "L")
-            and not (sym_type & spec.N_EXT)
+            not external
             and symbol_index not in targeted_indices
+            and name[:1] in ("l", "L")
         ):
             # Mach-O assembler-local temporaries that nothing references:
             # they delimit atoms inside one input and mean nothing after
@@ -1247,10 +1313,10 @@ def _merge_input_symbols(
             # assembler-local temporaries, regardless of their spelling.
             continue
         name = local_rename.get(name, name)
-        if sym_type & spec.N_EXT:
-            owner = external_definitions.owner(name)
-            if owner != SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(sym)):
-                if _symbol_is_weak_definition(sym):
+        weak_definition = _symbol_is_weak_definition(sym)
+        if external:
+            if not _owns_definition(external_definitions.owner(name), index, symbol_index):
+                if weak_definition:
                     # Retain the physical input body; ordinary symbolic
                     # references bind only the prevailing definition.
                     continue
@@ -1258,27 +1324,28 @@ def _merge_input_symbols(
         if name in defined:
             raise LinkError(f"duplicate definition of {name!r}")
         sec_index = _symbol_section_index(sym)
-        if sec_index not in bases:
-            raise LinkError(f"symbol {name!r} names section {sec_index}")
-        sec = sections[sec_index - 1]
-        key = _section_key(sec)
-        merged_key = input_merged_key.get(key, key)
-        # n_value is the section-relative address in an object file;
-        # subtract the section's own addr to get the payload offset.
-        if isinstance(sym, (NativeSymbol, PackedNativeSymbol)):
-            offset = sym.offset + bases[sec_index]
-        else:
-            offset = (
-                sym["n_value"]
-                - _section_addr(sec, sec_index, section_addrs)
-                + bases[sec_index]
+        placement = placements.get(sec_index)
+        if placement is None:
+            if sec_index not in bases:
+                raise LinkError(f"symbol {name!r} names section {sec_index}")
+            sec = sections[sec_index - 1]
+            key = _section_key(sec)
+            merged_key = input_merged_key.get(key, key)
+            # n_value is the section-relative address in an object file;
+            # subtract the section's own addr to get the payload offset.
+            base = bases[sec_index]
+            placement = (
+                merged[merged_key].symbols, base,
+                base - _section_addr(sec, sec_index, section_addrs),
             )
-        merged[merged_key].symbols.append(TextSymbol(
-            name,
-            offset,
-            external=bool(sym_type & spec.N_EXT),
-            private_external=bool(sym_type & spec.N_PEXT),
-            weak_definition=_symbol_is_weak_definition(sym),
+            placements[sec_index] = placement
+        target_symbols, base, shift = placement
+        if isinstance(sym, (NativeSymbol, PackedNativeSymbol)):
+            offset = sym.offset + base
+        else:
+            offset = sym["n_value"] + shift
+        target_symbols.append(new_text_symbol(
+            name, offset, external, bool(sym_type & private_bit), weak_definition,
         ))
         defined.add(name)
 
@@ -1349,15 +1416,15 @@ def link_relocatable_native(
     rebases: list = []
 
     # Parse/scan inputs through stable worker partitions and retain
-    # symbol-index provenance.  External definitions enter a sharded table,
-    # but ownership is the minimum (input index, symbol index), never the
-    # thread that happened to insert first.  The merge below remains in exact
-    # command-line order.  Assembler-local temporaries are dropped only when
+    # symbol-index provenance.  Each input returns its external definitions
+    # and they are collected here in input order, so ownership is the minimum
+    # (input index, symbol index), never a scheduling accident.  The merge
+    # below remains in exact command-line order.  Assembler-local temporaries are dropped only when
     # THIS input has no relocation to their table entry; comparing names
     # across objects conflates distinct local symbols.
-    external_definitions = ShardedSymbolDefinitions()
+    external_definitions = OrderedSymbolDefinitions()
     indexed_objects = [
-        (index, value, external_definitions)
+        (index, value)
         for index, value in enumerate(objects)
     ]
     try:
@@ -1366,7 +1433,11 @@ def link_relocatable_native(
             _inspect_link_input,
             total_bytes=sum(_link_input_size_hint(value) for value in objects),
         )
-        external_definitions.freeze()
+        for item in inspected_inputs:
+            for name, definition in item.definitions:
+                external_definitions.add(name, definition)
+        # The last input must not outlive its merge through this local.
+        item = None
     except ParallelLinkError as exc:
         raise LinkError(f"parallel input inspection failed: {exc}") from exc
     parsed_objects = [item.obj for item in inspected_inputs]
@@ -1398,7 +1469,9 @@ def link_relocatable_native(
         local_rename = local_renames[index]
         relocation_symbol_names = None
         # Packed and Mach-O inputs resolve each symbol once, not per relocation.
-        if not isinstance(obj, NativeObject):
+        if type(obj) is spec.MachOObject:
+            relocation_symbol_names = _macho_relocation_names(symbols, local_rename)
+        elif not isinstance(obj, NativeObject):
             relocation_symbol_names = [
                 _relocation_symbol_name(symbols, symbol_index, local_rename, context="packed native relocation")
                 for symbol_index in range(len(symbols))
@@ -1908,6 +1981,10 @@ def link_relocatable_native(
             target.data = bytearray(target.data)
         stored, = _struct.unpack_from("<Q", target.data, offset)
         rebased = (stored - old_addr + new_base) & _U64_MASK
+        # The read above proved the field lies inside the payload. It takes a
+        # negative offset from the end, as this store then does.
+        start = offset if offset >= 0 else offset + len(target.data)
+        target.data[start:start + 8] = b"\0" * 8
 
         # `ld -r` re-points these at the SYMBOL that owns the address and
         # zeroes the field, rather than keeping a section target with the
@@ -1918,23 +1995,15 @@ def link_relocatable_native(
         # external-symbol addend, which would overlap all function ranges.
         owner = None if target.segname == "__DWARF" else symbol_at.get((merged_target_key, rebased))
         if owner is not None:
-            _struct.pack_into("<Q", target.data, offset, 0)
-            target.relocations.append(Relocation(
-                offset=offset, symbol=owner, type=entry.type,
-                pcrel=entry.pcrel, length=entry.length, addend=0,
+            target.relocations.append(new_relocation(
+                offset, owner, entry.type, entry.pcrel, entry.length, 0,
+                None, None, None,
             ))
             referenced.add(owner)
         else:
-            _struct.pack_into("<Q", target.data, offset, 0)
-            target.relocations.append(Relocation(
-                offset=entry.offset,
-                symbol="",
-                type=entry.type,
-                pcrel=entry.pcrel,
-                length=entry.length,
-                addend=0,
-                section=merged_target_key,
-                target_offset=rebased,
+            target.relocations.append(new_relocation(
+                offset, "", entry.type, entry.pcrel, entry.length, 0,
+                merged_target_key, None, rebased,
             ))
 
     # These private tables have finished their last semantic use. In

@@ -28,6 +28,7 @@ def test_local_static_string_pointer_array_is_a_constant_initializer():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_local_static_string_pointer_array_matches_explicit_cpp17(tmp_path):
     units = (("static-strings.cpp", PROGRAM),)
     artifact = compile_host_cpp(units)

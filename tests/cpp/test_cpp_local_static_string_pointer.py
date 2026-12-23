@@ -33,6 +33,7 @@ def test_local_static_pointer_has_no_runtime_initializer_function(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("source", PROGRAMS, ids=("equals", "copy-list"))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_local_static_pointer_persists_against_explicit_cpp17(tmp_path, source):
     units = (("static-string.cpp", source),)
     artifact = compile_host_cpp(units)

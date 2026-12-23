@@ -47,6 +47,7 @@ H = 'struct H{int n;H(int x):n(x){}H(const H& h):n(h.n){}};'
       'int cpp_test_entry(){H h(0);H x=get(&h)->produce(rhs());return order==2?x.n:3;}'),),
 ], ids=('no-copy-forward','register-stack-cross-tu','closed-C1-D1-order','source-cv','private-copy-elision',
         'discard-side-effects','receiver-before-arguments','static-discarded-receiver'))
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_elf_matches_identical_gcc_sources(sources, tmp_path, monkeypatch):
     monkeypatch.setenv('PCC_CPP_ORACLE','g++')
     execute_row_pair(tmp_path, monkeypatch, sources, value=42)

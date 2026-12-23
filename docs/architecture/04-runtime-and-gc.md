@@ -93,14 +93,17 @@ The Linux native lifecycle control does not force a live in-flight handoff.
 
 ### Selection
 
-`PCC_GC_BACKEND=0..4` is read once and fixed for the process
-(`pcc_gc_fix_backend`, `pcc/runtime/py/py_gc_backend.py`); nothing switches
-`pcc_gc_backend_selected` afterwards. Every backend other than 0 sets
-`pcc_gc_backend4_no_refcounts=1`, so GC1-GC4 run one shared count-free
-protocol and differ only where a section below says so. Each collector's
-reference implementation is kept under `docs/refs_docs/`
-(`cpython_gc.c`, `lua_lgc.c`, `lua_manual_5.4.html`, `go_mgc.go.html`,
-`go_gc_guide.html`, `openjdk_jep439_zgc.html`, and `gc-research/`).
+There is no selection. Every program runs collector 0, reference counting
+with the cycle collector, and the runtime no longer reads `PCC_GC_BACKEND`.
+It never reads a stack frame: a local keeps its object alive through the
+object's count, and no object moves. Compiled code therefore registers no frame
+when it is emitted directly, and an object carries a precise stack-map table
+only with `PCC_PRECISE_STACKMAP_TABLES=1`.
+The descriptions of GC1-GC4 below record the removed tracing and relocating
+collectors. Each one's reference implementation is kept under
+`docs/refs_docs/` (`cpython_gc.c`, `lua_lgc.c`, `lua_manual_5.4.html`,
+`go_mgc.go.html`, `go_gc_guide.html`, `openjdk_jep439_zgc.html`, and
+`gc-research/`).
 
 ### Barriers and stores
 
@@ -374,13 +377,11 @@ uv run --no-sync python scripts/pcc_perf.py ab A B --pairs 5             # reque
 uv run --no-sync python scripts/pcc_perf.py table A                      # every collector, 1 and 4 workers, vs GC0 and asyncio
 ```
 
-`arms/<name>/native_stats prim <op> 200 2000 4` with
-`PCC_GC_BACKEND=<n>` prints the collector telemetry (stopped-world count
+`arms/<name>/native_stats prim <op> 200 2000 4` prints the collector telemetry (stopped-world count
 and time, sweep pass nodes and time, recheck calls). Before attributing a
 change, confirm it changes the measured code (diff the emitted IR or the
 archive's `__text`). HTTP throughput uses the gateway's own client:
-`../pcc-gateway/benchmark_native.py 100 0 100 --summary`, one binary, the
-collector chosen by `PCC_GC_BACKEND`; CPython asyncio on the same workload
+`../pcc-gateway/benchmark_native.py 100 0 100 --summary`; CPython asyncio on the same workload
 is the target (about 87,000-90,000 requests/s on the reference Mac).
 
 ## Key files

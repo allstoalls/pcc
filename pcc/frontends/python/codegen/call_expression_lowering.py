@@ -771,6 +771,10 @@ class CallExpressionLoweringMixin:
             self.builder.position_at_end(continue_bb)
 
         for class_name, info in self.class_lowering.classes.items():
+            if "." in class_name:
+                # The class of a base written ``module.Class``; the module
+                # binds no name to it.
+                continue
             if live_import_global_slot(self, class_name) is not None:
                 continue
             if class_name in getattr(
@@ -1572,8 +1576,6 @@ class CallExpressionLoweringMixin:
             )
             if result is not None:
                 return result
-        if builtin_value == "enum.auto" and not expr.args and not expr.kwargs:
-            return self._emit_none_literal()
         if name == "len":
             return self._emit_len_call(expr)
         if name == "str":
@@ -1976,7 +1978,7 @@ class CallExpressionLoweringMixin:
             return self._emit_owned_descriptor_constructor(
                 expr, "py_" + name + "_new", 1,
             )
-        if name == "property" and 1 <= len(expr.args) <= 3 and not expr.kwargs:
+        if name == "property" and len(expr.args) <= 3 and not expr.kwargs:
             return self._emit_owned_descriptor_constructor(expr, "py_property_new", 3)
         if name == "sorted" and len(expr.args) == 1:
             # Root all keyword values in source order. The runtime converts
@@ -2299,6 +2301,8 @@ class CallExpressionLoweringMixin:
                 or self.class_lowering.class_has_closure_methods(class_name)
                 or self._slot_call_result_sink(expr) is not None
                 or getattr(class_info, "metaclass_name", None) is not None
+                or (class_info is not None
+                    and self.class_lowering.may_have_unseen_metaclass(class_info))
                 or self._has_starred_unpack(expr.args)
                 or constructor_kw_unpack is not None
                 or any(key == "**" for key, _value in expr.kwargs)

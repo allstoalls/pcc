@@ -272,10 +272,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "inspect",
         "contextlib",
         "contextvars",
-        # textwrap now has a compiled provider and must be walked rather than
-        # hidden here. enum remains compiler-owned by class lowering, so its
-        # metaclass-heavy stdlib implementation stays outside the closure.
-        "enum",
     }
 )
 
@@ -342,10 +338,10 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
 
 
 # Values of compiler-owned modules that class lowering implements as bases:
-# the Enum/IntEnum emulation, typing's generic and protocol markers (typing is
-# compile-time only) and the runtime's two abc classes.
+# typing's generic and protocol markers (typing is compile-time only) and the
+# runtime's two abc classes.
 CLASS_LOWERING_OWNED_BASES = frozenset(
-    {"enum.Enum", "enum.IntEnum", "typing.Generic", "typing.Protocol", "abc.ABC", "abc.ABCMeta"}
+    {"typing.Generic", "typing.Protocol", "abc.ABC", "abc.ABCMeta"}
 )
 
 
@@ -553,7 +549,6 @@ NATIVE_IMPORT_FROMS = {
             "guarded_loop_counter",
         }
     ),
-    "enum": frozenset({"Enum", "IntEnum", "auto"}),
     "typing": frozenset(
         {
             "Generic",

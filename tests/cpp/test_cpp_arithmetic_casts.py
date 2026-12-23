@@ -84,5 +84,6 @@ def test_cast_diagnostics_precede_emission(source, code, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_arithmetic_casts_execute_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)

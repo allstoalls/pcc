@@ -284,13 +284,14 @@ def test_actual_transcoder_ir_writes_rows_with_native_stores(tmp_path):
         for call in calls
     )
     assert any("@py_bytes_from_obj(" in call for call in calls)
-    # Records two words, rare rows four, live sets two, location words one.
+    # Function rows two words after three doublewords, records two words,
+    # rare rows four, live sets two, location words one.
     stores = [
         instruction.text for instruction in instructions
         if instruction.opcode == "store" and instruction.text.lstrip().startswith("store i32")
         and "%unsafe.addr" in instruction.text
     ]
-    assert len(stores) == 9, stores
+    assert len(stores) == 11, stores
     # Cursors, counts and keys are integers, not generic objects: a run-time
     # struct size or an unpacked tuple field would make every record step a
     # generic compare and in-place add.

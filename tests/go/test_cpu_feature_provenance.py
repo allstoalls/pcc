@@ -112,6 +112,7 @@ def test_static_field_proof_rejects_local_and_pointer_derived_places():
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_direct_static_scalar_field_reference_matches_official_go(tmp_path, monkeypatch):
     units = (("direct.go", DIRECT),)
     with monkeypatch.context() as denied:
@@ -440,6 +441,7 @@ def test_static_procedure_does_not_admit_runtime_closures(source):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_noncapturing_package_procedure_native_matches_official_go(tmp_path, monkeypatch):
     originals = (("static_proc.go", STATIC_PROCEDURE_SOURCE),)
     with monkeypatch.context() as denied:

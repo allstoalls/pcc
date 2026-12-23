@@ -54,6 +54,7 @@ def test_member_placement_owned_artifact_stability(name, body, owned_only):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,body', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_member_placement_actual_owned_storage_and_effects(name,body,tmp_path,monkeypatch):
     units=((name+'.cpp',DECLARATION+body),)
     with monkeypatch.context() as guard:

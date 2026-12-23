@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -10,7 +11,7 @@ import pytest
 
 from pcc.frontends.python import owned_runtime_build
 from tests import runtime_build_cache as cache
-from tests.test_runtime_archive_consumers import _write_valid_runtime_archive
+from tests.test_runtime_archive_consumers import _write_valid_runtime_archive, built_snapshot
 
 
 _SOURCE_FILES = {
@@ -114,8 +115,8 @@ def test_runtime_override_copies_readonly_source_into_writable_verified_staging(
         path.chmod(0o555 if path.is_dir() else 0o444)
     builds = []
 
-    def fake_make(command, **kwargs):
-        staging = Path(command[2])
+    def fake_build(command, **kwargs):
+        staging = built_snapshot(command)
         builds.append(staging)
         assert staging != sources.external and staging != sources.runtime
         assert (staging / "py" / "py_tuple.py").read_text() == "frozen tuple control\n"
@@ -126,14 +127,16 @@ def test_runtime_override_copies_readonly_source_into_writable_verified_staging(
             assert path.stat().st_mode & stat.S_IWUSR, path
             if path.is_dir():
                 assert path.stat().st_mode & stat.S_IXUSR, path
-        assert f"PCC={sources.pcc_bin}" in command
-        assert f"PCC_REPO_ROOT={sources.repo}" in command
-        assert "PCC_WITH_THREADS=1" in command
-        assert kwargs["timeout"] == 900
+        # The compiled copy has the same bytes at a path of its own.
+        compiled = Path(command[command.index("--runtime-dir") + 1])
+        assert compiled not in (staging, sources.external, sources.runtime)
+        assert (compiled / "py" / "py_tuple.py").read_text() == "frozen tuple control\n"
+        assert kwargs["env"]["PYTHONPATH"].split(os.pathsep)[0] == str(sources.repo)
+        assert "PCC_WITH_THREADS" not in kwargs["env"]
         _write_valid_runtime_archive(staging)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=fake_make))
+    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=fake_build))
     builder = cache.cached_threaded_pcc_python_runtime if threaded else cache.cached_pcc_python_runtime
     try:
         runtime = builder(runtime_source=sources.external)
@@ -226,22 +229,20 @@ def test_threaded_runtime_helper_uses_the_one_build(tmp_path, monkeypatch):
 
 
 def test_every_thread_setting_selects_the_one_threaded_cache_entry(runtime_sources, monkeypatch):
-    # Exercise real cache keys, staging, provenance and publication. Only Make
-    # is replaced by tiny host-emitted archive fixtures, not a runtime build.
+    # Exercise real cache keys, staging, provenance and publication. Only the
+    # builder is replaced by tiny host-emitted archive fixtures, not a runtime build.
     # Every runtime is threaded: one entry serves both helpers, and asking for
     # the removed single-thread runtime fails explicitly.
     sources = runtime_sources
     builds = []
 
-    def fake_make(command, **kwargs):
-        thread_arguments = [arg for arg in command if arg.startswith("PCC_WITH_THREADS=")]
-        assert thread_arguments == ["PCC_WITH_THREADS=1"]
-        builds.append(thread_arguments[0])
-        assert kwargs["timeout"] == 900
-        _write_valid_runtime_archive(Path(command[2]), return_value=len(builds))
+    def fake_build(command, **kwargs):
+        assert "PCC_WITH_THREADS" not in kwargs["env"]
+        builds.append(command)
+        _write_valid_runtime_archive(built_snapshot(command), return_value=len(builds))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=fake_make))
+    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=fake_build))
     monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     default = cache.cached_pcc_python_runtime(runtime_source=sources.external)
     assert default.name.endswith("-pcc-py")
@@ -251,7 +252,7 @@ def test_every_thread_setting_selects_the_one_threaded_cache_entry(runtime_sourc
     monkeypatch.setenv("PCC_WITH_THREADS", "0")
     with pytest.raises(ValueError, match="single-thread runtime was removed"):
         cache.cached_pcc_python_runtime(runtime_source=sources.external)
-    assert builds == ["PCC_WITH_THREADS=1"]
+    assert len(builds) == 1
 
 
 _MAKE_NOISE = "\n".join(
@@ -266,12 +267,12 @@ _COMPILE_ERROR = (
 )
 
 
-def _failing_make(builds, output):
-    def fake_make(command, **kwargs):
-        builds.append(Path(command[2]))
+def _failing_build(builds, output):
+    def fake_build(command, **kwargs):
+        builds.append(built_snapshot(command))
         return SimpleNamespace(returncode=2, stdout=_MAKE_NOISE + "\n", stderr=output)
 
-    return fake_make
+    return fake_build
 
 
 def test_failed_runtime_build_leads_with_its_compiler_diagnostic(runtime_sources, monkeypatch):
@@ -281,7 +282,7 @@ def test_failed_runtime_build_leads_with_its_compiler_diagnostic(runtime_sources
     builds = []
     monkeypatch.setattr(
         cache, "subprocess",
-        SimpleNamespace(run=_failing_make(builds, _COMPILE_ERROR)),
+        SimpleNamespace(run=_failing_build(builds, _COMPILE_ERROR)),
     )
     with pytest.raises(cache.RuntimeBuildFailed) as failure:
         cache.cached_pcc_python_runtime(runtime_source=runtime_sources.external)
@@ -305,7 +306,7 @@ def test_compiler_error_fails_the_rest_of_the_run_without_rebuilding(
     builds = []
     monkeypatch.setattr(
         cache, "subprocess",
-        SimpleNamespace(run=_failing_make(builds, _COMPILE_ERROR)),
+        SimpleNamespace(run=_failing_build(builds, _COMPILE_ERROR)),
     )
     monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-a")
     with pytest.raises(cache.RuntimeBuildFailed) as first:
@@ -332,7 +333,7 @@ def test_failure_without_a_compiler_diagnostic_is_retried(runtime_sources, monke
         "python: can't open file '/repo/.venv/bin/pcc': [Errno 2] No such file\n"
         "make: *** [libpy_runtime_pcc_py.a] Error 2\n"
     )
-    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=_failing_make(builds, output)))
+    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=_failing_build(builds, output)))
     monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-a")
     for _ in range(2):
         with pytest.raises(cache.RuntimeBuildFailed) as failure:
@@ -345,18 +346,18 @@ def test_successful_build_clears_an_earlier_runs_failure_record(runtime_sources,
     builds = []
     monkeypatch.setattr(
         cache, "subprocess",
-        SimpleNamespace(run=_failing_make(builds, _COMPILE_ERROR)),
+        SimpleNamespace(run=_failing_build(builds, _COMPILE_ERROR)),
     )
     monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-a")
     with pytest.raises(cache.RuntimeBuildFailed):
         cache.cached_pcc_python_runtime(runtime_source=runtime_sources.external)
 
-    def fake_make(command, **kwargs):
-        builds.append(Path(command[2]))
-        _write_valid_runtime_archive(Path(command[2]))
+    def fake_build(command, **kwargs):
+        builds.append(built_snapshot(command))
+        _write_valid_runtime_archive(built_snapshot(command))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=fake_make))
+    monkeypatch.setattr(cache, "subprocess", SimpleNamespace(run=fake_build))
     monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-b")
     runtime = cache.cached_pcc_python_runtime(runtime_source=runtime_sources.external)
     assert len(builds) == 2
@@ -364,3 +365,38 @@ def test_successful_build_clears_an_earlier_runs_failure_record(runtime_sources,
     monkeypatch.setenv("PYTEST_XDIST_TESTRUNUID", "run-a")
     assert cache.cached_pcc_python_runtime(runtime_source=runtime_sources.external) == runtime
     assert len(builds) == 2
+
+
+def test_settings_an_archive_depends_on_select_their_own_cache_entry(runtime_sources, monkeypatch):
+    def key():
+        return cache._pcc_runtime_cache_key(runtime_sources.pcc_bin, variant="pcc-py")
+
+    monkeypatch.delenv("PCC_SELF_BRANCH_PROTECTION", raising=False)
+    plain = key()
+    for name in (*cache._NOT_ARCHIVE_SETTINGS, "PCC_OUTER_PARALLELISM", "PCC_RUNTIME_BUILD_JOBS"):
+        monkeypatch.setenv(name, "1")
+        assert key() == plain, name
+    monkeypatch.setenv("PCC_SELF_BRANCH_PROTECTION", "1")
+    assert key() != plain
+    # What the key leaves out does not reach the builder as an input either.
+    environment = cache._runtime_build_environment()
+    assert environment["PCC_SELF_BRANCH_PROTECTION"] == "1"
+    assert not set(cache._NOT_ARCHIVE_SETTINGS) & set(environment)
+
+
+def test_sources_edited_during_the_lookup_are_not_published(runtime_sources, monkeypatch):
+    copy = cache._copy_runtime_sources
+
+    def edit_then_copy(selected, target):
+        (runtime_sources.runtime / "py" / "py_tuple.py").write_text("edited\n", encoding="utf-8")
+        copy(selected, target)
+
+    monkeypatch.setattr(cache, "_copy_runtime_sources", edit_then_copy)
+    monkeypatch.setattr(
+        cache, "subprocess",
+        SimpleNamespace(run=lambda *_args, **_kwargs: pytest.fail("built sources that the key does not name")),
+    )
+    with pytest.raises(cache.RuntimeBuildFailed, match="sources changed"):
+        cache.cached_pcc_python_runtime()
+    cache_root = Path.home() / ".cache/pcc/test-artifacts/runtime-builds"
+    assert not list(cache_root.glob("*-pcc-py"))

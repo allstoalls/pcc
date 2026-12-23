@@ -1073,11 +1073,23 @@ class OwnershipLoweringMixin:
         record_root_pointer_alias(self, result, value)
         return result
 
+    def _gc_frames_unregistered(self) -> bool:
+        """Whether this function's frame entries would publish nothing.
+
+        The one collector registers no frame, so a direct record answers a
+        frame entry or leave with nothing (runtime_abi._DIRECT_ANSWERS).
+        Asking here also skips the slot and map proofs behind each call. IR
+        text keeps the calls: the precise stack maps are planned from them.
+        """
+        return self.builder._direct_indexed_no_text
+
     def _emit_entry_gc_frame_enter(
         self,
         frame_map: ir.Value,
         slots: ir.Value,
     ) -> None:
+        if self._gc_frames_unregistered():
+            return
         # Reuse self.builder rather than constructing a local
         # ``tmp_builder = ir.IRBuilder(entry)``: under pcc-py self-host
         # the local-variable IRBuilder alias didn't reliably register in
@@ -1180,6 +1192,8 @@ class OwnershipLoweringMixin:
         frame_map: ir.Value,
         slots: ir.Value,
     ) -> None:
+        if self._gc_frames_unregistered():
+            return
         frame_map_ptr = frame_map
         if frame_map_ptr.type != _CSTR:
             frame_map_ptr = self.builder.bitcast(
@@ -1204,6 +1218,8 @@ class OwnershipLoweringMixin:
         frame_map: ir.Value,
         slots: ir.Value,
     ) -> None:
+        if self._gc_frames_unregistered():
+            return
         frame_map_ptr = frame_map
         if frame_map_ptr.type != _CSTR:
             frame_map_ptr = self.builder.bitcast(
@@ -1373,6 +1389,8 @@ class OwnershipLoweringMixin:
                     self._insert_gc_frame_leave_before_terminator(site, registration_slot)
 
     def _emit_gc_frame_leave_for_slot(self, alloca: ir.Value) -> None:
+        if self._gc_frames_unregistered():
+            return
         self.builder.call(
             self.runtime[self._gc_frame_entry("pcc_gc_frame_leave", alloca)],
             [
@@ -1384,6 +1402,8 @@ class OwnershipLoweringMixin:
         )
 
     def _emit_gc_frame_leave_lifo_for_slot(self, alloca: ir.Value) -> None:
+        if self._gc_frames_unregistered():
+            return
         self.builder.call(
             self.runtime[self._gc_frame_entry("pcc_gc_frame_leave_lifo", alloca)],
             [
@@ -1399,6 +1419,8 @@ class OwnershipLoweringMixin:
         block: ir.Block,
         alloca: ir.Value,
     ) -> bool:
+        if self._gc_frames_unregistered():
+            return True
         terminator = None
         for instr in reversed(block._instrs):
             if self._instruction_is_terminator(instr):

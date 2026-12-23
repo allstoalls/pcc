@@ -239,6 +239,8 @@ files = [
 # references together in batch 000, reaching 1,117,945,856 bytes.
 # Run 50995554003 started five bit-field and thread-storage references
 # together in batch 000, reaching 1,275,121,664 bytes.
+# Run 51259441841 started six string-stream and string-view references
+# together in batch 001, reaching 1,523,712,000 bytes.
 [tool.pcc-ci.cpp_integration_worker_batches]
 files = [
     "tests/cpp/test_cpp_algorithm_copy.py",
@@ -285,6 +287,7 @@ files = [
     "tests/cpp/test_cpp_inline_destructor_execution.py",
     "tests/cpp/test_cpp_inline_method_execution.py",
     "tests/cpp/test_cpp_integral_template_execution.py",
+    "tests/cpp/test_cpp_iosfwd.py",
     "tests/cpp/test_cpp_local_lvalue_references_execution.py",
     "tests/cpp/test_cpp_local_static_arrays_execution.py",
     "tests/cpp/test_cpp_local_static_string_pointer.py",
@@ -323,9 +326,13 @@ files = [
     "tests/cpp/test_cpp_stdarg_header.py",
     "tests/cpp/test_cpp_stddef_header.py",
     "tests/cpp/test_cpp_stdexcept.py",
+    "tests/cpp/test_cpp_streambuf_dispatch.py",
     "tests/cpp/test_cpp_string_literals.py",
+    "tests/cpp/test_cpp_string_streams.py",
+    "tests/cpp/test_cpp_string_view.py",
     "tests/cpp/test_cpp_template_id_deduction.py",
     "tests/cpp/test_cpp_union_execution.py",
+    "tests/cpp/test_cpp_unique_ptr.py",
     "tests/cpp/test_cpp_utility_swap.py",
     "tests/cpp/test_cpp_variadic_member_execution.py",
     "tests/cpp/test_cpp_variadic_virtual_execution.py",

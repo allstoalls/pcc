@@ -19,6 +19,9 @@ from pcc.backend.self_backend_precise_stackmaps import PackedPlannedSafepoints
 from pcc.backend.self_backend_value_arena import CompilerIntArena
 from tests.python.test_precise_stackmap_abi import _stale_managed_ssa_ir
 
+# These tests read the table that objects carry on request.
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 _TARGETS = ("arm64-apple-darwin23.6.0", "aarch64-unknown-linux-gnu")
 _ROUTES = ("text", "structured-lines", "native-sink")
@@ -71,7 +74,7 @@ def _emit(source, route):
 @pytest.mark.parametrize("triple", _TARGETS)
 @pytest.mark.parametrize("route", _ROUTES)
 @pytest.mark.parametrize("tail_call", (False, True))
-def test_table_policy_closes_real_packed_plans_and_preserves_code(
+def test_a_requested_table_closes_its_packed_plans(
     monkeypatch, triple, route, tail_call,
 ):
     build_plans = emitter.build_stack_map_plans
@@ -84,95 +87,101 @@ def test_table_policy_closes_real_packed_plans_and_preserves_code(
             "define i64 @after(i64 %value)",
             "declare i64 @callee(i64)\n\ndefine i64 @after(i64 %value)",
         ).replace("%result = add i64 %value, 1", "%result = call i64 @callee(i64 %value)")
-    results = []
-    for setting in (None, "0", "1"):
-        captured = []
-        rebuilt = []
-        replaced = []
-        current = {}
-        emitted = []
-        closed = []
+    captured = []
+    rebuilt = []
+    replaced = []
+    current = {}
+    emitted = []
+    closed = []
 
-        def observe_plans(*args, **kwargs):
-            plans = build_plans(*args, **kwargs)
-            captured.extend(plans)
-            current.update((plan.function_name, plan) for plan in plans)
-            assert len(plans) == 2
-            assert all(plan.packed_records is not None for plan in plans)
-            assert any(len(plan.packed_records.reload_scalars) for plan in plans)
-            return plans
+    def observe_plans(*args, **kwargs):
+        plans = build_plans(*args, **kwargs)
+        captured.extend(plans)
+        current.update((plan.function_name, plan) for plan in plans)
+        assert len(plans) == 2
+        assert all(plan.packed_records is not None for plan in plans)
+        assert any(len(plan.packed_records.reload_scalars) for plan in plans)
+        return plans
 
-        def observe_rebuild(func, *args, **kwargs):
-            plan = rebuild_plan(func, *args, **kwargs)
-            replaced.append(current[func.name])
-            rebuilt.append(plan)
-            current[func.name] = plan
-            return plan
+    def observe_rebuild(func, *args, **kwargs):
+        plan = rebuild_plan(func, *args, **kwargs)
+        replaced.append(current[func.name])
+        rebuilt.append(plan)
+        current[func.name] = plan
+        return plan
 
-        def observe_function(func, plan, **kwargs):
-            assert plan is current[func.name]
-            # Frame compaction and tail-call planning replace private plans
-            # before emission. Their storage must already be fully closed.
-            assert all(
-                arena._closed
-                for old in replaced for arena in _arenas(old.packed_records)
-            )
-            assert all(not arena._closed for arena in _arenas(plan.packed_records))
-            if func.name == "after":
-                expected_tail = tail_call and route == "text" and "apple-darwin" in triple
-                assert bool(func.aarch64_tail_call_ids) is expected_tail
-            emitted.append(plan)
-            return emit_function(func, plan, **kwargs)
+    def observe_function(func, plan, **kwargs):
+        assert plan is current[func.name]
+        # Frame compaction and tail-call planning replace private plans
+        # before emission. Their storage must already be fully closed.
+        assert all(
+            arena._closed
+            for old in replaced for arena in _arenas(old.packed_records)
+        )
+        assert all(not arena._closed for arena in _arenas(plan.packed_records))
+        if func.name == "after":
+            expected_tail = tail_call and route == "text" and "apple-darwin" in triple
+            assert bool(func.aarch64_tail_call_ids) is expected_tail
+        emitted.append(plan)
+        return emit_function(func, plan, **kwargs)
 
-        def observe_close(packed):
-            if any(plan.packed_records is packed for plan in replaced):
-                # An unused plan has no later metadata consumer. Closing it
-                # directly is different from retiring an emitted plan.
-                assert all(not arena._closed for arena in _arenas(packed))
-            else:
-                assert any(plan.packed_records is packed for plan in emitted)
-                assert all(getattr(packed, field)._closed for field in _EMISSION_ARENAS)
-                assert sum(arena._closed for arena in _arenas(packed)) == 7
-            closed.append(packed)
-            close_packed(packed)
+    def observe_close(packed):
+        if any(plan.packed_records is packed for plan in replaced):
+            # An unused plan has no later metadata consumer. Closing it
+            # directly is different from retiring an emitted plan.
+            assert all(not arena._closed for arena in _arenas(packed))
+        else:
+            assert any(plan.packed_records is packed for plan in emitted)
+            assert all(getattr(packed, field)._closed for field in _EMISSION_ARENAS)
+            assert sum(arena._closed for arena in _arenas(packed)) == 7
+        closed.append(packed)
+        close_packed(packed)
 
-        try:
-            with monkeypatch.context() as patch:
-                if setting is None:
-                    patch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
-                else:
-                    patch.setenv(PRECISE_STACKMAP_TABLES_ENV, setting)
-                patch.setattr(emitter, "build_stack_map_plans", observe_plans)
-                patch.setattr(emitter, "build_function_stack_map_plan", observe_rebuild)
-                patch.setattr(emitter, "_emit_function", observe_function)
-                patch.setattr(PackedPlannedSafepoints, "close", observe_close)
-                sections, undefined = _emit(source, route)
-            packed_plans = [plan.packed_records for plan in captured + rebuilt]
-            assert replaced  # This fixture must exercise real frame replanning.
-            assert len(emitted) == len(captured) == 2
-            assert len(closed) == len(packed_plans) == 2 + len(replaced)
-            assert {id(packed) for packed in closed} == {
-                id(packed) for packed in packed_plans
-            }
-            assert all(
-                arena._closed for packed in packed_plans for arena in _arenas(packed)
-            )
-            tables = [section for section in sections if section.sectname == "__pcc_stackmaps"]
-            # Darwin publishes tables by default; explicit 0/1 overrides the
-            # target policy without changing packed-plan ownership or code.
-            expected_tables = "apple-darwin" in triple if setting is None else setting == "1"
-            assert bool(tables) is expected_tables
-            results.append((
-                [section for section in sections if section.sectname != "__pcc_stackmaps"],
-                undefined,
-            ))
-        finally:
-            # Keep a failing baseline control from retaining its test-owned plans.
-            for plan in captured + rebuilt:
-                packed = plan.packed_records
-                if packed is not None and any(not arena._closed for arena in _arenas(packed)):
-                    close_packed(packed)
-    assert results[0] == results[1] == results[2]
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
+            patch.setattr(emitter, "build_stack_map_plans", observe_plans)
+            patch.setattr(emitter, "build_function_stack_map_plan", observe_rebuild)
+            patch.setattr(emitter, "_emit_function", observe_function)
+            patch.setattr(PackedPlannedSafepoints, "close", observe_close)
+            sections, undefined = _emit(source, route)
+        packed_plans = [plan.packed_records for plan in captured + rebuilt]
+        assert replaced  # This fixture must exercise real frame replanning.
+        assert len(emitted) == len(captured) == 2
+        assert len(closed) == len(packed_plans) == 2 + len(replaced)
+        assert {id(packed) for packed in closed} == {
+            id(packed) for packed in packed_plans
+        }
+        assert all(
+            arena._closed for packed in packed_plans for arena in _arenas(packed)
+        )
+        tables = [section for section in sections if section.sectname == "__pcc_stackmaps"]
+        assert tables
+    finally:
+        # Keep a failing baseline control from retaining its test-owned plans.
+        for plan in captured + rebuilt:
+            packed = plan.packed_records
+            if packed is not None and any(not arena._closed for arena in _arenas(packed)):
+                close_packed(packed)
+
+
+@pytest.mark.parametrize("triple", _TARGETS)
+@pytest.mark.parametrize("route", _ROUTES)
+def test_objects_without_a_table_are_emitted_without_planning_one(monkeypatch, triple, route):
+    def reject_planning(*args, **kwargs):
+        raise AssertionError("no consumer reads this plan")
+
+    monkeypatch.setattr(emitter, "build_stack_map_plans", reject_planning)
+    monkeypatch.setattr(emitter, "build_function_stack_map_plan", reject_planning)
+    outputs = []
+    for setting in (None, "0"):
+        if setting is None:
+            monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
+        else:
+            monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, setting)
+        outputs.append(_emit(_source(triple), route))
+    assert outputs[0] == outputs[1]
+    assert not [section for section in outputs[0][0] if section.sectname == "__pcc_stackmaps"]
 
 
 @pytest.mark.parametrize("triple", _TARGETS)
@@ -202,13 +211,13 @@ def test_disabled_table_closes_plans_without_consuming_kernel_tables(monkeypatch
     )
     kernels = [get_indexed_function_kernel(func) for func in prepared.functions]
     captured = []
-    build_plans = emitter.build_stack_map_plans
+    unpublished = emitter.unpublished_stack_map_plan
     close_kernel = IndexedFunctionKernel.close_native_tables
 
-    def observe_plans(*args, **kwargs):
-        plans = build_plans(*args, **kwargs)
-        captured.extend(plans)
-        return plans
+    def observe_plan(*args, **kwargs):
+        plan = unpublished(*args, **kwargs)
+        captured.append(plan)
+        return plan
 
     def reject_kernel_close(kernel):
         raise AssertionError("close_native_tables=False must preserve kernel tables")
@@ -220,12 +229,13 @@ def test_disabled_table_closes_plans_without_consuming_kernel_tables(monkeypatch
         kwargs.update(structured_counts=[], native_undefined=[], native_fallback_lines=[])
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(emitter, "build_stack_map_plans", observe_plans)
+            patch.setattr(emitter, "unpublished_stack_map_plan", observe_plan)
             patch.setattr(IndexedFunctionKernel, "close_native_tables", reject_kernel_close)
             emitter._emit_prepared_aarch64_darwin_lines(
                 prepared, optimize=False, close_native_tables=False, **kwargs,
             )
-        assert len(captured) == 2
+        # One plan for each function, and one more for a compacted frame.
+        assert {plan.function_name for plan in captured} == {func.name for func in prepared.functions}
         assert all(
             arena._closed for plan in captured for arena in _arenas(plan.packed_records)
         )

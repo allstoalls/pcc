@@ -1,13 +1,13 @@
-"""Precise stack-map tables follow the target's publication policy.
+"""Objects carry a precise stack-map table only on request.
 
-Darwin publishes tables by default; ELF and PE retain registered slots by
-default. ``PCC_PRECISE_STACKMAP_TABLES`` 0/1 overrides either default.
-Safepoint planning runs either way, so table emission preserves code.
+``PCC_PRECISE_STACKMAP_TABLES=1`` asks for it on every target. Without it no
+safepoint is planned either, so code may differ between the two settings.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
@@ -30,12 +30,12 @@ from pcc.frontends.python.pipeline_self_backend_cache import (
 
 
 _FORMAT_ENV = "PCC_PRECISE_STACKMAP_FORMAT"
-_TARGET_POLICIES = (
-    ("arm64-apple-darwin23.6.0", True),
-    ("x86_64-apple-darwin", True),
-    ("aarch64-unknown-linux-gnu", False),
-    ("x86_64-unknown-linux-gnu", False),
-    ("x86_64-pc-windows-msvc", False),
+_TARGETS = (
+    "arm64-apple-darwin23.6.0",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
 )
 
 
@@ -77,10 +77,10 @@ main()
 '''
 
 
-@pytest.mark.parametrize("triple,default_enabled", _TARGET_POLICIES)
-def test_policy_accepts_only_explicit_values(monkeypatch, triple, default_enabled):
+@pytest.mark.parametrize("triple", _TARGETS)
+def test_policy_accepts_only_explicit_values(monkeypatch, triple):
     monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
-    assert precise_stackmap_tables_enabled(triple) is default_enabled
+    assert precise_stackmap_tables_enabled(triple) is False
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "0")
     assert precise_stackmap_tables_enabled(triple) is False
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "1")
@@ -90,14 +90,14 @@ def test_policy_accepts_only_explicit_values(monkeypatch, triple, default_enable
         precise_stackmap_tables_enabled(triple)
 
 
-@pytest.mark.parametrize("triple,default_enabled", _TARGET_POLICIES)
+@pytest.mark.parametrize("triple", _TARGETS)
 @pytest.mark.parametrize("target", [None, "", "unknown"])
-def test_unspecified_target_uses_the_host_policy(
-    monkeypatch, triple, default_enabled, target,
+def test_unspecified_target_carries_no_table(
+    monkeypatch, triple, target,
 ):
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: triple)
     monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
-    assert precise_stackmap_tables_enabled(target) is default_enabled
+    assert precise_stackmap_tables_enabled(target) is False
 
 
 @pytest.mark.parametrize("link_mode", ("", "pcc", "cc"))
@@ -118,8 +118,8 @@ def test_main_publishes_the_table_only_for_the_owned_linker(
     assert "@pcc_gc_frame_enter_mapped(" in text
 
 
-@pytest.mark.parametrize("triple,default_enabled", _TARGET_POLICIES)
-def test_object_cache_identity_binds_the_policy(monkeypatch, triple, default_enabled):
+@pytest.mark.parametrize("triple", _TARGETS)
+def test_object_cache_identity_binds_the_policy(monkeypatch, triple):
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: triple)
     monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
     default = _effective_backend_configuration()
@@ -128,12 +128,12 @@ def test_object_cache_identity_binds_the_policy(monkeypatch, triple, default_ena
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "0")
     disabled = _effective_backend_configuration()
     assert enabled != disabled
-    assert default == (enabled if default_enabled else disabled)
+    assert default == disabled
 
 
-@pytest.mark.parametrize("triple,default_enabled", _TARGET_POLICIES)
-def test_runtime_test_cache_binds_the_policy(monkeypatch, triple, default_enabled):
-    # The default shares a cache entry only with the matching explicit policy.
+@pytest.mark.parametrize("triple", _TARGETS)
+def test_runtime_test_cache_binds_the_policy(monkeypatch, triple):
+    # The default shares its cache entry with an explicit 0.
     from pathlib import Path
     from tests.runtime_build_cache import _pcc_runtime_cache_key
 
@@ -146,17 +146,15 @@ def test_runtime_test_cache_binds_the_policy(monkeypatch, triple, default_enable
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "0")
     disabled = _pcc_runtime_cache_key(pcc_bin, variant="pcc-py")
     assert enabled != disabled
-    assert default == (enabled if default_enabled else disabled)
+    assert default == disabled
 
 
-@pytest.mark.parametrize("triple,directive,default_enabled", [
-    ("aarch64-apple-darwin", "__pcc_stackmaps", True),
-    ("aarch64-unknown-linux-gnu", "__pcc_stackmaps", False),
-    ("x86_64-unknown-linux-gnu", ".pcc_stackmaps", False),
+@pytest.mark.parametrize("triple,directive", [
+    ("aarch64-apple-darwin", "__pcc_stackmaps"),
+    ("aarch64-unknown-linux-gnu", "__pcc_stackmaps"),
+    ("x86_64-unknown-linux-gnu", ".pcc_stackmaps"),
 ])
-def test_emitted_assembly_carries_the_table_according_to_target_policy(
-    tmp_path, monkeypatch, triple, directive, default_enabled,
-):
+def test_emitted_assembly_carries_the_table_on_request(tmp_path, monkeypatch, triple, directive):
     source = tmp_path / "boxes.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     ir = tmp_path / "boxes.ll"
@@ -171,34 +169,12 @@ def test_emitted_assembly_carries_the_table_according_to_target_policy(
     requested = emit_self_asm(text, triple)
     monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, "0")
     disabled = emit_self_asm(text, triple)
-    assert (directive in default) is default_enabled
     assert directive in requested
     assert directive not in disabled
-    # Only the metadata section differs: the code is identical.
-    assert _without_section(requested, directive) == disabled
-    assert default == (requested if default_enabled else disabled)
-
-
-_TABLE_DATA_DIRECTIVES = (".byte", ".short", ".long", ".quad", ".p2align")
-
-
-def _without_section(text, directive):
-    kept = []
-    skipping = False
-    for line in text.split("\n"):
-        stripped = line.strip()
-        if stripped.startswith(".section"):
-            skipping = directive in line
-        elif skipping and stripped.startswith(".") and not stripped.startswith(_TABLE_DATA_DIRECTIVES):
-            skipping = False
-        if not skipping:
-            kept.append(line)
-    return "\n".join(kept)
-
-
-def _host_publishes_tables(monkeypatch):
-    monkeypatch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
-    return precise_stackmap_tables_enabled(None)
+    # No safepoint label either; only each function's end label remains.
+    assert re.search(r"pcc_smap_(?!end_)", requested)
+    assert not re.search(r"pcc_smap_(?!end_)", disabled)
+    assert default == disabled
 
 
 def _linked_table_bytes(output):
@@ -231,18 +207,11 @@ def _linked_table_bytes(output):
 def test_executable_table_follows_the_policy_and_matches_cpython(
     tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
 ):
-    # 0 compiles the program without records and 1 with them; the default
-    # follows the host target's policy (Darwin publishes,
-    # test_policy_accepts_only_explicit_values). The runtime archive keeps
-    # the table its own build policy gave it: pcc_runtime_archive is built
-    # under the host default, so on Darwin even the 0 link carries the
-    # runtime's records, which main does not publish
-    # (test_table_enabled_main_publishes_the_table_to_the_runtime).
+    # 1 compiles the program with records; 0 and the default without them.
     source = tmp_path / "boxes.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
-    default_setting = "1" if _host_publishes_tables(monkeypatch) else "0"
     outputs = {}
     for setting in ("", "0", "1"):
         if setting:
@@ -264,7 +233,7 @@ def test_executable_table_follows_the_policy_and_matches_cpython(
             assert ran.stdout == expected.stdout, f"{setting!r} GC{gc}: {ran.stdout}"
     assert MAGIC in outputs["1"].read_bytes()
     assert _linked_table_bytes(outputs["0"]) < _linked_table_bytes(outputs["1"])
-    assert _linked_table_bytes(outputs[""]) == _linked_table_bytes(outputs[default_setting])
+    assert _linked_table_bytes(outputs[""]) == _linked_table_bytes(outputs["0"])
 
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
@@ -275,7 +244,6 @@ def test_macho_executable_names_its_table_for_the_runtime(
     # the final executable link defines it, at the merged section's start.
     source = tmp_path / "boxes.py"
     source.write_text(_PROGRAM, encoding="utf-8")
-    default_setting = "1" if _host_publishes_tables(monkeypatch) else "0"
     found = {}
     for setting in ("", "0", "1"):
         if setting:
@@ -297,12 +265,11 @@ def test_macho_executable_names_its_table_for_the_runtime(
             sections.get(("__DATA", "__pcc_stackmaps")),
             symbols.get("_" + PRECISE_STACKMAP_TABLE_SYMBOL),
         )
-    # Without program records the section, if any, is the runtime archive's
-    # (built under the host default), so it is smaller than the 1 link's.
+    # An archive built with tables keeps its own records in every link.
     assert found["0"][0] is None or found["0"][0]["size"] < found["1"][0]["size"]
-    assert (found[""][0] is None) is (found[default_setting][0] is None)
+    assert (found[""][0] is None) is (found["0"][0] is None)
     if found[""][0] is not None:
-        assert found[""][0]["size"] == found[default_setting][0]["size"]
+        assert found[""][0]["size"] == found["0"][0]["size"]
     table, symbol = found["1"]
     assert table is not None and symbol is not None
     assert symbol["n_type"] & macho_spec.N_TYPE == macho_spec.N_SECT
@@ -332,7 +299,7 @@ def test_table_enabled_main_publishes_the_table_to_the_runtime(
     source = tmp_path / "probe.py"
     source.write_text(_TABLE_PROBE, encoding="utf-8")
     expected = {"0": "no table\n", "1": f"table {int.from_bytes(MAGIC, 'little')}\n"}
-    expected[""] = expected["1" if _host_publishes_tables(monkeypatch) else "0"]
+    expected[""] = expected["0"]
     for setting in ("", "0", "1"):
         if setting:
             monkeypatch.setenv(PRECISE_STACKMAP_TABLES_ENV, setting)

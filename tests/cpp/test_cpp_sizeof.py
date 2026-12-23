@@ -215,6 +215,7 @@ def test_sizeof_public_pipeline_is_typed_and_unevaluated(opt, tmp_path, monkeypa
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_sizeof_same_original_native_and_reference(name, source, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, ((name + '.cpp', source),))
 
@@ -236,6 +237,7 @@ def test_sizeof_invalid_original_reference_rejection(source, code, tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', [0, 2])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_sizeof_public_native_same_original_reference(opt, tmp_path, monkeypatch):
     execute_public_row_pair(PUBLIC_SOURCE, opt, tmp_path, monkeypatch)
 

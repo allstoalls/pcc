@@ -11,6 +11,8 @@ from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 from tests.c_testsuite_cases import run_pcc
 import unittest
 
+import pytest
+
 
 class TestGoto(unittest.TestCase):
     def test_goto_forward(self):
@@ -119,6 +121,8 @@ class TestGoto(unittest.TestCase):
         )
         assert ret == 0
 
+    # Windows has no run-time sized stack allocation yet.
+    @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
     def test_goto_into_nested_block_with_vla(self):
         case_path = Path(parent_dir) / "projects" / "c-testsuite" / "00207.c"
         result = run_pcc(case_path, Path(parent_dir))

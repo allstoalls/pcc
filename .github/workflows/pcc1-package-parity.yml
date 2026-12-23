@@ -284,6 +284,7 @@ on:
       - "scripts/ci_stage1_artifact_export.py"
       - "scripts/ci_pytest_markers.py"
       - "scripts/ci_pytest_shards.py"
+      - "scripts/ci_test_temp.py"
       - "scripts/ci_pytest_coverage.py"
       - "scripts/ci_weakset_owners.py"
       - "tests/python/test_pcc_bootstrap_full.py"
@@ -566,6 +567,7 @@ on:
       - "scripts/ci_stage1_artifact_export.py"
       - "scripts/ci_pytest_markers.py"
       - "scripts/ci_pytest_shards.py"
+      - "scripts/ci_test_temp.py"
       - "scripts/ci_pytest_coverage.py"
       - "scripts/ci_weakset_owners.py"
       - "tests/python/test_pcc_bootstrap_full.py"
@@ -2283,8 +2285,10 @@ jobs:
 
       - uses: astral-sh/setup-uv@v7
 
-      - name: Install frozen test dependencies, not the project build hook
-        run: uv sync --frozen --dev --no-install-project
+      # Tests run ``uv run pcc``. Without the project that command executes the
+      # checkout's pcc directory. An editable install builds no runtime and no pcc1.
+      - name: Install the project and its frozen test dependencies
+        run: uv sync --frozen --dev
 
       - name: Select the same Clang 19 template reference on Linux
         if: ${{ runner.os == 'Linux' && matrix.partition != 'pressure' }}

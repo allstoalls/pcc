@@ -40,6 +40,25 @@ def test_complete_object_matches_frozen_writer_across_chunk_boundaries(span):
     assert coff.emit_object(obj) == actual
 
 
+def test_a_foreign_object_may_name_its_source_file_and_compiler_flags():
+    obj = coff.CoffObject(
+        (coff.CoffSection(".text", bytes(16), 0x60000020, 16, (coff.CoffRelocation(4, 1, 4),)),),
+        (coff.CoffSymbol("entry", 1, 0, True, True), coff.CoffSymbol("external", 0)))
+    data = coff.emit_object(obj)
+    offset, count = struct.unpack_from("<II", data, 8)
+    end = offset + 18 * count
+    file_name = struct.pack("<8sIhHBB", b".file", 0, -2, 0, 103, 1) + b"probe.c".ljust(18, b"\0")
+    flags = struct.pack("<8sIhHBB", b"@feat.00", 0, -1, 0, 3, 0)
+    foreign = bytearray(data[:end] + file_name + flags + data[end:])
+    struct.pack_into("<I", foreign, 12, count + 3)
+    assert coff.parse_object(bytes(foreign)) == obj
+    # An address of such a symbol has no meaning in the image.
+    record = struct.unpack_from("<I", foreign, 20 + 24)[0]
+    struct.pack_into("<I", foreign, record + 4, count + 2)
+    with pytest.raises(coff.CoffError, match="invalid COFF relocation"):
+        coff.parse_object(bytes(foreign))
+
+
 @pytest.mark.parametrize("sections,symbols", (((), ()), ((), (coff.CoffSymbol("external", 0),))))
 def test_empty_tables_match_frozen_writer(sections, symbols):
     obj = coff.CoffObject(sections, symbols)

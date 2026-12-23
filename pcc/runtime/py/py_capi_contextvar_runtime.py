@@ -12,7 +12,7 @@ Owned surface (stable C ABI names):
   pcc_capi_contextvar_traverse
 
 Constants:
-  Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x2000,
+  Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x4000,
   PCC_TPFLAGS_MANAGED_DEALLOC = 1 << 62
   METH_VARARGS = 0x0001, METH_O = 0x0008
 """
@@ -149,7 +149,6 @@ def pcc_capi_contextvar_reset_method(self, token) -> c_ptr:
     if PyObject_IsTrue(had_value) != 0:
         pcc_gc_store_ptr(self, ptr_add(self, 40), previous)
     else:
-        store_ptr(self, 40, null())
         pcc_gc_store_ptr(self, ptr_add(self, 40), null())
     py_incref(global_load_ptr("py_None"))
     return global_load_ptr("py_None")
@@ -177,7 +176,7 @@ def _contextvar_type() -> c_ptr:
     store_i64(t, 0, 1)  # refcount
     store_ptr(t, 32, cstr("ContextVar"))
     store_i64(t, 40, 48)  # tp_basicsize
-    store_i64(t, 176, 0x1000 | 0x2000 | 4611686018427387904)
+    store_i64(t, 176, 0x1000 | 0x4000 | 4611686018427387904)
     store_ptr(t, 56, function_addr("pcc_capi_contextvar_dealloc"))
     store_ptr(t, 192, function_addr("pcc_capi_contextvar_traverse"))
     tag: int = pcc_capi_cext_tag_for(t)

@@ -223,8 +223,8 @@ def test_host_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_th
 def test_native_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_threaded_runtime,
                                                case, gc_backend):
     # Resolve explicit authorization/input before the environment is cleaned.
-    requested = os.environ.get("PCC_TRAILING_MAIN_COMPILER", "")
-    assert requested, "set PCC_TRAILING_MAIN_COMPILER to the new native pcc1/pcc2"
+    requested = os.environ.get("PCC_CURRENT_PCC1", "")
+    assert requested, "set PCC_CURRENT_PCC1 to the new native pcc1/pcc2"
     compiler = Path(requested).resolve(strict=True)
     with compiler.open("rb") as stream:
         magic = stream.read(4)

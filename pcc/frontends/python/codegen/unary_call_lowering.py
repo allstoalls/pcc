@@ -195,6 +195,7 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
     "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "object": NATIVE_OBJECT_NAMESPACE_MEMBERS,
+    "type": frozenset(("__call__", "__init__")),
 }
 # type's own methods, which every builtin type reaches through its metaclass
 # (py_class_getattr): type.__instancecheck__(int, x), int.__subclasscheck__(c).

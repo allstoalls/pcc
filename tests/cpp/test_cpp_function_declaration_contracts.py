@@ -26,6 +26,7 @@ def test_contracts_are_retained_on_symbols_and_noreturn_c_projection(owned_only)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_declaration_contract_originals_match_real_cpp17_reference(tmp_path, monkeypatch):
     from tests.cpp.test_cpp_class_execution import execute_and_record
     execute_and_record(tmp_path, monkeypatch, UNITS, 42)

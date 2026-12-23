@@ -152,6 +152,43 @@ archive whose source, codegen, target or configuration (`PCC_WITH_THREADS`,
 `PCC_REFCOUNT_KIND`) does not match the compile. This builds the runtime
 library only, not `pcc1`.
 
+A build into the same path compiles only what an edit can change. The
+`<archive>.objects` directory next to the archive holds each module's
+optimized IR, its object and a record of the inputs of both steps
+([`runtime_step_records.py`](../pcc/frontends/python/runtime_step_records.py)):
+
+| Edit | Compiled again |
+| --- | --- |
+| One runtime module | Its IR. If that changed, its object and the objects of modules that inline one of its changed functions or use a global whose defining archive member appeared or disappeared |
+| `py_abi_constants.py` | The IR of the modules that import it, then every changed object |
+| A compiler file that no runtime compile can load | Nothing |
+| A Python frontend file | The IR of every module, then every changed object |
+| A backend, IR or optimizer file | Everything it can reach: normally both steps of every module |
+
+Which compiler files count is read from their import statements, including
+imports inside functions
+([`source_closure.py`](../pcc/driver/source_closure.py)). Host build workers
+check this against the modules and files they really used, and fail the build
+on a difference. If a build reports that a runtime module `used compiler files
+outside its build identity`, remove that module from `RUNTIME_OUTSIDE` in
+[`bootstrap_cache_identity.py`](../pcc/driver/bootstrap_cache_identity.py).
+
+A missing or changed record, output or `PCC_*` setting also compiles the
+module again. Deleting `<archive>.objects` forces a complete build, and
+`PCC_RUNTIME_BUILD_JOBS=1` always does one, in a single process. Do not edit
+sources during a build: it stops with an error instead of recording objects
+of mixed sources.
+
+Tests that ask for a cached runtime
+([`tests/runtime_build_cache.py`](../tests/runtime_build_cache.py)) get a
+snapshot of the runtime sources with their archive, below
+`~/.cache/pcc/test-artifacts/runtime-builds` or `PCC_TEST_RUNTIME_CACHE_ROOT`.
+A snapshot never changes, so test runs at the same time do not disturb each
+other. A new one takes over the compiled modules of the checkout's previous
+snapshot and compiles what the table above says. To force a complete build,
+delete the checkout's `work-*/last-build` file there; it names the snapshot
+that the next build starts from.
+
 ### Diagnose a tracing collector's pause phases
 
 A normal executable has only count, sum and maximum (telemetry 119–121).
@@ -175,7 +212,7 @@ work=$(mktemp -d)
   export PCC_THREADED_RUNTIME_ARCHIVE="$PCC_RUNTIME_ARCHIVE"
   "$py" -m pcc.frontends.python.owned_runtime_build --output "$PCC_RUNTIME_ARCHIVE"
   "$py" -m pcc "$repo/benchmarks/python/gc_phase_sample.py" -o "$work/sample"
-  PCC_GC_BACKEND=3 "$work/sample" > "$work/counters.txt"
+  "$work/sample" > "$work/counters.txt"
 )
 "$py" scripts/pcc_perf.py pause report "$work/counters.txt"
 ```
@@ -883,6 +920,9 @@ an explicitly enumerated libSystem ABI and must not be described as zero-libc.
 macOS on Apple silicon only. Xcode's offline Metal tools are not needed. A
 missing device is an explicit skip, never silent success.
 
+Kernels are compiled by the `pcc` command. The native `pcc1` does not contain the
+kernel compiler yet and rejects `--gpu-backend=metal` with a diagnostic.
+
 Annotate a kernel with `@gpu.kernel` and compile with `--gpu-backend=metal`. The
 executable embeds the generated Metal source and the system Metal framework
 compiles it at run time. The `.gpu/*.metal` files are kept for inspection. See
@@ -1099,7 +1139,6 @@ Runtime, GC, and bootstrap:
 
 | Variable | Values | Effect |
 |---|---|---|
-| `PCC_GC_BACKEND` | `0`..`4` | Select the GC backend at startup: 0 refcount+cycle (default), 1 incremental, 2 concurrent, 3 generational, 4 colored-relocating. |
 | `PCC_WITH_THREADS` | `1` | Select threaded runtime construction. The owned builder separately records `PCC_REFCOUNT_KIND` (default `atomic`). Match both when reusing an archive. |
 | `PCC_RUNTIME_BUILD` | `owned`, `make` | Defaults to owned runtime construction. `make` is an explicit CPython-host reference route, rejected by native pcc1. |
 | `PCC_RUNTIME_ARCHIVE` | absolute archive path | Checkout-built archives must match source, codegen, target and configuration. Installed-wheel archives use their verified wheel stamp and target/configuration checks. |

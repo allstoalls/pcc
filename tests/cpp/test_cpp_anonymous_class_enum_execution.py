@@ -7,11 +7,13 @@ from tests.cpp.test_cpp_anonymous_class_enums import PROGRAMS, PRIVATE_SET_PROGR
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[item[0] for item in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_anonymous_enum_originals_execute_against_real_cpp17_reference(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_private_enum_after_set_executes_through_owned_public_route(tmp_path, monkeypatch):
     execute_public_row_pair(PRIVATE_SET_PROGRAM, 0, tmp_path, monkeypatch)
 

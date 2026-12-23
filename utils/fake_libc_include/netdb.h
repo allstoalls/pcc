@@ -1,16 +1,36 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
-/* Minimal addrinfo / sockaddr placeholders so pcc's C parser can lower
- * sources that traffic in name-resolution structs (e.g.
- * pcc/runtime/src/py_http.c). The real definitions live in the
- * platform headers consumed by the system compiler; pcc only needs the
- * shape — field ordering matches both glibc and Darwin's netdb.h. */
 #ifndef __PCC_FAKE_LIBC_ADDRINFO_DEFINED
 #define __PCC_FAKE_LIBC_ADDRINFO_DEFINED
 
 #ifndef AI_PASSIVE
 #define AI_PASSIVE 0x00000001
+#endif
+#if defined(__APPLE__)
+#define AI_NUMERICHOST 0x00000004
+#define AI_ADDRCONFIG 0x00000400
+#define NI_NUMERICHOST 0x00000002
+#define NI_NUMERICSERV 0x00000008
+#define NI_MAXHOST 1025
+#define NI_MAXSERV 32
+extern int h_errno;
+struct hostent {
+    char *h_name;
+    char **h_aliases;
+    int h_addrtype;
+    int h_length;
+    char **h_addr_list;
+};
+struct servent {
+    char *s_name;
+    char **s_aliases;
+    int s_port;
+    char *s_proto;
+};
+struct hostent *gethostbyname(const char *);
+struct servent *getservbyname(const char *, const char *);
+const char *gai_strerror(int);
 #endif
 
 typedef unsigned int socklen_t;

@@ -1366,6 +1366,24 @@ class Block:
         return _join_text([header, body], "")
 
 
+# How a direct call record is published for a callee whose whole effect the
+# frontend knows (Function.direct_answer). Text capture keeps every call: the
+# fused-protocol pass gives the same answers there.
+DIRECT_ANSWER_CALL = 0
+# f(...) -> void does nothing.
+DIRECT_ANSWER_NOTHING = 1
+# f(value) returns its argument.
+DIRECT_ANSWER_ARGUMENT = 2
+# f(owner, slot) loads the slot. This and the entries below apply to a slot
+# that has an address by construction; another slot can be null.
+DIRECT_ANSWER_LOAD_SLOT = 3
+# f(slot, value) stores the value; f(slot) stores null.
+DIRECT_ANSWER_STORE_SLOT = 4
+DIRECT_ANSWER_CLEAR_SLOT = 5
+# f(slot) loads the slot and stores null.
+DIRECT_ANSWER_TAKE_SLOT = 6
+
+
 class Function(Value):
     """A function in a Module. Holds a signature, blocks, and a name
     counter for temp %N identifiers.
@@ -1422,6 +1440,7 @@ class Function(Value):
         self._has_raw_text_records = False
         self._direct_indexed_function_cache = None
         self._direct_first_libpython_callee = ""
+        self.direct_answer: int = DIRECT_ANSWER_CALL
         # Mark external if no blocks ever appended — subset of llvmlite's
         # behavior (``declare`` vs ``define``).
         module._functions.append(self)
@@ -3554,6 +3573,15 @@ def _irbuilder_call_from_args_list(
         # Function-owned entry cut instructions but improved median wall by
         # only 1.46%, below its 1.08x acceptance line.
         exact_fn: Function = fn
+        if not render_call_text and exact_fn.direct_answer != DIRECT_ANSWER_CALL:
+            answered = _irbuilder_direct_answer(
+                builder, exact_fn,
+                args_list[0] if len(args_list) > 0 else None,
+                args_list[1] if len(args_list) > 1 else None,
+                name,
+            )
+            if answered is not None:
+                return answered
         current_ftype = exact_fn.ftype
         callee_ref = "@" + str(exact_fn.name)
         ret_ty = current_ftype.return_type
@@ -3736,6 +3764,63 @@ def _irbuilder_call_from_args_list(
     return v
 
 
+def _direct_slot_has_address(builder: IRBuilder, slot: Value) -> bool:
+    """Whether ``slot`` is storage by construction: a stack slot or a global.
+
+    The runtime entries answer a null slot, so any other pointer keeps its call.
+    """
+    if slot._ref.startswith("@"):
+        return True
+    return DirectIndexedFunctionBuilder.is_alloca(builder._direct_builder_plane(), slot)
+
+
+def _direct_slot_load(builder: IRBuilder, value_type, slot: Value, name: str) -> Value:
+    result = builder._next(name, value_type)
+    rec = builder._emit_direct("load")
+    rec._direct_record_id = DirectIndexedFunctionBuilder.publish_load(
+        builder._direct_builder_plane(), result, value_type, slot.type, slot,
+    )
+    return result
+
+
+def _direct_slot_store(builder: IRBuilder, value_type, value: Value, slot: Value):
+    rec = builder._emit_direct("store")
+    rec._direct_record_id = DirectIndexedFunctionBuilder.publish_store(
+        builder._direct_builder_plane(), value_type, value, slot.type, slot,
+    )
+    return rec
+
+
+def _irbuilder_direct_answer(builder: IRBuilder, fn: Function, arg0, arg1, name: str):
+    """Publish a known callee's effect; None when this call must stay a call."""
+    answer = fn.direct_answer
+    if answer == DIRECT_ANSWER_NOTHING:
+        return Value(VoidType(), "")
+    if answer == DIRECT_ANSWER_ARGUMENT:
+        return arg0
+    return_type = fn.ftype.return_type
+    slot = arg1 if answer == DIRECT_ANSWER_LOAD_SLOT else arg0
+    if not _direct_slot_has_address(builder, slot):
+        return None
+    if answer == DIRECT_ANSWER_LOAD_SLOT:
+        return _direct_slot_load(builder, return_type, slot, name)
+    if answer == DIRECT_ANSWER_STORE_SLOT:
+        _direct_slot_store(builder, fn.ftype.args[1], arg1, slot)
+        return Value(VoidType(), "")
+    if answer == DIRECT_ANSWER_CLEAR_SLOT:
+        _direct_slot_store(builder, slot.type, Constant(slot.type, None), slot)
+        return Value(VoidType(), "")
+    if answer == DIRECT_ANSWER_TAKE_SLOT:
+        value = _direct_slot_load(builder, return_type, slot, name)
+        # The clear ends the take: a reader that asks whether this value was
+        # just produced finds the block's last record.
+        value._instr = _direct_slot_store(
+            builder, return_type, Constant(return_type, None), slot,
+        )
+        return value
+    raise ValueError("unknown direct answer " + str(answer) + " for " + str(fn.name))
+
+
 def _irbuilder_call_direct_exact_fixed(
     builder: IRBuilder,
     fn: Function,
@@ -3752,6 +3837,10 @@ def _irbuilder_call_direct_exact_fixed(
             return _irbuilder_call_from_args_list(builder, fn, [arg0], name)
         return _irbuilder_call_from_args_list(builder, fn, [arg0, arg1], name)
 
+    if fn.direct_answer != DIRECT_ANSWER_CALL:
+        answered = _irbuilder_direct_answer(builder, fn, arg0, arg1, name)
+        if answered is not None:
+            return answered
     function_type = fn.ftype
     ret_ty = function_type.return_type
     direct_builder = builder._direct_builder_plane()

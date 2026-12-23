@@ -276,6 +276,11 @@ _CAPTURE_STUBS = {
         "  stp xzr, xzr, [x0, #112]",
         "  mov x0, x10",
         "  ret",
+        # Zero selects the portable compression, which clang does compile.
+        '.globl "_llvm.pcc.sha256.block"',
+        '"_llvm.pcc.sha256.block":',
+        "  mov x0, #0",
+        "  ret",
         "",
     ]),
 }

@@ -10,33 +10,51 @@ import pytest
 
 from pcc.backend import self_backend_cache_identity as backend_identity
 from pcc.driver import bootstrap_cache_identity as bootstrap_identity
+from pcc.driver import source_closure
 from pcc.tools import runtime_archive_provenance as provenance
 
 
+_IMPORTS = {
+    # The two steps of a runtime build and the Makefile's object writer.
+    "pcc/frontends/python/owned_runtime_build.py": "from pcc.frontends.python import runtime_object_step\n",
+    "pcc/frontends/python/runtime_object_step.py": "def emit():\n    from pcc.backend import owned_object_emit\n",
+    "pcc/ir/optimization/driver.py": "",
+    # The Makefile's rules run the command line: its own text and what it
+    # loads at start count, its other commands do not.
+    "pcc/__main__.py": "from pcc.driver.cli_bootstrap import main\n",
+    "pcc/driver/cli_bootstrap.py": "from pcc.driver import cli_contract\ndef gui():\n    from pcc.driver import cli_gui\n",
+    "pcc/driver/cli_contract.py": "",
+    "pcc/tools/ir_to_obj.py": "from ..backend.owned_object_emit import emit_owned_object\n",
+    "pcc/backend/owned_object_emit.py": "import os\nfrom pcc.backend.arm64_asm_driver import assemble\n",
+    "pcc/backend/arm64_asm_driver.py": "",
+}
+_CLOSURE = ("pcc/__init__.py", "pcc/frontends/python/pipeline.py", *_IMPORTS)
+_OUTSIDE = (
+    "pcc/stdlib/__init__.py", "pcc/backend/self_backend_dispatch.py", "pcc/backend/macho_exec.py", "pcc/driver/cli_gui.py",
+    "pcc/backend/self_backend_cache_identity.py", "pcc/driver/bootstrap_cache_identity.py",
+    "pcc/tools/runtime_archive_provenance.py", "scripts/bootstrap.py",
+)
+_MAKEFILE = "pcc/runtime/Makefile"
+
+
 def _source(root, *, frontend="frontend = 1\n"):
-    paths = set(backend_identity.MACHO_LINK_SOURCE_PATHS) | {
-        "pcc/__init__.py", "pcc/stdlib/__init__.py", "pcc/frontends/python/pipeline.py",
-        "pcc/backend/self_backend_dispatch.py",
-        "pcc/driver/bootstrap_cache_identity.py",
-        "pcc/backend/self_backend_cache_identity.py",
-        "pcc/tools/runtime_archive_provenance.py", "pcc/tools/ir_to_obj.py",
-        "pcc/backend/owned_object_emit.py", "scripts/bootstrap.py",
-    }
-    for relative in paths:
+    for relative in (*_CLOSURE, *_OUTSIDE, _MAKEFILE):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# synthetic identity input: " + relative + "\n")
+        path.write_text("# synthetic identity input: " + relative + "\n" + _IMPORTS.get(relative, ""))
     (root / "pcc/frontends/python/pipeline.py").write_text(frontend)
     return root
 
 
-def _expected(root):
-    emitter = hashlib.sha256()
-    emitter.update((root / "pcc/tools/ir_to_obj.py").read_bytes())
-    emitter.update((root / "pcc/backend/owned_object_emit.py").read_bytes())
-    emitter.update(backend_identity.macho_linker_source_identity(root).encode("ascii"))
-    value = bootstrap_identity.runtime_compiler_source_sha256(root) + ":" + emitter.hexdigest()
-    return hashlib.sha256(value.encode("ascii")).hexdigest()
+def _expected(root, read=Path.read_bytes):
+    """The identity of the synthetic tree, from its known closure."""
+    digest = hashlib.sha256()
+    for relative in (*sorted(_CLOSURE), _MAKEFILE):
+        name = relative.encode("utf-8")
+        digest.update(len(name).to_bytes(8, "big"))
+        digest.update(name)
+        digest.update(hashlib.sha256(read(root / relative)).hexdigest().encode("ascii"))
+    return digest.hexdigest()
 
 
 @pytest.fixture
@@ -112,7 +130,7 @@ def test_cache_is_bound_to_selected_source_root(source, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("relative", [
     "pcc/tools/ir_to_obj.py", "pcc/backend/owned_object_emit.py",
-    backend_identity.MACHO_LINK_SOURCE_PATHS[0],
+    "pcc/frontends/python/runtime_object_step.py", _MAKEFILE,
 ])
 def test_missing_emitter_input_remains_unknown(source, tmp_path, monkeypatch, relative):
     expected = _expected(source)
@@ -121,6 +139,20 @@ def test_missing_emitter_input_remains_unknown(source, tmp_path, monkeypatch, re
     monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
     assert provenance.codegen_checksum() == "unknown"
     assert provenance.manifest_is_stale_for_current_codegen({"members": [{"codegen_checksum": expected}]})
+
+
+@pytest.mark.parametrize("relative,relevant", [
+    *((relative, True) for relative in (*_CLOSURE, _MAKEFILE)),
+    *((relative, False) for relative in _OUTSIDE),
+])
+def test_only_reachable_sources_change_the_identity(source, monkeypatch, relative, relevant):
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
+    before = provenance.codegen_checksum()
+    with open(source / relative, "a") as stream:
+        stream.write("# edited\n")
+    monkeypatch.setattr(provenance, "_CODEGEN_CHECKSUM_CACHE", {})
+    assert (provenance.codegen_checksum() != before) == relevant
+    assert provenance.codegen_checksum() == provenance.codegen_checksum_for_root(source)
 
 
 def test_package_and_repository_overrides_may_name_same_source(source, tmp_path, monkeypatch):
@@ -246,28 +278,9 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
         data = path.read_bytes()
         return data.replace(b"\n", b"\r\n") if crlf else data
 
-    # Independently construct the existing on-disk identity, preserving
-    # platform-relative names and line endings rather than normalizing them.
-    frontend = hashlib.sha256()
-    files = bootstrap_identity.runtime_compiler_source_files(source)
-    for path in sorted(files, key=lambda value: str(value.relative_to(source)).replace("/", "\\")):
-        relative = str(path.relative_to(source)).replace("/", "\\").encode("utf-8")
-        frontend.update(len(relative).to_bytes(8, "big"))
-        frontend.update(relative)
-        frontend.update(hashlib.sha256(source_bytes(path)).digest())
-    linker = hashlib.sha256(backend_identity._MACHO_LINK_IDENTITY_SCHEMA)
-    for relative in backend_identity.MACHO_LINK_SOURCE_PATHS:
-        name = relative.encode("utf-8")
-        linker.update(len(name).to_bytes(8, "big"))
-        linker.update(name)
-        linker.update(source_bytes(source / relative))
-    emitter = hashlib.sha256()
-    for relative in ("pcc/tools/ir_to_obj.py", "pcc/backend/owned_object_emit.py"):
-        emitter.update(source_bytes(source / relative))
-    emitter.update(linker.hexdigest().encode("ascii"))
-    expected = hashlib.sha256(
-        (frontend.hexdigest() + ":" + emitter.hexdigest()).encode("ascii")
-    ).hexdigest()
+    # Names in the identity are the same on every platform; bytes are not
+    # normalized, so a CRLF checkout is another tree.
+    expected = _expected(source, source_bytes)
 
     windows_os._path_abspath = ntpath.normpath
     windows_os._path_realpath = ntpath.normpath
@@ -277,11 +290,13 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
     windows_os._path_isfile = lambda value: mapped(value).is_file()
     windows_os._path_isdir = lambda value: mapped(value).is_dir()
     windows_os._os_listdir = lambda value: [path.name for path in mapped(value).iterdir()]
+    windows_os.listdir = windows_os._os_listdir
+    windows_os.stat = lambda value: mapped(value).stat()
     paths = load_provider("pcc/stdlib/pathlib.py", "checksum_windows_pathlib")
     paths.os = windows_os
     paths._op = windows_os.path
 
-    def read_windows(value, mode):
+    def read_windows(value, mode="r"):
         assert mode == "rb"
         return io.BytesIO(source_bytes(mapped(value)))
 
@@ -297,13 +312,14 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
         monkeypatch.setattr(module, "__file__", windows_root + "\\" + relative)
     monkeypatch.setattr(provenance, "os", windows_os)
     monkeypatch.setattr(bootstrap_identity, "os", windows_os)
+    monkeypatch.setattr(source_closure, "os", windows_os)
+    monkeypatch.setattr(source_closure, "open", read_windows, raising=False)
     if selection.startswith("source"):
         windows_os.environ["PCC_SOURCE_ROOT"] = windows_root + (r"\pcc" if selection.endswith("package") else "")
     elif selection == "repo-package":
         windows_os.environ["PCC_REPO_ROOT"] = windows_root + r"\pcc"
 
     assert str(provenance._codegen_source_root()) == windows_root
-    assert len(bootstrap_identity.runtime_compiler_source_files(windows_root)) == len(files)
     assert provenance.codegen_checksum() == expected
     manifest = {"members": [{"codegen_checksum": expected}]}
     assert not provenance.manifest_is_stale_for_current_codegen(manifest)

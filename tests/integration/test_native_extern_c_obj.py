@@ -69,9 +69,9 @@ main()
 
 
 def test_native_c_obj_boxing_argument_gc_error_and_owned_alias_result(tmp_path):
-    compiler = os.environ.get("PCC_FILE_LOCKING_COMPILER", "")
+    compiler = os.environ.get("PCC_CURRENT_PCC1", "")
     runtime = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
-    assert compiler and Path(compiler).is_file(), "set PCC_FILE_LOCKING_COMPILER"
+    assert compiler and Path(compiler).is_file(), "set PCC_CURRENT_PCC1"
     assert runtime and Path(runtime).is_file(), "set matching PCC_RUNTIME_ARCHIVE"
     source = tmp_path / "extern_objects.py"
     source.write_text(SOURCE)

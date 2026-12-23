@@ -46,7 +46,6 @@ from pcc.unsafe import (
     stat_size,
     stat_fields,
     lstat_fields,
-    stat_path_basic,
     is_symlink,
     lstat_kind,
     readlink,
@@ -1027,8 +1026,6 @@ def py_os_path_stat_fields(path, output, operation: int) -> int:
             status = stat_fields(raw, output)
         elif operation == 1:
             status = lstat_fields(raw, output)
-        elif operation == 2:
-            status = stat_path_basic(raw, output)
         else:
             status = _fs_fail(2, cstr("invalid path stat operation"))
     _fs_close(slots)
@@ -1282,6 +1279,20 @@ def py_os_path_abspath(path):
     return pcc_gc_take_slot(ptr_add(slots, 16))
 
 
+def _windows_join_owned(head, tail):
+    """Join two strings and release the caller's references to them."""
+    joined = null()
+    parts = py_tuple_new(2)
+    if not ptr_is_null(parts):
+        py_tuple_set_item(parts, 0, head)
+        py_tuple_set_item(parts, 1, tail)
+        joined = _windows_join(parts)
+        py_decref(parts)
+    py_decref(head)
+    py_decref(tail)
+    return joined
+
+
 def _windows_expanduser(item):
     data = ptr_add(item, 40)
     size: int = load_i64(item, 16)
@@ -1299,13 +1310,10 @@ def _windows_expanduser(item):
         if ptr_is_null(homepath):
             return py_str_new(data, size)
         drive = getenv(cstr("HOMEDRIVE"))
-        parts = py_tuple_new(2)
-        if ptr_is_null(parts):
-            return null()
-        py_tuple_set_item(parts, 0, py_str_new(drive, 0 if ptr_is_null(drive) else _path_cstr_len(drive)))
-        py_tuple_set_item(parts, 1, py_str_new(homepath, _path_cstr_len(homepath)))
-        home = _windows_join(parts)
-        py_decref(parts)
+        home = _windows_join_owned(
+            py_str_new(drive, 0 if ptr_is_null(drive) else _path_cstr_len(drive)),
+            py_str_new(homepath, _path_cstr_len(homepath)),
+        )
     if ptr_is_null(home):
         return null()
     if end > 1:
@@ -1326,14 +1334,9 @@ def _windows_expanduser(item):
             if not valid:
                 py_decref(home)
                 return py_str_new(data, size)
-            parts = py_tuple_new(2)
-            if ptr_is_null(parts):
-                py_decref(home)
-                return null()
-            py_tuple_set_item(parts, 0, py_os_path_dirname(home))
-            py_tuple_set_item(parts, 1, py_str_new(ptr_add(data, 1), target_len))
-            replacement = _windows_join(parts)
-            py_decref(parts)
+            replacement = _windows_join_owned(
+                py_os_path_dirname(home), py_str_new(ptr_add(data, 1), target_len)
+            )
             py_decref(home)
             home = replacement
             if ptr_is_null(home):
@@ -1731,7 +1734,7 @@ def py_os_path_commonprefix(paths):
     return out
 
 
-def _windows_component_spans(data, size: int, start: int, offsets, lengths) -> int:
+def _path_component_spans(data, size: int, start: int, offsets, lengths) -> int:
     count: int = 0
     cursor: int = start
     while cursor < size:
@@ -1750,7 +1753,20 @@ def _windows_component_spans(data, size: int, start: int, offsets, lengths) -> i
     return count
 
 
-def _windows_commonpath(paths):
+def _path_component_equal(left, left_len: int, right, right_len: int) -> int:
+    """Windows compares names without case; POSIX compares their bytes."""
+    if _path_windows():
+        return _path_windows_equal(left, left_len, right, right_len)
+    if left_len != right_len:
+        return 0
+    return 1 if memcmp_c(left, right, left_len) == 0 else 0
+
+
+@c_abi_export("py_os_path_commonpath")
+def py_os_path_commonpath(paths):
+    """Return the components a list or tuple of paths starts with in common."""
+    windows: int = _path_windows()
+    separator: int = 92 if windows else 47
     count: int = _path_seq_len(paths)
     if count <= 0:
         py_raise_owned(py_exc_new(2, cstr("commonpath() arg is an empty sequence")))
@@ -1770,7 +1786,7 @@ def _windows_commonpath(paths):
         free(lengths)
         py_decref(first_owned)
         return null()
-    common: int = _windows_component_spans(data, size, drive, offsets, lengths)
+    common: int = _path_component_spans(data, size, drive, offsets, lengths)
     failure: int = 0
     index: int = 1
     while index < count and failure == 0:
@@ -1782,7 +1798,7 @@ def _windows_commonpath(paths):
             other_size: int = load_i64(item, 16)
             other_drive: int = _path_drive_length(other, other_size)
             other_root: int = 1 if other_size > other_drive and _path_sep(load_i8(other, other_drive)) else 0
-            if not _path_windows_equal(data, drive, other, other_drive):
+            if windows and not _path_windows_equal(data, drive, other, other_drive):
                 failure = 2
             elif root != other_root:
                 failure = 3
@@ -1798,7 +1814,7 @@ def _windows_commonpath(paths):
                     part_size: int = cursor - begin
                     if part_size == 0 or (part_size == 1 and load_i8(other, begin) == 46):
                         continue
-                    if not _path_windows_equal(ptr_add(data, load_i64(offsets, matched * 8)), load_i64(lengths, matched * 8), ptr_add(other, begin), part_size):
+                    if not _path_component_equal(ptr_add(data, load_i64(offsets, matched * 8)), load_i64(lengths, matched * 8), ptr_add(other, begin), part_size):
                         break
                     matched = matched + 1
                 common = matched
@@ -1811,7 +1827,10 @@ def _windows_commonpath(paths):
         if failure == 2:
             py_raise_owned(py_exc_new(2, cstr("Paths don't have the same drive")))
         elif failure == 3:
-            py_raise_owned(py_exc_new(2, cstr("Can't mix rooted and not-rooted paths")))
+            if windows:
+                py_raise_owned(py_exc_new(2, cstr("Can't mix rooted and not-rooted paths")))
+            else:
+                py_raise_owned(py_exc_new(2, cstr("Can't mix absolute and relative paths")))
         return null()
     out_size: int = drive + root
     index = 0
@@ -1824,15 +1843,15 @@ def _windows_commonpath(paths):
         cursor = 0
         while cursor < drive:
             byte: int = load_i8(data, cursor)
-            store_i8(destination, cursor, 92 if _path_sep(byte) else byte)
+            store_i8(destination, cursor, separator if _path_sep(byte) else byte)
             cursor = cursor + 1
         if root:
-            store_i8(destination, cursor, 92)
+            store_i8(destination, cursor, separator)
             cursor = cursor + 1
         index = 0
         while index < common:
             if index:
-                store_i8(destination, cursor, 92)
+                store_i8(destination, cursor, separator)
                 cursor = cursor + 1
             part_size = load_i64(lengths, index * 8)
             memmove(ptr_add(destination, cursor), ptr_add(data, load_i64(offsets, index * 8)), part_size)
@@ -1841,81 +1860,6 @@ def _windows_commonpath(paths):
     free(offsets)
     free(lengths)
     py_decref(first_owned)
-    return out
-
-
-@c_abi_export("py_os_path_commonpath")
-def py_os_path_commonpath(paths):
-    """Return the shared POSIX component prefix of a list or tuple."""
-    if _path_windows():
-        return _windows_commonpath(paths)
-    n: int = _path_seq_len(paths)
-    if n <= 0:
-        return py_str_new(null(), 0)
-
-    first, first_owned = _coerce_path_str(_path_seq_borrow(paths, 0))
-    if ptr_is_null(first) != 0:
-        if ptr_is_null(first_owned) == 0:
-            py_decref(first_owned)
-        return null()
-    first_data = ptr_add(first, 40)
-    first_len: int = load_i64(first, 16)
-    prefix_len: int = first_len
-
-    i: int = 1
-    while i < n:
-        item, owned = _coerce_path_str(_path_seq_borrow(paths, i))
-        if ptr_is_null(item) != 0:
-            if ptr_is_null(owned) == 0:
-                py_decref(owned)
-            if ptr_is_null(first_owned) == 0:
-                py_decref(first_owned)
-            return null()
-        data = ptr_add(item, 40)
-        item_len: int = load_i64(item, 16)
-        limit: int = prefix_len
-        if item_len < limit:
-            limit = item_len
-        j: int = 0
-        while j < limit and load_i8(first_data, j) == load_i8(data, j):
-            j = j + 1
-        prefix_len = j
-        if ptr_is_null(owned) == 0:
-            py_decref(owned)
-        if prefix_len == 0:
-            break
-        i = i + 1
-
-    if prefix_len > 0:
-        diverged: int = 0
-        k: int = 1
-        while k < n:
-            current, current_owned = _coerce_path_str(_path_seq_borrow(paths, k))
-            if ptr_is_null(current) != 0:
-                if ptr_is_null(current_owned) == 0:
-                    py_decref(current_owned)
-                if ptr_is_null(first_owned) == 0:
-                    py_decref(first_owned)
-                return null()
-            current_len: int = load_i64(current, 16)
-            if current_len > prefix_len:
-                if load_i8(ptr_add(current, 40), prefix_len) != 47:
-                    diverged = 1
-            if ptr_is_null(current_owned) == 0:
-                py_decref(current_owned)
-            k = k + 1
-        if prefix_len < first_len:
-            if load_i8(first_data, prefix_len) != 47:
-                diverged = 1
-        if diverged != 0:
-            while prefix_len > 0 and load_i8(first_data, prefix_len - 1) != 47:
-                prefix_len = prefix_len - 1
-        while prefix_len > 1 and load_i8(first_data, prefix_len - 1) == 47:
-            prefix_len = prefix_len - 1
-
-    out = py_str_new(first_data, prefix_len)
-    if ptr_is_null(first_owned) == 0:
-        py_decref(first_owned)
     return out
 
 

@@ -80,6 +80,14 @@ class TextSymbol:
     weak_definition: bool = False
 
 
+def new_text_symbol(
+    name: str, offset: int, external: bool, private_external: bool,
+    weak_definition: bool,
+) -> TextSymbol:
+    """Build a ``TextSymbol`` as :func:`new_relocation` builds a relocation."""
+    return TextSymbol(name, offset, external, private_external, weak_definition)
+
+
 @dataclass(frozen=True, slots=True)
 class Relocation:
     """One relocation at `offset` within its section's payload.
@@ -637,30 +645,33 @@ def _validate_section(
                 "bytes outside data-in-code regions must be whole aligned "
                 "arm64 instructions"
             )
+    # Properties of the section, not of a symbol: read them once.
+    vm_size = sec.vm_size
+    is_code = sec.is_code
+    data_in_code = sec.data_in_code
     for sym in sec.symbols:
         if not sym.name or not sym.name.isascii():
             raise MachOEmitError(f"bad symbol name {sym.name!r}")
         if not isinstance(sym.weak_definition, bool):
             raise MachOEmitError("weak definition flag must be boolean")
         if sym.weak_definition and (not sym.external or not spec.holds_weak_definitions(
-                sec.segname, sec.sectname, sec.is_code)):
+                sec.segname, sec.sectname, is_code)):
             raise MachOEmitError("weak definition requires an external code or constant data symbol")
         if sym.private_external and not sym.external:
             raise MachOEmitError(
                 f"private-extern symbol {sym.name!r} must also be external"
             )
-        if not 0 <= sym.offset < sec.vm_size and not (
+        if not 0 <= sym.offset < vm_size and not (
             sym.offset == 0 and _is_default_empty_text(sec, relocation_count)
         ):
             raise MachOEmitError(
                 f"symbol {sym.name!r} offset {sym.offset} outside "
                 f"{sec.sectname}"
             )
-        symbol_is_inline_data = any(
+        if is_code and sym.offset % 4 != 0 and not any(
             region.offset <= sym.offset < region.offset + region.length
-            for region in sec.data_in_code
-        )
-        if sec.is_code and sym.offset % 4 != 0 and not symbol_is_inline_data:
+            for region in data_in_code
+        ):
             raise MachOEmitError(
                 f"symbol {sym.name!r} offset {sym.offset} is not "
                 f"instruction-aligned"
@@ -869,12 +880,11 @@ def _validate_relocation(
     # Instruction fixups must land on an instruction; data relocations need
     # not be naturally aligned (DWARF in __eh_frame relocates at unaligned
     # offsets, and ld accepts it).
-    relocation_is_inline_data = any(
+    if r.offset % 4 != 0 and sec.is_code and not any(
         region.offset <= r.offset
         and r.offset + width <= region.offset + region.length
         for region in sec.data_in_code
-    )
-    if sec.is_code and r.offset % 4 != 0 and not relocation_is_inline_data:
+    ):
         raise MachOEmitError(
             f"relocation offset {r.offset} is not instruction-aligned in "
             f"{sec.sectname}"

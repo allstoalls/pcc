@@ -2552,9 +2552,6 @@ def _order_module_init_deps_for(
         if dep_mod in module_set and dep_mod != mod_name and dep_mod not in deps:
             deps.append(dep_mod)
 
-    if _pipeline_import_scan._source_builds_enum_members(source):
-        add_dep("_pcc_enum")
-
     # Keep the two hooks at their original positions. The only cached value
     # is one owned scope-row list, cleared before relative-file resolution.
     scope_state = []

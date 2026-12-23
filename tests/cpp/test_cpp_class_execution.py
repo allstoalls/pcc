@@ -60,6 +60,7 @@ def test_cpp_class_invalid_or_unimplemented_semantics_never_emit(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CLASS_CASES, ids=[case[0] for case in CLASS_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_class_owned_execution_matches_explicit_cpp17_reference(
     tmp_path, monkeypatch, name, source, value,
 ):
@@ -67,6 +68,7 @@ def test_cpp_class_owned_execution_matches_explicit_cpp17_reference(
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_class_pointer_abi_across_independent_translation_units(tmp_path, monkeypatch):
     units = (
         ("helper.cpp", "namespace data{struct Record{char tag;int value;long tail;};"
@@ -130,6 +132,7 @@ def test_cpp_class_mangled_exports_match_explicit_cpp17_reference(tmp_path, monk
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_class_layout_observed_by_independent_owned_assembly(tmp_path, monkeypatch):
     declaration = ("struct Empty{};struct Record{char tag;bool flag;int value;long tail;"
                    "Record *self;Empty empty;char end;};")

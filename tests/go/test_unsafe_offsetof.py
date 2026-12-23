@@ -39,6 +39,7 @@ def test_non_evaluated_field_layout_is_a_constant(target, monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_offsetof_native_layout_and_operand_not_evaluated(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

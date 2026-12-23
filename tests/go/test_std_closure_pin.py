@@ -117,6 +117,7 @@ def test_pinned_benchmark_method_keeps_the_real_previously_blocked_bound():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_previous_benchmark_bound_executes_when_proven_and_stays_closed_otherwise(tmp_path, monkeypatch):
     from tests.go.owned_execution import Execution, compile_owned, run, write_artifact
     from tests.go.test_execution import forbid_external_compiler

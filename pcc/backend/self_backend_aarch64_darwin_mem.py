@@ -37,6 +37,7 @@ from .arm64_instruction import encode_prefetch_base
 from .self_backend_value_arena import CompilerInt4, CompilerIntArena
 from . import self_backend_aarch64_semantics as semantics
 from .aarch64_fp_immediates import direct_fp_immediate_encoding
+from .arm64_instruction import encode_sha256_vector, sha256_vector_operands
 from .arm64_encode_producer import (
     encode_producer_atomic,
     encode_producer_system,
@@ -1218,6 +1219,27 @@ def emitted_fp_immediate_line(register: str, literal: str) -> str:
         _capture_direct_instruction(word, EMITTED_INSTRUCTION_SCALAR, 0, -1, "fmov", operands)
         return DIRECT_INSTRUCTION_PLACEHOLDER
     return "  fmov " + register + ", #" + literal
+
+
+def emitted_sha256_vector_line(
+    operation: str, destination: int, left: int, right: int = -1,
+) -> str:
+    """Emit one FEAT_SHA256 or accompanying full-vector instruction."""
+    word = encode_sha256_vector(operation, destination, left, right)
+    if _DIRECT_INSTRUCTION_RECORDS is not None:
+        lanes = 1 if operation in ("mov.16b", "rev32.16b") else 5  # 16b, 4s
+        if operation in ("sha256h", "sha256h2"):
+            operands = [_semantic_register("q" + str(destination)),
+                        _semantic_register("q" + str(left))]
+        else:
+            operands = [CompilerInt4(semantics.TOKEN_VECTOR, destination, lanes, -1),
+                        CompilerInt4(semantics.TOKEN_VECTOR, left, lanes, -1)]
+        if right >= 0:
+            operands.append(CompilerInt4(semantics.TOKEN_VECTOR, right, lanes, -1))
+        _capture_direct_instruction(word, EMITTED_INSTRUCTION_SCALAR, 0, -1, operation, operands)
+        return DIRECT_INSTRUCTION_PLACEHOLDER
+    return ("  " + operation.split(".")[0] + " "
+            + ", ".join(sha256_vector_operands(operation, destination, left, right)))
 
 
 def emitted_vector_instruction_line(

@@ -19,6 +19,8 @@ LUA_WITH_ONELUA_DIR = os.path.join(PROJECT_DIR, "projects", "lua-5.5.0")
 LUA_CPP_ARGS = ("-DLUA_USE_JUMPTABLE=0", "-DLUA_NOBUILTIN")
 
 
+# Lua is built from its POSIX makefile configuration.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_collect_translation_units_accepts_with_onelua_directory():
     units, base_dir = collect_translation_units(LUA_WITH_ONELUA_DIR)
 
@@ -27,6 +29,8 @@ def test_collect_translation_units_accepts_with_onelua_directory():
     assert units[-1].name == "lua.c"
 
 
+# Lua is built from its POSIX makefile configuration.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_collect_translation_units_accepts_make_selected_lua_sources():
     units, base_dir = collect_translation_units(
         LUA_WITH_ONELUA_DIR, sources_from_make="lua"
@@ -167,6 +171,8 @@ def test_collect_project_make_goal_supports_cpp_args_runtime(tmp_path):
     )
 
 
+# Lua is built from its POSIX makefile configuration.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_collect_project_make_selected_lua_sources_runtime():
     source, base_dir = collect_project(LUA_WITH_ONELUA_DIR, sources_from_make="lua")
 

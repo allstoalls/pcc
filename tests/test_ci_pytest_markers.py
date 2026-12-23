@@ -401,7 +401,8 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert 'contents: read' in job and 'actions: read' in job
     assert 'include: ${{ fromJSON(needs.ci-plan.outputs.jobs) }}' in job
     assert 'runs-on: ${{ matrix.runner }}' in job
-    assert '--no-install-project' in job and '--collect-only' not in job
+    # ``uv run pcc`` in a test needs the installed command, not the checkout's directory.
+    assert '        run: uv sync --frozen --dev\n' in job and '--collect-only' not in job
     assert job.count('            build/pytest-markers/**/pcc1-routing.jsonl\n') == 1
     assert '--platform ${{ matrix.platform }}' in job
     assert 'stage1-native-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}' in job
@@ -930,6 +931,20 @@ def test_windows_fixture_owner_guard_failure_is_not_replaced_by_retention(tmp_pa
     assert "retention failed" in error.value.__notes__[0]
 
 
+def test_test_programs_are_written_outside_the_checkout(tmp_path):
+    """Inside it, ``import pcc`` compiles the checkout's package every time."""
+    from scripts import ci_validation_run
+
+    reports = gate.ROOT / "build/pytest-markers/not integration/pytest"
+    for command in (gate.marker_command(reports, "not integration"),
+                    ci_validation_run.pytest_command(reports, [])):
+        fixtures = Path(command[command.index("--basetemp") + 1])
+        assert fixtures.is_absolute() and not fixtures.is_relative_to(gate.ROOT)
+        assert " " not in fixtures.name
+        assert fixtures == gate.fixture_directory(reports)
+        assert fixtures != gate.fixture_directory(reports.parent)
+
+
 @pytest.mark.parametrize("external", (False, True))
 def test_pressure_routing_binds_live_exact_fixture_root(tmp_path, monkeypatch, external):
     from scripts import ci_windows_test_temp as owner
@@ -937,7 +952,7 @@ def test_pressure_routing_binds_live_exact_fixture_root(tmp_path, monkeypatch, e
     reports = tmp_path / "report/pressure"
     reports.mkdir(parents=True)
     system = tmp_path / "system-owner"
-    root = system / "pressure/tmp" if external else reports / "tmp"
+    root = system / "pressure/tmp" if external else gate.fixture_directory(reports)
     fixture = root / "worker-fixture"
     fixture.mkdir(parents=True)
     if external:

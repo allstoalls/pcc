@@ -241,13 +241,12 @@ def _retarget_calls(lines: list[str], names: set[str]) -> list[str]:
     return out
 
 
-def import_cross_module_definitions(text: str, table: dict[str, dict], module: str) -> tuple[str, int]:
-    """``text`` with internal copies of the table's functions it calls.
+def imported_definitions(text: str, table: dict[str, dict], module: str) -> list[str]:
+    """Names of the table's functions ``text`` calls, directly or through
+    another copy, in the order their copies are added.
 
-    Returns the new text and the number of copies (0 leaves ``text``
-    unchanged). A module never imports its own definitions.
+    These entries, and no others, decide what the import does to ``text``.
     """
-    own = _defined_or_declared(text)
     defined_here = {match.group("name") for match, _body in _split_functions(text)}
     wanted: list[str] = []
     pending = [target for line in text.split("\n") if "call" in line
@@ -265,8 +264,19 @@ def import_cross_module_definitions(text: str, table: dict[str, dict], module: s
         for line in entry["body"]:
             if "call" in line:
                 pending.extend(_CALL_TARGET_RE.findall(line))
+    return wanted
+
+
+def import_cross_module_definitions(text: str, table: dict[str, dict], module: str) -> tuple[str, int]:
+    """``text`` with internal copies of the table's functions it calls.
+
+    Returns the new text and the number of copies (0 leaves ``text``
+    unchanged). A module never imports its own definitions.
+    """
+    wanted = imported_definitions(text, table, module)
     if not wanted:
         return text, 0
+    own = _defined_or_declared(text)
     names = set(wanted)
     lines = _retarget_calls(text.split("\n"), names)
     copies: list[str] = []

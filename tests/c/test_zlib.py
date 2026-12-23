@@ -74,6 +74,8 @@ def test_zlib_make_goal_dependency_collects_library_sources():
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(ZLIB_DIR) else "zlib-1.3.1 not found")
+# The owned Windows C library has no POSIX file layer (open, read, write, close).
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_zlib_runtime_with_mcjit_depends_on(zlib_compiled_units):
     compiled_units, _base_dir = zlib_compiled_units
 
@@ -139,6 +141,8 @@ def test_zlib_runtime_with_self_backend_system_link_depends_on(
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(ZLIB_DIR) else "zlib-1.3.1 not found")
+# The owned Windows C library has no POSIX file layer (open, read, write, close).
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_zlib_runtime_with_self_backend_freestanding_libc(
     zlib_compiled_units_self,
     tmp_path,

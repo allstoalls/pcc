@@ -100,6 +100,7 @@ def test_four_u32_results_have_exact_go_public_ir_types():
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_four_u32_native_results_roundtrip_and_sysv_register_order(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     from pcc.backend.x86_64_asm_driver import assemble_file
@@ -152,6 +153,7 @@ RAW_RESULTS = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,args,expected", RAW_RESULTS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_result_helpers_return_exact_full_width_bytes(tmp_path, monkeypatch, name, args, expected):
     original = units(("results.go",))
     with monkeypatch.context() as owned:
@@ -172,6 +174,7 @@ def test_original_result_helpers_return_exact_full_width_bytes(tmp_path, monkeyp
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_results_main_executes_owned_native_code(tmp_path, monkeypatch):
     with monkeypatch.context() as owned:
         forbid_external_compiler(owned)

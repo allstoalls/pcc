@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_local_lvalue_references import DEFERRED, INVALID, PROGRA
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_local_reference_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_local_reference_aliases_at_both_optimization_levels(opt, tmp_path, monkeypatch):
     source = ('int main(){int a[2]={17,1};int i=0;int&r=a[i++];r+=25;'
               'if(i!=1||a[1]!=1)return 1;return a[0];}')
