@@ -194,6 +194,7 @@ def test_runtime_report_script_json(tmp_path, monkeypatch):
         capture_output=True,
         text=True,
         timeout=20,
+        cwd=Path(__file__).resolve().parents[2],
     )
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
@@ -232,6 +233,7 @@ def test_runtime_report_script_json(tmp_path, monkeypatch):
         [sys.executable, "scripts/pcc_runtime_report.py", "--format", "json",
          "--archive-evidence", str(evidence)],
         capture_output=True, text=True, timeout=20,
+        cwd=Path(__file__).resolve().parents[2],
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["archive_evidence"] == receipt

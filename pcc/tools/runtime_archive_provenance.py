@@ -447,21 +447,22 @@ def codegen_checksum() -> str:
     DialectChecksum, for the same stated reason -- false cache hits are very
     hard to debug.
 
-    Reuses `bootstrap_source_sha256`, which already hashes the frontend- and
-    backend-relevant source set, so there is one definition of "the compiler
-    changed" rather than two that can drift.
+    Reuses the bootstrap's list of frontend- and backend-relevant sources, so
+    there is one definition of "the compiler changed" rather than two that can
+    drift. `runtime_compiler_source_files` leaves out only the library modules
+    that no runtime module imports.
     """
     try:
         root = _codegen_source_root()
         cached = _CODEGEN_CHECKSUM_CACHE.get("value")
         if cached is not None and _CODEGEN_CHECKSUM_CACHE.get("root") == str(root):
             return cached
-        from pcc.driver.bootstrap_cache_identity import bootstrap_source_sha256
+        from pcc.driver.bootstrap_cache_identity import runtime_compiler_source_sha256
 
         # Frontend identity excludes pcc/tools; bind emitter source without
         # importing its LLVM implementation into the self compilation path.
         value = _sha256_bytes(
-            (bootstrap_source_sha256(root) + ":" + _runtime_emitter_source_identity(root)).encode("ascii")
+            (runtime_compiler_source_sha256(root) + ":" + _runtime_emitter_source_identity(root)).encode("ascii")
         )
     except Exception:
         # Never fail an object build over provenance metadata; an unknown

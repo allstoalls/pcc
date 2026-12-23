@@ -113,12 +113,40 @@ def bootstrap_source_files(root: str | Path | None = None) -> tuple[Path, ...]:
     return tuple(sorted(files, key=lambda path: str(path.relative_to(base))))
 
 
+def runtime_compiler_source_files(root: str | Path | None = None) -> tuple[Path, ...]:
+    """The bootstrap sources that can change an object of the runtime archive.
+
+    ``pcc/stdlib`` holds modules that compiled programs import. A runtime
+    module imports none of them, and compiling one opens no file there
+    (tests/python/test_bootstrap_cache_identity_scope.py), so an edit to a
+    library module must not rebuild the runtime. The frontend IR cache keeps
+    the wider set: its programs do import the library.
+    """
+
+    base = repo_root() if root is None else Path(root).resolve()
+    return tuple(
+        path for path in bootstrap_source_files(base)
+        if not str(path.relative_to(base)).replace(os.sep, "/").startswith("pcc/stdlib/")
+    )
+
+
 def bootstrap_source_sha256(root: str | Path | None = None) -> str:
     """Frontend IR cache namespace: hash of the bootstrap-relevant sources."""
 
     base = repo_root() if root is None else Path(root).resolve()
+    return _sources_sha256(base, bootstrap_source_files(base))
+
+
+def runtime_compiler_source_sha256(root: str | Path | None = None) -> str:
+    """The compiler that a runtime archive records (``codegen_checksum``)."""
+
+    base = repo_root() if root is None else Path(root).resolve()
+    return _sources_sha256(base, runtime_compiler_source_files(base))
+
+
+def _sources_sha256(base: Path, files: tuple[Path, ...]) -> str:
     digest = hashlib.sha256()
-    for path in bootstrap_source_files(base):
+    for path in files:
         relative = str(path.relative_to(base)).encode("utf-8")
         digest.update(len(relative).to_bytes(8, "big"))
         digest.update(relative)

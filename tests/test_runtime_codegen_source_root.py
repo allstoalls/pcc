@@ -35,7 +35,7 @@ def _expected(root):
     emitter.update((root / "pcc/tools/ir_to_obj.py").read_bytes())
     emitter.update((root / "pcc/backend/owned_object_emit.py").read_bytes())
     emitter.update(backend_identity.macho_linker_source_identity(root).encode("ascii"))
-    value = bootstrap_identity.bootstrap_source_sha256(root) + ":" + emitter.hexdigest()
+    value = bootstrap_identity.runtime_compiler_source_sha256(root) + ":" + emitter.hexdigest()
     return hashlib.sha256(value.encode("ascii")).hexdigest()
 
 
@@ -249,7 +249,7 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
     # Independently construct the existing on-disk identity, preserving
     # platform-relative names and line endings rather than normalizing them.
     frontend = hashlib.sha256()
-    files = bootstrap_identity.bootstrap_source_files(source)
+    files = bootstrap_identity.runtime_compiler_source_files(source)
     for path in sorted(files, key=lambda value: str(value.relative_to(source)).replace("/", "\\")):
         relative = str(path.relative_to(source)).replace("/", "\\").encode("utf-8")
         frontend.update(len(relative).to_bytes(8, "big"))
@@ -303,7 +303,7 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
         windows_os.environ["PCC_REPO_ROOT"] = windows_root + r"\pcc"
 
     assert str(provenance._codegen_source_root()) == windows_root
-    assert len(bootstrap_identity.bootstrap_source_files(windows_root)) == len(files)
+    assert len(bootstrap_identity.runtime_compiler_source_files(windows_root)) == len(files)
     assert provenance.codegen_checksum() == expected
     manifest = {"members": [{"codegen_checksum": expected}]}
     assert not provenance.manifest_is_stale_for_current_codegen(manifest)
