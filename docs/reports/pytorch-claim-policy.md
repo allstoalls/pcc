@@ -161,7 +161,7 @@ at each level. Each executable linked only libSystem.
 ### Strict-native c10 census
 
 The four directories below hold the 90 C++ sources of c10's CPU core. On macOS
-arm64, host pcc0 at `81bda9434` emits objects for **6 of 90** with the
+arm64, host pcc0 at `39b8bfbc2` emits objects for **10 of 90** with the
 configured headers above. pcc1 has not been run on this set. With `CFG`,
 `SRC`, `PCC` and `OUT` as above, run this from the PCC checkout.
 
@@ -178,27 +178,27 @@ xargs -P 4 -I UNIT sh -c '
 ' sh UNIT <"$OUT/units.txt"
 ```
 
-Export the four variables first. The six are `AutogradState.cpp`,
-`GradMode.cpp`, `ParallelGuard.cpp`, `Type_no_demangle.cpp`, `Unicode.cpp` and
-`flags_use_gflags.cpp`. The other 84 stop first at:
+Export the four variables first. The ten are `AutogradState.cpp`,
+`GradMode.cpp`, `ParallelGuard.cpp`, `Type_no_demangle.cpp`, `Unicode.cpp`,
+`flags_use_gflags.cpp` and the four `Float8_*.cpp`. The other 80 stop first at:
 
 | Sources | First missing piece |
 | ---: | --- |
 | 60 | `<variant>`, included by `c10/util/Exception.h` |
-| 4 | `std::is_trivially_constructible_v`, a variable template with a parameter pack |
 | 3 | `arm_neon.h` |
 | 2 | `<chrono>` |
-| 2 | `std::is_trivially_copy_constructible_v` in `SmallVector.h:375` |
+| 2 | A member of a class template that is defined outside its class, in `SmallVector.h:490` |
 | 5 | One each: `<condition_variable>`, `<iostream>`, `<thread>`, `<tuple>`, `<cxxabi.h>` |
 | 8 | One each, in the language or an existing header |
 
-At `4c51a8fa9`, a stand-in for `<variant>` showed what follows it in 58 of these
-sources. It was a measurement, not a build. They stopped next at `<compare>`
-(15), `<tuple>` (14), `Lazy.h:81` (8), `<chrono>` (8), `<iostream>` (7) and six
-others. The destructor in `Lazy.h:81` has compiled since.
+A stand-in for `<variant>` shows what follows it. It is a measurement, not a build,
+and the same ten sources compile with it. The other 80 then stop at `<compare>` (15),
+`<tuple>` (15), `<chrono>` (10), `<iostream>` (8), the using-declarations of
+`std::stod` and its relatives in `string_utils.h:10` (8), `arm_neon.h` (4),
+`SmallVector.h:490` (3) and 17 others.
 
-Next come the missing `<type_traits>`, with parameter packs in variable
-templates, and packs in function templates, which `<tuple>` and `<variant>` need.
+Next come `<tuple>`, `<compare>` and `<variant>`. The constructors of a tuple expand
+the pack of the class together with their own, which is not implemented yet.
 
 Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,
