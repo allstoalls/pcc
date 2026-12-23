@@ -1110,6 +1110,10 @@ class ImportLoweringMixin:
             if mod_name == "__main__":
                 _emit_main_module_import(self, stmt.span, local_name=as_name or mod_name)
                 continue
+            if mod_name == "os.path" and as_name is not None:
+                # os binds the platform's own path module under that name.
+                self._emit_import_from_unchecked(ImportFrom(stmt.span, "os", (("path", as_name),), 0))
+                continue
             builtin_module = mod_name
             if (
                 as_name is None

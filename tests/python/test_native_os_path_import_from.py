@@ -2,8 +2,8 @@
 
 ``from os.path import join, basename as bn`` binds the functions that
 ``os.path.join`` calls, at module level, in functions and as arguments;
-``from os import path`` binds the os.path module. Each program prints the
-same in CPython and compiled with pcc's self backend.
+``from os import path`` and ``import os.path as x`` bind the os.path module.
+Each program prints the same in CPython and compiled with pcc's self backend.
 """
 from __future__ import annotations
 
@@ -34,6 +34,17 @@ print(j("a", "b", "c"), sorted(["b/a", "a/b"], key=os.path.basename))
 g = os.getcwd
 print(g() == os.getcwd())
 print(os.path.join(*["x", "y"]), os.path.join(*(p for p in ("x", "y"))))
+''',
+    'import_module_alias': '''\
+import os.path as osp
+print(osp.join("a", "b"))
+def f():
+    import os.path as local
+    value = local
+    return value.join("a", "b"), local.basename("c/d")
+class A:
+    import os.path as member
+print(f(), A.member.dirname("e/f"))
 ''',
     'os_import_from': '''\
 from os import getcwd, listdir, path, sep, environ
