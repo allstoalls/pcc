@@ -1566,15 +1566,26 @@ def _attr_res_find_any(cls, name):
         return null()
     if load_i32(entry, 8) != _class_attr_cache_epoch():
         return null()
-    i: int = 0
-    while i <= _ATTR_RES_NAME_MAX:
-        a: int = load_i8(entry, 24 + i) & 0xFF
-        b: int = load_i8(name, i) & 0xFF
+    # Eight bytes per test. The entry's word holds the terminator when
+    # (a - 0x01..) & ~a & 0x80.. is nonzero; its lowest set bit marks the
+    # first NUL, and only the bytes up to that one have to match.
+    offset: int = 0
+    while offset <= _ATTR_RES_NAME_MAX:
+        if ((ptr_to_int(name) + offset) & 4095) > 4088:
+            # The word would reach past the name into the next page.
+            if _strs_eq(ptr_add(entry, 24), name) == 0:
+                return null()
+            return entry
+        a: i64 = i64(load_i64(entry, 24 + offset))
+        b: i64 = i64(load_i64(name, offset))
+        ends: i64 = (a - 72340172838076673) & (a ^ -1) & -9187201950435737472
+        if ends != 0:
+            if ((a ^ b) & (ends ^ (ends - 1))) != 0:
+                return null()
+            return entry
         if a != b:
             return null()
-        if a == 0:
-            return entry
-        i = i + 1
+        offset = offset + 8
     return null()
 
 
@@ -1855,6 +1866,9 @@ def py_class_takes_no_arguments(cls) -> int:
     flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
     if (flags & (_EXCEPTION_SUBCLASS_CLASS_FLAG | PY_FLAG_CLASS_DICT_SUBCLASS
                  | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return 0
+    if ptr_is_null(_class_lookup_in_mro(cls, cstr("__init__"))) == 0:
+        # The usual class: one method-table probe answers for it.
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
@@ -2892,6 +2906,50 @@ def _classmethod_bind(descriptor, cls):
     return py_instance_bind_method(func, cls, name)
 
 
+@c_abi_export("py_class_method_for_call")
+def py_class_method_for_call(cls, name, out_self):
+    """What an immediate call of ``cls.name`` calls, a NEW reference; NULL
+    without an exception when the ordinary attribute read has to answer.
+
+    A classmethod's compiled function comes with ``cls`` stored in
+    ``*out_self``, its first argument, instead of a bound method. A static
+    method's function and a plain function come as the attribute read gives
+    them. Only a program's class with no metaclass of its own qualifies."""
+    if load_i8(name, 0) == 95 and load_i8(name, 1) == 95:
+        # type's own data descriptors, such as __bases__, answer first.
+        return null()
+    if not _ptr_is_class(cls) or ptr_is_null(_metaclass(cls)) == 0:
+        return null()
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return null()
+    value = _class_attr_lookup_in_mro(cls, name)
+    if ptr_is_null(value) != 0:
+        return null()
+    tag: int = 0
+    if is_tagged_int(value) == 0:
+        tag = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_FUNC:
+        return value
+    func = null()
+    if tag == PY_TYPE_CLASSMETHOD:
+        func = pcc_gc_load_ptr(value, ptr_add(value, PYCLASSMETHODOBJECT_FUNC_OFFSET))
+    elif tag == PY_TYPE_STATICMETHOD:
+        func = pcc_gc_load_ptr(value, ptr_add(value, PYSTATICMETHODOBJECT_FUNC_OFFSET))
+    if not _ptr_can_have_header(func) or load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        py_decref(value)
+        return null()
+    if tag == PY_TYPE_CLASSMETHOD:
+        if _function_binds_instance(func) == 0 or ptr_is_null(py_native_member_owner(func)) == 0:
+            # A native member's argument errors name the class it was bound
+            # to: F.fromhex() for a subclass F of float.
+            py_decref(value)
+            return null()
+        store_ptr(out_self, 0, cls)
+    py_incref(func)
+    py_decref(value)
+    return func
+
+
 def _metaclass(cls):
     if not _ptr_is_class(cls):
         return null()
@@ -3693,11 +3751,15 @@ def py_class_set_metaclass(cls, metaclass) -> None:
         if not _ptr_is_class(metaclass):
             return
         metaclass = metaclass
+    if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(cls, PYCLASSOBJECT_METACLASS_OFFSET)), metaclass) != 0:
+        return
     # A metaclass is a counted class owner. The retaining store also retires
     # the previous relation.
     pcc_gc_store_ptr(
         cls, ptr_add(cls, PYCLASSOBJECT_METACLASS_OFFSET), metaclass,
     )
+    # What a call of the class does can depend on it (_plain_class_init).
+    _bump_class_attr_cache_epoch()
 
 
 @c_abi_export("py_class_metaclass")
@@ -12221,6 +12283,127 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
     return status
 
 
+# Classes whose call only allocates an instance and runs a compiled __init__,
+# with that __init__. NULL there records a class that needs the general call.
+# The class epoch retires an entry, and _attr_res_hold reads this layout:
+#   +0 class  +8 epoch  +16 __init__, borrowed from the class namespace
+define_thread_local_ptr_null("py_plain_class_init_table")
+_PLAIN_CLASS_INIT_ENTRIES = 1024
+_PLAIN_CLASS_INIT_ENTRY_SIZE = 32
+
+
+def _plain_class_init_lookup(cls):
+    """The borrowed ``__init__`` of a plain class, or NULL.
+
+    Only a program's class whose bases are program classes or object is
+    plain. A builtin base, a metaclass and a ``__new__`` have their own say.
+    """
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+            & (PY_FLAG_IMMORTAL | _EXCEPTION_SUBCLASS_CLASS_FLAG | PY_FLAG_CLASS_DICT_SUBCLASS
+               | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return null()
+    metaclass = _metaclass(cls)
+    if ptr_is_null(metaclass) == 0 and py_builtin_type_class_tag(metaclass) != PY_TYPE_CLASS:
+        return null()
+    if ptr_eq(cls, global_load_ptr("pcc_slice_cls")) != 0 or py_iter_adapter_class_kind(cls) >= 0:
+        return null()
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_eq(owner, global_load_ptr("py_object_root_cache")) == 0:
+            if ptr_is_null(owner) != 0 or py_builtin_type_class_tag(owner) != -2:
+                return null()
+            if (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+                return null()
+        index = index + 1
+    if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0:
+        return null()
+    init = py_class_lookup(cls, cstr("__init__"))
+    if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:
+        return null()
+    if load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    return init
+
+
+def _plain_class_init(cls):
+    """A new reference to the ``__init__`` of a plain class, or NULL."""
+    epoch: int = _class_attr_cache_epoch()
+    table = global_load_ptr("py_plain_class_init_table")
+    if ptr_is_null(table) != 0:
+        table = malloc(_PLAIN_CLASS_INIT_ENTRIES * _PLAIN_CLASS_INIT_ENTRY_SIZE)
+        if ptr_is_null(table) != 0:
+            return null()
+        memset(table, 0, _PLAIN_CLASS_INIT_ENTRIES * _PLAIN_CLASS_INIT_ENTRY_SIZE)
+        global_store_ptr("py_plain_class_init_table", table)
+    entry = ptr_add(
+        table,
+        ((ptr_to_int(cls) >> 4) & (_PLAIN_CLASS_INIT_ENTRIES - 1)) * _PLAIN_CLASS_INIT_ENTRY_SIZE,
+    )
+    if ptr_eq(load_ptr(entry, 0), cls) == 0 or load_i32(entry, 8) != epoch:
+        init = _plain_class_init_lookup(cls)
+        store_ptr(entry, 0, null())
+        store_i32(entry, 8, epoch)
+        store_ptr(entry, 16, init)
+        store_ptr(entry, 0, cls)
+    if ptr_is_null(load_ptr(entry, 16)) != 0:
+        return null()
+    return _attr_res_hold(entry)
+
+
+def _plain_class_call(slots, tokens, selected) -> int:
+    """Call the class in slot 1 with slots 2 and 3 when it is a plain one.
+
+    ``selected`` stays 0 when it is not. The new instance goes to slot 12,
+    owned. Slot 9 holds __init__, slot 6 the instance while it runs and slot
+    10 its result.
+    """
+    cls = load_ptr(slots, C_POINTER_SIZE)
+    store_ptr(slots, 9 * C_POINTER_SIZE, _plain_class_init(cls))
+    if ptr_is_null(load_ptr(slots, 9 * C_POINTER_SIZE)) != 0:
+        return 0
+    store_i64(selected, 0, 1)
+    if _special_adopt(slots, tokens, 9) != 0:
+        return -1
+    store_ptr(slots, 6 * C_POINTER_SIZE, py_instance_new(load_ptr(slots, C_POINTER_SIZE)))
+    if _special_adopt(slots, tokens, 6) != 0:
+        return -1
+    if ptr_is_null(load_ptr(slots, 6 * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
+    keywords = load_ptr(slots, 3 * C_POINTER_SIZE)
+    handled = stack_alloc(8)
+    store_i64(handled, 0, 0)
+    if ptr_is_null(keywords) != 0 or ptr_eq(keywords, global_load_ptr("py_None")) != 0:
+        store_ptr(slots, 10 * C_POINTER_SIZE, py_func_try_vector_call_method(
+            load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE),
+            load_ptr(slots, 2 * C_POINTER_SIZE), handled))
+    if load_i64(handled, 0) == 0:
+        if _special_prepend(slots, tokens) != 0:
+            return -1
+        store_ptr(slots, 10 * C_POINTER_SIZE, py_func_call_kwargs(
+            load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 7 * C_POINTER_SIZE),
+            load_ptr(slots, 3 * C_POINTER_SIZE)))
+    if _special_adopt(slots, tokens, 10) != 0:
+        return -1
+    if ptr_is_null(load_ptr(slots, 10 * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("class __init__ returned NULL without setting an exception"))
+    if ptr_eq(load_ptr(slots, 10 * C_POINTER_SIZE), global_load_ptr("py_None")) == 0:
+        _object_typed_error(cstr("__init__() should return None, not '"),
+                            load_ptr(slots, 10 * C_POINTER_SIZE), cstr("'"))
+        return -1
+    result = ptr_add(slots, 12 * C_POINTER_SIZE)
+    if pcc_gc_root_move(result, ptr_add(slots, 6 * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("class call result slot must be empty"))
+    token: int = load_i64(tokens, 6 * C_POINTER_SIZE)
+    store_i64(tokens, 6 * C_POINTER_SIZE, 0)
+    if pcc_gc_foreign_lease_release(result, token) != 0:
+        pcc_platform_abort()
+        return -1
+    return 0
+
+
 @c_abi_export("py_obj_call_slots")
 def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int:
     """Slot entry for generic calls; raw py_obj_call remains compatibility ABI."""
@@ -12269,7 +12452,10 @@ def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int
                 status = py_obj_call_slots_sync(ptr_add(slots, C_POINTER_SIZE), ptr_add(slots, 2 * C_POINTER_SIZE), ptr_add(slots, 3 * C_POINTER_SIZE), ptr_add(slots, 12 * C_POINTER_SIZE))
                 store_i64(selected, 0, 1)
             elif _ptr_is_class(callable_obj) or _special_native_instance(callable_obj):
-                status = py_obj_special_call_slots(ptr_add(slots, C_POINTER_SIZE), cstr("__call__"), ptr_add(slots, 2 * C_POINTER_SIZE), ptr_add(slots, 3 * C_POINTER_SIZE), ptr_add(slots, 12 * C_POINTER_SIZE), selected)
+                if tag == PY_TYPE_CLASS:
+                    status = _plain_class_call(slots, tokens, selected)
+                if status == 0 and load_i64(selected, 0) == 0:
+                    status = py_obj_special_call_slots(ptr_add(slots, C_POINTER_SIZE), cstr("__call__"), ptr_add(slots, 2 * C_POINTER_SIZE), ptr_add(slots, 3 * C_POINTER_SIZE), ptr_add(slots, 12 * C_POINTER_SIZE), selected)
             if status == 0 and load_i64(selected, 0) == 0:
                 store_ptr(slots, 12 * C_POINTER_SIZE, py_obj_call_default(load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE), load_ptr(slots, 3 * C_POINTER_SIZE)))
             if status == 0:

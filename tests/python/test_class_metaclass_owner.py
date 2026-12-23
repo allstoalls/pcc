@@ -40,6 +40,7 @@ class RelationMemory:
             i64=int, c_ptr=int,
             _ptr_is_class=lambda value: value in self.classes,
             ptr_is_null=lambda value: int(value == 0),
+            ptr_eq=lambda left, right: int(left == right),
             is_tagged_int=lambda value: 0,
             null=lambda: 0,
             ptr_add=lambda value, offset: value + offset,

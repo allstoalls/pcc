@@ -237,6 +237,19 @@ _ABC_OWNED_NAMES = (
     "abstractproperty",
 )
 
+def _call_never_suspends(host, expr) -> bool:
+    """Whether no operand of ``expr`` nor its call can park the function
+    being lowered: always so in a function that never parks."""
+    if not getattr(host, "_generator_ctx_stack", ()):
+        return True
+    from pcc.frontends.python.codegen.generator_lowering import (
+        _spill_function,
+        generator_expr_suspends,
+    )
+    context = _spill_function(host)
+    return context is not None and not generator_expr_suspends(host, expr, context[0], context[1])
+
+
 class NativeModuleAliasMixin:
     def _extern_user_function_return_ir_type(
         self,
@@ -3532,9 +3545,12 @@ class NativeModuleAliasMixin:
                 native = self._maybe_emit_dict_method_via_dyn(expr)
                 if native is not None:
                     return native
-            return self._dynamic_export_call_value(
-                expr, self._emit_slot_call_object(expr, "import.method." + attr.name),
-            )
+            label = "import.method." + attr.name
+            if _call_never_suspends(self, expr):
+                # An imported class or module is one more receiver only the
+                # run time knows: load the method without binding it.
+                return self._dynamic_export_call_value(expr, self._emit_slot_method_call(expr, label))
+            return self._dynamic_export_call_value(expr, self._emit_slot_call_object(expr, label))
         export = raw_export
         if export is None:
             export = self._native_module_expr_export_info(attr.obj, attr.name)

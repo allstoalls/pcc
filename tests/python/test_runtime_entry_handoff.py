@@ -268,6 +268,11 @@ class SpecialCallModel(HandoffModel):
             call_ptr2=self.native_call,
             call_ptr3=self.native_call,
             call_ptr4=self.native_call,
+            # No class is plain unless a test says so; the lookup itself is
+            # covered by test_plain_class_calls.
+            _plain_class_init=lambda cls: 0,
+            _object_typed_error=lambda before, value, after: setattr(
+                self, "error", self.exception(before + str(value) + after)),
         )
         path = ROOT / "pcc/runtime/py/py_class.py"
         names = {node.name for node in ast.parse(path.read_text()).body
@@ -822,4 +827,43 @@ def test_selected_metaclass_call_consumes_and_restores_deferred_context(failure)
     assert status == (-1 if failure else 0)
     assert model.load(output) == (0 if failure else 63)
     assert model.load("pcc_native_callable_sync_context") == 0
+    assert not model.registered and model.active() == 0
+
+
+@pytest.mark.parametrize("backend", (0, 3))
+@pytest.mark.parametrize("outcome", ("made", "raises", "returns a value"))
+def test_plain_class_call_moves_the_instance_out(outcome, backend):
+    model = SpecialCallModel()
+    model.store("pcc_gc_backend_selected", 0, backend)
+    argument, instances = model.make(model.abi.PY_TYPE_STR), []
+
+    def initialize(receiver, value):
+        assert (receiver, value) == (instances[0], argument)
+        if outcome == "raises":
+            model.error = model.exception("initializer failure")
+            return None
+        return model.none if outcome == "made" else argument
+
+    def instance_new(cls):
+        instances.append(model.make(model.abi.PY_TYPE_INSTANCE))
+        return instances[-1]
+
+    function, cls = model.function(initialize), model.cls()
+
+    def plain_class_init(receiver):
+        assert receiver == cls
+        model.references[function] += 1
+        return function
+
+    model.ns.update(_plain_class_init=plain_class_init, py_instance_new=instance_new,
+                    py_func_call_kwargs=model.raw_call)
+    model.references[model.none] += 1
+    source, arguments, output = model.own(cls), model.own(model.tuple([argument])), model.own(0)
+    status = model.ns["py_obj_call_slots"](source, arguments, 0, output)
+    made = outcome == "made"
+    assert status == (0 if made else -1)
+    assert model.load(output) == (instances[0] if made else 0)
+    assert model.references[instances[0]] == int(made)
+    assert model.references[function] == 1
+    assert bool(model.error) is not made
     assert not model.registered and model.active() == 0

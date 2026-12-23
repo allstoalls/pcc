@@ -300,6 +300,7 @@ py_class_is_tuple_subclass = extern("py_class_is_tuple_subclass", (c_ptr,), c_in
 py_tuple_class_call = extern("py_tuple_class_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_is_str_subclass = extern("py_class_is_str_subclass", (c_ptr,), c_int64)
 py_class_takes_no_arguments = extern("py_class_takes_no_arguments", (c_ptr,), c_int64)
+py_class_method_for_call = extern("py_class_method_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_subclass_new = extern("py_str_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
@@ -5617,7 +5618,7 @@ def _property_accessor_get(descriptor, field_offset: int):
 def py_obj_getattr_for_call(o, name, out_self):
     # Preserve the ordinary dispatch for special and extension objects.
     # Native instances and exact str, bytes, bytearray, int, bool and float
-    # receivers use the shared unbound resolution.
+    # receivers use the shared unbound resolution, and a class its classmethods.
     if ptr_is_null(o) != 0 or ptr_is_null(name) != 0:
         return py_obj_getattr(o, name)
     if is_tagged_int(o) != 0:
@@ -5635,6 +5636,10 @@ def py_obj_getattr_for_call(o, name, out_self):
     if (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT
             or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
         return _builtin_getattr_for_call(o, name, out_self)
+    if tag == PY_TYPE_CLASS:
+        method = py_class_method_for_call(o, name, out_self)
+        if ptr_is_null(method) == 0 or py_err_occurred() != 0:
+            return method
     return py_obj_getattr(o, name)
 
 

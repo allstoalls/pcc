@@ -188,22 +188,6 @@ def _method_ident(node) -> Optional[str]:
     return str(ident)
 
 
-def _method_first_arg_name(class_lowering, class_name: str, method_name: str) -> str:
-    fd = class_lowering._find_method_def(class_name, method_name)
-    if fd is None:
-        return ""
-    try:
-        args = fd.args
-    except AttributeError:
-        return ""
-    if not args:
-        return ""
-    try:
-        return str(args[0].name)
-    except AttributeError:
-        return ""
-
-
 def _literal_super_arguments(codegen, expr, method, skip_self):
     """Flatten only literal packs with a complete, ordered parent binding.
 
@@ -2457,16 +2441,6 @@ class MethodCallExpressionLoweringMixin:
                         self._note_global_backed_value(call_receiver, class_info.global_var)
             if info is not None:
                 kind = info.method_kinds.get(attr.name, "instance")
-                if (
-                    kind == "instance"
-                    and _method_first_arg_name(
-                        self.class_lowering,
-                        info.name,
-                        attr.name,
-                    )
-                    == "cls"
-                ):
-                    kind = "classmethod"
                 if kind == "static":
                     method_fn = info.methods[attr.name]
                     return self._emit_static_method_call(
