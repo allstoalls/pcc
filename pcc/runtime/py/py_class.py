@@ -1982,6 +1982,7 @@ def _instance_builtin_payload_slot(inst, cls):
 
 
 pcc_capi_held_value = extern("pcc_capi_held_value", (c_ptr, c_int64), c_ptr)
+pcc_capi_held_slot = extern("pcc_capi_held_slot", (c_ptr,), c_ptr)
 
 
 @c_abi_export("py_str_payload")
@@ -6676,8 +6677,8 @@ def _object_format_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         if _object_is_str(spec) == 0:
             _object_typed_error(cstr("__format__() argument must be str, not "), spec, cstr(""))
         elif py_str_byte_len(spec) != 0:
-            _object_type_error(cstr("unsupported format string passed to "),
-                               _object_type_name(load_ptr(slots, 0)), cstr(".__format__"))
+            py_raise_type_named_error(cstr("unsupported format string passed to "),
+                                      load_ptr(slots, 0), cstr(".__format__"))
         else:
             result = py_obj_str(load_ptr(slots, 0))
         if ptr_is_null(spec) == 0:
@@ -15628,6 +15629,11 @@ def _str_method_payload(slots, tokens, source_index: int, output_index: int,
     if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
         return _special_copy(slots, tokens, output_index,
             ptr_add(slots, source_index * C_POINTER_SIZE), 0)
+    if _is_c_object(value) != 0:
+        # An instance of a C type below str holds its text in one slot.
+        if ptr_is_null(pcc_capi_held_value(value, PY_TYPE_STR)) != 0:
+            return _str_method_operand_error(operation, operand, value)
+        return _special_copy(slots, tokens, output_index, pcc_capi_held_slot(value), 0)
     if not _ptr_is_instance(value):
         return _str_method_operand_error(operation, operand, value)
     if _special_copy(slots, tokens, _STR_METHOD_CLASS,

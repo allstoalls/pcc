@@ -176,7 +176,8 @@ def _float_text(value, allow_nan) -> str:
     elif value == -_INF:
         text = "-Infinity"
     else:
-        return repr(value)
+        # A subclass's own __repr__ does not count.
+        return float.__repr__(value)
     if not allow_nan:
         raise ValueError("Out of range float values are not JSON compliant")
     return text
@@ -193,7 +194,7 @@ def _encode(
     elif obj is False:
         buf.append("false")
     elif isinstance(obj, int):
-        buf.append(str(obj))
+        buf.append(str(obj) if type(obj) is int else int.__repr__(obj))
     elif isinstance(obj, float):
         buf.append(_float_text(obj, allow_nan))
     elif isinstance(obj, str):
@@ -209,7 +210,7 @@ def _encode(
             ensure_ascii, allow_nan,
         )
     else:
-        raise TypeError(f"json.dumps: unsupported type {type(obj).__name__}")
+        raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
 def _encode_str(s, buf, ensure_ascii=True) -> None:

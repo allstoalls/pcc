@@ -110,6 +110,8 @@ py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_special_call_slots = extern("py_obj_special_call_slots",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -556,8 +558,27 @@ def _file_mode_type_error(value) -> int:
     return _file_error(3, message)
 
 
+def _file_subclass_text(value):
+    """BORROW the exact str or bytes an instance of a str or bytes subclass
+    holds; NULL for any other object, an exact str or bytes included."""
+    if ptr_is_null(value) or is_tagged_int(value):
+        return null()
+    tag: int = _type_of(value)
+    if tag == PY_TYPE_STR or tag == PY_TYPE_BYTES:
+        return null()
+    text = py_str_payload(value)
+    if ptr_is_null(text):
+        text = py_bytes_payload(value)
+    return text
+
+
 def _file_fspath_body(slots) -> int:
     value = load_ptr(slots, _FILE_FIRST * _FILE_BYTES)
+    text = _file_subclass_text(value)
+    if not ptr_is_null(text):
+        py_incref(text)
+        store_ptr(slots, _FILE_RESULT * _FILE_BYTES, text)
+        return _file_adopt(slots, _FILE_RESULT)
     if not ptr_is_null(value) and not is_tagged_int(value):
         tag: int = _type_of(value)
         if tag == PY_TYPE_STR or tag == PY_TYPE_BYTES:
@@ -808,13 +829,16 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     # the converted str/bytes as OSError.filename; RESULT owns it until the
     # native open has used its bytes.
     path_slot: int = _FILE_FIRST
+    converted: int = 0
     if descriptor_mode == 0 and not is_tagged_int(path):
         path_tag: int = -1 if ptr_is_null(path) else _type_of(path)
         if (path_tag != PY_TYPE_STR and path_tag != PY_TYPE_BYTES
                 and path_tag != PY_TYPE_INT and path_tag != PY_TYPE_BOOL):
             if _file_fspath_body(slots) != 0:
                 return -1
-            path_slot = _FILE_RESULT
+            converted = 1
+            if ptr_is_null(_file_subclass_text(load_ptr(slots, _FILE_FIRST * _FILE_BYTES))):
+                path_slot = _FILE_RESULT
             path = load_ptr(slots, _FILE_RESULT * _FILE_BYTES)
     mode = load_ptr(slots, _FILE_SECOND * _FILE_BYTES)
     path_data = null()
@@ -929,7 +953,7 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         free(opened)
         return _file_raise_errno(code, ptr_add(slots, path_slot * _FILE_BYTES))
     if descriptor_mode == 0:
-        if path_slot == _FILE_RESULT:
+        if converted != 0:
             _file_drop(slots, _FILE_RESULT)
         out = pcc_gc_alloc(_FILE_SIZE, PY_TYPE_FILE, 0)
         if ptr_is_null(out):

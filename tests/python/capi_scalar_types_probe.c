@@ -192,6 +192,34 @@ static PyTypeObject Measure_Type = {
     .tp_as_number = &measure_number,
 };
 
+/* A sequence of 0, 10, 20 without a __reversed__. */
+static Py_ssize_t row_length(PyObject *self)
+{
+    (void)self;
+    return 3;
+}
+
+static PyObject *row_item(PyObject *self, Py_ssize_t index)
+{
+    (void)self;
+    if (index < 0 || index >= 3) {
+        PyErr_SetString(PyExc_IndexError, "row index out of range");
+        return NULL;
+    }
+    return PyLong_FromSsize_t(index * 10);
+}
+
+static PySequenceMethods row_sequence = {.sq_length = row_length, .sq_item = row_item};
+
+static PyTypeObject Row_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "scalarprobe.Row",
+    .tp_basicsize = sizeof(PyObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_new = PyType_GenericNew,
+    .tp_as_sequence = &row_sequence,
+};
+
 static PyTypeObject Letters_Type = {
     PyVarObject_HEAD_INIT(NULL, 0)
     .tp_name = "scalarprobe.Letters",
@@ -244,7 +272,7 @@ PyMODINIT_FUNC PyInit_scalarprobe(void)
     Complex_Type.tp_base = &PyComplex_Type;
     if (PyModule_AddType(made, &Pair_Type) < 0 || PyModule_AddType(made, &Whole_Type) < 0
         || PyModule_AddType(made, &Double_Type) < 0 || PyModule_AddType(made, &Complex_Type) < 0
-        || PyModule_AddType(made, &Measure_Type) < 0) {
+        || PyModule_AddType(made, &Measure_Type) < 0 || PyModule_AddType(made, &Row_Type) < 0) {
         Py_DECREF(made);
         return NULL;
     }
