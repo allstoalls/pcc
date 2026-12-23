@@ -41,12 +41,14 @@ from pcc.unsafe import (
     stack_alloc,
     is_tagged_int,
     load_i32,
+    load_i64,
     load_ptr,
     malloc,
     null,
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    store_i64,
     store_ptr,
 )
 
@@ -67,6 +69,7 @@ pcc_gc_note_frame_leave_local = extern(
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
 py_exc_set_implicit_context_slots = extern("py_exc_set_implicit_context_slots", (c_ptr, c_ptr), c_void)
 
 py_tls_exc_get         = extern("py_tls_exc_get",         (),        c_ptr)
@@ -141,11 +144,12 @@ def _message_part(message, part):
     return joined
 
 
-def _raised_class_instance(slot, base):
+def _raised_class_instance(slot, base, made):
     """``raise C`` for an exception class C raises ``C()`` (CPython do_raise).
 
     The exception the call raises, if any, is raised instead, and a call
     that returns anything but an exception instance raises TypeError.
+    ``made`` receives 1 when the result is the instance itself.
     """
     args = py_tuple_new(0)
     if ptr_is_null(args):
@@ -154,9 +158,8 @@ def _raised_class_instance(slot, base):
     py_decref(args)
     if ptr_is_null(value):
         return _take_pending_exception()
-    if _type_of(value) == PY_TYPE_EXC:
-        return value
-    if py_isinstance(value, base) != 0 and _instance_like(value) != 0:
+    if _type_of(value) == PY_TYPE_EXC or (py_isinstance(value, base) != 0 and _instance_like(value) != 0):
+        store_i64(made, 0, 1)
         return value
     message = _message_part(
         py_str_new(cstr("calling "), 8), py_obj_repr(pcc_gc_load_ptr(null(), slot)),
@@ -197,7 +200,7 @@ def _normalize_raised(slot):
     if not ptr_is_null(base):
         raised = pcc_gc_load_ptr(null(), slot)
         if _type_of(raised) == PY_TYPE_CLASS and py_exc_matches(raised, base) != 0:
-            return _raised_class_instance(slot, base)
+            return _raised_class_instance(slot, base, stack_alloc(8))
         if py_isinstance(pcc_gc_load_ptr(null(), slot), base) != 0:
             if _instance_like(pcc_gc_load_ptr(null(), slot)) != 0:
                 # A raised user exception subclass *instance*: keep it AS-IS so
@@ -371,6 +374,7 @@ pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 define_global_i32("pcc_raise_borrowed_frame_map", -2)
 define_global_i32("pcc_raise_owned_frame_map", 1)
+define_global_i32("pcc_raise_from_owned_frame_map", 2)
 _CLEAR_EXCEPTION_ROOT = 0
 _CLEAR_EXCEPTION_BYTES = 8
 
@@ -391,6 +395,56 @@ def py_raise(exc: c_ptr) -> None:
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, 8, null())
     pcc_gc_store_root(owned, null())
+    pcc_gc_frame_leave(owned)
+    pcc_gc_frame_leave(borrowed)
+
+
+def _raise_from_operand(slot, made, message):
+    """The exception that ``raise exc from cause`` takes from an operand, NEW:
+    the operand itself, or the instance its class makes. ``made`` receives 0
+    when the result is an error to raise instead."""
+    store_i64(made, 0, 0)
+    value = pcc_gc_load_ptr(null(), slot)
+    base = py_exc_builtin_class(0)       # PY_EXC_BASE
+    if ptr_is_null(value) == 0 and ptr_is_null(base) == 0:
+        if _type_of(value) == PY_TYPE_CLASS and py_exc_matches(value, base) != 0:
+            return _raised_class_instance(slot, base, made)
+        if _type_of(value) == PY_TYPE_EXC or (_instance_like(value) != 0 and py_isinstance(value, base) != 0):
+            store_i64(made, 0, 1)
+            py_incref(value)
+            return value
+    return py_exc_new(3, message)        # PY_EXC_TYPEERROR
+
+
+@c_abi_export("py_raise_from")
+def py_raise_from(exc: c_ptr, cause: c_ptr) -> None:
+    """``raise exc from cause``: both borrowed, ``cause`` None for no cause."""
+    borrowed = stack_alloc(16)
+    owned = stack_alloc(16)
+    made = stack_alloc(8)
+    store_ptr(borrowed, 0, exc)
+    store_ptr(borrowed, 8, cause)
+    store_ptr(owned, 0, null())
+    store_ptr(owned, 8, null())
+    pcc_gc_frame_enter(global_addr("pcc_raise_borrowed_frame_map"), borrowed)
+    pcc_gc_frame_enter(global_addr("pcc_raise_from_owned_frame_map"), owned)
+    store_ptr(owned, 0, _raise_from_operand(borrowed, made, cstr("exceptions must derive from BaseException")))
+    if load_i64(made, 0) != 0:
+        py_exc_state_ensure_slot(owned)
+        if ptr_eq(cause, global_addr("py_none_storage")) != 0:
+            py_exc_set_cause(load_ptr(owned, 0), cause)
+        else:
+            store_ptr(owned, 8, _raise_from_operand(
+                ptr_add(borrowed, 8), made, cstr("exception causes must derive from BaseException")))
+            if load_i64(made, 0) != 0:
+                py_exc_set_cause(load_ptr(owned, 0), load_ptr(owned, 8))
+            else:
+                pcc_gc_store_root(owned, load_ptr(owned, 8))
+    py_raise(load_ptr(owned, 0))
+    store_ptr(borrowed, 0, null())
+    store_ptr(borrowed, 8, null())
+    pcc_gc_store_root(owned, null())
+    pcc_gc_store_root(ptr_add(owned, 8), null())
     pcc_gc_frame_leave(owned)
     pcc_gc_frame_leave(borrowed)
 

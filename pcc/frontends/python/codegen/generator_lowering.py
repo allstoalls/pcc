@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.builtin_function_values import walrus_target_names
+from pcc.frontends.python.builtin_function_values import ASYNC_GENERATOR_HELPER, walrus_target_names
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
     Assign,
@@ -1113,9 +1113,35 @@ def function_auto_park_role(host, fd: FuncDef) -> int:
     return 8388608
 
 
+def function_header_flags(host, fd: FuncDef) -> int:
+    """The header flags of ``fd``'s callable: its role, and its kind.
+
+    The kind is what the source function is, however it is compiled:
+    PY_FLAG_FUNC_ASYNC (0x200000) for an ``async def`` and PY_FLAG_FUNC_YIELDS
+    (0x400000) for a ``yield`` of its own. A function that has the generator
+    ABI because it may park has neither.
+    """
+    return function_auto_park_role(host, fd) | _function_kind_flags(fd)
+
+
+def _function_kind_flags(fd: FuncDef) -> int:
+    # An async generator arrives as the ordinary function that
+    # lower_async_generators made of it. That one ends by returning the
+    # generator object; the coroutine inside it holds the marked yields.
+    if fd.body:
+        last = fd.body[len(fd.body) - 1]
+        if (isinstance(last, Return) and isinstance(last.value, Call)
+                and isinstance(last.value.func, Name)
+                and last.value.func.ident == ASYNC_GENERATOR_HELPER):
+            return 0x600000
+    if fd.is_async:
+        return 0x200000
+    return 0x400000 if funcdef_has_source_yield(fd) else 0
+
+
 def emit_function_auto_park_role(host, fd: FuncDef, function_object: ir.Value) -> None:
-    """Mark only compiler-lifted ordinary callable entries, before any call."""
-    role = function_auto_park_role(host, fd)
+    """Mark the new callable with its role and kind, before any call."""
+    role = function_header_flags(host, fd)
     if role == 0:
         return
     # A failed constructor returns NULL. The role write is guarded without a

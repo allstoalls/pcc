@@ -144,6 +144,11 @@ int64_t pcc_platform_socket_peer_text(
  * whose ABI entry creates a resumable state machine; it is not a Gen role.
  * TRANSPARENT_CALL forwards call context to one actual semantic target. */
 #define PY_FLAG_FUNC_AUTO_PARK 0x800000
+/* Bits 21/22 on a function object: its definition is an ``async def``, and
+ * has a yield of its own. The compiler writes them when it makes the object;
+ * together they name what a call returns, which co_flags reports. */
+#define PY_FLAG_FUNC_ASYNC 0x200000
+#define PY_FLAG_FUNC_YIELDS 0x400000
 #define PY_FLAG_FUNC_TRANSPARENT_CALL 0x1000000
 #define PY_FLAG_GEN_SOURCE 0x2000000
 /* Type-specific generator storage: frame is NULL; slots follow the header. */

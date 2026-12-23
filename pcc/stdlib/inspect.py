@@ -940,12 +940,51 @@ def isroutine(obj):
     return isbuiltin(obj) or isfunction(obj) or ismethod(obj) or ismethoddescriptor(obj)
 
 
+def _wrapped_function(obj):
+    """The function a bound method or a functools.partial calls."""
+    while ismethod(obj):
+        obj = obj.__func__
+    functools = _native_sys.modules.get("functools")
+    while functools is not None and isinstance(obj, functools.partial):
+        obj = obj.func
+    return obj
+
+
+def _has_code_flag(obj, flag) -> bool:
+    obj = _wrapped_function(obj)
+    if not (isfunction(obj) or _is_like_function(obj)):
+        return False
+    return bool(obj.__code__.co_flags & flag)
+
+
 def isgeneratorfunction(obj):
-    return bool(getattr(obj, "_is_generator_function", False))
+    """Whether ``obj`` is a ``def`` with a ``yield`` in its body."""
+    return _has_code_flag(obj, CO_GENERATOR)
+
+
+# What markcoroutinefunction leaves on a function.
+_is_coroutine_mark = object()
+
+
+def markcoroutinefunction(func):
+    """Make iscoroutinefunction(func) true for a callable that returns an
+    awaitable without being an ``async def``."""
+    if hasattr(func, "__func__"):
+        func = func.__func__
+    func._is_coroutine_marker = _is_coroutine_mark
+    return func
 
 
 def iscoroutinefunction(obj):
-    return bool(getattr(obj, "_is_coroutine_function", False))
+    """Whether ``obj`` is an ``async def`` without a ``yield``, or marked."""
+    if _has_code_flag(obj, CO_COROUTINE):
+        return True
+    return getattr(_wrapped_function(obj), "_is_coroutine_marker", None) is _is_coroutine_mark
+
+
+def isasyncgenfunction(obj):
+    """Whether ``obj`` is an ``async def`` with a ``yield`` in its body."""
+    return _has_code_flag(obj, CO_ASYNC_GENERATOR)
 
 
 def isawaitable(obj):
