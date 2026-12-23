@@ -148,9 +148,8 @@ def test_any_over_dyn_mapping_iterates_keys(tmp_path):
     assert native.stdout.split() == ["returned", "True"], native.stdout
 
 
-def test_zip_over_dyn_mapping_fails_closed(tmp_path):
-    """Interim fail-closed contract: the dyn arg's mid-walk KeyError must
-    not produce a result list holding NULL-slotted tuples."""
+def test_zip_over_dyn_mapping_pairs_the_keys(tmp_path):
+    """Iterating a mapping yields its keys, also behind an object parameter."""
     native = _run_native(
         tmp_path,
         """
@@ -158,7 +157,7 @@ def test_zip_over_dyn_mapping_fails_closed(tmp_path):
             try:
                 pairs = list(zip(("q",), x))
                 print("returned")
-                print(len(pairs))
+                print(len(pairs), pairs[0][0], pairs[0][1])
             except Exception:
                 print("caught")
 
@@ -169,7 +168,7 @@ def test_zip_over_dyn_mapping_fails_closed(tmp_path):
         """,
     )
     assert native.returncode == 0, native.stderr
-    assert native.stdout.split() == ["caught"], native.stdout
+    assert native.stdout.split() == ["returned", "1", "q", "a"], native.stdout
 
 
 def test_dict_of_dyn_mapping_copies_like_cpython(tmp_path):
@@ -333,7 +332,7 @@ def test_zip_strict_unequal_raises_valueerror(tmp_path):
     assert native.returncode == 0, native.stderr
     lines = native.stdout.split("\n")
     assert lines[0] == "caught", native.stdout
-    assert "different lengths" in native.stdout, native.stdout
+    assert lines[1] == "zip() argument 2 is shorter than argument 1", native.stdout
 
 
 def test_for_zip_strict_unequal_raises_valueerror(tmp_path):
@@ -396,9 +395,8 @@ def test_zip_without_strict_still_truncates(tmp_path):
 
 
 def test_dict_pairs_walk_releases_loop_temps():
-    """The pairs walk owns six NEW refs per iteration (pair, key, value,
-    two index boxes, the loop index box); py_dict_set retains, so all six
-    must be released on the normal path."""
+    """The runtime walks the pairs; the caller holds only the result and the
+    source in rooted slots, which one helper clears on every error path."""
     ir_text = _compile_to_ll(
         """
         def f(pairs: list) -> dict:
@@ -408,7 +406,11 @@ def test_dict_pairs_walk_releases_loop_temps():
     )
     body = _function_body(ir_text, "f")
     assert body is not None
-    assert body.count("@pcc_gc_release") >= 6, body.count("@pcc_gc_release")
+    assert body.count("@py_dict_update_slots(") == 1, body
+    assert "@pcc_gc_release(" not in body, body
+    assert re.search(
+        r"@py_cleanup_two_roots_preserving_exception\(ptr %dict\.constructor\.result\.operand[.\d]*, "
+        r"ptr %dict\.constructor\.source\.operand[.\d]*\)", body), body
 
 
 def test_dict_copy_error_edges_release_owned_temps():
@@ -428,8 +430,8 @@ def test_dict_copy_error_edges_release_owned_temps():
 
 
 def test_zip_dyn_source_edges_check_and_release():
-    """zip(static_dict, dyn): the dyn arg's len and getitem calls get
-    fail-closed checks whose cleanup releases the owned keys view."""
+    """zip(static_dict, dyn) calls the runtime's zip type: its argument tuple
+    and its result are rooted, checked and released on the error path."""
     ir_text = _compile_to_ll(
         """
         def f(d: dict, x: object) -> object:
@@ -443,10 +445,12 @@ def test_zip_dyn_source_edges_check_and_release():
     assert "call.slot.cleanup" in body, body
     # Cleanup clears authoritative owners before finalizers or frame leave.
     # A raw pcc_gc_release(value) would reintroduce the stale-address gap.
-    assert "@pcc_gc_store_root" in body, body
+    assert re.search(r"@py_cleanup_one_root_preserving_exception\(ptr %zip\.value\.operand", body), body
     assert "@pcc_gc_frame_leave_lifo" in body, body
-    assert "zip.arg.0.keys.operand" in body, body
-    assert "zip.row.operand" in body and "zip.index.operand" in body, body
+    called = body.index("@py_obj_call(ptr %zip.type")
+    assert "@py_err_occurred" in body[called:], body
+    rooted = set(re.findall(r"@pcc_gc_temp_root_(?:enter|leave)_fresh\(ptr (%tuple\.tmp\.root[.\d]*)", body))
+    assert len(rooted) == 1, body
 
 
 def test_any_over_static_dict_is_one_runtime_iteration():

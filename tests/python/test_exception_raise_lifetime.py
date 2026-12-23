@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -88,7 +89,9 @@ def _assert_exception_lifetimes(events, tag):
             assert history[-2:] == ["free", "dealloc"], history
             transitions = history[2:-2]
             assert transitions, history
-            assert transitions == ["raise", "clear"] * (len(transitions) // 2), history
+            # Choosing a handler clears the exception, puts it back without an
+            # event and clears it again when the handler starts.
+            assert re.fullmatch(r"(?:raise (?:clear )+)+", " ".join(transitions) + " "), history
             completed += 1
     assert not active, active
     assert completed == 50
