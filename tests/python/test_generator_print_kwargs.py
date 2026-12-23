@@ -38,7 +38,7 @@ def test_generator_single_and_empty_print_kwargs_reach_owned_emitter(tmp_path, m
     source.write_text(PROGRAM)
     output = tmp_path / "generator_print.ll"
     compile_python(str(source), str(output), backend="self",
-                   ir_scaffold_mode="on", emit_llvm_only=True)
+                   ir_scaffold_mode="on", emit_llvm_only=True, target_triple="arm64-apple-darwin")
     text = output.read_text()
     assert "@py_print_many(" in text
     assert emit_owned_object(text, "arm64-apple-darwin")[:4] == b"\xcf\xfa\xed\xfe"

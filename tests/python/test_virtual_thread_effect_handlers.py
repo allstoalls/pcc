@@ -14,6 +14,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from tests.owned_c_execution import run_c_build
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -116,7 +117,7 @@ int main(void) {
 """,
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang", "-std=c11",
             f"-I{REPO / 'pcc' / 'runtime' / 'include'}",

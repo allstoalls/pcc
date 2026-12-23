@@ -27,6 +27,7 @@ from tests.runtime_build_cache import (
     cached_pcc_python_runtime,
     cached_threaded_pcc_python_runtime,
 )
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -92,7 +93,7 @@ def test_granule_cache_survives_raw_address_reuse(
             return granule == 1 && managed == 1 ? 0 : 9;
         }
     '''), encoding="utf-8")
-    built = subprocess.run(
+    built = run_c_build(
         [os.environ.get("CC", "cc"), "-std=c11", "-pthread",
          f"-I{RUNTIME_DIR / 'include'}", f"-I{RUNTIME_DIR / 'src'}",
          str(source), str(pcc_runtime_archive), "-lm", "-o", str(output)],
@@ -166,7 +167,9 @@ def granule_runtime_archives() -> Iterator[dict[str, Path]]:
     for archive in archives.values():
         assert archive.is_file()
         assert RUNTIME_DIR not in archive.parents
-        verify_runtime_archive_manifest(archive, runtime_root=archive.parent)
+        # A runtime that the caller selected sits in a view of this checkout.
+        root = RUNTIME_DIR if (archive.parent / "py").is_symlink() else archive.parent
+        verify_runtime_archive_manifest(archive.resolve(), runtime_root=root)
 
     default_members = _archive_members(archives["default"])
     threaded_members = _archive_members(archives["threaded"])
@@ -816,7 +819,7 @@ def _build_threaded_object_publication_harness(
         encoding="utf-8",
     )
     cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc,
             "-DPCC_WITH_THREADS=1",
@@ -1131,7 +1134,7 @@ def _build_threaded_object_lifecycle_harness(
         encoding="utf-8",
     )
     cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc,
             "-DPCC_WITH_THREADS=1",
@@ -1663,7 +1666,7 @@ def _build_threaded_granule_harness(
         encoding="utf-8",
     )
     cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc,
             "-DPCC_WITH_THREADS=1",

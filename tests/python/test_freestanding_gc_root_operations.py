@@ -12,6 +12,7 @@ from pcc.frontends.python.codegen.runtime_abi import (
     FREESTANDING_GC_RUNTIME_GLOBALS,
     RUNTIME_SIGNATURES,
 )
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -141,7 +142,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
         source = tmp_path / "freestanding_gc_root_operations.s"
         source.write_text(emit_self_asm(ir_text), encoding="utf-8")
     obj = tmp_path / ("freestanding_gc_root_operations_" + emitter + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -311,7 +312,7 @@ def _link_harness(tmp_path: Path, name: str, source_text: str, archive: Path) ->
     source = tmp_path / (name + ".c")
     executable = tmp_path / name
     source.write_text(source_text, encoding="utf-8")
-    result = subprocess.run(
+    result = run_c_build(
         [
             "clang",
             "-std=c11",

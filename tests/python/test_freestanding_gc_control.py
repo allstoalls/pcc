@@ -10,6 +10,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -69,7 +70,7 @@ def _compile_control_object(tmp_path: Path, emitter: str) -> Path:
             encoding="utf-8",
         )
     obj = tmp_path / ("freestanding_gc_control_" + emitter + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -140,7 +141,7 @@ def _link_control_harness(tmp_path: Path, name: str, archive: Path) -> Path:
     source = tmp_path / (name + ".c")
     executable = tmp_path / name
     source.write_text(_control_harness_source(), encoding="utf-8")
-    result = subprocess.run(
+    result = run_c_build(
         [
             "clang",
             "-std=c11",

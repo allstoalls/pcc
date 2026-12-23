@@ -13,6 +13,7 @@ from pcc.frontends.python.codegen.runtime_abi import (
     FREESTANDING_GC_RUNTIME_GLOBALS,
     RUNTIME_SIGNATURES,
 )
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -89,7 +90,7 @@ def _compile_telemetry_object(tmp_path: Path, emitter: str = "llvm") -> Path:
             encoding="utf-8",
         )
     obj = tmp_path / ("py_gc_telemetry_" + emitter + ".o")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -327,7 +328,7 @@ def test_production_archive_owns_and_runs_freestanding_gc_telemetry(
         "}\n",
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",

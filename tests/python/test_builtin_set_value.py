@@ -56,7 +56,7 @@ def test_set_value_and_factory_reach_owned_object_without_cpython(tmp_path, monk
     output = tmp_path / "set_value.ll"
     source.write_text(PROGRAM)
     compile_python(str(source), str(output), backend="self",
-                   ir_scaffold_mode="on", emit_llvm_only=True)
+                   ir_scaffold_mode="on", emit_llvm_only=True, target_triple="arm64-apple-darwin")
     text = output.read_text()
     cpython_call = re.search(r"\bcall[^\n]*@py_cpy_", text)
     assert cpython_call is None

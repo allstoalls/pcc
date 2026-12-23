@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.runtime_build_cache import cached_pcc_python_runtime
+from tests.owned_c_execution import run_c_build
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -86,7 +87,7 @@ def test_dynamic_cext_object_retains_and_deallocs_through_strict_refcount(
         """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -173,7 +174,7 @@ def test_dynamic_cext_object_list_retain_release_deallocs(
         """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",

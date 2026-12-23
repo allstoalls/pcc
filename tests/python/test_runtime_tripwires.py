@@ -6,6 +6,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -27,7 +28,7 @@ def _compile_probe(tmp_path: Path, archive: Path, name: str, source: str) -> Pat
     src = tmp_path / f"{name}.c"
     exe = tmp_path / name
     src.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",

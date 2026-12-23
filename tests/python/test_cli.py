@@ -450,7 +450,7 @@ def test_backend_self_emit_asm_starts_aarch64_mvp(tmp_path):
     assert result.returncode == 0, (result.stdout + result.stderr)
     assert asm_path.is_file()
     asm_text = asm_path.read_text(encoding="utf-8")
-    assert "_main:" in asm_text
+    assert ("_main:" if sys.platform == "darwin" else "\nmain:") in asm_text
     assert "movz w0, #7" in asm_text
 
 

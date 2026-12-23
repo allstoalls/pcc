@@ -9,6 +9,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -69,7 +70,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> tuple[Path, str]:
         source = tmp_path / "freestanding_gc_root_introspection.s"
         source.write_text(emit_self_asm(ir_text), encoding="utf-8")
     obj = tmp_path / ("freestanding_gc_root_introspection_" + emitter + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -256,7 +257,7 @@ def _link_harness(
     if concurrent:
         command.append("-pthread")
     command.extend(["-o", str(executable)])
-    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    result = run_c_build(command, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     return executable
 

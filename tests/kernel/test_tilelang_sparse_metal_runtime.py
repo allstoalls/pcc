@@ -22,8 +22,6 @@ from pcc.kernel_ir.tilelang_import import import_tilelang_source
 TILELANG_FIXED_SPARSE_GEMM = """
 import tilelang.language as T
 
-pytestmark = pytest.mark.pcc_gate(probe="metal")
-
 
 def matmul_sp(M, N, K, in_dtype, accum_dtype, e_dtype, e_factor,
               block_M, block_N, block_K, num_stages, thread_num,
@@ -178,6 +176,7 @@ def test_sparse_gemm_sp_metal_fails_closed_for_transpose():
         emit_metal_source(module)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_fixed_sparse_gemm_sp_real_metal_readback(tmp_path):
     if sys.platform != "darwin":
         pytest.fail("fixed TileLang sparse GEMM runtime requires Darwin Metal")

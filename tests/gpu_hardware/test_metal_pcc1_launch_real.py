@@ -80,14 +80,14 @@ REPO = Path(__file__).resolve().parents[2]
 _FRESHNESS_SUFFIXES = {".py", ".c", ".h"}
 _IGNORED_FRESHNESS_DIRS = {"__pycache__", "build", "build_py"}
 
-_TILELANG_PCC1_MATMUL_SOURCE = """
-import tilelang
-import tilelang.language as T
-
 pytestmark = [
     pytest.mark.pcc_gate(probe="metal"),
     pytest.mark.pcc_gate(probe="pcc1"),
 ]
+
+_TILELANG_PCC1_MATMUL_SOURCE = """
+import tilelang
+import tilelang.language as T
 
 
 @tilelang.jit

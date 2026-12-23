@@ -257,7 +257,9 @@ def test_binder_contract_owned_ir(tmp_path, monkeypatch, cell_id):
         # Keywords in formal order bind statically wherever the target's
         # signature is known; reordered keywords always use the binder.
         if case == "required_mixed" and surface != "imported_constructor":
-            assert (binder_calls, direct_calls) == (0, 1), cell_id
+            # A method may have been replaced, so its direct call is guarded
+            # and the binder call follows for the replacement.
+            assert (binder_calls, direct_calls) == (int(surface.endswith("_method")), 1), cell_id
         else:
             assert (binder_calls, direct_calls) == (1, 0), cell_id
             # The binder's operands are copied into owned roots; the one

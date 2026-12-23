@@ -8,6 +8,7 @@ from pcc1_gate import find_current_pcc1, skip_or_fail_no_current_pcc1
 from pcc.backend.self_backend import emit_aarch64_darwin_asm
 from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO = Path(__file__).absolute().parents[2]
@@ -51,7 +52,7 @@ def test_typed_c_abi_export_supports_structural_f64_pair_argument_and_return(
     signature = definition.replace("define external ", "define ", 1)
     assert "define { double, double } @pcc_shift_f64_pair({ double, double }" in signature
 
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -239,7 +240,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",

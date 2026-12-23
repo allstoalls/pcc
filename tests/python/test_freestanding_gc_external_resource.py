@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import linux_runtime_objects, run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +55,7 @@ def _build_object(tmp_path: Path, emitter: str) -> Path:
             encoding="utf-8",
         )
     obj = tmp_path / ("freestanding_gc_external_resource_" + emitter + ".o")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -98,7 +99,6 @@ def _harness_source() -> str:
     return r"""
 #include "py_runtime.h"
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #ifndef PCC_HARNESS_NO_STDIO
 #include <stdio.h>
@@ -113,8 +113,8 @@ typedef struct ReleaseStats {
 
 static int64_t selected_backend = 0;
 static uint64_t reentry_resource_id = 0;
-static _Atomic int64_t safepoints = 0;
-static _Atomic int64_t threaded_releases = 0;
+static int64_t safepoints = 0;
+static int64_t threaded_releases = 0;
 
 #ifndef PCC_EXPECTED_METAL_RELEASE_ERROR
 #define PCC_EXPECTED_METAL_RELEASE_ERROR (-73)
@@ -122,7 +122,7 @@ static _Atomic int64_t threaded_releases = 0;
 
 int64_t pcc_gc_backend(void) { return selected_backend; }
 void pcc_thread_safepoint(void) {
-    atomic_fetch_add_explicit(&safepoints, 1, memory_order_relaxed);
+    __atomic_fetch_add(&safepoints, 1, __ATOMIC_RELAXED);
 }
 
 static int64_t release_device_handle(
@@ -150,7 +150,7 @@ static void note_context_free(void *opaque_stats) {
 static int64_t release_threaded(uint64_t native_handle, void *context) {
     (void)native_handle;
     (void)context;
-    atomic_fetch_add_explicit(&threaded_releases, 1, memory_order_relaxed);
+    __atomic_fetch_add(&threaded_releases, 1, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -276,7 +276,7 @@ static int check_threaded(void) {
         if (pthread_join(threads[i], &result) != 0 || result != NULL) return 2;
     }
     while (pcc_gc_external_resource_poll() != 0) {}
-    if (atomic_load_explicit(&threaded_releases, memory_order_relaxed)
+    if (__atomic_load_n(&threaded_releases, __ATOMIC_RELAXED)
         != THREADS * PER_THREAD) return 3;
     if (pcc_gc_external_resource_active_count() != 0) return 4;
     if (pcc_gc_external_resource_pending_count() != 0) return 5;
@@ -346,7 +346,8 @@ def _build_and_run(
     harness = tmp_path / (name + ".c")
     executable = tmp_path / name
     harness.write_text(_harness_source(), encoding="utf-8")
-    build = subprocess.run(
+    archive = any(part.endswith(".a") for part in implementation)
+    build = (run_c_build if archive else subprocess.run)(
         [
             "clang",
             "-std=c11",
@@ -359,6 +360,8 @@ def _build_and_run(
             f"-I{RUNTIME_DIR / 'src'}",
             str(harness),
             *implementation,
+            *([] if archive else linux_runtime_objects(
+                tmp_path, "freestanding_runtime_traps", "freestanding_platform_process")),
             *( ["-ldl"] if sys.platform.startswith("linux") else [] ),
             "-o",
             str(executable),
@@ -415,7 +418,7 @@ def test_freestanding_external_resource_under_gc0_to_gc4(
 ):
     supported = (
         sys.platform == "darwin" and platform.machine() == "arm64"
-    ) or (sys.platform.startswith("linux") and platform.machine() == "x86_64")
+    ) or (sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64"))
     assert supported
     driver = _build_driver(tmp_path)
     obj = _build_object(tmp_path, emitter)
@@ -516,6 +519,9 @@ def test_freestanding_external_resource_object_has_only_explicit_boundaries(
     }
     if sys.platform == "darwin":
         expected.update({"dlclose", "dlopen", "dlsym"})
+    elif emitter == "self":
+        # Linux has no such library: the self backend sends the call to the trap.
+        expected.add("pcc_null_callee_trap")
     assert undefined_names == expected
     symbols = subprocess.run(
         ["nm", "-g", str(obj)],

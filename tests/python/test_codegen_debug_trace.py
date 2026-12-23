@@ -46,7 +46,7 @@ def test_codegen_trace_breadcrumb_and_boundary_context(monkeypatch, capfd):
         cg.generate(cg.ast_module)
     err = capfd.readouterr().err
 
-    assert caught.value.diagnostic_span == DiagnosticSpan("<test>", 4, 1, 4, 1)
+    assert caught.value.diagnostic_span == DiagnosticSpan("<test>", 4, 8, 4, 25)
     assert caught.value.original_exception_type == "ScaffoldUnsupportedError"
     assert "PCC_CODEGEN_EXCEPTION type=ScaffoldUnsupportedError" in err
     assert "PCC_CODEGEN_EXCEPTION_CONTEXT" in err

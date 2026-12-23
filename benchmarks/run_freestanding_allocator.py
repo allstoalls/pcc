@@ -116,8 +116,9 @@ def _run_checked(
 
 
 def _build_artifacts(cache_root: Path, *, timeout: int) -> tuple[Path, Path, str]:
-    from pcc.backend.self_backend_dispatch import emit_self_asm
+    from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.pipeline import compile_python
+    from pcc.frontends.python.pipeline_targets import host_target_triple
 
     digest = source_digest()
     build_root = cache_root / digest[:20]
@@ -128,7 +129,6 @@ def _build_artifacts(cache_root: Path, *, timeout: int) -> tuple[Path, Path, str
 
     build_root.mkdir(parents=True, exist_ok=True)
     allocator_ir = build_root / "freestanding_allocator.ll"
-    allocator_asm = build_root / "freestanding_allocator.s"
     allocator_obj = build_root / "freestanding_allocator.o"
     compile_python(
         str(ALLOCATOR_SOURCE),
@@ -136,13 +136,8 @@ def _build_artifacts(cache_root: Path, *, timeout: int) -> tuple[Path, Path, str
         emit_llvm_only=True,
         python_library=True,
     )
-    allocator_asm.write_text(
-        emit_self_asm(allocator_ir.read_text(encoding="utf-8")),
-        encoding="utf-8",
-    )
-    _run_checked(
-        ["clang", "-c", str(allocator_asm), "-o", str(allocator_obj)],
-        timeout=timeout,
+    allocator_obj.write_bytes(
+        emit_owned_object(allocator_ir.read_text(encoding="utf-8"), host_target_triple())
     )
     _run_checked(
         [

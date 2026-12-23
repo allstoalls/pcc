@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -19,7 +20,10 @@ from pcc.kernel_ir.gpu_owner_backend import (
     tvm_tilelang_owner_identity_fields,
     validate_gpu_owner_identity,
 )
-from pcc.kernel_ir.tvm_tilelang_owner import TVM_TILELANG_PIPELINE
+from pcc.kernel_ir.tvm_tilelang_owner import (
+    TVM_TILELANG_PIPELINE,
+    load_tvm_tilelang_provider_config,
+)
 from pcc.kernel_ir.hmm_fence import PccBufferHandle, PccPackedArgs
 from pcc.kernel_ir.ir import (
     BufferParam,
@@ -192,6 +196,12 @@ def test_pcc_metal_owner_driver_runs_common_boundary_without_fallback(tmp_path):
     assert execution.resources_destroyed is True
 
 
+def _tvm_provider_present() -> bool:
+    """The comparison needs a pinned TVM build, which no CI image carries."""
+    return Path(load_tvm_tilelang_provider_config().root).is_dir()
+
+
+@pytest.mark.pcc_gate(probe=_tvm_provider_present)
 def test_tvm_tilelang_owner_driver_runs_common_boundary_without_fallback(tmp_path):
     calls = []
 

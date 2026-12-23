@@ -3,6 +3,7 @@ import inspect
 import subprocess
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 def test_variadic_decorator_scan_uses_bootstrap_safe_explicit_loop():
@@ -49,7 +50,7 @@ def test_freestanding_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
     assert "..." in definition
     assert "llvm.va_start" in ir_text
     assert "va_arg" in ir_text
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -114,7 +115,7 @@ def test_self_backend_c_abi_variadic_export_reads_integer_arguments(tmp_path: Pa
         emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -174,7 +175,7 @@ def test_fixed_va_list_cursor_reads_pointer_float_and_integer(tmp_path: Path):
         emit_llvm_only=True,
         python_library=True,
     )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -244,7 +245,7 @@ def test_typed_c_abi_export_preserves_narrow_integer_and_pointer_abi(
     ir_text = llvm_ir.read_text(encoding="utf-8")
     assert "define external i32 @pcc_typed_i32(i32" in ir_text
     assert "ptr %marker" in ir_text
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -309,7 +310,7 @@ def test_typed_and_variadic_exports_compose_for_narrow_fixed_arguments(
     )
     assert "define external i32 @pcc_typed_varargs(i32 " in definition
     assert "..." in definition
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,

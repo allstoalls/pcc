@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.owned_c_execution import run_c_build
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -24,7 +25,7 @@ def _build_c_probe(tmp_path: Path, archive: Path, name: str, src: str) -> Path:
     cfile = tmp_path / f"{name}.c"
     exe = tmp_path / name
     cfile.write_text(src, encoding="utf-8")
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang", "-std=c11",
             f"-I{REPO / 'pcc' / 'runtime' / 'include'}",

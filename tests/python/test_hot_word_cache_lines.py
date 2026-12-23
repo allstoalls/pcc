@@ -96,6 +96,7 @@ def test_padding_keeps_every_other_module_on_its_line_phase(path, prefix, words)
     assert added % CACHE_LINE == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",))  # a static Linux program has no symbol table
 def test_linked_groups_share_a_line_with_nothing_else(
     tmp_path, threaded_pcc_runtime_archive,
 ):
@@ -171,6 +172,7 @@ def test_tables_of_a_line_or_more_start_on_a_line(tmp_path):
         assert ", align 128" not in lines[name], name
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",))  # a static Linux program has no symbol table
 def test_linked_strided_tables_start_on_a_line(tmp_path, threaded_pcc_runtime_archive):
     binary = tmp_path / "strided_tables"
     compile_owned_c_with_runtime(

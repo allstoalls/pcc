@@ -21,6 +21,7 @@ import subprocess
 import textwrap
 
 import pytest
+from tests.peak_memory import run_with_peak_memory
 
 def _compile_and_run(tmp_path, source: str) -> subprocess.CompletedProcess[str]:
     from pcc.frontends.python.pipeline import compile_python
@@ -37,7 +38,7 @@ def _compile_and_run(tmp_path, source: str) -> subprocess.CompletedProcess[str]:
 def _compile_and_run_capture_rss(
     tmp_path, source: str,
 ) -> tuple[subprocess.CompletedProcess[str], int]:
-    """Run binary with /usr/bin/time -l and return (proc, peak_rss_kib)."""
+    """Run the compiled program and return its result and peak RSS in KiB."""
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "prog.py"
@@ -45,26 +46,8 @@ def _compile_and_run_capture_rss(
     src.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
 
-    proc = subprocess.run(
-        ["/usr/bin/time", "-l", str(exe)],
-        capture_output=True, text=True, timeout=300,
-    )
-    rss_kib = -1
-    for line in proc.stderr.splitlines():
-        if "maximum resident set size" in line.lower():
-            try:
-                v = int(line.strip().split()[0])
-                rss_kib = v // 1024 if v > 1_000_000 else v
-            except (ValueError, IndexError):
-                pass
-            break
-    main_proc = subprocess.CompletedProcess(
-        args=[str(exe)],
-        returncode=proc.returncode,
-        stdout=proc.stdout,
-        stderr="",
-    )
-    return main_proc, rss_kib
+    proc, peak = run_with_peak_memory(exe, timeout=300)
+    return proc, peak // 1024
 
 
 # ---------------------------------------------------------------------------
@@ -72,11 +55,6 @@ def _compile_and_run_capture_rss(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.pcc_gate(
-    unavailable=None
-    if os.path.exists("/usr/bin/time")
-    else "needs /usr/bin/time -l for RSS measurement"
-)
 def test_bug_110_str_in_local_list_does_not_leak(tmp_path):
     """Function builds a 100-string local list, returns None, gets
     called 100k times. RSS should plateau, not climb.

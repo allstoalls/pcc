@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import subprocess
 import textwrap
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -123,7 +124,7 @@ def test_object_cell_fast_paths_publish_and_retire_exact_cells(
         from tests.owned_c_execution import compile_owned_c_with_runtime
         compile_owned_c_with_runtime(source, output, runtime_archive=Path(pcc_runtime_archive), cpp_args=[f"-I{RUNTIME_DIR / 'src'}"])
     else:
-        built = subprocess.run(
+        built = run_c_build(
             [os.environ.get("CC", "cc"), "-std=c11", "-pthread",
              f"-I{RUNTIME_DIR / 'include'}", f"-I{RUNTIME_DIR / 'src'}",
              str(source), str(pcc_runtime_archive), "-lm", "-o", str(output)],

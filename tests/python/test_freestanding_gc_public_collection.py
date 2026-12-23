@@ -10,6 +10,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -86,7 +87,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
             encoding="utf-8",
         )
     obj = tmp_path / ("freestanding_gc_public_collection_" + emitter + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -105,7 +106,7 @@ def _compile_llvm_object(tmp_path: Path, source_path: Path, stem: str) -> Path:
         python_library=True,
     )
     obj = tmp_path / (stem + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,

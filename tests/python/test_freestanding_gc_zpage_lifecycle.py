@@ -10,6 +10,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -88,7 +89,7 @@ def test_zpage_lifecycle_has_exact_strict_object_closure(
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8"
         )
     obj = tmp_path / ("zpage_lifecycle_" + emitter + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,

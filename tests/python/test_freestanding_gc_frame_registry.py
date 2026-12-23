@@ -4,6 +4,7 @@ import ast
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from pcc.frontends.python.codegen.runtime_abi import (
     FREESTANDING_GC_THREAD_LOCAL_GLOBALS,
     RUNTIME_SIGNATURES,
 )
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -218,8 +220,10 @@ def _compile_object(tmp_path: Path, emitter: str, target_triple: str) -> Path:
 
         obj.write_bytes(encode_assembly_object(emit_self_asm(ir_text), target_triple))
     else:
-        result = subprocess.run(
-            ["clang", "-c", str(llvm_ir), "-o", str(obj)],
+        result = run_assembler(
+            ["clang", "-c", str(llvm_ir), "-o", str(obj),
+             # pcc links a fixed-address program, so thread-local storage has fixed offsets.
+             *(["-fno-pic"] if sys.platform == "linux" else [])],
             capture_output=True, text=True, timeout=30,
         )
         assert result.returncode == 0, result.stdout + result.stderr

@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 def _compile_page_probe(tmp_path: Path) -> Path:
@@ -38,7 +39,7 @@ def _compile_page_probe(tmp_path: Path) -> Path:
 def test_freestanding_page_provider_roundtrips_without_malloc_family(tmp_path):
     llvm_ir = _compile_page_probe(tmp_path)
     obj = tmp_path / "page_probe.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -56,7 +57,7 @@ def test_freestanding_page_provider_roundtrips_without_malloc_family(tmp_path):
     if sys.platform == "darwin":
         assert set(undefined.stdout.split()) == {"_mmap", "_munmap"}
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
         assert undefined.stdout.strip() == ""
     assert "malloc" not in undefined.stdout
     assert "calloc" not in undefined.stdout
@@ -90,7 +91,7 @@ def test_freestanding_page_provider_roundtrips_without_malloc_family(tmp_path):
 
 def test_self_backend_page_provider_roundtrips_through_platform_boundary(tmp_path):
     supported_darwin = sys.platform == "darwin" and platform.machine() == "arm64"
-    supported_linux = sys.platform.startswith("linux") and platform.machine() == "x86_64"
+    supported_linux = sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
     assert supported_darwin or supported_linux
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
@@ -101,7 +102,7 @@ def test_self_backend_page_provider_roundtrips_through_platform_boundary(tmp_pat
         emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,

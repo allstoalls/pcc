@@ -232,6 +232,8 @@ def _index_object(tmp_path: Path) -> Path:
     return obj
 
 
+# Elsewhere every executable that pcc links carries its whole runtime.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 @pytest.mark.parametrize('publication_oom', (False, True))
 def test_index_lookups_without_the_lock_survive_concurrent_growth(
     tmp_path: Path, publication_oom: bool,

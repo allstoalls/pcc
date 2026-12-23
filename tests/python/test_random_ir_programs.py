@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from tests.python.random_ir_programs import executable, program
+from tests.owned_c_execution import run_assembler
 
 TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc")
 
@@ -66,7 +67,7 @@ def test_arm64_backend_agrees_with_clang(tmp_path):
         "#include <stdio.h>\nlong checksum(void);\n"
         'int main(void) { printf("%lx\\n", checksum()); return 0; }\n')
     entry = tmp_path / "main.o"
-    subprocess.run(["clang", "-c", str(main), "-o", str(entry)], check=True, timeout=120)
+    run_assembler(["clang", "-c", str(main), "-o", str(entry)], check=True, timeout=120)
     for seed in range(8):
         source = tmp_path / f"{seed}.ll"
         source.write_text(program(seed, target))

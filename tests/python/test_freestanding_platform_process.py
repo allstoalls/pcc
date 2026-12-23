@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -58,7 +59,7 @@ def _build_platform_object(tmp_path: Path, *, self_backend: bool) -> Path:
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
             encoding="utf-8",
         )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -179,7 +180,7 @@ def test_platform_process_object_has_only_named_darwin_boundary(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {
+        assert set(undefined.stdout.split()) - {"U"} == {
             "___error",
             "__exit",
             "_getpid",
@@ -198,8 +199,8 @@ def test_platform_process_object_has_only_named_darwin_boundary(tmp_path):
             "_waitpid",
         }
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
-        assert set(undefined.stdout.split()) == {"free", "malloc"}
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
+        assert set(undefined.stdout.split()) - {"U"} == {"free", "malloc"}
 
 
 def test_linux_platform_process_uses_raw_wait4_and_kill_syscalls(tmp_path):

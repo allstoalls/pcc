@@ -5,6 +5,7 @@ import subprocess
 import textwrap
 
 from tests.runtime_build_cache import runtime_source_root
+from tests.owned_c_execution import run_c_build
 
 
 def test_context_enter_exit_runtime(tmp_path, pcc_runtime_archive):
@@ -63,7 +64,7 @@ def test_context_enter_exit_runtime(tmp_path, pcc_runtime_archive):
         ),
         encoding="utf-8",
     )
-    subprocess.run(
+    run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-I", str(runtime_source_root(pcc_runtime_archive) / "include"),

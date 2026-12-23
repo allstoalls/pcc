@@ -6,6 +6,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+from tests.owned_c_execution import run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -164,7 +165,7 @@ int main(void) {
     PccIoWaitSet ws;
     if (pcc_io_waitset_init(&ws, PCC_IO_WAITSET_BACKEND_EPOLL) != -1) return 8;
     if (pcc_io_waitset_default_backend() != 1) return 9;
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(__linux__)
     if (pcc_io_waitset_epoll_available() != 1) return 10;
     if (pcc_io_waitset_real_epoll_skip(&skip) != 0) return 11;
     if (pcc_io_waitset_default_backend() != PCC_IO_WAITSET_BACKEND_EPOLL)
@@ -192,7 +193,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    built = subprocess.run(
+    built = run_c_build(
         [
             "clang",
             f"-I{REPO / 'pcc' / 'runtime' / 'src'}",
@@ -290,7 +291,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    built = subprocess.run(
+    built = run_c_build(
         [
             "clang",
             f"-I{REPO / 'pcc' / 'runtime' / 'src'}",

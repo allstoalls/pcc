@@ -7,6 +7,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.pipeline_targets import host_target_triple
+from tests.owned_c_execution import run_assembler
 
 
 def _compile_object(tmp_path: Path, emitter: str) -> Path:
@@ -46,7 +47,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
             encoding="utf-8",
         )
     obj = tmp_path / ("atomic_global_store_" + emitter + ".o")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(object_source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -120,7 +121,7 @@ def test_thread_local_global_intrinsics_emit_tls_and_isolate_threads(
     assert storage + ' global i32 7' in ir_text
     assert storage + ' global ptr null' in ir_text
 
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -197,7 +198,7 @@ def test_unsigned_greater_i64_compares_raw_u64_bit_patterns(tmp_path: Path) -> N
         emit_llvm_only=True,
         python_library=True,
     )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,

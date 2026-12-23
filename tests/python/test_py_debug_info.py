@@ -17,6 +17,7 @@ import subprocess
 import pytest
 
 from tests.python import pcc1_gate
+from tests.owned_c_execution import run_assembler
 
 
 SOURCE = """def add(a, b):
@@ -86,8 +87,8 @@ def test_locations_survive_the_ir_pass_pipeline(tmp_path):
     assert text.count("!dbg") > 0
 
 
-# clang not installed
-@pytest.mark.pcc_gate(probe=lambda: not (shutil.which("clang") is None))
+@pytest.mark.pcc_gate(probe=lambda: shutil.which("clang") and shutil.which("dwarfdump"),
+                      unavailable="needs clang and dwarfdump")
 def test_llvm_accepts_the_metadata_and_emits_dwarf(tmp_path):
     """LLVM drops the whole compile unit on invalid metadata, with a warning.
 
@@ -98,7 +99,7 @@ def test_llvm_accepts_the_metadata_and_emits_dwarf(tmp_path):
     ll = tmp_path / "dbg.ll"
     ll.write_text(_compile_ll(tmp_path, debug=True), encoding="utf-8")
     obj = tmp_path / "dbg.o"
-    compiled = subprocess.run(
+    compiled = run_assembler(
         ["clang", "-c", str(ll), "-o", str(obj)],
         capture_output=True,
         text=True,

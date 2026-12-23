@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -31,7 +32,10 @@ from pcc.kernel_ir.gpu_owner_backend import (
     get_gpu_backend_driver,
     validate_gpu_owner_identity,
 )
-from pcc.kernel_ir.tvm_tilelang_owner import TVM_TILELANG_PIPELINE
+from pcc.kernel_ir.tvm_tilelang_owner import (
+    TVM_TILELANG_PIPELINE,
+    load_tvm_tilelang_provider_config,
+)
 from pcc.kernel_ir.hmm_fence import PccBufferHandle, PccPackedArgs
 from pcc.kernel_ir.ir import (
     BufferParam,
@@ -179,6 +183,11 @@ def test_level4_classifier_rejects_whole_program_gpu_overclaim():
 
     with pytest.raises(GpuClaimError, match="whole-program GPU execution"):
         classify_metal_source_runtime_package_result("overclaim", record)
+
+
+def _tvm_provider_present() -> bool:
+    """The comparison needs a pinned TVM build, which no CI image carries."""
+    return Path(load_tvm_tilelang_provider_config().root).is_dir()
 
 
 def _strict_hardware() -> bool:
@@ -466,6 +475,7 @@ def _readback_matrix(result):
     return data["cpu_comparison"]["readback"]["matrix"]
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_copy_runtime_source_device_result_or_skip(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -496,6 +506,7 @@ def test_gpu_level4_copy_runtime_source_device_result_or_skip(tmp_path):
         _assert_device_result_manifest_round_trip(result, checked)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_scheduled_copy_runtime_source_device_result_or_skip(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -537,6 +548,7 @@ def test_gpu_level4_scheduled_copy_runtime_source_device_result_or_skip(tmp_path
         _assert_device_result_manifest_round_trip(result, checked)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_tilelang_gemm_runtime_source_device_result_or_skip(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -568,6 +580,8 @@ def test_gpu_level4_tilelang_gemm_runtime_source_device_result_or_skip(tmp_path)
         _assert_device_result_manifest_round_trip(result, checked)
 
 
+@pytest.mark.pcc_gate(probe="metal")
+@pytest.mark.pcc_gate(probe=_tvm_provider_present)
 def test_gpu_level4_tvm_tilelang_copy_matches_pcc_metal_owner(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -617,6 +631,8 @@ def test_gpu_level4_tvm_tilelang_copy_matches_pcc_metal_owner(tmp_path):
         assert _readback_matrix(provider_result) == _readback_matrix(pcc_result)
 
 
+@pytest.mark.pcc_gate(probe="metal")
+@pytest.mark.pcc_gate(probe=_tvm_provider_present)
 def test_gpu_level4_tvm_tilelang_gemm_matches_pcc_metal_owner(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -662,6 +678,7 @@ def test_gpu_level4_tvm_tilelang_gemm_matches_pcc_metal_owner(tmp_path):
         assert _readback_matrix(provider_result) == _readback_matrix(pcc_result)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_tilelang_vectorized_abc_copy_runtime_source_device_result_or_skip(
     tmp_path,
 ):
@@ -693,6 +710,7 @@ def test_gpu_level4_tilelang_vectorized_abc_copy_runtime_source_device_result_or
         _assert_device_result_manifest_round_trip(result, checked)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_tilelang_vectorized_nonzero_serial_device_result_or_skip(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -722,6 +740,7 @@ def test_gpu_level4_tilelang_vectorized_nonzero_serial_device_result_or_skip(tmp
         _assert_device_result_manifest_round_trip(result, checked)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_simdgroup_gemm_runtime_source_device_result_or_skip(tmp_path):
     if sys.platform != "darwin" and _strict_hardware():
         raise AssertionError("strict Metal hardware gate requires Darwin")
@@ -749,6 +768,7 @@ def test_gpu_level4_simdgroup_gemm_runtime_source_device_result_or_skip(tmp_path
         _assert_device_result_manifest_round_trip(result, checked)
 
 
+@pytest.mark.pcc_gate(probe="metal")
 def test_gpu_level4_simdgroup_gemm_32_splitk_transpose_edge_tail_device_result_or_skip(
     tmp_path,
 ):

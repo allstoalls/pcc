@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -146,7 +147,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -181,7 +182,7 @@ def test_waitset_port_executes_after_self_backend_emission(tmp_path: Path) -> No
         emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8"
     )
     obj = tmp_path / "freestanding_io_waitset.o"
-    assembled = subprocess.run(
+    assembled = run_assembler(
         ["clang", "-c", str(assembly), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -260,7 +261,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    linked = subprocess.run(
+    linked = run_c_build(
         [
             "clang",
             f"-I{RUNTIME / 'src'}",

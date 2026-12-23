@@ -16,6 +16,7 @@ from pcc.tools.runtime_archive_provenance import (
     verify_runtime_archive_manifest,
 )
 from tests.runtime_build_cache import runtime_source_root
+from tests.owned_c_execution import run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -244,7 +245,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -354,7 +355,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -424,7 +425,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -503,7 +504,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -624,7 +625,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -738,7 +739,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -905,7 +906,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -927,7 +928,7 @@ int main(void) {
 
 
 def test_explicit_thread_runtime_is_owned_by_pcc_python() -> None:
-    from tests.runtime_build_cache import cached_threaded_pcc_python_runtime
+    from tests.runtime_build_cache import cached_threaded_pcc_python_runtime, runtime_module_ir
 
     runtime = cached_threaded_pcc_python_runtime()
     archive = runtime / "libpy_runtime_pcc_py.a"
@@ -956,9 +957,7 @@ def test_explicit_thread_runtime_is_owned_by_pcc_python() -> None:
         "freestanding_runtime_debug.o"
     }
 
-    thread_ir = (
-        runtime / (archive.name + ".objects") / "freestanding_thread_kernel_pthread.ll"
-    ).read_text(encoding="utf-8")
+    thread_ir = runtime_module_ir(archive, "freestanding_thread_kernel_pthread")
     # The definition line may carry function attributes after the signature
     # (for example "no-builtins"), so find the body from the next brace.
     definition = re.search(
@@ -1025,7 +1024,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -1098,7 +1097,7 @@ def test_explicit_pcc_python_thread_kernel_serializes_stw_requesters(
         ).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
@@ -1591,7 +1590,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -1683,7 +1682,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -1798,7 +1797,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -1961,7 +1960,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -2074,7 +2073,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -2139,7 +2138,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -2210,7 +2209,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -2375,7 +2374,9 @@ def test_c_api_exception_singletons_are_distinct_data_symbols(
     defined: dict[str, str] = {}
     for line in result.stdout.splitlines():
         fields = line.split()
-        if len(fields) < 3 or not fields[0].endswith(":"):
+        # macOS separates the member from the address, GNU nm does not
+        # ("archive.a:member.o:0000 D name").
+        if len(fields) < 3 or ".o:" not in fields[0]:
             continue
         # An undefined symbol has no address column ("member.o: U _name"):
         # the kind is the next-to-last field of every line.
@@ -2593,7 +2594,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -2706,7 +2707,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -2891,7 +2892,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -3073,7 +3074,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",
@@ -3234,7 +3235,7 @@ int main(void) {
 ''',
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             "clang",
             "-std=c11",

@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.owned_c_execution import run_assembler
+
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT_SOURCE = (
@@ -204,7 +206,7 @@ def test_metal_runtime_python_port_emits_through_self_backend(tmp_path: Path) ->
         emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
         encoding="utf-8",
     )
-    _compile([_cc(), "-c", str(assembly), "-o", str(obj)])
+    run_assembler([_cc(), "-c", str(assembly), "-o", str(obj)], check=True, capture_output=True, timeout=30)
     symbols = subprocess.run(
         ["nm", "-g", str(obj)],
         capture_output=True,
@@ -225,6 +227,8 @@ def test_metal_runtime_python_port_emits_through_self_backend(tmp_path: Path) ->
         )
 
 
+# A static Linux program cannot load the bridge library, and Metal exists only on macOS.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_metal_runtime_calls_prebuilt_bridge_without_python(
     tmp_path: Path, pcc_runtime_archive: Path,
 ) -> None:
@@ -297,6 +301,8 @@ def test_metal_runtime_calls_prebuilt_bridge_without_python(
     assert result.stdout.strip() == "rc=0"
 
 
+# A static Linux program cannot load the bridge library, and Metal exists only on macOS.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_metal_runtime_calls_prebuilt_metallib_bridge_without_python(
     tmp_path: Path, pcc_runtime_archive: Path,
 ) -> None:
@@ -367,6 +373,8 @@ def test_metal_runtime_calls_prebuilt_metallib_bridge_without_python(
     assert result.stdout.strip() == "rc=0"
 
 
+# A static Linux program cannot load the bridge library, and Metal exists only on macOS.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_metal_runtime_calls_prebuilt_buffer_runtime(
     tmp_path: Path, pcc_runtime_archive: Path,
 ) -> None:
@@ -440,6 +448,8 @@ def test_metal_runtime_calls_prebuilt_buffer_runtime(
     assert result.stdout.strip() == "nbytes=128 data=pcc-metal"
 
 
+# A static Linux program cannot load the bridge library, and Metal exists only on macOS.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_no_libpython_pcc_program_calls_metal_runtime_c_shim(tmp_path: Path) -> None:
     from pcc.frontends.python.pipeline import compile_python
 
