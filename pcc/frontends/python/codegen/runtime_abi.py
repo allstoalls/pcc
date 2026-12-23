@@ -122,6 +122,7 @@ def _runtime_signatures_part_1():
     "pcc_gc_immortalize": (_VOID, [_PYOBJ], False),
     "py_obj_id": (_I64, [_PYOBJ], False),
     "py_sys_stream_object": (_PYOBJ, [_I64], False),
+    "py_sys_stream_set": (_VOID, [_I64, _PYOBJ], False),
     "py_print_to_file": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_call_merge_kwargs_unique": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_call_merge_kwargs_for_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -1155,6 +1156,8 @@ def _runtime_signatures_part_27():
     "py_print_many": (_VOID, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_sys_stdout_write": (_PYOBJ, [_PYOBJ], False),
     "py_sys_stderr_write": (_PYOBJ, [_PYOBJ], False),
+    "py_sys_stdout_flush": (_PYOBJ, [], False),
+    "py_sys_stderr_flush": (_PYOBJ, [], False),
     # ---- Process startup -------------------------------------------
     "py_set_program_args": (_VOID, [_I32, _CSTR_PTR], False),
     "py_program_argc": (_I64, [], False),

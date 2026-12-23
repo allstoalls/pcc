@@ -607,6 +607,8 @@ L1_CODEGEN_HOST_METHODS = (
     "_to_int64",
     "_truthy",
     "_try_emit_native_file_stream_print",
+    "_emit_print_flush",
+    "_emit_print_one",
     "_unpack_target_value_is_owned",
     "_unbox_scalar_attr_result",
     "_unbox_expected_scalar",

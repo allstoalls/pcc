@@ -1603,12 +1603,6 @@ class NativeModuleAliasMixin:
                     "contextvars.ContextVar",
                 )
                 continue
-            if attr_name in ("stdin", "stdout", "stderr") and import_module == "sys":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "sys." + attr_name,
-                )
-                continue
             if attr_name in ("prefix", "base_prefix") and import_module == "sys":
                 self._register_native_builtin_value_alias(
                     local_name,

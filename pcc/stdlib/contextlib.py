@@ -46,32 +46,34 @@ class suppress:
 
 
 class _RedirectStream:
-    _stream = ""
-
     def __init__(self, new_target) -> None:
         self._new_target = new_target
         # A list, so that one manager can be entered again inside itself.
         self._old_targets = []
 
-    def __enter__(self):
-        self._old_targets.append(getattr(sys, self._stream))
-        setattr(sys, self._stream, self._new_target)
-        return self._new_target
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        setattr(sys, self._stream, self._old_targets.pop())
-
 
 class redirect_stdout(_RedirectStream):
     """Send what is written to sys.stdout to another stream."""
 
-    _stream = "stdout"
+    def __enter__(self):
+        self._old_targets.append(sys.stdout)
+        sys.stdout = self._new_target
+        return self._new_target
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stdout = self._old_targets.pop()
 
 
 class redirect_stderr(_RedirectStream):
     """Send what is written to sys.stderr to another stream."""
 
-    _stream = "stderr"
+    def __enter__(self):
+        self._old_targets.append(sys.stderr)
+        sys.stderr = self._new_target
+        return self._new_target
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stderr = self._old_targets.pop()
 
 
 class chdir:

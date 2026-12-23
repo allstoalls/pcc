@@ -5,7 +5,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import BoolLit, BoolType, Call, FloatType, IntType
+from pcc.frontends.python.py_ast import BoolLit, BoolType, Call, Expr, FloatType, IntType
 from pcc.frontends.python.codegen import marshal
 
 
@@ -131,10 +131,12 @@ class PrintLoweringMixin:
             call.kwargs or ()
         ):
             self._emit_print_many_splat(call)
+            self._emit_print_flush(call, "stdout")
             return
         if call.kwargs:
             if self._print_kwargs_are_native(call.kwargs):
                 self._emit_print_many(call)
+                self._emit_print_flush(call, "stdout")
                 return
             if self._try_emit_native_file_stream_print(call):
                 return
@@ -165,13 +167,16 @@ class PrintLoweringMixin:
                 self.runtime["py_print_many"],
                 [null_obj, null_obj, null_obj],
             )
-            return
-
-        if len(call.args) > 1:
+        elif len(call.args) > 1:
             self._emit_print_many(call)
             return
+        else:
+            self._emit_print_one(call.args[0])
+        # The argument's __str__ and an assigned sys.stdout can raise.
+        self._emit_post_call_err_check(getattr(call, "span", None))
 
-        arg = call.args[0]
+    def _emit_print_one(self, arg: Expr) -> None:
+        """``print(arg)``; the caller checks for its exception."""
         arg_ty = arg.ty
 
         if isinstance(arg_ty, IntType):

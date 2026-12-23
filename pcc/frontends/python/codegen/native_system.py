@@ -602,14 +602,6 @@ class NativeSystemLoweringMixin:
             and self._native_builtin_module_for_name(expr.obj.ident) == "sys"
         ):
             return expr.name
-        if isinstance(expr, Name):
-            value_kind = self._native_builtin_value_for_name(expr.ident)
-            if value_kind == "sys.stdin":
-                return "stdin"
-            if value_kind == "sys.stdout":
-                return "stdout"
-            if value_kind == "sys.stderr":
-                return "stderr"
         return None
 
     def _emit_native_sys_stream_call(self, expr: Call) -> Optional[ir.Value]:
@@ -627,7 +619,7 @@ class NativeSystemLoweringMixin:
                 return self._emit_owned_operand_runtime_call(expr, "py_sys_stdin_readline", 0)
             return None
         if attr.name == "flush" and not expr.args:
-            return self._emit_none_literal()
+            return self._emit_owned_operand_runtime_call(expr, "py_sys_" + stream_kind + "_flush", 0)
         if len(expr.args) != 1 or attr.name != "write":
             return None
         helper = (
@@ -639,10 +631,10 @@ class NativeSystemLoweringMixin:
     def _try_emit_native_file_stream_print(self, call: Call) -> bool:
         """Lower ``print(*args, file=sys.stderr|sys.stdout, ...)`` natively.
 
-        The runtime helpers write directly to file descriptors 1 and 2, so a
-        bool-literal ``flush=`` is a no-op: there is no userspace stream buffer
-        left to flush.  A dynamic flush expression still falls back because
-        evaluating its truthiness can have observable behavior.
+        The runtime helpers write to the object the stream's name has now.
+        ``flush=True`` flushes it afterwards; a dynamic flush expression still
+        falls back because evaluating its truthiness can have observable
+        behavior.
 
         Restrictions: ``sep`` / ``end`` must be string literals when
         present (otherwise we'd need a runtime helper to read their bytes).
@@ -693,6 +685,7 @@ class NativeSystemLoweringMixin:
         # Empty print(file=...) just writes the end string.
         if not call.args:
             write(self._emit_str_literal(end_str))
+            self._emit_print_flush(call, stream_kind)
             return True
         sep_val = None
         for i, arg in enumerate(call.args):
@@ -712,7 +705,19 @@ class NativeSystemLoweringMixin:
                 self._emit_post_call_err_check(call.span)
             write(arg_str)
         write(self._emit_str_literal(end_str))
+        self._emit_print_flush(call, stream_kind)
         return True
+
+    def _emit_print_flush(self, call: Call, stream_kind: str) -> None:
+        """The flush of ``print(..., flush=True)``. It does nothing while the
+        print's own exception is pending."""
+        for name, value in call.kwargs:
+            if name == "flush" and isinstance(value, BoolLit) and value.value:
+                result = self.builder.call(
+                    self.runtime["py_sys_" + stream_kind + "_flush"], [],
+                    name=self._fresh("print.flush"),
+                )
+                self._gc_release(result)
 
     def _emit_native_sys_getframe_call(self, expr: Call) -> Optional[ir.Value]:
         """``sys._getframe([depth])``: a NEW frame from the thread's active

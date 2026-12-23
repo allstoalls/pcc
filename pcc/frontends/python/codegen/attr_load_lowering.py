@@ -47,11 +47,12 @@ _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
-# sys.stdin and friends, and the originals that sys keeps under __stdin__. A
-# native program cannot rebind the first, so both name the same object.
+# sys.stdin and friends, which the program can assign, and the originals that
+# sys keeps under __stdin__: the numbers py_sys_stream_object takes.
 _SYS_STREAM_FDS = {
-    "stdin": 0, "stdout": 1, "stderr": 2, "__stdin__": 0, "__stdout__": 1, "__stderr__": 2,
+    "stdin": 0, "stdout": 1, "stderr": 2, "__stdin__": 3, "__stdout__": 4, "__stderr__": 5,
 }
+SYS_ASSIGNABLE_STREAMS = ("stdin", "stdout", "stderr")
 _MATH_INF = 1e308 * 10.0
 _MATH_NAN = abs((1e308 * 10.0) * 0.0)
 

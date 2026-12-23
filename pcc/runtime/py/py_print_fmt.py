@@ -448,8 +448,33 @@ def _format(o) -> None:
             _write_lit(cstr(">"), 1)
 
 
+py_sys_stream_state = extern("py_sys_stream_state", (c_int64,), c_int64)
+py_sys_stream_object = extern("py_sys_stream_object", (c_int64,), c_ptr)
+
+
+def _print_to_assigned(args_tuple, sep, end) -> None:
+    """print() after the program assigned to or deleted sys.stdout: nothing
+    for None, RuntimeError for a deleted name, else the object's write()."""
+    if py_sys_stream_state(1) == 2:
+        py_raise_owned(py_exc_new(7, cstr("lost sys.stdout")))
+        return
+    stream = py_sys_stream_object(1)
+    if ptr_is_null(stream) != 0:
+        return
+    if ptr_eq(stream, global_load_ptr("py_None")) == 0:
+        py_print_to_file(stream, args_tuple, sep, end, null())
+    py_decref(stream)
+
+
 @c_abi_export("py_print")
 def py_print(o) -> None:
+    if py_sys_stream_state(1) != 0:
+        args = py_tuple_new(1)
+        if ptr_is_null(args) == 0:
+            py_tuple_set_item(args, 0, o)
+            _print_to_assigned(args, null(), null())
+            py_decref(args)
+        return
     _flush_stdio()
     data = stack_alloc(4096)
     state = stack_alloc(24)
@@ -461,6 +486,9 @@ def py_print(o) -> None:
 
 @c_abi_export("py_print_many")
 def py_print_many(args_tuple, sep, end) -> None:
+    if py_sys_stream_state(1) != 0:
+        _print_to_assigned(args_tuple, sep, end)
+        return
     _flush_stdio()
     data = stack_alloc(4096)
     state = stack_alloc(24)

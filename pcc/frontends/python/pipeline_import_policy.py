@@ -418,7 +418,7 @@ NATIVE_IMPORT_FROMS = {
             "tuple",
         }
     ),
-    "sys": frozenset({"exit", "getrecursionlimit", "stdin", "stdout", "stderr"}),
+    "sys": frozenset({"exit", "getrecursionlimit"}),
     "os": frozenset({"path", "name", "sep", "linesep", "altsep", "pathsep"}),
     "time": frozenset(
         {
