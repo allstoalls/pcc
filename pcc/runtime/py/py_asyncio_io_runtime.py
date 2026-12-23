@@ -31,6 +31,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
+py_decref = extern("py_decref", (c_ptr,), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -1053,7 +1054,9 @@ def _address_tuple(address, length: int):
     result = py_tuple_new(2)
     if ptr_is_null(result) != 0:
         return null()
-    py_tuple_set_item(result, 0, py_str_new(text, offset))
+    host = py_str_new(text, offset)
+    py_tuple_set_item(result, 0, host)
+    py_decref(host)  # the tuple took its own reference
     py_tuple_set_item(result, 1, py_int_from_i64(port))
     return result
 
