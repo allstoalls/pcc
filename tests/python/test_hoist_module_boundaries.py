@@ -133,7 +133,10 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +13: the names of a class body that is run with a namespace are read
     # there, and a ``def`` in it makes its function again (GLOBAL_READ,
     # FUNCTION_REDEFINE).
-    assert combined_lines <= 5967
+    # +65: a class nested in a class body keeps its place there. Its header
+    # reads the names its siblings were lifted to, and a class or function that
+    # is declared global is made as a local one and then bound.
+    assert combined_lines <= 6032
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

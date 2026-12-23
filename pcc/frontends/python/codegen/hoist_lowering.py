@@ -65,7 +65,9 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     scope_declared_names,
     stable_capture_parameters,
 )
+from pcc.frontends.python.class_body_statements import is_run_function
 from pcc.frontends.python.codegen.hoist_free_names import _hoist_cache_key4
+from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.hoist_free_names import compute_free_names as analyze_free_names
 from pcc.frontends.python.codegen.hoist_predicates import body_has_yield, body_needs_nested_rewrite, hoist_stmt_kind
@@ -321,6 +323,37 @@ def _hoist_decorated_definition(fd, hoisted_name, decorators, scope_names):
             args=(value,),
         )
     return tuple(statements), value
+
+
+def _hoist_qualname(st, binds_global, qual_prefix, is_lambda=False):
+    """CPython's ``__qualname__`` of a nested definition, ``outer.<locals>.name``;
+    the hoisted symbol's name is internal (``__nested_name``, ``Name_nest1``).
+
+    What a function declares global is named like one of the module's own.
+    """
+    if is_lambda:
+        return qual_prefix + "<lambda>"
+    return _source_name(st) if binds_global else qual_prefix + _source_name(st)
+
+
+def _hoist_global_class_binding(st, hoist_name):
+    """Bind the module's name of a class that a function declares global: its
+    statement makes a local class called ``hoist_name``."""
+    return _Assign(
+        span=st.span, targets=(_Name(span=st.span, ty=_DYN, ident=st.name),),
+        value=_Name(span=st.span, ty=_DYN, ident=hoist_name),
+    )
+
+
+def _hoist_method_qual_prefix(class_qualname, method):
+    """The qualified-name prefix of what ``method``'s body defines.
+
+    A statement of the class body that runs as a function defines its names
+    in the class scope itself.
+    """
+    if is_run_function(method):
+        return class_qualname + "."
+    return class_qualname + "." + public_method_name(_source_name(method)) + ".<locals>."
 
 
 def _hoist_method_kind(fd) -> str:
@@ -1500,6 +1533,9 @@ class _HoistLoweringPass:
                     existing = existing_top_or_hoisted_names(True)
                     hoist_name = st.name
                     suffix = 0
+                    binds_global = name_in(scope_declared_names(call_scope_body, True, False), st.name)
+                    if binds_global:
+                        append_name_once(existing, st.name)
                     while name_in(existing, hoist_name):
                         suffix += 1
                         hoist_name = f"{st.name}_nest{suffix}"
@@ -1556,7 +1592,7 @@ class _HoistLoweringPass:
                             method_scope,
                             hoist_name,
                             _hoist_method_kind(method),
-                            qual_prefix + _source_name(st) + "." + _source_name(method) + ".<locals>.",
+                            _hoist_method_qual_prefix(qual_prefix + _source_name(st), method),
                             method.body,
                         )
                         enclosing_self_type[0] = saved_self_type
@@ -1602,10 +1638,11 @@ class _HoistLoweringPass:
                     # Presence in this table marks a synthetic local class,
                     # even one whose methods capture nothing.
                     hoisted_class_capture_params[hoist_name] = ()
-                    # CPython's __qualname__ (``outer.<locals>.Name``); the
-                    # hoisted symbol may carry a ``_nestN`` suffix.
-                    hoisted_qualnames[hoist_name] = qual_prefix + _source_name(st)
-                    if function_binds_cell(st):
+                    hoisted_qualnames[hoist_name] = _hoist_qualname(st, binds_global, qual_prefix)
+                    if binds_global:
+                        static_local_classes.add((id(call_scope_body), hoist_name))
+                        new_stmts.append(_hoist_global_class_binding(st, hoist_name))
+                    elif function_binds_cell(st):
                         # Its methods read the class's own name, so the
                         # name is a cell: the statement stores into it.
                         local_class_name_cells[hoist_name] = st.name
@@ -1859,12 +1896,9 @@ class _HoistLoweringPass:
                         # rewrite has already swapped the ident.
                         hoist_wrap_caps[final_name] = cap_entry
                     hoisted_capture_params[final_name] = tuple(free_names)
-                    # CPython's __qualname__ for the nested def, e.g.
-                    # ``outer.<locals>.inner``; the hoisted symbol name is
-                    # internal (``__nested_inner``).
-                    hoisted_qualnames[final_name] = qual_prefix + (
-                        "<lambda>" if synthesized_lambda_func else _source_name(st)
-                    )
+                    declared_global = name_in(scope_declared_names(call_scope_body, True, False), st.name)
+                    hoisted_qualnames[final_name] = _hoist_qualname(
+                        st, declared_global, qual_prefix, synthesized_lambda_func)
                     if enclosing_class_name is not None:
                         hoisted_enclosing_class[final_name] = enclosing_class_name
                     if enclosing_method_kind is not None:
@@ -2367,8 +2401,8 @@ class _HoistLoweringPass:
                                 scope_names,
                                 stmt.name,
                                 _hoist_method_kind(m),
-                                (hoisted_qualnames.get(stmt.name) or _source_name(stmt))
-                                + "." + _source_name(m) + ".<locals>.",
+                                _hoist_method_qual_prefix(
+                                    hoisted_qualnames.get(stmt.name) or _source_name(stmt), m),
                                 m.body,
                             )
                             enclosing_self_type[0] = None
@@ -2427,8 +2461,9 @@ def _lift_nested_classes(module, qualnames):
     Each nested class now precedes its outer class at module level under its
     own name (suffixed when that name is already bound), records
     ``Outer.Inner`` as its qualified name, and the outer body binds the
-    attribute to it. Unlike CPython, statements of the outer body that come
-    before the nested class run after the nested class body.
+    attribute to it. The nested class body then runs before the outer one:
+    class_body_statements keeps a nested class in place only when a program
+    cannot tell.
     """
     taken = set()
     _module_bound_names(module.body, taken)
@@ -2494,13 +2529,42 @@ def _target_bound_names(target, taken):
         _target_bound_names(target.args[0], taken)
 
 
+def _renamed_reads(node, names):
+    """``node``, a class header, reading earlier nested classes by the names
+    they have at module level."""
+    if node is None or isinstance(node, (str, int, float, bool, bytes)):
+        return node
+    if isinstance(node, tuple):
+        return tuple(_renamed_reads(item, names) for item in node)
+    if isinstance(node, Name):
+        return _replace(node, ident=names[node.ident]) if node.ident in names else node
+    replacements = {}
+    for field in _dataclass_field_names(node):
+        if field in ("span", "ty", "annotation", "return_ty"):
+            continue
+        value = _dataclass_field_value(node, field, None)
+        renamed = _renamed_reads(value, names)
+        if renamed is not value:
+            replacements[field] = renamed
+    return _replace(node, **replacements) if replacements else node
+
+
 def _lift_class_members(cd, qualname, taken, qualnames):
     lifted = []
     members = []
+    lifted_names = {}
     for item in cd.body:
         if not isinstance(item, ClassDef):
             members.append(item)
             continue
+        if lifted_names:
+            # The class body lowering keeps a class here only when nothing
+            # else in the body binds the names its header reads.
+            item = _replace(
+                item, bases=_renamed_reads(item.bases, lifted_names),
+                keywords=_renamed_reads(item.keywords, lifted_names),
+                decorators=_renamed_reads(item.decorators, lifted_names),
+            )
         inner_qualname = qualname + "." + _source_name(item)
         inner_lifted, inner = _lift_class_members(item, inner_qualname, taken, qualnames)
         name = item.name
@@ -2509,6 +2573,7 @@ def _lift_class_members(cd, qualname, taken, qualnames):
             suffix += 1
             name = item.name + "_nest" + str(suffix)
         taken.add(name)
+        lifted_names[item.name] = name
         qualnames[name] = inner_qualname
         lifted.extend(inner_lifted)
         lifted.append(_replace(inner, name=name))

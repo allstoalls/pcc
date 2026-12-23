@@ -157,10 +157,8 @@ def test_compound_statement_becomes_a_hidden_function_and_its_call():
 
 
 @pytest.mark.parametrize("statement", (
-    "    if True:\n        class Inner:\n            pass\n",
-    "    class Inner((base := object)):\n        pass\n",
-    # A class statement cannot bind a name the class declares global.
-    "    global g\n    class g:\n        pass\n",
+    "    x: int = (base := 1) + base\n",
+    "    if True:\n        from os import *\n",
 ))
 def test_unmodelled_shapes_fail_closed(statement):
     from pcc.frontends.python.py_lift import LiftError
