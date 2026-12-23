@@ -546,12 +546,22 @@ What is not covered:
 - The kernel also equates a function with its expansion `x -> f(x)` and a
   record with its constructor applied to its fields. The proved rules leave
   both out, and a test shows the difference for functions.
-- Inductive families, case trees, the termination check, level parameters and
-  numerals have no proof yet.
+- Inductive families, case trees, level parameters and numerals have no proof yet.
 - That reduction of typed terms ends is not proved, so consistency is not
   either: a proof of falsity would have to be a term that reduces for ever.
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
   not by a proof about their source.
+
+### Why recursion ends, proved and run
+
+`pcc/proof/terminate.py` holds the kernel's test on recursive calls. The kernel
+lists the calls and the paths they make and asks `terminates`, an ordinary checked
+program. `no_endless_run` proves that when it accepts, every state is accessible:
+whatever the arguments are, no run of these calls goes on for ever, provided that
+the order on arguments is transitive and well founded. What remains to be trusted
+is that the kernel reads the calls and the relation between arguments correctly.
+`tests/proof/test_terminate.py` states the theorem again, sees five wrong checks
+refused, and compares the answers with the usual form of the principle.
 
 ### The checker as a native program
 

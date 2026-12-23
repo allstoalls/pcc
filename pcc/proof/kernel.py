@@ -22,7 +22,9 @@ There is no way to add an axiom.  Every declaration is checked from scratch:
   exactly the branches whose indices can match (coverage), and end in leaves
   of the goal type;
 * recursive calls must terminate by the size-change principle: along every
-  endless sequence of calls some argument would have to shrink forever.
+  endless sequence of calls some argument would have to shrink forever.  The
+  decision is made by a program that this kernel has checked, together with a
+  proof that no endless sequence passes it (``terminate.py``).
 
 A natural number literal stands for its ``suc`` chain and is typed only while
 ``Nat`` has exactly the constructors ``zero`` and ``suc``.  A function may be
@@ -55,7 +57,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from pcc.proof import terminate
 from pcc.proof.machine import Machine
+from pcc.proof.prelude import Cons, Just, Nil
 from pcc.proof.pretty import show
 from pcc.proof.terms import (
     App,
@@ -333,6 +337,14 @@ def _exact(value, kind, what):
     if type(value) is not kind:
         raise KernelError(f"malformed {what}: {value!r}")
     return value
+
+
+def _listed(items):
+    """``items`` as a list of the checked fragment."""
+    result = Nil()
+    for item in reversed(items):
+        result = Cons(item, result)
+    return result
 
 
 def read_level(level, nlevels):
@@ -1432,56 +1444,48 @@ class Kernel:
         A call is ``(caller, callee, rows)`` where ``rows[i][j]`` relates the
         caller's parameter ``i`` to argument ``j``: ``2`` when the argument is
         a strict part of the parameter, ``1`` when it is equal, else ``0``.
-        The set is closed under composition.  An endless run of calls repeats
-        some call that composes with itself to itself; the run is impossible
-        when that call makes an argument smaller than itself.
+        This only lists the paths that the calls make.  Whether they rule out
+        an endless run is decided by :func:`terminate.terminates`, which
+        :func:`terminate.no_endless_run` proves right.
         """
+        if not calls:
+            return
+        numbers = {}
+        steps = []
+        for caller, callee, rows in calls:
+            for name in (caller, callee):
+                numbers.setdefault(name, len(numbers))
+            step = terminate.Call(
+                numbers[caller], numbers[callee], _listed([_listed(row) for row in rows])
+            )
+            if step not in steps:
+                steps.append(step)
         # A dict keeps the order, so the function a rejection names is fixed.
-        paths = {}
-        waiting = []
-        for call in calls:
-            if call not in paths:
-                paths[call] = True
-                waiting.append(call)
+        paths = dict.fromkeys(steps)
+        waiting = list(steps)
         while waiting:
             path = waiting.pop()
-            for other in list(paths):
-                for first, second in ((path, other), (other, path)):
-                    if first[1] != second[0]:
-                        continue
-                    composed = (first[0], second[1], self._compose(first[2], second[2]))
-                    if composed not in paths:
-                        if len(paths) >= SIZE_CHANGE_LIMIT:
-                            raise KernelError(
-                                f"{first[0]}: the recursion has too many call paths to check"
-                            )
-                        paths[composed] = True
-                        waiting.append(composed)
-        for caller, callee, rows in paths:
-            if (
-                caller == callee
-                and self._compose(rows, rows) == rows
-                and not any(rows[position][position] == 2 for position in range(len(rows)))
-            ):
-                raise KernelError(
-                    f"{caller}: recursion is not structurally decreasing in its arguments"
-                )
-
-    @staticmethod
-    def _compose(first, second):
-        """Relations of two calls made one after the other."""
-        width = len(second[0]) if second else 0
-        result = []
-        for row in first:
-            combined = [0] * width
-            for middle, relation in enumerate(row):
-                if relation == 0:
+            for step in steps:
+                if path.callee != step.caller:
                     continue
-                for position, step in enumerate(second[middle]):
-                    if step != 0:
-                        combined[position] = max(combined[position], relation, step)
-            result.append(tuple(combined))
-        return tuple(result)
+                longer = terminate.both_ways(path, step)
+                if longer not in paths:
+                    if len(paths) >= SIZE_CHANGE_LIMIT:
+                        raise KernelError(
+                            f"{calls[0][0]}: the recursion has too many call paths to check"
+                        )
+                    paths[longer] = None
+                    waiting.append(longer)
+        width = max(max(len(rows), *map(len, rows)) if rows else 0 for _, _, rows in calls)
+        answer = terminate.terminates(width, _listed(steps), _listed(list(paths)))
+        if isinstance(answer, Just):
+            return
+        names = list(numbers)
+        caller = next(
+            (names[p.caller] for p in paths if not isinstance(terminate.rests(width, p), Just)),
+            calls[0][0],
+        )
+        raise KernelError(f"{caller}: recursion is not structurally decreasing in its arguments")
 
     def _collect_calls(self, caller, group, ctx, term, env, depth, params, calls):
         head, args = unapply(term)
