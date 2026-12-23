@@ -625,7 +625,10 @@ class AArch64ModuleBuilder:
                         weak_definition=(name in self.weak_definitions),
                     )
                     for name, off in assembled.labels.items()
-                    if not name.startswith("L")  # assembler-local, not symbols
+                    # An unpublished L name is assembler-local, not a symbol.
+                    # ELF symbols have no underscore, so a function may use one.
+                    if not name.startswith("L") or name in self.globl
+                    or name in self.private_extern
                 )
                 sections.append(Section(
                     sectname=buf.sectname, segname=buf.segname,
