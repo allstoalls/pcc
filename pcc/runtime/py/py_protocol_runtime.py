@@ -202,6 +202,7 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 PyNumber_Index = extern("PyNumber_Index", (c_ptr,), c_ptr)
+PyNumber_Check = extern("PyNumber_Check", (c_ptr,), c_int32)
 pcc_capi_cext_inplace_number = extern(
     "pcc_capi_cext_inplace_number", (c_ptr, c_ptr, c_int64), c_ptr
 )
@@ -782,6 +783,40 @@ def py_obj_index_i64(obj) -> int:
     py_raise_conversion_result_error(obj, cstr(".__index__() must return an int, not "), result)
     py_decref(result)
     return 0
+
+
+@c_abi_export("py_number_check")
+def py_number_check(obj) -> int:
+    """1 when ``obj`` is a number, as CPython's PyNumber_Check decides: a
+    complex, or a type with __index__, __int__ or __float__."""
+    if ptr_is_null(obj) != 0:
+        return 0
+    tag: int = _type_of(obj)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
+        return 1
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return PyNumber_Check(obj)
+    if (py_obj_special_present(obj, cstr("__index__")) != 0
+            or py_obj_special_present(obj, cstr("__int__")) != 0):
+        return 1
+    return py_obj_special_present(obj, cstr("__float__"))
+
+
+@c_abi_export("py_index_ssize")
+def py_index_ssize(obj) -> int:
+    """PyNumber_AsSsize_t(obj, ValueError): the integer ``obj`` stands for;
+    the caller checks py_err_occurred."""
+    value = py_obj_index(obj)
+    if ptr_is_null(value) != 0:
+        return 0
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    result: int = py_int_to_i64(value, overflow)
+    py_decref(value)
+    if load_i32(overflow, 0) != 0:
+        py_raise_named_error(2, cstr("cannot fit '"), obj, cstr("' into an index-sized integer"))
+        return 0
+    return result
 
 
 @c_abi_export("py_sequence_index_i64")

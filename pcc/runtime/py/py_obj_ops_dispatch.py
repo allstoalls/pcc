@@ -5933,9 +5933,9 @@ def _py_obj_getattr_impl(o, name, fallback):
         os_field: int = _os_error_attribute_index(name)
         if (load_i32(o, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
             if os_field >= 0:
-                return py_os_error_get_field(o, os_field)
+                return _os_error_field(o, os_field, fallback)
         elif os_field > 0 and _is_os_error(o) != 0:
-            return py_os_error_get_field(o, os_field)
+            return _os_error_field(o, os_field, fallback)
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
             field: int = _unicode_error_attribute_index(name)
             if field >= 0:
@@ -6284,6 +6284,17 @@ def _is_os_error(o) -> int:
     return py_exc_matches(o, cls)
 
 
+def _os_error_field(o, index: int, fallback):
+    """Field ``index`` of OSError ``o``, a NEW reference. Only an unset
+    characters_written raises; ``fallback`` then stands in for it."""
+    value = py_os_error_get_field(o, index)
+    if ptr_is_null(value) != 0 and ptr_is_null(fallback) == 0:
+        py_clear_exception()
+        py_incref(fallback)
+        return fallback
+    return value
+
+
 def _os_error_attribute_index(name) -> int:
     if _cstr_is_args(name) != 0:
         return 0
@@ -6295,6 +6306,8 @@ def _os_error_attribute_index(name) -> int:
         return 3
     if strcmp(name, cstr("filename2")) == 0:
         return 4
+    if strcmp(name, cstr("characters_written")) == 0:
+        return 5
     return -1
 
 
@@ -6581,6 +6594,9 @@ def py_obj_delattr(o, name) -> int:
         state_rc: int = py_exc_state_setattr(o, name, null())
         if state_rc != -2:
             return state_rc
+        os_field: int = _os_error_attribute_index(name)
+        if os_field > 0 and _is_os_error(o) != 0:
+            return py_os_error_set_field(o, os_field, null())
         return _exc_dict_delattr(o, name)
 
     if _is_instance_tag(tag) != 0:

@@ -52,9 +52,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
-    PY_TYPE_COMPLEX,
     PY_TYPE_EXC,
-    PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_STR,
@@ -645,6 +643,8 @@ py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_number_check = extern("py_number_check", (c_ptr,), c_int64)
+py_index_ssize = extern("py_index_ssize", (c_ptr,), c_int64)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
@@ -1213,6 +1213,25 @@ _OS_NEW_FILENAME2 = 48
 _OS_NEW_TEMP = 56
 
 
+# The payload tuple: args, errno, strerror, filename, filename2 and
+# characters_written. NULL is an unset field.
+_OS_PAYLOAD_FIELDS = 6
+_OS_FIELD_WRITTEN = 5
+
+
+def _os_error_written_object(source, destination) -> int:
+    """Store the int characters_written keeps for the object in slot
+    ``source`` into the empty slot ``destination``; 0 with an exception.
+    -1 stands for "not set", as in CPython."""
+    written: int = py_index_ssize(load_ptr(source, 0))
+    if py_err_occurred():
+        return 0
+    if written == -1:
+        return 1
+    store_ptr(destination, 0, py_int_from_i64(written))
+    return 0 if ptr_is_null(load_ptr(destination, 0)) else 1
+
+
 def _os_error_argument(borrowed, owned, index: int, destination: int) -> int:
     store_ptr(owned, destination, py_tuple_get(load_ptr(borrowed, 0), index))
     return 0 if ptr_is_null(load_ptr(owned, destination)) else 1
@@ -1253,15 +1272,13 @@ def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
             if _os_error_argument(borrowed, owned, 2, _OS_NEW_FILENAME) == 0:
                 return 0
             filename_slot = ptr_add(owned, _OS_NEW_FILENAME)
-            filename = pcc_gc_load_ptr(null(), filename_slot)
-            filename_tag: int = _type_of(filename)
-            numeric_written: int = kind == 43 and (
-                filename_tag == PY_TYPE_INT or filename_tag == PY_TYPE_BOOL
-                or filename_tag == PY_TYPE_FLOAT or filename_tag == PY_TYPE_COMPLEX)
-            if ptr_eq(filename, global_load_ptr("py_None")) or numeric_written:
-                # BlockingIOError's numeric third argument is not a filename.
-                # characters_written remains outside this metadata-only slice;
-                # keep the full args and the existing absent-filename behavior.
+            if ptr_eq(pcc_gc_load_ptr(null(), filename_slot), global_load_ptr("py_None")):
+                pcc_gc_store_root(filename_slot, null())
+            elif kind == 43 and py_number_check(load_ptr(filename_slot, 0)) != 0:
+                # A BlockingIOError's numeric third argument is the number of
+                # characters written, not a filename; args keep every value.
+                if _os_error_written_object(filename_slot, ptr_add(owned, _OS_NEW_TEMP)) == 0:
+                    return 0
                 pcc_gc_store_root(filename_slot, null())
             else:
                 if count == 5:
@@ -1280,10 +1297,12 @@ def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
                     pcc_gc_load_ptr(null(), ptr_add(owned, _OS_NEW_TEMP)))
                 pcc_py_gc_minor_graph_unlock()
                 pcc_gc_store_root(ptr_add(owned, _OS_NEW_TEMP), null())
-    store_ptr(owned, _OS_NEW_PAYLOAD, py_tuple_new(5))
+    store_ptr(owned, _OS_NEW_PAYLOAD, py_tuple_new(_OS_PAYLOAD_FIELDS))
     if ptr_is_null(load_ptr(owned, _OS_NEW_PAYLOAD)):
         return 0
     _unicode_tuple_put(owned, _OS_NEW_PAYLOAD, 0, _OS_NEW_ARGS)
+    if not ptr_is_null(pcc_gc_load_ptr(null(), ptr_add(owned, _OS_NEW_TEMP))):
+        _unicode_tuple_put(owned, _OS_NEW_PAYLOAD, _OS_FIELD_WRITTEN, _OS_NEW_TEMP)
     index: int = 1
     while index < 5:
         field: int = _OS_NEW_ERRNO + (index - 1) * 8
@@ -1329,7 +1348,7 @@ def _os_error_prepare_payload(borrowed, owned) -> int:
         return 0
     if count != 0:
         _unicode_tuple_put(owned, 16, 0, 24)
-    store_ptr(owned, 8, py_tuple_new(5))
+    store_ptr(owned, 8, py_tuple_new(_OS_PAYLOAD_FIELDS))
     if ptr_is_null(load_ptr(owned, 8)):
         return 0
     _unicode_tuple_put(owned, 8, 0, 16)
@@ -1354,9 +1373,19 @@ def _os_error_prepare_payload(borrowed, owned) -> int:
     return 1
 
 
+def _os_error_written_is_set(error) -> int:
+    if (load_i32(error, 12) & PY_FLAG_EXC_OS_PAYLOAD) == 0:
+        return 0
+    return (py_os_error_fields_present(error) >> _OS_FIELD_WRITTEN) & 1
+
+
 @c_abi_export("py_os_error_get_field")
 def py_os_error_get_field(error, index: int):
-    # Caller dispatches only an OSError. Uninitialized optional fields are None.
+    # Caller dispatches only an OSError. Uninitialized optional fields are
+    # None; reading an unset characters_written is an AttributeError.
+    if index == _OS_FIELD_WRITTEN and _os_error_written_is_set(error) == 0:
+        py_raise_owned(py_exc_new(6, cstr("characters_written")))
+        return null()
     if (load_i32(error, 12) & PY_FLAG_EXC_OS_PAYLOAD) == 0:
         value = global_load_ptr("py_None")
         py_incref(value)
@@ -1366,6 +1395,10 @@ def py_os_error_get_field(error, index: int):
 
 @c_abi_export("py_os_error_set_field")
 def py_os_error_set_field(error, index: int, value) -> int:
+    """Set payload field ``index``; NULL ``value`` unsets it, as ``del`` does."""
+    if index == _OS_FIELD_WRITTEN and ptr_is_null(value) and _os_error_written_is_set(error) == 0:
+        py_raise_owned(py_exc_new(6, cstr("characters_written")))
+        return -1
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, error)
     store_ptr(borrowed, 8, value)
@@ -1384,6 +1417,8 @@ def py_os_error_set_field(error, index: int, value) -> int:
             store_ptr(owned, 8, py_tuple_from_splat(load_ptr(source, 0)))
             if ptr_is_null(load_ptr(owned, 8)):
                 ok = 0
+    if ok != 0 and index == _OS_FIELD_WRITTEN and ptr_is_null(value) == 0:
+        ok = _os_error_written_object(ptr_add(borrowed, 8), ptr_add(owned, 8))
     if ok != 0:
         plan = stack_alloc(128)
         pcc_gc_store_ptr_plan_init(plan, null(), pcc_gc_backend())
@@ -1393,7 +1428,7 @@ def py_os_error_set_field(error, index: int, value) -> int:
         error = pcc_gc_load_ptr(null(), borrowed)
         payload = pcc_gc_load_ptr(error, ptr_add(error, 24))
         replacement = pcc_gc_load_ptr(null(), ptr_add(borrowed, 8))
-        if index == 0:
+        if index == 0 or index == _OS_FIELD_WRITTEN:
             replacement = pcc_gc_load_ptr(null(), ptr_add(owned, 8))
         pcc_gc_store_ptr_plan_commit_locked(plan, payload, ptr_add(payload, PYTUPLEOBJECT_ITEMS_OFFSET + index * 8), replacement)
         pcc_py_gc_minor_graph_unlock()
@@ -1413,7 +1448,7 @@ def py_os_error_fields_present(error) -> int:
     payload = pcc_gc_load_ptr(error, ptr_add(error, 24))
     present: int = 0
     index: int = 1
-    while index < 5:
+    while index < _OS_PAYLOAD_FIELDS:
         if ptr_is_null(pcc_gc_load_ptr(payload, ptr_add(payload, PYTUPLEOBJECT_ITEMS_OFFSET + index * 8))) == 0:
             present = present | (1 << index)
         index = index + 1

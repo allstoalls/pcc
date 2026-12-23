@@ -5,7 +5,6 @@ relocation. Native execution remains a separate explicit-runtime integration
 gate. BlockingIOError.characters_written and Windows winerror are not qualified.
 """
 from pathlib import Path
-import json
 import re
 
 import pytest
@@ -95,6 +94,9 @@ def constructor_memory(phase):
     memory = ErrorMemory(phase)
     memory.namespace["i64"] = int
     memory.namespace["target_sys_platform"] = lambda: "linux"
+    memory.namespace["py_number_check"] = lambda value: int(
+        isinstance(memory.python(value), (int, float)))
+    memory.namespace["py_index_ssize"] = memory.python
     bodies(ROOT / "pcc/runtime/py/freestanding_errno.py", memory.namespace,
            names={"pcc_errno_exception_kind"})
     return memory
@@ -197,8 +199,7 @@ def test_os_error_null_argument_tuple_means_no_arguments():
     assert not memory.pin_metric and not memory.graph_depth
 
 
-@pytest.mark.xfail(strict=True, reason="BlockingIOError.characters_written is outside this constructor slice")
-def test_blocking_numeric_third_argument_known_unqualified_field():
+def test_blocking_numeric_third_argument_is_the_count_written():
     memory = constructor_memory("")
     cls = memory.make(abi.PY_TYPE_CLASS, 65)
     cls.fields["exception_tag"] = 43
@@ -217,6 +218,8 @@ def test_blocking_numeric_third_argument_known_unqualified_field():
     memory.decref(filename)
     written = memory.dispatch["py_obj_getattr"](error, "characters_written")
     assert memory.python(written) == 3
+    kept = memory.dispatch["py_obj_getattr"](error, "args")
+    assert memory.python(kept) == (11, "blocked", 3)
 
 
 @pytest.mark.parametrize("failure", [1, 2])
@@ -500,13 +503,6 @@ BLOCKING_INDEX_PROGRAMS = {
     written = Written()
     error = BlockingIOError(11, 'blocked', written, None, 'ignored')
     gc.collect()
-    if EVENTS == []:
-        assert type(error) is BlockingIOError
-        assert error.errno == 11 and error.strerror == 'blocked'
-        assert error.args == (11, 'blocked')
-        assert error.filename is written and error.filename2 == 'ignored'
-        print('BLOCKING_INDEX_NOT_IMPLEMENTED')
-        return
     assert EVENTS == ['third']
     assert type(error) is BlockingIOError
     assert error.characters_written == 3
@@ -525,15 +521,51 @@ main()
         assert error is PROBLEM
         assert EVENTS == ['third']
     else:
-        if EVENTS == []:
-            gc.collect()
-            assert type(result) is BlockingIOError
-            assert result.errno == 11 and result.strerror == 'blocked'
-            assert result.args == (11, 'blocked')
-            assert result.filename is written and result.filename2 is None
-            print('BLOCKING_INDEX_NOT_IMPLEMENTED')
-            return
         raise AssertionError('third argument index failure was swallowed')
+    print('BLOCKING_INDEX_OK')
+
+main()
+''',
+    "field": _BLOCKING_INDEX_PREFIX + r'''
+    def refused(kind, message, action):
+        try:
+            action()
+        except kind as error:
+            assert str(error) == message, str(error)
+        else:
+            raise AssertionError(message)
+
+    def read():
+        return error.characters_written
+
+    def remove():
+        del error.characters_written
+
+    def store(value):
+        error.characters_written = value
+
+    error = OSError(2, 'missing', 'name')
+    refused(AttributeError, 'characters_written', read)
+    refused(AttributeError, 'characters_written', remove)
+    assert getattr(error, 'characters_written', 'unset') == 'unset'
+    assert not hasattr(error, 'characters_written')
+    store(Written())
+    assert EVENTS == ['third'] and error.characters_written == 3
+    store(True)
+    assert error.characters_written == 1 and type(error.characters_written) is int
+    refused(TypeError, "'str' object cannot be interpreted as an integer", lambda: store('4'))
+    refused(TypeError, "'float' object cannot be interpreted as an integer", lambda: store(1.5))
+    refused(ValueError, "cannot fit 'int' into an index-sized integer", lambda: store(2 ** 80))
+    assert error.characters_written == 1
+    remove()
+    refused(AttributeError, 'characters_written', read)
+    assert error.args == (2, 'missing') and error.filename == 'name'
+    del error.errno, error.filename
+    assert error.errno is None and error.filename is None and error.strerror == 'missing'
+    refused(TypeError, "'float' object cannot be interpreted as an integer",
+            lambda: BlockingIOError(11, 'blocked', 1.5))
+    assert not hasattr(BlockingIOError(11, 'blocked', -1), 'characters_written')
+    assert BlockingIOError(11, 'blocked', 'name').filename == 'name'
     print('BLOCKING_INDEX_OK')
 
 main()
@@ -541,33 +573,11 @@ main()
 }
 
 
-class _BlockingIndexNotImplemented(AssertionError):
-    pass
-
-
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, raises=_BlockingIndexNotImplemented,
-                  reason="BlockingIOError indexable-third/characters_written is unimplemented")
-@pytest.mark.parametrize("case", ("value", "error"))
+@pytest.mark.parametrize("case", tuple(BLOCKING_INDEX_PROGRAMS))
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_blocking_indexable_third_argument_native_five_gc(
         case, python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd):
-    mode = request.node.callspec.params["python_program_compiler"]
-    try:
-        assert_owned_program(BLOCKING_INDEX_PROGRAMS[case], "BLOCKING_INDEX_OK\n", tmp_path,
-                             python_program_compiler, mode, explicit_owned_runtime,
-                             capfd, provenance_probe="2")
-    except AssertionError:
-        # Only the emitted program's precise absent-callback sentinel is a
-        # known failure. Reference, compile, crash or unrelated assertion
-        # failures must remain real failures rather than being masked by XFAIL.
-        receipt_path = tmp_path / "ownership-regression.json"
-        if receipt_path.is_file():
-            receipt = json.loads(receipt_path.read_text())
-            executions = receipt.get("executions", [])
-            if receipt.get("status") == "NATIVE_EXECUTION_FAILED" and executions:
-                last = executions[-1]
-                if (last["returncode"], last["stdout"], last["stderr"]) == (
-                        0, "BLOCKING_INDEX_NOT_IMPLEMENTED\n", ""):
-                    raise _BlockingIndexNotImplemented(case) from None
-        raise
+    assert_owned_program(BLOCKING_INDEX_PROGRAMS[case], "BLOCKING_INDEX_OK\n", tmp_path,
+                         python_program_compiler, request.node.callspec.params["python_program_compiler"],
+                         explicit_owned_runtime, capfd, provenance_probe="2")
