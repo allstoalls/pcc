@@ -526,6 +526,8 @@ class LambdaHelperLoweringMixin:
         # fresh never-set flag and leaked the last element.
         saved_ownership_state = _swap_in_fresh_ownership_state(self)
         saved_adapter_scope = getattr(self, "_lambda_adapter_root_scope", None)
+        saved_locals_scope = getattr(self, "_lambda_locals_scope", None)
+        self._lambda_locals_scope = (adapter, tuple(param_names), tuple(free_var_names), expr.body)
         saved_enclosing_qualname = self._lambda_enclosing_qualname
 
         entry = adapter.append_basic_block(name="entry")
@@ -630,6 +632,7 @@ class LambdaHelperLoweringMixin:
                 self.current_function = saved_current_fn
                 self.current_func_def = saved_current_fd
                 self._lambda_enclosing_qualname = saved_enclosing_qualname
+                self._lambda_locals_scope = saved_locals_scope
                 self._ir_builder_env_flags = saved_ir_builder_flags
                 self.loop_stack = saved_loops
                 self._current_entry_block = saved_entry_block
@@ -727,6 +730,7 @@ class LambdaHelperLoweringMixin:
                 self.current_function = saved_current_fn
                 self.current_func_def = saved_current_fd
                 self._lambda_enclosing_qualname = saved_enclosing_qualname
+                self._lambda_locals_scope = saved_locals_scope
                 self._ir_builder_env_flags = saved_ir_builder_flags
                 self.loop_stack = saved_loops
                 self._current_entry_block = saved_entry_block
@@ -751,6 +755,7 @@ class LambdaHelperLoweringMixin:
         self.current_function = saved_current_fn
         self.current_func_def = saved_current_fd
         self._lambda_enclosing_qualname = saved_enclosing_qualname
+        self._lambda_locals_scope = saved_locals_scope
         self._ir_builder_env_flags = saved_ir_builder_flags
         self.loop_stack = saved_loops
         self._current_entry_block = saved_entry_block

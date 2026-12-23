@@ -120,6 +120,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     body_list: list = []
     idx = 0
     for s in mod.body:
+        L.generator_functions = []
         try:
             lifted = L.lift_stmt(s)
         except LiftError as ex:
@@ -156,8 +157,10 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
                 + " in "
                 + filename
             )
+        body_list.append(L.generator_functions)
         body_list.append(lifted)
         idx += 1
+    L.generator_functions = None
     body = tuple(body_list)
     # Flatten any lists (chained-assignment fanout etc.).
     flat: list[pa.Stmt] = []
@@ -248,6 +251,14 @@ class _Lifter:
         self.dataclass_imports = DataclassImports()
         self.module_classes: set[str] = set()
         self.dataclass_scopes: list[int] = []
+        # Generator functions made for the generator expressions of the
+        # statement being lifted, to be placed in front of it. None where no
+        # definition can be placed: a lambda or comprehension body and the
+        # class scope.
+        self.generator_functions = None
+        self.generator_count = 0
+        # Walruses and awaits lifted so far (_generator_call).
+        self.scope_escapes = 0
 
     def enter_marker_scope(self, statements, is_class: bool, params) -> None:
         """Record the names that one scope binds before lifting its body.
@@ -331,7 +342,10 @@ class _Lifter:
     def _lift_stmt_list(self, body) -> tuple[pa.Stmt, ...]:
         out: list[pa.Stmt] = []
         idx = 0
+        enclosing_functions = self.generator_functions
+        in_class_scope = self.marker_scopes[len(self.marker_scopes) - 1][0]
         for b in body:
+            self.generator_functions = None if in_class_scope else []
             try:
                 lifted = self.lift_stmt(b)
             except Exception as ex:
@@ -353,11 +367,14 @@ class _Lifter:
                     + " in "
                     + self.filename
                 )
+            if self.generator_functions:
+                out.extend(self.generator_functions)
             if isinstance(lifted, list):
                 out.extend(lifted)
             else:
                 out.append(lifted)
             idx += 1
+        self.generator_functions = enclosing_functions
         return tuple(out)
 
     # ------------------------------------------------------------------ spans
@@ -1154,6 +1171,7 @@ class _Lifter:
         args: list[pa.Expr] = []
         kwargs: list[tuple[str, pa.Expr]] = []
         operand_order: list[tuple[str, int]] = []
+        consumed = _consumes_its_iterable(e.func)
         for a in e.args:
             if isinstance(a, tuple) and len(a) == 4 and a[0] == "__pcc_kwarg__":
                 kwargs.append((a[1], self.lift_expr(a[2])))
@@ -1165,7 +1183,10 @@ class _Lifter:
                 operand_order.append(("kw", len(kwargs) - 1))
             elif isinstance(a, pp._Starred):
                 # Starred passes through as a Name("*<arg>") sentinel.
-                inner = self.lift_expr(a.value)
+                if isinstance(a.value, pp._Comp):
+                    inner = self._e_Comp(a.value, True)
+                else:
+                    inner = self.lift_expr(a.value)
                 args.append(
                     pa.Call(
                         self._span(e.line),
@@ -1182,7 +1203,7 @@ class _Lifter:
                 except AttributeError:
                     a_name = ""
                 if isinstance(a, pp._Comp) or a_name == "_Comp":
-                    args.append(self._e_Comp(a))
+                    args.append(self._e_Comp(a, consumed))
                 else:
                     args.append(self.lift_expr(a))
                 operand_order.append(("arg", len(args) - 1))
@@ -1275,11 +1296,98 @@ class _Lifter:
         for p in e.params:
             arg_list.append(self._lift_arg(p))
         args = tuple(arg_list)
-        return pa.Lambda(self._espan(e), _DYN, args, self.lift_expr(e.body))
+        enclosing_functions = self.generator_functions
+        self.generator_functions = None
+        body = self.lift_expr(e.body)
+        self.generator_functions = enclosing_functions
+        return pa.Lambda(self._espan(e), _DYN, args, body)
 
-    def _e_Comp(self, e: pp._Comp) -> pa.Call:
+    def _e_Comp(self, e: pp._Comp, consumed: bool = False) -> pa.Call:
         # No first-class comprehension node — lower to a sentinel Call
         # so the lowering stage can rewrite to an explicit loop.
+        # ``consumed`` says that the code around a generator expression reads
+        # all of its values at once and never sees the generator.
+        if e.kind == "gen" and not consumed and self.generator_functions is not None:
+            escapes = self.scope_escapes
+            functions = list(self.generator_functions)
+            generator = self._generator_call(e)
+            if self.scope_escapes == escapes:
+                return generator
+            self.generator_functions = functions
+        enclosing_functions = self.generator_functions
+        self.generator_functions = None
+        result = self._comprehension_loop(e, enclosing_functions)
+        self.generator_functions = enclosing_functions
+        return result
+
+    def _generator_call(self, e: pp._Comp) -> pa.Call:
+        """A generator expression as the call of a generator function.
+
+        ``(elt for x in xs if cond)`` is ``<genexpr>(iter(xs))`` with
+
+            def <genexpr>(iterator):
+                for x in iterator:
+                    if cond:
+                        yield elt
+
+        placed in front of the statement. As in Python the first iterable is
+        evaluated at once and everything else while the generator runs. A
+        walrus binds in the enclosing function and an await makes the
+        generator asynchronous: _e_Comp keeps the loop for those.
+        """
+        span = self._espan(e)
+        self.generator_count += 1
+        name = "__pcc_genexpr" + str(self.generator_count) + "__"
+        first = pa.Call(
+            span, _DYN, pa.Name(span, _DYN, "iter"), (self.lift_expr(e.generators[0][1]),), (),
+            builtin_callee=True,
+        )
+        enclosing_functions = self.generator_functions
+        body = self._generator_clauses(e, 0, name + "iterator")
+        self.generator_functions = enclosing_functions
+        self.generator_functions.append(
+            pa.FuncDef(
+                span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
+                source_name="<genexpr>",
+            )
+        )
+        return pa.Call(span, _DYN, pa.Name(span, _DYN, name), (first,), ())
+
+    def _generator_clauses(self, e: pp._Comp, index: int, iterator: str) -> tuple[pa.Stmt, ...]:
+        self.generator_functions = []
+        if index == len(e.generators):
+            span = self._espan(e)
+            value = self.lift_expr(e.elt)
+            produce = pa.Call(span, _DYN, pa.Name(span, _DYN, "_yield"), (value,), ())
+            return tuple(self.generator_functions) + (pa.ExprStmt(span, produce),)
+        clause = e.generators[index]
+        # A failing iteration is reported at the iterable. The span also names
+        # the loop's slot in the generator frame, so two loops never share one.
+        span = self._espan(clause[1])
+        if clause[1].col < 0:
+            span = pa.SourceSpan(self.filename, e.line, index + 1, e.line, index + 1)
+        if index == 0:
+            iterable = pa.Name(span, _DYN, iterator)
+        else:
+            iterable = self.lift_expr(clause[1])
+        target = self.lift_expr(clause[0])
+        functions = tuple(self.generator_functions)
+        body = self._generator_conditions(e, index, 0, iterator)
+        return functions + (pa.For(span, target, iterable, body),)
+
+    def _generator_conditions(
+        self, e: pp._Comp, index: int, position: int, iterator: str
+    ) -> tuple[pa.Stmt, ...]:
+        conditions = e.generators[index][2]
+        if position == len(conditions):
+            return self._generator_clauses(e, index + 1, iterator)
+        self.generator_functions = []
+        condition = self.lift_expr(conditions[position])
+        functions = tuple(self.generator_functions)
+        body = self._generator_conditions(e, index, position + 1, iterator)
+        return functions + (pa.If(self._espan(conditions[position]), condition, body),)
+
+    def _comprehension_loop(self, e: pp._Comp, enclosing_functions) -> pa.Call:
         span = self._espan(e)
         sym = {
             "list": "_list_comp",
@@ -1309,6 +1417,11 @@ class _Lifter:
             target = gen[0]
             it = gen[1]
             ifs = gen[2]
+            # The first iterable is evaluated in the enclosing scope.
+            if not gens:
+                self.generator_functions = enclosing_functions
+            iterable = self.lift_expr(it)
+            self.generator_functions = None
             if_list = []
             for i in ifs:
                 if_list.append(self.lift_expr(i))
@@ -1318,7 +1431,7 @@ class _Lifter:
                 pa.Name(span, _DYN, "_gen_clause"),
                 (
                     self.lift_expr(target),
-                    self.lift_expr(it),
+                    iterable,
                     pa.TupleExpr(span, _DYN, tuple(if_list)),
                 ),
                 (),
@@ -1335,6 +1448,7 @@ class _Lifter:
 
     def _e_Await(self, e: pp._Await) -> pa.Call:
         span = self._espan(e)
+        self.scope_escapes += 1
         return pa.Call(
             span, _DYN, pa.Name(span, _DYN, "__await__"), (self.lift_expr(e.value),), ()
         )
@@ -1352,6 +1466,7 @@ class _Lifter:
     def _e_Assign(self, e: pp._Assign) -> pa.Expr:
         # Walrus / inline assignment in expression position.
         span = self._espan(e)
+        self.scope_escapes += 1
         return pa.Call(
             span,
             _DYN,
@@ -1359,6 +1474,23 @@ class _Lifter:
             (self.lift_expr(e.target), self.lift_expr(e.value)),
             (),
         )
+
+
+# Callables that read an iterable argument to its end, or for all, any and next
+# as far as they need, and never let the program see it.
+_CONSUMING_BUILTINS = frozenset((
+    "all", "any", "bytearray", "bytes", "dict", "frozenset", "list", "max", "min", "next", "set",
+    "sorted", "sum", "tuple",
+))
+_CONSUMING_METHODS = frozenset(("extend", "join", "update"))
+
+
+def _consumes_its_iterable(func) -> bool:
+    if isinstance(func, pp._Name):
+        return _node_ident(func) in _CONSUMING_BUILTINS
+    if isinstance(func, pp._Attr):
+        return _node_attr_name(func) in _CONSUMING_METHODS
+    return False
 
 
 # Map a lifted type-expression AST node to a pcc ``Type``. Best effort;

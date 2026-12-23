@@ -272,9 +272,22 @@ class PrintLoweringMixin:
             ctx = self._generator_ctx_stack[-1]
             hidden = self._generator_print_args_name(call)
             frame_entry = ctx["frame_slots"].get(hidden)
-            if frame_entry is None:
-                raise RuntimeError("generator print missing persisted args slot")
-            tup_frame_slot = frame_entry[1]
+            if frame_entry is not None:
+                tup_frame_slot = frame_entry[1]
+            else:
+                # Only a print statement has a frame slot. A print inside an
+                # expression keeps its tuple in a temporary root, which does
+                # not survive a suspension of the generator.
+                suspends = False
+                for operand in call.args:
+                    suspends = suspends or self._generator_expr_may_suspend(operand)
+                for option in call.kwargs:
+                    suspends = suspends or self._generator_expr_may_suspend(option[1])
+                if suspends:
+                    raise NotImplementedError(
+                        "print() inside an expression with an argument that suspends the generator"
+                    )
+        if tup_frame_slot is not None:
             self.builder.call(
                 self.runtime["pcc_gc_store_root"],
                 [

@@ -35,7 +35,9 @@ class IteratorBuiltinLoweringMixin:
         self._cpy_operand_cleanup_block = self._try_err_block
 
     def _maybe_emit_iter_builtin(self, expr: Call) -> Optional[ir.Value]:
-        if self._iterator_builtin_is_shadowed("iter") or expr.kwargs or not (1 <= len(expr.args) <= 2):
+        if expr.kwargs or not (1 <= len(expr.args) <= 2):
+            return None
+        if not expr.builtin_callee and self._iterator_builtin_is_shadowed("iter"):
             return None
         if len(expr.args) == 1:
             # py_obj_iter returns a NEW owner, including when __iter__ returns
