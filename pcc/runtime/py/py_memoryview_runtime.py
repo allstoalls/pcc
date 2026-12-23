@@ -34,6 +34,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYMEMORYVIEWOBJECT_BUFFER_OFFSET,
     PYMEMORYVIEWOBJECT_DIMS_OFFSET,
     PYMEMORYVIEWOBJECT_EXPORTS_OFFSET,
+    PYMEMORYVIEWOBJECT_HASH_OFFSET,
     PYMEMORYVIEWOBJECT_FORMAT_OFFSET,
     PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET,
     PYMEMORYVIEWOBJECT_NBYTES_OFFSET,
@@ -193,6 +194,24 @@ def _tag(value) -> int:
     return load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 
 
+# A conditional expression over raw pointers retains the selected one as an
+# object, so this module selects pointers with statements.
+
+
+def _str_payload(value):
+    """The exact str a str (sub)class instance holds, borrowed, or NULL."""
+    if is_tagged_int(value) != 0:
+        return null()
+    return py_str_payload(value)
+
+
+def _bytes_payload(value):
+    """The exact bytes a bytes (sub)class instance holds, borrowed, or NULL."""
+    if is_tagged_int(value) != 0:
+        return null()
+    return py_bytes_payload(value)
+
+
 def _raise(kind: int, message):
     py_raise_owned(py_exc_new(kind, message))
     return null()
@@ -297,6 +316,7 @@ def _new(base, ndim: int, itemsize: int, text, readonly: int):
     store_i64(view, PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET, itemsize)
     store_i32(view, PYMEMORYVIEWOBJECT_READONLY_OFFSET, readonly)
     store_i32(view, PYMEMORYVIEWOBJECT_NDIM_OFFSET, ndim)
+    store_i64(view, PYMEMORYVIEWOBJECT_HASH_OFFSET, -1)
     index: int = 0
     while load_i8(text, index) != 0 and index < 7:
         store_i8(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET + index, load_i8(text, index))
@@ -332,7 +352,7 @@ def py_memoryview_new(source):
         # A bytes subclass instance exports the buffer of the exact bytes it
         # holds. The view's base is that bytes, so its .obj is the held
         # bytes, not the instance CPython gives.
-        held = null() if is_tagged_int(source) != 0 else py_bytes_payload(source)
+        held = _bytes_payload(source)
         if ptr_is_null(held) != 0:
             return py_raise_type_named_error(
                 cstr("memoryview: a bytes-like object is required, not '"), source, cstr("'"))
@@ -361,7 +381,10 @@ def py_memoryview_release(view) -> int:
         message = stack_alloc(80)
         at: int = _append(message, 0, cstr("memoryview has "))
         at = _append_decimal(message, at, exports)
-        _append(message, at, cstr(" exported buffer") if exports == 1 else cstr(" exported buffers"))
+        if exports == 1:
+            _append(message, at, cstr(" exported buffer"))
+        else:
+            _append(message, at, cstr(" exported buffers"))
         return _fail(_EXC_BUFFER_ERROR, message)
     slot = ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET)
     base = pcc_gc_load_ptr(view, slot)
@@ -430,7 +453,9 @@ def _is_contiguous(view, fortran: int) -> int:
     expected: int = itemsize
     step: int = 0
     while step < ndim:
-        dim: int = step if fortran != 0 else ndim - 1 - step
+        dim: int = step
+        if fortran == 0:
+            dim = ndim - 1 - step
         length: int = load_i64(shape, dim * _WORD)
         if length > 1 and load_i64(strides, dim * _WORD) != expected:
             return 0
@@ -650,7 +675,9 @@ def _code(text) -> int:
 
 def _bare(text):
     """``text`` without the optional '@'."""
-    return ptr_add(text, 1) if load_i8(text, 0) == _F_NATIVE else text
+    if load_i8(text, 0) == _F_NATIVE:
+        return ptr_add(text, 1)
+    return text
 
 
 def _format_size(text) -> int:
@@ -746,9 +773,14 @@ def _widen(bits: int, exponent_bits: int, fraction_bits: int) -> float:
         # Zero or subnormal: fraction * 2**(1 - bias - fraction_bits).
         unit: float = _double_of_bits((1023 + 1 - bias - fraction_bits) << 52)
         value: float = i64_to_float(fraction) * unit
-        return 0.0 - value if sign != 0 and fraction != 0 else (
-            _double_of_bits(logical_shift_left_i64(1, 63)) if sign != 0 else value)
-    wide: int = 2047 if exponent == largest else exponent - bias + 1023
+        if sign == 0:
+            return value
+        if fraction == 0:
+            return _double_of_bits(logical_shift_left_i64(1, 63))
+        return 0.0 - value
+    wide: int = 2047
+    if exponent != largest:
+        wide = exponent - bias + 1023
     return _double_of_bits(
         logical_shift_left_i64(sign, 63) | (wide << 52) | (fraction << (52 - fraction_bits)))
 
@@ -905,7 +937,7 @@ def _pack(text, itemsize: int, value, out) -> int:
     if code == _F_CHAR:
         held = value
         if _tag(value) != PY_TYPE_BYTES:
-            held = null() if is_tagged_int(value) != 0 else py_bytes_payload(value)
+            held = _bytes_payload(value)
         if ptr_is_null(held) != 0:
             return _format_error(_EXC_TYPE_ERROR, cstr("memoryview: invalid type for format '"), text)
         if py_bytes_len(held) != 1:
@@ -1026,7 +1058,9 @@ def _is_slice_tuple(key) -> int:
     position: int = 0
     while position < count:
         item = py_tuple_get(key, position)
-        accepted: int = 0 if is_tagged_int(item) != 0 else py_obj_is_slice(item)
+        accepted: int = 0
+        if is_tagged_int(item) == 0:
+            accepted = py_obj_is_slice(item)
         py_decref(item)
         if accepted == 0:
             return 0
@@ -1131,7 +1165,9 @@ def _clip(position: int, length: int, step: int) -> int:
             return -1 if step < 0 else 0
         return position
     if position >= length:
-        return length - 1 if step < 0 else length
+        if step < 0:
+            return length - 1
+        return length
     return position
 
 
@@ -1150,10 +1186,15 @@ def py_memoryview_slice(view, lo, hi, step):
         return _raise(_EXC_VALUE_ERROR, cstr("slice step cannot be zero"))
     if stride < 0 - _MAX_SSIZE:
         stride = 0 - _MAX_SSIZE
-    first: int = py_slice_index_i64(lo, _MAX_SSIZE if stride < 0 else 0)
+    lowest: int = 0
+    highest: int = _MAX_SSIZE
+    if stride < 0:
+        lowest = _MAX_SSIZE
+        highest = 0 - _MAX_SSIZE - 1
+    first: int = py_slice_index_i64(lo, lowest)
     if py_err_occurred() != 0:
         return null()
-    last: int = py_slice_index_i64(hi, 0 - _MAX_SSIZE - 1 if stride < 0 else _MAX_SSIZE)
+    last: int = py_slice_index_i64(hi, highest)
     if py_err_occurred() != 0 or _live(view) != 0:
         return null()
     length: int = load_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET)
@@ -1390,7 +1431,11 @@ def py_memoryview_equal(left, right) -> int:
 @c_abi_export("py_memoryview_hash")
 def py_memoryview_hash(view) -> int:
     """hash(view) == hash(view.tobytes()) for a read-only byte view
-    (memory_hash); -1 with ValueError otherwise."""
+    (memory_hash); -1 with ValueError otherwise. A hash taken before
+    release() stays valid."""
+    known: int = load_i64(view, PYMEMORYVIEWOBJECT_HASH_OFFSET)
+    if known != -1:
+        return known
     if _live(view) != 0:
         return -1
     if _readonly(view) == 0:
@@ -1404,6 +1449,7 @@ def py_memoryview_hash(view) -> int:
         return -1
     result: int = py_obj_hash(held)
     py_decref(held)
+    store_i64(view, PYMEMORYVIEWOBJECT_HASH_OFFSET, result)
     return result
 
 
@@ -1435,7 +1481,7 @@ def _tobytes_member(view, order):
         return null()
     fortran: int = 0
     if _tag(order) != PY_TYPE_NONE:
-        text = null() if is_tagged_int(order) != 0 else py_str_payload(order)
+        text = _str_payload(order)
         if ptr_is_null(text) != 0:
             return py_raise_type_named_error(
                 cstr("tobytes() argument 'order' must be str or None, not "), order, cstr(""))
@@ -1466,11 +1512,15 @@ def _is_byte_format(text) -> int:
 
 
 def _shape_length(shape) -> int:
-    return py_list_len(shape) if _tag(shape) == PY_TYPE_LIST else py_tuple_len(shape)
+    if _tag(shape) == PY_TYPE_LIST:
+        return py_list_len(shape)
+    return py_tuple_len(shape)
 
 
 def _shape_item(shape, index: int):
-    return py_list_get(shape, index) if _tag(shape) == PY_TYPE_LIST else py_tuple_get(shape, index)
+    if _tag(shape) == PY_TYPE_LIST:
+        return py_list_get(shape, index)
+    return py_tuple_get(shape, index)
 
 
 def _read_shape(shape, ndim: int, itemsize: int, lengths) -> int:
@@ -1515,7 +1565,7 @@ def _cast_member(view, format_, shape):
     one and several dimensions. ``shape`` is NULL when omitted."""
     if _live(view) != 0:
         return null()
-    text = null() if is_tagged_int(format_) != 0 else py_str_payload(format_)
+    text = _str_payload(format_)
     if ptr_is_null(text) != 0:
         return py_raise_type_named_error(cstr("cast() argument 'format' must be str, not "), format_, cstr(""))
     if py_memoryview_is_contiguous(view) == 0:
@@ -1810,7 +1860,9 @@ def py_memoryview_member_signature(operation: int):
     signature = py_member_signature_new(_formal_count(operation))
     if ptr_is_null(signature) != 0:
         return null()
-    receiver = cstr("cls") if operation == _VIEW_CLASS_GETITEM else cstr("self")
+    receiver = cstr("self")
+    if operation == _VIEW_CLASS_GETITEM:
+        receiver = cstr("cls")
     status: int = py_member_formal(signature, 0, receiver, _SIG_POSITIONAL_ONLY, null())
     if operation == _VIEW_TOBYTES:
         status = status | _default_formal(
@@ -1882,7 +1934,9 @@ def _compare_member(operation: int, view, value):
         if equal < 0:
             return null()
         if equal != 2:
-            return _bool(equal if operation == _VIEW_EQ else 1 - equal)
+            if operation == _VIEW_NE:
+                equal = 1 - equal
+            return _bool(equal)
     result = global_load_ptr("py_NotImplemented")
     py_incref(result)
     return result
@@ -1905,8 +1959,10 @@ def _call(operation: int, view, args, first):
         return _tolist(view, 0, _start(view))
     if operation == _VIEW_CAST:
         shape = py_tuple_get(args, 2)
-        omitted: int = ptr_eq(shape, _no_shape())
-        result = _cast_member(view, first, null() if omitted != 0 else shape)
+        given = shape
+        if ptr_eq(shape, _no_shape()) != 0:
+            given = null()
+        result = _cast_member(view, first, given)
         py_decref(shape)
         return result
     if operation == _VIEW_TOREADONLY:
@@ -1936,9 +1992,13 @@ def _call(operation: int, view, args, first):
         value = py_tuple_get(args, 2)
         stored: int = py_memoryview_setitem(view, first, value)
         py_decref(value)
-        return null() if stored != 0 else _none()
+        if stored != 0:
+            return null()
+        return _none()
     if operation == _VIEW_DELITEM:
-        return null() if py_memoryview_setitem(view, first, null()) != 0 else _none()
+        if py_memoryview_setitem(view, first, null()) != 0:
+            return null()
+        return _none()
     if operation >= _VIEW_EQ and operation <= _VIEW_GE:
         return _compare_member(operation, view, first)
     if operation == _VIEW_HASH:

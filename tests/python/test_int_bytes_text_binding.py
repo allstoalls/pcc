@@ -65,6 +65,8 @@ class _IntTextModel:
             "py_obj_type_tag": self.tag,
             "is_tagged_int": lambda value: int(type(value) is int),
             "py_bytes_data_ptr": self.payload,
+            "py_memoryview_is_contiguous": lambda _view: 1,
+            "py_memoryview_tobytes": lambda view: _Input(bytes(view.value)),
             "pcc_gc_load_ptr": lambda _owner, slot: self.get_pointer(slot),
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,

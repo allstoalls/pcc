@@ -61,11 +61,13 @@ from typing import Optional, cast
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BOOL,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_LIST,
+    PY_TYPE_MEMORYVIEW,
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
@@ -6917,16 +6919,18 @@ class ClassLowering:
                     + ", whose native instances have no " + b.ident + " storage"
                 )
             if b.ident in ("str", "tuple") or (
-                    b.ident in ("int", "float", "bytes")
+                    b.ident in ("int", "float", "bytes", "bool", "memoryview")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # Canonical builtin bases participate in native C3 and layout;
                 # an instance keeps its str, tuple, int, float or bytes value
                 # in the appended payload owner. User classes with these
-                # names were resolved above.
+                # names were resolved above. Creating the class raises
+                # TypeError for bool and memoryview, which accept no subclass.
                 base_tag = {
                     "str": PY_TYPE_STR, "tuple": PY_TYPE_TUPLE,
                     "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT,
-                    "bytes": PY_TYPE_BYTES,
+                    "bytes": PY_TYPE_BYTES, "bool": PY_TYPE_BOOL,
+                    "memoryview": PY_TYPE_MEMORYVIEW,
                 }[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],

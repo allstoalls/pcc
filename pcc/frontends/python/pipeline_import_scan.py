@@ -129,7 +129,9 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
     built by the owned ``types`` module, which the runtime imports on first
     use (py_builtin_generic_alias); the module must be in the program.
     """
-    for name in ("list[", "tuple[", "dict[", "set[", "frozenset[", "type["):
+    if ".__class_getitem__" in source:
+        return True
+    for name in ("list[", "tuple[", "dict[", "set[", "frozenset[", "type[", "memoryview["):
         start = source.find(name)
         while start >= 0:
             before = source[start - 1] if start > 0 else " "

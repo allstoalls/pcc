@@ -7,7 +7,7 @@ compatibility.
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_DICT, PY_TYPE_EXC, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
+from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_CLASS, PY_TYPE_DICT, PY_TYPE_EXC, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -93,6 +93,7 @@ py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
+py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 pcc_gc_retain = extern("pcc_gc_retain", (c_ptr,), c_ptr)
@@ -704,6 +705,11 @@ def _copy_instance(obj, memo, deep: int):
     return out
 
 
+def _refuse_view_copy():
+    py_raise_owned(py_exc_new(3, cstr("cannot pickle memoryview objects")))
+    return null()
+
+
 def _copy_object_shallow(obj):
     if ptr_is_null(obj) != 0:
         return null()
@@ -723,6 +729,10 @@ def _copy_object_shallow(obj):
         return _copy_builtin_exception(obj, null(), 0)
     if _is_instance(obj) != 0:
         return _copy_instance(obj, null(), 0)
+    if tag == PY_TYPE_BYTEARRAY:
+        return py_bytearray_from_obj(obj)
+    if tag == PY_TYPE_MEMORYVIEW:
+        return _refuse_view_copy()
     py_incref(obj)
     return obj
 
@@ -752,6 +762,14 @@ def _copy_object_deep(obj, memo):
         return _copy_builtin_exception(obj, memo, 1)
     if _is_instance(obj) != 0:
         return _copy_instance(obj, memo, 1)
+    if tag == PY_TYPE_BYTEARRAY:
+        copied = py_bytearray_from_obj(obj)
+        if ptr_is_null(copied) == 0 and _memo_set(memo, obj, copied) != 0:
+            py_decref(copied)
+            return null()
+        return copied
+    if tag == PY_TYPE_MEMORYVIEW:
+        return _refuse_view_copy()
     py_incref(obj)
     return obj
 

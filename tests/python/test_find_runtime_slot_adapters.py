@@ -80,6 +80,9 @@ class FindMemory(str_support.StringMemory):
             "store_i8": self.write,
             "py_obj_has_index": self.has_index,
             "py_obj_index_slots": self.index_slots,
+            # wrap() models whole-buffer views only.
+            "py_memoryview_bytes_data": lambda view: self.ns["_bytes_data"](self.read(view, 16)),
+            "py_memoryview_bytes_len": lambda view: self.ns["py_bytes_len"](self.read(view, 16)),
         })
         _load_functions(self.ns, "py_str_accessors.py", {
             "_bytes_eq", "_byte_find", "_byte_offset_to_cp_offset",

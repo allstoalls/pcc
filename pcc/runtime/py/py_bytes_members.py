@@ -1040,8 +1040,13 @@ def _partition_member(operation: int, receiver, args):
     result = py_tuple_new(3)
     if ptr_is_null(result) != 0:
         return null()
+    # bytes.partition returns the caller's own separator object.
+    keep: int = 1 if found >= 0 and _tag(receiver) == PY_TYPE_BYTES else 0
     index: int = 0
     while index < 3:
+        if keep != 0 and index == 1:
+            py_tuple_set_item(result, 1, sep)
+            index = 2
         offset: int = 0
         size: int = 0
         if found >= 0:
@@ -1489,6 +1494,15 @@ def _concat_member(receiver, value, owner):
     result = py_bytes_concat(receiver, copied)
     py_decref(copied)
     return result
+
+
+@c_abi_export("py_bytes_concat_like")
+def py_bytes_concat_like(receiver, value):
+    """``receiver + value`` for exact bytes or bytearray ``receiver`` and an
+    operand that is neither, NEW or NULL with CPython's TypeError."""
+    if is_tagged_int(value) != 0:
+        return _concat_error(value, receiver)
+    return _concat_member(receiver, value, receiver)
 
 
 def _repeat_member(receiver, value):

@@ -33,6 +33,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_FUNC_BUILTIN,
     PY_TYPE_NONE,
+    PY_TYPE_ELLIPSIS,
+    PY_TYPE_NOTIMPLEMENTED,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -8814,6 +8816,23 @@ def py_class_finish_native_bases(cls):
     return result
 
 
+def _refuse_final_base(base) -> int:
+    """-1 with CPython's TypeError when ``base`` is a builtin type without
+    Py_TPFLAGS_BASETYPE."""
+    tag: int = py_builtin_type_class_tag(base)
+    if (tag != PY_TYPE_BOOL and tag != PY_TYPE_NONE and tag != PY_TYPE_MEMORYVIEW
+            and tag != PY_TYPE_FUNC and tag != PY_TYPE_ELLIPSIS and tag != PY_TYPE_NOTIMPLEMENTED
+            and tag != -4 and tag != -5):
+        return 0
+    message = stack_alloc(200)
+    length: int = _type_new_message_append(message, 0, cstr("type '"))
+    length = _type_new_message_append(message, length, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+    length = _type_new_message_append(message, length, cstr("' is not an acceptable base type"))
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))
+    return -1
+
+
 @c_abi_export("py_class_new")
 def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     # Fixed frames reuse ordinary tuple/slot contracts; class and MergeSeq
@@ -8834,6 +8853,9 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
         if _class_is_structseq(pcc_gc_load_ptr(null(), ptr_add(bases, base_index * C_POINTER_SIZE))):
             _class_construct_input_leave(handles, n_bases)
             py_raise_owned(py_exc_new(3, cstr("struct sequence type is not an acceptable base type")))
+            return _class_construct_finish(roots, borrowed, 0)
+        if _refuse_final_base(pcc_gc_load_ptr(null(), ptr_add(bases, base_index * C_POINTER_SIZE))) != 0:
+            _class_construct_input_leave(handles, n_bases)
             return _class_construct_finish(roots, borrowed, 0)
         base_index = base_index + 1
     # The class keeps its own copies of its name, bases and field names for
@@ -12168,7 +12190,8 @@ def _dir_class_body(slots, tokens) -> int:
     base = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
     if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
         return 0
-    if py_builtin_type_class_tag(base) != -2:
+    builtin: int = py_builtin_type_class_tag(base)
+    if builtin != -2 and builtin != PY_TYPE_MEMORYVIEW:
         return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
     if _special_copy(slots, tokens, _DIR_ATTRIBUTES,
                      ptr_add(base, PYCLASSOBJECT_ATTRS_OFFSET), 0) != 0:
@@ -12178,6 +12201,9 @@ def _dir_class_body(slots, tokens) -> int:
         return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
     if _dir_add_keys(slots, tokens, 1) != 0:
         return -1
+    if builtin != -2:
+        _special_drop(slots, tokens, _DIR_ATTRIBUTES)
+        return 0
     key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
     store_ptr(key, 0, py_str_new(cstr("__slots__"), 9))
     if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
@@ -12213,6 +12239,11 @@ def _dir_default_names(slots, tokens) -> int:
             return -1
     elif _ptr_is_class(receiver):
         if _special_copy(slots, tokens, _DIR_CLASS, source, 0) != 0:
+            return -1
+    elif (is_tagged_int(receiver) == 0
+            and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_MEMORYVIEW):
+        store_ptr(slots, _DIR_CLASS * C_POINTER_SIZE, py_number_type_new(PY_TYPE_MEMORYVIEW))
+        if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
             return -1
     else:
         return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
@@ -14547,7 +14578,15 @@ def py_native_member_owner(fn: c_ptr) -> c_ptr:
 
 def _number_type_install_member(slots, tokens, operation: int, tag: int) -> int:
     viewed: int = 1 if tag == PY_TYPE_MEMORYVIEW else 0
-    name = py_memoryview_member_name(operation) if viewed != 0 else py_number_member_name(operation)
+    # Raw pointers are selected with statements: a conditional expression
+    # would retain them as objects.
+    name = py_number_member_name(operation)
+    data: int = py_number_member_is_data(operation)
+    classmethod: int = py_number_member_is_class(operation)
+    if viewed != 0:
+        name = py_memoryview_member_name(operation)
+        data = py_memoryview_member_is_data(operation)
+        classmethod = py_memoryview_member_is_class(operation)
     if _special_tuple_new(slots, tokens, _STR_TYPE_CAPTURES, 2) != 0:
         return -1
     py_tuple_set_item(load_ptr(slots, _STR_TYPE_CAPTURES * C_POINTER_SIZE), 0, py_int_from_i64(operation))
@@ -14575,8 +14614,6 @@ def _number_type_install_member(slots, tokens, operation: int, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("number member allocation failed"))
-    data: int = py_memoryview_member_is_data(operation) if viewed != 0 else py_number_member_is_data(operation)
-    classmethod: int = py_memoryview_member_is_class(operation) if viewed != 0 else py_number_member_is_class(operation)
     value_slot = ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)
     if data != 0 or classmethod != 0:
         if data != 0:
@@ -15363,6 +15400,19 @@ def _indexed_field_lookup(field_names, n_fields: int, name) -> int:
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
 
 
+py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
+
+
+def _slice_indices_index(value, default: int) -> int:
+    """evaluate_slice_index: its TypeError names None, unlike the one a
+    subscript raises."""
+    if ptr_eq(value, global_load_ptr("py_None")) == 0 and py_obj_has_index(value) == 0:
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or None or have an __index__ method")))
+        return default
+    return py_slice_index_i64(value, default)
+
+
 def _slice_indices_bound(sl, name, length: int, lower: int, upper: int, negative: int) -> int:
     """One bound of slice.indices: None takes the end the step walks from
     (start) or to (stop); a value counts from the end when negative and is
@@ -15380,7 +15430,7 @@ def _slice_indices_bound(sl, name, length: int, lower: int, upper: int, negative
         if is_start == negative:
             return upper
         return lower
-    index: int = py_slice_index_i64(value, 0)
+    index: int = _slice_indices_index(value, 0)
     py_decref(value)
     if py_err_occurred() != 0:
         return 0
@@ -15405,7 +15455,7 @@ def _slice_indices(sl, length_obj):
     step_obj = py_obj_getattr(sl, cstr("step"))
     if ptr_is_null(step_obj) != 0:
         return null()
-    step: int = py_slice_index_i64(step_obj, 1)
+    step: int = _slice_indices_index(step_obj, 1)
     py_decref(step_obj)
     if py_err_occurred() != 0:
         return null()

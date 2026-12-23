@@ -1,4 +1,4 @@
-"""Programs about binding, generators and coroutines print what CPython prints."""
+"""Programs about binding, generators, coroutines and buffers print what CPython prints."""
 
 import os
 import subprocess
@@ -30,6 +30,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "instance_callback_results",
     "local_class_scopes",
     "loop_else_in_generators",
+    "memoryview_objects",
     "nested_starred_unpacking",
     "nested_unpacking",
     "stop_iteration_in_context_managers",

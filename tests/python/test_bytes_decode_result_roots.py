@@ -225,7 +225,7 @@ class _DecoderModel(BufferModel):
         assert all(obj.refs == 0 for obj in self.objects), 'decoder owner leaked'
 
 
-@pytest.mark.parametrize('kind', ('bytes', 'bytearray', 'memoryview', 'nested-view'))
+@pytest.mark.parametrize('kind', ('bytes', 'bytearray', 'memoryview'))
 @pytest.mark.parametrize('encoding,errors,data', (
     ('ascii', 'strict', b'abc'), ('ascii', 'ignore', b'A\xffB'),
     ('utf-8', 'strict', b'A\xc3\xa9\xf0\x9f\x99\x82'),

@@ -498,6 +498,7 @@ py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_getitem = extern("py_bytes_getitem", (c_ptr, c_ptr), c_ptr)
 py_bytes_concat = extern("py_bytes_concat", (c_ptr, c_ptr), c_ptr)
+py_bytes_concat_like = extern("py_bytes_concat_like", (c_ptr, c_ptr), c_ptr)
 py_bytearray_setitem = extern("py_bytearray_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_bytearray_del_slice = extern(
     "py_bytearray_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
@@ -1160,10 +1161,9 @@ def py_obj_add(a, b):
         return py_raise_type_named_error(cstr("can only concatenate list (not \""), b, cstr("\") to list"))
     if at == PY_TYPE_TUPLE:
         return py_raise_type_named_error(cstr("can only concatenate tuple (not \""), b, cstr("\") to tuple"))
-    if at == PY_TYPE_BYTES:
-        return py_raise_type_named_error(cstr("can't concat "), b, cstr(" to bytes"))
-    if at == PY_TYPE_BYTEARRAY:
-        return py_raise_type_named_error(cstr("can't concat "), b, cstr(" to bytearray"))
+    if at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY:
+        # bytes_concat also takes a view's elements.
+        return py_bytes_concat_like(a, b)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for +"), a, b)
 
 
@@ -2028,11 +2028,12 @@ def py_register_type_alias_constructors(alias_ctor, union_ctor, union_class) -> 
 
 @c_abi_export("py_builtin_generic_alias")
 def py_builtin_generic_alias(cls, key):
-    """``cls[key]`` for the builtin list, tuple, dict, set and type: a
+    """``cls[key]`` for list, tuple, dict, set, type and memoryview: a
     types.GenericAlias (NEW). NULL without an exception for anything else."""
     tag: int = py_builtin_type_class_tag(cls)
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT
-            and tag != PY_TYPE_SET and tag != -6 and tag != PY_TYPE_CLASS):
+            and tag != PY_TYPE_SET and tag != -6 and tag != PY_TYPE_CLASS
+            and tag != PY_TYPE_MEMORYVIEW):
         return null()
     ctor = _type_ctor(0)
     if ptr_is_null(ctor) != 0:
@@ -2373,7 +2374,9 @@ def py_builtin_len(o) -> int:
         if tag == PY_TYPE_MEMORYVIEW:
             # A released or 0-dimension view has no length.
             viewed: int = py_memoryview_len(o)
-            return -1 if py_err_occurred() != 0 else viewed
+            if py_err_occurred() != 0:
+                return -1
+            return viewed
         if pcc_capi_is_cext_type_tag(tag) != 0:
             cext_len: int = pcc_capi_cext_object_length(o)
             if cext_len >= 0 or py_err_occurred() != 0:

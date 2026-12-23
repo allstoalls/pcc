@@ -65,11 +65,17 @@ class BufferModel:
             pcc_gc_note_frame_enter_local_checked=self.enter_borrowed,
             pcc_gc_note_frame_leave_local=self.leave_borrowed,
             pcc_gc_resolve_borrowed_root_slot_unlocked=self.resolve_borrowed,
+            py_memoryview_is_contiguous=lambda view: 1,
+            py_memoryview_is_fortran_contiguous=lambda view: 1,
+            atomic_rmw_i64=self.count,
+            py_exc_new=lambda kind, s: ({62: "buffer"}[kind], s),
+            py_raise_owned=self.errors.append,
+            _value_error=lambda s: self.errors.append(("value", s)),
             _type_error=lambda s: self.errors.append(("type", s)),
             _runtime_error=lambda s: self.errors.append(("runtime", s)),
         )
         load_functions(RUNTIME / "py_capi_buffer_runtime.py", {
-            "_buffer_data", "PyObject_CheckBuffer", "PyObject_GetBuffer",
+            "PyObject_CheckBuffer", "PyObject_GetBuffer",
             "PyMemoryView_FromObject",
         }, self.ns)
         load_functions(RUNTIME / "py_obj_stubs.py", {"py_bytes_data_ptr"}, self.ns)
@@ -151,11 +157,32 @@ class BufferModel:
         self.edges.append(owner)
         return self.load(slot)
 
+    def count(self, operation, pointer, offset, change, order):
+        assert operation == "add"
+        self.store(pointer, offset, self.load(pointer, offset) + change)
+
     def new_view(self, source):
-        # Constructor double only: the native lane verifies real construction.
-        pointer = self.raw(32)
+        # Constructor double only: test_memoryview_exporter_attribute runs the
+        # real one. A view of a view takes that view's base.
+        if not source or source & 1 or self.load(source, 8) not in (
+                abi.PY_TYPE_BYTES, abi.PY_TYPE_BYTEARRAY, abi.PY_TYPE_MEMORYVIEW):
+            self.errors.append(("type", "a bytes-like object is required"))
+            return 0
+        leaf = source
+        if self.load(source, 8) == abi.PY_TYPE_MEMORYVIEW:
+            leaf = self.load(source, abi.PYMEMORYVIEWOBJECT_BASE_OFFSET)
+        pointer = self.raw(abi.PYMEMORYVIEWOBJECT_DIMS_OFFSET + 16)
         self.store(pointer, 8, abi.PY_TYPE_MEMORYVIEW)
-        self.store(pointer, 16, source)
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_BASE_OFFSET, leaf)
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_START_OFFSET, self.ns["py_bytes_data_ptr"](leaf))
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_NBYTES_OFFSET, 7)
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET, 1)
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_NDIM_OFFSET, 1)
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_FORMAT_OFFSET, ord("B"))
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_READONLY_OFFSET,
+                   int(self.load(leaf, 8) == abi.PY_TYPE_BYTES))
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_DIMS_OFFSET, 7)
+        self.store(pointer, abi.PYMEMORYVIEWOBJECT_DIMS_OFFSET + 8, 1)
         return pointer
 
     def chain(self, depth, writable):
@@ -182,14 +209,13 @@ def test_production_buffer_probe_selects_data_and_owner_once(depth, writable, re
     model.ns["PYBYTEARRAYOBJECT_DATA_OFFSET"] += 7
     leaf, outer = model.chain(depth, writable)
     assert model.ns["PyObject_CheckBuffer"](outer) == 1
-    assert len(model.edges) == depth
+    assert not model.edges
     views = [model.raw(80), model.raw(80)]
     for view in views:
         model.edges.clear()
         assert model.ns["PyObject_GetBuffer"](outer, view, 0x1C | int(writable)) == 0
-        # Exactly one base read per layer, not a second owner walk.
-        assert len(model.edges) == depth
-        assert len(set(model.edges)) == depth
+        # A view holds the leaf itself: one base read at any depth.
+        assert model.edges == ([outer] if depth else [])
         payload = model.load(view, 0)
         assert bytes(model.load(payload, i) for i in range(7)) == b"lease\x00x"
         assert model.load(view, 8) == outer
@@ -197,19 +223,29 @@ def test_production_buffer_probe_selects_data_and_owner_once(depth, writable, re
         assert model.load(view, 24) == 1
         assert model.load(view, 32) == int(not writable)
         assert model.load(view, 36) == 1
-        assert model.load(view, 40) == "B"
+        if depth:  # The view's own format; its record is counted in the view.
+            assert model.load(model.load(view, 40)) == ord("B")
+        else:
+            assert model.load(view, 40) == "B"
         assert model.load(model.load(view, 48)) == 7
         assert model.load(model.load(view, 56)) == 1
         assert model.load(view, 64) == 0
         assert model.load(model.load(view, 72), 16) == leaf
+
+    def counted():  # The records a view counts, which its release() waits for.
+        return model.load(outer, abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET) if depth else len(model.allocations)
+
+    assert counted() == 2
     assert not model.pins
     assert model.retains[outer] == 2
     first, last = reversed(views) if reverse else views
     model.ns["PyBuffer_Release"](first)
+    assert counted() == 1
     assert not model.pins
     assert model.retains[outer] == 1
     assert len(model.allocations) == 1
     model.ns["PyBuffer_Release"](last)
+    assert counted() == 0
     assert not model.pins and not model.allocations
     assert model.retains[outer] == 0
     assert model.globals["pcc_capi_buffer_lease_head"] == 0
@@ -241,17 +277,19 @@ def test_production_buffer_failure_preserves_empty_export(kind):
     assert all(model.load(view, offset) == 0 for offset in range(80))
     assert not model.pins and not model.allocations and not model.retains
     assert not model.locked and not model.frames and not model.no_park
-    expected = ("runtime", "out of memory creating buffer view") if kind == "malloc" else (
-        "type", "object is not writable" if kind == "readonly" else "object does not support buffer protocol"
-    )
-    assert model.errors == [expected]
+    assert model.errors == [{
+        "malloc": ("runtime", "out of memory creating buffer view"),
+        "readonly": ("buffer", "memoryview: underlying buffer is not writable"),
+    }.get(kind, ("type", "object does not support buffer protocol"))]
+    if outer and not outer & 1:
+        assert model.load(outer, abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET) == 0
     if kind in ("null", "tagged", "unsupported"):
         assert model.ns["PyObject_CheckBuffer"](outer) == 0
         assert model.ns["PyMemoryView_FromObject"](outer) == 0
-        assert model.errors[-1] == expected
+        assert model.errors[-1] == ("type", "a bytes-like object is required")
 
 
-def test_buffer_data_borrowed_pointer_in_final_runtime_ir(tmp_path):
+def test_buffer_leaf_borrowed_pointer_in_final_runtime_ir(tmp_path):
     # Compile the whole real module, then apply the runtime archive's final
     # optimization sequence. Never substitute a copied/extracted tiny helper.
     import re
@@ -266,12 +304,12 @@ def test_buffer_data_borrowed_pointer_in_final_runtime_ir(tmp_path):
         backend="self", emit_llvm_only=True, python_library=True,
     )
     text = optimize_ir(output.read_text(), runtime_ir_passes(str(RUNTIME.parent)))
-    symbol = "user_py_capi_buffer_runtime__buffer_data"
+    symbol = "user_py_capi_buffer_runtime__buffer_leaf"
     match = re.search(
         r"^define[^\n]*\bptr\s+@" + re.escape(symbol) + r"\([^\n]*\n(.*?)^}",
         text, re.M | re.S,
     )
-    assert match is not None, "buffer-data helper must return raw ptr"
+    assert match is not None, "buffer-leaf helper must return raw ptr"
     body = match.group(1)
     returns = [line.strip() for line in body.splitlines() if line.strip().startswith("ret ")]
     assert returns and all(line.startswith("ret ptr ") for line in returns)
@@ -296,16 +334,16 @@ def test_production_buffer_null_output_preserves_error_without_export():
 
 
 @pytest.mark.parametrize("container", (0, 1))
-@pytest.mark.parametrize("depth", (0, 2))
-def test_getbuffer_length_linearizes_when_record_is_committed(depth, container):
+def test_getbuffer_length_linearizes_when_record_is_committed(container):
     # Entirely model storage. A legitimate nonempty clear completes before
     # C admission. Check only .len / .shape and the retained object, never
     # read the old .buf or inspect a live native address. In container
     # mode the clear holds the leaf's container lock alone, never inside
-    # GetBuffer's payload section.
+    # GetBuffer's payload section. A bytearray that a view exports cannot be
+    # cleared, so only the bytearray itself is asked for a buffer here.
     model = BufferModel()
     model.globals["pcc_gc_list_container_mode"] = container
-    leaf, original = model.chain(depth, True)
+    leaf, original = model.chain(0, True)
     view = model.raw(80)
     held = []
     def container_lock(obj):
@@ -349,7 +387,7 @@ def test_getbuffer_registration_failure_does_not_mask_readonly_or_publish():
     def must_not_allocate(size):
         pytest.fail("record allocation after failed validation or frame admission")
     model.ns["PyMem_Malloc"] = must_not_allocate
-    for original, error in ((readonly, ("type", "object is not writable")),
+    for original, error in ((readonly, ("buffer", "memoryview: underlying buffer is not writable")),
                             (mutable, ("runtime", "out of memory creating buffer view"))):
         view = model.raw(80)
         model.zero(view, 99, 80)

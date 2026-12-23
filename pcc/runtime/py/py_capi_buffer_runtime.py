@@ -130,6 +130,7 @@ _GET_UNSUPPORTED = -1
 _GET_READONLY = -2
 _GET_NO_ROOTS = -3
 _GET_RELEASED = -4
+_GET_REFUSED = -5
 define_global_i32("pcc_capi_buffer_get_borrowed_map", -2)
 
 # The cached Py_buffer; its opaque internal word stays NULL.
@@ -219,6 +220,8 @@ def _buffer_get_open_roots(obj, flags: int, roots) -> int:
     status: int = 0
     if ptr_is_null(leaf):
         status = _GET_RELEASED if _is_view(obj) != 0 else _GET_UNSUPPORTED
+    elif _is_view(obj) != 0 and not ptr_is_null(_view_request_error(obj, flags)):
+        status = _GET_REFUSED
     elif _is_view(obj) == 0 and (flags & 0x0001) != 0 and load_i32(leaf, 8) == PY_TYPE_BYTES:
         status = _GET_READONLY
     else:
@@ -279,10 +282,12 @@ def _view_describe(obj, view, flags: int) -> None:
         store_ptr(view, 40, ptr_add(obj, PYMEMORYVIEWOBJECT_FORMAT_OFFSET))
     if (flags & 0x0008) != 0:
         store_i32(view, 36, ndim)
+        # A 0-dimension view publishes no shape; the record starts zeroed.
         shape = ptr_add(obj, PYMEMORYVIEWOBJECT_DIMS_OFFSET)
-        store_ptr(view, 48, shape if ndim > 0 else null())
-        if (flags & 0x0018) == 0x0018:
-            store_ptr(view, 56, ptr_add(shape, ndim * 8) if ndim > 0 else null())
+        if ndim > 0:
+            store_ptr(view, 48, shape)
+        if ndim > 0 and (flags & 0x0018) == 0x0018:
+            store_ptr(view, 56, ptr_add(shape, ndim * 8))
     atomic_rmw_i64("add", obj, PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, 1, "acq_rel")
 
 
@@ -319,12 +324,9 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     if registered == _GET_RELEASED:
         _value_error(cstr("operation forbidden on released memoryview object"))
         return -1
-    if _is_view(obj) != 0:
-        refused = _view_request_error(obj, flags)
-        if not ptr_is_null(refused):
-            _buffer_get_close_roots(roots, registered)
-            py_raise_owned(py_exc_new(62, refused))  # PY_EXC_BUFFERERROR
-            return -1
+    if registered == _GET_REFUSED:
+        py_raise_owned(py_exc_new(62, _view_request_error(obj, flags)))  # PY_EXC_BUFFERERROR
+        return -1
     meta = PyMem_Malloc(40)
     if ptr_is_null(meta):
         _buffer_get_close_roots(roots, registered)

@@ -2050,8 +2050,11 @@ def py_bytes_find_range(src, needle, begin: int, end: int) -> int:
             py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
             return -1
     elif ptr_is_null(needle_data):
-        py_raise_type_named_error(
-            cstr("argument should be integer or bytes-like object, not '"), needle, cstr("'"))
+        # A released view, or one whose elements are not adjacent, has set
+        # its own error.
+        if py_err_occurred() == 0:
+            py_raise_type_named_error(
+                cstr("argument should be integer or bytes-like object, not '"), needle, cstr("'"))
         return -1
     data = _bytes_data(src)
     if ptr_is_null(data):
@@ -2564,6 +2567,15 @@ def py_bytes_from_obj(o):
     return _buffer_convert_owned(o, 0)
 
 
+def _view_has_no_buffer(value) -> int:
+    """1, with no exception set, for a memoryview that refuses a plain
+    buffer request: released, or with elements that are not adjacent."""
+    if _type_of(value) != PY_TYPE_MEMORYVIEW or ptr_is_null(py_memoryview_bytes_data(value)) == 0:
+        return 0
+    py_clear_exception()
+    return 1
+
+
 def _bytearray_from_iterable(iterable):
     """The bytearray of an iterable's items for bytearray.extend, or NULL
     with CPython's "can't extend bytearray with int"."""
@@ -2602,6 +2614,9 @@ def py_bytearray_extend(o, iterable):
         tag: int = _type_of(arg)
         if tag == PY_TYPE_STR:
             status = _buffer_error(3, cstr("expected iterable of integers; got: 'str'"))
+        elif _view_has_no_buffer(arg) != 0:
+            py_raise_type_named_error(cstr("can't set bytearray slice from "), arg, cstr(""))
+            status = -1
         elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
             status = _buffer_unwrap_leaf(slots)
         else:
@@ -3321,6 +3336,8 @@ def _bytes_decode_body(slots, codec: int, mode: int) -> int:
     if tag == PY_TYPE_STR:
         return _buffer_error(3, cstr("decoding str is not supported"))
     if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
+        return _decode_operand_type_error(value)
+    if _view_has_no_buffer(value) != 0:
         return _decode_operand_type_error(value)
     if codec < 0:
         codec = py_text_decode_codec_id(load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES))

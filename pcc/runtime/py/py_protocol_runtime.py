@@ -926,7 +926,7 @@ def py_slice_index_i64(obj, default: int) -> int:
     handled = stack_alloc(8)
     result = _special_call(obj, cstr("__index__"), null(), 0, handled)
     if load_i64(handled, 0) == 0:
-        py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or None or have an __index__ method")))
+        py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or have an __index__ method")))
         return 0
     if ptr_is_null(result) != 0:
         return 0

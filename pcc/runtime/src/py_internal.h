@@ -663,6 +663,7 @@ typedef struct {
     int32_t readonly;
     int32_t ndim;
     int64_t exports;  /* live PyObject_GetBuffer records of this view */
+    int64_t hash;     /* -1 until hash() computes it */
     int64_t dims[];   /* ndim lengths, then ndim strides in bytes */
 } PyMemoryViewObject;
 

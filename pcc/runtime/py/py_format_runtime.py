@@ -76,6 +76,8 @@ py_runtime_error_if_unset = extern(
 )
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+py_memoryview_is_contiguous = extern("py_memoryview_is_contiguous", (c_ptr,), c_int64)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
@@ -349,6 +351,31 @@ def _float_text_without_underscores(text):
     return copy
 
 
+def _float_of_buffer(value) -> float:
+    """float(bytes-like): the text of its bytes, as PyFloat_FromString."""
+    held = null()
+    if load_i32(value, 8) != PY_TYPE_MEMORYVIEW or py_memoryview_is_contiguous(value) != 0:
+        held = py_bytes_from_obj(value)
+    if ptr_is_null(held) != 0:
+        # PyObject_GetBuffer refused: CPython reports the type only.
+        py_clear_exception()
+        py_raise_type_named_error(
+            cstr("float() argument must be a string or a real number, not '"), value, cstr("'"))
+        return 0.0
+    length: int = py_bytes_len(held)
+    if strlen(py_bytes_data_ptr(held)) != length:
+        py_decref(held)
+        py_raise_owned(py_exc_new(2, cstr("could not convert string to float")))
+        return 0.0
+    text = py_str_new(py_bytes_data_ptr(held), length)
+    py_decref(held)
+    if ptr_is_null(text) != 0:
+        return 0.0
+    parsed: float = py_float_value_of(text)
+    py_decref(text)
+    return parsed
+
+
 @c_abi_export("py_float_value_of")
 def py_float_value_of(value) -> float:
     if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
@@ -416,7 +443,10 @@ def py_float_value_of(value) -> float:
     if py_err_occurred() != 0:
         return 0.0
     if load_i64(handled, 0) == 0:
-        py_raise_owned(py_exc_new(3, cstr("float() argument must be a string or a real number")))
+        if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+            return _float_of_buffer(value)
+        py_raise_type_named_error(
+            cstr("float() argument must be a string or a real number, not '"), value, cstr("'"))
         return 0.0
     return load_f64(scalar, 0)
 
