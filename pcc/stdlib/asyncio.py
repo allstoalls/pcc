@@ -9,7 +9,9 @@ serve simple stream workloads without falling back to CPython.
 """
 from __future__ import annotations
 
+import sys as _sys
 import time as _time
+import traceback as _traceback
 import contextvars as _contextvars
 from heapq import heappush as _heappush, heappop as _heappop
 
@@ -1793,7 +1795,11 @@ class _Loop:
             except (KeyboardInterrupt, SystemExit):
                 raise
             except BaseException as error:
-                self.call_exception_handler({'message': 'exception in event loop callback', 'exception': error})
+                self.call_exception_handler({
+                    'message': f'Exception in callback {handle._callback!r}',
+                    'exception': error,
+                    'handle': handle,
+                })
         for server in _SERVERS:
             if not server._closed:
                 server._accept_once()
@@ -1942,15 +1948,45 @@ class _Loop:
         return _time.monotonic()
 
     def set_exception_handler(self, handler):
+        if handler is not None and not callable(handler):
+            raise TypeError(f'A callable object or None is expected, got {handler!r}')
         self._exception_handler = handler
 
-    def call_exception_handler(self, details):
-        if self._exception_handler is not None:
-            self._exception_handler(self, details)
-        else:
-            error = details.get('exception')
-            if error is not None:
-                raise error
+    def get_exception_handler(self):
+        return self._exception_handler
+
+    def default_exception_handler(self, context):
+        """Report an error that no caller can receive, and keep running.
+
+        CPython sends this text to the "asyncio" logger, which prints it to
+        standard error unless the program configures logging. Here it always
+        goes to standard error.
+        """
+        lines = [context.get('message') or 'Unhandled exception in event loop']
+        for key in sorted(context):
+            if key != 'message' and key != 'exception':
+                lines.append(f'{key}: {context[key]!r}')
+        error = context.get('exception')
+        if error is not None:
+            lines.append(''.join(_traceback.format_exception(error)).rstrip('\n'))
+        stream = _sys.stderr
+        if stream is not None:
+            stream.write('\n'.join(lines) + '\n')
+
+    def call_exception_handler(self, context):
+        if self._exception_handler is None:
+            self.default_exception_handler(context)
+            return
+        try:
+            self._exception_handler(self, context)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as error:
+            self.default_exception_handler({
+                'message': 'Unhandled error in exception handler',
+                'exception': error,
+                'context': context,
+            })
 
     def add_reader(self, fd, callback, *args):
         if self._closed:
@@ -2023,12 +2059,31 @@ class _Server:
         reader = StreamReader()
         reader.set_transport(transport)
         writer = StreamWriter(transport, None, reader, self._loop)
+        self._loop.call_soon(self._connection_made, transport, reader, writer)
+        return True
+
+    def _connection_made(self, transport, reader, writer):
         result = self._handler(reader, writer)
         # As asyncio.start_server: a coroutine callback runs as a Task, so
-        # it can wait on its streams while the loop serves other work.
+        # it can wait on its streams while the loop serves other work. A
+        # callback that fails or is cancelled cannot close its connection.
         if _is_coroutine(result):
-            self._loop.create_task(result)
-        return True
+            loop = self._loop
+
+            def finished(task):
+                if task.cancelled():
+                    transport.close()
+                    return
+                error = task.exception()
+                if error is not None:
+                    loop.call_exception_handler({
+                        'message': 'Unhandled exception in client_connected_cb',
+                        'exception': error,
+                        'transport': transport,
+                    })
+                    transport.close()
+
+            loop.create_task(result).add_done_callback(finished)
 
 
 def get_event_loop():
