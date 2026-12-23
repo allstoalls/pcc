@@ -1540,10 +1540,14 @@ def _module_alias_hides_class(ctx: _InferCtx, name: str, found: ClassType) -> bo
     An annotation name means the module's own global. ``State = dict[...]`` in
     one module is that module's ``State`` even when the class preload has bound
     a class named ``State`` from another module, such as ``re._parser``'s.
+    A name imported from ``typing`` is that typing form in the same way:
+    ``TypeAlias`` is not the syntax tree class ``ast.TypeAlias``.
     """
-    if name not in ctx.type_aliases:
-        return False
-    return _class_type_module(found) != _ctx_module_name(ctx)
+    if name in ctx.type_aliases:
+        return _class_type_module(found) != _ctx_module_name(ctx)
+    if ctx.annotation_module_bindings.get(name, "").startswith("typing."):
+        return _class_type_module(found) not in ("typing", "_typing")
+    return False
 
 
 def _ctx_module_name(ctx: _InferCtx) -> str:

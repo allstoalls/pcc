@@ -4,8 +4,10 @@
 the program, here ``re._parser``, defines a class named ``State``. The parallel
 frontend binds every class whose name is unique in the program under its bare
 name; an annotation must still read the module's own alias, in the module that
-defines it and in a module that imports it. Each program prints the same in
-CPython and compiled with pcc's self backend.
+defines it and in a module that imports it. A name imported from ``typing`` is
+that typing form in the same way: ``Root: TypeAlias = Path`` stays an alias
+when another module defines a class named ``TypeAlias``, as ``ast`` does. Each
+program prints the same in CPython and compiled with pcc's self backend.
 """
 from __future__ import annotations
 
@@ -59,16 +61,34 @@ _FILES = {
             result.setdefault(root, set())
             return result
     """,
+    "pkg/syntax.py": """
+        class TypeAlias:
+            kind = "statement"
+    """,
+    "pkg/names.py": """
+        from typing import TypeAlias
+
+        from .places import Path
+
+        Root: TypeAlias = Path
+
+
+        def make(name: str) -> Root:
+            return Path(name)
+    """,
     "main.py": """
         import re
         from pkg.consumer import grow
         from pkg.flow import clone, join
+        from pkg.names import make
         from pkg.places import Path
+        from pkg.syntax import TypeAlias
 
         s = {"a": {Path("x")}}
         joined = join([s, {"b": {Path("y")}}])
         print(len(clone(s)["a"]), sorted(joined), len(joined["a"]), join([]))
         print(sorted(grow(s, "c")), type(grow(s, "d")).__name__)
+        print(make("z") == Path("z"), TypeAlias.kind)
         print(re.compile("a+").match("aab").group(), type(re.compile("b")).__name__)
     """,
 }
