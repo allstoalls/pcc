@@ -577,7 +577,7 @@ class Kernel:
 
     def check(self, ctx, term, expected):
         actual = self.infer(ctx, term)
-        if not self.machine(ctx).conv(actual, expected, ctx.size):
+        if not self.machine(ctx).within(actual, expected, ctx.size):
             raise KernelError(
                 f"{show(term, ctx.names)} has type {self.show_value(ctx, actual)} "
                 f"but {self.show_value(ctx, expected)} is required"
@@ -1059,7 +1059,7 @@ class Kernel:
             if self._escapes(tree.body, ctx.size):
                 raise KernelError(f"{name}: body refers outside its context")
             actual = self.infer(ctx, tree.body)
-            if not self.machine(ctx).conv(actual, goal, ctx.size):
+            if not self.machine(ctx).within(actual, goal, ctx.size):
                 raise KernelError(
                     f"{name}: {show(tree.body, ctx.names)} has type "
                     f"{self.show_value(ctx, actual)} but {self.show_value(ctx, goal)} "
@@ -1367,7 +1367,7 @@ class Kernel:
         if occurrence == "flexible":
             return STUCK, ctx
         machine = self.machine(ctx)
-        if not machine.conv(self.type_of_value(ctx, value), ctx.types[level], ctx.size):
+        if not machine.within(self.type_of_value(ctx, value), ctx.types[level], ctx.size):
             raise KernelError(f"ill-typed solution for {ctx.names[level]}")
         if self._depends(ctx, value, level):
             return STUCK, ctx

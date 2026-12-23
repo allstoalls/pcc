@@ -193,8 +193,9 @@ Capability 5, universe levels as parameters, exists since 2026-12-22:
   `Eq[Nat, Bool]`, `List[Type]` and transport along an equation between types
   need no family of their own.
 
-The trusted files grew from 2,003 to 2,235 lines. A type does not move to a
-larger universe by itself, and a level that the source leaves open is 0.
+The trusted files grew from 2,003 to 2,235 lines. Since
+2026-12-23 a universe holds the members of the smaller ones, and a level that the
+source leaves open is the least that fits.
 
 ## Choice 2: what "required" means
 

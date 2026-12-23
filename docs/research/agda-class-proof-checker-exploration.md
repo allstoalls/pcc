@@ -494,7 +494,16 @@ it occurs, proving equations the lemma asks for. It does not rewrite under a
 binder or inside an argument that a type depends on. The search is untrusted;
 its result is a term over `sym`, `trans` and `cong` that both checkers check.
 
-Known limits: no cumulative universes, no higher-order inference of type parameters, and
+A universe holds the members of the smaller ones: a `Type` may stand where
+`Type1` is asked for, and a function into `Type` where one into `Type1` is. The
+domain of a function type and the arguments of a family stay exact, so
+`List[Type]` is not `List[Type1]`; its elements may still come from `Type`.
+
+A type parameter may be a family, as `P` in `P(n)`. The checker finds it when it
+is applied to different variables, and otherwise takes what the result type says
+about the argument as a last guess, which the kernel then checks.
+
+Known limits: a type parameter that nothing determines must be written, and
 no automation beyond equations and [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
@@ -514,16 +523,19 @@ function types, functions and application as data of the system, and prove:
 
 - Two reductions of one term can be joined (`confluence`). A universe never
   equals a function type, and equal function types have equal parts.
+- A universe fits only one that is at least as large. If one function type fits
+  another, the domains have a common reduct and the results fit
+  (`sort_fits`, `prod_fits`).
 - Replacing a variable by a term of its type keeps types (`typed_put_in`), and
   so does reduction (`typed_pars`).
 - Every type is a member of a universe (`type_sort`), which is why the kernel
-  need not check a function's result type. A term has one type up to
-  reduction (`only_type`).
+  need not check a function's result type. Every typed term has a type that fits
+  all its others (`least_type`).
 - `infer` returns a type together with its derivation, so its answers are
   correct by construction.
 - A closed term without a redex is no proof of falsity (`no_finished_proof`).
 
-`tests/proof/test_rules.py` states these claims again, changes seven rules or
+`tests/proof/test_rules.py` states these claims again, changes nine rules or
 definitions and sees the proofs refused, and gives the same terms to `infer`
 and to the kernel that runs: every term of up to five symbols in three
 contexts and 4,500 larger ones, most with redexes. Both accept the same terms

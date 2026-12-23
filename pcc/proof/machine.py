@@ -39,6 +39,7 @@ from pcc.proof.terms import (
     Var,
     With,
     apps,
+    level_at_most,
     var,
 )
 
@@ -403,6 +404,28 @@ class Machine:
             # Only values of different types come here: a stuck call that was
             # applied to a fresh variable turned out to be no function.
             return False
+
+    def within(self, actual, expected, depth):
+        """Whether every member of ``actual`` may be used as one of ``expected``.
+
+        A universe holds the members of the smaller ones, and a function type
+        follows its result type. Everything else must be equal.
+        """
+        if self.conv(actual, expected, depth):
+            return True
+        actual, expected = self.force_type(actual), self.force_type(expected)
+        if isinstance(actual, VSort) and isinstance(expected, VSort):
+            return level_at_most(actual.level, expected.level)
+        if not (isinstance(actual, VPi) and isinstance(expected, VPi)):
+            return False
+        if not self.conv(actual.domain, expected.domain, depth):
+            return False
+        argument = var(depth)
+        return self.within(
+            self.apply_closure(actual.closure, argument),
+            self.apply_closure(expected.closure, argument),
+            depth + 1,
+        )
 
     def _conv_forced(self, left, right, depth):
         number = self._numeral_value(left)

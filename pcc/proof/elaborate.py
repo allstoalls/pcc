@@ -112,6 +112,61 @@ def level_unknowns(level):
     return () if isinstance(level, int) else tuple(p for p, _ in level.parts if p < 0)
 
 
+def abstract_terms(term, given):
+    """``term`` under one more variable for each of ``given``, put where that one occurs."""
+    count = len(given)
+
+    def go(node, inner):
+        for position, wanted in enumerate(given):
+            if node == shifted(wanted, inner, 0):
+                return Var(inner + count - 1 - position)
+        if isinstance(node, Var):
+            return node if node.index < inner else Var(node.index + count)
+        if isinstance(node, App):
+            return App(go(node.fn, inner), go(node.arg, inner))
+        if isinstance(node, Lam):
+            return Lam(node.name, go(node.domain, inner), go(node.body, inner + 1))
+        if isinstance(node, Pi):
+            return Pi(node.name, go(node.domain, inner), go(node.codomain, inner + 1))
+        return node
+
+    return go(term, 0)
+
+
+def unknowns_of(term):
+    """The unknown arguments that ``term`` mentions."""
+    found = set()
+    stack = [term]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Meta):
+            found.add(node.ident)
+        elif isinstance(node, App):
+            stack.append(node.fn)
+            stack.append(node.arg)
+        elif isinstance(node, (Lam, Pi)):
+            stack.append(node.domain)
+            stack.append(node.body if isinstance(node, Lam) else node.codomain)
+    return found
+
+
+def shifted(term, amount, inner):
+    """``term`` moved under ``amount`` more binders."""
+    if isinstance(term, Var):
+        return term if term.index < inner else Var(term.index + amount)
+    if isinstance(term, App):
+        return App(shifted(term.fn, amount, inner), shifted(term.arg, amount, inner))
+    if isinstance(term, Lam):
+        return Lam(
+            term.name, shifted(term.domain, amount, inner), shifted(term.body, amount, inner + 1)
+        )
+    if isinstance(term, Pi):
+        return Pi(
+            term.name, shifted(term.domain, amount, inner), shifted(term.codomain, amount, inner + 1)
+        )
+    return term
+
+
 #: What the operators mean once one operand is an integer.
 INTEGER_FUNCTIONS = {
     "+": "int_add",
@@ -212,9 +267,11 @@ class MetaStore:
         self.terms = {}
         """The written form of the solutions that came from an argument."""
         self.scopes = []
+        self.kinds = {}  # the type of each unknown argument
         self.lines = []
         self.levels = []  # solution of each unknown level
         self.level_equations = []  # (left, right) not decided yet
+        self.level_bounds = []  # (left, right) with left <= right, not decided yet
         self.typings = []  # (context, value, type) that must agree on levels
 
     def fresh_level(self):
@@ -245,6 +302,84 @@ class MetaStore:
         self.level_equations.append((left, right))
         return True
 
+    def bound_levels(self, left, right):
+        """Require ``left <= right``; false if that is impossible."""
+        left, right = self.level(left), self.level(right)
+        if left == right or left == 0 and not level_unknowns(right):
+            return True
+        if not (level_unknowns(left) or level_unknowns(right)):
+            return level_at_most(left, right)
+        self.level_bounds.append((left, right))
+        return True
+
+    def raise_levels(self, busy=()):
+        """Give unknown levels whose lower bounds are all known the least level.
+
+        ``busy`` unknowns may still get more bounds.  Returns whether any level
+        was found.
+        """
+        known, blocked = {}, set(busy)
+        for equation in self.level_equations:
+            for side in equation:
+                blocked.update(level_unknowns(self.level(side)))
+        for left, right in self.level_bounds:
+            left, right = self.level(left), self.level(right)
+            unknowns = level_unknowns(right)
+            if len(unknowns) != 1 or len(right.parts) != 1 or level_unknowns(left):
+                blocked.update(unknowns)
+                continue
+            (position,) = unknowns
+            known[position] = level_max(
+                known.get(position, 0), self._missing(left, right, position)
+            )
+        found = {position: level for position, level in known.items() if position not in blocked}
+        for position, level in found.items():
+            self.levels[-1 - position] = level
+        return bool(found)
+
+    @staticmethod
+    def _missing(left, right, position):
+        """The least level of the unknown ``position`` for which it alone gives ``left <= right``."""
+        if level_at_most(left, right):
+            return 0
+        offset = dict(right.parts)[position]
+        constant, parts = level_parts(left)
+        return make_level(
+            max(constant - offset, 0), [(name, max(added - offset, 0)) for name, added in parts]
+        )
+
+    def _settle_bounds(self):
+        """Give the unknowns of the bounds their least levels, starting from 0."""
+        while self.raise_levels():
+            pass
+        unknown = {
+            position
+            for bound in self.level_bounds
+            for side in bound
+            for position in level_unknowns(self.level(side))
+        }
+        for position in unknown:
+            self.levels[-1 - position] = 0
+        # A bound can raise each unknown once per other unknown; more is a circle.
+        for _ in range(len(unknown) + 1):
+            failed = None
+            for written_left, written_right in self.level_bounds:
+                left, right = self.level(written_left), self.level(written_right)
+                if level_at_most(left, right):
+                    continue
+                failed = left, right
+                movable = sorted(unknown & set(level_unknowns(written_right)))
+                if not movable:
+                    return failed
+                position = movable[0]
+                self.levels[-1 - position] = level_max(
+                    self.levels[-1 - position], self._missing(left, written_right, position)
+                )
+            if failed is None:
+                self.level_bounds = []
+                return None
+        return failed
+
     def _solve_level(self, one, other):
         """Solve ``one = other`` when only one choice of unknowns can do it."""
         unknowns = level_unknowns(one)
@@ -269,16 +404,16 @@ class MetaStore:
         return True
 
     def settle_levels(self):
-        """Decide every level; returns an equation that fails, or ``None``.
+        """Decide every level; returns ``(left, right, relation)`` that fails, or ``None``.
 
-        What no equation determines is 0, unless an unknown is all that can
+        What no bound or equation determines is 0, unless an unknown is all that can
         reach the other side of an undecided equation.
         """
         while self.level_equations:
             equations, self.level_equations = self.level_equations, []
             for left, right in equations:
                 if not self.unify_levels(left, right):
-                    return self.level(left), self.level(right)
+                    return self.level(left), self.level(right), "to be the same universe as"
             if len(self.level_equations) == len(equations):
                 left, right = (self.level(side) for side in self.level_equations[0])
                 if level_unknowns(right):
@@ -294,6 +429,9 @@ class MetaStore:
                         [(name, max(added - offset, 0)) for name, added in parts],
                     )
                 )
+        failed = self._settle_bounds()
+        if failed is not None:
+            return *failed, "to be no larger than"
         self.levels = [0 if level is None else level for level in self.levels]
         return None
 
@@ -423,6 +561,7 @@ class Elaborator:
         self.metas = MetaStore()
         self.pending = []
         self.guessing = False
+        self.abstracting = False
         self.type_depth = 0
         self.level_names = {}  # the current declaration's level parameters
         self.assigned = frozenset()  # names the current body binds anywhere
@@ -692,6 +831,9 @@ class Elaborator:
                 return self._assign(machine, left_meta, right, depth)
             if right_meta is not None:
                 return self._assign(machine, right_meta, left, depth)
+            for one, other in ((left, right), (right, left)):
+                if self._applied(one) and self._assign_applied(machine, one, other, depth):
+                    return True
         if isinstance(left, VLam) or isinstance(right, VLam):
             if not (machine._applicable(left) and machine._applicable(right)):
                 return False
@@ -780,24 +922,58 @@ class Elaborator:
             return value.head.ident
         return None
 
+    @staticmethod
+    def _applied(value):
+        return isinstance(value, VNeutral) and isinstance(value.head, HMeta) and bool(value.spine)
+
+    def _assign_applied(self, machine, call, value, depth):
+        """Solve ``unknown(x, y) = value`` by the function that gives ``value``.
+
+        If the arguments are different variables that the unknown cannot
+        mention otherwise, there is no other solution. As a last guess they may
+        be any terms; the function then replaces each place where one occurs.
+        """
+        ident, count = call.head.ident, len(call.spine)
+        scope = self.metas.scopes[ident]
+        given = [machine.quote(argument, depth) for argument in call.spine]
+        if not self.abstracting and not (
+            all(isinstance(term, Var) and depth - 1 - term.index >= scope for term in given)
+            and len(set(given)) == count
+        ):
+            return False
+        kind = self.metas.kinds.get(ident)
+        domains = []
+        for position in range(count):
+            kind = None if kind is None else machine.force_type(kind)
+            if not isinstance(kind, VPi):
+                return False
+            domains.append((kind.name, machine.quote(kind.domain, depth + position)))
+            kind = machine.apply_closure(kind.closure, var(depth + position))
+        term = machine.quote(value, depth)
+        if any(self.metas.scopes[inner] > scope for inner in unknowns_of(term)):
+            # What it stands for may mention variables that the function would lose.
+            return False
+        term = abstract_terms(term, given)
+        for name, domain in reversed(domains):
+            term = Lam(name, domain, term)
+        return self._assign(
+            machine, ident, machine.evaluate(term, tuple(map(var, range(depth)))), depth
+        )
+
     def _assign(self, machine, ident, value, depth):
         term = machine.quote(value, depth)
-        stack = [term]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, Meta):
-                if node.ident == ident:
-                    return False
-            elif isinstance(node, App):
-                stack.append(node.fn)
-                stack.append(node.arg)
-            elif isinstance(node, (Lam, Pi)):
-                stack.append(node.domain)
-                stack.append(node.body if isinstance(node, Lam) else node.codomain)
+        inner = unknowns_of(term)
+        if ident in inner:
+            return False
         scope = self.metas.scopes[ident]
         for level in free_levels(term, depth):
             if level >= scope:
                 return False
+        for other in inner:
+            # The unknowns inside can mention no more than this one, except those
+            # that stand under a binder of the value and may mention it.
+            if self.metas.scopes[other] <= depth:
+                self.metas.scopes[other] = min(self.metas.scopes[other], scope)
         self.metas.solutions[ident] = value
         return True
 
@@ -810,9 +986,32 @@ class Elaborator:
         map_levels(term, lambda level: unknown.extend(level_unknowns(self.metas.level(level))) or level)
         return bool(unknown) or contains_meta(term)
 
+    def fits(self, machine, actual, expected, depth, solve=True):
+        """Make every member of ``actual`` one of ``expected``, if that can be.
+
+        A universe holds the members of the smaller ones, and a function type
+        follows its result type. Everything else must be equal.
+        """
+        while True:
+            actual, expected = machine.force_type(actual), machine.force_type(expected)
+            if isinstance(actual, VSort) and isinstance(expected, VSort):
+                if solve:
+                    return self.metas.bound_levels(actual.level, expected.level)
+                return level_at_most(
+                    self.metas.level(actual.level), self.metas.level(expected.level)
+                )
+            if not (isinstance(actual, VPi) and isinstance(expected, VPi)):
+                return self.unify(machine, actual, expected, depth, solve)
+            if not self.unify(machine, actual.domain, expected.domain, depth, solve):
+                return False
+            argument = var(depth)
+            actual = machine.apply_closure(actual.closure, argument)
+            expected = machine.apply_closure(expected.closure, argument)
+            depth += 1
+
     def constrain(self, local, actual, expected, line, what="this expression"):
         machine = self.machine(local)
-        if self.unify(machine, actual, expected, local.depth):
+        if self.fits(machine, actual, expected, local.depth):
             return
         if not self._rigid_clash(machine, actual, expected) and (
             self.has_metas(machine, actual, local.depth)
@@ -835,7 +1034,7 @@ class Elaborator:
             return left.name != right.name
         if isinstance(left, VSort):
             left, right = self.metas.level(left.level), self.metas.level(right.level)
-            return left != right and not (level_unknowns(left) or level_unknowns(right))
+            return not (level_unknowns(left) or level_unknowns(right) or level_at_most(left, right))
         return False
 
     def mismatch(self, local, actual, expected, line, what):
@@ -868,14 +1067,22 @@ class Elaborator:
                 if self.has_metas(machine, kind, local.depth):
                     # What the value is decides the universe it lives in.
                     found = self.kernel.infer(local.ctx, term)
-                    if not self.unify(machine, found, kind, local.depth):
+                    if not self.fits(machine, found, kind, local.depth):
                         self.mismatch(local, found, kind, line, "this argument")
             waiting = remaining
+            if waiting and not progress:
+                # The least levels so far decide the types that contain them.
+                busy = set()
+                for local, _, type_value in waiting:
+                    kind = self.machine(local).force_type(type_value)
+                    if isinstance(kind, VSort):
+                        busy.update(level_unknowns(self.metas.level(kind.level)))
+                progress = self.metas.raise_levels(busy)
         self.metas.typings = waiting
         failed = self.metas.settle_levels()
         if failed is not None:
-            left, right = (show(Sort(level), (), tuple(self.level_names)) for level in failed)
-            self.fail(line, f"this needs {left} and {right} to be the same universe")
+            left, right = (show(Sort(level), (), tuple(self.level_names)) for level in failed[:2])
+            self.fail(line, f"this needs {left} {failed[2]} {right}")
 
     def finish_expression(self, line):
         progress = True
@@ -885,7 +1092,7 @@ class Elaborator:
             for item in self.pending:
                 local, actual, expected, item_line, what = item
                 machine = self.machine(local)
-                if self.unify(machine, actual, expected, local.depth):
+                if self.fits(machine, actual, expected, local.depth):
                     progress = True
                 elif not (
                     self.has_metas(machine, actual, local.depth)
@@ -920,7 +1127,7 @@ class Elaborator:
             for name, (value, kind) in local.scope.items():
                 shown = self.show_value(local, value)
                 names.append((name, self.show_value(local, kind), None if shown == name else shown))
-                if name not in local.erased and self.unify(machine, kind, goal, local.depth, False):
+                if name not in local.erased and self.fits(machine, kind, goal, local.depth, False):
                     fits.append(name)
             found = self.metas.solution(term.ident)
             forced = None if found is None else self.show_value(local, found)
@@ -939,23 +1146,44 @@ class Elaborator:
         raise ElabError("\n  ".join(lines), goals[0].line, goals)
 
     def guess(self):
-        """Settle one waiting equation by taking equal calls to have equal arguments.
+        """Settle one waiting equation by a choice that need not be the only one.
 
-        The equation stays on the list, and the kernel checks the finished
-        term, so a wrong guess is an error and never a wrong proof.
+        Equal calls are taken to have equal arguments, and if that leads
+        nowhere, an unknown function to depend on every place where its
+        argument occurs. The equation stays on the list, and the kernel checks
+        the finished term, so a wrong guess is an error and never a wrong proof.
         """
-        for local, actual, expected, _, _ in self.pending:
-            metas = self.metas
-            before = (list(metas.solutions), list(metas.levels), list(metas.level_equations))
-            self.guessing = True
-            try:
-                found = self.unify(self.machine(local), actual, expected, local.depth)
-            finally:
-                self.guessing = False
-            if found and metas.solutions != before[0]:
-                return True
-            metas.solutions[:], metas.levels[:], metas.level_equations[:] = before
+        waiting = sorted(self.pending, key=self._vagueness)
+        return any(
+            self._try_guess(item, abstracting) for abstracting in (False, True) for item in waiting
+        )
+
+    def _try_guess(self, item, abstracting):
+        local, actual, expected, _, _ = item
+        metas = self.metas
+        before = (
+            list(metas.solutions),
+            list(metas.levels),
+            list(metas.level_equations),
+            list(metas.level_bounds),
+            list(metas.scopes),
+        )
+        self.guessing, self.abstracting = True, abstracting
+        try:
+            found = self.fits(self.machine(local), actual, expected, local.depth)
+        finally:
+            self.guessing = self.abstracting = False
+        if found and metas.solutions != before[0]:
+            return True
+        metas.solutions[:], metas.levels[:] = before[:2]
+        metas.level_equations[:], metas.level_bounds[:], metas.scopes[:] = before[2:]
         return False
+
+    def _vagueness(self, item):
+        """How many sides of a waiting equation have unknowns; fewer say more."""
+        local, actual, expected, _, _ = item
+        machine = self.machine(local)
+        return sum(self.has_metas(machine, side, local.depth) for side in (actual, expected))
 
     def zonk(self, local, term, depth=None):
         if depth is None:
@@ -992,6 +1220,31 @@ class Elaborator:
                 self.zonk(local, term.codomain, depth + 1),
             )
         return term
+
+    def resolved(self, local, term, first):
+        """``term`` with the solutions of the unknowns from ``first`` on.
+
+        A solution names variables by their place in the context, so under a
+        binder it is right only at the depth where it was found. Before the
+        binder is closed the solutions therefore have to be written out.
+        """
+        if len(self.metas.solutions) == first:
+            return term
+        machine = self.machine(local)
+
+        def go(node, depth):
+            if isinstance(node, Meta):
+                solution = self.metas.solution(node.ident) if node.ident >= first else None
+                return node if solution is None else machine.quote(solution, depth)
+            if isinstance(node, App):
+                return App(go(node.fn, depth), go(node.arg, depth))
+            if isinstance(node, Lam):
+                return Lam(node.name, go(node.domain, depth), go(node.body, depth + 1))
+            if isinstance(node, Pi):
+                return Pi(node.name, go(node.domain, depth), go(node.codomain, depth + 1))
+            return node
+
+        return go(term, local.depth)
 
     # -- whole expressions ---------------------------------------------------
 
@@ -1080,17 +1333,27 @@ class Elaborator:
             if len(e.params) != 1:
                 self.fail(e.line, "a checked lambda takes exactly one parameter; nest lambdas")
             function_type = machine.force_type(expected)
+            if self._flexible(function_type) is not None:
+                function_type = self.some_function_type(local, e.line)
+                self.unify(machine, expected, function_type, local.depth)
             if not isinstance(function_type, VPi):
                 self.fail(
                     e.line,
                     f"a lambda is given where {self.show_value(local, expected)} is required",
                 )
             level = local.depth
-            inner = local.push(e.params[0], function_type.domain)
+            first = len(self.metas.solutions)
+            domain, parameter = machine.quote(function_type.domain, level), function_type.domain
+            if first:
+                # The kernel reads the context too, and it knows no unknowns.
+                domain = map_levels(domain, self.metas.level)
+                parameter = machine.evaluate(domain, local.env)
+            inner = local.push(e.params[0], parameter)
             body = self.check(
                 inner, e.body, machine.apply_closure(function_type.closure, var(level))
             )
-            return Lam(e.params[0], machine.quote(function_type.domain, level), body)
+            body = self.resolved(inner, body, first)
+            return Lam(e.params[0], domain, body)
         if isinstance(e, SIf):
             test = self.check(local, e.test, VData("Bool", ()))
             then = self.check(local, e.then, expected)
@@ -1112,6 +1375,16 @@ class Elaborator:
             return App(Const("nonneg"), term)
         self.constrain(local, type_value, expected, e.line)
         return term
+
+    def some_function_type(self, local, line):
+        """A function type of which nothing is known yet, for a lambda."""
+        parts = []
+        for _ in range(2):
+            ident = self.fresh_meta(local, line)
+            self.metas.kinds[ident] = VSort(self.metas.fresh_level())
+            self.metas.typings.append((local, VNeutral(HMeta(ident), ()), self.metas.kinds[ident]))
+            parts.append(Meta(ident))
+        return self.machine(local).evaluate(Pi("x", *parts), local.env)
 
     def in_type(self, action, *args):
         """Run ``action`` on source that only the checker reads."""
@@ -1252,15 +1525,17 @@ class Elaborator:
             if style != "index":
                 self.fail(e.line, f"{name} is a type; apply it as {name}[...]")
             flags = entry.implicit
-            if len(args) != len(flags) - sum(1 for flag in flags if flag):
+            explicit = len(flags) - sum(1 for flag in flags if flag)
+            # A family with only its first arguments is a function of the others.
+            if len(args) > explicit or (len(args) < explicit and entry.kind == "alias"):
                 self.fail(
-                    e.line,
-                    f"{name} takes {len(flags) - sum(1 for flag in flags if flag)} "
-                    f"arguments but {len(args)} are given",
+                    e.line, f"{name} takes {explicit} arguments but {len(args)} are given"
                 )
             slots = []
             remaining = list(args)
             for flag in flags:
+                if not (flag or remaining):
+                    break
                 slots.append(("meta", None) if flag else ("type", remaining.pop(0)))
         elif entry.kind == "constructor":
             if style != "call":
@@ -1314,13 +1589,14 @@ class Elaborator:
                 self.fail(line, "too many arguments")
             ident = self.fresh_meta(local, line)
             idents.append(ident)
+            self.metas.kinds[ident] = preview.domain
             self.metas.typings.append((local, VNeutral(HMeta(ident), ()), preview.domain))
             preview = machine.apply_closure(preview.closure, VNeutral(HMeta(ident), ()))
         if expected is not None and slots:
             # Read implicit arguments off the expected type before the explicit
             # arguments are elaborated.  A failure here is reported below, by
             # the caller, against the real result type.
-            self.unify(machine, preview, expected, local.depth)
+            self.fits(machine, preview, expected, local.depth)
         for index, (kind, argument) in enumerate(slots):
             type_value = machine.force_type(type_value)
             ident = idents[index]
@@ -1388,7 +1664,9 @@ class Elaborator:
             domain, domain_level = self.type_expression(local, args[0])
             parameter = args[1].params[0]
             inner = local.push(parameter, machine.evaluate(domain, local.env))
+            first = len(self.metas.solutions)
             codomain, codomain_level = self.type_expression(inner, args[1].body)
+            codomain = self.resolved(inner, codomain, first)
             return Pi(parameter, domain, codomain), VSort(level_max(domain_level, codomain_level))
         if entry.special == "impossible":
             self.fail(e.line, "impossible(...) is written as a whole statement: return impossible(x)")
