@@ -35,8 +35,8 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "stop_iteration_in_generators",
     "unpacked_store_ownership",
     "yield_from_delegation",
-    pytest.param("cpu_clocks_and_resource", marks=pytest.mark.skipif(
-        sys.platform == "win32", reason="CPython has no resource module on Windows")),
+    # CPython has no resource module on Windows.
+    pytest.param("cpu_clocks_and_resource", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
 ])
 def test_program_matches_cpython(name, tmp_path, threaded_pcc_runtime_archive):
     source = PROGRAMS / (name + ".py")
