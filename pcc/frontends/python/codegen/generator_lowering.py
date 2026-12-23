@@ -2967,7 +2967,7 @@ class GeneratorLoweringMixin:
         self.builder = ir.IRBuilder(entry)
         self.env = {}
         self.loop_stack = []
-        self._box_int_locals = self._should_box_python_ints()
+        self._box_int_locals = self._generator_boxes_python_ints(fd)
         self._exact_int_env_flags = {}
 
         # Incoming object arguments must be updateable before the entry poll.
@@ -3197,7 +3197,7 @@ class GeneratorLoweringMixin:
         self.env_class_object_hint = {}
         self.env_list_elem_class_hint = {}
         self.loop_stack = []
-        self._box_int_locals = self._should_box_python_ints()
+        self._box_int_locals = self._generator_boxes_python_ints(fd)
         self._exact_int_env_flags = {}
         self._current_global_names = self._collect_explicit_global_names(fd.body)
         self._current_param_names = set()

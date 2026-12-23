@@ -251,6 +251,14 @@ class TypeAbiLoweringMixin:
                 return False
         return not self._funcdef_uses_unboxed_typed_int_abi(fd)
 
+    def _generator_boxes_python_ints(self, fd: FuncDef) -> bool:
+        """Whether a generator's int locals are Python integers.
+
+        A module that reads machine integers keeps them in a generator too,
+        unless its signature names an unbounded Python int, as in a function.
+        """
+        return self._should_box_python_ints() or self._funcdef_uses_boxed_int_abi(fd, c_abi_sym=None)
+
     def _map_type(self, ty: Type) -> ir.Type:
         """Map a pcc_py :class:`Type` to its LLVM IR representation.
 

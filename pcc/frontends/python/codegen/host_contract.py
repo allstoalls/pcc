@@ -669,6 +669,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_exception_selection_owner_slot",
     "_clear_exception_selection_owner_slot",
     "_emit_exception_class_match",
+    "_generator_boxes_python_ints",
     "_generator_tuple_build_name",
     "_generator_expr_may_suspend",
     "_emit_suspending_tuple_literal",
