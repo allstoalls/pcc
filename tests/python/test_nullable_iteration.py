@@ -44,7 +44,7 @@ def test_private_for_list_cursor_exhaustion_does_not_allocate_exception():
         'load_i64': lambda base, offset: memory[base, offset],
         'pcc_gc_load_ptr': lambda _base, slot: memory[slot, 0],
         '_type_of': lambda _value: abi.PY_TYPE_LIST,
-        'PY_TYPE_LIST': abi.PY_TYPE_LIST,
+        'PY_TYPE_LIST': abi.PY_TYPE_LIST, 'PY_TYPE_BYTES': abi.PY_TYPE_BYTES,
         'global_addr': lambda name: name,
         'load_i32': lambda _slot, _offset: 1,
         'py_list_len': lambda value: 2 if value == sequence else -1,

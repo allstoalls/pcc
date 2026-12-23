@@ -1,4 +1,4 @@
-"""A compiler-private list cursor cannot escape or change public iter()."""
+"""A compiler-private list or bytes cursor cannot escape or change public iter()."""
 from __future__ import annotations
 
 import re
@@ -40,6 +40,9 @@ PROGRAM = textwrap.dedent('''\
         def __iter__(self):
             events.append('override')
             return iter([9, 8])
+    class OverrideBytes(bytes):
+        def __iter__(self):
+            return iter([7])
     class Broken:
         def __iter__(self):
             raise ValueError('iter failed')
@@ -103,6 +106,14 @@ PROGRAM = textwrap.dedent('''\
         assert fails([1]) == 'caught'
         assert collect((6, 5)) == [6, 5]
         assert collect(Override([1])) == [9, 8]
+        assert collect(b'') == [] and collect(b'\\x00\\x7f\\x80\\xff') == [0, 127, 128, 255]
+        assert control(bytes([1, 2, 3, 4])) == [2]
+        assert rebound(b'ab') == [97, 98]
+        assert first(b'z') == 122 and first(b'') is None
+        assert fails(b'x') == 'caught'
+        assert collect(OverrideBytes(b'q')) == [7]
+        grown = bytearray(b'ab')
+        assert [grown.append(99) if len(grown) < 4 else item for item in grown] == [None, None, 99, 99]
         assert events == ['override']
         try:
             collect(Broken())
@@ -171,7 +182,7 @@ def test_private_cursor_retype_fallback_keeps_exact_sequence_position():
         'store_i64': lambda addr, offset, val: memory.__setitem__((addr, offset), val),
         'pcc_gc_load_ptr': lambda _base, slot: memory[(slot, 0)],
         'py_obj_iter_next': next_value, 'ptr_is_null': lambda value: value is None,
-        'null': lambda: None, '_type_of': lambda _value: 7, 'PY_TYPE_LIST': 5,
+        'null': lambda: None, '_type_of': lambda _value: 7, 'PY_TYPE_LIST': 5, 'PY_TYPE_BYTES': 6,
         'global_addr': lambda name: name, 'load_i32': lambda _addr, _off: 1,
         '_iter_new': create, 'pcc_gc_store_root_take': transfer,
         '_require_result': lambda *_args: pytest.fail('unexpected failure'),

@@ -6,7 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, MemoryViewType, Name, SetType, StrType, Subscript, TupleExpr, TupleType, Type
+from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, MemoryViewType, Name, StrType, Subscript, TupleExpr, TupleType, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.class_body_scope import (
@@ -1028,85 +1028,6 @@ class ComprehensionLoweringMixin:
         self._release_rooted_pcc_lifetimes(((source_root, source_owned),))
         if watch is not None:
             self._emit_release_owned_local_if_flagged(watch[0], watch[1][0])
-    def _emit_comprehension_obj_indexed(
-        self,
-        target: Name,
-        iter_val: ir.Value,
-        kind: str,
-        container: ir.Value,
-        generators: list,
-        tuple_unpacks: list,
-        idx: int,
-        elt_expr,
-        key_expr,
-        val_expr,
-    ) -> None:
-        """Generic DynType iteration via ``py_obj_len`` +
-        ``py_obj_getitem`` — mirrors ``_emit_for_obj_index``."""
-        fn = self.current_function
-        n_val = self.builder.call(
-            self.runtime["py_obj_len"],
-            [iter_val],
-            name=self._fresh("comp.obj.len"),
-        )
-        idx_slot = self._alloca_in_entry(_I64, name="comp.obj.idx.addr")
-        self.builder.store(ir.Constant(_I64, 0), idx_slot)
-
-        target_ident = target.ident
-        target_slot = _for_prepare_owned_object_target(
-            self, target_ident, DynType(name="dyn"),
-        )
-
-        cond_bb = fn.append_basic_block(name=self._fresh("comp.obj.cond"))
-        body_bb = fn.append_basic_block(name=self._fresh("comp.obj.body"))
-        step_bb = fn.append_basic_block(name=self._fresh("comp.obj.step"))
-        end_bb = fn.append_basic_block(name=self._fresh("comp.obj.end"))
-        self.builder.branch(cond_bb)
-        self.builder.position_at_end(cond_bb)
-        cur = self.builder.load(idx_slot, name=self._fresh("comp.obj.idx"))
-        cond = self.builder.icmp_signed(
-            "<",
-            cur,
-            n_val,
-            name=self._fresh("comp.obj.cond"),
-        )
-        self.builder.cbranch(cond, body_bb, end_bb)
-        self.builder.position_at_end(body_bb)
-        idx_box = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [cur],
-            name=self._fresh("comp.obj.idx.box"),
-        )
-        elem = self.builder.call(
-            self.runtime["py_obj_getitem"],
-            [iter_val, idx_box],
-            name=self._fresh("comp.obj.elem"),
-        )
-        # getitem transfers an owner. Use the same replaceable, registered
-        # slot as ordinary loops before element calls or later iterations.
-        _for_store_owned_target(self, target_ident, target_slot, elem)
-        self._emit_comprehension_after_bind(
-            kind,
-            container,
-            generators,
-            tuple_unpacks,
-            idx,
-            elt_expr,
-            key_expr,
-            val_expr,
-        )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
-        self.builder.position_at_end(step_bb)
-        cur2 = self.builder.load(idx_slot, name=self._fresh("comp.obj.idx2"))
-        nxt = self.builder.add(
-            cur2,
-            ir.Constant(_I64, 1),
-            name=self._fresh("comp.obj.idx.next"),
-        )
-        self.builder.store(nxt, idx_slot)
-        self.builder.branch(cond_bb)
-        self.builder.position_at_end(end_bb)
     def _emit_comprehension_obj_iterator(
         self,
         target: Name,
@@ -1423,48 +1344,10 @@ class ComprehensionLoweringMixin:
                 val_expr,
             )
             return
-        if isinstance(iter_ty, (BytesType, ByteArrayType, MemoryViewType)) or (
-            isinstance(iter_ty, ClassType)
-            and iter_ty.name in ("bytes", "bytearray", "memoryview")
-        ):
-            self._emit_comprehension_obj_indexed(
-                target,
-                iter_val,
-                kind,
-                container,
-                generators,
-                tuple_unpacks,
-                idx,
-                elt_expr,
-                key_expr,
-                val_expr,
-            )
-            return
-        if isinstance(iter_ty, (DynType, SetType)):
-            # Iterate DynType sources via the iterator protocol
-            # (py_obj_iter/py_obj_next), matching the statement for-loop and
-            # the ClassType arm below. The older len+py_obj_getitem path
-            # (_emit_comprehension_obj_indexed) silently produced an empty
-            # result for iterator-only objects such as generators, which have
-            # no length / __getitem__. See
-            # docs/investigations/sequence-builtins-len-getitem-not-iterator-protocol.md
-            self._emit_comprehension_obj_iterator(
-                target,
-                iter_val,
-                iter_ty,
-                kind,
-                container,
-                generators,
-                tuple_unpacks,
-                idx,
-                elt_expr,
-                key_expr,
-                val_expr,
-            )
-            return
-        # A class instance, and any statically non-iterable scalar (int,
-        # float, bool, None), take the iterator protocol: py_obj_iter raises
-        # CPython's "'int' object is not iterable" when the line runs.
+        # Every other source takes the iterator protocol, as the for statement
+        # does. An iterator-only object has no length to count to, a bytearray
+        # can change its length while it is walked, and for a scalar
+        # py_obj_iter raises CPython's "'int' object is not iterable".
         self._emit_comprehension_obj_iterator(
             target,
             iter_val,

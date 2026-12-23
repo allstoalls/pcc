@@ -8,6 +8,8 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PYBYTESOBJECT_DATA_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PY_FLAG_ITER_DICT,
     PY_FLAG_ITER_SET,
@@ -428,16 +430,21 @@ def py_obj_iter(o):
 
 @c_abi_export("py_obj_private_for_begin")
 def py_obj_private_for_begin(o, cursor):
-    """A compiler-private, nonsuspending for loop owns one list or iterator.
+    """A compiler-private, nonsuspending for loop owns one list, bytes or iterator.
 
     Cursor is a raw activation-local i64, never a Python-visible object.
-    Nonnegative values are exact list indices; -1 means a regular iterator.
+    Nonnegative values are exact list or bytes indices; -1 means a regular
+    iterator.
     Public iter(o) and generator frames never enter this ABI.
     """
     store_i64(cursor, 0, -1)
     if (ptr_is_null(o) == 0 and is_tagged_int(o) == 0
             and load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0
             and _type_of(o) == PY_TYPE_LIST):
+        py_incref(o)
+        store_i64(cursor, 0, 0)
+        return o
+    if ptr_is_null(o) == 0 and _type_of(o) == PY_TYPE_BYTES:
         py_incref(o)
         store_i64(cursor, 0, 0)
         return o
@@ -453,6 +460,14 @@ def py_obj_private_for_next(owner_slot, cursor):
         return py_obj_iter_next(current)
     if ptr_is_null(current) != 0:
         return _require_result(null(), cstr("for private cursor"), cstr("lost iterable owner"))
+    if _type_of(current) == PY_TYPE_BYTES:
+        # Immutable: the length and the byte are read in place, and an item
+        # is a tagged int. Nothing here can move or retire the owner.
+        if index >= load_i64(current, PYBYTESOBJECT_BYTE_LEN_OFFSET):
+            _iter_exhausted(1)
+            return null()
+        store_i64(cursor, 0, index + 1)
+        return tag_int(load_i8(current, PYBYTESOBJECT_DATA_OFFSET + index) & 255)
     if (_type_of(current) != PY_TYPE_LIST
             or load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0):
         # A C extension may retype a value, or a runtime configuration may
