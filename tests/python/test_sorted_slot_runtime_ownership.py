@@ -67,8 +67,12 @@ class SortModel(_ExtensionModel):
             'py_list_get': self.get, 'py_list_extend': self.extend,
             'py_tuple_new': self.tuple_new, 'py_tuple_set_item': self.set_item,
             'py_obj_call_slots': self.call,
+            'py_obj_call_vector_borrowed_roots': self.call_borrowed,
             'py_obj_truthy': self.truth,
-            'py_obj_lt': self.less,
+            # Keys of a sort without a compare callable are borrowed from
+            # the private key list.
+            '_plain_less': lambda left, right: -1, '_sort_before': self.less,
+            'is_tagged_int': lambda value: 0,
             '_type_of': lambda pointer: 1, 'PY_TYPE_NONE': 0,
             'malloc': self.malloc, 'free': self.free,
             # This model is the general protocol; the GC0 plain-order
@@ -267,6 +271,23 @@ class SortModel(_ExtensionModel):
         self.store(result_slot, 0, result)
         return 0
 
+    def call_borrowed(self, callable_slot, receiver_slot, sources, count, result_slot, loaded_method):
+        assert receiver_slot is None and count == 1 and loaded_method == 0
+        assert self.load(result_slot, 0) is None
+        item = self.check(self.load(self.load(sources, 0), 0))
+        # The callee sees one more owner than the work list and the source.
+        assert item[0].refs == 3
+        arguments = self.new('arguments', fresh=False)
+        arguments[0].payload = [item]
+        item[0].refs += 1
+        slot = self.alloc(8)
+        self.store(slot, 0, arguments)
+        status = self.call(callable_slot, slot, None, result_slot)
+        fresh, self.fresh = self.fresh, None
+        self.drop(arguments)
+        self.fresh = fresh
+        return status
+
     def less(self, left, right):
         self.boundary()
         self.check(left)
@@ -274,7 +295,7 @@ class SortModel(_ExtensionModel):
         self.compare_calls += 1
         if self.failure == 'compare':
             self.pending = self.new('compare-error', fresh=False)
-            return 0
+            return -1
         return int(left[0].value < right[0].value)
 
     def truth(self, value):

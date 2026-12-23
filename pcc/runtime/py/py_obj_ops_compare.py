@@ -1756,6 +1756,8 @@ py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_call_vector_borrowed_roots = extern(
+    "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
@@ -1827,14 +1829,16 @@ def _sorted_prepare_keys(slots) -> int:
     store_ptr(keys, 0, py_list_new(n))
     if _sorted_adopt(slots, _SORT_KEYS) != 0:
         return -1
+    # The one argument of each key call is this frame's item slot; a key
+    # function without a vector entry gets its argument tuple in the callee.
+    sources = stack_alloc(8)
+    store_ptr(sources, 0, item)
     index: int = 0
     while index < n:
         store_ptr(item, 0, py_list_get(load_ptr(values, 0), index))
         if _sorted_adopt(slots, _SORT_ITEM) != 0:
             return -1
-        if _sorted_arguments(slots, item, null()) != 0:
-            return -1
-        if py_obj_call_slots(key, ptr_add(slots, _SORT_ARGS * _SORT_BYTES), null(), result) != 0:
+        if py_obj_call_vector_borrowed_roots(key, null(), sources, 1, result, 0) != 0:
             return -1
         if _sorted_adopt(slots, _SORT_LEFT) != 0:
             return -1
@@ -1842,13 +1846,14 @@ def _sorted_prepare_keys(slots) -> int:
         if py_err_occurred() != 0:
             return -1
         _sorted_drop(slots, _SORT_LEFT)
-        _sorted_drop(slots, _SORT_ARGS)
         _sorted_drop(slots, _SORT_ITEM)
         index = index + 1
     return 0
 
 
 def _sorted_less(slots, first: int, second: int) -> int:
+    """Whether the frame's compare callable orders one key before another:
+    1/0, or -1 with an exception set."""
     keys = ptr_add(slots, _SORT_KEYS * _SORT_BYTES)
     left = ptr_add(slots, _SORT_LEFT * _SORT_BYTES)
     right = ptr_add(slots, _SORT_RIGHT * _SORT_BYTES)
@@ -1860,17 +1865,13 @@ def _sorted_less(slots, first: int, second: int) -> int:
     store_ptr(right, 0, py_list_get(load_ptr(keys, 0), second))
     if _sorted_adopt(slots, _SORT_RIGHT) != 0:
         return -1
-    verdict: int = 0
-    if ptr_is_null(load_ptr(compare, 0)) == 0:
-        if _sorted_arguments(slots, left, right) != 0:
-            return -1
-        if py_obj_call_slots(compare, ptr_add(slots, _SORT_ARGS * _SORT_BYTES), null(), item) != 0:
-            return -1
-        if _sorted_adopt(slots, _SORT_ITEM) != 0:
-            return -1
-        verdict = py_obj_truthy(load_ptr(item, 0))
-    else:
-        verdict = py_obj_lt(load_ptr(left, 0), load_ptr(right, 0))
+    if _sorted_arguments(slots, left, right) != 0:
+        return -1
+    if py_obj_call_slots(compare, ptr_add(slots, _SORT_ARGS * _SORT_BYTES), null(), item) != 0:
+        return -1
+    if _sorted_adopt(slots, _SORT_ITEM) != 0:
+        return -1
+    verdict: int = py_obj_truthy(load_ptr(item, 0))
     if py_err_occurred() != 0:
         return -1
     _sorted_drop(slots, _SORT_ITEM)
@@ -1899,12 +1900,18 @@ _TIM_STATE_BYTES = 1584
 
 def _tim_less(slots, keyed: int, first: int, second: int) -> int:
     # ``first`` < ``second`` by key index: 1/0, or -1 with an exception set.
-    # Unkeyed (0), ``slots`` is py_obj_sorted's private work list and the
-    # indices name its own elements; keyed (1), it is sorted()'s root frame.
+    # Without a compare callable (0), ``slots`` is the private list of keys,
+    # which owns both of them for the whole sort; with one (1), it is
+    # sorted()'s root frame.
     if keyed == 0:
         items = load_ptr(slots, PYLISTOBJECT_ITEMS_OFFSET)
-        left = pcc_gc_load_ptr(slots, ptr_add(items, first * 8))
-        right = pcc_gc_load_ptr(slots, ptr_add(items, second * 8))
+        left = load_ptr(items, first * 8)
+        right = load_ptr(items, second * 8)
+        if is_tagged_int(left) != 0 and is_tagged_int(right) != 0:
+            return 1 if ptr_to_int(left) < ptr_to_int(right) else 0
+        plain: int = _plain_less(left, right)
+        if plain >= 0:
+            return plain
         return _sort_before(left, right)
     return _sorted_less(slots, first, second)
 
@@ -2823,7 +2830,11 @@ def _sorted_slots_body(source_slot, key_slot, compare_slot, reverse: int, revers
         while index < count:
             store_i64(order, index * _SORT_BYTES, index)
             index = index + 1
-        status = _sorted_merge_indices(slots, 1, order, scratch, count, reverse)
+        if ptr_is_null(load_ptr(slots, _SORT_COMPARE * _SORT_BYTES)) == 0:
+            status = _sorted_merge_indices(slots, 1, order, scratch, count, reverse)
+        else:
+            status = _sorted_merge_indices(
+                load_ptr(slots, _SORT_KEYS * _SORT_BYTES), 0, order, scratch, count, reverse)
         if status == 0:
             status = _sorted_reorder_values(values, order, scratch, count, capacity)
             if status == 0:
