@@ -49,10 +49,10 @@ def test_subscript_object_operand_publishes_immediately(receiver, key):
               'def probe(items, index, value, start, stop, step):\n'
               '    return slot_operand_probe(' + receiver + '[' + key + '])\n')
     text = _emit_operand_probe(source)
-    # A dict display is an exact dict, which reads its own table.
-    _assert_immediate_publication(text, 'py_dict_getitem' if receiver.startswith('{') else 'py_obj_subscript')
-    if ':' in key:
-        _assert_immediate_publication(text, 'py_slice_new')
+    # A dict display is an exact dict, which reads its own table; a slice key
+    # is read by its bounds.
+    runtime = 'py_obj_slice' if ':' in key else 'py_obj_subscript'
+    _assert_immediate_publication(text, 'py_dict_getitem' if receiver.startswith('{') else runtime)
 
 
 @pytest.mark.parametrize('site', ('argument', 'default', 'return', 'later-error'))

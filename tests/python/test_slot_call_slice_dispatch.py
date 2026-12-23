@@ -25,24 +25,21 @@ from tests.python.test_slot_call_operand_roots import (
     "value",
 ))
 @pytest.mark.parametrize("bounds", (":-4", "::-1", "1:5:2"))
-def test_slice_operand_uses_sequence_or_mapping_abi(value, bounds):
+def test_slice_operand_slices_by_bounds(value, bounds):
     text = _emit(
         "def probe(value):\n    return slot_operand_probe("
         + value + "[" + bounds + "])\n"
     )
     verify_parsed_module(parse_self_backend_module(text))
     body = _probe_function(text)
-    assert "@py_obj_type_tag(" in body
-    assert "@py_obj_slice(" in body
-    assert "@py_obj_subscript(" in body
-    assert "call.slice.sequence" in body and "call.slice.mapping" in body
-    for helper in ("py_obj_slice", "py_obj_subscript"):
-        result = re.search(
-            r"(%[^ ]+) = call ptr[^\n]*@" + helper + r"\([^\n]*\n([^\n]+)",
-            body,
-        )
-        assert result is not None
-        assert "store ptr " + result.group(1) in result.group(2)
+    # A sequence needs no slice object; py_obj_slice makes one for the rest.
+    assert "@py_slice_new(" not in body
+    assert "@py_obj_subscript(" not in body
+    result = re.search(
+        r"(%[^ ]+) = call ptr[^\n]*@py_obj_slice\([^\n]*\n([^\n]+)", body,
+    )
+    assert result is not None
+    assert "store ptr " + result.group(1) in result.group(2)
 
 
 _SLICE_BEHAVIOR_PROGRAM = r"""import gc
