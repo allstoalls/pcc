@@ -11,6 +11,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_call_lowering import _expr_cannot_raise
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_TUPLE
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.codegen.static_object_operands import dict_display_evaluates_operands_first
 
 
 _I8 = ir.IntType(8)
@@ -1325,16 +1326,19 @@ class LiteralLoweringMixin:
         nested_dict = self._maybe_emit_static_aggregate(expr, "dict")
         if nested_dict is not None:
             return nested_dict
-        # Native dict insertion may dispatch user ``__hash__``/``__eq__``.
-        # Build one pair at a time so those effects (and failures) happen
-        # before the next key/value expression, including for Dyn values that
-        # came back from a pcc-native container.  CPython-domain operands keep
-        # using the separate bridge path below.
+        # Native dict insertion may dispatch user ``__hash__``/``__eq__``. A
+        # display whose keys may do so evaluates its operands first; any other
+        # one is built a pair at a time, which holds fewer owners.
+        # CPython-domain operands keep using the separate bridge path below.
         if not any(
             self._expr_looks_cpython(k_expr)
             or self._expr_looks_cpython(v_expr)
             for k_expr, v_expr in expr.pairs
         ):
+            if dict_display_evaluates_operands_first(expr.pairs):
+                return self._take_slot_call_root(
+                    self._emit_slot_call_dict(expr.pairs, expr.span, "dict.display")
+                )
             d = self.builder.call(
                 self.runtime["py_dict_new_presized"],
                 [ir.Constant(_I64, len(expr.pairs))],

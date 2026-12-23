@@ -55,6 +55,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
     builtin_name_uses_module_lookup,
 )
 from pcc.frontends.python.codegen.static_object_operands import (
+    dict_display_evaluates_operands_first,
     emit_borrowed_runtime_operand,
     emit_nonmoving_literal_operand,
 )
@@ -3211,6 +3212,21 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             value = self.builder.call(self.runtime["py_dict_new"], [], name=self._fresh("call.slot.dict"))
             self._publish_slot_call_owned(output, value, label="keyword dict")
+            if dict_display_evaluates_operands_first(pairs):
+                entries = []
+                for key_expr, value_expr in pairs:
+                    entry = []
+                    for operand, name in ((key_expr, ".key"), (value_expr, ".value")):
+                        source = emit_borrowed_runtime_operand(self, operand, label + name)
+                        roots.append(source)
+                        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                        self._cpy_operand_cleanup_block = self._try_err_block
+                        entry.append(source)
+                    entries.append((entry[0], entry[1]))
+                for key, item in entries:
+                    self._slot_call_runtime_call("py_dict_set", (output, key, item), span=span)
+                self._release_slot_call_roots(tuple(roots[1:]))
+                return output
             for key_expr, value_expr in pairs:
                 if isinstance(key_expr, Name) and key_expr.ident == "**":
                     source = self._emit_slot_call_operand(value_expr, label + ".mapping")

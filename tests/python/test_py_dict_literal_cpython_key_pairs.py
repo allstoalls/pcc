@@ -13,6 +13,10 @@ The gap blocked ``pcc.frontends.c.passes.ast_utils`` and
 ``pcc.frontends.python.codegen.builtin_type_attr_lowering`` in the C-frontend
 self-host closure.
 
+The native path follows the same order: a display of up to 15 pairs runs every
+operand before the first key is hashed, and a longer one stores each pair as
+it is evaluated.
+
 CPython is the oracle, for the values, for duplicate-key precedence, and for
 the order in which operand side effects happen.
 """
@@ -21,8 +25,6 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-
-import pytest
 
 
 _SOURCE = '''
@@ -124,22 +126,69 @@ def test_multi_pair_cpython_key_dict_matches_cpython(tmp_path):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "The native dict-literal path inserts each pair as it is evaluated "
-        "(_emit_dict_literal: 'Build one pair at a time so those effects "
-        "(and failures) happen before the next key/value expression'), so an "
-        "unhashable key raises before the later operands run and their side "
-        "effects are lost.  CPython evaluates every operand and then runs one "
-        "BUILD_MAP, so it logs ['k1', 'v1', 'k2', 'v2'].  Found while lifting "
-        "the CPython-key pair-count restriction; the two paths are separate "
-        "and this one is unchanged."
-    ),
-)
 def test_native_dict_literal_runs_all_operands_before_insertion(tmp_path):
     out = _build_and_run(tmp_path, "dict_native_order", _NATIVE_ORDER_SOURCE)
     assert out.splitlines() == ["TypeError", "['k1', 'v1', 'k2', 'v2']"]
+
+
+_NATIVE_HASH_SOURCE = '''
+log = []
+
+
+class Key:
+    def __init__(self, number):
+        self.number = number
+
+    def __hash__(self):
+        log.append("h" + str(self.number))
+        return 7
+
+    def __eq__(self, other):
+        log.append("e" + str(self.number) + str(other.number))
+        return self.number == other.number
+
+
+def key(number):
+    log.append("k" + str(number))
+    return Key(number)
+
+
+def value(number):
+    log.append("v" + str(number))
+    return number
+
+
+def stored(number):
+    if number == 3:
+        raise ValueError(number)
+    return Key(number)
+
+
+def items():
+    table = {Key(4): (yield 1), Key(5): (yield 2)}
+    yield [(entry.number, item) for entry, item in table.items()]
+
+
+def main() -> None:
+    table = {key(1): value(1), key(2): value(2), key(1): value(3)}
+    print([(entry.number, item) for entry, item in table.items()], log)
+    log.clear()
+    try:
+        print({stored(1): stored(2), stored(3): stored(4)})
+    except ValueError as error:
+        print(repr(error), log)
+    long = {PAIRS}
+    print(len(long), log)
+    pairs = items()
+    print(next(pairs), pairs.send("p"), pairs.send("q"))
+
+
+main()
+'''.replace("PAIRS", ", ".join("key(%d): value(%d)" % (n, n) for n in range(16)))
+
+
+def test_native_dict_literal_hashes_keys_where_cpython_does(tmp_path):
+    _build_and_run(tmp_path, "dict_native_hash", _NATIVE_HASH_SOURCE)
 
 
 def test_the_two_closure_modules_lower_under_strict_no_libpython():

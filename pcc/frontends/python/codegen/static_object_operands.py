@@ -1,7 +1,31 @@
 """Compile-time nonmoving objects at borrowed native argument boundaries."""
-from pcc.frontends.python.py_ast import BoolLit, IntLit, IntType, NoneLit, StrLit
+from pcc.frontends.python.py_ast import (
+    BoolLit, BytesLit, FloatLit, IntLit, IntType, Name, NoneLit, StrLit,
+)
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+
+
+# CPython puts up to this many pairs on its stack before one BUILD_MAP.
+_STACKED_DICT_PAIRS = 15
+
+
+def dict_display_evaluates_operands_first(pairs):
+    """True when a dict display must run every operand before it stores a pair.
+
+    A store runs the key's ``__hash__`` and ``__eq__``, which a program can see
+    or which can raise. Literal keys have neither effect, and the last pair is
+    stored after every operand in any case. A longer display stores each pair
+    as it is evaluated, as CPython does.
+    """
+    if not 2 <= len(pairs) <= _STACKED_DICT_PAIRS:
+        return False
+    if any(isinstance(key, Name) and key.ident == "**" for key, _value in pairs):
+        return False
+    return not all(
+        isinstance(key, (BoolLit, BytesLit, FloatLit, IntLit, NoneLit, StrLit))
+        for key, _value in pairs[:-1]
+    )
 
 
 def emit_borrowed_runtime_operand(host, expression, label):
