@@ -817,11 +817,8 @@ class NameLoweringMixin:
             # call-lowering path handles actual ``super(...)`` semantics;
             # value-position uses (for example copyreg's dispatch table)
             # need a stable, hashable native identity of their own.
-            return self.builder.call(
-                self.runtime["py_builtin_type_for_tag"],
-                [ir.Constant(_I64, -3)],
-                name=self._fresh("super.type.value"),
-            )
+            return self._emit_owned_namespace_runtime_value(
+                "py_builtin_type_for_tag", (ir.Constant(_I64, -3),), expr)
         if expr.ident == "slice":
             # The class every slice is an instance of (immortal, made once).
             return self._emit_owned_namespace_runtime_value("py_slice_type", (), expr)

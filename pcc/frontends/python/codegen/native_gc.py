@@ -102,11 +102,7 @@ class NativeGcLoweringMixin:
                 _I32,
                 name=self._fresh("gc.isenabled.i32"),
             )
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [enabled_i32],
-                name=self._fresh("gc.isenabled"),
-            )
+            return self._emit_bit_as_bool_object(enabled_i32, "gc.isenabled")
         if kind == "gc.is_tracked" and len(args) == 1:
             tracked = self.builder.call(
                 self.runtime["py_gc_is_tracked"],
@@ -118,17 +114,9 @@ class NativeGcLoweringMixin:
                 _I32,
                 name=self._fresh("gc.is_tracked.i32"),
             )
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [tracked_i32],
-                name=self._fresh("gc.is_tracked"),
-            )
+            return self._emit_bit_as_bool_object(tracked_i32, "gc.is_tracked")
         if kind == "gc.is_finalized" and len(args) == 1:
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [ir.Constant(_I32, 0)],
-                name=self._fresh("gc.is_finalized"),
-            )
+            return self._emit_bit_as_bool_object(ir.Constant(_I32, 0), "gc.is_finalized")
         if kind == "gc.get_count" and not args:
             return self._emit_gc_i64_3tuple("py_gc_get_count", expr)
         if kind == "gc.get_threshold" and not args:
@@ -278,11 +266,13 @@ class NativeGcLoweringMixin:
         return self._emit_gc_built_result(expr, "gc.tuple", build)
 
     def _emit_gc_garbage(self) -> ir.Value:
-        return self.builder.call(
+        garbage = self.builder.call(
             self.runtime["py_list_new"],
             [ir.Constant(_I64, 0)],
             name=self._fresh("gc.garbage"),
         )
+        self._note_owned_object_value(garbage)
+        return garbage
 
     def _emit_gc_stats(self, expr=None) -> ir.Value:
         # CPython's shape: one dict per generation (three), each with these

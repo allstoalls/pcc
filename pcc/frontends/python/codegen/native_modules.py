@@ -2805,41 +2805,9 @@ class NativeModuleAliasMixin:
                 return None
             return None
         if not isinstance(expr.args[1], StrLit):
-            module_name_ptr = self._ptr_to_cstr(
-                self._cstr_global(
-                    module_name,
-                    f".getattr.module.{module_name}",
-                )
-            )
-            attr_name_ptr = self._emit_attr_name_ptr_arg(
-                expr.args[1],
-                "getattr.module.name",
-            )
-            value = self.builder.call(
-                self.runtime["py_module_attr_get"],
-                [module_name_ptr, attr_name_ptr],
-                name=self._fresh("getattr.module.value"),
-            )
-            if len(expr.args) == 2:
-                self._emit_attribute_error_if_null(
-                    value,
-                    "dynamic module attribute",
-                    expr.span,
-                )
-                return value
-            default_obj = self._emit_as_object(expr.args[2])
-            is_missing = self.builder.icmp_signed(
-                "==",
-                value,
-                ir.Constant(_CSTR, None),
-                name=self._fresh("getattr.module.missing"),
-            )
-            return self.builder.select(
-                is_missing,
-                default_obj,
-                value,
-                name=self._fresh("getattr.module.default"),
-            )
+            # The ordinary path owns the result, keeps the default separate
+            # and names the module in its AttributeError.
+            return None
         native_table = self._native_module_exports or {}
         info = native_table.get(module_name, {}).get(expr.args[1].value)
         if info is None:
@@ -3012,18 +2980,18 @@ class NativeModuleAliasMixin:
             marshal.note_boxed_i64_constant(boxed, constant)
             return boxed
         if value_kind == "bool":
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [ir.Constant(_I32, 1 if info.get("value") else 0)],
-                name=self._fresh("native.const.bool"),
+            return self._emit_bit_as_bool_object(
+                ir.Constant(_I32, 1 if info.get("value") else 0), "native.const.bool",
             )
         if value_kind == "float":
             value = info.get("value", 0.0)
-            return self.builder.call(
+            boxed = self.builder.call(
                 self.runtime["py_float_from_f64"],
                 [ir.Constant(_DOUBLE, float(value))],
                 name=self._fresh("native.const.float"),
             )
+            self._note_owned_object_value(boxed)
+            return boxed
         if value_kind == "none":
             return self._emit_none_literal()
         raise NotImplementedError(

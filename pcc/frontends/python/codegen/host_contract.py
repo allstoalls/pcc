@@ -486,6 +486,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_note_global_backed_value",
     "_value_available_at_insertion_point",
     "_gc_release_if_owned",
+    "_emit_bit_as_bool_object",
     "_note_never_gc_object",
     "_value_is_never_gc_object",
     "_gc_retain",

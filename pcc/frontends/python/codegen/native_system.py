@@ -306,7 +306,7 @@ class NativeSystemLoweringMixin:
             [rc],
             name=self._fresh("subprocess.check_call.result"),
         )
-        self._emit_post_call_err_check(expr.span)
+        self._note_scalar_box(rc, res)
         return res
 
     def _emit_native_subprocess_run_stmt(self, expr: Call) -> bool:
@@ -470,6 +470,7 @@ class NativeSystemLoweringMixin:
                 name=self._fresh("shutil.rmtree"),
             )
             self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._note_never_gc_object(result)  # None
             return result
         if attr.name != "which" or len(expr.args) != 1:
             return None
