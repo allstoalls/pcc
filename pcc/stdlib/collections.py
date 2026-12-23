@@ -31,6 +31,9 @@ class OrderedDict(dict):
     def copy(self):
         return self.__class__(self)
 
+    def __reduce__(self):
+        return type(self), (), self.__getstate__(), None, iter(self.items())
+
     def __or__(self, other):
         if not isinstance(other, dict):
             return NotImplemented
