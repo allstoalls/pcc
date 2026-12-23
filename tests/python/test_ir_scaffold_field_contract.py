@@ -86,10 +86,11 @@ def test_l1_and_c_codegen_builder_writes_stay_within_verified_facts():
     # 35 writes since 0df9b0b6a (the bound self-method value adapter's two
     # went with a1572a61d, the vector descriptor added two in 66b12b025);
     # the pin said 37 and every write passed the source checks above.
+    # 33 since ad326384e removed _emit_bound_class_method_value.
     # CCodeGenerator keeps its initial None and the per-function IRBuilder;
     # b466088c removed _codegen_decl_before_forward_label's entry-block
     # builder swap and its restore.
-    expected_count = {"L1CodeGen": 35, "CCodeGenerator": 2}
+    expected_count = {"L1CodeGen": 33, "CCodeGenerator": 2}
     for root in (L1CodeGen, CCodeGenerator):
         writes = []
         for path, cls in _class_sources(root):
