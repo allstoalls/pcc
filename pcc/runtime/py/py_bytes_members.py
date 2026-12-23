@@ -10,14 +10,15 @@ that CPython types after the receiver (``bytearray(b"a").upper()``) take its
 family. Every argument conversion that can run user code (``__index__``,
 truthiness) happens before the receiver's payload is read.
 
-``find`` and bytearray's other mutators keep their bound-method operations
-in py_obj_ops_dispatch.
+An instance reaches ``find`` and bytearray's append, extend, insert, pop and
+reverse through the bound-method operations in py_obj_ops_dispatch first,
+which need no type object; the members here serve the types themselves.
 
-The special methods of ``vars(bytes)`` (41-60) and ``find`` (61) are bytes
-members only: an exact bytes reaches ``find`` through py_obj_ops_dispatch
-too. A bytes subclass reaches them through its MRO; py_class passes the exact
-bytes its instance holds (py_bytes_payload) as the receiver, and the bound
-``self`` (argument 0) stays the instance for the messages that name its
+Operations 41-64 are the special methods, ``find``, ``fromhex`` and
+``maketrans``; 65-83 belong to bytearray only (py_bytes_member_owned). A
+bytes subclass reaches the bytes members through its MRO; py_class passes the
+exact bytes its instance holds (py_bytes_payload) as the receiver, and the
+bound ``self`` (argument 0) stays the instance for the messages that name its
 type.
 """
 
@@ -25,12 +26,17 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
+    PYBYTEARRAYOBJECT_CAPACITY_OFFSET,
+    PYBYTEARRAYOBJECT_DATA_OFFSET,
+    PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_DICT,
     PY_TYPE_LIST,
+    PY_TYPE_MEMORYVIEW,
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
@@ -48,6 +54,7 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
     store_i8,
+    store_i32,
     strlen,
 )
 
@@ -120,15 +127,42 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_named_error = extern("py_raise_named_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_delitem = extern("py_obj_delitem", (c_ptr, c_ptr), c_int64)
+py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_del_slice = extern("py_obj_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
+py_bytes_fromhex = extern("py_bytes_fromhex", (c_ptr,), c_ptr)
+py_bytes_maketrans = extern("py_bytes_maketrans", (c_ptr, c_ptr), c_ptr)
+py_bytes_type_new = extern("py_bytes_type_new", (c_int64,), c_ptr)
+py_builtin_type_construct = extern("py_builtin_type_construct", (c_int64, c_ptr, c_ptr), c_ptr)
+py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
+py_bytearray_append = extern("py_bytearray_append", (c_ptr, c_ptr), c_ptr)
+py_bytearray_clear = extern("py_bytearray_clear", (c_ptr,), c_void)
+py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
+py_bytearray_insert = extern("py_bytearray_insert", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
+py_bytearray_reverse = extern("py_bytearray_reverse", (c_ptr,), c_void)
+py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
+py_memoryview_member_call = extern("py_memoryview_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 
 _EXC_VALUE_ERROR = 2
 _EXC_TYPE_ERROR = 3
 _EXC_INDEX_ERROR = 5
+_EXC_OVERFLOW_ERROR = 15
+_EXC_BUFFER_ERROR = 62
 _MAX_INDEX = 9223372036854775807
 
 # Native binder parameter kinds (py_func signature v1).
 _SIG_POSITIONAL = 0
 _SIG_POSITIONAL_ONLY = 1
+_SIG_VAR_POSITIONAL = 3
+_SIG_VAR_KEYWORD = 4
 
 _BYTES_MEMBER_CAPITALIZE = 1
 _BYTES_MEMBER_CENTER = 2
@@ -170,8 +204,9 @@ _BYTES_MEMBER_TRANSLATE = 37
 _BYTES_MEMBER_UPPER = 38
 _BYTES_MEMBER_ZFILL = 39
 _BYTES_MEMBER_TAKE_BYTES = 40  # bytearray only
-# 41-58 are slot wrappers in CPython (bytes.__add__ "requires a 'bytes'
-# object"), 59-60 method descriptors (bytes.__bytes__ "doesn't apply to").
+# 41-58, 62 and 65-70 are slot wrappers in CPython (bytes.__add__ "requires a
+# 'bytes' object"), the others method descriptors (bytes.__bytes__ "doesn't
+# apply to"). bytes alone owns 55, 59 and 60; bytearray alone 65-83.
 _BYTES_MEMBER_LEN = 41
 _BYTES_MEMBER_ADD = 42
 _BYTES_MEMBER_MUL = 43
@@ -193,6 +228,32 @@ _BYTES_MEMBER_ITER = 58
 _BYTES_MEMBER_GETNEWARGS = 59
 _BYTES_MEMBER_BYTES = 60
 _BYTES_MEMBER_FIND = 61
+_BYTES_MEMBER_BUFFER = 62
+_BYTES_MEMBER_FROMHEX = 63  # a classmethod
+_BYTES_MEMBER_MAKETRANS = 64  # a staticmethod
+_BYTES_MEMBER_SETITEM = 65
+_BYTES_MEMBER_DELITEM = 66
+_BYTES_MEMBER_IADD = 67
+_BYTES_MEMBER_IMUL = 68
+_BYTES_MEMBER_INIT = 69
+_BYTES_MEMBER_RELEASE_BUFFER = 70
+_BYTES_MEMBER_ALLOC = 71
+_BYTES_MEMBER_REDUCE = 72
+_BYTES_MEMBER_REDUCE_EX = 73
+_BYTES_MEMBER_SIZEOF = 74
+_BYTES_MEMBER_APPEND = 75
+_BYTES_MEMBER_CLEAR = 76
+_BYTES_MEMBER_COPY = 77
+_BYTES_MEMBER_EXTEND = 78
+_BYTES_MEMBER_INSERT = 79
+_BYTES_MEMBER_POP = 80
+_BYTES_MEMBER_REMOVE = 81
+_BYTES_MEMBER_RESIZE = 82
+_BYTES_MEMBER_REVERSE = 83
+
+# py_memoryview_runtime's members: the exporting object, and release().
+_VIEW_MEMBER_OBJ = 1
+_VIEW_MEMBER_RELEASE = 13
 
 # bytes.hex's ``sep`` has no representable default: an omitted separator
 # differs from every passed value, None included (which has no len()). The
@@ -283,6 +344,16 @@ def py_bytes_member_name(operation: int):
         return cstr("take_bytes")
     if operation == _BYTES_MEMBER_FIND:
         return cstr("find")
+    if operation >= _BYTES_MEMBER_BUFFER:
+        # The names of operations 62-83, in order, each NUL-terminated.
+        name = cstr(
+            "__buffer__\x00fromhex\x00maketrans\x00__setitem__\x00__delitem__\x00__iadd__\x00__imul__\x00"
+            "__init__\x00__release_buffer__\x00__alloc__\x00__reduce__\x00__reduce_ex__\x00__sizeof__\x00"
+            "append\x00clear\x00copy\x00extend\x00insert\x00pop\x00remove\x00resize\x00reverse\x00")
+        while operation > _BYTES_MEMBER_BUFFER:
+            name = ptr_add(name, strlen(name) + 1)
+            operation = operation - 1
+        return name
     if operation >= _BYTES_MEMBER_LEN:
         return _special_member_name(operation)
     return cstr("zfill")
@@ -361,7 +432,31 @@ def _special_member_name(operation: int):
 @c_abi_export("py_bytes_member_is_slot")
 def py_bytes_member_is_slot(operation: int) -> int:
     """1 for a bytes member CPython implements as a slot wrapper."""
-    return 1 if operation >= _BYTES_MEMBER_LEN and operation <= _BYTES_MEMBER_ITER else 0
+    if operation >= _BYTES_MEMBER_LEN and operation <= _BYTES_MEMBER_ITER:
+        return 1
+    if operation >= _BYTES_MEMBER_SETITEM and operation <= _BYTES_MEMBER_RELEASE_BUFFER:
+        return 1
+    return 1 if operation == _BYTES_MEMBER_BUFFER else 0
+
+
+@c_abi_export("py_bytes_member_owned")
+def py_bytes_member_owned(operation: int, tag: int) -> int:
+    """1 when the type ``tag``, bytes or bytearray, has member ``operation``."""
+    if (operation == _BYTES_MEMBER_HASH or operation == _BYTES_MEMBER_GETNEWARGS
+            or operation == _BYTES_MEMBER_BYTES):
+        return 1 if tag == PY_TYPE_BYTES else 0
+    if operation == _BYTES_MEMBER_TAKE_BYTES or operation >= _BYTES_MEMBER_SETITEM:
+        return 1 if tag == PY_TYPE_BYTEARRAY else 0
+    return 1
+
+
+@c_abi_export("py_bytes_member_binding")
+def py_bytes_member_binding(operation: int) -> int:
+    """How member ``operation`` binds: 0 as a method, 1 as a classmethod, 2
+    as a staticmethod."""
+    if operation == _BYTES_MEMBER_FROMHEX:
+        return 1
+    return 2 if operation == _BYTES_MEMBER_MAKETRANS else 0
 
 
 def _special_member_binary(operation: int) -> int:
@@ -372,6 +467,14 @@ def _special_member_binary(operation: int) -> int:
 def _member_formal_count(operation: int) -> int:
     if _is_search(operation) != 0 or _is_affix_test(operation) != 0:
         return 4
+    if operation == _BYTES_MEMBER_SETITEM or operation == _BYTES_MEMBER_INIT or operation == _BYTES_MEMBER_INSERT:
+        return 3
+    if operation >= _BYTES_MEMBER_BUFFER:
+        if (operation == _BYTES_MEMBER_ALLOC or operation == _BYTES_MEMBER_REDUCE
+                or operation == _BYTES_MEMBER_SIZEOF or operation == _BYTES_MEMBER_CLEAR
+                or operation == _BYTES_MEMBER_COPY or operation == _BYTES_MEMBER_REVERSE):
+            return 1
+        return 2
     if operation >= _BYTES_MEMBER_LEN:
         return 2 if _special_member_binary(operation) != 0 else 1
     if operation == _BYTES_MEMBER_REPLACE:
@@ -437,8 +540,15 @@ def py_bytes_member_signature(operation: int):
     if ptr_is_null(signature) != 0:
         return null()
     none = global_load_ptr("py_None")
-    status: int = py_member_formal(signature, 0, cstr("self"), _SIG_POSITIONAL_ONLY, null())
-    if _is_search(operation) != 0:
+    first = cstr("self")
+    if operation == _BYTES_MEMBER_FROMHEX:
+        first = cstr("type")
+    elif operation == _BYTES_MEMBER_MAKETRANS:
+        first = cstr("frm")
+    status: int = py_member_formal(signature, 0, first, _SIG_POSITIONAL_ONLY, null())
+    if operation >= _BYTES_MEMBER_BUFFER:
+        status = status | _later_member_formals(signature, operation)
+    elif _is_search(operation) != 0:
         status = status | py_member_formal(signature, 1, cstr("sub"), _SIG_POSITIONAL_ONLY, null())
     elif operation == _BYTES_MEMBER_STARTSWITH:
         status = status | py_member_formal(signature, 1, cstr("prefix"), _SIG_POSITIONAL_ONLY, null())
@@ -497,6 +607,45 @@ def py_bytes_member_signature(operation: int):
         py_decref(signature)
         return null()
     return signature
+
+
+def _later_member_formals(signature, operation: int) -> int:
+    """The formals of members 62-83 after the first."""
+    if operation == _BYTES_MEMBER_INIT:
+        status: int = py_member_formal(signature, 1, cstr("args"), _SIG_VAR_POSITIONAL, null())
+        return status | py_member_formal(signature, 2, cstr("kwargs"), _SIG_VAR_KEYWORD, null())
+    if operation == _BYTES_MEMBER_REDUCE_EX:
+        return _int_formal(signature, 1, cstr("proto"), _SIG_POSITIONAL_ONLY, 0)
+    if operation == _BYTES_MEMBER_POP:
+        return _int_formal(signature, 1, cstr("index"), _SIG_POSITIONAL_ONLY, -1)
+    count: int = _member_formal_count(operation)
+    if count == 1:
+        return 0
+    name = cstr("value")
+    if operation == _BYTES_MEMBER_BUFFER:
+        name = cstr("flags")
+    elif operation == _BYTES_MEMBER_FROMHEX:
+        name = cstr("string")
+    elif operation == _BYTES_MEMBER_MAKETRANS:
+        name = cstr("to")
+    elif operation == _BYTES_MEMBER_SETITEM or operation == _BYTES_MEMBER_DELITEM:
+        name = cstr("key")
+    elif operation == _BYTES_MEMBER_RELEASE_BUFFER:
+        name = cstr("buffer")
+    elif operation == _BYTES_MEMBER_APPEND:
+        name = cstr("item")
+    elif operation == _BYTES_MEMBER_EXTEND:
+        name = cstr("iterable_of_ints")
+    elif operation == _BYTES_MEMBER_INSERT:
+        name = cstr("index")
+    elif operation == _BYTES_MEMBER_RESIZE:
+        name = cstr("size")
+    status = py_member_formal(signature, 1, name, _SIG_POSITIONAL_ONLY, null())
+    if operation == _BYTES_MEMBER_SETITEM:
+        status = status | py_member_formal(signature, 2, cstr("value"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _BYTES_MEMBER_INSERT:
+        status = status | py_member_formal(signature, 2, cstr("item"), _SIG_POSITIONAL_ONLY, null())
+    return status
 
 
 # ---- argument helpers --------------------------------------------------------
@@ -1408,6 +1557,10 @@ def py_bytes_member_call(operation: int, receiver, args):
         return _decode_member(receiver, args)
     if operation == _BYTES_MEMBER_TAKE_BYTES:
         return _take_bytes_member(receiver, args)
+    if operation == _BYTES_MEMBER_BUFFER:
+        return _buffer_member(receiver, _arg(args, 1))
+    if operation >= _BYTES_MEMBER_SETITEM:
+        return _bytearray_member(operation, receiver, args)
     if operation >= _BYTES_MEMBER_LEN and operation <= _BYTES_MEMBER_BYTES:
         return _special_member(operation, receiver, args)
     return _raise(_EXC_TYPE_ERROR, cstr("unknown bytes member"))
@@ -1430,8 +1583,40 @@ def _not_implemented():
     return result
 
 
+def _compare_buffer(operation: int, receiver, value):
+    """bytearray_richcompare: any buffer compares, by its bytes."""
+    if _bytes_like(value) == 0:
+        # Not a buffer, or a view whose elements are not adjacent.
+        py_clear_exception()
+        return _not_implemented()
+    left = py_bytes_data_ptr(receiver)
+    right = py_bytes_data_ptr(value)
+    left_length: int = py_bytes_len(receiver)
+    right_length: int = py_bytes_len(value)
+    order: int = 0
+    index: int = 0
+    while order == 0 and index < left_length and index < right_length:
+        order = (load_i8(left, index) & 255) - (load_i8(right, index) & 255)
+        index = index + 1
+    if order == 0:
+        order = left_length - right_length
+    if operation == _BYTES_MEMBER_EQ:
+        return _bool(1 if order == 0 else 0)
+    if operation == _BYTES_MEMBER_NE:
+        return _bool(1 if order != 0 else 0)
+    if operation == _BYTES_MEMBER_LT:
+        return _bool(1 if order < 0 else 0)
+    if operation == _BYTES_MEMBER_LE:
+        return _bool(1 if order <= 0 else 0)
+    if operation == _BYTES_MEMBER_GT:
+        return _bool(1 if order > 0 else 0)
+    return _bool(1 if order >= 0 else 0)
+
+
 def _compare_member(operation: int, receiver, value):
     """bytes_richcompare: a bool, or NotImplemented for another type."""
+    if _tag(receiver) == PY_TYPE_BYTEARRAY:
+        return _compare_buffer(operation, receiver, value)
     other = _exact_bytes(value)
     if ptr_is_null(other) != 0:
         return _not_implemented()
@@ -1505,11 +1690,30 @@ def py_bytes_concat_like(receiver, value):
     return _concat_member(receiver, value, receiver)
 
 
+def _size_argument(value, fits_index: int) -> int:
+    """The Py_ssize_t ``value`` stands for by __index__. One too large raises
+    OverflowError: a slot wrapper's text when ``fits_index`` is 1, a method
+    argument's otherwise. The caller checks py_err_occurred."""
+    number = py_obj_index(value)
+    if ptr_is_null(number) != 0:
+        return 0
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    size: int = py_int_to_i64(number, overflow)
+    py_decref(number)
+    if load_i32(overflow, 0) == 0:
+        return size
+    if fits_index != 0:
+        py_raise_named_error(_EXC_OVERFLOW_ERROR, cstr("cannot fit '"), value,
+                             cstr("' into an index-sized integer"))
+    else:
+        _raise(_EXC_OVERFLOW_ERROR, cstr("Python int too large to convert to C ssize_t"))
+    return 0
+
+
 def _repeat_member(receiver, value):
     """bytes * n through wrap_indexargfunc: ``n`` converts by __index__."""
-    if py_obj_has_index(value) == 0:
-        return py_raise_type_named_error(cstr("can't multiply sequence by non-int of type '"), value, cstr("'"))
-    count: int = py_obj_index_i64(value)
+    count: int = _size_argument(value, 1)
     if py_err_occurred() != 0:
         return null()
     if count < 0:
@@ -1551,8 +1755,13 @@ def _special_member(operation: int, receiver, args):
         return py_bytes_mod(receiver, value)
     if operation == _BYTES_MEMBER_RMOD:
         # wrap_binaryfunc_r: value % self for a bytes value only; the bound
-        # receiver itself is the formatting argument.
-        template = _exact_bytes(value)
+        # receiver itself is the formatting argument. A bytearray formats
+        # only into another bytearray.
+        template = value
+        if _tag(receiver) != PY_TYPE_BYTEARRAY:
+            template = _exact_bytes(value)
+        elif _tag(value) != PY_TYPE_BYTEARRAY:
+            template = null()
         if ptr_is_null(template) != 0:
             return _not_implemented()
         return py_bytes_mod(template, _arg(args, 0))
@@ -1562,3 +1771,321 @@ def _special_member(operation: int, receiver, args):
             return null()
         return _bool(1 if found != 0 else 0)
     return py_obj_subscript(receiver, value)
+
+
+# ---- members both types and bytearray alone gained later (62-83) -----------------
+
+
+def _none():
+    result = global_load_ptr("py_None")
+    py_incref(result)
+    return result
+
+
+def _none_unless(status: int):
+    """None after a store that reported ``status``, or NULL with its error."""
+    if status != 0 or py_err_occurred() != 0:
+        if py_err_occurred() == 0:
+            _raise(_EXC_TYPE_ERROR, cstr("bytearray item assignment failed"))
+        return null()
+    return _none()
+
+
+def _same(receiver):
+    if py_err_occurred() != 0:
+        return null()
+    py_incref(receiver)
+    return receiver
+
+
+def _buffer_member(receiver, flags):
+    """__buffer__(flags): a memoryview of ``receiver``."""
+    request: int = _size_argument(flags, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if request > 2147483647 or request < -2147483648:
+        return _raise(_EXC_OVERFLOW_ERROR, cstr("buffer flags out of range"))
+    if (request & 1) != 0 and _tag(receiver) == PY_TYPE_BYTES:  # PyBUF_WRITABLE
+        return _raise(_EXC_BUFFER_ERROR, cstr("Object is not writable."))
+    return py_memoryview_new(receiver)
+
+
+def _release_buffer_member(receiver, view):
+    """__release_buffer__(view): end the export ``view`` holds."""
+    if _tag(view) != PY_TYPE_MEMORYVIEW:
+        return _raise(_EXC_TYPE_ERROR, cstr("expected a memoryview object"))
+    exporter = py_memoryview_member_call(_VIEW_MEMBER_OBJ, view, null())
+    if ptr_is_null(exporter) != 0:
+        py_clear_exception()
+        return _raise(_EXC_VALUE_ERROR, cstr("memoryview's buffer has already been released"))
+    matches: int = ptr_eq(exporter, receiver)
+    py_decref(exporter)
+    if matches == 0:
+        return _raise(_EXC_VALUE_ERROR, cstr("memoryview's buffer is not this object"))
+    return py_memoryview_member_call(_VIEW_MEMBER_RELEASE, view, null())
+
+
+@c_abi_export("py_bytes_maketrans_member")
+def py_bytes_maketrans_member(args):
+    """bytes.maketrans(frm, to): a bytes of 256 bytes, NEW."""
+    return py_bytes_maketrans(_arg(args, 0), _arg(args, 1))
+
+
+@c_abi_export("py_bytes_fromhex_member")
+def py_bytes_fromhex_member(cls, tag: int, args):
+    """bytes.fromhex or bytearray.fromhex for the class ``cls`` the
+    classmethod bound: the type itself gets the value, a subclass gets
+    cls(value). NEW, or NULL with the exception set."""
+    value = py_bytes_fromhex(_arg(args, 1))
+    if ptr_is_null(value) != 0:
+        return null()
+    if tag == PY_TYPE_BYTEARRAY:
+        copied = py_bytearray_from_obj(value)
+        py_decref(value)
+        return copied
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_bytes")) != 0:
+        return value
+    call_args = py_tuple_new(1)
+    if ptr_is_null(call_args) != 0:
+        py_decref(value)
+        return null()
+    py_tuple_set_item(call_args, 0, value)
+    py_decref(value)
+    result = py_obj_call(cls, call_args, null())
+    py_decref(call_args)
+    return result
+
+
+@c_abi_export("py_bytearray_iconcat")
+def py_bytearray_iconcat(receiver, value):
+    """``receiver += value`` for an exact bytearray: any buffer extends it in
+    place. NEW ``receiver``, or NULL with CPython's exception."""
+    if is_tagged_int(value) != 0 or _bytes_like(value) == 0:
+        if py_err_occurred() != 0:
+            return null()
+        return _concat_error(value, receiver)
+    if ptr_eq(receiver, value) != 0 and py_bytes_len(receiver) > 0:
+        # bytearray_iconcat holds the operand's buffer while it resizes.
+        return _raise(_EXC_BUFFER_ERROR, cstr("Existing exports of data: object cannot be re-sized"))
+    extended = py_bytearray_extend(receiver, value)
+    if ptr_is_null(extended) != 0:
+        return null()
+    py_decref(extended)
+    return _same(receiver)
+
+
+def _replace_all(receiver, value) -> int:
+    """receiver[:] = value."""
+    none = global_load_ptr("py_None")
+    return py_obj_set_slice(receiver, none, none, none, value)
+
+
+def _irepeat_member(receiver, value):
+    repeated = _repeat_member(receiver, value)
+    if ptr_is_null(repeated) != 0:
+        return null()
+    _replace_all(receiver, repeated)
+    py_decref(repeated)
+    return _same(receiver)
+
+
+def _has_text_key(mapping, name) -> int:
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return 0
+    found: int = py_dict_contains(mapping, key)
+    py_decref(key)
+    return 1 if found != 0 else 0
+
+
+def _init_member(receiver, args):
+    """bytearray.__init__(source, encoding, errors): empty ``receiver``, then
+    fill it. Arguments the call cannot bind leave it as it was."""
+    positional = _arg(args, 1)
+    keywords = _arg(args, 2)
+    given: int = py_tuple_len(positional)
+    known: int = given
+    if _tag(keywords) == PY_TYPE_DICT:
+        given = given + py_dict_len(keywords)
+        known = known + _has_text_key(keywords, cstr("source"))
+        known = known + _has_text_key(keywords, cstr("encoding"))
+        known = known + _has_text_key(keywords, cstr("errors"))
+        if py_err_occurred() != 0:
+            return null()
+    if given <= 3 and known == given:
+        py_bytearray_clear(receiver)
+        if py_err_occurred() != 0:
+            return null()
+    value = py_builtin_type_construct(PY_TYPE_BYTEARRAY, positional, keywords)
+    if ptr_is_null(value) != 0:
+        return null()
+    status: int = _replace_all(receiver, value)
+    py_decref(value)
+    return _none_unless(status)
+
+
+def _byte_argument(value) -> int:
+    """The byte ``value`` stands for by __index__, or -1 with an exception."""
+    number = py_obj_index(value)
+    if ptr_is_null(number) != 0:
+        return -1
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    byte: int = py_int_to_i64(number, overflow)
+    py_decref(number)
+    if load_i32(overflow, 0) != 0 or byte < 0 or byte > 255:
+        _raise(_EXC_VALUE_ERROR, cstr("byte must be in range(0, 256)"))
+        return -1
+    return byte
+
+
+def _remove_member(receiver, value):
+    byte: int = _byte_argument(value)
+    if byte < 0:
+        return null()
+    data = py_bytes_data_ptr(receiver)
+    length: int = py_bytes_len(receiver)
+    index: int = 0
+    while index < length and (load_i8(data, index) & 255) != byte:
+        index = index + 1
+    if index >= length:
+        return _raise(_EXC_VALUE_ERROR, cstr("value not found in bytearray"))
+    position = py_int_from_i64(index)
+    popped = py_bytearray_pop(receiver, position)
+    py_decref(position)
+    if ptr_is_null(popped) != 0:
+        return null()
+    py_decref(popped)
+    return _none()
+
+
+def _resize_member(receiver, value):
+    size: int = _size_argument(value, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if size < 0:
+        message = stack_alloc(80)
+        position: int = _append_text(message, 0, cstr("Can only resize to positive sizes, got "))
+        _append_decimal(message, position, size)
+        return _raise(_EXC_VALUE_ERROR, message)
+    length: int = py_bytes_len(receiver)
+    if size == length:
+        return _none()
+    none = global_load_ptr("py_None")
+    status: int = 0
+    if size < length:
+        low = py_int_from_i64(size)
+        status = py_obj_del_slice(receiver, low, none, none)
+        py_decref(low)
+        return _none_unless(status)
+    if load_i64(receiver, PYBYTEARRAYOBJECT_EXPORTS_OFFSET) != 0:
+        return _raise(_EXC_BUFFER_ERROR, cstr("Existing exports of data: object cannot be re-sized"))
+    single = stack_alloc(8)
+    store_i8(single, 0, 0)
+    zero = py_bytes_new(single, 1)
+    if ptr_is_null(zero) != 0:
+        return null()
+    zeros = py_bytes_repeat(zero, size - length)
+    py_decref(zero)
+    if ptr_is_null(zeros) != 0:
+        return null()
+    extended = py_bytearray_extend(receiver, zeros)
+    py_decref(zeros)
+    return extended
+
+
+def _allocated(receiver) -> int:
+    """Bytes of storage, the closing NUL included."""
+    capacity: int = load_i64(receiver, PYBYTEARRAYOBJECT_CAPACITY_OFFSET)
+    length: int = py_bytes_len(receiver)
+    if capacity > length:
+        return capacity + 1
+    return length + 1 if length > 0 else 0
+
+
+def _reduce_member(receiver, protocol: int):
+    """(bytearray, arguments, None), the arguments as text before protocol 3."""
+    count: int = 1
+    if py_bytes_len(receiver) == 0:
+        count = 0
+    elif protocol < 3:
+        count = 2
+    result = py_tuple_new(3)
+    arguments = py_tuple_new(count)
+    cls = py_bytes_type_new(PY_TYPE_BYTEARRAY)
+    if ptr_is_null(result) == 0 and ptr_is_null(arguments) == 0 and ptr_is_null(cls) == 0:
+        if count == 1:
+            content = py_bytes_from_obj(receiver)
+            if ptr_is_null(content) == 0:
+                py_tuple_set_item(arguments, 0, content)
+                py_decref(content)
+        elif count == 2:
+            encoding = py_str_new(cstr("latin-1"), 7)
+            if ptr_is_null(encoding) == 0:
+                text = py_bytes_decode_with_encoding(receiver, encoding, null())
+                if ptr_is_null(text) == 0:
+                    py_tuple_set_item(arguments, 0, text)
+                    py_decref(text)
+                py_tuple_set_item(arguments, 1, encoding)
+                py_decref(encoding)
+        py_tuple_set_item(result, 0, cls)
+        py_tuple_set_item(result, 1, arguments)
+        py_tuple_set_item(result, 2, global_load_ptr("py_None"))
+    if ptr_is_null(cls) == 0:
+        py_decref(cls)
+    if ptr_is_null(arguments) == 0:
+        py_decref(arguments)
+    if py_err_occurred() != 0 and ptr_is_null(result) == 0:
+        py_decref(result)
+        return null()
+    return result
+
+
+def _bytearray_member(operation: int, receiver, args):
+    """Member ``operation`` (65-83) of an exact bytearray, NEW."""
+    if operation == _BYTES_MEMBER_INIT:
+        return _init_member(receiver, args)
+    if operation == _BYTES_MEMBER_ALLOC:
+        return py_int_from_i64(_allocated(receiver))
+    if operation == _BYTES_MEMBER_SIZEOF:
+        return py_int_from_i64(PYBYTEARRAYOBJECT_DATA_OFFSET + _allocated(receiver))
+    if operation == _BYTES_MEMBER_REDUCE:
+        return _reduce_member(receiver, 2)
+    if operation == _BYTES_MEMBER_COPY:
+        return py_bytearray_from_obj(receiver)
+    if operation == _BYTES_MEMBER_CLEAR:
+        py_bytearray_clear(receiver)
+        return _none_unless(0)
+    if operation == _BYTES_MEMBER_REVERSE:
+        py_bytearray_reverse(receiver)
+        return _none_unless(0)
+    value = _arg(args, 1)
+    if operation == _BYTES_MEMBER_SETITEM:
+        return _none_unless(py_obj_setitem(receiver, value, _arg(args, 2)))
+    if operation == _BYTES_MEMBER_DELITEM:
+        return _none_unless(py_obj_delitem(receiver, value))
+    if operation == _BYTES_MEMBER_IADD:
+        return py_bytearray_iconcat(receiver, value)
+    if operation == _BYTES_MEMBER_IMUL:
+        return _irepeat_member(receiver, value)
+    if operation == _BYTES_MEMBER_RELEASE_BUFFER:
+        return _release_buffer_member(receiver, value)
+    if operation == _BYTES_MEMBER_APPEND:
+        return py_bytearray_append(receiver, value)
+    if operation == _BYTES_MEMBER_EXTEND:
+        return py_bytearray_extend(receiver, value)
+    if operation == _BYTES_MEMBER_INSERT:
+        return py_bytearray_insert(receiver, value, _arg(args, 2))
+    if operation == _BYTES_MEMBER_REMOVE:
+        return _remove_member(receiver, value)
+    if operation == _BYTES_MEMBER_RESIZE:
+        return _resize_member(receiver, value)
+    number: int = _size_argument(value, 0)
+    if py_err_occurred() != 0:
+        return null()
+    if operation == _BYTES_MEMBER_REDUCE_EX:
+        return _reduce_member(receiver, number)
+    position = py_int_from_i64(number)
+    popped = py_bytearray_pop(receiver, position)
+    py_decref(position)
+    return popped

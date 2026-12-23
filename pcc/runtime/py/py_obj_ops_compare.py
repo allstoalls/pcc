@@ -81,6 +81,9 @@ py_str_eq            = extern("py_str_eq",            (c_ptr, c_ptr),           
 py_str_contains      = extern("py_str_contains",      (c_ptr, c_ptr),              c_int32)
 py_str_contains_item = extern("py_str_contains_item", (c_ptr, c_ptr),              c_int64)
 py_bytes_find        = extern("py_bytes_find",        (c_ptr, c_ptr),              c_int64)
+py_bytes_payload     = extern("py_bytes_payload",     (c_ptr,),                    c_ptr)
+py_obj_has_index     = extern("py_obj_has_index",     (c_ptr,),                    c_int64)
+py_obj_index         = extern("py_obj_index",         (c_ptr,),                    c_ptr)
 py_bytes_data_ptr    = extern("py_bytes_data_ptr",    (c_ptr,),                    c_ptr)
 py_bytes_len         = extern("py_bytes_len",         (c_ptr,),                    c_int64)
 py_memoryview_equal  = extern("py_memoryview_equal",  (c_ptr, c_ptr),              c_int64)
@@ -3042,6 +3045,29 @@ def py_obj_contains_borrowed(container_slot, needle) -> int:
     return result
 
 
+def _bytes_contains_item(container, item) -> int:
+    """_Py_bytes_contains: a byte by its index value, or a run of bytes. 0
+    with the error set for any other item."""
+    tag: int = _type_of(item)
+    if (tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_BYTES
+            and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW):
+        indexed: int = py_obj_has_index(item)
+        if py_err_occurred() != 0:
+            return 0
+        if indexed != 0:
+            number = py_obj_index(item)
+            if ptr_is_null(number) != 0:
+                return 0
+            found: int = py_bytes_find(container, number)
+            py_decref(number)
+            return 1 if found >= 0 else 0
+        if ptr_is_null(py_bytes_payload(item)) != 0:
+            if py_err_occurred() == 0:
+                py_raise_type_named_error(cstr("a bytes-like object is required, not '"), item, cstr("'"))
+            return 0
+    return 1 if py_bytes_find(container, item) >= 0 else 0
+
+
 @c_abi_export("py_obj_contains")
 def py_obj_contains(container, item) -> int:
     if ptr_is_null(container) != 0:
@@ -3077,7 +3103,7 @@ def py_obj_contains(container, item) -> int:
         # raises PyUnicode_Contains's TypeError (0 with the error set).
         return 1 if py_str_contains_item(container, item) > 0 else 0
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-        return 1 if py_bytes_find(container, item) >= 0 else 0
+        return _bytes_contains_item(container, item)
     if pcc_capi_is_cext_type_tag(tag) != 0:
         # A C extension type answers through its sq_contains slot.  Its tags
         # lie above PY_TYPE_USER_CLASS_START, so this precedes the

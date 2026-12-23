@@ -147,6 +147,7 @@ py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_bound_method_self = extern("py_bound_method_self", (c_ptr,), c_ptr)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 py_native_member_is_slot = extern("py_native_member_is_slot", (c_ptr,), c_int64)
+py_native_member_is_static = extern("py_native_member_is_static", (c_ptr,), c_int64)
 py_member_owner_name = extern("py_member_owner_name", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 
@@ -1555,8 +1556,9 @@ def py_slot_wrapper_arity_error(owner, name, given: int, minimum: int, maximum: 
 
     wrap_binaryfunc and its siblings check the count themselves:
     "expected 1 argument, got 0", "expected 0 arguments, got 1",
-    "expected 1 or 2 arguments, got 3" (pow), and wrapperdescr_call
-    "descriptor '__add__' of 'int' object needs an argument".
+    "expected 1 or 2 arguments, got 3" (pow), "__setitem__ expected 2
+    arguments, got 1", and wrapperdescr_call "descriptor '__add__' of 'int'
+    object needs an argument".
     """
     if given < 0:
         text = _sig_cat(_sig_lit(cstr("descriptor '")), _sig_lit(name))
@@ -1567,6 +1569,8 @@ def py_slot_wrapper_arity_error(owner, name, given: int, minimum: int, maximum: 
     if minimum != maximum:
         text = _sig_cat(text, _sig_int(minimum))
         text = _sig_cat(text, _sig_lit(cstr(" or ")))
+    elif maximum == 2:
+        text = _sig_cat(_sig_cat(_sig_lit(name), _sig_lit(cstr(" "))), text)
     text = _sig_cat(text, _member_count(maximum, cstr("argument")))
     text = _sig_cat(text, _sig_lit(cstr(", got ")))
     return _sig_raise_text(_sig_cat(text, _sig_int(given)))
@@ -1758,7 +1762,9 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
     nkeyword: int = 0
     nkwonly: int = 0
     variadic: int = 0
-    index: int = 1
+    # A staticmethod has no receiver: its first formal counts too.
+    first: int = 0 if py_native_member_is_static(fn) != 0 else 1
+    index: int = first
     while index < n:
         kind: int = _sig_kind(kinds, index)
         if kind == 3 or kind == 4:
@@ -1781,7 +1787,7 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
     nkwargs: int = 0
     if _kwargs_empty(kwargs) == 0:
         nkwargs = py_dict_len(kwargs)
-    given: int = nargs - 1
+    given: int = nargs - first
     if py_native_member_is_slot(fn) != 0:
         if given >= 0 and nkwargs != 0:
             text = _sig_cat(_sig_lit(cstr("wrapper ")), _sig_lit(name))

@@ -8816,13 +8816,19 @@ def py_class_finish_native_bases(cls):
     return result
 
 
+py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
+
+
 def _refuse_final_base(base) -> int:
     """-1 with CPython's TypeError when ``base`` is a builtin type without
     Py_TPFLAGS_BASETYPE."""
     tag: int = py_builtin_type_class_tag(base)
     if (tag != PY_TYPE_BOOL and tag != PY_TYPE_NONE and tag != PY_TYPE_MEMORYVIEW
             and tag != PY_TYPE_FUNC and tag != PY_TYPE_ELLIPSIS and tag != PY_TYPE_NOTIMPLEMENTED
-            and tag != -4 and tag != -5):
+            and tag != -4 and tag != -5
+            # slice, range and the iterators CPython does not name (kinds 5-8).
+            and ptr_eq(base, global_load_ptr("pcc_slice_cls")) == 0
+            and py_iter_adapter_class_kind(base) < 5):
         return 0
     message = stack_alloc(200)
     length: int = _type_new_message_append(message, 0, cstr("type '"))
@@ -12191,7 +12197,8 @@ def _dir_class_body(slots, tokens) -> int:
     if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
         return 0
     builtin: int = py_builtin_type_class_tag(base)
-    if builtin != -2 and builtin != PY_TYPE_MEMORYVIEW:
+    if (builtin != -2 and builtin != PY_TYPE_MEMORYVIEW
+            and builtin != PY_TYPE_BYTES and builtin != PY_TYPE_BYTEARRAY):
         return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
     if _special_copy(slots, tokens, _DIR_ATTRIBUTES,
                      ptr_add(base, PYCLASSOBJECT_ATTRS_OFFSET), 0) != 0:
@@ -12243,6 +12250,13 @@ def _dir_default_names(slots, tokens) -> int:
     elif (is_tagged_int(receiver) == 0
             and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_MEMORYVIEW):
         store_ptr(slots, _DIR_CLASS * C_POINTER_SIZE, py_number_type_new(PY_TYPE_MEMORYVIEW))
+        if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
+            return -1
+    elif (is_tagged_int(receiver) == 0
+            and (load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES
+                 or load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTEARRAY)):
+        store_ptr(slots, _DIR_CLASS * C_POINTER_SIZE,
+                  py_bytes_type_new(load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)))
         if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
             return -1
     else:
@@ -12376,7 +12390,6 @@ define_global_i32("pcc_tuple_new_borrowed_map", -3)
 define_global_i32("pcc_tuple_new_result_map", 1)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
-py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
 py_range_is = extern("py_range_is", (c_ptr,), c_int64)
 py_range_len = extern("py_range_len", (c_ptr,), c_int64)
 py_range_bool = extern("py_range_bool", (c_ptr,), c_int64)
@@ -14079,34 +14092,37 @@ def _str_type_install_member(slots, tokens, operation: int) -> int:
     return -1 if py_err_occurred() != 0 else 0
 
 
-# bytes and bytearray methods (py_bytes_members, operations 1-39 of both and
-# 40 of bytearray) follow the same pattern: one signature-bearing native
+# bytes and bytearray members (py_bytes_members, operations 1-83, of which
+# py_bytes_member_owned names each type's) follow the same pattern: one signature-bearing native
 # function per method in each type's namespace. The captures carry the owning type's tag, so a bytes
 # method rejects a bytearray receiver and the reverse, as CPython does.
 _BYTES_MEMBER_FIRST = 1
-_BYTES_MEMBER_LAST = 39
-_BYTEARRAY_MEMBER_LAST = 40
-_BYTES_SPECIAL_FIRST = 41
-_BYTES_SPECIAL_LAST = 61  # the special methods, then find
+_BYTES_MEMBER_LAST = 83
 py_bytes_member_call = extern("py_bytes_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_bytes_member_name = extern("py_bytes_member_name", (c_int64,), c_ptr)
 py_bytes_member_signature = extern("py_bytes_member_signature", (c_int64,), c_ptr)
 py_bytes_member_is_slot = extern("py_bytes_member_is_slot", (c_int64,), c_int64)
+py_bytes_member_owned = extern("py_bytes_member_owned", (c_int64, c_int64), c_int64)
+py_bytes_member_binding = extern("py_bytes_member_binding", (c_int64,), c_int64)
+py_bytes_maketrans_member = extern("py_bytes_maketrans_member", (c_ptr,), c_ptr)
+py_bytes_fromhex_member = extern("py_bytes_fromhex_member", (c_ptr, c_int64, c_ptr), c_ptr)
 
 
 def _bytes_type_member_names():
-    """Every bytes/bytearray method their type namespaces answer for."""
-    return cstr(' capitalize center count decode endswith expandtabs hex index isalnum isalpha isascii isdigit islower isspace istitle isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title translate upper zfill ')
+    """Every member of both types that an instance reaches through its type's
+    namespace: ``find`` and five bytearray mutators bind in
+    py_obj_ops_dispatch, without a type object."""
+    return cstr(' __add__ __buffer__ __contains__ __eq__ __ge__ __getitem__ __gt__ __iter__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __new__ __repr__ __rmod__ __rmul__ __str__ fromhex maketrans capitalize center count decode endswith expandtabs hex index isalnum isalpha isascii isdigit islower isspace istitle isupper join ljust lower lstrip partition removeprefix removesuffix replace rfind rindex rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title translate upper zfill ')
 
 
 def _bytearray_type_member_names():
-    """The methods that only bytearray's namespace answers for."""
-    return cstr(' take_bytes ')
+    """The members that only bytearray's namespace answers for."""
+    return cstr(' take_bytes __alloc__ __delitem__ __hash__ __iadd__ __imul__ __init__ __reduce__ __reduce_ex__ __release_buffer__ __setitem__ __sizeof__ clear copy remove resize ')
 
 
 def _bytes_type_special_names():
     """The special methods only the bytes type's namespace answers for."""
-    return cstr(' __len__ __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __getnewargs__ __bytes__ ')
+    return cstr(' __hash__ __getnewargs__ __bytes__ ')
 
 
 def _bytes_type_has_member(tag: int, name) -> int:
@@ -14126,11 +14142,19 @@ def _bytes_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # Operation and owning tag are immediate tagged integers.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
     owner: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE))
+    binding: int = py_bytes_member_binding(operation)
+    if binding == 2:
+        return py_bytes_maketrans_member(args)
     receiver = py_tuple_get(args, 0)
     if ptr_is_null(receiver) != 0:
         return null()
     result = null()
     payload = null()
+    if binding == 1:
+        # A classmethod: the receiver is the class the descriptor bound.
+        result = py_bytes_fromhex_member(receiver, owner, args)
+        py_decref(receiver)
+        return result
     if is_tagged_int(receiver) == 0 and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == owner:
         payload = receiver
     elif owner == PY_TYPE_BYTES:
@@ -14174,15 +14198,32 @@ def _bytes_type_install_member(slots, tokens, operation: int, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("bytes member allocation failed"))
+    value_slot = ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)
+    binding: int = py_bytes_member_binding(operation)
+    if binding != 0:
+        descriptor = null()
+        if binding == 1:
+            descriptor = py_classmethod_new(load_ptr(value_slot, 0))
+        else:
+            descriptor = py_staticmethod_new(load_ptr(value_slot, 0))
+        store_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE, descriptor)
+        if _special_adopt(slots, tokens, _NUMBER_TYPE_DESCRIPTOR) != 0:
+            return -1
+        if ptr_is_null(load_ptr(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE)) != 0:
+            return _special_error(cstr("bytes member descriptor allocation failed"))
+        value_slot = ptr_add(slots, _NUMBER_TYPE_DESCRIPTOR * C_POINTER_SIZE)
     if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), name,
-            ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
+            value_slot, 0) != 0:
         return -1
-    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-    before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
-    py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
-    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-    if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
-        return _special_error(cstr("bytes member table publication failed"))
+    if binding == 0:
+        # A classmethod or staticmethod is a namespace entry only.
+        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+        before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
+        py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
+        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+        if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
+            return _special_error(cstr("bytes member table publication failed"))
+    _special_drop(slots, tokens, _NUMBER_TYPE_DESCRIPTOR)
     _special_drop(slots, tokens, _STR_TYPE_FUNCTION)
     _special_drop(slots, tokens, _STR_TYPE_WRAPPER)
     _special_drop(slots, tokens, _STR_TYPE_SIGNATURE)
@@ -14206,22 +14247,23 @@ def _bytes_type_fill(slots, tokens, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("bytes type allocation failed"))
+    if _number_type_install_new(slots, tokens, tag) != 0:
+        return -1
     operation: int = _BYTES_MEMBER_FIRST
-    last: int = _BYTEARRAY_MEMBER_LAST if tag == PY_TYPE_BYTEARRAY else _BYTES_MEMBER_LAST
-    while operation <= last:
-        if _bytes_type_install_member(slots, tokens, operation, tag) != 0:
-            return -1
-        operation = operation + 1
-    if tag == PY_TYPE_BYTES:
-        # bytes's special methods, find and __new__ reach a subclass's
-        # instances, which hold their bytes in the appended payload owner.
-        operation = _BYTES_SPECIAL_FIRST
-        while operation <= _BYTES_SPECIAL_LAST:
+    while operation <= _BYTES_MEMBER_LAST:
+        if py_bytes_member_owned(operation, tag) != 0:
             if _bytes_type_install_member(slots, tokens, operation, tag) != 0:
                 return -1
-            operation = operation + 1
-        if _number_type_install_new(slots, tokens, PY_TYPE_BYTES) != 0:
+        operation = operation + 1
+    if tag == PY_TYPE_BYTEARRAY:
+        # A mutable type has no hash: the name is None in its namespace.
+        store_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE, _object_new_ref(global_load_ptr("py_None")))
+        if _special_adopt(slots, tokens, _STR_TYPE_FUNCTION) != 0:
             return -1
+        if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), cstr("__hash__"),
+                ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
+            return -1
+        _special_drop(slots, tokens, _STR_TYPE_FUNCTION)
     # Failed construction never publishes a half-populated type.
     pcc_gc_store_root(root, load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE))
     return _special_copy(slots, tokens, _STR_TYPE_RESULT,
@@ -14286,7 +14328,9 @@ def _number_type_member_names(tag: int):
 
 
 def _number_type_name(tag: int):
-    """The name of int, float, memoryview or (for its __new__) bytes."""
+    """The name of int, float, memoryview or (for __new__) bytes or bytearray."""
+    if tag == PY_TYPE_BYTEARRAY:
+        return cstr("bytearray")
     if tag == PY_TYPE_BYTES:
         return cstr("bytes")
     if tag == PY_TYPE_MEMORYVIEW:
@@ -14390,6 +14434,27 @@ def _bytes_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _number_new(PY_TYPE_BYTES, args)
 
 
+@c_abi_export("pcc_bytearray_new_entry")
+def _bytearray_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``bytearray.__new__(cls, ...)``: an empty bytearray; only __init__
+    reads the other arguments."""
+    cls = py_tuple_get(args, 0)
+    if ptr_is_null(cls) != 0:
+        return null()
+    result = null()
+    if not _ptr_is_class(cls):
+        _number_new_type_error(PY_TYPE_BYTEARRAY, cls, 0)
+    elif py_builtin_type_class_tag(cls) != PY_TYPE_BYTEARRAY:
+        _number_new_type_error(PY_TYPE_BYTEARRAY, cls, 1)
+    else:
+        empty = py_tuple_new(0)
+        if ptr_is_null(empty) == 0:
+            result = py_builtin_type_construct(PY_TYPE_BYTEARRAY, empty, null())
+            py_decref(empty)
+    py_decref(cls)
+    return result
+
+
 def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
     """CPython's int.__new__/float.__new__ receiver errors."""
     owner = _number_type_name(tag)
@@ -14474,7 +14539,7 @@ py_slot_wrapper_arity_error = extern("py_slot_wrapper_arity_error", (c_ptr, c_pt
 
 @c_abi_export("py_native_member_is_slot")
 def py_native_member_is_slot(fn: c_ptr) -> int:
-    """Whether ``fn`` is a native str, int, float or memoryview member that CPython
+    """Whether ``fn`` is a native str, bytes, int, float or memoryview member that CPython
     makes a slot wrapper (str.__add__, int.__neg__): its argument errors
     read "expected 1 argument, got 0" rather than a method's wording."""
     if ptr_is_null(fn) != 0 or is_tagged_int(fn) != 0:
@@ -14484,7 +14549,9 @@ def py_native_member_is_slot(fn: c_ptr) -> int:
     entry = load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET)
     text: int = ptr_eq(entry, function_addr("pcc_str_member_entry"))
     viewed: int = ptr_eq(entry, function_addr("pcc_memoryview_member_entry"))
-    if text == 0 and viewed == 0 and ptr_eq(entry, function_addr("pcc_number_member_entry")) == 0:
+    byte_member: int = ptr_eq(entry, function_addr("pcc_bytes_member_entry"))
+    if (text == 0 and viewed == 0 and byte_member == 0
+            and ptr_eq(entry, function_addr("pcc_number_member_entry")) == 0):
         return 0
     operation: int = -1
     pcc_py_gc_minor_graph_lock()
@@ -14500,6 +14567,8 @@ def py_native_member_is_slot(fn: c_ptr) -> int:
         return py_str_member_is_slot(operation)
     if viewed != 0:
         return py_memoryview_member_is_slot(operation)
+    if byte_member != 0:
+        return py_bytes_member_is_slot(operation)
     return py_number_member_is_slot(operation)
 
 
@@ -14528,6 +14597,22 @@ def _member_capture_int(captures, index: int) -> int:
     if is_tagged_int(item) == 0:
         return -1
     return untag_int(item)
+
+
+@c_abi_export("py_native_member_is_static")
+def py_native_member_is_static(fn: c_ptr) -> int:
+    """Whether the native member ``fn`` (py_native_member_owner) is the
+    function of a staticmethod, bytes.maketrans or bytearray.maketrans."""
+    if ptr_eq(load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_bytes_member_entry")) == 0:
+        return 0
+    operation: int = 0
+    pcc_py_gc_minor_graph_lock()
+    captures = pcc_gc_resolve_root_slot_unlocked(ptr_add(fn, _TUPLE_METHOD_CAPTURES_OFFSET), 0)
+    if ptr_is_null(captures) == 0 and is_tagged_int(captures) == 0:
+        inner = pcc_gc_resolve_root_slot_unlocked(ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET), 0)
+        operation = _member_capture_int(inner, 0)
+    pcc_py_gc_minor_graph_unlock()
+    return 1 if operation > 0 and py_bytes_member_binding(operation) == 2 else 0
 
 
 @c_abi_export("py_native_member_owner")
@@ -14661,6 +14746,8 @@ def _number_type_install_new(slots, tokens, tag: int) -> int:
         entry = function_addr("pcc_float_new_entry")
     elif tag == PY_TYPE_BYTES:
         entry = function_addr("pcc_bytes_new_entry")
+    elif tag == PY_TYPE_BYTEARRAY:
+        entry = function_addr("pcc_bytearray_new_entry")
     elif tag == PY_TYPE_MEMORYVIEW:
         entry = function_addr("pcc_memoryview_new_entry")
     store_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE,
@@ -15077,7 +15164,7 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
         table = _bytes_type_member_names()
         if tag == PY_TYPE_BYTEARRAY and _names_contain(_bytearray_type_member_names(), name) != 0:
             table = _bytearray_type_member_names()
-        if tag == PY_TYPE_BYTES and _names_contain(_bytes_type_special_names(), name) != 0:
+        elif tag == PY_TYPE_BYTES and _names_contain(_bytes_type_special_names(), name) != 0:
             table = _bytes_type_special_names()
     elif tag == PY_TYPE_MEMORYVIEW:
         if py_memoryview_member_operation(name) == 0:

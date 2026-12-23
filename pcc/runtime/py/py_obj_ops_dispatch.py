@@ -5434,8 +5434,8 @@ def _builtin_type_unbound_method(cls, name):
         if _set_mutator_name(name) != 0:
             return null()
         builtin_tag = PY_TYPE_SET
-    if (builtin_tag != PY_TYPE_LIST and builtin_tag != PY_TYPE_SET
-            and builtin_tag != PY_TYPE_BYTES and builtin_tag != PY_TYPE_BYTEARRAY):
+    # bytes and bytearray, too, keep every method in their namespaces.
+    if builtin_tag != PY_TYPE_LIST and builtin_tag != PY_TYPE_SET:
         return null()
     operation: int = _bound_method_operation(builtin_tag, name)
     if operation == 0:

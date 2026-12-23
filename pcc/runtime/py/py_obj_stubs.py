@@ -115,6 +115,8 @@ py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
+py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
+py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
@@ -2813,22 +2815,39 @@ def py_bytearray_insert(o, index, item):
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("bytearray.insert target must be bytearray")))
         return null()
-    if ptr_is_null(index) != 0 or _type_of(index) != PY_TYPE_INT:
-        py_raise_owned(
-            py_exc_new(3, cstr("'object' object cannot be interpreted as an integer"))
-        )
+    # Both conversions can run __index__; the byte's size matters second.
+    position: int = _bytearray_index_argument(index, 0)
+    if py_err_occurred() != 0:
         return null()
-    if ptr_is_null(item) != 0 or _type_of(item) != PY_TYPE_INT:
-        py_raise_owned(
-            py_exc_new(3, cstr("'object' object cannot be interpreted as an integer"))
-        )
+    byte: int = _bytearray_index_argument(item, 1)
+    if py_err_occurred() != 0:
         return null()
-    byte: int = py_int_value_i64(item)
-    if byte < 0 or byte > 255:
-        py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
-        return null()
+    return _bytearray_insert_byte(o, position, byte)
 
-    return _bytearray_insert_byte(o, py_int_value_i64(index), byte)
+
+def _bytearray_index_argument(value, byte: int) -> int:
+    """The integer ``value`` stands for by __index__: a position, or a byte
+    (ValueError outside 0-255). The caller checks py_err_occurred."""
+    if ptr_is_null(value) != 0:
+        py_raise_owned(py_exc_new(3, cstr("object cannot be interpreted as an integer")))
+        return 0
+    number: int = 0
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    if is_tagged_int(value) != 0:
+        number = py_int_value_i64(value)
+    else:
+        converted = py_obj_index(value)
+        if ptr_is_null(converted) != 0:
+            return 0
+        number = py_int_to_i64(converted, overflow)
+        py_decref(converted)
+    if byte != 0:
+        if load_i32(overflow, 0) != 0 or number < 0 or number > 255:
+            py_raise_owned(py_exc_new(2, cstr("byte must be in range(0, 256)")))
+    elif load_i32(overflow, 0) != 0:
+        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
+    return number
 
 
 _BYTEARRAY_EMPTY = -1
@@ -3490,7 +3509,7 @@ def py_bytes_getitem(o, k):
         value: int = _bytearray_read_item(o, i)
         if value >= 0:
             return py_int_from_i64(value)
-        py_raise_owned(py_exc_new(5, cstr("bytes index out of range")))
+        py_raise_owned(py_exc_new(5, cstr("bytearray index out of range")))
         return null()
     n: int = py_bytes_len(o)
     data = _bytes_data(o)
@@ -3781,17 +3800,26 @@ def py_bytes_repeat(src, count: int):
     return out
 
 
+def _maketrans_operand(value):
+    """The bytes of a buffer, or NULL with CPython's TypeError."""
+    data = _bytes_data(value)
+    if ptr_is_null(data) and py_err_occurred() == 0:
+        py_raise_type_named_error(cstr("a bytes-like object is required, not '"), value, cstr("'"))
+    return data
+
+
 @c_abi_export("py_bytes_maketrans")
 def py_bytes_maketrans(x, y):
-    xd = _bytes_data(x)
-    yd = _bytes_data(y)
-    if ptr_is_null(xd) or ptr_is_null(yd):
-        py_raise_owned(py_exc_new(3, cstr("maketrans arguments must be bytes-like")))
+    xd = _maketrans_operand(x)
+    if ptr_is_null(xd):
+        return null()
+    yd = _maketrans_operand(y)
+    if ptr_is_null(yd):
         return null()
     xn: int = py_bytes_len(x)
     yn: int = py_bytes_len(y)
     if xn != yn:
-        py_raise_owned(py_exc_new(2, cstr("maketrans arguments must have the same length")))
+        py_raise_owned(py_exc_new(2, cstr("maketrans arguments must have same length")))
         return null()
     table = py_mem_alloc(256)
     if ptr_is_null(table):
@@ -3854,6 +3882,20 @@ def _hex_space(c: int) -> int:
     return 0
 
 
+def _bytes_fromhex_error(position: int):
+    """ValueError for the character at ``position``, or for an odd number of
+    digits when it is negative."""
+    if position < 0:
+        py_raise_owned(py_exc_new(2, cstr("fromhex() arg must contain an even number of hexadecimal digits")))
+        return null()
+    message = stack_alloc(96)
+    text = cstr("non-hexadecimal number found in fromhex() arg at position ")
+    memcpy(message, text, strlen(text))
+    _append_decimal(message, strlen(text), position)
+    py_raise_owned(py_exc_new(2, message))
+    return null()
+
+
 @c_abi_export("py_bytes_fromhex")
 def py_bytes_fromhex(text):
     data = null()
@@ -3866,41 +3908,39 @@ def py_bytes_fromhex(text):
         data = _bytes_data(text)
         n = py_bytes_len(text)
     else:
-        py_raise_owned(py_exc_new(3, cstr("fromhex() argument must be str or bytes-like")))
+        py_raise_type_named_error(cstr("fromhex() argument must be str or bytes-like, not "), text, cstr(""))
         return null()
     if ptr_is_null(data):
         return null()
+    first: int = 0
+    while first < n and (load_i8(data, first) & 255) < 128:
+        first = first + 1
+    if first < n and tag == PY_TYPE_STR:
+        # CPython looks for non-ASCII text before it reads a digit.
+        return _bytes_fromhex_error(first)
     tmp = py_mem_alloc(n // 2 + 1)
     if ptr_is_null(tmp):
         return null()
     out_n: int = 0
-    have_hi: int = 0
-    hi: int = 0
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 255
         if _hex_space(c) != 0:
             i = i + 1
             continue
-        v: int = _hex_value(c)
-        if v < 0:
+        # The two digits of a byte are adjacent.
+        high: int = _hex_value(c)
+        low: int = -1
+        if high >= 0:
+            i = i + 1
+            if i < n:
+                low = _hex_value(load_i8(data, i) & 255)
+        if low < 0:
             py_mem_free(tmp)
-            py_raise_owned(
-                py_exc_new(2, cstr("non-hexadecimal number found in fromhex() arg"))
-            )
-            return null()
-        if have_hi == 0:
-            hi = v
-            have_hi = 1
-        else:
-            store_i8(tmp, out_n, (hi << 4) | v)
-            out_n = out_n + 1
-            have_hi = 0
+            return _bytes_fromhex_error(i if i < n else -1)
+        store_i8(tmp, out_n, (high << 4) | low)
+        out_n = out_n + 1
         i = i + 1
-    if have_hi != 0:
-        py_mem_free(tmp)
-        py_raise_owned(py_exc_new(2, cstr("non-hexadecimal number found in fromhex() arg")))
-        return null()
     out = py_bytes_new(tmp, out_n)
     py_mem_free(tmp)
     return out
@@ -3981,7 +4021,10 @@ def py_bytearray_setitem(o, k, v) -> int:
         i = py_sequence_index_i64(k, cstr("bytearray indices must be integers or slices, not "), cstr(""))
         if py_err_occurred() != 0:
             return -1
-    byte: int = py_int_value_i64(v)
+    # __index__ can run here, so the conversion precedes the bounds check.
+    byte: int = _bytearray_index_argument(v, 1)
+    if py_err_occurred() != 0:
+        return -1
     # The writer must validate against the size of the same payload it
     # updates: clear/pop can shrink it between an unlocked check and store.
     status: int = 0
@@ -4128,7 +4171,7 @@ def py_bytearray_del_slice(o, lo, hi, step) -> int:
     if _bytes_is_none_or_null(step) == 0:
         step_v = py_int_value_i64(step)
         if step_v == 0:
-            return -1
+            return _buffer_error(2, cstr("slice step cannot be zero"))
     status: int = 0
     if step_v == 1:
         status = _bytearray_delete_contiguous(o, lo, hi)
@@ -4199,6 +4242,44 @@ def _bytearray_contiguous_commit(receiver, source, raw_lo: int, raw_hi: int) -> 
     return _bytearray_replace(receiver, source, raw_lo, raw_hi, -1)
 
 
+def _append_decimal(message, position: int, value: int) -> int:
+    """Append the digits of ``value``, not negative; the new length."""
+    digits: int = 1
+    rest: int = value
+    while rest >= 10:
+        rest = rest // 10
+        digits = digits + 1
+    index: int = digits
+    while index > 0:
+        index = index - 1
+        store_i8(message, position + index, 48 + value % 10)
+        value = value // 10
+    store_i8(message, position + digits, 0)
+    return position + digits
+
+
+def _extended_size_error(receiver, source, raw_lo: int, raw_hi: int, step: int) -> int:
+    """ValueError naming both sizes, for the slots _bytearray_extended_commit
+    refused; the sizes are read again for the text only."""
+    length: int = py_bytes_len(load_ptr(receiver, 0))
+    start: int = _bytes_normalize_lo(raw_lo, length, step)
+    stop: int = _bytes_normalize_lo(raw_hi, length, step)
+    selected: int = 0
+    if step > 0 and start < stop:
+        selected = 1 + (stop - start - 1) // step
+    elif step < 0 and start > stop:
+        selected = 1 + (start - stop - 1) // (0 - step)
+    message = stack_alloc(128)
+    text = cstr("attempt to assign bytes of size ")
+    position: int = strlen(text)
+    memcpy(message, text, position)
+    position = _append_decimal(message, position, py_bytes_len(load_ptr(source, 0)))
+    text = cstr(" to extended slice of size ")
+    memcpy(ptr_add(message, position), text, strlen(text))
+    _append_decimal(message, position + strlen(text), selected)
+    return _buffer_error(2, message)
+
+
 def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
     # Freeze the existing integer/omitted bound convention to scalars. The
     # endpoints below clip exactly like omitted bounds for the step direction.
@@ -4225,24 +4306,31 @@ def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
         tag: int = _type_of(load_ptr(slots, _BUFFER_SOURCE * _BUFFER_BYTES))
         if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
             # __index__ can mutate the receiver. Convert once, outside the
-            # writer transaction; the fresh immutable bytes cannot alias it.
-            status = _buffer_sequence_fill(slots, 0)
+            # writer transaction; the fresh bytes cannot alias it.
+            status = _buffer_sequence_fill(slots, 1)
             source = scratch
         elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
             status = _buffer_unwrap_leaf(slots)
         else:
             status = 1
         if status > 0:
-            status = _buffer_error(3, cstr("can assign only bytes-like or an int sequence"))
+            status = _buffer_error(3, cstr("can assign only bytes, buffers, or iterables of ints in range(0, 256)"))
     reserved: int = 0
-    while status == 0:
+    pending: int = 1
+    if status == 0 and step != 1 and py_bytes_len(load_ptr(source, 0)) == 0:
+        # Nothing to store: CPython removes the selected items, as ``del`` does.
+        pending = 0
+        status = _bytearray_delete_extended(load_ptr(borrowed, 0), lo, hi, step)
+        if status == _BYTEARRAY_EXPORTED:
+            status = _bytearray_export_error()
+    while status == 0 and pending != 0:
         if step == 1:
             status = _bytearray_contiguous_commit(borrowed, source, raw_lo, raw_hi)
             break
         need: int = _bytearray_extended_commit(borrowed, source, scratch, raw_lo, raw_hi, step, reserved)
         if need <= 0:
             if need < 0:
-                status = _buffer_error(2, cstr("attempt to assign bytes of the wrong size to extended slice"))
+                status = _extended_size_error(borrowed, source, raw_lo, raw_hi, step)
             break
         # Only an aliased source requests a private snapshot. Reserve outside
         # graph exclusion, then re-read both live lengths before copying or writing.
@@ -4296,7 +4384,25 @@ def py_bytearray_set_slice(o, lo, hi, step, replacement) -> int:
             )  # PY_EXC_VALUEERROR
             return -1
 
-    return _bytearray_set_slice_owned(o, lo, hi, step_v, replacement)
+    tag: int = _type_of(replacement)
+    if (tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW
+            or tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE):
+        return _bytearray_set_slice_owned(o, lo, hi, step_v, replacement)
+    # Any other iterable of ints, but no number and no text.
+    numeric: int = 1
+    if (tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
+            and tag != PY_TYPE_COMPLEX and tag != PY_TYPE_STR):
+        numeric = py_obj_has_index(replacement)
+        if py_err_occurred() != 0:
+            return -1
+    if numeric != 0:
+        return _buffer_error(3, cstr("can assign only bytes, buffers, or iterables of ints in range(0, 256)"))
+    converted = py_bytearray_from_obj(replacement)
+    if ptr_is_null(converted) != 0:
+        return -1
+    status: int = _bytearray_set_slice_owned(o, lo, hi, step_v, converted)
+    py_decref(converted)
+    return status
 
 
 def _hex_digit(v: int) -> int:

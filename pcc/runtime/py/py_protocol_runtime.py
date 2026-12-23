@@ -177,7 +177,7 @@ py_obj_rshift = extern("py_obj_rshift", (c_ptr, c_ptr), c_ptr)
 py_obj_pow = extern("py_obj_pow", (c_ptr, c_ptr), c_ptr)
 py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
-py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
+py_bytearray_iconcat = extern("py_bytearray_iconcat", (c_ptr, c_ptr), c_ptr)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_set_intersection_update = extern("py_set_intersection_update", (c_ptr, c_ptr), c_void)
@@ -1569,15 +1569,8 @@ def _sequence_inplace(a, b, op_code: int, handled):
         if _type_of(a) == PY_TYPE_BYTEARRAY:
             # In-place concatenation accepts buffers. The extend method
             # additionally accepts arbitrary integer iterables.
-            tag: int = _type_of(b)
-            if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
-                return null()
             store_i64(handled, 0, 1)
-            extended = py_bytearray_extend(a, b)
-            if ptr_is_null(extended) != 0:
-                return null()
-            py_decref(extended)
-            return _same_object(a)
+            return py_bytearray_iconcat(a, b)
         store_i64(handled, 0, 1)
         py_list_extend(a, b)
         if py_err_occurred() != 0:

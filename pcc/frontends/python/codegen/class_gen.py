@@ -176,7 +176,7 @@ from pcc.frontends.python.codegen.exact_int_lowering import (
     forced_exact_int_local_names,
     mixed_scalar_object_local_names,
 )
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS, builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.module_name_lowering import module_symbol_suffix
@@ -6937,6 +6937,19 @@ class ClassLowering:
                     [ir.Constant(_I64, base_tag)],
                     name=self._fresh(f".base.{b.ident}"),
                 ))
+                continue
+            if (b.ident in ("range", "slice")
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                # Neither accepts a subclass: creating the class raises.
+                if b.ident == "slice":
+                    final_base = builder.call(runtime["py_slice_type"], [], name=self._fresh(".base.slice"))
+                else:
+                    final_base = builder.call(
+                        runtime["py_iter_adapter_type"],
+                        [ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"])],
+                        name=self._fresh(".base.range"),
+                    )
+                base_values.append(final_base)
                 continue
             exc_tag = _builtin_exception_tag_for_base_name(b.ident)
             if exc_tag is not None:

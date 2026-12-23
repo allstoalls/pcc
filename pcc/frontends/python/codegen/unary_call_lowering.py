@@ -138,14 +138,26 @@ NATIVE_BYTES_TYPE_MEMBERS = frozenset((
     "strip", "swapcase", "title", "translate", "upper", "zfill",
 ))
 NATIVE_BYTEARRAY_TYPE_MEMBERS = NATIVE_BYTES_TYPE_MEMBERS | {"take_bytes"}
-# The special methods only the bytes namespace holds (_bytes_type_special_names),
-# which a bytes subclass reaches through its MRO: ``bytes.__len__(b)``.
-NATIVE_BYTES_SPECIAL_MEMBERS = frozenset((
+# The special methods and alternate constructors both namespaces hold, which a
+# bytes subclass reaches through its MRO: ``bytes.__len__(b)``.
+_BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS = frozenset((
     "__len__", "__add__", "__mul__", "__rmul__", "__mod__", "__rmod__",
     "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__contains__",
-    "__getitem__", "__hash__", "__repr__", "__str__", "__iter__",
-    "__getnewargs__", "__bytes__",
+    "__getitem__", "__repr__", "__str__", "__iter__", "__buffer__", "fromhex",
+    "maketrans",
 ))
+# ... and those of one type (_bytes_type_special_names and
+# _bytearray_type_member_names). ``bytearray.__hash__`` is None.
+NATIVE_BYTES_SPECIAL_MEMBERS = _BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS | frozenset((
+    "__hash__", "__getnewargs__", "__bytes__",
+))
+NATIVE_BYTEARRAY_SPECIAL_MEMBERS = _BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS | frozenset((
+    "__hash__", "__setitem__", "__delitem__", "__iadd__", "__imul__", "__init__",
+    "__release_buffer__", "__alloc__", "__reduce__", "__reduce_ex__",
+    "__sizeof__", "clear", "copy", "remove", "resize",
+))
+# The bytearray mutators an instance binds without its type's namespace.
+NATIVE_BYTEARRAY_BOUND_MEMBERS = frozenset(("append", "extend", "insert", "pop", "reverse"))
 # The int and float type namespaces (py_class.py, _number_type_member_names):
 # ``int.__add__(3, 4)`` and ``float.hex(x)`` call the namespace function, as
 # an int or float subclass's MRO lookup does. ``__new__`` is lowered apart,
@@ -178,7 +190,8 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
     "frozenset": _FROZENSET_UNBOUND_MEMBERS,
     "str": NATIVE_STR_TYPE_MEMBERS,
     "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | NATIVE_BYTES_SPECIAL_MEMBERS,
-    "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS | {"pop", "reverse"},
+    "bytearray": (NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS
+                  | NATIVE_BYTEARRAY_SPECIAL_MEMBERS | NATIVE_BYTEARRAY_BOUND_MEMBERS),
     "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
     "object": NATIVE_OBJECT_NAMESPACE_MEMBERS,
@@ -959,7 +972,7 @@ class UnaryCallLoweringMixin:
         if builtin_name == "tuple" and attr.name in _TUPLE_NAMESPACE_METHODS:
             return self._emit_slot_call_object(expr, "tuple." + attr.name)
         if attr.name == "__new__":
-            if builtin_name in ("str", "int", "float", "tuple", "bytes"):
+            if builtin_name in ("str", "int", "float", "tuple", "bytes", "bytearray"):
                 # The allocator must receive the requested class. Rewriting
                 # str.__new__(cls, x) as str(x) discards subclass identity.
                 return self._emit_slot_call_object(expr, builtin_name + ".__new__")
