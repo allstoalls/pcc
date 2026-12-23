@@ -7733,7 +7733,8 @@ def _descriptor_call_body(slots, tokens, tag: int) -> int:
 _EXCEPTION_SUBCLASS_CLASS_FLAG = 16777216
 
 
-def _exception_new_args(inst, args):
+@c_abi_export("py_exception_new_args")
+def py_exception_new_args(inst, args):
     """Return the owned instance after storing ``args``, or NULL on error.
 
     BaseException.__new__ keeps the constructor arguments as ``args`` before
@@ -8213,7 +8214,7 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         # call) left test_classmethod_constructor_consumes_temporary_tuples
         # with undestroyed objects under GC4.
         if (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
-            inst = _exception_new_args(inst, args)
+            inst = py_exception_new_args(inst, args)
             if ptr_is_null(inst) != 0:
                 return null()
         init_method = py_class_lookup(callable, cstr("__init__"))

@@ -216,6 +216,7 @@ py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_exception_new_args = extern("py_exception_new_args", (c_ptr, c_ptr), c_ptr)
 py_obj_call_default = extern("py_obj_call_default", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), c_int64)
 py_obj_call_slots_sync = extern("py_obj_call_slots_sync", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -3088,15 +3089,8 @@ def _object_allocator_supports_class(cls) -> bool:
             # classes need their allocator; object layout is not a fallback.
             if builtin_tag >= PY_TYPE_NONE or builtin_tag == -3:
                 return False
-            exc_index: int = 0
-            while exc_index < 65:
-                exception_class = load_ptr(
-                    global_addr("py_exc_classes"), exc_index * C_POINTER_SIZE
-                )
-                if ptr_is_null(exception_class) == 0:
-                    if ptr_eq(owner, exception_class) != 0:
-                        return False
-                exc_index = exc_index + 1
+            if _is_builtin_exception_class(owner) != 0:
+                return False
             if ptr_eq(owner, root) != 0:
                 found_root = 1
         index = index + 1
@@ -3121,6 +3115,16 @@ def _object_new_captures() -> c_ptr:
 
 def _signature_captures(names, kinds, has_defaults, defaults) -> c_ptr:
     """NEW captures of a function without cells that carries this signature."""
+    held = py_tuple_new(0)
+    wrapper = _signature_captures_holding(held, names, kinds, has_defaults, defaults)
+    py_decref(held)
+    return wrapper
+
+
+def _signature_captures_holding(held, names, kinds, has_defaults, defaults) -> c_ptr:
+    """NEW captures that carry the tuple ``held`` and this signature."""
+    if ptr_is_null(held):
+        return null()
     wrapper = null()
     signature = py_tuple_new(5)
     if ptr_is_null(signature) == 0:
@@ -3134,19 +3138,26 @@ def _signature_captures(names, kinds, has_defaults, defaults) -> c_ptr:
             py_decref(magic)
             wrapper = py_tuple_new(2)
             if ptr_is_null(wrapper) == 0:
-                empty = py_tuple_new(0)
-                if ptr_is_null(empty) == 0:
-                    py_tuple_set_item(wrapper, 0, empty)
-                    py_tuple_set_item(wrapper, 1, signature)
-                    py_decref(empty)
-                else:
-                    py_decref(wrapper)
-                    wrapper = null()
+                py_tuple_set_item(wrapper, 0, held)
+                py_tuple_set_item(wrapper, 1, signature)
     py_decref(signature)
     return wrapper
 
 
 def _object_member_captures(first) -> c_ptr:
+    return _open_signature_captures(first, py_tuple_new(0))
+
+
+def _exception_new_captures(owner) -> c_ptr:
+    """The captures of ``owner.__new__``: its entry reads ``owner``."""
+    held = py_tuple_new(1)
+    if ptr_is_null(held) == 0:
+        py_tuple_set_item(held, 0, owner)
+    return _open_signature_captures(cstr("cls"), held)
+
+
+def _open_signature_captures(first, held) -> c_ptr:
+    """Captures of ``(first, /, *args, **kwargs)`` with ``held``, a NEW tuple this takes."""
     # The ordinary native function binder owns positional-only ``first``,
     # *args and **kwargs. Use its existing signature format, without a
     # builtin-only keyword or argument transport.
@@ -3159,7 +3170,8 @@ def _object_member_captures(first) -> c_ptr:
         if _object_new_signature_formal(names, kinds, has_defaults, defaults, 0, first, 1):
             if _object_new_signature_formal(names, kinds, has_defaults, defaults, 1, cstr("args"), 3):
                 if _object_new_signature_formal(names, kinds, has_defaults, defaults, 2, cstr("kwargs"), 4):
-                    wrapper = _signature_captures(names, kinds, has_defaults, defaults)
+                    wrapper = _signature_captures_holding(held, names, kinds, has_defaults, defaults)
+    py_decref(held)
     py_decref(defaults)
     py_decref(has_defaults)
     py_decref(kinds)
@@ -3278,6 +3290,67 @@ def _container_new(tag: int, args: c_ptr) -> c_ptr:
     return result
 
 
+def _is_builtin_exception_class(cls) -> int:
+    index: int = 0
+    while index < 65:
+        if ptr_eq(load_ptr(global_addr("py_exc_classes"), index * C_POINTER_SIZE), cls) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+def _exception_has_other_new(cls, owner) -> int:
+    """Whether ``cls`` needs the allocator of OSError or MemoryError, which
+    have their own, and ``owner`` is neither."""
+    special = py_exc_builtin_class(14)  # PY_EXC_OSERROR
+    if _super_mro_index(cls, special) < 0:
+        special = py_exc_builtin_class(19)  # PY_EXC_MEMORYERROR
+        if _super_mro_index(cls, special) < 0:
+            return 0
+    return 1 if _super_mro_index(owner, special) < 0 else 0
+
+
+def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``E.__new__(cls, *args, **kwargs)`` of a builtin exception class E,
+    which ``captures`` holds: a new ``cls`` that keeps ``args``. __init__
+    reads the keywords."""
+    owner = py_tuple_get(captures, 0)
+    cls = py_tuple_get(args, 0)
+    positional = py_tuple_get(args, 1)
+    result = null()
+    if ptr_is_null(owner) == 0 and ptr_is_null(cls) == 0 and ptr_is_null(positional) == 0:
+        if not _ptr_is_class(cls):
+            _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 0)
+        elif _super_mro_index(cls, owner) < 0:
+            _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 1)
+        elif _exception_has_other_new(cls, owner) != 0:
+            _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 2)
+        elif _is_builtin_exception_class(cls) != 0:
+            result = py_obj_call(cls, positional, null())
+        else:
+            result = py_instance_new(cls)
+            if ptr_is_null(result) == 0:
+                result = py_exception_new_args(result, positional)
+    py_decref(positional)
+    py_decref(cls)
+    py_decref(owner)
+    if ptr_is_null(result) != 0 and py_err_occurred() == 0:
+        _special_error(cstr("exception allocation failed without an exception"))
+    return result
+
+
+def _has_cached_new(owner) -> int:
+    """Whether ``owner`` is a builtin class whose ``__new__`` is made when
+    something first asks for it: object, str, dict, list, set and the
+    exceptions."""
+    if ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
+        return 1
+    tag: int = py_builtin_type_class_tag(owner)
+    if tag == PY_TYPE_STR or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET:
+        return 1
+    return _is_builtin_exception_class(owner)
+
+
 def _object_new_cache_fill(root, result_slot) -> None:
     """Called with the owned cache mutex, without the GC graph lock."""
     attrs = py_class_attrs_dict(root, 1)
@@ -3288,11 +3361,14 @@ def _object_new_cache_fill(root, result_slot) -> None:
     if ptr_is_null(key) == 0:
         descriptor = py_dict_get(attrs, key)
         if ptr_is_null(descriptor) != 0:
-            captures = _object_new_captures()
+            exception: int = _is_builtin_exception_class(root)
+            captures = _exception_new_captures(root) if exception != 0 else _object_new_captures()
             function = null()
             if ptr_is_null(captures) == 0 and py_err_occurred() == 0:
                 tag: int = py_builtin_type_class_tag(root)
-                if tag == PY_TYPE_STR:
+                if exception != 0:
+                    function = py_func_new_bound(_exception_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_STR:
                     function = py_func_new_bound(_str_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_DICT:
                     function = py_func_new_bound(_dict_new_entry, captures, cstr("__new__"), null())
@@ -3382,8 +3458,7 @@ def _class_new_lookup(cls) -> c_ptr:
                     py_incref(value)
                     return _class_new_return_value(value, key)
                 j = j + 1
-            tag: int = py_builtin_type_class_tag(owner)
-            if tag == PY_TYPE_STR or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET:
+            if _has_cached_new(owner) != 0:
                 py_decref(key)
                 return _object_new_cached(owner)
         i = i + 1
@@ -9359,6 +9434,10 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
         start = _super_mro_index(start_cls, from_cls)
     if start < 0:
         return _super_raise_not_subtype(receiver, start_cls, from_cls)
+    if _strs_eq(name, cstr("__new__")) != 0:
+        _super_new_prepare(start_cls)
+        if py_err_occurred() != 0:
+            return null()
     owned_key: int = 0
     key = pcc_cached_name_key(name)
     if ptr_is_null(key) != 0:
@@ -15281,19 +15360,18 @@ def py_tuple_class_call(cls, args, kwargs):
 
 
 def _super_new_prepare(actual) -> None:
-    """Put ``__new__`` in the namespaces of object and str.
+    """Put ``__new__`` in the namespaces that _has_cached_new names.
 
     They hold it only once something has asked for it, and the lookup that
     follows runs under the graph lock, where it cannot allocate.
     """
     count: int = load_i32(actual, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(actual, PYCLASSOBJECT_MRO_OFFSET)
-    root = global_load_ptr("py_object_root_cache")
     index: int = 0
     while index < count and py_err_occurred() == 0:
         owner = pcc_gc_load_ptr(actual, ptr_add(mro, index * C_POINTER_SIZE))
         if ptr_is_null(owner) == 0:
-            if ptr_eq(owner, root) != 0 or py_builtin_type_class_tag(owner) == PY_TYPE_STR:
+            if _has_cached_new(owner) != 0:
                 py_decref(_object_new_cached(owner))
         index = index + 1
 
@@ -16324,8 +16402,12 @@ def _bytearray_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 
 def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
-    """CPython's int.__new__/float.__new__ receiver errors."""
-    owner = _number_type_name(tag)
+    return _new_receiver_error(_number_type_name(tag), cls, subtype)
+
+
+def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
+    """CPython's errors for the first argument of ``owner.__new__``: 0 is
+    not a type, 1 no subtype of ``owner``, 2 a type with another allocator."""
     parts = stack_alloc(7 * C_POINTER_SIZE)
     store_ptr(parts, 0, owner)
     if subtype == 0:
@@ -16341,6 +16423,11 @@ def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
     name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
     store_ptr(parts, C_POINTER_SIZE, cstr(".__new__("))
     store_ptr(parts, 2 * C_POINTER_SIZE, name)
+    if subtype == 2:
+        store_ptr(parts, 3 * C_POINTER_SIZE, cstr(") is not safe, use "))
+        store_ptr(parts, 4 * C_POINTER_SIZE, name)
+        store_ptr(parts, 5 * C_POINTER_SIZE, cstr(".__new__()"))
+        return _super_raise_message(3, parts, 6)
     store_ptr(parts, 3 * C_POINTER_SIZE, cstr("): "))
     store_ptr(parts, 4 * C_POINTER_SIZE, name)
     store_ptr(parts, 5 * C_POINTER_SIZE, cstr(" is not a subtype of "))

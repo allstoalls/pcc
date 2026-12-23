@@ -392,6 +392,20 @@ def _function_declaration_name(source, start, end):
             and (cursor == 3 or source[cursor - 4] in " \t\n\r\f"))
 
 
+def _source_uses_except_star(source: str) -> bool:
+    """Whether ``source`` may hold an ``except*`` clause, whose expansion
+    imports the owned ``_pcc_exception_groups`` module."""
+    start = source.find("except")
+    while start >= 0:
+        end = start + len("except")
+        while end < len(source) and source[end] in " \t":
+            end += 1
+        if end < len(source) and source[end] == "*":
+            return True
+        start = source.find("except", end)
+    return False
+
+
 def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     """Whether ``source`` names one of the builtins ``names``.
 
@@ -439,6 +453,7 @@ def _iter_source_import_specs_with_scope_state(
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
     the module of each builtin class written in Python it names,
+    ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
     ``_pcc_async`` for one that may hold an async generator and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
@@ -460,6 +475,8 @@ def _iter_source_import_specs_with_scope_state(
     for name in sorted(PYTHON_BUILTIN_CLASSES):
         if _source_names_builtin(source, (name,)):
             out.append(PYTHON_BUILTIN_CLASSES[name])
+    if _source_uses_except_star(source):
+        out.append("_pcc_exception_groups")
     if _source_uses_async_generators(source):
         out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:

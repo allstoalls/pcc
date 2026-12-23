@@ -2,13 +2,15 @@
 
 pcc writes the two classes in Python and expands ``except*`` into ordinary
 statements. Here the port is loaded beside CPython's own, and pcc's exec,
-which reads the same syntax tree as the compiler, runs the expansion.
+which reads the same syntax tree as the compiler, runs the expansion; the
+compiled program adds generators.
 """
 from __future__ import annotations
 
 import contextlib
 import ctypes
 import io
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -84,3 +86,12 @@ def test_invalid_statements_are_refused(source, message):
 
 def test_a_loop_or_function_inside_a_handler_can_leave():
     parse_and_lift("try: f()\nexcept* A:\n  for x in y: break\n  def g(): return 1\n", "m.py", "m")
+
+@pytest.mark.integration
+def test_compiled_groups_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    expected = subprocess.run([sys.executable, str(_PROGRAM)], capture_output=True, text=True, timeout=60)
+    assert expected.returncode == 0, expected.stderr
+    binary = tmp_path / "exception_groups"
+    python_program_compiler(str(_PROGRAM), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    assert (ran.returncode, ran.stdout) == (0, expected.stdout), ran.stderr
