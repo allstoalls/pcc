@@ -5,8 +5,9 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Call, Name, NoneLit, NoneType
+from pcc.frontends.python.py_ast import BoolLit, Call, IntLit, Name, NoneLit, NoneType, StrLit
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_is_rebound
+from pcc.frontends.python.codegen.generator_expressions import is_generator_expression, with_first_iterable
 
 
 _I64 = ir.IntType(64)
@@ -237,10 +238,7 @@ class IteratorBuiltinLoweringMixin:
             and len(source.args) == 2
             and not self._iterator_builtin_is_shadowed("filter")
         )
-        materialized = (
-            isinstance(source, Call) and isinstance(source.func, Name)
-            and source.func.ident in ("_gen_comp", "__genexpr__")
-        )
+        materialized = is_generator_expression(source)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -261,14 +259,35 @@ class IteratorBuiltinLoweringMixin:
                 roots.append(predicate)
                 self._iterator_install_cleanup(roots, target)
             source_expr = source.args[1] if filtered else source
-            source_root = self._emit_slot_call_operand(source_expr, "next.source")
-            roots.append(source_root)
+            default = None
+            if (materialized and len(expr.args) == 2 and source.func.ident == "_gen_comp"
+                    and not isinstance(expr.args[1], (NoneLit, IntLit, BoolLit, StrLit))):
+                # Python makes the generator, which reads the first iterable,
+                # then evaluates the default, and only then runs the generator.
+                source_expr = with_first_iterable(
+                    source, self._comp_hoist_iter_temp(source.args[1].args[1]),
+                )
+                default = self._emit_slot_call_operand(expr.args[1], "next.default")
+                roots.append(default)
+                self._iterator_install_cleanup(roots, target)
+            if materialized:
+                source_root = self._new_slot_call_root("next.source")
+                roots.append(source_root)
+                self._iterator_install_cleanup(roots, target)
+                self._slot_call_result_sinks.append((source_expr, source_root, False))
+                try:
+                    self._emit_comprehension(source_expr, "first")
+                finally:
+                    self._slot_call_result_sinks.pop()
+            else:
+                source_root = self._emit_slot_call_operand(source_expr, "next.source")
+                roots.append(source_root)
             self._iterator_install_cleanup(roots, target)
             iterator = source_root
             if filtered or materialized:
-                # Generator expressions are still materialized by their own
-                # producer. Iterate that list to handle empty input through
-                # StopIteration; this does not claim generator laziness.
+                # A generator expression ran in place up to its first value.
+                # Iterate the list that holds it, so that no value is a
+                # StopIteration.
                 iterator = self._new_slot_call_root("next.iterator")
                 roots.append(iterator)
                 self._iterator_install_cleanup(roots, target)
@@ -282,8 +301,7 @@ class IteratorBuiltinLoweringMixin:
                     self.runtime["pcc_gc_store_root"],
                     [self._as_gc_ptr(source_root), ir.Constant(_CSTR, None)],
                 )
-            default = None
-            if len(expr.args) == 2:
+            if len(expr.args) == 2 and default is None:
                 # Ordinary call arguments are eager, even when next succeeds
                 # or raises a different exception. A failing default prevents
                 # __next__ from being invoked at all.

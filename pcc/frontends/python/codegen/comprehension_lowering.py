@@ -125,6 +125,10 @@ class ComprehensionLoweringMixin:
 
         Only single-generator, non-async forms with a plain ``Name``
         target are supported here.
+
+        Three kinds run a generator expression in place and stop where its
+        consumer would: "any" and "all" answer an i1 and build no container,
+        and "first" is a list that holds at most the first value.
         """
         if not isinstance(expr.func, Name):
             raise NotImplementedError("comprehension sentinel lost its name")
@@ -382,7 +386,9 @@ class ComprehensionLoweringMixin:
             exact_flags.pop(nm, None)
 
         # Allocate result container.
-        if kind == "list":
+        if kind in ("any", "all"):
+            container = ir.Constant(_CSTR, None)
+        elif kind in ("list", "first"):
             container = self.builder.call(
                 self.runtime["py_list_new"],
                 [ir.Constant(_I64, 0)],
@@ -415,10 +421,19 @@ class ComprehensionLoweringMixin:
         outer_cpy_error = getattr(self, "_cpy_operand_cleanup_block", None)
         error_target = outer_error if outer_error is not None else self._ensure_fn_err_exit()
         scope_error = self.current_function.append_basic_block(self._fresh("comp.scope.error"))
+        # A loop that has its answer leaves every open level the way an
+        # exception does, with this flag set and no exception pending.
+        stopped = None
+        if kind in ("any", "all", "first"):
+            stopped = self._alloca_in_entry(_I1, name=self._fresh("comp.stopped"))
+            self.builder.store(ir.Constant(_I1, 0), stopped)
+        self._comprehension_stops.append(stopped)
         if output_slot is not None:
             self._try_err_block = self._slot_call_cleanup_block(
                 (), scope_error, ((output_slot, output_lease),),
             )
+        elif kind in ("any", "all"):
+            self._try_err_block = scope_error
         else:
             self._try_err_block = self._make_cpy_operand_cleanup_block(
                 (), (), scope_error, "comp.result.error", ((container, True),),
@@ -438,11 +453,21 @@ class ComprehensionLoweringMixin:
             success_block = self.builder._block
             self.builder.position_at_end(scope_error)
             self._clear_comprehension_owned_bindings(comp_bound_names)
-            self.builder.branch(error_target)
+            finished = None
+            if stopped is None:
+                self.builder.branch(error_target)
+            else:
+                finished = self.current_function.append_basic_block(self._fresh("comp.finished"))
+                self.builder.cbranch(self.builder.load(stopped), finished, error_target)
             self.builder.position_at_end(success_block)
             if not self._builder_block_is_terminated():
                 self._clear_comprehension_owned_bindings(comp_bound_names)
+                if finished is not None:
+                    self.builder.branch(finished)
+            if finished is not None:
+                self.builder.position_at_end(finished)
         finally:
+            self._comprehension_stops.pop()
             self._try_err_block = outer_error
             self._cpy_operand_cleanup_block = outer_cpy_error
             self._current_param_names = saved_param_names
@@ -512,8 +537,23 @@ class ComprehensionLoweringMixin:
             # One collector: an address lease is token 0 and its release answers 0.
             released = ir.Constant(_I64, 0)
             self._slot_call_check_status(released, "comprehension result lease release", expr.span)
+        if kind == "any":
+            return self.builder.load(stopped, name=self._fresh("any.result"))
+        if kind == "all":
+            return self.builder.not_(self.builder.load(stopped), name=self._fresh("all.result"))
         self._note_owned_object_value(container)
         return container
+
+    def _emit_comprehension_stop(self, decided: ir.Value) -> None:
+        """Leave the innermost stopping comprehension when ``decided``."""
+        stop = self.current_function.append_basic_block(self._fresh("comp.stop"))
+        go_on = self.current_function.append_basic_block(self._fresh("comp.go.on"))
+        self.builder.cbranch(decided, stop, go_on)
+        self.builder.position_at_end(stop)
+        self.builder.store(ir.Constant(_I1, 1), self._comprehension_stops[-1])
+        target = self._current_try_err_block()
+        self.builder.branch(target if target is not None else self._ensure_fn_err_exit())
+        self.builder.position_at_end(go_on)
 
     def _clear_comprehension_owned_bindings(self, names) -> None:
         """Retire inner-scope owners before their bindings leave the environment.

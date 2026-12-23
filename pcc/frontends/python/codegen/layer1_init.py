@@ -160,6 +160,9 @@ class Layer1InitMixin:
         self._operand_scratch_slots: list = []
         self._operand_scratch_cursor = -1
         self._slot_call_result_sinks: list = []
+        # The stop flag of each open comprehension, None where it runs to its
+        # end (comprehension_lowering._emit_comprehension_stop).
+        self._comprehension_stops: list = []
         self._slot_call_payload_sinks: list = []
         self._raw_runtime_unpack_sinks: list = []
         # The value of the return statement being lowered: the one place

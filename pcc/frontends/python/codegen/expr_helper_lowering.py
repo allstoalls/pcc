@@ -84,6 +84,12 @@ class ExprHelperLoweringMixin:
         key_expr,
         val_expr,
     ) -> None:
+        if kind in ("any", "all"):
+            truth = self._emit_condition_value(elt_expr)
+            if kind == "all":
+                truth = self.builder.not_(truth, name=self._fresh("all.failed"))
+            self._emit_comprehension_stop(truth)
+            return
         expressions = (key_expr, val_expr) if kind == "dict" else (elt_expr,)
         roots = []
         operands = [container]
@@ -108,13 +114,15 @@ class ExprHelperLoweringMixin:
         )
         try:
             fn_name = "py_dict_set" if kind == "dict" else (
-                "py_list_append" if kind == "list" else "py_set_add"
+                "py_list_append" if kind in ("list", "first") else "py_set_add"
             )
             self.builder.call(self.runtime[fn_name], operands)
             self._emit_post_call_err_check(getattr(expressions[0], "span", None))
         finally:
             self._try_err_block = old_err
         self._release_rooted_pcc_lifetimes(tuple(roots))
+        if kind == "first":
+            self._emit_comprehension_stop(ir.Constant(_I1, 1))
 
     def _emit_comprehension_level(
         self,

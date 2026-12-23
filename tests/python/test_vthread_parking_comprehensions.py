@@ -10,7 +10,10 @@ live in the generator frame.
 A ``print`` with several arguments keeps them in the frame too. It did so only
 as a statement of its own: ``return print(wait(1), wait(2))`` did not compile.
 
-The second program holds calls of a parking function whose caller is not
+``any``, ``all`` and ``next`` read a generator expression only up to the value
+they need, so the parks behind that value never happen (the second program).
+
+The last program holds calls of a parking function whose caller is not
 resumable, a module body or a lambda. As the operand of another call, such a
 call did not compile.
 """
@@ -170,6 +173,62 @@ yes 4;
 """
 
 
+STOPS = """
+    import pcc.virtual_thread as vt
+
+    seen = []
+
+    def wait(value):
+        seen.append(value)
+        vt.yield_now()
+        return value
+
+    def took():
+        out = list(seen)
+        seen.clear()
+        return out
+
+    def run():
+        vs = [1, 2, 3]
+        print(any(wait(v) == 2 for v in vs), took())
+        print(all(wait(v) < 2 for v in vs), took())
+        print(any(wait(v) > 9 for v in vs), all(wait(v) for v in vs), took())
+        print(next(wait(v) for v in vs), took())
+        print(next((wait(v) for v in vs if wait(v) > 1), None), took())
+        print(next((wait(v) for v in vs if v > 9), -1), took())
+        print(any(wait(a) + wait(b) == 3 for a in vs for b in vs if b), took())
+        print(next((a, wait(b)) for a in vs if wait(a) > 1 for b in vs if b > 2), took())
+        if any((hit := wait(v)) == 2 for v in vs):
+            print("hit", hit, took())
+        try:
+            next(wait(v) for v in vs if v > 9)
+        except StopIteration as e:
+            print("stop", e.args)
+        d = 7
+        print(next((wait(v) for v in vs if v > 9), d), next((wait(v) for v in vs), d), took())
+        print(next((wait(v) for v in wait([])), wait(4)), next((wait(v) for v in wait([5])), wait(6)), took())
+
+    main = vt.spawn(run)
+    vt.run(1, 100_000)
+    vt.result(main)
+"""
+
+STOPS_OUTPUT = """\
+True [1, 2]
+False [1, 2]
+False True [1, 2, 3, 1, 2, 3]
+1 [1]
+2 [1, 2, 2]
+-1 []
+True [1, 1, 1, 2]
+(2, 3) [1, 2, 3]
+hit 2 [1, 2]
+stop ()
+7 1 [1]
+4 5 [[], 4, [5], 6, 5]
+"""
+
+
 SYNCHRONOUS = """
     import pcc.virtual_thread as vt
 
@@ -218,6 +277,11 @@ def test_comprehensions_that_park(tmp_path, python_program_compiler, pcc_runtime
     program = COMPREHENSIONS.replace("CARRIERS", "2")
     output = _run(tmp_path, python_program_compiler, pcc_runtime_archive, program)
     assert output == COMPREHENSIONS_OUTPUT
+
+
+def test_any_all_and_next_stop_at_the_value_they_need(tmp_path, python_program_compiler, pcc_runtime_archive):
+    output = _run(tmp_path, python_program_compiler, pcc_runtime_archive, STOPS)
+    assert output == STOPS_OUTPUT
 
 
 def test_parking_calls_as_operands_of_a_synchronous_caller(
