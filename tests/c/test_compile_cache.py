@@ -52,7 +52,7 @@ def test_evaluate_uses_disk_compile_cache_by_default(tmp_path, monkeypatch):
     assert CEvaluator().evaluate(source, optimize=False, use_system_cpp=False) == 7
 
 
-def test_compile_translation_units_recompiles_only_dirty_units(tmp_path, monkeypatch):
+def test_compile_translation_units_recompiles_only_dirty_units(tmp_path, monkeypatch, host_compiler):
     cache_dir = tmp_path / "compile-cache"
 
     unit_a = TranslationUnit(
@@ -131,7 +131,7 @@ def test_cli_uses_disk_compile_cache_by_default(tmp_path, monkeypatch, capfd):
     assert result == 0, captured.out + captured.err
 
 
-def test_cli_no_cache_bypasses_disk_compile_cache(tmp_path, monkeypatch, capfd):
+def test_cli_no_cache_bypasses_disk_compile_cache(tmp_path, monkeypatch, host_compiler, capfd):
     cache_dir = tmp_path / "compile-cache"
     main_path = tmp_path / "main.c"
     main_path.write_text("int main(void) { return 0; }\n", encoding="utf-8")

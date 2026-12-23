@@ -2293,8 +2293,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-19 libclang1-19
           /usr/bin/clang++-19 --version
           echo "PCC_CPP_REFERENCE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
-          test -f /usr/lib/llvm-19/lib/libclang.so.1
-          echo "PCC_CPP_INVENTORY_LIBCLANG=/usr/lib/llvm-19/lib/libclang.so.1" >> "$GITHUB_ENV"
+          test -f /usr/lib/llvm-19/lib/libclang-19.so.1
+          echo "PCC_CPP_INVENTORY_LIBCLANG=/usr/lib/llvm-19/lib/libclang-19.so.1" >> "$GITHUB_ENV"
 
       - name: Execute the complete marker selection with default six workers
         env:

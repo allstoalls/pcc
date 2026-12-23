@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,7 @@ def no_external_process(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("finite route controls must not execute a compiler")
     monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(route, "_popen", forbidden)
 
 
 @pytest.fixture
@@ -61,11 +63,23 @@ def bound_route(tmp_path, monkeypatch):
     monkeypatch.setattr(c_evaluator, "_compile_translation_unit_artifact_job",
                         c_evaluator._compile_translation_unit_artifact_job)
     monkeypatch.setattr(route, "_HOST_C_ARTIFACT", route._HOST_C_ARTIFACT)
-    monkeypatch.setattr(route, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(route, "_run_compiler", run)
     route.install()
     state.single = pipeline.compile_python
     state.multiple = pipeline.compile_python_multi
     return state
+
+
+def test_a_ban_on_build_processes_does_not_stop_the_routed_compiler(monkeypatch):
+    """A fixture that forbids cc and friends runs the compiler under test."""
+    monkeypatch.undo()
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: pytest.fail("a build process"))
+    script = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"
+    completed = route._run_compiler([sys.executable, "-c", script], env=dict(os.environ))
+    assert (completed.returncode, completed.stdout, completed.stderr) == (3, "out\n", "err\n")
+    with pytest.raises(subprocess.TimeoutExpired):
+        route._run_compiler([sys.executable, "-c", "import time; time.sleep(60)"],
+                            env=dict(os.environ), timeout=0.2)
 
 
 def _rows(state):
@@ -87,7 +101,7 @@ def test_opt_in_native_compile_evidence_binds_before_after_inputs_and_output(bou
             source.write_text("print(2)\n")
         output.write_bytes(b"inert output from process seam")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
-    monkeypatch.setattr(route.subprocess, "run", run)
+    monkeypatch.setattr(route, "_run_compiler", run)
     s.single(str(source), str(output), runtime_archive=str(s.runtime), object_inputs=(str(helper),))
     attempt, complete = _rows(s)
     assert attempt["inputs"] == complete["inputs"]
@@ -132,7 +146,7 @@ def test_single_native_argv_preserves_target_output_and_identity(bound_route, ta
                     "--link-arg", "-lm", "--link-arg", "-Wl,--as-needed"] + (
         ["--emit-llvm", "output with space", "source with space.py"] if emit_ir else
         ["source with space.py", "-o", "output with space"])
-    assert options["timeout"] == 900 and options["capture_output"] is True and options["text"] is True
+    assert options["timeout"] == 900
     assert options["env"]["PCC_RUNTIME_ARCHIVE"] == str(s.runtime)
     assert options["env"]["PCC_TEST_COMPILER_ROUTED"] == "1"
     assert options["env"]["PCC_HOST_PYTHON"] == "/usr/bin/false"
@@ -160,7 +174,7 @@ def test_strict_unsupported_never_compiles_on_host(bound_route, options):
     assert len(_rows(s)) == 1 and _rows(s)[0]["route"] == "unsupported"
 
 
-def test_strict_multi_ir_preserves_explicit_order_and_names(bound_route, monkeypatch, capsys):
+def test_strict_multi_preserves_explicit_order_and_names(bound_route, monkeypatch, capsys):
     s = bound_route
     output = s.compiler.parent / "multi.ll"
     sources = ["two.py", "one.py"]
@@ -169,26 +183,27 @@ def test_strict_multi_ir_preserves_explicit_order_and_names(bound_route, monkeyp
     monkeypatch.setenv("PCC_BACKEND", "llvm")
     def run(argv, **options):
         s.native.append((argv, options))
-        assert argv[:2] == [str(s.compiler), "--pcc-python-multi-ir-worker"]
+        assert argv[:2] == [str(s.compiler), "--pcc-python-multi-worker"]
         request = Path(argv[2]).read_bytes()
         assert json.loads(request) == {
-            "schema": "pcc.python-multi-ir-request.v1", "src_paths": sources,
+            "schema": "pcc.python-multi-request.v2", "src_paths": sources,
             "out_path": str(output), "module_names": modules, "entry_module": "pkg.first",
             "emit_llvm_only": True, "verbose": True, "ir_scaffold_mode": "off",
             "backend": "self", "target_triple": TARGETS[0],
             "recursive_stdlib": True, "runtime_archive": str(s.runtime),
+            "link_args": [], "object_inputs": [],
         }
         assert options["env"]["PCC_HOST_PYTHON"] == "/usr/bin/false"
         output.write_text("; actual child output seam, not native qualification")
         Path(argv[3]).write_text(json.dumps({
-            "schema": "pcc.python-multi-ir-response.v1",
+            "schema": "pcc.python-multi-response.v2",
             "request_sha256": route.hashlib.sha256(request).hexdigest(),
             "outcome": "passed",
         }))
         return SimpleNamespace(returncode=0, stdout="multi stdout", stderr="multi stderr")
     # This finite argv test deliberately intercepts the process, not the compiler.
     from unittest.mock import patch
-    with patch.object(route.subprocess, "run", run):
+    with patch.object(route, "_run_compiler", run):
         s.multiple(sources, str(output), module_names=modules, entry_module="pkg.first",
                    emit_llvm_only=True, verbose=True, ir_scaffold_mode="off",
                    backend="self", target_triple=TARGETS[0], recursive_stdlib=True,
@@ -203,10 +218,10 @@ def test_strict_multi_ir_preserves_explicit_order_and_names(bound_route, monkeyp
     assert captured.out == "multi stdout" and captured.err == "multi stderr"
 
 
-def test_strict_multi_ir_rejects_unrepresented_options_and_stale_receipt(bound_route, monkeypatch):
+def test_strict_multi_rejects_unrepresented_options_and_a_missing_receipt(bound_route, monkeypatch):
     s = bound_route
     output = s.compiler.parent / "multi.ll"
-    for options in ({"profile": {}}, {"object_inputs": ("x.o",)}, {"link_args": ("-lm",)},
+    for options in ({"profile": {}}, {"object_inputs": "x.o"}, {"link_args": "-lm"},
                     {"backend": "llvm"}, {"module_names": "one"}, {"verbose": 1}):
         with pytest.raises(pipeline.PyPipelineError, match="strict pcc1 route unsupported"):
             s.multiple(["one.py", "two.py"], str(output), emit_llvm_only=True, **options)
@@ -217,29 +232,24 @@ def test_strict_multi_ir_rejects_unrepresented_options_and_stale_receipt(bound_r
     assert not s.host and not s.multi and not s.native
     # The default alias normalizes through the same owned pipeline predicate.
     monkeypatch.setenv("PCC_BACKEND", " SeLf ")
-    output.write_text("old output cannot qualify a new call")
-    with pytest.raises(pipeline.PyPipelineError, match="existing output path unsupported"):
-        s.multiple(["one.py", "two.py"], str(output), emit_llvm_only=True)
-    assert output.read_text() == "old output cannot qualify a new call"
-    assert not s.native and _rows(s)[-1]["route"] == "unsupported"
-    output.unlink()
-    with pytest.raises(pipeline.PyPipelineError, match="native Python multi IR unavailable or invalid"):
+    with pytest.raises(pipeline.PyPipelineError, match="native Python multi unavailable or invalid"):
         s.multiple(["one.py", "two.py"], str(output), emit_llvm_only=True)
     assert len(s.native) == 1 and _rows(s)[-1]["outcome"] == "invalid_artifact"
     assert not s.host and not s.multi
 
 
-def test_multi_ir_worker_rejects_host_cli_and_invalid_contract(tmp_path, monkeypatch):
+def test_multi_worker_rejects_host_cli_and_invalid_contract(tmp_path, monkeypatch):
     from pcc.driver import cli_bootstrap
     from pcc.frontends.python import native_multi_artifact as worker
 
     output = tmp_path / "out.ll"
-    req = route._multi_ir_request(["two.py", "one.py"], output, emit_llvm_only=True,
-                                  module_names=["b", "a"], entry_module="a")
+    req = route._multi_request(["two.py", "one.py"], output, emit_llvm_only=True,
+                                  module_names=["b", "a"], entry_module="a",
+                                  link_args=("-lm",), object_inputs=("extra.o",))
     src, receipt = tmp_path / "request.json", tmp_path / "response.json"
     src.write_text(json.dumps(req))
     assert cli_bootstrap._bootstrap_cli_main_impl(
-        ["--pcc-python-multi-ir-worker", str(src), str(receipt)]
+        ["--pcc-python-multi-worker", str(src), str(receipt)]
     ) == 2
     assert not output.exists() and not receipt.exists()
 
@@ -249,28 +259,26 @@ def test_multi_ir_worker_rejects_host_cli_and_invalid_contract(tmp_path, monkeyp
         Path(path).write_text("; mock compiled IR")
     monkeypatch.setattr(pipeline, "compile_python_multi", compile_multi)
     for invalid in (dict(req, schema="other"), dict(req, extra=True),
-                    dict(req, emit_llvm_only=False), dict(req, backend="llvm"),
+                    dict(req, emit_llvm_only=1), dict(req, backend="llvm"),
+                    dict(req, link_args="-lm"), dict(req, object_inputs=[1]),
                     dict(req, module_names="bad"), dict(req, verbose=1)):
         src.write_text(json.dumps(invalid))
         with pytest.raises(ValueError):
-            worker.run_native_multi_ir(str(src), str(receipt))
+            worker.run_native_multi(str(src), str(receipt))
         assert not seen and not receipt.exists() and not output.exists()
     src.write_text(json.dumps(req))
-    output.write_text("old IR")
-    with pytest.raises(ValueError, match="output already exists"):
-        worker.run_native_multi_ir(str(src), str(receipt))
-    assert output.read_text() == "old IR" and not seen and not receipt.exists()
-    output.unlink()
+    output.write_text("old output cannot qualify a new call")
     with monkeypatch.context() as patch:
         patch.setattr(pipeline, "compile_python_multi", lambda *args, **kwargs: None)
-        with pytest.raises(ValueError, match="emitted no IR output"):
-            worker.run_native_multi_ir(str(src), str(receipt))
-    assert not output.exists() and not receipt.exists()
-    assert worker.run_native_multi_ir(str(src), str(receipt)) == 0
+        with pytest.raises(ValueError, match="published no output"):
+            worker.run_native_multi(str(src), str(receipt))
+    assert not receipt.exists()
+    assert worker.run_native_multi(str(src), str(receipt)) == 0
     assert seen == [(["two.py", "one.py"], str(output), {
         "verbose": False, "emit_llvm_only": True, "entry_module": "a",
         "module_names": ["b", "a"], "ir_scaffold_mode": None, "backend": "self",
         "target_triple": None, "recursive_stdlib": False, "runtime_archive": None,
+        "link_args": ("-lm",), "object_inputs": ("extra.o",),
     })]
     assert json.loads(receipt.read_text()) == {
         "schema": worker.RESPONSE_SCHEMA,
@@ -278,16 +286,37 @@ def test_multi_ir_worker_rejects_host_cli_and_invalid_contract(tmp_path, monkeyp
         "outcome": "passed",
     }
     with pytest.raises(ValueError, match="already exists"):
-        worker.run_native_multi_ir(str(src), str(receipt))
+        worker.run_native_multi(str(src), str(receipt))
     assert len(seen) == 1
 
 
-def test_strict_multi_is_visible_gap_not_host_fallback(bound_route):
+def test_strict_multi_builds_an_executable_through_the_native_worker(bound_route, monkeypatch):
     s = bound_route
-    with pytest.raises(pipeline.PyPipelineError, match="multi-module API route"):
-        s.multiple(["one.py", "two.py"], "output", module_names=["one", "two"])
-    assert not s.host and not s.multi and not s.native
-    assert _rows(s)[0]["route"] == "unsupported"
+    output = s.compiler.parent / "program"
+
+    def run(argv, **options):
+        request = Path(argv[2]).read_bytes()
+        value = json.loads(request)
+        assert value["emit_llvm_only"] is False
+        assert value["link_args"] == ["-lm"] and value["object_inputs"] == ["keep.o"]
+        output.write_bytes(b"process seam output, not a native program")
+        Path(argv[3]).write_text(json.dumps({
+            "schema": "pcc.python-multi-response.v2",
+            "request_sha256": route.hashlib.sha256(request).hexdigest(), "outcome": "passed"}))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(route, "_run_compiler", run)
+    s.multiple(["one.py", "two.py"], str(output), module_names=["one", "two"],
+               link_args=("-lm",), object_inputs=("keep.o",))
+    assert not s.host and not s.multi
+    assert _rows(s)[-1]["outcome"] == "passed"
+
+
+def test_a_host_unit_keeps_its_compiles_in_this_process(bound_route, host_compiler):
+    s = bound_route
+    assert s.single("in.py", "out", profile={}) == "host-recorder-only"
+    assert s.multiple(["one.py"], "out", profile={}) == "multi-recorder-only"
+    assert not s.native and not s.log.exists()
 
 
 @pytest.mark.parametrize("kind", ("profile", "object-container", "freestanding-unit", "multi"))
@@ -295,7 +324,7 @@ def test_non_strict_retains_real_host_call_contract(bound_route, monkeypatch, ki
     s = bound_route
     monkeypatch.setenv(route.STRICT_ENV, "0")
     if kind == "multi":
-        options = {"module_names": ["one", "two"], "object_inputs": ("keep.o",)}
+        options = {"module_names": ["one", "two"], "profile": {}}
         assert s.multiple(["one.py", "two.py"], "out", **options) == "multi-recorder-only"
         assert s.multi == [((["one.py", "two.py"], "out"), options)]
     else:
@@ -361,12 +390,25 @@ def test_object_negative_expressibility_does_not_fake_native_rejection(bound_rou
     assert not s.host
 
 
-def test_launcher_exec_preserves_exact_compiler_argv_and_guard(bound_route, monkeypatch):
-    from pcc.driver.cli_launcher import _route_to_test_compiler
+@pytest.mark.parametrize("platform", ("linux", "win32"))
+def test_launcher_exec_preserves_exact_compiler_argv_and_guard(bound_route, monkeypatch, platform):
+    from pcc.driver import cli_launcher
     calls = []
+    monkeypatch.setattr(cli_launcher, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(os, "execve", lambda path, argv, env: calls.append((path, argv, env)))
+
+    def run(argv, env):
+        calls.append((argv[0], argv, env))
+        return SimpleNamespace(returncode=9)
+
+    monkeypatch.setattr(subprocess, "run", run)
     args = ["--target", TARGETS[0], "--link-arg", "input.o", "in.py", "-o", "out"]
-    _route_to_test_compiler(args)
+    if platform == "win32":  # An exec there would end the caller's child at once.
+        with pytest.raises(SystemExit) as status:
+            cli_launcher._route_to_test_compiler(args)
+        assert status.value.code == 9
+    else:
+        cli_launcher._route_to_test_compiler(args)
     assert len(calls) == 1 and calls[0][:2] == (str(bound_route.compiler), [str(bound_route.compiler)] + args)
     assert calls[0][2]["PCC_TEST_COMPILER_ROUTED"] == "1"
     assert calls[0][2]["PCC_RUNTIME_ARCHIVE"] == str(bound_route.runtime)

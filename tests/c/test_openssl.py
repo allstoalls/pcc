@@ -23,6 +23,18 @@ OPENSSL_SMOKE_SOURCES = (
 )
 
 
+@pytest.fixture(scope="module", autouse=True)
+def configured_openssl_tree():
+    """Order the committed configuration after its inputs.
+
+    A checkout gives every file about the same time, in no useful order, and
+    make then reruns OpenSSL's Configure before it plans any goal.
+    """
+    if os.path.isdir(OPENSSL_DIR):
+        for name in ("configdata.pm", "Makefile"):
+            os.utime(os.path.join(OPENSSL_DIR, name))
+
+
 def _openssl_cpp_args():
     return tuple(collect_cpp_args(OPENSSL_DIR, sources_from_make=OPENSSL_MAKE_GOAL))
 

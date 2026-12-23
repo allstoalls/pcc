@@ -56,6 +56,18 @@ from tests.native_provisioning import require_native_provisioning_allowed  # noq
 
 
 @pytest.fixture
+def host_compiler(monkeypatch):
+    """Keep this test's compiles in this process.
+
+    For a test that replaces or observes functions of the compiler itself, or
+    that passes an argument no command line can carry. A compile routed to a
+    native pcc1 (tests/pcc1_route.py) would run without the replacement.
+    """
+    monkeypatch.setenv("PCC_TEST_COMPILER_HOST_UNIT", "1")
+    monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
+
+
+@pytest.fixture
 def branch_protection_on(monkeypatch):
     """Self-backend AArch64 signing (pac-ret, BTI) is opt-in since 2026-11-26:
     plain arm64 matches clang's default. Tests of the signed form use this."""

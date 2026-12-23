@@ -40,6 +40,12 @@ def _route_to_test_compiler(argv) -> None:
                   "test": os.environ.get("PYTEST_CURRENT_TEST", "")}
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")
+    if sys.platform == "win32":
+        # An exec there starts a second process and ends this one at once, so
+        # the caller would see neither the compiler's status nor its output.
+        import subprocess
+
+        raise SystemExit(subprocess.run([target] + list(argv), env=env).returncode)
     os.execve(target, [target] + list(argv), env)
 
 

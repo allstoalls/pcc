@@ -539,13 +539,17 @@ def run(args):
                    PCC_PLATFORM_TEST_COMPILER=str(compiler),
                    PCC_TEST_COMPILER_LOG=str(out / "pytest" / "pcc1-routing.jsonl"),
                    PCC_TEST_NO_NATIVE_PROVISIONING="1", UV_PYTHON_DOWNLOADS="never",
+                   # The job synced its environment. Parallel `uv run pcc` calls
+                   # must not reinstall it under each other.
+                   UV_NO_SYNC="1",
                    PCC_RUN_CPYTHON_REFERENCE="1",
                    PCC_CI_STAGE1_MANIFEST=str((args.bundle / "manifest.json").resolve()),
                    PCC_CI_STAGE1_MANIFEST_SHA256=digest(args.bundle / "manifest.json"),
                    PCC_MARKER_REPORT_DIR=str(out / "pytest"), PCC_MARKER_PARTITION=partition)
         if shard:
             # Turn on the tests that wait for an explicit pcc1 or stress run.
-            env.update(PCC_MARKER_SHARD=shard, PCC1=str(compiler), PCC_ACQUIRE_TEST_PCC1=str(compiler),
+            env.update(PCC_MARKER_SHARD=shard, PCC1=str(compiler), PCC1_BINARY=str(compiler),
+                       PCC_ACQUIRE_TEST_PCC1=str(compiler),
                        PCC_PCC1_THREADED_GC_STRESS_RUNS="3", PCC_JAVA_REFERENCE="1")
         if args.research_source is not None:
             env.update(PCC_RESEARCH_SOURCE=str(args.research_source.resolve()), PCC_RESEARCH_BASELINE_SOURCE=str(ROOT))

@@ -12,7 +12,9 @@ exits, so a crashed holder never blocks the next run.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
+import time
 from pathlib import Path
 from typing import IO, Iterator
 
@@ -50,17 +52,17 @@ def _acquire(stream: IO[bytes], blocking: bool) -> None:
     if os.name == "nt":  # pragma: no cover - Windows host
         import msvcrt
 
+        # Lock byte 0 without reading it: another owner's lock is mandatory
+        # there, and Windows can lock a byte past the end of an empty file.
         stream.seek(0)
-        if stream.read(1) == b"":
-            stream.write(b"0")
-            stream.flush()
-        stream.seek(0)
-        # LK_LOCK retries for about ten seconds before raising; LK_NBLCK
-        # fails immediately with OSError.  Both are advisory byte locks.
-        msvcrt.locking(
-            stream.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1
-        )
-        return
+        while True:
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as error:
+                if not blocking or error.errno != errno.EACCES:
+                    raise
+            time.sleep(0.1)
     import fcntl
 
     flags = fcntl.LOCK_EX

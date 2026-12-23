@@ -19,7 +19,9 @@ import pytest
 from pcc.driver.project import TranslationUnit
 from pcc.frontends.c.evaluator import c_evaluator
 from pcc.frontends.c.evaluator import native_artifact as worker
-from pcc.frontends.c.parse.plyparser import ParseError
+from pcc.frontends.c.codegen import c_codegen, c_declaration_state
+from pcc.frontends.c.parse.plyparser import Coord, ParseError
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.python import pipeline
 from tests import pcc1_route as route
 
@@ -49,6 +51,7 @@ def forbid_external_process(monkeypatch):
                                    os.environ.get("PCC_TEST_COMPILER"),
                                    os.environ.get("PCC_RUNTIME_ARCHIVE"))
     monkeypatch.setattr(subprocess, "Popen", guard)
+    monkeypatch.setattr(route, "_popen", guard)
 
 
 def request(tmp_path, **updates):
@@ -305,7 +308,7 @@ def bound(tmp_path, monkeypatch):
             out_path.write_text(json.dumps(response))
         return SimpleNamespace(returncode=rc, stdout="", stderr="")
 
-    monkeypatch.setattr(route, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(route, "_run_compiler", run)
     route.install()
     state.job = c_evaluator._compile_translation_unit_artifact_job
     return state
@@ -332,7 +335,7 @@ def test_route_exact_bound_argv_identity_metadata_and_cleanup(bound, tmp_path, m
     assert artifact["func_return_types"]["entry"] == ("int", 32)
     argv, options, req = bound.calls[0]
     assert argv[:2] == [str(bound.compiler), "--pcc-c-unit-artifact-worker"] and len(argv) == 4
-    assert options["timeout"] == 900 and options["capture_output"] is True and options["text"] is True
+    assert options["timeout"] == 900
     assert options["env"]["PCC_RUNTIME_ARCHIVE"] == str(bound.runtime)
     assert options["env"]["PCC_HOST_PYTHON"] == "/usr/bin/false"
     assert req["use_compile_cache"] is None and req["use_system_cpp"] == 0
@@ -412,7 +415,7 @@ def _spawn_host_fallback(job, base_dir, output):
     # setup in this process: exercise the actual uninstalled-child fallback.
     def forbidden(*args, **kwargs):
         raise AssertionError("spawn fixture must not invoke external processes")
-    subprocess.Popen = forbidden
+    subprocess.Popen = route._popen = forbidden
     os.environ[route.STRICT_ENV] = "0"
     try:
         assert route._HOST_C_ARTIFACT is None
@@ -424,6 +427,21 @@ def _spawn_host_fallback(job, base_dir, output):
                     "opt_level": artifact["pass_report"]["opt_level"]})
     except BaseException as error:
         output.put({"error": type(error).__name__, "message": str(error)})
+
+
+@pytest.mark.parametrize("error", [
+    c_codegen.SemanticError("redefinition of 'x'"),
+    c_declaration_state.CodegenError("<input>:3: not implemented"),
+    c_declaration_state.BitFieldAddressError("bit-field"),
+    CppDiagnostic("cpp.ambiguous-overload", "for 'f': two", Coord("a:b.cpp", 3, 7)),
+    CppDiagnostic("cpp.invalid-cast", "x", Coord("", 3)),
+], ids=lambda error: type(error).__name__)
+def test_a_frontend_rejection_keeps_its_class_and_state(error):
+    rebuilt = route._frontend_error(type(error).__name__, str(error))
+    assert type(rebuilt) is type(error) and str(rebuilt) == str(error)
+    assert (getattr(rebuilt, "code", None), getattr(rebuilt, "message", None)) == (
+        getattr(error, "code", None), getattr(error, "message", None))
+    assert route._frontend_error("FileNotFoundError", "missing") is None
 
 
 def test_installed_partial_is_picklable_and_carries_exact_admission(bound, tmp_path, monkeypatch):

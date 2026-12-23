@@ -104,6 +104,8 @@ def errno_translation_unit_api_owner(request, monkeypatch):
         request.getfixturevalue("no_external_processes")
         yield
         return
+    from tests import pcc1_route
+
     compiler, runtime = owner
     popen = subprocess.Popen
     launches = 0
@@ -122,6 +124,7 @@ def errno_translation_unit_api_owner(request, monkeypatch):
         return popen(argv, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", native_only)
+    monkeypatch.setattr(pcc1_route, "_popen", native_only)
     yield
     assert launches == 1, "errno API must launch exactly one native worker"
 
@@ -322,6 +325,7 @@ def _compile_errno_runtime_ir(request, source, output, target):
     monkeypatch = request.getfixturevalue("monkeypatch")
     with monkeypatch.context() as native:
         native.setattr(subprocess, "Popen", native_only)
+        native.setattr(pcc1_route, "_popen", native_only)
         for name in ("system", "fork", "posix_spawn", "posix_spawnp"):
             if hasattr(os, name):
                 native.setattr(os, name, internal_spawn if name == "posix_spawn" else forbidden)
@@ -392,6 +396,7 @@ def test_errno_runtime_ir_strict_route_launch_boundary_model(tmp_path, request, 
 
     if not real_popen:
         monkeypatch.setattr(subprocess, "Popen", ModelProcess)
+        monkeypatch.setattr(pcc1_route, "_popen", ModelProcess)
     elif mutation.startswith("spawn-wrong-"):
         # Mutate the actual CPython child setup AFTER the outer Popen
         # arguments have been admitted. No altered command may reach spawn.
@@ -408,7 +413,7 @@ def test_errno_runtime_ir_strict_route_launch_boundary_model(tmp_path, request, 
                 bound.arguments["env"] = dict(bound.arguments["env"], PCC_RUNTIME_CC="/wrong")
             return execute_child(*bound.args, **bound.kwargs)
         monkeypatch.setattr(subprocess.Popen, "_execute_child", mutate_child)
-    run = subprocess.run
+    run = pcc1_route._run_compiler
 
     def mutated_run(argv, **kwargs):
         args = list(argv)
@@ -452,7 +457,7 @@ def test_errno_runtime_ir_strict_route_launch_boundary_model(tmp_path, request, 
             run(args, **kwargs)
         return result
 
-    monkeypatch.setattr(subprocess, "run", mutated_run)
+    monkeypatch.setattr(pcc1_route, "_run_compiler", mutated_run)
     if mutation == "missing-python-route":
         monkeypatch.setattr(pipeline, "compile_python", lambda *args, **kwargs: None)
     if mutation in ("none", "none-arm", "real-popen"):
@@ -623,6 +628,7 @@ def _compile_owned_errno_units(monkeypatch):
             return posix_spawn(path, argv, env, **kwargs)
 
         scope.setattr(subprocess, "Popen", native_only)
+        scope.setattr(pcc1_route, "_popen", native_only)
         for name in ("system", "fork", "posix_spawn", "posix_spawnp"):
             if hasattr(os, name):
                 scope.setattr(os, name, internal_spawn if name == "posix_spawn" else forbidden)
@@ -701,6 +707,7 @@ def test_owned_errno_exact_native_worker_route_model(tmp_path, monkeypatch, muta
 
     if not real_popen:
         monkeypatch.setattr(subprocess, "Popen", InterceptedProcess)
+        monkeypatch.setattr(pcc1_route, "_popen", InterceptedProcess)
     elif mutation.startswith("spawn-wrong-"):
         execute_child = subprocess.Popen._execute_child
         signature = inspect.signature(execute_child)
@@ -716,7 +723,7 @@ def test_owned_errno_exact_native_worker_route_model(tmp_path, monkeypatch, muta
             return execute_child(*bound.args, **bound.kwargs)
 
         monkeypatch.setattr(subprocess.Popen, "_execute_child", mutate_child)
-    run = subprocess.run
+    run = pcc1_route._run_compiler
 
     def mutated_run(argv, **kwargs):
         args = list(argv)
@@ -752,7 +759,7 @@ def test_owned_errno_exact_native_worker_route_model(tmp_path, monkeypatch, muta
             run(args, **kwargs)
         return result
 
-    monkeypatch.setattr(subprocess, "run", mutated_run)
+    monkeypatch.setattr(pcc1_route, "_run_compiler", mutated_run)
     if mutation == "no-launch":
         monkeypatch.setattr(sys.modules[__name__], "_errno_units",
                             lambda **kwargs: (None, []))
