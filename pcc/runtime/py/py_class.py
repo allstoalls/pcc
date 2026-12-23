@@ -3507,15 +3507,28 @@ def _is_builtin_exception_class(cls) -> int:
     return 0
 
 
-def _exception_has_other_new(cls, owner) -> int:
-    """Whether ``cls`` needs the allocator of OSError or MemoryError, which
-    have their own, and ``owner`` is neither."""
+def _exception_other_new(cls, owner):
+    """The class (borrowed) whose ``__new__`` must make a ``cls`` because
+    ``owner``'s cannot, or NULL when it can. OSError and MemoryError have
+    their own allocator, which the classes below them need: the answer is the
+    first one in the MRO that has it from there, and no ``__new__`` of the
+    program's."""
     special = py_exc_builtin_class(14)  # PY_EXC_OSERROR
     if _super_mro_index(cls, special) < 0:
         special = py_exc_builtin_class(19)  # PY_EXC_MEMORYERROR
         if _super_mro_index(cls, special) < 0:
-            return 0
-    return 1 if _super_mro_index(owner, special) < 0 else 0
+            return null()
+    if _super_mro_index(owner, special) >= 0:
+        return null()
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        candidate = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if _super_mro_index(candidate, special) >= 0 and _object_overrides(candidate, cstr("__new__")) == 0:
+            return candidate
+        index = index + 1
+    return special
 
 
 def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -3531,14 +3544,16 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 0)
         elif _super_mro_index(cls, owner) < 0:
             _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 1)
-        elif _exception_has_other_new(cls, owner) != 0:
-            _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 2)
-        elif _is_builtin_exception_class(cls) != 0:
-            result = py_obj_call(cls, positional, null())
         else:
-            result = py_instance_new(cls)
-            if ptr_is_null(result) == 0:
-                result = py_exception_new_args(result, positional)
+            other = _exception_other_new(cls, owner)
+            if ptr_is_null(other) == 0:
+                _new_unsafe_error(owner, cls, other)
+            elif _is_builtin_exception_class(cls) != 0:
+                result = py_obj_call(cls, positional, null())
+            else:
+                result = py_instance_new(cls)
+                if ptr_is_null(result) == 0:
+                    result = py_exception_new_args(result, positional)
     py_decref(positional)
     py_decref(cls)
     py_decref(owner)
@@ -17506,9 +17521,22 @@ def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
     return _new_receiver_error(_number_type_name(tag), cls, subtype)
 
 
+def _new_unsafe_error(owner, cls, other) -> c_ptr:
+    """CPython's error for ``owner.__new__(cls)`` when only the allocator of
+    ``other`` can make a ``cls``."""
+    parts = stack_alloc(6 * C_POINTER_SIZE)
+    store_ptr(parts, 0, load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, C_POINTER_SIZE, cstr(".__new__("))
+    store_ptr(parts, 2 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, 3 * C_POINTER_SIZE, cstr(") is not safe, use "))
+    store_ptr(parts, 4 * C_POINTER_SIZE, load_ptr(other, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, 5 * C_POINTER_SIZE, cstr(".__new__()"))
+    return _super_raise_message(3, parts, 6)
+
+
 def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
     """CPython's errors for the first argument of ``owner.__new__``: 0 is
-    not a type, 1 no subtype of ``owner``, 2 a type with another allocator."""
+    not a type, 1 no subtype of ``owner``."""
     parts = stack_alloc(7 * C_POINTER_SIZE)
     store_ptr(parts, 0, owner)
     if subtype == 0:
@@ -17524,11 +17552,6 @@ def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
     name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
     store_ptr(parts, C_POINTER_SIZE, cstr(".__new__("))
     store_ptr(parts, 2 * C_POINTER_SIZE, name)
-    if subtype == 2:
-        store_ptr(parts, 3 * C_POINTER_SIZE, cstr(") is not safe, use "))
-        store_ptr(parts, 4 * C_POINTER_SIZE, name)
-        store_ptr(parts, 5 * C_POINTER_SIZE, cstr(".__new__()"))
-        return _super_raise_message(3, parts, 6)
     store_ptr(parts, 3 * C_POINTER_SIZE, cstr("): "))
     store_ptr(parts, 4 * C_POINTER_SIZE, name)
     store_ptr(parts, 5 * C_POINTER_SIZE, cstr(" is not a subtype of "))
