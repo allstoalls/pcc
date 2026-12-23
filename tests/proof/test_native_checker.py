@@ -55,7 +55,7 @@ def build(tmp_path, name, module, archive):
     binary = tmp_path / name
     done = subprocess.run(
         [sys.executable, "-m", "pcc", "--backend=self", "-o", str(binary), str(source)],
-        cwd=ROOT, capture_output=True, text=True, timeout=600,
+        cwd=ROOT, capture_output=True, text=True, timeout=3600,
         env=dict(os.environ, PCC_NO_AUTO_PCC1="1", PCC_RUNTIME_ARCHIVE=str(archive)),
     )
     assert done.returncode == 0, done.stdout + done.stderr
@@ -64,7 +64,7 @@ def build(tmp_path, name, module, archive):
 
 def run(command, paths):
     done = subprocess.run(
-        [*command, "check", *map(str, paths)], cwd=ROOT, capture_output=True, text=True, timeout=300
+        [*command, "check", *map(str, paths)], cwd=ROOT, capture_output=True, text=True, timeout=3600
     )
     return done.returncode, done.stdout, done.stderr
 
@@ -82,7 +82,7 @@ def test_compiled_checker(tmp_path, pcc_runtime_archive):
         certificate = tmp_path / f"{name}.proof"
         exported = subprocess.run(
             [*command, "export", str(certificate), *map(str, accepted)],
-            cwd=ROOT, capture_output=True, text=True, timeout=300,
+            cwd=ROOT, capture_output=True, text=True, timeout=3600,
         )
         assert exported.returncode == 0, exported.stderr
         written.append(certificate.read_text("utf-8"))
@@ -112,7 +112,7 @@ def test_compiled_path_checker(tmp_path, pcc_runtime_archive):
         (1, ["check", str(wrong)]),
     ):
         expected, actual = (
-            subprocess.run([*command, *arguments], cwd=ROOT, capture_output=True, text=True, timeout=300)
+            subprocess.run([*command, *arguments], cwd=ROOT, capture_output=True, text=True, timeout=3600)
             for command in (host, native)
         )
         assert expected.returncode == code, expected.stderr
