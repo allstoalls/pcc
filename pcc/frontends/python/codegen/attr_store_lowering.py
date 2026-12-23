@@ -494,6 +494,7 @@ class AttrStoreLoweringMixin:
             current_class is not None
             and isinstance(target.obj, Name)
             and target.obj.ident == "self"
+            and self._receiver_class_is_proven(target.obj)
         ):
             receiver_class_name = self._self_receiver_class_name()
             receiver_info = None

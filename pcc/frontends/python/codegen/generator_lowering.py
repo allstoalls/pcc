@@ -21,6 +21,7 @@ from pcc.frontends.python.py_ast import (
     BytesLit,
     Call,
     ClassDef,
+    ClassType,
     Compare,
     ComplexLit,
     ComplexType,
@@ -54,6 +55,7 @@ from pcc.frontends.python.py_ast import (
     Subscript,
     Try,
     TupleExpr,
+    Type,
     UnaryOp,
     While,
     With,
@@ -1572,6 +1574,32 @@ def _spill_normalize(host, expr, fd, owner, state):
             pairs.append((key, spilled[2 * index + 1]))
         return DictExpr(span=expr.span, ty=expr.ty, pairs=tuple(pairs))
     return expr
+
+
+def _resume_receiver_type(host, fd, class_info, method_kind) -> Type:
+    """The type a resumable method body gives its receiver.
+
+    It is the class an ordinary method body binds, so ``self.field`` finds
+    its slot here too, after a check of the object's class: a function
+    borrowed from the class can be given any object
+    (_receiver_class_is_proven). The body's state cases are lowered in source
+    order but run in any order, so a receiver that any statement rebinds
+    stays dynamic, as does one a returned closure keeps in a cell.
+    """
+    dynamic = DynType(name="dyn")
+    if class_info is None or method_kind != "instance" or class_info.valueclass:
+        return dynamic
+    if not fd.args or not isinstance(fd.args[0].annotation, ClassType):
+        return dynamic
+    from pcc.frontends.python.pipeline_exports import scope_binding_counts
+
+    name = fd.args[0].name
+    cells = getattr(host, "_closure_boxed_params", {})
+    if name in cells.get(class_info.name + "." + fd.name, cells.get(fd.name, ())):
+        return dynamic
+    if scope_binding_counts(fd.body, (), False).get(name, 0) != 0 or name in walrus_target_names(fd.body):
+        return dynamic
+    return fd.args[0].annotation
 
 
 def _spill_plain_local(host, fd, ident) -> bool:
@@ -3252,6 +3280,8 @@ class GeneratorLoweringMixin:
             # the later parameter/None/restored-owner stores retain their order.
             slot = self._alloca_in_entry(
                 _CSTR, name=f"{local_name}.addr", init_null=True,
+        receiver_name = fd.args[0].name if fd.args else ""
+        receiver_type = _resume_receiver_type(self, fd, class_info, method_kind)
             )
             if first_entry_init and local_name not in argument_names:
                 # The private factory filled these slots with immortal None.
@@ -3263,7 +3293,8 @@ class GeneratorLoweringMixin:
                     frame_current, idx, self._fresh(f"gen.frame.{local_name}"),
                 )
             self.builder.store(item, slot)
-            self.env[local_name] = (slot, _CSTR, DynType(name="dyn"))
+            local_type = receiver_type if local_name == receiver_name else DynType(name="dyn")
+            self.env[local_name] = (slot, _CSTR, local_type)
             frame_slots[local_name] = (idx, slot)
             self._owned_local_names.add(local_name)
             self._owned_local_has_value.add(local_name)

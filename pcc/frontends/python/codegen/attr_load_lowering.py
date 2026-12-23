@@ -1752,6 +1752,7 @@ class AttrLoadLoweringMixin:
             current_class is not None
             and isinstance(expr.obj, Name)
             and expr.obj.ident == "self"
+            and self._receiver_class_is_proven(expr.obj)
         ):
             self_slot = self.env.get("self")
             if self_slot is not None and isinstance(self_slot[2], DynType):

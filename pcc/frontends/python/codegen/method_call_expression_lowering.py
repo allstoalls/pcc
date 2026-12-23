@@ -917,10 +917,12 @@ class MethodCallExpressionLoweringMixin:
         returns an instance of the class it names. Every other class hint
         comes from an annotation or an inferred local type. Neither is checked
         when a value flows in, so any object, or None, can be there at run
-        time.
+        time. A resumable body takes the receiver from its frame, where a
+        function borrowed from the class can have put any object too.
         """
         if isinstance(receiver, Name):
-            return receiver.ident in ("self", "cls") and self.current_class is not None
+            return (receiver.ident in ("self", "cls") and self.current_class is not None
+                    and not getattr(self, "_generator_ctx_stack", ()))
         if not isinstance(receiver, Call):
             return False
         callee = receiver.func

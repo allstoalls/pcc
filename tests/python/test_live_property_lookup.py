@@ -315,6 +315,7 @@ def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
     base = info("Base", (), {"value": getter})
     child = info("Child", (Name("Base"),), {})
     parent = SimpleNamespace(
+        _receiver_class_is_proven=lambda receiver: True,
         ast_module=SimpleNamespace(name="property_routes", body=()),
         _native_module_exports={}, _runtime_port_module=False,
         _freestanding_module=False,
