@@ -29,6 +29,9 @@ name            in the logic                when the module runs
 ``linear``      a proof found by linear     the proof ``Refl()``
                 arithmetic from its facts
 ==============  ==========================  =================================
+
+``...`` may stand for a value that is still to be written.  The checker then
+refuses the declaration and says what each such place needs.
 """
 
 from __future__ import annotations

@@ -42,6 +42,7 @@ from pcc.proof.surface import (
     SConst,
     SData,
     SFun,
+    SHole,
     SIf,
     SIfStmt,
     SImport,
@@ -134,10 +135,32 @@ class SDone:
 
 
 class ElabError(Exception):
-    def __init__(self, message, line=0):
+    def __init__(self, message, line=0, goals=()):
         super().__init__(message)
         self.message = message
         self.line = line
+        self.goals = goals  # of :class:`Goal`, for ``...`` in a declaration
+
+
+@dataclass(frozen=True)
+class Goal:
+    """What belongs in place of one ``...``."""
+
+    line: int
+    type: str
+    names: tuple  # of (name, its type, its value or None)
+    fits: tuple  # expressions of the wanted type
+    forced: str  # the only term that the rest of the expression allows, or None
+
+    def describe(self):
+        lines = [f"line {self.line}: {self.type}"]
+        for name, kind, value in self.names:
+            lines.append(f"  {name}: {kind}" + (f" = {value}" if value is not None else ""))
+        if self.forced is not None:
+            lines.append(f"  it has to be {self.forced}")
+        elif self.fits:
+            lines.append(f"  {', '.join(self.fits)} would do")
+        return lines
 
 
 @dataclass(frozen=True)
@@ -402,6 +425,8 @@ class Elaborator:
         self.level_names = {}  # the current declaration's level parameters
         self.assigned = frozenset()  # names the current body binds anywhere
         self.checked = []
+        self.open_holes = []  # (term, local, goal, line) in the current expression
+        self.goals = []  # of the current declaration
 
     # -- helpers -------------------------------------------------------------
 
@@ -628,6 +653,7 @@ class Elaborator:
     def begin_expression(self):
         self.metas = MetaStore()
         self.pending = []
+        self.open_holes = []
 
     def fresh_meta(self, local, line):
         return self.metas.fresh(local.depth, line)
@@ -869,6 +895,11 @@ class Elaborator:
             self.pending = remaining
             if not progress:
                 progress = self.guess()
+        if self.open_holes:
+            # What is missing may decide the rest.
+            self.solve_levels(line)
+            self.collect_goals()
+            return
         if self.pending:
             local, actual, expected, item_line, what = self.pending[0]
             self.fail(
@@ -877,6 +908,33 @@ class Elaborator:
                 f"{self.show_value(local, expected)}; an implicit argument is not determined",
             )
         self.solve_levels(line)
+
+    def collect_goals(self):
+        """Describe the places of the current expression that are still to be written."""
+        for term, local, goal, line in self.open_holes:
+            machine = self.machine(local)
+            names = []
+            fits = []
+            for name, (value, kind) in local.scope.items():
+                shown = self.show_value(local, value)
+                names.append((name, self.show_value(local, kind), None if shown == name else shown))
+                if name not in local.erased and self.unify(machine, kind, goal, local.depth, False):
+                    fits.append(name)
+            found = self.metas.solution(term.ident)
+            forced = None if found is None else self.show_value(local, found)
+            self.goals.append(Goal(line, self.show_value(local, goal), tuple(names), tuple(fits), forced))
+
+    def require_no_goals(self):
+        """Fail with everything that the current declaration still lacks."""
+        if not self.goals:
+            return
+        goals = tuple(sorted(self.goals, key=lambda goal: goal.line))
+        self.goals = []
+        places = "1 place is" if len(goals) == 1 else f"{len(goals)} places are"
+        lines = [f"{places} still to be written"]
+        for goal in goals:
+            lines.extend(goal.describe())
+        raise ElabError("\n  ".join(lines), goals[0].line, goals)
 
     def guess(self):
         """Settle one waiting equation by taking equal calls to have equal arguments.
@@ -936,10 +994,15 @@ class Elaborator:
     # -- whole expressions ---------------------------------------------------
 
     def leaf(self, local, expression, goal):
-        """Elaborate ``expression`` against ``goal`` into a closed-up term."""
+        """Elaborate ``expression`` against ``goal`` into a closed-up term.
+
+        The answer is ``None`` when a part of it is still to be written.
+        """
         self.begin_expression()
         term = self.check(local, expression, goal)
         self.finish_expression(expression.line)
+        if self.open_holes:
+            return None
         return self.zonk(local, term)
 
     def standalone(self, local, expression):
@@ -947,6 +1010,8 @@ class Elaborator:
         self.begin_expression()
         term, type_value = self.infer(local, expression)
         self.finish_expression(expression.line)
+        if self.open_holes:
+            self.require_no_goals()  # what follows depends on this value
         term = self.zonk(local, term)
         return term, self.settle(local, type_value, expression.line)
 
@@ -955,6 +1020,7 @@ class Elaborator:
         self.begin_expression()
         term, level = self.type_expression(local, expression)
         self.finish_expression(expression.line)
+        self.require_no_goals()
         return self.zonk(local, term), self.metas.level(level)
 
     def settle(self, local, value, line):
@@ -998,10 +1064,16 @@ class Elaborator:
             return self.projection(local, e)
         if isinstance(e, SLambda):
             self.fail(e.line, "the type of a lambda is not known here; pass it where a function is expected")
+        if isinstance(e, SHole):
+            self.fail(e.line, "what belongs here is not known; write ... where a type is given")
         self.fail(getattr(e, "line", 0), "this expression is outside the checked fragment")
 
     def check(self, local, e, expected):
         machine = self.machine(local)
+        if isinstance(e, SHole):
+            term = Meta(self.fresh_meta(local, e.line))
+            self.open_holes.append((term, local, expected, e.line))
+            return term
         if isinstance(e, SLambda):
             if len(e.params) != 1:
                 self.fail(e.line, "a checked lambda takes exactly one parameter; nest lambdas")
@@ -1570,6 +1642,10 @@ class Elaborator:
             type_term, _ = self.type_leaf(local, node.type)
             type_value = self.kernel.machine(local.ctx).evaluate(type_term, local.env)
             term = self.leaf(local, node.value, type_value)
+            if term is None:
+                # Go on for the goals further down, knowing only its type.
+                inner = local.capture(node.value).push(node.name, type_value)
+                return self.body(inner, rest, goal, node.line)
         machine = self.kernel.machine(local.ctx)
         value = machine.evaluate(term, local.env)
         motive = machine.quote(goal, local.depth + 1)
@@ -2015,6 +2091,7 @@ class Elaborator:
                 )
                 goal = self.kernel.machine(local.ctx).evaluate(result, local.env)
                 bodies.append((name, self.body(local, declaration.body, goal, declaration.line)))
+            self.require_no_goals()
             self.kernel.finish_functions(bodies)
         except Exception:
             for name, _ in entries:
@@ -2037,6 +2114,7 @@ class Elaborator:
         type_term, _ = self.type_leaf(local, declaration.type)
         goal = self.kernel.machine(local.ctx).evaluate(type_term, ())
         body = self.leaf(local, declaration.value, goal)
+        self.require_no_goals()
         name = self.qualified(declaration.name)
         self.kernel.add_function(name, type_term, 0, Leaf(body))
         entry = Global("function", name, callable=False)

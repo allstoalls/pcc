@@ -17,11 +17,13 @@ from pcc.proof.terms import Const, Leaf, Pi, Sort, Split, Var, level_parameter
 
 
 class CheckError(Exception):
-    def __init__(self, path, line, message):
+    def __init__(self, path, line, message, goals=()):
         super().__init__(f"{path}:{line}: {message}")
         self.path = path
         self.line = line
         self.message = message
+        #: What is still to be written, for a declaration with ``...`` in it.
+        self.goals = goals
 
 
 def _repository_root():
@@ -186,7 +188,7 @@ class Session:
             try:
                 elaborator.run(surface)
             except ElabError as error:
-                raise CheckError(path, error.line, error.message)
+                raise CheckError(path, error.line, error.message, error.goals)
             if not self.kernel.idle:
                 raise CheckError(path, 0, "internal error: a declaration was left unfinished")
             self.modules[module] = elaborator.scope

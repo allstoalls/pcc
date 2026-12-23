@@ -54,6 +54,13 @@ class SBool:
 
 
 @dataclass(frozen=True)
+class SHole:
+    """``...`` where a value belongs: a place still to be written."""
+
+    line: int
+
+
+@dataclass(frozen=True)
 class SCall:
     fn: object
     args: tuple
@@ -587,6 +594,8 @@ class _Reader:
         line = getattr(node, "lineno", 0)
         if isinstance(node, ast.Name):
             return SName(node.id, line)
+        if isinstance(node, ast.Constant) and node.value is Ellipsis:
+            return SHole(node.lineno)
         if isinstance(node, ast.Constant):
             value = node.value
             if isinstance(value, bool):

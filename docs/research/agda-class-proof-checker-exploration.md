@@ -483,7 +483,11 @@ its fields: `p` and `Both(p.left, p.right)` are the same without a proof, and a
 `match` on a record computes when its constructor is not known. A field of a
 value counts as a part of it, so a function may recurse on `t.both.left`.
 
-Known limits: no cumulative universes, no higher-order inference of type parameters, no holes, and
+A value may be written `...`. The checker then refuses the declaration and
+reports, for every such place in it, the type needed, the names known there and
+which of them would do. `check --json` gives the same as data.
+
+Known limits: no cumulative universes, no higher-order inference of type parameters, and
 no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
