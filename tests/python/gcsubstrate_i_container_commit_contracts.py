@@ -62,7 +62,7 @@ def test_dict_del_commits_tombstone_and_size_before_releasing_key_and_value():
 
     py_source = (RUNTIME_DIR / "py" / "py_dict.py").read_text(encoding="utf-8")
     py_del = py_source.split("def _dict_del_rooted_slot(", 1)[1].split(
-        "def _dict_rooted_op(", 1
+        "def _dict_retain_locked(", 1
     )[0]
     key_plan = py_del.index("pcc_gc_store_ptr_plan_init(key_plan")
     value_plan = py_del.index("pcc_gc_store_ptr_plan_init(value_plan")
@@ -82,10 +82,15 @@ def test_dict_del_commits_tombstone_and_size_before_releasing_key_and_value():
     assert "py_decref" not in py_del
 
     py_public_del = py_source.split('def py_dict_del(d, key) -> int:', 1)[1].split(
-        "\n@c_abi_export", 1
+        "\n\n\n", 1
     )[0]
-    assert "_dict_rooted_op(d, key, null(), 1, status)" in py_public_del
-    assert "py_decref" not in py_public_del
+    # A str or tagged-int key is removed in one transaction, which hands the
+    # entry's two references over to be released after it.
+    removed = py_public_del.index("_dict_take_gc0_locked(d, key, kind, taken)")
+    assert py_public_del.count("py_decref(") == 2 and removed < py_public_del.index("py_decref(")
+    assert "_dict_rooted_op(d, key, null(), _DICT_OP_DELETE, status)" in py_public_del
+    py_take = py_source.split("def _dict_take_gc0_locked(", 1)[1].split("\n\n\n", 1)[0]
+    assert "_dict_take_entry_locked(" in py_take and "py_decref" not in py_take
     assert "_lookup(" not in py_source
 
 

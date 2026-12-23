@@ -99,20 +99,16 @@ def _emit_rooted_dict_method(self, expr):
             native_roots.append(default)
             self._try_err_block = self._slot_call_cleanup_block(tuple(native_roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            # One removal: a lookup and a separate delete let two threads
+            # take the same item.
             self._slot_call_runtime_call(
-                'py_dict_get', (receiver, key), result_slot=output, span=expr.span,
+                'py_dict_take', (receiver, key), result_slot=output, span=expr.span,
             )
             current = self.builder.load(output, name=self._fresh(root_label + '.selected'))
             missing = self.builder.icmp_signed('==', current, ir.Constant(_CSTR, None))
-            hit_bb = self.current_function.append_basic_block(self._fresh(root_label + '.hit'))
             miss_bb = self.current_function.append_basic_block(self._fresh(root_label + '.miss'))
             join_bb = self.current_function.append_basic_block(self._fresh(root_label + '.join'))
-            self.builder.cbranch(missing, miss_bb, hit_bb)
-            self.builder.position_at_end(hit_bb)
-            # py_dict_get returns an owner. Keep it published while deletion
-            # hashes the key again and may raise or run a finalizer.
-            self._slot_call_runtime_call('py_dict_del', (receiver, key), span=expr.span)
-            self.builder.branch(join_bb)
+            self.builder.cbranch(missing, miss_bb, join_bb)
             self.builder.position_at_end(miss_bb)
             # The default is borrowed from its operand root. Copy its owner
             # into the still-empty output before retiring either operand.
@@ -598,41 +594,21 @@ class DictLoweringMixin:
         if name == "pop" and len(expr.args) == 2:
             k_obj = _dict_method_box(self, expr.args[0])
             default_obj = _dict_method_box(self, expr.args[1])
-            fn = self.current_function
-            existing = self.builder.call(
-                self.runtime["py_dict_get"],
+            taken = self.builder.call(
+                self.runtime["py_dict_take"],
                 [recv, k_obj],
-                name=self._fresh("dict.pop.get"),
+                name=self._fresh("dict.pop.take"),
             )
             self._emit_post_call_err_check(expr.span)
-            null_p = ir.Constant(_CSTR, None)
-            is_missing = self.builder.icmp_signed(
+            missing = self.builder.icmp_signed(
                 "==",
-                existing,
-                null_p,
+                taken,
+                ir.Constant(_CSTR, None),
                 name=self._fresh("dict.pop.miss"),
             )
-            hit_bb = fn.append_basic_block(name=self._fresh("dict.pop.hit"))
-            miss_bb = fn.append_basic_block(name=self._fresh("dict.pop.miss"))
-            join_bb = fn.append_basic_block(name=self._fresh("dict.pop.join"))
-            self.builder.cbranch(is_missing, miss_bb, hit_bb)
-            self.builder.position_at_end(hit_bb)
-            self.builder.call(
-                self.runtime["py_dict_del"],
-                [recv, k_obj],
-                name=self._fresh("dict.pop.del"),
+            return self.builder.select(
+                missing, default_obj, taken, name=self._fresh("dict.pop.result")
             )
-            self._emit_post_call_err_check(expr.span)
-            hit_exit = self.builder._block
-            self.builder.branch(join_bb)
-            self.builder.position_at_end(miss_bb)
-            miss_exit = self.builder._block
-            self.builder.branch(join_bb)
-            self.builder.position_at_end(join_bb)
-            phi = self.builder.phi(_CSTR, name=self._fresh("dict.pop.result"))
-            phi.add_incoming(existing, hit_exit)
-            phi.add_incoming(default_obj, miss_exit)
-            return phi
         return None
     def _maybe_emit_dict_builtin(
         self,

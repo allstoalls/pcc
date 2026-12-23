@@ -14,6 +14,11 @@ and class attribute writes stay visible to lookups that copy the
 namespace slot. A rooted operation whose optimistic probe keeps losing to
 other writers retries until it commits (it used to drop the set after 16
 attempts), and one that finds the table full grows it first.
+
+SMALL_DICTS lets four threads start on one new dict after another, so that
+growth replaces the tables under every other operation. A del that read them
+without the lock raised KeyError for a key its own thread had just stored,
+and pop and popitem gave one item to two threads.
 """
 from __future__ import annotations
 
@@ -243,3 +248,126 @@ def test_shared_dicts_stay_consistent_under_four_carriers(tmp_path, threaded_pcc
             ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
                                  env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
             assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), (backend, run)
+
+
+SMALL_DICTS = r'''
+import threading
+
+WORKERS = 4
+ROUNDS = 1000
+
+
+class Key:
+    def __init__(self, n):
+        self.n = n
+
+    def __hash__(self):
+        return self.n
+
+    def __eq__(self, other):
+        return self.n == other.n
+
+
+grown = [{} for _ in range(ROUNDS)]
+popped = [{"a": n, "b": n, (n, 1): n} for n in range(ROUNDS)]
+queues = [{k: k for k in range(6)} for _ in range(ROUNDS)]
+cleared = [{} for _ in range(ROUNDS)]
+progress = [0] * WORKERS
+claims = [[] for _ in range(WORKERS)]
+errors = []
+
+
+def own_keys(shared: dict, seed):
+    step = 0
+    while step < 6:
+        item = seed * 100 + step
+        for key in (item, "k" + str(item), (seed, step), Key(item + 1000)):
+            shared[key] = step
+            if shared[key] != step:
+                errors.append(("lost", str(item)))
+            if step != 5:
+                del shared[key]
+            if key in shared and step != 5:
+                errors.append(("kept", str(item)))
+        step += 1
+
+
+def take(shared: dict, turn, claimed):
+    for key in ("a", (turn, 1)):
+        if shared.pop(key, None) is not None:
+            claimed.append((turn, key))
+    try:
+        shared.pop("b")
+        claimed.append((turn, "b"))
+    except KeyError:
+        pass
+
+
+def drain(shared: dict, turn, claimed):
+    while True:
+        try:
+            pair = shared.popitem()
+        except KeyError:
+            return
+        claimed.append((turn, pair[0]))
+
+
+def fill_and_clear(shared: dict, seed):
+    step = 0
+    while step < 6:
+        shared[seed * 100 + step] = step
+        if step == 3 and seed == 0:
+            shared.clear()
+        step += 1
+
+
+def worker(seed):
+    turn = 0
+    while turn < ROUNDS:
+        progress[seed] = turn + 1
+        other = 0
+        while other < WORKERS:  # all four start on this round's dicts together
+            if progress[other] > turn:
+                other += 1
+        try:
+            own_keys(grown[turn], seed)
+            take(popped[turn], turn, claims[seed])
+            drain(queues[turn], turn, claims[seed])
+            fill_and_clear(cleared[turn], seed)
+        except Exception as error:
+            errors.append((type(error).__name__, str(error)))
+        turn += 1
+
+
+def main():
+    threads = [threading.Thread(target=worker, args=(seed,)) for seed in range(WORKERS)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    every = []
+    for claimed in claims:
+        every.extend(claimed)
+    print("errors", len(errors), sorted(set(errors))[:3])
+    print("sizes", sorted(set(len(shared) for shared in grown)))
+    print("taken", len(every), len(set(every)))
+    print("cleared", sum(1 for shared in cleared if len(shared) != len(list(shared.items()))))
+
+
+main()
+'''
+
+
+@pytest.mark.integration
+def test_threads_that_fill_a_new_dict_together_lose_and_share_nothing(tmp_path, threaded_pcc_runtime_archive):
+    source = tmp_path / "small_dicts.py"
+    source.write_text(SMALL_DICTS, encoding="utf-8")
+    executable = tmp_path / "small_dicts"
+    compile_python(str(source), str(executable), backend="self",
+                   ir_scaffold_mode="on",
+                   runtime_archive=str(threaded_pcc_runtime_archive))
+    expected = "errors 0 []\nsizes [16]\ntaken 9000 9000\ncleared 0\n"
+    for run in range(3):
+        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=180,
+                             env=dict(os.environ, PATH="/nonexistent"))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), run

@@ -49,8 +49,10 @@ def test_dict_pop_with_default_uses_native_runtime(mode):
     ir = _compile_to_ll(program, f"dict_pop_default_{mode}", mode=mode)
     body = _function_body(ir, "f")
     assert body is not None
-    assert "@py_dict_get" in body, body
-    assert "@py_dict_del" in body, body
+    # One removal: a lookup and a separate delete let two threads take the
+    # same item.
+    assert "@py_dict_take" in body, body
+    assert "@py_dict_get" not in body and "@py_dict_del" not in body, body
     assert "cpy.fn.pop" not in body, body
     assert "cpy.call2.pop" not in body, body
 
