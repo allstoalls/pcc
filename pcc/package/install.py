@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Iterable
 
-from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, capability_profile, distribution_filename_fields, source_build_policy, supported_package_abi_mode, wheel_tag_fields, wheel_tags
+from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, capability_profile, distribution_filename_fields, is_prerelease_version, source_build_policy, supported_package_abi_mode, wheel_tag_fields, wheel_tags
 from pcc.package.environment import default_package_cache, default_package_site
 from pcc.package.metadata_paths import package_metadata_member_paths, package_metadata_paths
 
@@ -84,14 +84,16 @@ def _version_key(version: str) -> tuple[tuple[int, object], ...]:
 def _artifact_selection_key(
     path: Path,
     compatibility_reason: str | None = None,
-) -> tuple[tuple[tuple[int, object], ...], int, str]:
+) -> tuple[bool, tuple[tuple[int, object], ...], int, str]:
     ranks = {
         "source_artifact": 1,
         "pure_python_wheel": 2,
         "pcc_native_wheel": 3,
     }
+    version = _artifact_version_text(path)
     return (
-        _version_key(_artifact_version_text(path)),
+        not is_prerelease_version(version),
+        _version_key(version),
         ranks.get(compatibility_reason or "", 0),
         path.name,
     )

@@ -45,6 +45,19 @@ def test_wheel_name_and_version_keep_their_standard_positions():
     assert cli_bootstrap._native_artifact_version_text(path) == "1.2.3"
 
 
+@pytest.mark.parametrize("better, worse", [
+    ("2.5.1", "2.6.0rc1"), ("2.5.1", "3.0.dev2"), ("2.6.0", "2.6.0rc1"), ("1.0", "2.0.0b3"),
+    ("2.6.0rc2", "2.6.0rc1"), ("2.6.0b1", "2.5.0a9"), ("2.5.1.post1", "2.5.1"), ("2.10.0", "2.9.0"),
+])
+def test_a_prerelease_loses_to_every_final_release(better, worse):
+    better, worse = (Path("/artifacts/demo-" + version + ".tar.gz") for version in (better, worse))
+    for left, right, expected in ((better, worse, True), (worse, better, False)):
+        assert cli_bootstrap._native_artifact_better_for_reason(
+            str(left), "source_artifact", str(right), "source_artifact") is expected
+        assert (install._artifact_selection_key(left, "source_artifact")
+                > install._artifact_selection_key(right, "source_artifact")) is expected
+
+
 @pytest.mark.parametrize("name", ["../escape", "bad/name", "bad name", ".hidden", "name-"])
 def test_invalid_declared_project_identity_fails_closed(name):
     with pytest.raises(ValueError, match="PCC-PKG-PROJECT-NAME-INVALID"):

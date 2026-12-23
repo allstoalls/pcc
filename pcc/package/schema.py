@@ -129,6 +129,22 @@ def distribution_filename_fields(path: str):
     return [base or "package", "0"]
 
 
+def is_prerelease_version(version: str) -> bool:
+    """Whether ``version`` is an alpha, beta, candidate or development release.
+
+    An installer picks one only when no other release fits (PEP 440).
+    """
+    word = ""
+    for char in version.lower().split("+")[0] + ".":
+        if "a" <= char <= "z":
+            word += char
+            continue
+        if word in ("a", "b", "c", "rc", "alpha", "beta", "pre", "preview", "dev"):
+            return True
+        word = ""
+    return False
+
+
 def validate_project_name(name: str) -> None:
     allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
     if not name or name[0] in ".-_" or name[-1] in ".-_":
