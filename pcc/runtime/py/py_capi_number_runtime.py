@@ -27,7 +27,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BOOL, PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_TYPE_INT
 
-from pcc.extern import c_abi_typed_export, c_double, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     call_ptr1,
     cstr,

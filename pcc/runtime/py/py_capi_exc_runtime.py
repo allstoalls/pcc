@@ -134,6 +134,7 @@ py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
+py_class_mark_exception_subclass = extern("py_class_mark_exception_subclass", (c_ptr,), c_void)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
@@ -851,6 +852,7 @@ def PyErr_NewException(name, base, dict):
             cstr("failed to create exception class"),
         )
         return null()
+    py_class_mark_exception_subclass(cls)
     if _name_exception(cls, name, leaf_start, dict) != 0:
         py_decref(cls)
         return null()
