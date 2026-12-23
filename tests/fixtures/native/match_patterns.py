@@ -444,3 +444,18 @@ print(match, case[0], *case)
 match case:
     case [5, *case]:
         print(case)
+
+
+def walrus_subjects(value):
+    match first := value:
+        case int():
+            print("one", first)
+    match second := value,:
+        case item as single,:
+            print("tuple", second, item, single)
+    match (third := value), 2:
+        case _, two:
+            print(third, two)
+
+
+walrus_subjects(5)

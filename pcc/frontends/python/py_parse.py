@@ -922,7 +922,6 @@ class Parser:
             "@=",
             "<<=",
             ">>=",
-            ":=",
         )
         while True:
             tok = self._peek(i)

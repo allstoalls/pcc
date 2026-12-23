@@ -114,3 +114,19 @@ async def use():
 run(use())
 gen = (x async for x in ticks(2))
 print(run(anext(gen)))
+
+
+async def nested():
+    # An async comprehension makes the generator expression around it async.
+    rows = ([x + y async for x in ticks(2)] for y in (10, 20))
+    print([row async for row in rows])
+    kept = (y for y in (1, 2, 3) if y in {x async for x in ticks(3)})
+    print([y async for y in kept])
+    both = ({x: y async for x in ticks(2)} async for y in ticks(2))
+    print([row async for row in both])
+    # A generator expression inside one does not.
+    plain = (type((x async for x in ticks(1))).__name__ for y in (1,))
+    print(list(plain))
+
+
+run(nested())
