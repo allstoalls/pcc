@@ -1548,7 +1548,8 @@ int main(void) {
 
     PyObject *empty = py_tuple_new(0);
     if (empty == 0) return 6;
-    if (!expect_text(py_os_path_commonpath(empty), "", 0)) return 7;
+    if (py_os_path_commonpath(empty) != 0 || !py_err_occurred()) return 7;
+    py_clear_exception();
     py_decref(empty);
 
     if (pcc_platform_setenv("PCC_PATH_VALUE", "alpha/beta", 1) != 0) return 8;
