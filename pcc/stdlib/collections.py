@@ -303,14 +303,6 @@ class deque:
             del self._back[index - front]
         self._changes += 1
 
-    def __getitem__(self, index):
-        if not hasattr(type(index), "__index__"):
-            raise TypeError("sequence index must be integer, not '" + type(index).__name__ + "'")
-        try:
-            return self._data[index]
-        except IndexError:
-            raise IndexError("deque index out of range") from None
-
     def __iter__(self):
         changes = self._changes
         for index in range(len(self)):
