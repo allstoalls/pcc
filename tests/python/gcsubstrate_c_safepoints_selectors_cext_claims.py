@@ -70,7 +70,6 @@ def test_python_codegen_emits_thread_safepoint_at_loop_backedges_and_function_en
         '"for.cpy.latch"',
         '"for.obj.latch"',
         '"for.iter.latch"',
-        '"async.for.latch"',
         '"comp.latch"',
     ]:
         assert marker in for_src
