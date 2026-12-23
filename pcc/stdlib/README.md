@@ -51,7 +51,7 @@ not rebuilding all of CPython.
 | `types` | skeleton | SimpleNamespace, MappingProxyType, marker type aliases; `ModuleType` is the class of module objects |
 | `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
-| `enum` | skeleton+ | Enum/IntEnum, auto, unique, iteration/value lookup |
+| `enum` | skeleton+ | compiled into the class statement: `Enum`, `IntEnum`, mixed-in types and `auto`, with literal members (`intenum_classes`) or members built when the class body runs (`computed_enum_classes`, `_pcc_enum`). No `Flag`, `StrEnum`, `unique`, `Enum("Name", ...)` call or base enum from another module |
 | Literal `IntEnum` subclasses | finite port | Direct module definitions with integer literals preserve member methods, aliases and value lookup. Custom construction and decorated classes are outside this lowering. |
 | `inspect` | skeleton | signature, predicates including isbuiltin, dynamic getmro, getmembers/getdoc/unwrap |
 | `weakref` | provider | builtin dispatch owns ref/proxy and the no-argument weak dictionaries; WeakSet from `_weakrefset` |

@@ -196,6 +196,46 @@ def _source_uses_vthread_scope(source: str) -> bool:
     return False
 
 
+def _source_builds_enum_members(source: str) -> bool:
+    """Whether an enum of ``source`` gets its members at run time.
+
+    computed_enum_classes makes such a class derive from the owned
+    ``_pcc_enum`` module, which must then be in the program. Only the lifted
+    module tells it from an enum of literals, so a source with an enum import
+    and a class is lifted here. ``source`` must be the original text: a member
+    whose string is masked is no expression.
+    """
+    if "enum" not in source or "class " not in source:
+        return False
+    imported = False
+    for line in source.splitlines():
+        if "enum" in line and ("from enum " in line or "import " in line
+                               and "enum" in line.replace(",", " ").replace(";", " ").split()):
+            imported = True
+            break
+    if not imported:
+        return False
+    known = _ENUM_MEMBERS_CACHE.get(source)
+    if known is not None:
+        return known
+    from pcc.frontends.python.computed_enum_classes import ENUM_MODULE
+    from pcc.frontends.python.py_ast import ImportFrom
+    from pcc.frontends.python.py_lift import parse_and_lift
+    known = False
+    try:
+        module = parse_and_lift(source, "<enum-import-scan>", "<scan>")
+        for stmt in module.body:
+            if isinstance(stmt, ImportFrom) and stmt.module == ENUM_MODULE:
+                known = True
+    except Exception:
+        # Compiling the source reports why it does not lift.
+        pass
+    if len(_ENUM_MEMBERS_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
+        _ENUM_MEMBERS_CACHE.clear()
+    _ENUM_MEMBERS_CACHE[source] = known
+    return known
+
+
 _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 
 
@@ -697,6 +737,7 @@ def _source_import_discovery_line(
 _SCAN_CACHE_MAX_ENTRIES = 4096
 _DISCOVERY_TEXT_CACHE: dict = {}
 _FORMATTED_EVALUATOR_CACHE: dict = {}
+_ENUM_MEMBERS_CACHE: dict = {}
 _WITHOUT_TYPE_CHECKING_CACHE: dict = {}
 _WITHOUT_IMPLEMENTATION_CACHE: dict = {}
 _OWNED_DISCOVERY_TEXT_CACHE: dict = _DISCOVERY_TEXT_CACHE
@@ -720,6 +761,7 @@ def release_owned_coordinator_lexical_caches() -> bool:
         return False
     _DISCOVERY_TEXT_CACHE.clear()
     _FORMATTED_EVALUATOR_CACHE.clear()
+    _ENUM_MEMBERS_CACHE.clear()
     _WITHOUT_TYPE_CHECKING_CACHE.clear()
     _WITHOUT_IMPLEMENTATION_CACHE.clear()
     return True
@@ -873,7 +915,8 @@ def _source_import_discovery_text(source: str) -> str:
 
     Import closure discovery needs lexical import statements, not a typed AST.
     Keeping newlines and indentation lets the caller distinguish module/class
-    initialization from deferred function bodies.
+    initialization from deferred function bodies. One line follows the source's
+    own when lifting adds the import of the owned enum classes.
     """
     cached = _DISCOVERY_TEXT_CACHE.get(source)
     if cached is not None:
@@ -894,6 +937,8 @@ def _source_import_discovery_text(source: str) -> str:
         )
         out.append(masked_line)
         out.append("\n")
+    if _source_builds_enum_members(source):
+        out.append("import _pcc_enum\n")
     masked = "".join(out)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _DISCOVERY_TEXT_CACHE.clear()

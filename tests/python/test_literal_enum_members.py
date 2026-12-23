@@ -69,10 +69,12 @@ except ValueError as error:
     "from enum import Enum, auto\nclass P(Enum):\n    auto = 3\n    x = auto()",
     "from enum import Enum, auto\nclass P(Enum):\n    def _generate_next_value_(*args): return 9\n    x = auto()",
 ])
-def test_unproven_declarations_keep_the_original_class(source):
+def test_other_declarations_are_not_expanded(source):
+    # computed_enum_classes takes those that are enums at all.
     module = parse_and_lift(source + "\n", "probe.py", "probe")
-    assert isinstance(module.body[-1], ClassDef)
-    assert module.body[-1].name == "P" and not module.body[-1].keywords
+    assert isinstance(module.body[-1], ClassDef) and module.body[-1].name == "P"
+    assert not any(isinstance(item, ClassDef) and item.name.startswith("_pcc_literal_enum_type")
+                   for item in module.body)
 
 
 @pytest.mark.parametrize("relative,name", [

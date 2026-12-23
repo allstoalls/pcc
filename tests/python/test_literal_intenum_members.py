@@ -69,4 +69,5 @@ def test_unproven_enum_base_or_construction_is_not_expanded(source):
 
     module = parse_and_lift(source + "\n", "probe.py", "probe")
     cls = module.body[-1]
-    assert isinstance(cls, ClassDef) and cls.bases[0].ident == "IntEnum"
+    # computed_enum_classes takes those that are enums at all.
+    assert isinstance(cls, ClassDef) and cls.bases[0].ident in ("IntEnum", "__pcc_enum$IntEnum")

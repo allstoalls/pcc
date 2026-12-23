@@ -14,6 +14,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_FILE,
     PY_TYPE_GEN,
@@ -1924,7 +1925,8 @@ def _reversed_of(seq):
     elif (tag != PY_TYPE_TUPLE and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES
             and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW):
         user: int = 0
-        if ((tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START)
+        # A class answers through its metaclass (enum classes).
+        if ((tag == PY_TYPE_INSTANCE or tag == PY_TYPE_CLASS or tag >= PY_TYPE_USER_CLASS_START)
                 and pcc_capi_is_cext_type_tag(tag) == 0):
             user = 1
         # CPython: a __reversed__ member answers (None: not reversible);
