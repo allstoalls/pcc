@@ -333,7 +333,15 @@ def _raise_not_found(name) -> None:
             py_decref(package)
             if ptr_is_null(search):
                 if py_err_occurred() == 0:
-                    py_raise_module_not_found(name, part)
+                    # A module that is no package fails at its first submodule.
+                    child = _join_text(name, cstr(""), cstr(""))
+                    if not ptr_is_null(child):
+                        end: int = index + 1
+                        while load_i8(name, end) != 0 and load_i8(name, end) != 46:
+                            end += 1
+                        store_i8(child, end, 0)
+                        py_raise_module_not_found(child, part)
+                        free(child)
                 free(part)
                 return
             py_decref(search)
