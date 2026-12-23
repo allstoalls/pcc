@@ -38,7 +38,6 @@ class Layer1InitMixin:
         # pushes performed by exception lowering.
         self._active_handler_excs: list = []
         self._handled_exception_scopes: list = []
-        self._error_expr_span = None
         # (BinOp, py_obj_inplace_op code) of the augmented assignment being
         # lowered as ``x = x <op> y``; the code while its operation is
         # emitted from lowered operands.

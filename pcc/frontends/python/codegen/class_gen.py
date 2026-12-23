@@ -5642,6 +5642,8 @@ class ClassLowering:
             parent.builder = ir.IRBuilder(entry)
             parent.current_function = fn
             parent.current_func_def = fd
+            if parent._func_c_abi_export_symbol(fd) is None:
+                parent._open_python_activation(fn)
             # Target-language handlers are scoped to this method.  Reset the
             # compiler's active-handler IR stack at the method boundary so a
             # value from another generated function cannot cross into ``fn``.

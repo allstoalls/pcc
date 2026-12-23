@@ -7,9 +7,11 @@ Runtime substrate functions must not recursively enter this guard themselves.
 An entry is also where the main thread runs waiting signal handlers.
 
 The same pair keeps the thread's chain of active Python frames, which
-``sys._getframe`` walks. A compiled activation passes a two-word record in
-its own native frame: word 0 links the previous top, word 1 is the static
-descriptor of the code (``PCC_FRAME_DESC_*`` below). Module bodies link a
+``sys._getframe`` walks. A compiled activation passes a three-word record in
+its own native frame: word 0 is the line it is executing, word 1 links the
+previous top, word 2 is the static descriptor of the code
+(``PCC_FRAME_DESC_*`` below). The activation itself stores the line, before
+a call that can run Python code; 0 is no line yet. Module bodies link a
 record with ``py_frame_push``/``py_frame_pop``, which never count toward the
 recursion limit. Activations are strictly nested on each thread: a parked
 virtual thread has already returned from every resume activation.
@@ -36,6 +38,7 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     store_i32,
+    store_i64,
     store_ptr,
 )
 
@@ -55,8 +58,9 @@ strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 
 # Frame record words and descriptor fields. The codegen emits descriptors as
 # constant {module, name, qualname, filename, firstlineno, flags} structs.
-PCC_FRAME_RECORD_BACK = 0
-PCC_FRAME_RECORD_DESC = 8
+PCC_FRAME_RECORD_LINE = 0
+PCC_FRAME_RECORD_BACK = 8
+PCC_FRAME_RECORD_DESC = 16
 PCC_FRAME_DESC_MODULE = 0
 PCC_FRAME_DESC_NAME = 8
 PCC_FRAME_DESC_QUALNAME = 16
@@ -69,6 +73,7 @@ PCC_FRAME_FLAG_MODULE = 1
 
 def _frame_link(record, descriptor) -> None:
     top_address = global_addr("pcc_py_frame_top")
+    store_i64(record, PCC_FRAME_RECORD_LINE, 0)
     store_ptr(record, PCC_FRAME_RECORD_BACK, load_ptr(top_address, 0))
     store_ptr(record, PCC_FRAME_RECORD_DESC, descriptor)
     store_ptr(top_address, 0, record)

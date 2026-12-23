@@ -3293,6 +3293,7 @@ class GeneratorLoweringMixin:
         self.builder = ir.IRBuilder(entry)
         self.current_function = fn
         self.current_func_def = fd
+        self._open_python_activation(fn)
         self.env = {}
         self.env_class_hint = {}
         self.env_class_object_hint = {}

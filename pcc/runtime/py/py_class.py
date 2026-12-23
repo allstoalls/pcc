@@ -11171,7 +11171,7 @@ _CLASS_OBJECTS_KEYWORDS = 11
 _CLASS_OBJECTS_RESULT = 12
 
 # py_recursion_runtime's native activation and static code descriptor.
-_CLASS_OBJECTS_RECORD_DESC = 8
+_CLASS_OBJECTS_RECORD_DESC = 16
 _CLASS_OBJECTS_DESC_MODULE = 0
 
 define_global_i32("pcc_class_objects_borrowed_map", -5)

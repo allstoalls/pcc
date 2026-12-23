@@ -1441,6 +1441,15 @@ class Function(Value):
         self._direct_indexed_function_cache = None
         self._direct_first_libpython_callee = ""
         self.direct_answer: int = DIRECT_ANSWER_CALL
+        # 1 when a call to this function may run Python code, which can read
+        # the line of the calling frame; -1 until the first call asks.
+        self._may_run_python = -1
+        # The stack slot of this Python activation's frame record, whose
+        # first word is the line being executed; None for other functions.
+        self.frame_record: Optional[Value] = None
+        # The block the last line store was appended to, and its line.
+        self._frame_line_block: Optional[Block] = None
+        self._frame_line = 0
         # Mark external if no blocks ever appended — subset of llvmlite's
         # behavior (``declare`` vs ``define``).
         module._functions.append(self)
@@ -1448,6 +1457,16 @@ class Function(Value):
 
     def append_basic_block(self, name: str = "") -> Block:
         return _function_append_basic_block_canonical(self, name)
+
+    def open_frame_record(self) -> None:
+        """Name the frame record before the alloca that defines it: the
+        activation entry is emitted after the body that stores its lines
+        (IRBuilder.define_frame_record)."""
+        self._name_counter += 1
+        name = "activation.frame." + str(self._name_counter)
+        record = Value(PointerType(IntType(64)), "%" + name)
+        record._direct_name = name
+        self.frame_record = record
 
     def _fresh(self) -> str:
         """Generate a fresh ``.N`` identifier for anonymous temps
@@ -1879,6 +1898,8 @@ class Module:
         self._direct_indexed_promotions = 0
         self._direct_indexed_pass_seconds = 0.0
         self._direct_indexed_retain_text = False
+        # The source span of the statement or expression being lowered.
+        self.source_span: Optional[object] = None
 
     def get_unique_name(self, base: str) -> str:
         """Return a unique variant of ``base`` within this module's
@@ -2423,6 +2444,20 @@ class IRBuilder:
                 direct_builder, v, ty,
             )
         return v
+
+    def define_frame_record(self, ty: Type) -> Value:
+        """Allocate the slot Function.open_frame_record named."""
+        record = self._fn.frame_record
+        direct_builder = self._direct_builder_plane()
+        if self._direct_indexed_no_text and direct_builder is not None:
+            rec = self._emit_direct("alloca")
+        else:
+            rec = self._emit(str(record) + " = alloca " + str(ty))
+        if direct_builder is not None:
+            rec._direct_record_id = DirectIndexedFunctionBuilder.publish_alloca(
+                direct_builder, record, ty,
+            )
+        return record
 
     def alloca_function_lifetime(self, ty: Type, size: Value, name: str) -> Value:
         """Counted allocation whose caller proved it lives until function exit."""
@@ -3546,6 +3581,40 @@ class IRBuilder:
         return v
 
 
+def _call_may_run_python(fn: Function) -> bool:
+    known = fn._may_run_python
+    if known < 0:
+        known = 1 if callee_may_run_python(str(fn.name)) else 0
+        fn._may_run_python = known
+    return known == 1
+
+
+def _publish_frame_line(builder: IRBuilder) -> None:
+    """Keep the calling frame's line current for Python code a call runs.
+
+    The store goes right before such a call, so a path without one pays
+    nothing, and it is left out while the block already holds the line.
+    """
+    fn = builder._fn
+    if fn is None or fn.frame_record is None:
+        return
+    span = fn.module.source_span
+    if span is None:
+        return
+    line = int(span.line)
+    if line <= 0:
+        return
+    block = builder._block
+    appended = builder._pos >= len(block._instrs)
+    if appended and fn._frame_line_block is block and fn._frame_line == line:
+        return
+    IRBuilder.store(builder, Constant(IntType(64), line), fn.frame_record)
+    # A store inserted before existing records says nothing about the line
+    # at the end of the block.
+    fn._frame_line_block = block if appended else None
+    fn._frame_line = line
+
+
 def _irbuilder_call_from_args_list(
     builder: IRBuilder,
     fn: Function | Value,
@@ -3582,6 +3651,8 @@ def _irbuilder_call_from_args_list(
             )
             if answered is not None:
                 return answered
+        if builder._fn.frame_record is not None and _call_may_run_python(exact_fn):
+            _publish_frame_line(builder)
         current_ftype = exact_fn.ftype
         callee_ref = "@" + str(exact_fn.name)
         ret_ty = current_ftype.return_type
@@ -3603,6 +3674,7 @@ def _irbuilder_call_from_args_list(
     elif _looks_like_function(fn):
         # Compatibility duck-functions preserve the old generic behavior.
         # Only an exact Function uses the static slot contract above.
+        _publish_frame_line(builder)
         callee_ref = "@" + str(fn.name)
         current_ftype = fn.ftype
         ret_ty = current_ftype.return_type
@@ -3622,6 +3694,7 @@ def _irbuilder_call_from_args_list(
         else:
             sig_text = ""
     else:
+        _publish_frame_line(builder)
         callee_ref = str(fn)
         if _looks_like_pointer_type(fn.type) and _looks_like_function_type(
             fn.type.pointee
@@ -3841,6 +3914,8 @@ def _irbuilder_call_direct_exact_fixed(
         answered = _irbuilder_direct_answer(builder, fn, arg0, arg1, name)
         if answered is not None:
             return answered
+    if builder._fn.frame_record is not None and _call_may_run_python(fn):
+        _publish_frame_line(builder)
     function_type = fn.ftype
     ret_ty = function_type.return_type
     direct_builder = builder._direct_builder_plane()
@@ -4398,6 +4473,8 @@ def IRBuilder_call_dyn(builder, fn, args, name=""):
 
 
 def IRBuilder_emit_raw(builder, line: str):
+    # Raw text is only used for calls.
+    _publish_frame_line(builder)
     return IRBuilder._emit(builder, line)
 
 
@@ -4617,6 +4694,7 @@ from .direct_indexed_kernel import (
     DirectIndexedFunctionBuilder,
     publish_exact_call_fixed,
 )
+from pcc.backend.self_backend_call_flags import callee_may_run_python
 
 
 # ---------------------------------------------------------------------------

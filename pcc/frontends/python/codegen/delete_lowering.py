@@ -172,15 +172,15 @@ class DeleteLoweringMixin:
     def _emit_delete(self, stmt: Delete) -> None:
         """Lower ``del x, d[k], ...`` one target at a time; a deletion that
         fails is located at its target, as CPython locates DELETE_*."""
-        previous_span = self._error_expr_span
+        previous_span = self.module.source_span
         try:
             for target in stmt.targets:
                 span = getattr(target, "span", None)
                 if span is not None:
-                    self._error_expr_span = span
+                    self.module.source_span = span
                 self._emit_delete_targets(Delete(span=stmt.span, targets=(target,)))
         finally:
-            self._error_expr_span = previous_span
+            self.module.source_span = previous_span
 
     def _emit_delete_targets(self, stmt: Delete) -> None:
         """Lower ``del x`` / ``del d[k]`` / ``del xs[i]``."""

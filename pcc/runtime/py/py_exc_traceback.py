@@ -1626,10 +1626,12 @@ def py_exc_prepend_frame(frame) -> int:
     return rc
 
 
-# Active frame records (py_recursion_runtime): word 0 the previous record,
-# word 1 the descriptor {module, name, qualname, filename, firstlineno, flags}.
-_FRAME_RECORD_BACK = 0
-_FRAME_RECORD_DESC = 8
+# Active frame records (py_recursion_runtime): word 0 the line being executed,
+# word 1 the previous record, word 2 the descriptor {module, name, qualname,
+# filename, firstlineno, flags}.
+_FRAME_RECORD_LINE = 0
+_FRAME_RECORD_BACK = 8
+_FRAME_RECORD_DESC = 16
 _FRAME_DESC_MODULE = 0
 _FRAME_DESC_NAME = 8
 _FRAME_DESC_QUALNAME = 16
@@ -1652,8 +1654,8 @@ def _frame_new_entry(slots, record) -> int:
     The code object carries the descriptor's names, file and first line. A
     frame's globals are its module's live namespace; a module body's locals
     are that same namespace. A compiled function keeps no locals mapping, so
-    its f_locals is a new empty dict, as on traceback frames. There is no
-    f_lineno: the native frame keeps no current line.
+    its f_locals is a new empty dict, as on traceback frames. f_lineno is the
+    line of the call in progress, which the activation stored before it.
     """
     desc = load_ptr(record, _FRAME_RECORD_DESC)
     value = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
@@ -1676,6 +1678,13 @@ def _frame_new_entry(slots, record) -> int:
     if _tb_set_slot(slots, _TB_FRAME, cstr("f_code"), _TB_CODE) != 0:
         return -1
     py_cleanup_one_root_preserving_exception(ptr_add(slots, _TB_CODE * C_POINTER_SIZE))
+    line: int = load_i64(record, _FRAME_RECORD_LINE)
+    if line == 0:
+        # Nothing the function called so far could run Python code.
+        line = load_i64(desc, _FRAME_DESC_FIRSTLINENO)
+    store_ptr(value, 0, py_int_from_i64(line))
+    if _tb_set_value(slots, _TB_FRAME, cstr("f_lineno")) != 0:
+        return -1
     namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
     if ptr_is_null(namespace):
         return _tb_error(cstr("frame module namespace unavailable"))

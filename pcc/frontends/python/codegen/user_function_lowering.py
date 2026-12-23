@@ -1352,6 +1352,8 @@ class UserFunctionLoweringMixin:
 
         self.current_function = fn
         self.current_func_def = fd
+        if self._func_c_abi_export_symbol(fd) is None:
+            self._open_python_activation(fn)
         self._function_import_alias_undo = []
         self._try_err_block = None
         self._cpy_operand_cleanup_block = None
