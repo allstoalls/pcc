@@ -22,11 +22,12 @@ import pytest
 from tests.python.cext_link_oracle import (
     cext_oracle_command,
     cext_oracle_environment as _cext_oracle_environment,
+    host_linked_program,
 )
 
 REPO = Path(__file__).absolute().parents[2]
 
-pytestmark = pytest.mark.xdist_group(name="pcc_heavy_llvm")
+pytestmark = [pytest.mark.xdist_group(name="pcc_heavy_llvm"), host_linked_program]
 
 
 SCALEDEMO_SOURCE = r"""

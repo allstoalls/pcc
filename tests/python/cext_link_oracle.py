@@ -5,6 +5,13 @@ import os
 from pathlib import Path
 import sys
 
+import pytest
+
+# The program is linked by the system linker so that an extension can bind to
+# its symbols. A Linux program starts and runs without the host C library, so
+# the system linker cannot build one, and a Windows program links named DLLs.
+host_linked_program = pytest.mark.pcc_gate(platforms=("darwin",), tools=("cc",))
+
 
 def cext_oracle_command(source: Path, output: Path) -> list[str]:
     # The installed launcher routes to PCC_TEST_COMPILER in native CI.
