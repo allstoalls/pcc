@@ -64,7 +64,6 @@ _BACKGROUND_PID_LINE = re.compile(
     re.MULTILINE,
 )
 LUA_CPP_ARGS = ("-DLUA_USE_JUMPTABLE=0", "-DLUA_NOBUILTIN")
-SELF_BACKEND_SMOKE_TEST_FILES = ("math.lua", "calls.lua")
 _CC_MISSING = shutil.which("cc") is None
 _MAKE_MISSING = shutil.which("make") is None
 
@@ -271,101 +270,6 @@ def test_lua_source_compile(fname):
     """Test Lua .c file: preprocess → parse → codegen → LLVM verify."""
     stage, result = _compile_lua_file(fname)
     assert stage == "ok", f"Lua source compile stage '{stage}': {result}"
-
-
-def _compile_onelua():
-    """Compile onelua.c as a single translation unit → .o file.
-
-    Returns (stage, detail) where stage is one of:
-      'preprocess', 'parse', 'codegen', 'ir_serialize', 'llvm_compile', 'link', 'ok'
-    """
-    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-    from pcc.frontends.c.parse.c_parser import CParser
-    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
-
-    onelua_path = os.path.join(lua_src_dir, "onelua.c")
-    if not os.path.isfile(onelua_path):
-        return "init", "onelua.c not found"
-
-    cache_key = _cache_key(
-        "lua-pcc",
-        platform.system(),
-        LUA_CPP_ARGS,
-        _lua_preprocessor_prefix(),
-        c_evaluator._COMPILER_CACHE_FINGERPRINT,
-        file_paths=(onelua_path,),
-    )
-    cache_dir = os.path.join(_test_cache_root(), f"lua-pcc-{cache_key}")
-    bin_path = os.path.join(cache_dir, "lua_bin")
-    lockfile = _artifact_lock(f"lua-pcc-{cache_key}")
-    stage = "init"
-    try:
-        if os.path.isfile(bin_path):
-            return "ok", bin_path
-        shutil.rmtree(cache_dir, ignore_errors=True)
-        os.makedirs(cache_dir, exist_ok=True)
-        with open(onelua_path) as f:
-            src = f.read()
-
-        src = _lua_preprocessor_prefix() + src
-        processed = CEvaluator._system_cpp(
-            src,
-            base_dir=lua_src_dir,
-            cpp_args=LUA_CPP_ARGS,
-        )
-        processed = _TYPEDEF_CLEANUP.sub("", processed)
-        stage = "preprocess"
-
-        ast = CParser().parse(processed)
-        stage = "parse"
-
-        cg = CCodeGenerator()
-        cg.generate_code(ast)
-        renames = getattr(cg, "_array_renames", {})
-        stage = "codegen"
-
-        for n, gv in list(cg.module.globals.items()):
-            if isinstance(gv, ir.GlobalVariable):
-                try:
-                    str(gv)
-                except Exception:
-                    gv.initializer = ir.Constant(gv.value_type, None)
-
-        ir_text = _fix_ir(str(cg.module), renames)
-        stage = "ir_serialize"
-
-        # Write IR and compile with system clang
-        ir_path = os.path.join(cache_dir, "onelua.ll")
-        obj_path = os.path.join(cache_dir, "onelua.o")
-
-        with open(ir_path, "w") as f:
-            f.write(ir_text)
-
-        r = subprocess.run(
-            ["cc", "-c", "-w", ir_path, "-o", obj_path],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if r.returncode != 0:
-            return "llvm_compile", r.stderr[:200]
-        stage = "llvm_compile"
-
-        r = subprocess.run(
-            ["cc", obj_path, "-o", bin_path, "-lm", "-ldl"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if r.returncode != 0:
-            return "link", r.stderr[:200]
-        stage = "link"
-
-        return "ok", bin_path
-    except Exception as e:
-        return stage, f"{type(e).__name__}: {str(e)[:120]}"
-    finally:
-        _release_artifact_lock(lockfile)
 
 
 def _compile_native_onelua():
@@ -740,10 +644,10 @@ def _normalize_runtime_stdout(stdout, bin_path):
 
 @pytest.fixture(scope="session")
 def pcc_lua_bin():
-    """Compile onelua.c via pcc once per session."""
+    """Compile onelua.c with pcc once per session."""
     if _CC_MISSING:
-        pytest.fail("system cc is required to link the pcc-built Lua oracle")
-    return _compile_onelua()
+        pytest.fail("system cc is required to link the pcc-built Lua")
+    return _compile_self_backend_onelua()
 
 
 @pytest.fixture(scope="session")
@@ -752,14 +656,6 @@ def native_lua_bin():
     if _CC_MISSING:
         pytest.fail("system cc is required for the native Lua oracle")
     return _compile_native_onelua()
-
-
-@pytest.fixture(scope="session")
-def self_lua_bin():
-    """Compile onelua.c via the self backend once per session."""
-    if _CC_MISSING:
-        pytest.fail("system cc is required to link the self-backend Lua oracle")
-    return _compile_self_backend_onelua()
 
 
 @pytest.fixture(scope="session")
@@ -854,39 +750,6 @@ def test_pcc_runtime_matches_native(
     ) == _normalize_runtime_stderr(native_r.stderr, native_bin)
 
 
-@pytest.mark.pcc_gate(unavailable=None if os.path.isdir(lua_tests_dir) else "testes/ not found")
-@pytest.mark.parametrize(
-    "test_file",
-    SELF_BACKEND_SMOKE_TEST_FILES,
-    ids=SELF_BACKEND_SMOKE_TEST_FILES,
-)
-# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
-@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_self_backend_runtime_matches_native_smoke(
-    test_file, self_lua_bin, native_lua_bin, lua_runtime_tests_dir
-):
-    """Smoke-test the self backend on the current real workload closure slice."""
-    self_stage, self_bin = self_lua_bin
-    assert self_stage == "ok", f"self backend stage '{self_stage}': {self_bin}"
-
-    native_stage, native_bin = native_lua_bin
-    assert native_stage == "ok", f"native stage '{native_stage}': {native_bin}"
-
-    tests_stage, tests_dir = lua_runtime_tests_dir
-    assert tests_stage == "ok", f"runtime tests stage '{tests_stage}': {tests_dir}"
-
-    self_r = _run_lua_script(self_bin, test_file, tests_dir)
-    native_r = _run_lua_script(native_bin, test_file, tests_dir)
-
-    assert self_r.returncode == native_r.returncode
-    assert _normalize_runtime_stdout(
-        self_r.stdout, self_bin
-    ) == _normalize_runtime_stdout(native_r.stdout, native_bin)
-    assert _normalize_runtime_stderr(
-        self_r.stderr, self_bin
-    ) == _normalize_runtime_stderr(native_r.stderr, native_bin)
-
-
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_src_dir, "makefile")) else "makefile not found")
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(lua_tests_dir) else "testes/ not found")
 @pytest.mark.parametrize("test_file", LUA_TEST_FILES, ids=LUA_TEST_FILES)
@@ -931,9 +794,9 @@ def test_makefile_lua_all(makefile_lua_bin, lua_runtime_tests_dir):
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_tests_dir, "all.lua")) else "all.lua not found")
 # projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_self_backend_lua_all_smoke(self_lua_bin, native_lua_bin, lua_runtime_tests_dir):
+def test_self_backend_lua_all_smoke(pcc_lua_bin, native_lua_bin, lua_runtime_tests_dir):
     """Run all.lua through the self backend's current curated Lua closure path."""
-    self_stage, self_bin = self_lua_bin
+    self_stage, self_bin = pcc_lua_bin
     assert self_stage == "ok", f"self backend stage '{self_stage}': {self_bin}"
 
     native_stage, native_bin = native_lua_bin
