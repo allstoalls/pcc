@@ -125,17 +125,14 @@ def test_public_api_works_without_site_packages(tmp_path):
     assert proc.stdout.strip() == "mach-o"
 
 
-def test_native_dispatch_does_not_delegate_artifact_to_host(monkeypatch):
+def test_native_dispatch_runs_the_built_in_inspector(monkeypatch):
+    import pcc.diagnostics.artifact_inspect as artifact_inspect
     import pcc.driver.cli_bootstrap as cli
 
     calls = []
+    monkeypatch.setattr(artifact_inspect, "main", lambda args: calls.append(args) or 7)
     monkeypatch.setattr(
-        cli,
-        "_run_compiled_python_module_from_pcc1",
-        lambda module, args: calls.append((module, args)) or 7,
-    )
-    monkeypatch.setattr(
-        cli, "_run_host_pcc_from_pcc1", lambda args: pytest.fail("host delegation")
+        cli, "_run_compiled_python_module_from_pcc1", lambda *args: pytest.fail("compiled on first use")
     )
     assert cli.bootstrap_cli_main(["inspect", "app.c", "--json"]) == 7
-    assert calls == [("pcc.diagnostics.artifact_inspect", ["app.c", "--json"])]
+    assert calls == [["app.c", "--json"]]

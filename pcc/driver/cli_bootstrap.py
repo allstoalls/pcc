@@ -10658,17 +10658,10 @@ def _bootstrap_cli_main_impl(
     if len(raw_argv) == 1 and raw_argv[0] == "--tooling-capabilities":
         _write_text(python_tooling_capabilities_json())
         return 0
-    # Core tool modules use the ordinary native module compiler/runner. Keep
-    # their implementation outside the bootstrap closure and never route C
-    # header arguments through the legacy host-C delegation branch below.
-    if len(raw_argv) > 0 and raw_argv[0] == "inspect":
-        return _run_compiled_python_module_from_pcc1(
-            "pcc.diagnostics.artifact_inspect", raw_argv[1:]
-        )
-    if len(raw_argv) > 0 and raw_argv[0] == "bindgen":
-        return _run_compiled_python_module_from_pcc1(
-            "pcc.frontends.c.bindgen", raw_argv[1:]
-        )
+    # The complete CLI already holds these tools, so nothing is compiled on
+    # first use. A header or artifact argument never selects a C compilation.
+    if len(raw_argv) > 0 and raw_argv[0] in ("inspect", "bindgen"):
+        return _run_c_cli(raw_argv)
     if len(raw_argv) == 0:
         _write_text(
             "Error: PCC-CPY-UNSUPPORTED-L3-TOOLING-INTERACTIVE-REPL: "

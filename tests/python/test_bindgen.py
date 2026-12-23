@@ -114,18 +114,15 @@ for forbidden in ('pycparser', 'ply', 'llvmlite', 'cffi', 'pcc.frontends.c.ply')
     assert "abs = extern(" in proc.stdout
 
 
-def test_native_dispatch_keeps_c_header_arguments_off_host_path(monkeypatch):
+def test_native_dispatch_runs_the_built_in_generator(monkeypatch):
     import pcc.driver.cli_bootstrap as cli
+    import pcc.frontends.c.bindgen as bindgen
 
     calls = []
+    monkeypatch.setattr(bindgen, "main", lambda args: calls.append(args) or 9)
     monkeypatch.setattr(
-        cli,
-        "_run_compiled_python_module_from_pcc1",
-        lambda module, args: calls.append((module, args)) or 9,
-    )
-    monkeypatch.setattr(
-        cli, "_run_host_pcc_from_pcc1", lambda args: pytest.fail("host delegation")
+        cli, "_run_compiled_python_module_from_pcc1", lambda *args: pytest.fail("compiled on first use")
     )
     args = ["api.h", "-o", "bindings.py", "--target", "arm64-apple-darwin"]
     assert cli.bootstrap_cli_main(["bindgen"] + args) == 9
-    assert calls == [("pcc.frontends.c.bindgen", args)]
+    assert calls == [args]
