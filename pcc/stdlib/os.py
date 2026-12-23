@@ -25,6 +25,7 @@ _setenv = extern("setenv", (c_str, c_str, c_int), c_int)
 _getcwd = extern("getcwd", (c_str, c_int64), c_rawptr)
 _access = extern("pcc_platform_access", (c_str, c_int64), c_int64)
 _getpid = extern("pcc_platform_getpid", (), c_int64)
+_process_exit = extern("pcc_platform_exit", (c_int64,), c_void)
 _isatty = extern("isatty", (c_int,), c_int)
 _fd_integer = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
@@ -923,6 +924,28 @@ def kill(pid, signal, /):
     if _error_pending():
         raise
     return result
+
+
+def strerror(code, /):
+    """The system's message for error number ``code``."""
+    if _native_sys.implementation.name != "pcc":
+        return _native_os.strerror(code)
+    number = _native_c_int(code)
+    buffer = stack_alloc(256)
+    if _errno_message(number, buffer, 256) < 0:
+        raise ValueError("strerror() argument out of range")
+    message = _new_text(buffer, strlen(buffer))
+    if _error_pending():
+        raise
+    return message
+
+
+def _exit(status, /):
+    """End the process at once with ``status``. No cleanup handler runs and
+    no buffer is flushed."""
+    if _native_sys.implementation.name != "pcc":
+        _native_os._exit(status)
+    _process_exit(_native_c_int(status))
 
 
 def access(path, mode, *, dir_fd=None, effective_ids=False, follow_symlinks=True):
