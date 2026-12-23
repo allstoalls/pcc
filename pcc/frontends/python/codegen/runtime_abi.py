@@ -791,7 +791,7 @@ def _runtime_signatures_part_18():
     "py_obj_generic_delattr": (_I64, [_PYOBJ, _CSTR], False),
     "py_type_generic_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_type_generic_delattr": (_I64, [_PYOBJ, _CSTR], False),
-    "py_obj_type_name": (_PYOBJ, [_PYOBJ], False),
+    "py_obj_type_dunder_name": (_PYOBJ, [_PYOBJ], False),
     "py_type_builtin": (_PYOBJ, [_PYOBJ], False),
     "py_builtin_type_for_tag": (_PYOBJ, [_I64], False),
     "py_obj_getitem": (_PYOBJ, [_PYOBJ, _PYOBJ], False),

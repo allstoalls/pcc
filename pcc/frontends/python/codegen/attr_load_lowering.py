@@ -1132,7 +1132,7 @@ class AttrLoadLoweringMixin:
             and not self._expr_looks_cpython(expr.obj.args[0])
         ):
             # NOTE: skip this native ``type(x).__name__`` fast path when ``x`` is
-            # a CPython value (e.g. a numpy array): ``py_obj_type_name`` uses
+            # a CPython value (e.g. a numpy array): the runtime call uses
             # pcc's native type model and mishandles a real CPython object,
             # silently failing. For cpy args fall through to the cpy Call-receiver
             # branch below, which routes ``type(a).__name__`` via libpython
@@ -1141,7 +1141,7 @@ class AttrLoadLoweringMixin:
             # also drops evaluation of calls such as type(produce()).__name__.
             obj_val = self._emit_expr_as_pcc_object(expr.obj.args[0])
             result = self.builder.call(
-                self.runtime["py_obj_type_name"],
+                self.runtime["py_obj_type_dunder_name"],
                 [obj_val],
                 name=self._fresh("type.name"),
             )

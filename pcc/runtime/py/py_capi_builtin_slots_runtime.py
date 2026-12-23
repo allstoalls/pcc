@@ -104,8 +104,9 @@ PyNumber_Invert = extern("PyNumber_Invert", (c_ptr,), c_ptr)
 PyNumber_Long = extern("PyNumber_Long", (c_ptr,), c_ptr)
 PyNumber_Float = extern("PyNumber_Float", (c_ptr,), c_ptr)
 PyNumber_Index = extern("PyNumber_Index", (c_ptr,), c_ptr)
-PySequence_Concat = extern("PySequence_Concat", (c_ptr, c_ptr), c_ptr)
-PySequence_Repeat = extern("PySequence_Repeat", (c_ptr, c_int64), c_ptr)
+py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 PySequence_GetItem = extern("PySequence_GetItem", (c_ptr, c_int64), c_ptr)
 PySequence_SetItem = extern("PySequence_SetItem", (c_ptr, c_int64, c_ptr), c_int32)
 PySequence_DelItem = extern("PySequence_DelItem", (c_ptr, c_int64), c_int32)
@@ -712,9 +713,10 @@ def pcc_capi_value_length(o) -> int:
 
 @c_abi_typed_export("pcc_capi_value_concat", "ptr", ("ptr", "ptr"))
 def pcc_capi_value_concat(a, b) -> c_ptr:
+    # The operators themselves: PySequence_Concat calls this slot.
     left = pcc_capi_builtin_value(a)
     right = pcc_capi_builtin_value(b)
-    result = PySequence_Concat(left, right)
+    result = py_obj_add(left, right)
     _drop(left)
     _drop(right)
     return result
@@ -722,9 +724,13 @@ def pcc_capi_value_concat(a, b) -> c_ptr:
 
 @c_abi_typed_export("pcc_capi_value_repeat", "ptr", ("ptr", "i64"))
 def pcc_capi_value_repeat(o, count: int) -> c_ptr:
+    times = py_int_from_i64(count)
+    if ptr_is_null(times):
+        return null()
     value = pcc_capi_builtin_value(o)
-    result = PySequence_Repeat(value, count)
+    result = py_obj_mul(value, times)
     _drop(value)
+    _drop(times)
     return result
 
 

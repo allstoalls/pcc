@@ -27,6 +27,8 @@ CASES = {
     "argument_units": ("capi_argument_units_probe.c", "argparse_probe", {"_PyArg_ParseTuple"}),
     # __doc__, __text_signature__ and inspect.signature of C callables.
     "signatures": ("capi_signatures_probe.c", "sigprobe", {"_PyModule_AddType"}),
+    # copy, pickle and the sequence operations C code asks of builtin objects.
+    "copied_objects": ("capi_copied_objects_probe.c", "copyprobe", {"_PySequence_Repeat", "_PySequence_Concat"}),
 }
 
 

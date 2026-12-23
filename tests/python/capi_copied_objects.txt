@@ -1,0 +1,23 @@
+Cell True [1, 2] True True
+Cell True [1, 2] False True
+Cell True [1, 2] False True
+True True
+Child ('kept', 1) child
+(([1, 2],), 1) True
+copied ('deep', True) [('deep', True)]
+TypeError: cannot pickle 'copyprobe.Plain' object
+TypeError: cannot pickle 'copyprobe.Plain' object
+TypeError: cannot pickle 'copyprobe.Plain' object
+Cell Hooked Plain Child type int str 
+['ababab', b'ababab', [1, 1, 1], (1, 2, 1, 2, 1, 2), '']  [] bytearray(b'xx')
+['ababab', b'ababab', [1, 1, 1], (1, 2, 1, 2, 1, 2), '']  [] bytearray(b'xx')
+TypeError: 'int' object can't be repeated TypeError: 'dict' object can't be repeated NotImplemented
+['ab', b'ab', [1, 2], (1, 2)]
+TypeError: can only concatenate str (not "int") to str
+TypeError: can only concatenate list (not "tuple") to list
+TypeError: can only concatenate tuple (not "list") to tuple
+['ab', b'ab', [1, 2], (1, 2)]
+TypeError: can only concatenate str (not "int") to str
+TypeError: can only concatenate list (not "tuple") to list
+TypeError: can only concatenate tuple (not "list") to tuple
+TypeError: 'int' object can't be concatenated TypeError: 'dict' object can't be concatenated NotImplemented

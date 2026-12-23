@@ -677,7 +677,7 @@ class NameLoweringMixin:
         if isinstance(ty, ClassType):
             # Class types (including exceptions) are subclassable; their dynamic type at
             # runtime can differ from the static type. We return None so that
-            # type(obj).__name__ resolves dynamically via py_obj_type_name.
+            # type(obj).__name__ resolves dynamically at run time.
             return None
         return None
 

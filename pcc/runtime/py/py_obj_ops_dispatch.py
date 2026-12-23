@@ -2327,6 +2327,38 @@ def py_obj_type_name(o):
     return py_str_new(name, strlen(name))
 
 
+@c_abi_export("py_obj_type_dunder_name")
+def py_obj_type_dunder_name(o):
+    """NEW str ``type(o).__name__``. A C type's or a builtin type's name for
+    messages can have the module in it ("numpy.ndarray", "re.Match"), and
+    ``__name__`` is the part after its last dot; a Python class's is whole."""
+    name = _obj_type_name_cstr(o)
+    length: int = strlen(name)
+    start: int = 0
+    if _names_python_class(o) == 0:
+        at: int = 0
+        while at < length:
+            if load_i8(name, at) == 46:
+                start = at + 1
+            at = at + 1
+    return py_str_new(ptr_add(name, start), length - start)
+
+
+def _names_python_class(o) -> int:
+    """Whether ``type(o)`` is a class made in Python, not a builtin type."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = _type_of(o)
+    if tag == PY_TYPE_CLASS:
+        return 1
+    if _is_instance_tag(tag) == 0 or pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 0
+    return 1
+
+
 @c_abi_export("py_obj_len")
 def py_obj_len(o) -> int:
     if ptr_is_null(o) != 0:

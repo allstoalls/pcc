@@ -3,6 +3,10 @@
 This keeps the intentionally narrow ABI of the removed ``src/py_pickle_copy.c``.
 The pickle payload is a process-local registry token, not CPython pickle wire
 compatibility.
+
+An object of a C extension type, and one whose class defines a reduction, is
+rebuilt as ``copyreg`` and ``copy._reconstruct`` rebuild it: from the callable,
+arguments, state and items its ``__reduce_ex__`` or ``__reduce__`` returns.
 """
 
 __pcc_runtime_port__ = True
@@ -87,6 +91,19 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_void)
+py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
+py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
 py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
 py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -610,7 +627,320 @@ def _copy_exception_member(obj, out, name, family: int, memo, deep: int) -> int:
     return rc
 
 
+# --- rebuilding from a reduction -----------------------------------------
+
+
+def _is_none(value) -> int:
+    return ptr_eq(value, global_load_ptr("py_None"))
+
+
+def _is_tuple(value) -> int:
+    if ptr_is_null(value) != 0 or _is_heap_obj(value) == 0:
+        return 0
+    return 1 if _type_of(value) == PY_TYPE_TUPLE else 0
+
+
+def _is_c_object(obj) -> int:
+    """Whether ``obj`` is an instance of a C extension type."""
+    if _is_heap_obj(obj) == 0:
+        return 0
+    return pcc_capi_is_cext_type_tag(_type_of(obj))
+
+
+def _call_with(function, first):
+    """``function(first)``, or ``function()`` when ``first`` is NULL."""
+    count: int = 1
+    if ptr_is_null(first) != 0:
+        count = 0
+    args = py_tuple_new(count)
+    if ptr_is_null(args) != 0:
+        return null()
+    if count != 0:
+        py_tuple_set_item(args, 0, first)
+    result = py_obj_call(function, args, null())
+    py_decref(args)
+    return result
+
+
+def _call_method_with(obj, name, first) -> int:
+    """``obj.name(first)`` with the result dropped; -1 on failure."""
+    method = py_obj_getattr(obj, name)
+    if ptr_is_null(method) != 0:
+        return -1
+    result = _call_with(method, first)
+    py_decref(method)
+    if ptr_is_null(result) != 0:
+        return -1
+    py_decref(result)
+    return 0
+
+
+def _optional_attribute(obj, name):
+    """NEW ``getattr(obj, name, None)`` with NULL for a missing attribute; the
+    error state tells a failure apart."""
+    found = py_obj_getattr_maybe(obj, name)
+    if ptr_is_null(found) != 0 and py_err_occurred() != 0:
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) != 0:  # AttributeError
+            py_clear_exception()
+    return found
+
+
+def _registered_reducer(obj):
+    """NEW ``copyreg.dispatch_table.get(type(obj))``, or NULL when the program
+    registered none. The error state tells a failure apart."""
+    module = py_sys_modules_find(cstr("copyreg"))
+    if ptr_is_null(module) != 0:
+        return null()
+    table = null()
+    if _is_none(module) == 0:
+        table = _optional_attribute(module, cstr("dispatch_table"))
+    py_decref(module)
+    if ptr_is_null(table) != 0:
+        return null()
+    found = null()
+    if _is_heap_obj(table) != 0 and _type_of(table) == PY_TYPE_DICT:
+        cls = py_type_builtin(obj)
+        if ptr_is_null(cls) == 0:
+            found = py_dict_get(table, cls)
+            py_decref(cls)
+    py_decref(table)
+    return found
+
+
+def _reduction(obj):
+    """NEW result of the object's registered reducer, its ``__reduce_ex__(4)``
+    or its ``__reduce__()``; NULL with CPython's TypeError when it has none."""
+    reducer = _registered_reducer(obj)
+    if ptr_is_null(reducer) == 0:
+        result = _call_with(reducer, obj)
+        py_decref(reducer)
+        return result
+    if py_err_occurred() != 0:
+        return null()
+    first = py_int_from_i64(4)
+    if ptr_is_null(first) != 0:
+        return null()
+    method = _optional_attribute(obj, cstr("__reduce_ex__"))
+    if ptr_is_null(method) != 0 and py_err_occurred() == 0:
+        py_decref(first)
+        first = null()
+        method = _optional_attribute(obj, cstr("__reduce__"))
+    result = null()
+    if ptr_is_null(method) == 0:
+        result = _call_with(method, first)
+        py_decref(method)
+    elif py_err_occurred() == 0:
+        py_raise_type_named_error(cstr("cannot pickle '"), obj, cstr("' object"))
+    if ptr_is_null(first) == 0:
+        py_decref(first)
+    return result
+
+
+def _reduction_item(reduced, index: int, memo, deep: int):
+    """NEW item ``index`` of a reduction, copied for a deep copy; the None
+    object for one the reduction leaves out."""
+    if index >= py_tuple_len(reduced):
+        missing = global_load_ptr("py_None")
+        py_incref(missing)
+        return missing
+    item = py_tuple_get(reduced, index)
+    if deep == 0 or ptr_is_null(item) != 0:
+        return item
+    copied = _copy_object_deep(item, memo)
+    py_decref(item)
+    return copied
+
+
+def _set_attributes(out, attributes, plain: int) -> int:
+    """Store the entries of dict ``attributes`` on ``out``: past the class's
+    own ``__setattr__`` for the instance dict (``plain``), else through it."""
+    if _is_none(attributes) != 0:
+        return 0
+    if _is_heap_obj(attributes) == 0 or _type_of(attributes) != PY_TYPE_DICT:
+        py_raise_type_named_error(cstr("'"), attributes, cstr("' object is not a mapping"))
+        return -1
+    used: int = py_dict_entries_used(attributes)
+    i: int = 0
+    while i < used:
+        key = py_dict_entry_key_at(attributes, i)
+        if ptr_is_null(key) == 0:
+            value = py_dict_entry_value_at(attributes, i)
+            text = py_str_utf8(key)
+            if ptr_is_null(value) == 0 and ptr_is_null(text) == 0:
+                if plain != 0:
+                    py_obj_generic_setattr(out, text, value)
+                else:
+                    py_obj_setattr(out, text, value)
+            if ptr_is_null(value) == 0:
+                py_decref(value)
+            py_decref(key)
+            if py_err_occurred() != 0:
+                return -1
+        i = i + 1
+    return 0
+
+
+def _apply_state(out, state) -> int:
+    """``out.__setstate__(state)``, or the instance dict and slots a class
+    without it is given; -1 on failure."""
+    setter = _optional_attribute(out, cstr("__setstate__"))
+    if ptr_is_null(setter) == 0:
+        result = _call_with(setter, state)
+        py_decref(setter)
+        if ptr_is_null(result) != 0:
+            return -1
+        py_decref(result)
+        return 0
+    if py_err_occurred() != 0:
+        return -1
+    if _is_tuple(state) == 0 or py_tuple_len(state) != 2:
+        return _set_attributes(out, state, 1)
+    attributes = py_tuple_get(state, 0)
+    failed: int = _set_attributes(out, attributes, 1)
+    py_decref(attributes)
+    if failed == 0:
+        slots = py_tuple_get(state, 1)
+        failed = _set_attributes(out, slots, 0)
+        py_decref(slots)
+    return failed
+
+
+def _add_items(out, items, memo, deep: int, pairs: int) -> int:
+    """``out.append(item)`` for each item, or ``out[key] = value`` for each
+    pair; -1 on failure."""
+    if _is_none(items) != 0:
+        return 0
+    iterator = py_obj_iter(items)
+    if ptr_is_null(iterator) != 0:
+        return -1
+    failed: int = 0
+    while failed == 0:
+        item = py_obj_iter_next(iterator)
+        if ptr_is_null(item) != 0:
+            if py_err_occurred() != 0:
+                if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:  # StopIteration
+                    py_clear_exception()
+                else:
+                    failed = -1
+            break
+        value = item
+        if deep != 0:
+            value = _copy_object_deep(item, memo)
+            py_decref(item)
+        if ptr_is_null(value) != 0:
+            failed = -1
+        elif pairs == 0:
+            failed = _call_method_with(out, cstr("append"), value)
+        elif _is_tuple(value) == 0 or py_tuple_len(value) != 2:
+            py_raise_owned(py_exc_new(3, cstr("a reduction's dict items must be pairs")))
+            failed = -1
+        else:
+            key = py_tuple_get(value, 0)
+            entry = py_tuple_get(value, 1)
+            py_obj_setitem(out, key, entry)
+            py_decref(key)
+            py_decref(entry)
+            if py_err_occurred() != 0:
+                failed = -1
+        if ptr_is_null(value) == 0:
+            py_decref(value)
+    py_decref(iterator)
+    return failed
+
+
+def _reconstruct(obj, reduced, memo, deep: int):
+    """The object a reduction tuple describes, as copy._reconstruct builds it."""
+    function = py_tuple_get(reduced, 0)
+    if ptr_is_null(function) != 0:
+        return null()
+    args = _reduction_item(reduced, 1, memo, deep)
+    out = null()
+    if _is_tuple(args) != 0:
+        out = py_obj_call(function, args, null())
+    elif py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(3, cstr("invalid __reduce__ args")))
+    if ptr_is_null(args) == 0:
+        py_decref(args)
+    py_decref(function)
+    if ptr_is_null(out) != 0:
+        return null()
+    failed: int = 0
+    if deep != 0:
+        failed = _memo_set(memo, obj, out)
+    if failed == 0:
+        state = _reduction_item(reduced, 2, memo, deep)
+        if ptr_is_null(state) != 0:
+            failed = -1
+        else:
+            if _is_none(state) == 0:
+                failed = _apply_state(out, state)
+            py_decref(state)
+    index: int = 3
+    while failed == 0 and index < 5:
+        items = _reduction_item(reduced, index, memo, 0)
+        if ptr_is_null(items) != 0:
+            failed = -1
+        else:
+            failed = _add_items(out, items, memo, deep, index - 3)
+            py_decref(items)
+        index = index + 1
+    if failed != 0:
+        py_decref(out)
+        return null()
+    return out
+
+
+def _copy_by_reduction(obj, memo, deep: int):
+    """Copy ``obj`` through its reduction. A string names a global, which is
+    the object itself."""
+    reduced = _reduction(obj)
+    if ptr_is_null(reduced) != 0:
+        return null()
+    if _is_heap_obj(reduced) != 0 and _type_of(reduced) == PY_TYPE_STR:
+        py_decref(reduced)
+        py_incref(obj)
+        return obj
+    if _is_tuple(reduced) == 0 or py_tuple_len(reduced) < 2 or py_tuple_len(reduced) > 5:
+        py_decref(reduced)
+        py_raise_owned(py_exc_new(3, cstr("invalid __reduce__ result")))
+        return null()
+    out = _reconstruct(obj, reduced, memo, deep)
+    py_decref(reduced)
+    return out
+
+
+def _defines_reduction(obj) -> int:
+    """Whether a pcc instance's class defines a reduction of its own."""
+    if ptr_is_null(_lookup_method(obj, cstr("__reduce_ex__"))) == 0:
+        return 1
+    if ptr_is_null(_lookup_method(obj, cstr("__reduce__"))) == 0:
+        return 1
+    return 0
+
+
+def _copy_c_object(obj, memo, deep: int):
+    """Copy an instance of a C extension type: its ``__copy__`` or
+    ``__deepcopy__``, else its reduction."""
+    if deep == 0:
+        hook = pcc_capi_special_bound(obj, cstr("__copy__"))
+    else:
+        hook = pcc_capi_special_bound(obj, cstr("__deepcopy__"))
+    if ptr_is_null(hook) != 0:
+        if py_err_occurred() != 0:
+            return null()
+        return _copy_by_reduction(obj, memo, deep)
+    copied = _call_with(hook, memo)
+    py_decref(hook)
+    if deep != 0 and ptr_is_null(copied) == 0 and ptr_eq(copied, obj) == 0:
+        if _memo_set(memo, obj, copied) != 0:
+            py_decref(copied)
+            return null()
+    return copied
+
+
 def _copy_instance(obj, memo, deep: int):
+    if _is_c_object(obj) != 0:
+        return _copy_c_object(obj, memo, deep)
     cls = _instance_class(obj)
     if ptr_is_null(cls) != 0:
         return null()
@@ -634,6 +964,8 @@ def _copy_instance(obj, memo, deep: int):
         if _copy_exception_members(obj, out, memo, deep) != 0:
             py_decref(out)
             return null()
+    elif _defines_reduction(obj) != 0:
+        return _copy_by_reduction(obj, memo, deep)
     else:
         out = py_instance_new(cls)
         if ptr_is_null(out) != 0:
@@ -781,56 +1113,16 @@ def py_copy_deepcopy_memo(obj, memo):
     return _copy_object_deep(obj, memo)
 
 
-def _pickle_call_class(callable_obj, args):
-    if _is_heap_obj(callable_obj) == 0 or _type_of(callable_obj) != PY_TYPE_CLASS:
-        return py_obj_call(callable_obj, args, global_load_ptr("py_None"))
-    out = py_instance_new(callable_obj)
-    if ptr_is_null(out) != 0:
-        return null()
-    init_method = py_class_lookup(callable_obj, cstr("__init__"))
-    if ptr_is_null(init_method) == 0:
-        result = _call_method_with_args(init_method, out, args)
-        if ptr_is_null(result) != 0 and py_err_occurred() != 0:
-            py_decref(out)
-            return null()
-        if ptr_is_null(result) == 0:
-            py_decref(result)
-    return out
-
-
-def _pickle_clone_from_reduce(obj):
-    reduce_method = _lookup_method(obj, cstr("__reduce__"))
-    if ptr_is_null(reduce_method) != 0:
-        return null()
-    reduced = _call_unary(reduce_method, obj)
-    if ptr_is_null(reduced) != 0:
-        return null()
-    if _is_heap_obj(reduced) == 0 or _type_of(reduced) != PY_TYPE_TUPLE or py_tuple_len(reduced) < 2:
-        py_decref(reduced)
-        py_raise_owned(py_exc_new(3, cstr("invalid __reduce__ result")))
-        return null()
-    callable_obj = py_tuple_get(reduced, 0)
-    args = py_tuple_get(reduced, 1)
-    if ptr_is_null(args) != 0 or _is_heap_obj(args) == 0 or _type_of(args) != PY_TYPE_TUPLE:
-        if ptr_is_null(callable_obj) == 0:
-            py_decref(callable_obj)
-        if ptr_is_null(args) == 0:
-            py_decref(args)
-        py_decref(reduced)
-        py_raise_owned(py_exc_new(3, cstr("invalid __reduce__ args")))
-        return null()
-    out = _pickle_call_class(callable_obj, args)
-    py_decref(callable_obj)
-    py_decref(args)
-    py_decref(reduced)
-    return out
-
-
 def _pickle_clone_payload(obj):
-    reduced = _pickle_clone_from_reduce(obj)
-    if ptr_is_null(reduced) == 0 or py_err_occurred() != 0:
-        return reduced
-    return py_copy_deepcopy(obj)
+    # pickle asks for the reduction and never for __deepcopy__.
+    if _is_c_object(obj) == 0 and (_is_instance(obj) == 0 or _defines_reduction(obj) == 0):
+        return py_copy_deepcopy(obj)
+    memo = py_dict_new()
+    if ptr_is_null(memo) != 0:
+        return null()
+    out = _copy_by_reduction(obj, memo, 1)
+    py_decref(memo)
+    return out
 
 
 def _pickle_store_payload(payload) -> int:

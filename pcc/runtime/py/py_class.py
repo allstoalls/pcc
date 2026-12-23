@@ -221,6 +221,10 @@ pcc_gc_root_copy_lease_finish = extern("pcc_gc_root_copy_lease_finish", (c_ptr,)
 pcc_gc_store_root_plan_finish = extern("pcc_gc_store_root_plan_finish", (c_ptr,), c_void)
 pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
+pcc_capi_builtin_kind = extern("pcc_capi_builtin_kind", (c_ptr,), c_int64)
+pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
 py_obj_getattr_with_default = extern("py_obj_getattr_with_default", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_getattr_for_call = extern("py_obj_getattr_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -6611,8 +6615,51 @@ def _object_reduce_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _object_gap_entry(args, cstr("object.__reduce__()"), cstr("it needs copyreg"))
 
 
+def _object_overrides_reduce(receiver) -> int:
+    """Whether ``receiver``'s type has a ``__reduce__`` other than object's;
+    -1 with an exception on failure."""
+    cls = py_type_builtin(receiver)
+    if ptr_is_null(cls) != 0:
+        return -1
+    found = py_obj_getattr_maybe(cls, cstr("__reduce__"))
+    py_decref(cls)
+    if ptr_is_null(found) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    own = _object_namespace_get(cstr("__reduce__"))
+    differs: int = 1
+    if ptr_eq(found, own) != 0:
+        differs = 0
+    if ptr_is_null(own) == 0:
+        py_decref(own)
+    py_decref(found)
+    return differs
+
+
 def _object_reduce_ex_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    return _object_gap_entry(args, cstr("object.__reduce_ex__()"), cstr("it needs copyreg"))
+    """object.__reduce_ex__(protocol): the ``__reduce__`` of a type that has
+    its own. An object of a C type without one cannot be pickled."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _object_call_check(slots, cstr("__reduce_ex__"), 0, 1) == 0:
+        receiver = load_ptr(slots, 0)
+        overridden: int = _object_overrides_reduce(receiver)
+        if overridden > 0:
+            method = py_obj_getattr(receiver, cstr("__reduce__"))
+            empty = py_tuple_new(0)
+            if ptr_is_null(method) == 0 and ptr_is_null(empty) == 0:
+                result = py_obj_call(method, empty, null())
+            if ptr_is_null(empty) == 0:
+                py_decref(empty)
+            if ptr_is_null(method) == 0:
+                py_decref(method)
+        elif overridden == 0 and _is_c_object(receiver) != 0:
+            _object_type_error(cstr("cannot pickle '"), load_ptr(pcc_capi_cext_type_for_object(receiver), 32),
+                               cstr("' object"))
+        elif overridden == 0:
+            result = _object_gap_entry(args, cstr("object.__reduce_ex__()"), cstr("it needs copyreg"))
+    _object_call_release(slots)
+    return result
 
 
 def _object_dir_entry(captures: c_ptr, args: c_ptr) -> c_ptr:

@@ -99,7 +99,8 @@ PROGRAMS = {
 for _name in ("operator_module", "itertools", "generator_expression", "file_classes", "text_conversion",
               "dict_view_comparison", "locals", "container_mixins", "number_tower", "number_registration",
               "method_value", "code_type", "builtins_module", "secrets", "abc_module",
-              "inspect_signature", "functools_partial", "zip_writing", "exit_stack", "percent_number", "handled_in_exit"):
+              "inspect_signature", "functools_partial", "zip_writing", "exit_stack", "percent_number", "handled_in_exit",
+              "reduction"):
     PROGRAMS[_name] = (Path(__file__).parent / (_name + "_program.py")).read_text()
 
 
