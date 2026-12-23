@@ -339,7 +339,9 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     source = (pcc1_gate.repo_root() / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
     body = source.split("def _builtin_namespace_names(index: int):", 1)[1].split("\ndef ", 1)[0]
     # Namespace 0 is BaseException's, 1 KeyError's, 3 list's and 4 set's
-    # (_builtin_namespace_index); the final return serves dict's, 2.
+    # (_builtin_namespace_index); 5 to 11 belong to the exceptions with
+    # members of their own (_exception_namespace_tag). The final return
+    # serves dict's, 2.
     tables = {
         int(index): names
         for index, names in re.findall(
@@ -347,7 +349,11 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
         )
     }
     default = re.findall(r"\n    return cstr\('([^']*)'\)", body)
-    assert sorted(tables) == [0, 1, 3, 4] and len(default) == 1
+    assert sorted(tables) == [0, 1, *range(3, 12)] and len(default) == 1
+    # A call through any exception's name asks for BaseException's members, so
+    # one that defines more would not be reached.
+    for index in (1, *range(5, 12)):
+        assert set(tables[index].split()) <= NATIVE_EXCEPTION_NAMESPACE_MEMBERS
     tables[2] = default[0]
     assert set(tables[0].split()) == NATIVE_EXCEPTION_NAMESPACE_MEMBERS
     assert set(tables[2].split()) == NATIVE_DICT_NAMESPACE_MEMBERS

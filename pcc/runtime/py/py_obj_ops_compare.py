@@ -32,7 +32,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
-from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYMEMORYVIEWOBJECT_BASE_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
+from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
 from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
 from pcc.unsafe import (
     atomic_load_i32,
@@ -81,7 +81,13 @@ py_str_eq            = extern("py_str_eq",            (c_ptr, c_ptr),           
 py_str_contains      = extern("py_str_contains",      (c_ptr, c_ptr),              c_int32)
 py_str_contains_item = extern("py_str_contains_item", (c_ptr, c_ptr),              c_int64)
 py_bytes_find        = extern("py_bytes_find",        (c_ptr, c_ptr),              c_int64)
+py_bytes_payload     = extern("py_bytes_payload",     (c_ptr,),                    c_ptr)
+py_obj_has_index     = extern("py_obj_has_index",     (c_ptr,),                    c_int64)
+py_obj_index         = extern("py_obj_index",         (c_ptr,),                    c_ptr)
 py_bytes_data_ptr    = extern("py_bytes_data_ptr",    (c_ptr,),                    c_ptr)
+py_bytes_len         = extern("py_bytes_len",         (c_ptr,),                    c_int64)
+py_memoryview_equal  = extern("py_memoryview_equal",  (c_ptr, c_ptr),              c_int64)
+py_memoryview_hash   = extern("py_memoryview_hash",   (c_ptr,),                    c_int64)
 py_str_len           = extern("py_str_len",           (c_ptr,),                    c_int64)
 
 py_list_new          = extern("py_list_new",          (c_int64,),                  c_ptr)
@@ -270,20 +276,14 @@ def _is_bytes_like_tag(tag: int) -> int:
 
 def _bytes_len(o) -> int:
     if _type_of(o) == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(o, ptr_add(o, PYMEMORYVIEWOBJECT_BASE_OFFSET))
-        return _bytes_len(base)
+        return py_bytes_len(o)
     return load_i64(o, PYBYTESOBJECT_BYTE_LEN_OFFSET)
 
 
 def _bytes_data_ptr(o):
     tag: int = _type_of(o)
-    if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(o, ptr_add(o, PYMEMORYVIEWOBJECT_BASE_OFFSET))
-        return _bytes_data_ptr(base)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_data_ptr(o)
-    # View construction does not yet validate every terminal exporter.
-    # Keep that pre-existing path separate from the exact-leaf accessor.
     return ptr_add(o, PYBYTESOBJECT_DATA_OFFSET)
 
 
@@ -309,6 +309,8 @@ def _bytes_cmp(a, b) -> int:
         n = lb
     da = _bytes_data_ptr(a)
     db = _bytes_data_ptr(b)
+    if ptr_is_null(da) != 0 or ptr_is_null(db) != 0:
+        return 0  # A view without adjacent bytes: BufferError is set.
     i: int = 0
     while i < n:
         ba: int = load_i8(da, i) & 0xFF
@@ -444,6 +446,64 @@ def _fnv1a(p, n: int) -> int:
 
 # ---- Three-way compare (recursive over containers) ------------------
 
+def _byte_order_of_word(left: int, right: int) -> int:
+    """The order of two different little-endian words by their first
+    differing byte, as memcmp orders them: -1 or 1."""
+    difference: int = left ^ right
+    shift: int = 0
+    if (difference & 0xFFFFFFFF) == 0:
+        shift = 32
+    if ((difference >> shift) & 0xFFFF) == 0:
+        shift = shift + 16
+    if ((difference >> shift) & 0xFF) == 0:
+        shift = shift + 8
+    if ((left >> shift) & 0xFF) < ((right >> shift) & 0xFF):
+        return -1
+    return 1
+
+
+def _str_threeway(a, b) -> int:
+    """-1, 0 or 1 for two str objects: UTF-8 byte order is code point order.
+
+    The common prefix is scanned a word at a time (both data blocks start at
+    offset 40, so the loads stay aligned), then four bytes, then single
+    bytes. Short keys sharing a prefix ("word17", "word23") are the usual
+    case of a sort, and none of them reaches a whole word.
+    """
+    la: int = load_i64(a, PYSTROBJECT_BYTE_LEN_OFFSET)
+    lb: int = load_i64(b, PYSTROBJECT_BYTE_LEN_OFFSET)
+    n: int = la
+    if lb < n:
+        n = lb
+    da = ptr_add(a, PYSTROBJECT_DATA_OFFSET)
+    db = ptr_add(b, PYSTROBJECT_DATA_OFFSET)
+    i: int = 0
+    w_end: int = n - 7
+    while i < w_end:
+        wa: int = load_i64(da, i)
+        wb: int = load_i64(db, i)
+        if wa != wb:
+            return _byte_order_of_word(wa, wb)
+        i = i + 8
+    if i + 4 <= n:
+        ha: int = load_i32(da, i) & 0xFFFFFFFF
+        hb: int = load_i32(db, i) & 0xFFFFFFFF
+        if ha != hb:
+            return _byte_order_of_word(ha, hb)
+        i = i + 4
+    while i < n:
+        ba: int = load_i8(da, i) & 0xFF
+        bb: int = load_i8(db, i) & 0xFF
+        if ba != bb:
+            return -1 if ba < bb else 1
+        i = i + 1
+    if la < lb:
+        return -1
+    if la > lb:
+        return 1
+    return 0
+
+
 def _cmp_threeway(a, b) -> int:
     if ptr_eq(a, b) != 0:
         if ptr_is_null(a) == 0 and _type_of(a) == PY_TYPE_FLOAT:
@@ -505,50 +565,7 @@ def _cmp_threeway(a, b) -> int:
 
     if ta == PY_TYPE_STR:                       # STR
         if tb == PY_TYPE_STR:
-            # memcmp byte semantics over min(len_a, len_b), scanned a
-            # 64-bit word at a time (both data blocks start at offset
-            # 40, so 8-step i64 loads stay aligned). i64 words cannot
-            # be ordered directly on a little-endian host, so the first
-            # differing word falls back to byte order inside it. The
-            # old byte-by-byte loop dominated codegen-worker profiles
-            # (sorted symbol names share long prefixes).
-            la: int = load_i64(a, PYSTROBJECT_BYTE_LEN_OFFSET)
-            lb: int = load_i64(b, PYSTROBJECT_BYTE_LEN_OFFSET)
-            n: int = la
-            if lb < n:
-                n = lb
-            da = ptr_add(a, PYSTROBJECT_DATA_OFFSET)
-            db = ptr_add(b, PYSTROBJECT_DATA_OFFSET)
-            i: int = 0
-            w_end: int = n - 7
-            while i < w_end:
-                wa: int = load_i64(da, i)
-                wb: int = load_i64(db, i)
-                if wa != wb:
-                    j: int = i
-                    stop: int = i + 8
-                    while j < stop:
-                        wba: int = load_i8(da, j) & 0xFF
-                        wbb: int = load_i8(db, j) & 0xFF
-                        if wba < wbb:
-                            return -1
-                        if wba > wbb:
-                            return 1
-                        j = j + 1
-                i = i + 8
-            while i < n:
-                ba: int = load_i8(da, i) & 0xFF
-                bb: int = load_i8(db, i) & 0xFF
-                if ba < bb:
-                    return -1
-                if ba > bb:
-                    return 1
-                i = i + 1
-            if la < lb:
-                return -1
-            if la > lb:
-                return 1
-            return 0
+            return _str_threeway(a, b)
 
     if _is_bytes_like_tag(ta) != 0:
         if _is_bytes_like_tag(tb) != 0:
@@ -759,7 +776,7 @@ def py_obj_eq_value(a, b) -> int:
     if ptr_eq(a, b) != 0:
         # A live weakref delegates even self-comparison to its referent.
         if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_COMPLEX and ta != PY_TYPE_INSTANCE
-                and ta != PY_TYPE_WEAKREF and ta < PY_TYPE_USER_CLASS_START):
+                and ta != PY_TYPE_WEAKREF and ta != PY_TYPE_MEMORYVIEW and ta < PY_TYPE_USER_CLASS_START):
             return 1
 
     # numpy / C-extension scalar ==: drive its tp_richcompare (Py_EQ=2), same as
@@ -831,7 +848,11 @@ def py_obj_eq_value(a, b) -> int:
         if reflected >= 0:
             return reflected
 
-    if _is_bytes_like_tag(ta) != 0:
+    if ta == PY_TYPE_MEMORYVIEW or (tb == PY_TYPE_MEMORYVIEW and _is_bytes_like_tag(ta) != 0):
+        viewed: int = py_memoryview_equal(a, b)
+        if viewed != 2:
+            return 1 if viewed == 1 else 0
+    elif _is_bytes_like_tag(ta) != 0:
         if _is_bytes_like_tag(tb) != 0:
             if _bytes_cmp(a, b) == 0:
                 return 1
@@ -1078,6 +1099,8 @@ def py_obj_hash(o) -> int:
     if tag == PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("unhashable type: 'bytearray'")))
         return -1
+    if tag == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_hash(o)
     if tag == PY_TYPE_TUPLE:                      # TUPLE
         # CPython's tuple_hash (xxHash lanes): XXPRIME_5 seed, each element
         # hash * XXPRIME_2 added, rotated left 31 bits, times XXPRIME_1.
@@ -2496,9 +2519,11 @@ def _plain_less(left, right) -> int:
         return -1
     kind_left: int = _type_of(left)
     kind_right: int = _type_of(right)
-    if (kind_left == PY_TYPE_STR and kind_right == PY_TYPE_STR) or (
-        _is_number_tag(kind_left) != 0 and _is_number_tag(kind_right) != 0
-    ):
+    if kind_left == PY_TYPE_STR and kind_right == PY_TYPE_STR:
+        if ptr_eq(left, right) != 0:
+            return 0
+        return 1 if _str_threeway(left, right) < 0 else 0
+    if _is_number_tag(kind_left) != 0 and _is_number_tag(kind_right) != 0:
         plain: int = _cmp_threeway(left, right)
         if plain == PY_OBJ_CMP_UNORDERED:
             return -1
@@ -3064,6 +3089,29 @@ def py_obj_contains_borrowed(container_slot, needle) -> int:
     return result
 
 
+def _bytes_contains_item(container, item) -> int:
+    """_Py_bytes_contains: a byte by its index value, or a run of bytes. 0
+    with the error set for any other item."""
+    tag: int = _type_of(item)
+    if (tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_BYTES
+            and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW):
+        indexed: int = py_obj_has_index(item)
+        if py_err_occurred() != 0:
+            return 0
+        if indexed != 0:
+            number = py_obj_index(item)
+            if ptr_is_null(number) != 0:
+                return 0
+            found: int = py_bytes_find(container, number)
+            py_decref(number)
+            return 1 if found >= 0 else 0
+        if ptr_is_null(py_bytes_payload(item)) != 0:
+            if py_err_occurred() == 0:
+                py_raise_type_named_error(cstr("a bytes-like object is required, not '"), item, cstr("'"))
+            return 0
+    return 1 if py_bytes_find(container, item) >= 0 else 0
+
+
 @c_abi_export("py_obj_contains")
 def py_obj_contains(container, item) -> int:
     if ptr_is_null(container) != 0:
@@ -3099,7 +3147,7 @@ def py_obj_contains(container, item) -> int:
         # raises PyUnicode_Contains's TypeError (0 with the error set).
         return 1 if py_str_contains_item(container, item) > 0 else 0
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-        return 1 if py_bytes_find(container, item) >= 0 else 0
+        return _bytes_contains_item(container, item)
     if pcc_capi_is_cext_type_tag(tag) != 0:
         # A C extension type answers through its sq_contains slot.  Its tags
         # lie above PY_TYPE_USER_CLASS_START, so this precedes the

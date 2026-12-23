@@ -20,6 +20,6 @@ from tests.python.test_slot_call_operand_roots import _emit, _probe_function
 ))
 def test_async_coroutine_construction_uses_owned_output(source):
     body = _probe_function(_emit(source))
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_value_roots(" in body
     assert "@py_coroutine_new_resumable(" not in body
     assert "@py_cpy_" not in body

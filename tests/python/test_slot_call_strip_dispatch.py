@@ -1,6 +1,7 @@
 """Dynamic strip calls preserve bytes, ordinary dispatch and owning slots."""
 from __future__ import annotations
 
+import re
 import textwrap
 import pytest
 
@@ -113,6 +114,15 @@ PROGRAM = textwrap.dedent(r'''
 ''')
 
 
+def _assert_loaded_method_publication(text):
+    """The generic arm calls the loaded method from its operands' roots, and
+    the runtime publishes the result into the root passed last."""
+    rows = re.findall(r"= call [^\n]*@py_obj_call_(?:vector_borrowed_roots|loaded_method_owned_roots)\(([^\n]*)\)", text)
+    assert rows
+    for row in rows:
+        assert re.search(r"ptr %[\w.$]*(?:result|operand|output)[\w.$]*(?:, i64 1)?$", row), row
+
+
 @pytest.mark.parametrize('method', ('strip', 'lstrip', 'rstrip'))
 def test_strip_dynamic_routes_are_owned(method):
     # A dynamic receiver tests its type tag. Each family's helper serves only
@@ -122,7 +132,7 @@ def test_strip_dynamic_routes_are_owned(method):
     for family in ('str', 'bytes'):
         _assert_immediate_publication(text, 'py_' + family + '_' + method)
     assert 'py_obj_type_tag' in text and 'py_obj_load_method' in text
-    _assert_immediate_publication(text, 'py_obj_call_loaded_method')
+    _assert_loaded_method_publication(text)
     text = _emit('def probe(value, chars: str):\n    return value.' + method + '(chars)\n')
     _assert_immediate_publication(text, 'py_str_' + method + '_chars')
     text = _emit('def probe(value: bytes, chars: bytes):\n    return value.' + method + '(chars)\n')
@@ -136,7 +146,7 @@ def test_strip_unproven_chars_binds_the_member(method):
     # value of the wrong family; its result is published at once.
     body = _function(_emit('def probe(value, chars):\n    return value.' + method + '(chars)\n'))
     assert '_' + method + '_chars(' not in body
-    _assert_immediate_publication(body, 'py_obj_call_loaded_method')
+    _assert_loaded_method_publication(body)
 
 
 def test_strip_program_reference(tmp_path):

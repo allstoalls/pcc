@@ -671,6 +671,8 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_chain_pending_handled_exception",
     "_exception_selection_owner_slot",
     "_clear_exception_selection_owner_slot",
+    "_handler_name_is_global",
+    "_prepare_handler_name",
     "_emit_exception_class_match",
     "_generator_boxes_python_ints",
     "_generator_tuple_build_name",

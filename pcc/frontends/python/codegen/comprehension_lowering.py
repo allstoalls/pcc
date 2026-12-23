@@ -6,7 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, MemoryViewType, Name, StrType, Subscript, TupleExpr, TupleType, Type
+from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, Name, StrType, Subscript, TupleExpr, TupleType, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.class_body_scope import (
@@ -1239,14 +1239,12 @@ class ComprehensionLoweringMixin:
                     StrType,
                     BytesType,
                     ByteArrayType,
-                    MemoryViewType,
                 ),
             ) or (
                 isinstance(enumerate_source_ty, ClassType)
                 and enumerate_source_ty.name in (
                     "bytes",
                     "bytearray",
-                    "memoryview",
                 )
             )
             if enumerate_indexed:

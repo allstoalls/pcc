@@ -34,6 +34,7 @@ from pcc.frontends.python.dataclass_bodies import (
     annotation_texts,
 )
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
+from pcc.frontends.python.async_generators import lower_async_generators
 from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
@@ -190,6 +191,8 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     decorated = L.decorated_annotation_candidates(mod.body)
     if decorated:
         module = add_decorated_annotate_accessors(module, decorated, L.pcc_names)
+    if L.uses_async:
+        module = lower_async_generators(module, filename)
     return module
 
 
@@ -231,6 +234,8 @@ class _Lifter:
         # Function bodies being lifted around the current statement; a class
         # body's global declarations depend on whether one encloses it.
         self.function_depth = 0
+        # An async function, or an async clause of a comprehension.
+        self.uses_async = False
         # Names read as ``NAME.__annotations__`` (function_annotations.py).
         self.annotation_reads: list[str] = []
         # Local names of typing.overload and of the typing module, from the
@@ -561,6 +566,8 @@ class _Lifter:
         body = self._lift_stmt_list(s.body)
         self.exit_marker_scope()
         self.function_depth -= 1
+        if s.is_async:
+            self.uses_async = True
         return pa.FuncDef(
             self._span(s.line),
             s.name,
@@ -1209,6 +1216,15 @@ class _Lifter:
                 else:
                     args.append(self.lift_expr(a))
                 operand_order.append(("arg", len(args) - 1))
+        ident = _node_ident(e.func) if isinstance(e.func, pp._Name) else ""
+        if ident.startswith("__pcc_match_"):
+            # The parser's own call for a pattern (py_parse, _parse_match).
+            if ident == "__pcc_match_isinstance__":
+                ident = "isinstance"
+            span = self._espan(e)
+            return pa.Call(
+                span, _DYN, pa.Name(span, _DYN, ident), tuple(args), (), builtin_callee=True,
+            )
         return pa.Call(
             self._espan(e),
             _DYN,
@@ -1310,10 +1326,9 @@ class _Lifter:
         # ``consumed`` says that the code around a generator expression reads
         # all of its values at once and never sees the generator.
         if e.kind == "gen" and not consumed and self.generator_functions is not None:
-            escapes = self.scope_escapes
             functions = list(self.generator_functions)
             generator = self._generator_call(e)
-            if self.scope_escapes == escapes:
+            if generator is not None:
                 return generator
             self.generator_functions = functions
         enclosing_functions = self.generator_functions
@@ -1322,8 +1337,8 @@ class _Lifter:
         self.generator_functions = enclosing_functions
         return result
 
-    def _generator_call(self, e: pp._Comp) -> pa.Call:
-        """A generator expression as the call of a generator function.
+    def _generator_call(self, e: pp._Comp) -> Optional[pa.Call]:
+        """A generator expression as the call of a generator function, or None.
 
         ``(elt for x in xs if cond)`` is ``<genexpr>(iter(xs))`` with
 
@@ -1334,9 +1349,13 @@ class _Lifter:
 
         placed in front of the statement. As in Python the first iterable is
         evaluated at once and everything else while the generator runs. A
-        walrus binds in the enclosing function and an await makes the
-        generator asynchronous: _e_Comp keeps the loop for those.
+        walrus binds in the enclosing function, and an await or ``async for``
+        makes the generator asynchronous: _e_Comp keeps the loop for those,
+        which lower_async_generators turns into a function.
         """
+        for clause in e.generators:
+            if _is_async_iterable(clause[1]):
+                return None
         span = self._espan(e)
         self.generator_count += 1
         name = "__pcc_genexpr" + str(self.generator_count) + "__"
@@ -1345,8 +1364,11 @@ class _Lifter:
             builtin_callee=True,
         )
         enclosing_functions = self.generator_functions
+        escapes = self.scope_escapes
         body = self._generator_clauses(e, 0, name + "iterator")
         self.generator_functions = enclosing_functions
+        if self.scope_escapes != escapes:
+            return None
         self.generator_functions.append(
             pa.FuncDef(
                 span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
@@ -1418,6 +1440,10 @@ class _Lifter:
         for gen in e.generators:
             target = gen[0]
             it = gen[1]
+            if _is_async_iterable(it):
+                self.uses_async = True
+                if e.kind != "gen":
+                    self.scope_escapes += 1  # it is awaited in this scope
             ifs = gen[2]
             # The first iterable is evaluated in the enclosing scope.
             if not gens:
@@ -1485,6 +1511,11 @@ _CONSUMING_BUILTINS = frozenset((
     "sorted", "sum", "tuple",
 ))
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
+
+
+def _is_async_iterable(node) -> bool:
+    """Whether the parser marked a comprehension's iterable as ``async for``."""
+    return type(node) is pp._Call and type(node.func) is pp._Name and node.func.ident == "__async_iter__"
 
 
 def _consumes_its_iterable(func) -> bool:

@@ -182,6 +182,11 @@ def _terminal_caller(rt, caller, deallocate):
         "PY_TYPE_USER_CLASS_START": 100,
         "PY_TYPE_INT": PY_TYPE_INT,
         "PY_TYPE_VALUEBOX": PY_TYPE_VALUEBOX,
+        "PY_TYPE_STR": 4,
+        "PY_TYPE_FLOAT": 3,
+        "PY_FLAG_STR_INTERNED": 2097152,
+        # An armed watch makes the one-step leaf free decline.
+        "pcc_gc_free_terminal_leaf": lambda o: 0,
         "pcc_refcount_forget": lambda o: None,
         "py_gc_untrack": lambda o: None,
         "py_weakref_invalidate": lambda o: None,

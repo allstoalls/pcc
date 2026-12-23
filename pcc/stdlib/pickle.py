@@ -377,8 +377,22 @@ class _Unframer:
                 "beginning of a new frame before end of current frame")
         data = self._chunked_file_read(frame_size)
         if len(data) < frame_size:
-            raise EOFError
+            raise UnpicklingError("pickle data was truncated")
         self.current_frame = io.BytesIO(data)
+
+    # What an opcode asks for has to be there; only the end of the data where
+    # the next opcode belongs is an EOFError.
+    def read_operand(self, n):
+        data = self.read(n)
+        if len(data) < n:
+            raise UnpicklingError("pickle data was truncated")
+        return data
+
+    def read_operand_line(self):
+        data = self.readline()
+        if not data or data[-1] != b'\n'[0]:
+            raise UnpicklingError("pickle data was truncated")
+        return data
 
 
 # Tools used for pickling.
@@ -1386,20 +1400,20 @@ class Unpickler:
             raise UnpicklingError("Unpickler.__init__() was not called by "
                                   "%s.__init__()" % (self.__class__.__name__,))
         self._unframer = _Unframer(self._file_read, self._file_readline)
-        self.read = self._unframer.read
+        self.read = self._unframer.read_operand
         self.readinto = self._unframer.readinto
-        self.readline = self._unframer.readline
+        self.readline = self._unframer.read_operand_line
         self.metastack = []
         self.stack = []
         self.append = self.stack.append
         self.proto = 0
-        read = self.read
+        read = self._unframer.read
         dispatch = self.dispatch
         try:
             while True:
                 key = read(1)
                 if not key:
-                    raise EOFError
+                    raise EOFError("Ran out of input")
                 assert isinstance(key, bytes_types)
                 dispatch[key[0]](self)
         except _Stop as stopinst:

@@ -27,7 +27,7 @@ def test_mkdtemp_uses_native_callable_and_slot_result(binding,site,tmp_path):
                +'def probe(root):\n'+bodies[site])
     (tmp_path/'program.ll').write_text(text)
     body=_function(text)
-    assert '@py_obj_call_slots(' in body
+    assert re.search(r'@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(', body)
     assert 'strict.nolib.stub' not in text
     assert not re.search(r'\bcall [^\n]*@py_cpy_',text)
     assert re.search(r'\bcall [^\n]*@py_tempfile_mkdtemp_function\(',text)
@@ -36,6 +36,7 @@ def test_mkdtemp_uses_native_callable_and_slot_result(binding,site,tmp_path):
 def test_mkdtemp_shadowed_receiver_is_runtime_bound():
     body=_function(_emit('def probe(tempfile, root):\n    return tempfile.mkdtemp(dir=root)\n'))
     assert '@py_tempfile_mkdtemp_function(' not in body
+    # The receiver is a parameter, not the module: its own member is called.
     assert '@py_obj_load_method(' in body
     assert '@py_obj_call_method_kwargs(' in body
 

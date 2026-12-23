@@ -876,6 +876,7 @@ def _runtime_signatures_part_20():
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     # ModuleNotFoundError for a module, whose parent may be no package.
     "py_raise_module_not_found": (_VOID, [_CSTR, _CSTR], False),
+    "py_import_error_name": (_VOID, [_CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),
     }
@@ -942,6 +943,7 @@ def _runtime_signatures_part_22():
     "py_gen_state": (_I64, [_PYOBJ], False),
     "py_gen_set_state": (_VOID, [_PYOBJ, _I64], False),
     "py_gen_set_done": (_VOID, [_PYOBJ], False),
+    "py_gen_convert_stop": (_VOID, [_I64], False),
     "py_gen_is_done": (_I64, [_PYOBJ], False),
     "py_gen_finish": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # ---- Native coroutine shell objects ----------------------------
@@ -1339,6 +1341,7 @@ def _runtime_signatures_part_31():
     "py_exc_traceback_print_current": (_VOID, [], False),
     "py_exc_traceback_print_exc": (_VOID, [_PYOBJ], False),
     "py_exc_get_message": (_PYOBJ, [_PYOBJ], False),
+    "py_stop_iteration_value": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_cause": (_PYOBJ, [_PYOBJ], False),
     "py_exc_get_context": (_PYOBJ, [_PYOBJ], False),
     "py_exc_traceback_len": (_I64, [_PYOBJ], False),
@@ -1426,6 +1429,7 @@ def _runtime_signatures_part_32():
 def _runtime_signatures_part_33():
     return {
     "py_gc_get_count": (_I64, [_I32], False),
+    "py_gc_get_stat": (_I64, [_I64, _I64], False),
     "py_gc_get_threshold": (_I64, [_I32], False),
     "py_gc_set_threshold": (_VOID, [_I32, _I32, _I32], False),
     "py_gc_freeze": (_VOID, [], False),
@@ -1531,6 +1535,15 @@ def _runtime_signatures_part_34():
     "py_obj_pow": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # Canonical immortal classes for both abc import spellings.
     "py_abc_class": (_PYOBJ, [], False),
+    # Match patterns (py_match_runtime.py): tests answer 1 or 0, the others a
+    # NEW object. All of them may raise.
+    "py_match_sequence": (_I64, [_PYOBJ, _I64, _I64], False),
+    "py_match_mapping": (_I64, [_PYOBJ, _I64], False),
+    "py_match_type": (_I64, [_PYOBJ], False),
+    "py_match_unpack": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
+    "py_match_keys": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_match_rest": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_match_class": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_abc_metaclass": (_PYOBJ, [], False),
     "py_abc_module": (_PYOBJ, [], False),
     "py_abc_abstractmethod": (_PYOBJ, [], False),
@@ -2016,6 +2029,8 @@ FREESTANDING_GC_STATIC_GLOBALS: frozenset[str] = frozenset(
         "pcc_gc_tracked_shards",
         # Stack-region sharded pin balance and allocation count.
         "pcc_gc_metric_shards",
+        # gc.get_stats(): four words for each generation.
+        "pcc_gc_generation_stats",
         "py_none_storage",
         "py_true_storage",
         "py_false_storage",
@@ -2349,6 +2364,10 @@ def _cross_object_signatures_part_7():
     ),
     "pcc_gc_record_collection_stw_pause": (
         ("c_int64", "c_int64"),
+        "c_void",
+    ),
+    "pcc_gc_note_generation": (
+        ("c_int64", "c_int64", "c_int64", "c_int64", "c_int64"),
         "c_void",
     ),
     }

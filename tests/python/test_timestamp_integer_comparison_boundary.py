@@ -85,13 +85,17 @@ def test_timestamp_range_comparisons_keep_exact_object_ir(tmp_path, monkeypatch,
                    target_triple=target)
     text = output.read_text()
     verify_ir_text(text)
+    # An integer literal outside 64 bits is one constant int object of the module.
+    bound = re.search(r"^(@\.pyint\.obj\.\d+) = [^\n]*\[i32 0, i32 -2147483648\] }$", text, re.M)
+    assert bound is not None
     for name in ("index_upper", "index_lower", "float_upper", "reversed_upper", "negative_lower"):
         body = _function(text, name)
-        assert re.search(r"\bcall\b[^\n]*@py_int_from_cstr\(", body), body
+        assert ("ptr " + (bound.group(1) if name != "negative_lower" else "@.pyint.obj.")) in body, body
         assert "i64 -9223372036854775808" not in body, body
-        assert re.search(r"\bcall\b[^\n]*@py_obj_(?:ge|le|lt)\(", body), body
-        assert "@pcc_gc_foreign_lease_acquire" in body
-        assert "@pcc_gc_foreign_lease_release" in body
+        assert re.search(r"\bcall\b[^\n]*@py_obj_(?:ge|le|lt|richcompare)\(", body), body
+        # One collector: rooted operands need no address lease.
+        assert "@pcc_gc_foreign_lease_acquire" not in body
+        assert re.search(r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(", body), body
         assert "@pcc_gc_store_root" in body
     index_body = _function(text, "index_upper")
     assert re.search(r"\bcall\b[^\n]*@py_obj_index\(", index_body)
@@ -99,7 +103,7 @@ def test_timestamp_range_comparisons_keep_exact_object_ir(tmp_path, monkeypatch,
     computed = _function(text, "computed_upper")
     assert re.search(r"\bcall\b[^\n]*@py_int_shl\(", computed), computed
     provider = _function(text, "_timestamp_seconds")
-    assert re.search(r"\bcall\b[^\n]*@py_int_from_cstr\(", provider), provider
+    assert "ptr " + bound.group(1) in provider, provider
     # The mathematical lower bound is unchanged; its negative literal tree
     # now also owns the temporary heap integer through dynamic comparison.
     assert re.search(r"\bcall\b[^\n]*@py_int_neg\(", provider), provider

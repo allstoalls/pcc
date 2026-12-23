@@ -1,6 +1,7 @@
 """Native text and byte producers publish before argument retirement."""
 from __future__ import annotations
 
+import re
 import textwrap
 import pytest
 
@@ -53,7 +54,7 @@ def test_unproven_padding_width_binds_the_bytes_member(expression):
     # root itself and returns a status.
     body = _function(_emit("def probe(raw: bytes, width):\n    return " + expression + "\n"))
     assert "@py_bytes_ljust(" not in body and "@py_bytes_rjust(" not in body
-    assert "@py_obj_getattr(" in body and "@py_obj_call_slots(" in body
+    assert "@py_obj_getattr(" in body and re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", body)
 
 
 @pytest.mark.parametrize("source,runtime", (

@@ -50,7 +50,7 @@ def test_literal_append_has_no_input_root_but_dynamic_fallback_remains():
     # The list fast path, and the dynamic fallback, which loads the method
     # rather than binding it.
     assert "@py_list_append_from_slots(" in body
-    assert "@py_obj_load_method(" in body and "@py_obj_call_loaded_method(" in body
+    assert "@py_obj_load_method(" in body and "@py_obj_call_loaded_method_owned_roots(" in body
 
 
 @pytest.mark.parametrize("expression,absent,helper", (

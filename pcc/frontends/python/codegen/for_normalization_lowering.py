@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pcc.frontends.python.py_ast import (
     Assign, AugAssign, Call, DynType, Expr, For, IntLit, IntType,
-    ListType, Name, TupleExpr, TupleType, Type,
+    ListExpr, ListType, Name, TupleExpr, TupleType, Type,
 )
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -230,6 +230,37 @@ class ForNormalizationLoweringMixin:
             is_async=stmt.is_async,
         )
 
+    def _normalise_for_target(self, stmt: For) -> For:
+        """Leave a name or a tuple that the loop forms below can bind.
+
+        Every other target (``for box.x in items``, ``for d[k] in items``,
+        ``for i, *rest in enumerate(items)``) stores each item by assignment.
+        """
+        target = stmt.target
+        if isinstance(target, ListExpr):
+            target = TupleExpr(
+                span=target.span,
+                ty=TupleType(name="tuple", elems=tuple(e.ty for e in target.elems)),
+                elems=target.elems,
+            )
+            stmt = For(
+                span=stmt.span,
+                target=target,
+                iter=stmt.iter,
+                body=stmt.body,
+                else_body=stmt.else_body,
+                is_async=stmt.is_async,
+            )
+        if _for_is_name(target):
+            return stmt
+        if _for_is_tuple_expr(target):
+            if not self._for_iter_is_enumerate(stmt):
+                return stmt
+            if len(target.elems) == 2 and _for_is_name(target.elems[0]) and (
+                    _for_is_name(target.elems[1]) or _for_is_tuple_expr(target.elems[1])):
+                return stmt
+        return self._normalise_for_tuple_target(stmt)
+
     def _normalise_for_tuple_target(self, stmt: For) -> For:
         """Rewrite ``for (a, b) in items:`` into::
 
@@ -242,7 +273,6 @@ class ForNormalizationLoweringMixin:
         picks the right shape.
         """
         target = stmt.target
-        assert _for_is_tuple_expr(target)
         tmp_name = self._fresh("foritem")
         # Unlike a user loop target, this owner is needed only while the
         # leading unpack publishes its elements. Keeping the final tuple in

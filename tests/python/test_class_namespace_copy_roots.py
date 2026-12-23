@@ -71,6 +71,8 @@ class NamespaceMemory(DictMemory):
             'py_list_append_from_slots': self.append_from_slots,
             # These classes have no builtin base, so no flag to mark.
             '_class_mark_builtin_roles': lambda cls: None,
+            # None of them defines __eq__, which would clear __hash__.
+            '_class_new_clear_hash': lambda cls: 0,
         })
         for file, prefixes, names in (
             ('py_protocol_runtime.py', (), {'py_dict_storage_slots'}),
@@ -251,10 +253,7 @@ class NamespaceMemory(DictMemory):
             self.mutate_source = False
             source = self.read(self.caller, 8)
             if source.tag != abi.PY_TYPE_DICT:
-                env = self.read(source, abi.PYINSTANCEOBJECT_FIELDS_OFFSET)
-                source = next(self.read(self.read(env, abi.PYDICTOBJECT_ENTRIES_OFFSET), index * abi.DICTENTRY_SIZE + abi.DICTENTRY_VALUE_OFFSET)
-                    for index in range(self.read(env, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET))
-                    if self.unwrap(self.read(self.read(env, abi.PYDICTOBJECT_ENTRIES_OFFSET), index * abi.DICTENTRY_SIZE + abi.DICTENTRY_KEY_OFFSET)) == '\x00pcc.dict.items')
+                source = self.read(source, abi.PYINSTANCEOBJECT_FIELDS_OFFSET + 8)
             self.read(source, abi.PYDICTOBJECT_ENTRIES_OFFSET).fields.clear()
             self.write(source, abi.PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)
             self.write(source, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
@@ -327,7 +326,8 @@ class NamespaceMemory(DictMemory):
         ))
         receiver = self.make('mapping', abi.PY_TYPE_USER_CLASS_START)
         receiver.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET] = cls
-        receiver.fields[abi.PYINSTANCEOBJECT_FIELDS_OFFSET] = self.wrap({'\x00pcc.dict.items': items})
+        # No declared fields: the items follow the attribute dict's slot.
+        receiver.fields[abi.PYINSTANCEOBJECT_FIELDS_OFFSET + 8] = self.wrap(items)
         return receiver
 
     def apply(self, items, subclass=False, raw=False):
@@ -416,7 +416,7 @@ def test_namespace_copy_preserves_original_dictionary_keys(key, phase):
     assert memory.apply({key: 'kept'}, True) == (0, {key: 'kept'})
 
 
-@pytest.mark.parametrize('failure', (1, 2, 3, 4, 7, 15))
+@pytest.mark.parametrize('failure', (1, 2, 3, 4, 7, 10))
 def test_namespace_copy_cleans_partial_input_ownership(failure):
     memory = NamespaceMemory('release', fail_copy=failure)
     status, _ = memory.apply({'first': 'one', 'second': 'two'}, True)

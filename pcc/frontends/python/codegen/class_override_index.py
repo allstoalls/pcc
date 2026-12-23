@@ -6,9 +6,6 @@ from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import Assign, ClassDef, FuncDef, Name, TupleExpr
 
 
-SUBSCRIPTED_BASE_NAMES = "subscripted_base_names"
-
-
 def _export_class_graph(native_exports):
     records = {}
     aliases = {}
@@ -35,9 +32,7 @@ def _export_class_graph(native_exports):
         owner = owners[key]
         local_aliases = aliases.get(owner, {})
         bases = set()
-        # A subscripted base (``Stack[int]``, ``typing.Sequence[T]``) derives
-        # from the class its name denotes as much as a plain one does.
-        for base_name in tuple(info.get("base_names", ())) + tuple(info.get(SUBSCRIPTED_BASE_NAMES, ())):
+        for base_name in info.get("base_names", ()):
             resolved = local_aliases.get(base_name)
             if resolved is not None:
                 bases.add(resolved)

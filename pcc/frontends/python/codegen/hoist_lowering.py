@@ -611,6 +611,28 @@ def _hoist_cache_key(prefix: str, fd, names=(), extra: str = "") -> str:
     return key
 
 
+def _hoist_note_assigned_names(node, free, mutated) -> None:
+    """Add the names of ``free`` that ``node`` assigns to ``mutated``."""
+    if isinstance(node, _Assign):
+        for target in node.targets:
+            if isinstance(target, _Name) and name_in(free, target.ident):
+                append_name_once(mutated, target.ident)
+        _hoist_note_assigned_names(_dataclass_field_value(node, "value"), free, mutated)
+        return
+    if isinstance(node, _AugAssign):
+        if isinstance(node.target, _Name) and name_in(free, node.target.ident):
+            append_name_once(mutated, node.target.ident)
+        _hoist_note_assigned_names(node.value, free, mutated)
+        return
+    for slot in _dataclass_field_names(node):
+        value = _dataclass_field_value(node, slot, None)
+        if isinstance(value, tuple):
+            for item in value:
+                _hoist_note_assigned_names(item, free, mutated)
+        else:
+            _hoist_note_assigned_names(value, free, mutated)
+
+
 class _HoistLoweringPass:
     def _hoist_nested_funcdefs(self) -> list:
         """Hoist implementation bodies while preserving executable bindings.
@@ -732,34 +754,8 @@ class _HoistLoweringPass:
             if not free and not mutated:
                 return ()
 
-            def walk(node):
-                if isinstance(node, _Assign):
-                    for target in node.targets:
-                        if isinstance(target, _Name) and name_in(
-                            free,
-                            target.ident,
-                        ):
-                            append_name_once(mutated, target.ident)
-                    walk(_dataclass_field_value(node, "value"))
-                    return
-                if isinstance(node, _AugAssign):
-                    if isinstance(node.target, _Name) and name_in(
-                        free,
-                        node.target.ident,
-                    ):
-                        append_name_once(mutated, node.target.ident)
-                    walk(node.value)
-                    return
-                for slot in _dataclass_field_names(node):
-                    value = _dataclass_field_value(node, slot, None)
-                    if isinstance(value, tuple):
-                        for item in value:
-                            walk(item)
-                    else:
-                        walk(value)
-
             for stmt in fd.body:
-                walk(stmt)
+                _hoist_note_assigned_names(stmt, free, mutated)
             return tuple(mutated)
 
         def collect_all_mutable_captures(body):
@@ -1997,6 +1993,7 @@ class _HoistLoweringPass:
             if isinstance(stmt, _For):
                 return _replace(
                     stmt,
+                    target=rewrite_expr(stmt.target, rename_map),
                     iter=rewrite_expr(stmt.iter, rename_map),
                     body=rewrite_body(
                         stmt.body,
@@ -2023,6 +2020,8 @@ class _HoistLoweringPass:
                     new_handlers.append(
                         _replace(
                             h,
+                            exc_type=rewrite_expr(
+                                _dataclass_field_value(h, "exc_type", None), rename_map),
                             body=rewrite_body(
                                 _dataclass_field_value(h, "body", ()),
                                 rename_map,
@@ -2066,8 +2065,15 @@ class _HoistLoweringPass:
                     handlers=tuple(new_handlers),
                 )
             if isinstance(stmt, _With):
+                new_items = []
+                for context_expr, as_var in stmt.items:
+                    new_items.append((
+                        rewrite_expr(context_expr, rename_map),
+                        rewrite_expr(as_var, rename_map),
+                    ))
                 return _replace(
                     stmt,
+                    items=tuple(new_items),
                     body=rewrite_body(
                         stmt.body,
                         rename_map,
@@ -2080,6 +2086,12 @@ class _HoistLoweringPass:
                 )
             if isinstance(stmt, _ExprStmt):
                 return _replace(stmt, expr=rewrite_expr(stmt.expr, rename_map))
+            if isinstance(stmt, Raise):
+                return _replace(
+                    stmt,
+                    exc=rewrite_expr(stmt.exc, rename_map),
+                    cause=rewrite_expr(stmt.cause, rename_map),
+                )
             if isinstance(stmt, _Assign):
                 new_targets = []
                 for target in stmt.targets:

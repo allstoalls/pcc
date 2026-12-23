@@ -1,6 +1,7 @@
 """Native copy producers preserve input and result ownership at call sites."""
 from __future__ import annotations
 
+import re
 import textwrap
 
 import pytest
@@ -48,7 +49,7 @@ def test_copy_producer_publishes_to_the_original_call_sink(kind, binding, site, 
     if binding == "value-alias":
         # Assignment produces a callable object, so this route retains the
         # generic slot-call ABI instead of selecting a module builtin.
-        assert "@py_obj_call_slots(" in _function(text)
+        assert re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", _function(text))
         assert "@py_copy_" + kind + "(" not in _function(text)
     else:
         _assert_immediate_publication(_function(text), "py_copy_" + kind)

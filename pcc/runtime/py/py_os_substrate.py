@@ -83,6 +83,7 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 arc4random_buf = extern("arc4random_buf", (c_ptr, c_size_t), c_void)
 write_sys = extern("pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64)
@@ -101,7 +102,6 @@ pcc_platform_stat_mtime = extern(
 pcc_platform_realpath = extern(
     "pcc_platform_realpath", (c_ptr, c_ptr, c_int64), c_ptr
 )
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_program_argv = extern("py_program_argv", (c_int64,), c_ptr)
 py_program_mode = extern("py_program_mode", (), c_int32)
 
@@ -117,6 +117,7 @@ pcc_errno_exception_kind = extern("pcc_errno_exception_kind", (c_int32,), c_int6
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
@@ -570,13 +571,11 @@ def py_os_write(fd: int, data) -> int:
             ptr = ptr_add(curr, 24)
             length = load_i64(curr, 16)
             break
-        elif tag == PY_TYPE_BYTEARRAY:  # PY_TYPE_BYTEARRAY
-            length = load_i64(curr, 16)
+        elif tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+            # NULL with an exception for a released or strided view.
+            length = py_bytes_len(curr)
             ptr = py_bytes_data_ptr(curr)
             break
-        elif tag == PY_TYPE_MEMORYVIEW:  # PY_TYPE_MEMORYVIEW
-            # base pointer is at offset 16
-            curr = pcc_gc_load_ptr(curr, ptr_add(curr, 16))
         else:
             return -1
 

@@ -450,15 +450,11 @@ def test_every_base_spelling_overrides_the_method_its_base_calls(tmp_path):
     assert result.stdout.splitlines() == expected
 
 
-def test_overrides_reach_bases_named_by_a_subscript_another_branch_or_at_run_time():
-    from pcc.frontends.python.codegen.class_override_index import (
-        SUBSCRIPTED_BASE_NAMES,
-        build_export_method_overrides,
-    )
+def test_overrides_reach_bases_of_another_branch_a_typing_name_or_run_time():
+    from pcc.frontends.python.codegen.class_override_index import build_export_method_overrides
 
-    def record(owner, bases, methods, subscripted=(), run_time=False):
-        return {"kind": "class", "owning_module": owner, "base_names": tuple(bases),
-                SUBSCRIPTED_BASE_NAMES: tuple(subscripted), "runtime_layout": run_time,
+    def record(owner, bases, methods, run_time=False):
+        return {"kind": "class", "owning_module": owner, "base_names": tuple(bases), "runtime_layout": run_time,
                 "methods": tuple({"name": name} for name in methods)}
 
     exports = {
@@ -469,8 +465,8 @@ def test_overrides_reach_bases_named_by_a_subscript_another_branch_or_at_run_tim
             "MutableMapping": record("abc", (), ("update", "__getitem__")),
         },
         "m": {
-            "Base": record("m", (), ("__len__", "__getitem__"), subscripted=("Sequence",)),
-            "Rep": record("m", (), ("insert",), subscripted=("Base", "MutableSequence")),
+            "Base": record("m", ("Sequence",), ("__len__", "__getitem__")),
+            "Rep": record("m", ("Base", "MutableSequence"), ("insert",)),
             # typing.MutableMapping is no class of typing.
             "Table": record("m", ("typing.MutableMapping",), ("__getitem__",)),
             "Plain": record("m", (), ("helper",)),

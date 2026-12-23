@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
 
 from pcc.frontends.python.py_ast import (
@@ -138,14 +139,26 @@ NATIVE_BYTES_TYPE_MEMBERS = frozenset((
     "strip", "swapcase", "title", "translate", "upper", "zfill",
 ))
 NATIVE_BYTEARRAY_TYPE_MEMBERS = NATIVE_BYTES_TYPE_MEMBERS | {"take_bytes"}
-# The special methods only the bytes namespace holds (_bytes_type_special_names),
-# which a bytes subclass reaches through its MRO: ``bytes.__len__(b)``.
-NATIVE_BYTES_SPECIAL_MEMBERS = frozenset((
+# The special methods and alternate constructors both namespaces hold, which a
+# bytes subclass reaches through its MRO: ``bytes.__len__(b)``.
+_BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS = frozenset((
     "__len__", "__add__", "__mul__", "__rmul__", "__mod__", "__rmod__",
     "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__contains__",
-    "__getitem__", "__hash__", "__repr__", "__str__", "__iter__",
-    "__getnewargs__", "__bytes__",
+    "__getitem__", "__repr__", "__str__", "__iter__", "__buffer__", "fromhex",
+    "maketrans",
 ))
+# ... and those of one type (_bytes_type_special_names and
+# _bytearray_type_member_names). ``bytearray.__hash__`` is None.
+NATIVE_BYTES_SPECIAL_MEMBERS = _BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS | frozenset((
+    "__hash__", "__getnewargs__", "__bytes__",
+))
+NATIVE_BYTEARRAY_SPECIAL_MEMBERS = _BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS | frozenset((
+    "__hash__", "__setitem__", "__delitem__", "__iadd__", "__imul__", "__init__",
+    "__release_buffer__", "__alloc__", "__reduce__", "__reduce_ex__",
+    "__sizeof__", "clear", "copy", "remove", "resize",
+))
+# The bytearray mutators an instance binds without its type's namespace.
+NATIVE_BYTEARRAY_BOUND_MEMBERS = frozenset(("append", "extend", "insert", "pop", "reverse"))
 # The int and float type namespaces (py_class.py, _number_type_member_names):
 # ``int.__add__(3, 4)`` and ``float.hex(x)`` call the namespace function, as
 # an int or float subclass's MRO lookup does. ``__new__`` is lowered apart,
@@ -186,15 +199,16 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
     "frozenset": _FROZENSET_UNBOUND_MEMBERS,
     "str": NATIVE_STR_TYPE_MEMBERS,
     "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | NATIVE_BYTES_SPECIAL_MEMBERS,
-    "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS | {"pop", "reverse"},
-    "BaseException": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
-    "Exception": NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
+    "bytearray": (NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS
+                  | NATIVE_BYTEARRAY_SPECIAL_MEMBERS | NATIVE_BYTEARRAY_BOUND_MEMBERS),
     "object": NATIVE_OBJECT_NAMESPACE_MEMBERS,
     "type": frozenset(("__call__", "__init__")),
 }
 # type's own methods, which every builtin type reaches through its metaclass
-# (py_class_getattr): type.__instancecheck__(int, x), int.__subclasscheck__(c).
-_NATIVE_METACLASS_TYPE_MEMBERS = frozenset(("__instancecheck__", "__subclasscheck__"))
+# (py_class_getattr): type.__instancecheck__(int, x), int.__subclasscheck__(c),
+# type.mro(C), int.__subclasses__().
+_NATIVE_METACLASS_TYPE_MEMBERS = frozenset((
+    "__instancecheck__", "__subclasscheck__", "__subclasses__", "mro"))
 
 
 def folded_int_literal(expr: Expr) -> object:
@@ -968,7 +982,7 @@ class UnaryCallLoweringMixin:
         if builtin_name == "tuple" and attr.name in _TUPLE_NAMESPACE_METHODS:
             return self._emit_slot_call_object(expr, "tuple." + attr.name)
         if attr.name == "__new__":
-            if builtin_name in ("str", "int", "float", "tuple", "bytes"):
+            if builtin_name in ("str", "int", "float", "tuple", "bytes", "bytearray", "dict", "list", "set"):
                 # The allocator must receive the requested class. Rewriting
                 # str.__new__(cls, x) as str(x) discards subclass identity.
                 return self._emit_slot_call_object(expr, builtin_name + ".__new__")
@@ -1207,6 +1221,10 @@ class UnaryCallLoweringMixin:
             # runtime call's error path.
             return self._emit_owned_operand_runtime_call(expr, "py_float_fromhex", 1)
         native_members = _NATIVE_BUILTIN_TYPE_MEMBERS.get(builtin_name, frozenset())
+        if builtin_exc_tag_or_missing(builtin_name) >= 0:
+            # Every builtin exception has BaseException's members: its own
+            # __init__ or __str__, or the one it inherits.
+            native_members = NATIVE_EXCEPTION_NAMESPACE_MEMBERS
         if ((attr.name in native_members or attr.name in _NATIVE_METACLASS_TYPE_MEMBERS
                 # frozenset is native throughout: its type object answers a
                 # missing member with CPython's AttributeError.
@@ -1264,8 +1282,10 @@ class UnaryCallLoweringMixin:
         if isinstance(receiver_expr, Name):
             hint = self.env_class_hint.get(receiver_expr.ident)
             if hint is None and receiver_expr.ident in ("self", "cls"):
+                # In a classmethod ``cls`` is no instance of the class.
                 current_class = getattr(self, "current_class", None)
-                if current_class is not None:
+                if current_class is not None and (
+                        (getattr(self, "current_method_kind", None) or "instance") == "instance"):
                     hint = current_class.name
         if hint is None:
             hint = self._class_hint_for_expr(receiver_expr)

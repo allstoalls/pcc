@@ -630,6 +630,9 @@ _BUILTIN_TYPES: dict[str, Type] = {
     "sum": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
     "slice": FuncType(name="callable", params=(TYPE_DYN,), ret=DynType(name="slice")),
     "__await__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
+    # ``async for`` (async_context_lowering.py).
+    "__async_iter__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
+    "__async_next__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
 }
 
 # Pointer-producing intrinsics.  Outside runtime-port (freestanding) mode a
@@ -1182,10 +1185,17 @@ class _InferCtx:
         self.module_attr_types: dict[str, Type] = {}
         from pcc.frontends.python.pipeline_exports import (
             annotation_module_bindings,
+            class_declares_interface,
             protocol_class_names,
         )
         self.annotation_module_bindings = annotation_module_bindings(module)
         self.protocol_class_names = protocol_class_names(module, self.annotation_module_bindings)
+        # This module's classes that a value of an unrelated class can pass
+        # isinstance() for.
+        self.interface_class_names: set = set()
+        for stmt in module.body:
+            if isinstance(stmt, ClassDef) and class_declares_interface(stmt):
+                self.interface_class_names.add(stmt.name)
         self._l1_codegen_host_type: Optional[ClassType] = None
         self._preload_dependency_modules = []
         self._record_preload_dependencies = False
@@ -2225,7 +2235,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=TYPE_DYN,
                 )
-            if bname == "__await__":
+            if bname in ("__await__", "__async_iter__", "__async_next__"):
                 return replace(
                     expr,
                     func=callee,
@@ -2282,6 +2292,15 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     args=new_args,
                     kwargs=new_kwargs,
                     ty=TYPE_STR,
+                )
+            if bname in ("__pcc_match_sequence__", "__pcc_match_mapping__", "__pcc_match_type__"):
+                # The tests of a match pattern (call_object_lowering.py, _emit_match_call).
+                return replace(
+                    expr,
+                    func=callee,
+                    args=new_args,
+                    kwargs=new_kwargs,
+                    ty=TYPE_BOOL,
                 )
             if bname in ("setattr", "delattr"):
                 return replace(
@@ -2601,8 +2620,11 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 ty = obj_ty
             elif isinstance(obj_ty, StrType):
                 ty = TYPE_STR
-            elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+            elif isinstance(obj_ty, (BytesType, ByteArrayType)):
                 ty = TYPE_BYTES
+            elif isinstance(obj_ty, MemoryViewType):
+                # A slice of a view is another view of the same memory.
+                ty = TYPE_MEMORYVIEW
             elif isinstance(obj_ty, TupleType):
                 if obj_ty.elems:
                     ty = TupleType(
@@ -2630,7 +2652,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             ty = ctx.resolve_type_refs(obj_ty.value)
         elif isinstance(obj_ty, StrType):
             ty = TYPE_STR
-        elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+        elif isinstance(obj_ty, (BytesType, ByteArrayType)):
             ty = TYPE_INT
         else:
             ty = TYPE_DYN
@@ -4655,11 +4677,23 @@ def _type_from_isinstance_arg(
                     )
         ty = ctx.resolve_type_refs(expr.ty)
         if isinstance(ty, ClassType):
-            return ty
+            return None if _class_is_interface(ctx, ty) else ty
         found = ctx.class_types.get(expr_ident) if expr_ident is not None else None
         if found is not None:
-            return found
+            return None if _class_is_interface(ctx, found) else found
     return None
+
+
+def _class_is_interface(ctx: _InferCtx, ty: ClassType) -> bool:
+    """Whether ``ty`` declares an interface (class_declares_interface): a
+    value that passes isinstance() for it need not be of that class."""
+    module = _class_type_module(ty)
+    name = _class_type_name(ty)
+    if module == _ctx_module_name(ctx) and name in ctx.interface_class_names:
+        return True
+    exports = ctx.external_exports.get(module) if ctx.external_exports else None
+    info = exports.get(name) if exports is not None else None
+    return isinstance(info, dict) and bool(info.get("interface", False))
 
 
 def _narrow_scope_for_cond(ctx: _InferCtx, scope: _Scope, cond: Expr) -> _Scope:

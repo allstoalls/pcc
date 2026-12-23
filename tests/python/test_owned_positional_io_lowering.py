@@ -13,7 +13,7 @@ def test_positional_io_binding_stays_owned(name, args, binding, tmp_path):
               'import-alias': 'call', 'value-alias': 'call'}[binding]
     text = _emit(imports[binding]+'def probe(fd, data, offset):\n    return '+callee+'('+args+')\n')
     (tmp_path / (name+'.ll')).write_text(text)
-    assert '@py_obj_call_slots(' in _function(text)
+    assert re.search(r'@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(', _function(text))
     assert re.search(r'\bcall [^\n]*@py_os_'+name+r'_function\(', text)
     assert not re.search(r'\bcall [^\n]*@py_cpy_', text)
     assert 'strict.nolib.stub' not in text
@@ -24,7 +24,7 @@ def test_shadowed_positional_receiver_remains_dynamic(name):
     assert '@py_os_'+name+'_function(' not in body
     # A runtime-bound method call: the live attribute, then the rooted call.
     assert re.search(r'@py_obj_(?:load_method|getattr)\(', body)
-    assert '@py_obj_call_slots(' in body
+    assert re.search(r'@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(', body)
 
 
 @pytest.mark.parametrize('target', [

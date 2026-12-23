@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_DICT,
+    PYCLASSOBJECT_FIELD_NAMES_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
@@ -80,6 +81,7 @@ from pcc.unsafe import (
 
 
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
 py_instances_lack_eq = extern("py_instances_lack_eq", (c_ptr, c_ptr), c_int64)
 py_instances_eq_function = extern("py_instances_eq_function", (c_ptr, c_ptr), c_int64)
@@ -102,8 +104,10 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
-py_exc_bind_keywords = extern("py_exc_bind_keywords", (c_ptr, c_ptr, c_ptr), c_int64)
+py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
+py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr, c_ptr), c_int64)
+py_super_getattr = extern("py_super_getattr", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -177,7 +181,7 @@ py_obj_rshift = extern("py_obj_rshift", (c_ptr, c_ptr), c_ptr)
 py_obj_pow = extern("py_obj_pow", (c_ptr, c_ptr), c_ptr)
 py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
-py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
+py_bytearray_iconcat = extern("py_bytearray_iconcat", (c_ptr, c_ptr), c_ptr)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_set_intersection_update = extern("py_set_intersection_update", (c_ptr, c_ptr), c_void)
@@ -200,6 +204,9 @@ py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr_if_empty = extern(
+    "pcc_gc_store_field_ptr_if_empty", (c_ptr, c_ptr, c_ptr), c_int64
+)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -600,57 +607,36 @@ def _class_is_dict_subclass(obj) -> int:
     return 0
 
 
-def _dict_subclass_env(obj, create: int):
+def _dict_subclass_slot(obj, index: int):
+    """Slot ``index`` after the declared fields of a dict subclass instance:
+    0 holds its attribute dict, 1 the dict with its items. NULL for any other
+    object."""
     if _class_is_dict_subclass(obj) == 0:
         return null()
     cls = _instance_class(obj)
-    # Dict item backing uses the reserved hidden slot even for __slots__
-    # subclasses. Ordinary dynamic attribute access still enforces its flag.
-    if ptr_is_null(cls) != 0:
-        return null()
     n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
     if n_fields < 0:
         n_fields = 0
-    slot = ptr_add(
-        obj,
-        PYINSTANCEOBJECT_FIELDS_OFFSET + n_fields * C_POINTER_SIZE,
-    )
-    env = pcc_gc_load_ptr(obj, slot)
-    if ptr_is_null(env) != 0 and create != 0:
-        env = py_dict_new()
-        if ptr_is_null(env) != 0:
-            return null()
-        pcc_gc_store_ptr(obj, slot, env)
-        py_decref(env)
-        env = pcc_gc_load_ptr(obj, slot)
-    return env
-
-
-def _dict_items_key():
-    return py_str_new(cstr("\x00pcc.dict.items"), 15)
+    return ptr_add(obj, PYINSTANCEOBJECT_FIELDS_OFFSET + (n_fields + index) * C_POINTER_SIZE)
 
 
 def _dict_subclass_backing(obj, create: int):
-    env = _dict_subclass_env(obj, create)
-    if ptr_is_null(env) != 0:
+    """The dict (borrowed) with the items of a dict subclass instance, made
+    empty on first use when ``create``. It has the slot a str or int subclass
+    keeps its value in (_class_payload_bases), apart from ``__dict__``."""
+    slot = _dict_subclass_slot(obj, 1)
+    if ptr_is_null(slot) != 0:
         return null()
-    key = _dict_items_key()
-    if ptr_is_null(key) != 0:
+    backing = pcc_gc_load_ptr(obj, slot)
+    if ptr_is_null(backing) == 0 or create == 0:
+        return backing
+    fresh = py_dict_new()
+    if ptr_is_null(fresh) != 0:
         return null()
-    backing = py_dict_get(env, key)
-    if ptr_is_null(backing) != 0 and create != 0:
-        backing = py_dict_new()
-        if ptr_is_null(backing) != 0:
-            py_decref(key)
-            return null()
-        py_dict_set(env, key, backing)
-        py_decref(key)
-        py_decref(backing)
-        return _dict_subclass_backing(obj, 0)
-    py_decref(key)
-    if ptr_is_null(backing) == 0:
-        py_decref(backing)
-    return backing
+    # Another thread may have stored one first; the slot then keeps that one.
+    pcc_gc_store_field_ptr_if_empty(obj, _dict_subclass_slot(obj, 1), fresh)
+    py_decref(fresh)
+    return pcc_gc_load_ptr(obj, _dict_subclass_slot(obj, 1))
 
 
 define_global_i32("pcc_len_result_owned_map", 2)
@@ -950,7 +936,7 @@ def py_slice_index_i64(obj, default: int) -> int:
     handled = stack_alloc(8)
     result = _special_call(obj, cstr("__index__"), null(), 0, handled)
     if load_i64(handled, 0) == 0:
-        py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or None or have an __index__ method")))
+        py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or have an __index__ method")))
         return 0
     if ptr_is_null(result) != 0:
         return 0
@@ -1583,15 +1569,8 @@ def _sequence_inplace(a, b, op_code: int, handled):
         if _type_of(a) == PY_TYPE_BYTEARRAY:
             # In-place concatenation accepts buffers. The extend method
             # additionally accepts arbitrary integer iterables.
-            tag: int = _type_of(b)
-            if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
-                return null()
             store_i64(handled, 0, 1)
-            extended = py_bytearray_extend(a, b)
-            if ptr_is_null(extended) != 0:
-                return null()
-            py_decref(extended)
-            return _same_object(a)
+            return py_bytearray_iconcat(a, b)
         store_i64(handled, 0, 1)
         py_list_extend(a, b)
         if py_err_occurred() != 0:
@@ -1750,7 +1729,8 @@ def py_dict_items_loop_source(o):
 
     An exact dict walks itself. A dict subclass instance walks its item
     storage while ``o.items`` still resolves to dict's own method: neither
-    its class nor its instance __dict__ defines ``items``. Anything else
+    its class nor its instance __dict__ defines ``items``, and its class
+    keeps no field of that name. Anything else
     answers NULL without an exception; the loop then calls ``o.items()`` and
     iterates the result. NULL with an exception is a failure.
     """
@@ -1761,9 +1741,16 @@ def py_dict_items_loop_source(o):
         return o
     if _class_is_dict_subclass(o) == 0:
         return null()
-    if ptr_is_null(py_class_lookup(_instance_class(o), cstr("items"))) == 0:
+    cls = _instance_class(o)
+    if ptr_is_null(py_class_lookup(cls, cstr("items"))) == 0:
         return null()
-    env = _dict_subclass_env(o, 0)
+    field_names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    field: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) - 1
+    while field >= 0:
+        if strcmp(load_ptr(field_names, field * C_POINTER_SIZE), cstr("items")) == 0:
+            return null()
+        field = field - 1
+    env = pcc_gc_load_ptr(o, _dict_subclass_slot(o, 0))
     if ptr_is_null(env) == 0:
         name = py_str_new(cstr("items"), 5)
         if ptr_is_null(name) != 0:
@@ -1801,8 +1788,8 @@ def py_dict_subclass_getitem(obj, key):
     return null()
 
 
-# Builtin-base initialization starts from caller-owned slots. The hidden
-# dictionary environment and its backing remain the generic storage owners.
+# Builtin-base initialization starts from caller-owned slots. The receiver's
+# payload slot owns the item dictionary.
 pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_copy_borrowed_lease = extern("pcc_gc_root_copy_borrowed_lease", (c_ptr, c_ptr), c_int64)
 pcc_gc_foreign_lease_acquire = extern("pcc_gc_foreign_lease_acquire", (c_ptr,), c_int64)
@@ -1818,7 +1805,6 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_dict_set_slots = extern("py_dict_set_slots", (c_ptr, c_ptr, c_ptr), c_int64)
-py_dict_setdefault_slots = extern("py_dict_setdefault_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_update_slots = extern("py_dict_update_slots", (c_ptr, c_ptr), c_int64)
 
 
@@ -1830,13 +1816,11 @@ _BUILTIN_INIT_FROM_CLASS_SLOT = 2
 _BUILTIN_INIT_ARGS_SLOT = 3
 _BUILTIN_INIT_KWARGS_SLOT = 4
 _BUILTIN_INIT_CLASS_SLOT = 5
-_BUILTIN_INIT_ENV_SLOT = 6
-_BUILTIN_INIT_KEY_SLOT = 7
-_BUILTIN_INIT_DICT_SLOT = 8
-_BUILTIN_INIT_SOURCE_SLOT = 9
-_BUILTIN_INIT_TEMP_SLOT = 10
-_BUILTIN_INIT_ERROR_SLOT = 11
-_BUILTIN_INIT_SLOT_COUNT = 12
+_BUILTIN_INIT_DICT_SLOT = 6
+_BUILTIN_INIT_SOURCE_SLOT = 7
+_BUILTIN_INIT_TEMP_SLOT = 8
+_BUILTIN_INIT_ERROR_SLOT = 9
+_BUILTIN_INIT_SLOT_COUNT = 10
 
 
 def _builtin_init_error(message) -> int:
@@ -1913,15 +1897,16 @@ def _builtin_init_close(slots, tokens, handles, count: int, suspended: int) -> N
         index = index + 1
 
 
-def _builtin_init_env(slots, tokens) -> int:
+def _builtin_init_dict_storage(slots, tokens) -> int:
+    """Acquire the receiver's item dictionary, made on first use."""
     count: int = load_i32(load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE), PYCLASSOBJECT_N_FIELDS_OFFSET)
     if count < 0:
         count = 0
-    offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + count * C_POINTER_SIZE
-    if _builtin_init_copy(slots, tokens, _BUILTIN_INIT_ENV_SLOT,
+    offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + (count + 1) * C_POINTER_SIZE
+    if _builtin_init_copy(slots, tokens, _BUILTIN_INIT_DICT_SLOT,
             ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0) != 0:
         return -1
-    if ptr_is_null(load_ptr(slots, _BUILTIN_INIT_ENV_SLOT * C_POINTER_SIZE)) == 0:
+    if ptr_is_null(load_ptr(slots, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE)) == 0:
         return 0
     store_ptr(slots, _BUILTIN_INIT_TEMP_SLOT * C_POINTER_SIZE, py_dict_new())
     if _builtin_init_adopt(slots, tokens, _BUILTIN_INIT_TEMP_SLOT) != 0:
@@ -1932,7 +1917,7 @@ def _builtin_init_env(slots, tokens) -> int:
     pcc_py_gc_minor_graph_lock()
     receiver = load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE)
     field = ptr_add(receiver, offset)
-    # Allocation may reenter and create an environment. Never replace it.
+    # Allocation may reenter and store items. Never replace their dictionary.
     if ptr_is_null(pcc_gc_resolve_root_slot_unlocked(field, 0)) != 0:
         committed = pcc_gc_store_ptr_plan_commit_locked(plan, receiver, field,
             load_ptr(slots, _BUILTIN_INIT_TEMP_SLOT * C_POINTER_SIZE))
@@ -1940,29 +1925,9 @@ def _builtin_init_env(slots, tokens) -> int:
     pcc_gc_store_ptr_plan_finish(plan)
     _builtin_init_drop(slots, tokens, _BUILTIN_INIT_TEMP_SLOT)
     if committed == 0:
-        return _builtin_init_error(cstr("initializer environment publication failed"))
-    return _builtin_init_copy(slots, tokens, _BUILTIN_INIT_ENV_SLOT,
+        return _builtin_init_error(cstr("item dictionary publication failed"))
+    return _builtin_init_copy(slots, tokens, _BUILTIN_INIT_DICT_SLOT,
         ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0)
-
-
-def _builtin_init_dict_storage(slots, tokens) -> int:
-    """Acquire the actual item dictionary through its traced owners."""
-    if _builtin_init_env(slots, tokens) != 0:
-        return -1
-    store_ptr(slots, _BUILTIN_INIT_KEY_SLOT * C_POINTER_SIZE, _dict_items_key())
-    if _builtin_init_adopt(slots, tokens, _BUILTIN_INIT_KEY_SLOT) != 0:
-        return -1
-    store_ptr(slots, _BUILTIN_INIT_TEMP_SLOT * C_POINTER_SIZE, py_dict_new())
-    if _builtin_init_adopt(slots, tokens, _BUILTIN_INIT_TEMP_SLOT) != 0:
-        return -1
-    if py_dict_setdefault_slots(ptr_add(slots, _BUILTIN_INIT_ENV_SLOT * C_POINTER_SIZE),
-            ptr_add(slots, _BUILTIN_INIT_KEY_SLOT * C_POINTER_SIZE), ptr_add(slots, _BUILTIN_INIT_TEMP_SLOT * C_POINTER_SIZE),
-            ptr_add(slots, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE)) != 0:
-        return -1
-    if _builtin_init_adopt(slots, tokens, _BUILTIN_INIT_DICT_SLOT) != 0:
-        return -1
-    _builtin_init_drop(slots, tokens, _BUILTIN_INIT_TEMP_SLOT)
-    return 0
 
 
 def _builtin_init_dict(slots, tokens) -> int:
@@ -1990,23 +1955,32 @@ def _builtin_init_dict(slots, tokens) -> int:
     return 0
 
 
-def _builtin_init_exception(slots, tokens) -> int:
-    # Keywords: the members of the ImportError, AttributeError or NameError
-    # family the initializing class belongs to; any other is CPython's
-    # TypeError, named after the receiver's type.
-    if py_exc_bind_keywords(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE),
-                            load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE),
-                            load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)) != 0:
-        return -1
-    # args is BaseException's data member: it lives in the instance's
-    # exception state, never in a field or the instance dict.
-    rc: int = py_exc_state_setattr(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE),
-                                   cstr("args"), load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE))
+def _builtin_init_exception(slots, family: int) -> int:
+    rc: int = py_exc_init(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), family,
+                          load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE),
+                          load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE))
     if rc == 0:
         return 0
     if py_err_occurred() == 0:
         py_raise_owned(py_exc_new(3, cstr("BaseException.__init__ requires an exception")))
     return -1
+
+
+def _builtin_init_next(slots) -> int:
+    """Call the __init__ that super() finds in a class of the program."""
+    method = py_super_getattr(null(), load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE),
+                              load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), cstr("__init__"))
+    if ptr_is_null(method) != 0:
+        return -1
+    kwargs = load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)
+    if ptr_is_null(kwargs) == 0 and _type_of(kwargs) == PY_TYPE_NONE:
+        kwargs = null()
+    result = py_obj_call(method, load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE), kwargs)
+    py_decref(method)
+    if ptr_is_null(result) != 0:
+        return -1
+    py_decref(result)
+    return 0
 
 
 def _builtin_init_validate(slots, tokens) -> int:
@@ -2075,7 +2049,17 @@ def _builtin_init_dispatch(receiver_slot, from_slot, args_slot, kwargs_slot, kin
             elif ptr_is_null(kwargs) == 0 and _type_of(kwargs) != PY_TYPE_NONE and _type_of(kwargs) != PY_TYPE_DICT:
                 status = _builtin_init_error(cstr("initializer keywords must be a dict"))
         if status == 0:
-            status = _builtin_init_dict(slots, tokens) if kind == 1 else _builtin_init_exception(slots, tokens)
+            # The next __init__ in the receiver's MRO: a subclass with more
+            # bases can put one ahead of the builtin this class derives from.
+            definer: int = py_class_builtin_definer(
+                load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE),
+                load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE), cstr("__init__"))
+            if definer < 0:
+                status = _builtin_init_next(slots)
+            elif kind == 1:
+                status = _builtin_init_dict(slots, tokens)
+            else:
+                status = _builtin_init_exception(slots, definer)
     if status != 0:
         _builtin_init_error(cstr("builtin-base initialization failed without an exception"))
     _builtin_init_close(slots, tokens, handles, count, suspended)

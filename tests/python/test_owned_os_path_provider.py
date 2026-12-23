@@ -297,7 +297,7 @@ def test_path_basics_join_uses_compiled_windows_provider(tmp_path):
     caller = function_body(emitted["path_basics"], "user_path_basics_main")
     wrapper = function_body(emitted["os"], "user_os__path_join")
     assert len(re.findall(r"call ptr[^\n]*@py_obj_getattr\([^\n]*@\.pyattr\.join,", caller)) == 2
-    assert len(re.findall(r"%import\.method\.join\.invoke\.[^ ]+ = call i64[^\n]*@py_obj_call_slots\(", caller)) == 2
+    assert len(re.findall(r"%import\.method\.join\.invoke\.[^ ]+ = call i64[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", caller)) == 2
     assert "@py_os_path_join(" not in caller
     assert len(re.findall(r"call ptr[^\n]*@py_os_path_join\(ptr [^,\n]+\)", wrapper)) == 1
     for body in (caller, wrapper):

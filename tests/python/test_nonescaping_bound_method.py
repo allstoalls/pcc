@@ -308,6 +308,11 @@ def _calls(body, helper):
     return len(re.findall(r"\bcall\b[^\n]*@" + helper + r"\(", body))
 
 
+def _rooted_calls(body):
+    """The calls through a rooted callable slot, whatever carries the arguments."""
+    return _calls(body, "py_obj_call_(?:slots|value_roots|vector_borrowed_roots)")
+
+
 def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     sources = _sources(tmp_path, PROVIDER, SEMANTIC_PROGRAM)
     output = tmp_path / "fixture.ll"
@@ -319,19 +324,26 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     text = output.read_text(encoding="utf-8")
     assert "strict.nolib.stub" not in text
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
-    # The sink, binder error, shadowed and unbound-local shapes keep a
-    # fallback, but the ordinary instance path is loaded.
-    for name in ("plain_box", "plain_wrong", "plain_shadow", "plain_unbound"):
+    # The sink, binder error, shadowed and unbound-local shapes load the
+    # method and bind nothing. One entry calls it from its operands' roots,
+    # whether or not a receiver came with it; without operands the call has
+    # an arm for each.
+    for name in ("plain_box", "plain_shadow", "plain_unbound"):
         body = _body(text, name)
-        assert ".loaded.invoke" in body, name
         assert _calls(body, "py_obj_load_method") == 1, name
-        assert _calls(body, "py_obj_call_method") == 1, name
-        assert _calls(body, "py_obj_call_slots") == 1, name
+        assert _calls(body, "py_obj_call_vector_borrowed_roots") == 1, name
+        assert _rooted_calls(body) == 1, name
         assert _calls(body, "py_obj_getattr") == 0, name
+    body = _body(text, "plain_wrong")
+    assert ".loaded.invoke" in body
+    assert _calls(body, "py_obj_load_method") == 1
+    assert _calls(body, "py_obj_call_method") == 1
+    assert _rooted_calls(body) == 1
+    assert _calls(body, "py_obj_getattr") == 0
     for name in ("box", "scalar", "wrong", "shadow", "mutation", "temp_boundary", "unbound"):
         body = _body(text, name)
         assert ".loaded.invoke" not in body and ".intercepted." in body, name
-        assert _calls(body, "py_obj_getattr") and _calls(body, "py_obj_call_slots"), name
+        assert _calls(body, "py_obj_getattr") and _rooted_calls(body), name
     body = _body(text, "plain_mutation")
     # Complex argument evaluation requires the lookup-time captures snapshot,
     # not the ordinary loaded route. Runtime falls back to a bound object if
@@ -339,7 +351,7 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     assert ".loaded.invoke" in body
     assert _calls(body, "py_obj_load_method_snapshot") == 1
     assert _calls(body, "py_obj_call_method_snapshot") == 1
-    assert _calls(body, "py_obj_call_slots") == 1
+    assert _rooted_calls(body) == 1
     assert _calls(body, "py_obj_getattr") == 0
     for name in ("snapshot_alias", "snapshot_default"):
         body = _body(text, name)
@@ -357,7 +369,7 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
     for name in ("classes", "escaping"):
         body = _body(text, name)
         assert ".loaded.invoke" not in body, name
-        assert _calls(body, "py_obj_getattr") and _calls(body, "py_obj_call_slots"), name
+        assert _calls(body, "py_obj_getattr") and _rooted_calls(body), name
 
 
 @pytest.mark.integration

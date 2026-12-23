@@ -219,7 +219,7 @@ def test_complete_str_len_protocol_has_no_strict_ir_stub(tmp_path):
     verify_ir_text(text)
     assert "strict.nolib.stub" not in text
     assert not re.search(r'\bcall\b[^\n]*@"?py_cpy_', text)
-    for name, helper in (("size", "py_builtin_len"), ("base_size", "py_obj_call_slots")):
+    for name, helper in (("size", "py_builtin_len"), ("base_size", "py_obj_call_vector_borrowed_roots")):
         function = generator.functions[name]
         definition = re.search(
             r'^define [^\n]*@"?' + re.escape(function.name) + r'"?\([^\n]*\{.*?^}',

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
 from pcc.frontends.python.private_names import mangle_private_name
 
 
@@ -203,7 +204,9 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
     built by the owned ``types`` module, which the runtime imports on first
     use (py_builtin_generic_alias); the module must be in the program.
     """
-    for name in ("list[", "tuple[", "dict[", "set[", "frozenset[", "type["):
+    if ".__class_getitem__" in source:
+        return True
+    for name in ("list[", "tuple[", "dict[", "set[", "frozenset[", "type[", "memoryview["):
         start = source.find(name)
         while start >= 0:
             before = source[start - 1] if start > 0 else " "
@@ -307,6 +310,53 @@ def _source_expands_every_enum(source: str) -> bool:
     return known
 
 
+def _source_yields(source: str) -> bool:
+    """Whether ``source`` has a ``yield`` that no other word precedes on its
+    line: ``yield`` begins a statement or follows ``=``, ``(`` or ``:``."""
+    start = source.find("yield")
+    while start >= 0:
+        before = source[:start].rpartition("\n")[2].rstrip(" \t") if start > 0 else ""
+        attached = before and (source[start - 1].isalnum() or source[start - 1] == "_")
+        if not attached and not (before and (before[-1].isalnum() or before[-1] == "_")):
+            return True
+        start = source.find("yield", start + 5)
+    return False
+
+
+def _source_uses_async_generators(source: str) -> bool:
+    """Whether ``source`` may hold an async generator, or names ``aiter`` or
+    ``anext``. The owned ``_pcc_async`` module implements them all.
+
+    Async generators are ``async def`` functions that yield, and generator
+    expressions with an ``async for`` clause or an ``await``.
+    """
+    if _source_names_builtin(source, ("aiter", "anext")):
+        return True
+    if "async" not in source:
+        return False
+    defines = False
+    awaits = False
+    loops = False
+    for line in source.splitlines():
+        code = line.strip()
+        if code.startswith("async def "):
+            defines = True
+        elif code.startswith("async for ") and code.split("#", 1)[0].rstrip().endswith(":"):
+            continue
+        elif "async for " in code and not code.startswith("#"):
+            return True
+        if "await" in code:
+            awaits = True
+        if code.startswith("for "):
+            if not code.split("#", 1)[0].rstrip().endswith(":"):
+                loops = True
+        elif " for " in code:
+            loops = True
+    if not defines:
+        return False
+    return (awaits and loops) or _source_yields(source)
+
+
 def _without_enum_imports(masked: str) -> str:
     """``masked`` with each import of ``enum`` on lines of its own blanked. One
     that shares its line with another statement stays: the program then has a
@@ -387,7 +437,9 @@ def _iter_source_import_specs_with_scope_state(
     ``_typing`` for one that uses typing's run-time classes,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
-    ``_sitebuiltins`` for one that names ``exit`` or ``quit`` and
+    ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
+    the module of each builtin class written in Python it names,
+    ``_pcc_async`` for one that may hold an async generator and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
     out: list[str] = []
@@ -405,6 +457,11 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_vthread_scope")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
+    for name in sorted(PYTHON_BUILTIN_CLASSES):
+        if _source_names_builtin(source, (name,)):
+            out.append(PYTHON_BUILTIN_CLASSES[name])
+    if _source_uses_async_generators(source):
+        out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")

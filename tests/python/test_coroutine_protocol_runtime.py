@@ -82,7 +82,7 @@ class Runtime:
             py_exc_new_with_value=lambda tag,value: StopIteration(value),
             py_exc_builtin_class=lambda tag: {0:BaseException,6:AttributeError,8:StopIteration,55:GeneratorExit}[tag],
             py_exc_matches=lambda e,c: int(issubclass(e,c) if isinstance(e,type) else isinstance(e,c)),
-            py_exc_get_message=lambda e: e.value if isinstance(e,StopIteration) else self.none,
+            py_stop_iteration_value=lambda e: e.value if isinstance(e,StopIteration) else self.none,
             py_incref=lambda o: None, py_decref=lambda o: None,
             py_tuple_len=lambda o: len(o) if o is not None else 0,
             py_tuple_get=lambda o,i: o[i], py_tuple_new=lambda n: NativeTuple([None]*n),

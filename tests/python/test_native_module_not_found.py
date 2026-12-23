@@ -30,7 +30,18 @@ def load():
 try:
     load()
 except ImportError as caught:
-    print(type(caught).__name__, caught)
+    print(type(caught).__name__, caught, caught.name, caught.path)
+
+import copy
+import importlib
+
+for name in ("_pcc_absent", "_pcc_absent.child.leaf", "importlib.absent", "importlib.absent.leaf",
+             "copy.absent", "copy.absent.leaf"):
+    try:
+        __import__(name)
+    except ImportError as caught:
+        print(type(caught).__name__, caught, caught.name)
+print(copy.__name__, importlib.__name__)
 '''
 
 

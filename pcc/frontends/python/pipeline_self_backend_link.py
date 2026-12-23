@@ -605,9 +605,8 @@ def _owned_macho_link_in_process(
         signature = parse_signature(image)
         if signature.identifier != b"pcc-linked" or signature.dataoff + signature.datasize != len(image):
             raise SelfBackendLinkError("owned linker produced an invalid signature boundary")
-        # CPython can hash this view without a full image slice. Native
-        # memoryview slicing can still copy, so do not assume one buffer in
-        # the conservative raw-byte estimate.
+        # CPython can hash this view without a full image slice. Nobody has
+        # measured that natively, so the raw-byte estimate allows for a copy.
         if compact_budget is not None:
             if owned_output:
                 import sys as execution_runtime

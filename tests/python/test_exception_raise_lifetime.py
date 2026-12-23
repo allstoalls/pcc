@@ -62,9 +62,10 @@ def _compile_and_collect_events(tmp_path: Path, source: str):
 
 
 def _assert_exception_lifetimes(events, tag):
-    # Cleanup/handler selection may temporarily clear and restore TLS. Match
-    # each allocation through its actual raises, clears, free and deallocation,
-    # rather than equating internal TLS transitions with source-level raises.
+    # Match each allocation through its raise, clears, free and deallocation.
+    # The handler clears the pending exception twice: while it evaluates the
+    # class to match, and again on entry. The restore between them exchanges
+    # two owned slots and is not a raise, so it logs nothing.
     active = {}
     completed = 0
     for event in events:

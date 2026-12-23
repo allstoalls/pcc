@@ -44,6 +44,7 @@ from pcc.frontends.python.py_ast import (
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
+_I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
 
@@ -101,6 +102,35 @@ def prepare_rebound_object_parameters(host, fd, boxed_param_names) -> None:
         # This binding now follows ordinary local assignment/return rules.
         # Lexical parameter shadowing was recorded separately before here.
         host._current_param_names.discard(name)
+
+
+def bind_captured_parameter(host, name: str, initial, initial_is_new: bool, owned: bool) -> None:
+    """Bind a parameter an inner function captures to its cell, a list.
+
+    The cell is this activation's own object: it is an ordinary owned local,
+    released on every exit, and each closure holds its own reference to it.
+    ``initial_is_new`` releases a scalar argument boxed for the cell.
+    """
+    from pcc.frontends.python.codegen.for_loop_lowering import (
+        _for_prepare_owned_object_target,
+        _for_store_owned_target,
+    )
+
+    cell = host.builder.call(
+        host.runtime["py_list_new"], [ir.Constant(_I64, 0)], name=host._fresh(f"{name}.cell"),
+    )
+    host.builder.call(host.runtime["py_list_append"], [cell, initial])
+    if initial_is_new:
+        host._gc_release(initial)
+    cell_ty = ListType(name="list", elem=DynType(name="dyn"))
+    host.env.pop(name, None)
+    if owned:
+        slot = _for_prepare_owned_object_target(host, name, cell_ty)
+        _for_store_owned_target(host, name, slot, cell)
+        return
+    slot = host._alloca_in_entry(_CSTR, name=f"{name}.addr")
+    host.builder.store(cell, slot)
+    host.env[name] = (slot, _CSTR, cell_ty)
 
 
 _UNSAFE_RAW_POINTER_RETURNS = frozenset(
@@ -458,7 +488,8 @@ class OwnershipLoweringMixin:
                 return True
             if self._weakref_call_expr_returns_owned_object(expr):
                 return True
-            if isinstance(expr.func, Name) and expr.func.ident == "__await__":
+            if (isinstance(expr.func, Name)
+                    and expr.func.ident in ("__await__", "__async_iter__", "__async_next__")):
                 return True
             if isinstance(expr_ty, (NoneType, BoolType, IntType, FloatType)):
                 return False

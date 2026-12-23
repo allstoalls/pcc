@@ -1668,10 +1668,6 @@ class CompareMembershipLoweringMixin:
         native_rhs = self._is_native_scalar_type(expr.rhs.ty) and self._expected_scalar_type(expr.rhs) is None
         none_lhs = isinstance(expr.lhs, NoneLit) or isinstance(expr.lhs.ty, NoneType)
         none_rhs = isinstance(expr.rhs, NoneLit) or isinstance(expr.rhs.ty, NoneType)
-        if (native_lhs and none_rhs) or (native_rhs and none_lhs):
-            # The native value can never be literally the py_None pointer.
-            return ir.Constant(_I1, 1 if expr.op == "is not" else 0)
-
         def identity_temp_needs_release(src: Expr, raw: ir.Value) -> bool:
             if not isinstance(raw.type, ir.PointerType):
                 return False
@@ -1685,6 +1681,17 @@ class CompareMembershipLoweringMixin:
             if self._expr_returns_owned_object(src):
                 return True
             return isinstance(src, (IntLit, FloatLit, BoolLit))
+
+        if (native_lhs and none_rhs) or (native_rhs and none_lhs):
+            # The native value can never be literally the py_None pointer.
+            # The operands still run: ``hash(x) is None`` calls __hash__.
+            for operand in (expr.lhs, expr.rhs):
+                if isinstance(operand, (Name, NoneLit, IntLit, FloatLit, BoolLit)):
+                    continue
+                value = self._emit_expr(operand)
+                if identity_temp_needs_release(operand, value):
+                    self._gc_release(value)
+            return ir.Constant(_I1, 1 if expr.op == "is not" else 0)
 
         # Identity consumes the object projection, even when a raw-int
         # scaffold inferred an int-typed operand. Emitting a typed container

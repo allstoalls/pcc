@@ -76,7 +76,7 @@ py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
-py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
+py_stop_iteration_value = extern("py_stop_iteration_value", (c_ptr,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -239,7 +239,7 @@ def py_coroutine_run(coro):
             return null()
         error = py_current_exception()
         if py_exc_matches(error, py_exc_builtin_class(8)) != 0:
-            value = py_exc_get_message(error)
+            value = py_stop_iteration_value(error)
             if ptr_is_null(value):
                 value = global_load_ptr("py_None")
             py_incref(value)
@@ -842,7 +842,7 @@ def _await_iterator(it):
         cur = py_current_exception()
         stop_cls = py_exc_builtin_class(8)  # PY_EXC_STOPITERATION
         if py_exc_matches(cur, stop_cls) != 0:
-            value = py_exc_get_message(cur)
+            value = py_stop_iteration_value(cur)
             if ptr_is_null(value):
                 value = global_load_ptr("py_None")
             py_incref(value)

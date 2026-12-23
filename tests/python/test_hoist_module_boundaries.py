@@ -133,7 +133,9 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +13: the names of a class body that is run with a namespace are read
     # there, and a ``def`` in it makes its function again (GLOBAL_READ,
     # FUNCTION_REDEFINE).
-    assert combined_lines <= 5967
+    # +14: the rename of hoisted names also reaches loop and with targets,
+    # the caught class of a handler and the operands of raise.
+    assert combined_lines <= 5981
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

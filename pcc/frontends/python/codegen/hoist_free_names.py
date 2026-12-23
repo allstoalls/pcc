@@ -43,6 +43,8 @@ SENTINEL_NAMES = (
     "_yield_from",
     "__yield_from__",
     "__await__",
+    "__async_iter__",
+    "__async_next__",
     "_gen_clause",
     "__starred__",
     # dataclasses.replace aliases are lowered as a native

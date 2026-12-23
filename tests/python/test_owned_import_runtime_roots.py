@@ -94,6 +94,15 @@ class ImportMemory(_Memory):
         # Capsule representation itself is separately owned; this boundary
         # validates that import supplies its current, live leased argument.
         self.ns['pcc_py_capsule_get_pointer'] = self.capsule_pointer
+        # Every module here is a plain one: it has no __path__, so the names of
+        # a from-list are not submodules to import.
+        self.ns['_module_attr'] = self.module_attr
+
+    def module_attr(self, module, name):
+        assert isinstance(module, int) or module.alive, 'stale import module'
+        assert self.text(name) == '__path__'
+        self.gate('attribute')
+        return None
 
     def publish_datetime(self, module):
         raise AssertionError('only datetime.datetime_CAPI asks for this capsule')

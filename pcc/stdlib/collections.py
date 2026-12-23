@@ -8,6 +8,12 @@ from __future__ import annotations
 
 from keyword import iskeyword
 
+from pcc.extern import c_int64, c_obj, c_void, extern
+
+# 1 when a match pattern takes the instances of a class for sequences, 2 for
+# mappings (py_match_runtime.py).
+_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
+
 
 def _count_of(item):
     return item[1]
@@ -24,6 +30,9 @@ class OrderedDict(dict):
 
     def copy(self):
         return self.__class__(self)
+
+    def __reduce__(self):
+        return type(self), (), self.__getstate__(), None, iter(self.items())
 
     def __or__(self, other):
         if not isinstance(other, dict):
@@ -70,6 +79,9 @@ class OrderedDict(dict):
 
 
 class defaultdict(dict):
+    # A member of the C type in CPython: instances have no __dict__.
+    __slots__ = ("default_factory",)
+
     def __init__(self, default_factory=None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.default_factory = default_factory
@@ -82,6 +94,13 @@ class defaultdict(dict):
 
     def copy(self):
         return type(self)(self.default_factory, self)
+
+    def __copy__(self):
+        return type(self)(self.default_factory, self)
+
+    def __reduce__(self):
+        args = () if self.default_factory is None else (self.default_factory,)
+        return type(self), args, None, None, iter(self.items())
 
     def __or__(self, other):
         if not isinstance(other, dict):
@@ -121,6 +140,9 @@ class Counter(dict):
 
     def copy(self):
         return self.__class__(self)
+
+    def __reduce__(self):
+        return self.__class__, (dict(self),)
 
     def __delitem__(self, key) -> None:
         if key in self:
@@ -193,6 +215,14 @@ class deque:
     def popleft(self):
         return self._data.pop(0)
 
+    def __getitem__(self, index):
+        if not hasattr(type(index), "__index__"):
+            raise TypeError("sequence index must be integer, not '" + type(index).__name__ + "'")
+        try:
+            return self._data[index]
+        except IndexError:
+            raise IndexError("deque index out of range") from None
+
     def __iter__(self):
         return iter(self._data)
 
@@ -209,6 +239,9 @@ class deque:
         n = n % length
         if n:
             self._data[:] = self._data[-n:] + self._data[:-n]
+
+
+_mark_pattern_kind(deque, 1)
 
 
 class ChainMap:
@@ -270,6 +303,9 @@ class ChainMap:
     @property
     def parents(self):
         return type(self)(*self.maps[1:])
+
+
+_mark_pattern_kind(ChainMap, 2)
 
 
 def _field_getter(index):

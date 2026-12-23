@@ -287,8 +287,10 @@ class AsyncWithLoweringMixin:
             self._slot_call_result_sinks.append((None, enter_root, False))
             # The class of any other context expression is a hint: the live
             # manager's type selects __enter__, as py_context_exit does __exit__.
-            direct = (self._receiver_class_is_proven(ctx_expr)
-                      or self._method_keeps_low_level_abi(enter_info, "__enter__"))
+            # A closure's captures live in the callable that the type holds.
+            direct = (not self.class_lowering.method_name_is_closure(enter_info, "__enter__")
+                      and (self._receiver_class_is_proven(ctx_expr)
+                           or self._method_keeps_low_level_abi(enter_info, "__enter__")))
             try:
                 if direct:
                     self._emit_direct_method_call(

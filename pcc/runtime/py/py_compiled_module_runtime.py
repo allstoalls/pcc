@@ -31,6 +31,7 @@ from pcc.unsafe import (
     memcpy,
     null,
     ptr_add,
+    ptr_eq,
     ptr_is_null,
     store_i8,
     store_i32,
@@ -49,6 +50,7 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
+py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
 py_sys_modules_rollback = extern("py_sys_modules_rollback", (c_ptr,), c_void)
@@ -665,6 +667,24 @@ def py_raise_module_not_found(name, parent) -> None:
     pcc_gc_frame_leave(slots)
     if not ptr_is_null(raised):
         py_raise_owned(raised)
+
+
+@c_abi_export("py_import_error_name")
+def py_import_error_name(name) -> None:
+    """Give the pending ImportError the ``name`` of the module it is about."""
+    if py_err_occurred() == 0:
+        return
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    py_tls_exc_swap_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE))
+    if _import_error_attribute(slots, cstr("name"), name) == 0:
+        py_tls_exc_swap_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE))
+    index: int = 0
+    while index < _MI_COUNT:
+        py_sys_modules_owner_drop(slots, index)
+        index = index + 1
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_export("py_import_from_error")

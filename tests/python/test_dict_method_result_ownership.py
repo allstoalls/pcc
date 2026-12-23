@@ -61,8 +61,10 @@ def test_dynamic_dict_method_results_have_an_owner(method, annotation, site):
     function = _function(text)
     assert "dyn.dict.result" not in function
     assert "dyn.pop.result" not in function
-    # A non-dict receiver loads its method instead of binding it.
-    assert "@py_obj_call_loaded_method(" in function
+    # A non-dict receiver loads its method instead of binding it, and calls it
+    # from the operands' roots, without an argument tuple.
+    assert re.search(r"@py_obj_call_(vector_borrowed_roots|loaded_method_owned_roots)\(", function)
+    assert "@py_tuple_from_owned_roots(" not in function
     assert "@py_obj_getattr(" not in function
     runtime = "py_copy_copy" if method == "copy()" else "py_dict_get"
     assert immediate_store(function, runtime) == 1
@@ -84,12 +86,10 @@ def test_dynamic_dict_method_branches_publish_the_consumer_root(method):
         "    return slot_operand_probe(receiver." + method + ")\n"
     ))
     assert not _calls(function, "py_obj_call_slots")
-    assert len(_calls(function, "py_obj_call_loaded_method")) == 1
-    assert re.search(
-        r"(%[^ ]+) = call ptr \([^\n]*\) @py_obj_call_loaded_method\([^\n]*\)\n"
-        r"\s+store ptr \1, ptr %probe\.operand",
-        function,
-    )
+    # The runtime publishes the generic arm's result into the consumer root.
+    generic = _calls(function, "py_obj_call_loaded_method_owned_roots")
+    assert len(generic) == 1
+    assert "%probe.operand" in _with_slot_origins(function, generic[0])
     runtime = "py_copy_copy" if method == "copy()" else "py_dict_get"
     producer = re.search(
         r"(%[^ ]+) = call ptr[^\n]*@" + runtime
@@ -120,7 +120,7 @@ def test_dict_copy_guard_preserves_all_builtin_container_copy_routes(method):
     )
     expected = (PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_SET) if method == "copy()" else (PY_TYPE_DICT,)
     assert tuple(map(int, tested_tags)) == expected
-    assert "@py_obj_call_loaded_method(" in function
+    assert "@py_obj_call_loaded_method_owned_roots(" in function
 
 
 @pytest.mark.parametrize("method", (
@@ -137,7 +137,7 @@ def test_unsupported_dict_fastpath_shapes_keep_owned_generic_dispatch(method):
         assert "@py_obj_call_slots(" in function
     else:
         assert "@py_obj_load_method(" in function
-        assert "@py_obj_call_loaded_method(" in function
+        assert re.search(r"@py_obj_call_(vector_borrowed_roots|loaded_method_owned_roots)\(", function)
         assert "@py_obj_getattr(" not in function
     assert "@py_obj_call(" not in function
     assert "dyn.dict.result" not in function
@@ -370,7 +370,7 @@ def test_dict_method_result_program_reference_and_emission(method, tmp_path):
     source = _program(method)
     assert_reference_program(source, 'DICT_METHOD_OWNERS_OK\n', tmp_path)
     text = _emit(source)
-    assert "@py_obj_call_loaded_method(" in text
+    assert "@py_obj_call_loaded_method_owned_roots(" in text
     assert "dict.copy.method" in text
     assert "dict.pop.method" in text
     assert "dyn.dict.result" not in text

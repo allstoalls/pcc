@@ -561,6 +561,7 @@ class MethodCallExpressionLoweringMixin:
         if release_receiver:
             self._gc_release(obj_val)
         self._emit_post_call_err_check(span)
+        self._note_owned_dynamic_call_value(result)
         return result
 
     def _release_receiver_if_lookup_failed(
@@ -596,7 +597,6 @@ class MethodCallExpressionLoweringMixin:
         span,
         *,
         attribute_error_span=None,
-        dynamic_result: bool = False,
         release_receiver: bool = False,
     ) -> ir.Value:
         """Positional ``obj.name(args)`` without allocating a bound method.
@@ -635,8 +635,7 @@ class MethodCallExpressionLoweringMixin:
         if release_receiver:
             self._gc_release(obj_val)
         self._emit_post_call_err_check(span)
-        if dynamic_result:
-            self._note_owned_dynamic_call_value(result)
+        self._note_owned_dynamic_call_value(result)
         return result
 
     def _emit_slot_method_call(self, expr, label, receiver_slot=None):
@@ -2044,10 +2043,10 @@ class MethodCallExpressionLoweringMixin:
                     base == "dict" or builtin_exc_tag_or_missing(base) >= 0
                     for base in declared_bases
                 ):
-                    raise L1CodegenError(
-                        "native super().__init__ for a mixed builtin-base MRO "
-                        "requires builtin-base descriptor lookup"
-                    )
+                    # The class after this one in the receiver's MRO decides,
+                    # and a builtin base among them answers from its own
+                    # namespace: only the run-time lookup knows both.
+                    return self._emit_dynamic_super_call(expr, attr.name, from_class, super_args)
             if (
                 from_class is not None
                 and from_class.dynamic_layout

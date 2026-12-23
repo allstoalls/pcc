@@ -61,11 +61,14 @@ from typing import Optional, cast
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BOOL,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
+    PY_TYPE_DICT,
     PY_TYPE_LIST,
+    PY_TYPE_MEMORYVIEW,
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
@@ -90,7 +93,7 @@ from pcc.frontends.python.codegen.class_override_index import (
     class_attribute_names,
     value_binding_names,
 )
-from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
+from pcc.frontends.python.codegen.ownership_lowering import bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_expr
 from pcc.frontends.python.py_ast import (
@@ -158,6 +161,8 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.pipeline_exports import (
+    TYPING_COLLECTIONS_ABC_BASES,
+    module_import_origins,
     dataclass_field_flags,
     dataclass_kw_only,
     dataclass_marker,
@@ -173,7 +178,7 @@ from pcc.frontends.python.codegen.exact_int_lowering import (
     forced_exact_int_local_names,
     mixed_scalar_object_local_names,
 )
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS, builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.module_name_lowering import module_symbol_suffix
@@ -234,11 +239,6 @@ def _classgen_bind_method_arg(
     # compiler-owned receiver and all its other accesses remain direct.
     if ast_arg.name not in boxed_param_names:
         return False
-    cell = parent.builder.call(
-        parent.runtime["py_list_new"],
-        [ir.Constant(_I64, 0)],
-        name=parent._fresh(f"{ast_arg.name}.cell"),
-    )
     initial = marshal.marshal_to_object(
         parent.builder,
         parent.module,
@@ -246,19 +246,10 @@ def _classgen_bind_method_arg(
         ir_arg,
         bind_ty or DynType(name="dyn"),
     )
-    parent.builder.call(
-        parent.runtime["py_list_append"],
-        [cell, initial],
+    bind_captured_parameter(
+        parent, ast_arg.name, initial,
+        not isinstance(ir_ty, ir.PointerType), auto_root_borrowed_params,
     )
-    slot = parent.builder.alloca(_CSTR, name=f"{ast_arg.name}.addr")
-    parent.builder.store(cell, slot)
-    parent.env[ast_arg.name] = (
-        slot,
-        _CSTR,
-        ListType(name="list", elem=DynType(name="dyn")),
-    )
-    if auto_root_borrowed_params:
-        parent._ensure_borrowed_local_gc_root(ast_arg.name, slot, _CSTR)
     return True
 
 
@@ -807,11 +798,50 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
 # self write of one keeps no fixed slot: it goes through the runtime.
 _EXCEPTION_STATE_MEMBERS = ("args", "__cause__", "__context__", "__suppress_context__", "__traceback__")
 
+# The members that some builtin exceptions add (py_exc_has_member). They are in
+# the exception state of a subclass instance as well.
+_OS_ERROR_MEMBERS = ("errno", "strerror", "filename", "filename2", "characters_written")
+_IMPORT_ERROR_MEMBERS = ("name", "path", "name_from", "msg")
+_SYNTAX_ERROR_MEMBERS = ("msg", "filename", "lineno", "offset", "text", "end_lineno", "end_offset",
+                         "print_file_and_line")
+
+
+def _builtin_exception_own_members(tag: int):
+    if tag == 14 or 34 <= tag <= 48:  # OSError and its subclasses
+        return _OS_ERROR_MEMBERS
+    if tag == 20 or tag == 21:  # ImportError, ModuleNotFoundError
+        return _IMPORT_ERROR_MEMBERS
+    if tag == 6:  # AttributeError
+        return ("name", "obj")
+    if tag == 10 or tag == 63:  # NameError, UnboundLocalError
+        return ("name",)
+    if 49 <= tag <= 51:  # SyntaxError, IndentationError, TabError
+        return _SYNTAX_ERROR_MEMBERS
+    if tag == 8:  # StopIteration
+        return ("value",)
+    if tag == 53:  # SystemExit
+        return ("code",)
+    return ()
+
+
+def _is_exception_state_member(classgen, info, name: str) -> bool:
+    """Whether an instance of ``info`` keeps ``name`` in its exception state."""
+    if name in _EXCEPTION_STATE_MEMBERS:
+        return classgen._class_subclasses_exception(info)
+    if (name not in _OS_ERROR_MEMBERS and name not in _IMPORT_ERROR_MEMBERS
+            and name not in _SYNTAX_ERROR_MEMBERS and name not in ("obj", "value", "code")):
+        return False
+    for ancestor in classgen._class_ancestor_names(info):
+        tag = _builtin_exception_tag_for_base_name(ancestor)
+        if tag is not None and name in _builtin_exception_own_members(tag):
+            return True
+    return False
+
 
 def _classgen_direct_field_index(classgen, info, name: str):
     if info is None or name is None:
         return None
-    if name in _EXCEPTION_STATE_MEMBERS and classgen._class_subclasses_exception(info):
+    if _is_exception_state_member(classgen, info, name):
         return None
     if _classgen_has_dynamic_field_layout(classgen, info):
         return None
@@ -2056,23 +2086,6 @@ _CONTAINER_SUBCLASS_RUNTIME_MEMBERS = {
 }
 
 
-# typing's aliases of collections.abc classes: as a base, ``typing.X[...]``
-# (and bare ``typing.X``) contributes the collections.abc class its
-# __mro_entries__ returns.  Only classes pcc's collections.abc provides.
-_TYPING_COLLECTIONS_ABC_BASES = {
-    "typing.Hashable": "Hashable",
-    "typing.Iterable": "Iterable",
-    "typing.Iterator": "Iterator",
-    "typing.Sized": "Sized",
-    "typing.Container": "Container",
-    "typing.Collection": "Collection",
-    "typing.Sequence": "Sequence",
-    "typing.MutableSequence": "MutableSequence",
-    "typing.Mapping": "Mapping",
-    "typing.MutableMapping": "MutableMapping",
-}
-
-
 def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
     return ClassLoweringError(
         "PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class " + repr(class_name)
@@ -2107,41 +2120,6 @@ def _classgen_builtin_type_is_unsubscriptable(ident: str) -> bool:
     if ident in _CLASSGEN_UNSUBSCRIPTABLE_BUILTIN_TYPES:
         return True
     return _builtin_exception_tag_for_base_name(ident) is not None
-
-
-def _classgen_module_import_origins(body) -> dict:
-    """Local name -> (module, attribute) for the imports a module body binds.
-
-    ``attribute`` is "" for ``import module`` bindings. Imports guarded by
-    ``if`` or ``try`` count; a later binding replaces an earlier one.
-    """
-    from pcc.frontends.python.py_ast import Import, ImportFrom
-
-    origins = {}
-    pending = list(body)
-    while pending:
-        stmt = pending.pop(0)
-        if _is_ast_node(stmt, ImportFrom):
-            if stmt.level == 0 and stmt.module:
-                for imported, alias in stmt.names:
-                    origins[alias or imported] = (stmt.module, imported)
-        elif _is_ast_node(stmt, Import):
-            for module_name, alias in stmt.names:
-                if alias:
-                    origins[alias] = (module_name, "")
-                else:
-                    first = module_name.split(".")[0]
-                    origins[first] = (first, "")
-        elif _is_ast_node(stmt, If):
-            pending.extend(stmt.body)
-            pending.extend(stmt.else_body)
-        elif _is_ast_node(stmt, Try):
-            pending.extend(stmt.body)
-            for handler in stmt.handlers:
-                pending.extend(handler.body)
-            pending.extend(stmt.else_body)
-            pending.extend(stmt.finally_body)
-    return origins
 
 
 class ClassLoweringError(Exception):
@@ -2358,6 +2336,8 @@ class ClassLowering:
         # variable names.
         self._base_arr_pool: dict[tuple[str, ...], ir.GlobalVariable] = {}
         self._metaclass_declarations: set[str] = set()
+        # Classes whose own statement gives isinstance() a metaclass to ask.
+        self._asking_declarations: set[str] = set()
         self._class_init_outline_sites: list[tuple[str, str, int, int, int, int, int]] = []
         self._dataclass_init_args = {}
         self._dataclass_specs = {}
@@ -2542,7 +2522,7 @@ class ClassLowering:
         """
         origins = self._module_import_origins
         if origins is None:
-            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            origins = module_import_origins(self.parent.ast_module.body)
             self._module_import_origins = origins
         qualified = ""
         if _is_ast_node(target, Name):
@@ -2672,7 +2652,7 @@ class ClassLowering:
         """
         origins = self._module_import_origins
         if origins is None:
-            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            origins = module_import_origins(self.parent.ast_module.body)
             self._module_import_origins = origins
         ident = ""
         exported = ""
@@ -2718,7 +2698,7 @@ class ClassLowering:
         typing export through a typing import, else ("", "")."""
         origins = self._module_import_origins
         if origins is None:
-            origins = _classgen_module_import_origins(self.parent.ast_module.body)
+            origins = module_import_origins(self.parent.ast_module.body)
             self._module_import_origins = origins
         if _is_ast_node(expr, Name):
             origin = origins.get(expr.ident)
@@ -2838,6 +2818,41 @@ class ClassLowering:
         if expr is None:
             return None
         return expr if self._abc_marker(expr) == "abc.ABCMeta" else None
+
+    def _metaclass_is_abcmeta(self, value) -> bool:
+        """Whether a ``metaclass=`` value is abc.ABCMeta itself, through an
+        import that nothing rebinds. ABCMeta keeps the instance layout and
+        what calling the class returns."""
+        return (self._abc_marker(value) == "abc.ABCMeta"
+                and not (_is_ast_node(value, Name) and value.ident in self.module_value_names()))
+
+    def class_asks_metaclass(self, info: ClassInfo) -> bool:
+        """Whether isinstance() with the class may have to ask a metaclass:
+        its own statement or that of a class above it names one or derives
+        from abc.ABC, or only the run-time bases can tell."""
+        pending = [info]
+        seen = set()
+        module_name = self.parent.ast_module.name
+        native_table = self.parent._native_module_exports
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            if (current.metaclass_name is not None or current.dynamic_layout
+                    or current.name in self._asking_declarations):
+                return True
+            owner = current.owning_module or module_name
+            exports = native_table.get(owner) if native_table else None
+            export = exports.get(current.export_class_name or current.name) if exports else None
+            if export and export.get("asks_metaclass", False):
+                return True
+            for base in current.bases_ast:
+                if _is_ast_node(base, Name):
+                    parent = self.classes.get(base.ident)
+                    if parent is not None:
+                        pending.append(parent)
+        return False
 
     def _class_may_be_abc_managed(self, cd: ClassDef, info: ClassInfo) -> bool:
         """Whether the class statement must run the runtime abc hook.
@@ -2972,8 +2987,7 @@ class ClassLowering:
         builder = self.parent.builder
         root = 0
         value = self._runtime_metaclass_value(cd, info)
-        if (value is not None and self._abc_marker(value) == "abc.ABCMeta"
-                and not (_is_ast_node(value, Name) and value.ident in self.module_value_names())):
+        if value is not None and self._metaclass_is_abcmeta(value):
             root = 1
         names = info.abstract_methods
         current_class = builder.load(class_root, name=self._fresh("abc.class.current"))
@@ -3119,7 +3133,7 @@ class ClassLowering:
         """
         if not (_is_ast_node(target, Name) or _is_ast_node(target, Attr)):
             return None
-        leaf = _TYPING_COLLECTIONS_ABC_BASES.get(self._base_import_qualified(target))
+        leaf = TYPING_COLLECTIONS_ABC_BASES.get(self._base_import_qualified(target))
         if leaf is None:
             return None
         from pcc.frontends.python.py_ast import Import, ImportFrom
@@ -3348,10 +3362,15 @@ class ClassLowering:
         # A later declaration of the same name cannot undo an earlier
         # explicit metaclass. Keep the conservative union, even when the
         # expression could not be resolved to a known metaclass name.
-        for keyword, _value in cd.keywords:
+        for keyword, value in cd.keywords:
             if keyword in ("metaclass", "**"):
-                self._metaclass_declarations.add(cd.name)
+                self._asking_declarations.add(cd.name)
+                if keyword == "**" or not self._metaclass_is_abcmeta(value):
+                    self._metaclass_declarations.add(cd.name)
                 break
+        for base in cd.bases:
+            if self._abc_marker(base) == "abc.ABC":
+                self._asking_declarations.add(cd.name)
 
         # Expanded dataclasses own declaration-order constructor fields.
         # Publishing the initializer after the body must not let earlier
@@ -6841,14 +6860,15 @@ class ClassLowering:
                 raise ClassLoweringError(
                     "native class base 'tuple' is rebound and is not a resolved class"
                 )
-            if (b.ident in ("list", "set")
+            if (b.ident in ("dict", "list", "set")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # The builtin joins native C3 like str and tuple; the class is
-                # marked below so that MRO entry answers from list's or set's
+                # marked below so that MRO entry answers from the builtin's
                 # native namespace and instances keep their own container.
+                container_tag = {"dict": PY_TYPE_DICT, "list": PY_TYPE_LIST, "set": PY_TYPE_SET}[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
-                    [ir.Constant(_I64, PY_TYPE_LIST if b.ident == "list" else PY_TYPE_SET)],
+                    [ir.Constant(_I64, container_tag)],
                     name=self._fresh(f".base.{b.ident}"),
                 ))
                 continue
@@ -6875,22 +6895,37 @@ class ClassLowering:
                     + ", whose native instances have no " + b.ident + " storage"
                 )
             if b.ident in ("str", "tuple") or (
-                    b.ident in ("int", "float", "bytes")
+                    b.ident in ("int", "float", "bytes", "bool", "memoryview")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # Canonical builtin bases participate in native C3 and layout;
                 # an instance keeps its str, tuple, int, float or bytes value
                 # in the appended payload owner. User classes with these
-                # names were resolved above.
+                # names were resolved above. Creating the class raises
+                # TypeError for bool and memoryview, which accept no subclass.
                 base_tag = {
                     "str": PY_TYPE_STR, "tuple": PY_TYPE_TUPLE,
                     "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT,
-                    "bytes": PY_TYPE_BYTES,
+                    "bytes": PY_TYPE_BYTES, "bool": PY_TYPE_BOOL,
+                    "memoryview": PY_TYPE_MEMORYVIEW,
                 }[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
                     [ir.Constant(_I64, base_tag)],
                     name=self._fresh(f".base.{b.ident}"),
                 ))
+                continue
+            if (b.ident in ("range", "slice")
+                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
+                # Neither accepts a subclass: creating the class raises.
+                if b.ident == "slice":
+                    final_base = builder.call(runtime["py_slice_type"], [], name=self._fresh(".base.slice"))
+                else:
+                    final_base = builder.call(
+                        runtime["py_iter_adapter_type"],
+                        [ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"])],
+                        name=self._fresh(".base.range"),
+                    )
+                base_values.append(final_base)
                 continue
             exc_tag = _builtin_exception_tag_for_base_name(b.ident)
             if exc_tag is not None:
@@ -7266,7 +7301,7 @@ class ClassLowering:
         hash_attr = info.class_attr_values.get("__hash__")
         hash_is_none = _is_ast_node(hash_attr, NoneLit)
         eq_clears_hash = (
-            "__eq__" in info.methods
+            ("__eq__" in info.methods or "__eq__" in info.class_attr_values)
             and "__hash__" not in info.methods
             and "__hash__" not in info.class_attr_values
         )
@@ -7277,6 +7312,12 @@ class ClassLowering:
                 runtime["py_class_add_method"],
                 [cls_ptr, self._cname_ptr("__hash__"), none_obj],
             )
+            if eq_clears_hash:
+                # The namespace holds it too, as vars() and Hashable see it.
+                builder.call(
+                    runtime["py_class_setattr_raw"],
+                    [cls_ptr, self._cname_ptr("__hash__"), none_obj],
+                )
         if info.struct_sequence:
             seal = self.parent.module.globals.get("py_class_mark_structseq")
             if seal is None:
@@ -8435,7 +8476,7 @@ class ClassLowering:
 
     def declared_field_index(self, info: ClassInfo, name: str) -> Optional[int]:
         """The slot of ``name`` in the class's own layout, or None."""
-        if name in _EXCEPTION_STATE_MEMBERS and self._class_subclasses_exception(info):
+        if _is_exception_state_member(self, info, name):
             return None
         if _classgen_has_dynamic_field_layout(self, info):
             return None
@@ -8704,8 +8745,7 @@ class ClassLowering:
                     if found is not None:
                         return found
         # Dict-subclass inherited methods (collections.Counter.get, ...) are
-        # not statically declared anywhere — the ``dict`` base is dropped from
-        # the native MRO — but the runtime resolves them per-instance via
+        # not statically declared anywhere, but the runtime resolves them per-instance via
         # py_dict_subclass_getattr. Report them as known-with-no-static-global
         # (``(None, DynType)``) so ``_class_attr_needs_runtime_lookup`` routes
         # ``obj.get(...)`` through py_obj_getattr + py_obj_call instead of
@@ -8951,7 +8991,12 @@ class ClassLowering:
     # ------------------------------------------------------ isinstance
 
     def emit_isinstance(self, obj_val: ir.Value, class_name: str) -> ir.Value:
-        """Emit ``py_isinstance(obj, class_global)`` returning i1."""
+        """Emit ``isinstance(obj, class_global)`` returning i1.
+
+        py_isinstance looks at the object's MRO only. A class whose metaclass
+        may answer (abc.ABCMeta does) goes through the full check, which can
+        run Python code and raise.
+        """
         builder = self.parent.builder
         runtime = self.parent.runtime
         info = self.classes.get(class_name)
@@ -8960,11 +9005,14 @@ class ClassLowering:
                 f"isinstance: class {class_name!r} not found in module"
             )
         cls_ptr = self._load_class_object(info, f".cls.{class_name}")
+        asks_metaclass = self.class_asks_metaclass(info)
         res_i64 = builder.call(
-            runtime["py_isinstance"],
+            runtime["py_obj_isinstance" if asks_metaclass else "py_isinstance"],
             [obj_val, cls_ptr],
             name=self._fresh(f"isinstance.{class_name}"),
         )
+        if asks_metaclass:
+            self.parent._emit_post_call_err_check(None)
         return builder.icmp_signed(
             "!=", res_i64, ir.Constant(_I64, 0), name=self._fresh("isinstance.i1")
         )
@@ -9202,13 +9250,11 @@ class ClassLowering:
     def _class_subclasses_dict(self, info) -> bool:
         """True if ``info`` (transitively) subclasses the builtin ``dict``.
 
-        The frontend drops the ``dict`` base from the native MRO (dict is not a
-        user PyClassObject), so a class such as collections.Counter/OrderedDict/
-        defaultdict is created as a plain instance with no dict item storage or
-        methods. We mark such classes with ``py_class_mark_dict_subclass`` so
-        the runtime routes dict-inherited operations (__setitem__/__getitem__/
-        get/__missing__/__len__/__contains__) to a backing dict. Detection is
-        transitive over user bases: a user class whose base is another
+        Its instances are plain ones with their items in a backing dict.
+        ``py_class_mark_dict_subclass`` marks the class so that the runtime
+        routes dict-inherited operations (__setitem__/__getitem__/get/
+        __missing__/__len__/__contains__) to it. Detection is transitive over
+        user bases: a user class whose base is another
         dict-subclass user class is also a dict-subclass. Works for both local
         classes (AST bases) and extern/cross-module classes (exports registry
         ``base_names``) via :meth:`_class_declared_base_names`."""

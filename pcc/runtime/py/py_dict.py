@@ -128,6 +128,8 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int32)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
@@ -2262,24 +2264,32 @@ def _dict_text_append(buf, pos: int, text) -> int:
 def _dict_raise_sequence_element(element: int, length: int) -> int:
     """CPython's dict_merge_from_seq2 errors for sequence element ``element``.
 
-    A negative ``length`` is an element that is not iterable (TypeError).
+    A negative ``length`` is an element that is not iterable: a TypeError
+    with a note that tells which one.
     """
     buf = stack_alloc(128)
     pos: int = 0
-    tag: int = 2  # ValueError
     if length < 0:
-        tag = 3  # TypeError
-        pos = _dict_text_append(buf, pos, cstr("cannot convert dictionary update sequence element #"))
+        pos = _dict_text_append(buf, pos, cstr("Cannot convert dictionary update sequence element #"))
         pos = _dict_decimal_append(buf, pos, element)
         pos = _dict_text_append(buf, pos, cstr(" to a sequence"))
-    else:
-        pos = _dict_text_append(buf, pos, cstr("dictionary update sequence element #"))
-        pos = _dict_decimal_append(buf, pos, element)
-        pos = _dict_text_append(buf, pos, cstr(" has length "))
-        pos = _dict_decimal_append(buf, pos, length)
-        pos = _dict_text_append(buf, pos, cstr("; 2 is required"))
+        error = py_exc_new(3, cstr("object is not iterable"))  # TypeError
+        notes = py_list_new(0)
+        note = py_str_new(buf, pos)
+        if ptr_is_null(error) == 0 and ptr_is_null(notes) == 0 and ptr_is_null(note) == 0:
+            py_list_append(notes, note)
+            py_obj_setattr(error, cstr("__notes__"), notes)
+        py_decref(note)
+        py_decref(notes)
+        py_raise_owned(error)
+        return -1
+    pos = _dict_text_append(buf, pos, cstr("dictionary update sequence element #"))
+    pos = _dict_decimal_append(buf, pos, element)
+    pos = _dict_text_append(buf, pos, cstr(" has length "))
+    pos = _dict_decimal_append(buf, pos, length)
+    pos = _dict_text_append(buf, pos, cstr("; 2 is required"))
     store_i8(buf, pos, 0)
-    py_raise_owned(py_exc_new(tag, buf))
+    py_raise_owned(py_exc_new(2, buf))  # ValueError
     return -1
 
 
@@ -2643,6 +2653,16 @@ def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only:
 @c_abi_export("py_dict_update_slots")
 def py_dict_update_slots(dict_slot, source_slot) -> int:
     return _dict_slot_update_bound(dict_slot, source_slot, 0, 0)
+
+
+@c_abi_export("py_dict_update_object")
+def py_dict_update_object(dst, src) -> int:
+    """``dst.update(src)`` for borrowed operands: 0, or -1 with an exception."""
+    dst_slot = stack_alloc(C_POINTER_SIZE)
+    src_slot = stack_alloc(C_POINTER_SIZE)
+    store_ptr(dst_slot, 0, dst)
+    store_ptr(src_slot, 0, src)
+    return _dict_slot_update_bound(dst_slot, src_slot, 1, 0)
 
 
 @c_abi_export("py_dict_merge_mapping_slots")

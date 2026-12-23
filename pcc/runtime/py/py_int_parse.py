@@ -12,7 +12,6 @@ from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
-    PYMEMORYVIEWOBJECT_BASE_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -83,6 +82,8 @@ py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_memoryview_is_contiguous = extern("py_memoryview_is_contiguous", (c_ptr,), c_int64)
+py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_bytearray_payload_lock = extern("py_bytearray_payload_lock", (c_ptr,), c_void)
@@ -530,9 +531,8 @@ def _parse_ascii_span(source: c_ptr, length: int, base: int, details: c_ptr):
 def _copy_int_bytes_text(obj, metadata: c_ptr) -> c_ptr:
     """Copy the supported byte buffer layout while its graph is stable.
 
-    The caller owns a counted incoming address lease. A memoryview's backing
-    object may still move, so resolve it only after acquiring the graph lock.
-    Keep the lock through the raw malloc/copy, then release all managed views.
+    The caller owns a counted incoming address lease. Keep the graph lock
+    through the raw malloc/copy, then release all managed views.
     """
     store_i64(metadata, 0, -1)
     store_i64(metadata, 8, 1)
@@ -540,9 +540,6 @@ def _copy_int_bytes_text(obj, metadata: c_ptr) -> c_ptr:
     pcc_py_gc_minor_graph_lock()
     current = obj
     tag: int = py_obj_type_tag(current)
-    while tag == PY_TYPE_MEMORYVIEW:
-        current = pcc_gc_load_ptr(current, ptr_add(current, PYMEMORYVIEWOBJECT_BASE_OFFSET))
-        tag = py_obj_type_tag(current)
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         # A bytearray's length and bytes are one pair under its payload
         # lock; the raw malloc inside it runs no runtime code.
@@ -756,8 +753,15 @@ def py_obj_as_int_object(obj, base: int):
     tag: int = py_obj_type_tag(obj)
     if tag == PY_TYPE_STR:
         return _int_from_text(obj, obj, base)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         return _int_from_bytes_text(obj, base)
+    if tag == PY_TYPE_MEMORYVIEW and py_memoryview_is_contiguous(obj) != 0:
+        copied = py_memoryview_tobytes(obj)
+        if ptr_is_null(copied):
+            return null()
+        parsed = _int_from_bytes_text(copied, base)
+        py_decref(copied)
+        return parsed
     if tag == PY_TYPE_FLOAT:
         # Exact: int(1e20) is 100000000000000000000 (was a saturated i64).
         return py_int_from_f64_exact(py_float_to_f64(obj))

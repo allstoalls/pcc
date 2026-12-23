@@ -43,6 +43,8 @@ SetHandleInformation = extern("SetHandleInformation", (c_ptr, c_int, c_int), c_i
 GetFileType = extern("GetFileType", (c_ptr,), c_int)
 PeekNamedPipe = extern("PeekNamedPipe", (c_ptr, c_ptr, c_int, c_ptr, c_ptr, c_ptr), c_int)
 GetTickCount64 = extern("GetTickCount64", (), c_int64)
+GetProcessTimes = extern("GetProcessTimes", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int)
+GetThreadTimes = extern("GetThreadTimes", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int)
 socket_nonblocking = extern("pcc_win_socket_nonblocking", (c_int64, c_int64), c_int64)
 socket_poll = extern("pcc_win_socket_poll", (c_int64, c_int64, c_int64), c_int64)
 socket_poll_many = extern("pcc_win_socket_poll_many", (c_ptr, c_int64, c_int64), c_int64)
@@ -715,6 +717,24 @@ def clock_gettime(kind: i64, buffer: c_ptr) -> i64:
         frequency: i64 = load_i64(temp, 8)
         seconds = ticks // frequency
         nanos = ((ticks % frequency) * 1000000000) // frequency
+    elif kind == 2 or kind == 3:
+        # Creation, exit, kernel and user FILETIMEs in 100 ns units. The
+        # pseudo-handles -1 and -2 name the current process and thread.
+        times = stack_alloc(32)
+        created = ptr_add(times, 0)
+        exited = ptr_add(times, 8)
+        kernel = ptr_add(times, 16)
+        user = ptr_add(times, 24)
+        ok: i64 = 0
+        if kind == 2:
+            ok = GetProcessTimes(int_to_ptr(-1), created, exited, kernel, user)
+        else:
+            ok = GetThreadTimes(int_to_ptr(-2), created, exited, kernel, user)
+        if ok == 0:
+            return -5
+        ticks: i64 = load_i64(kernel, 0) + load_i64(user, 0)
+        seconds = ticks // 10000000
+        nanos = (ticks % 10000000) * 100
     else:
         return -22
     store_i64(buffer, 0, seconds)

@@ -192,12 +192,13 @@ def object_reduce(obj, proto):
                                 f"not '{type(args).__name__}'")
         else:
             args = _new_arguments(obj)
-    listitems = iter(obj) if isinstance(obj, list) else None
-    dictitems = iter(obj.items()) if isinstance(obj, dict) else None
-    if (args is None and listitems is None and dictitems is None
+    if (args is None and not isinstance(obj, (list, dict))
             and not _has_state(obj)):
         raise _cannot_pickle(obj)
+    # CPython reads the state before it asks for the items.
     state = object_state(obj)
+    listitems = iter(obj) if isinstance(obj, list) else None
+    dictitems = iter(obj.items()) if isinstance(obj, dict) else None
     if kwargs:
         return (copyreg.__newobj_ex__, (cls, args, kwargs), state, listitems,
                 dictitems)

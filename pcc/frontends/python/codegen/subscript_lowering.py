@@ -424,7 +424,7 @@ class SubscriptLoweringMixin:
                     store = "py_list_set_slice"
                 elif isinstance(obj_ty, ByteArrayType):
                     store = "py_bytearray_set_slice"
-                elif isinstance(obj_ty, (ClassType, DynType, NoneType)):
+                elif isinstance(obj_ty, (ClassType, DynType, MemoryViewType, NoneType)):
                     # A NoneType operand is a field that starts as None;
                     # what it holds now answers at run time.
                     store = "py_obj_set_slice"
@@ -749,9 +749,9 @@ class SubscriptLoweringMixin:
             helper = "py_tuple_slice"
         elif isinstance(obj_ty, StrType):
             helper = "py_str_slice"
-        elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+        elif isinstance(obj_ty, (BytesType, ByteArrayType)):
             helper = "py_bytes_slice"
-        elif isinstance(obj_ty, (DynType, ClassType, NoneType)):
+        elif isinstance(obj_ty, (DynType, ClassType, MemoryViewType, NoneType)):
             # py_obj_slice dispatches __getitem__(slice(...)) for user
             # instances (ClassType / dyn instance). A NoneType operand is a
             # field that starts as None and may since hold a list; a real
@@ -926,7 +926,7 @@ class SubscriptLoweringMixin:
             self._emit_post_call_err_check(getattr(expr, "span", None))
             self._gc_release_if_owned(obj, expr.obj)
             return result
-        if (isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType))
+        if (isinstance(obj_ty, (BytesType, ByteArrayType))
                 and isinstance(expr.idx.ty, (IntType, BoolType))):
             idx_obj = self._emit_as_object(expr.idx)
             got = self.builder.call(

@@ -1,15 +1,20 @@
-"""pcc-native ``collections.abc``: abstract base classes for containers.
+"""The abstract base classes of :mod:`collections.abc`.
 
-A class with one or a few characteristic methods (Hashable, Iterable, Sized,
-Callable, ...) accepts every type that defines them, through
-``__subclasshook__``.  Sequence, Mapping, Set and their mutable forms accept
-their subclasses and the types registered with them; the builtin containers
-are registered here.  Each class derives the remaining methods of its
-protocol from the abstract ones.
+isinstance() and issubclass() accept three kinds of class, as in CPython: one
+that inherits from the ABC, one passed to ``register``, and, for the ABCs with
+a ``__subclasshook__``, one that defines the ABC's methods. The other methods
+are the mixins a subclass inherits.
+
+Two things are pcc's own. pcc has no separate mappingproxy type for a class
+namespace, so types.MappingProxyType alone is registered as a Mapping. And the
+namespaces of some builtin types do not list their special methods;
+``_check_methods`` knows those.
 """
 from __future__ import annotations
 
+import sys
 from abc import ABCMeta, abstractmethod
+from types import GenericAlias, MappingProxyType
 
 __all__ = [
     "Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator", "AsyncGenerator",
@@ -19,15 +24,24 @@ __all__ = [
     "Sequence", "MutableSequence", "Buffer",
 ]
 
+_MISSING = object()
 
-class _Missing:
+
+# --- the builtin types without a name of their own ---------------------------
+
+def _plain_function():
     pass
 
 
-_MISSING = _Missing()
+def _plain_generator():
+    yield
 
 
-def _yields():
+async def _plain_coroutine():
+    pass
+
+
+async def _plain_async_generator():
     yield
 
 
@@ -36,61 +50,97 @@ class _WithMethod:
         pass
 
 
-# The special methods of the builtin types that their namespaces, vars(type),
-# do not list yet.
+def _coroutine_type():
+    coroutine = _plain_coroutine()
+    found = type(coroutine)
+    coroutine.close()
+    return found
+
+
+_function = type(_plain_function)
+_method = type(_WithMethod().method)
+_builtin_function = type(len)
+_generator = type(_plain_generator())
+_coroutine = _coroutine_type()
+_async_generator = type(_plain_async_generator())
+
+_dict_keys = type({}.keys())
+_dict_values = type({}.values())
+_dict_items = type({}.items())
+
+_ITERATORS = (
+    type(iter(b"")), type(iter(bytearray())), type(iter({}.keys())),
+    type(iter({}.values())), type(iter({}.items())), type(iter([])),
+    type(iter(reversed([]))), type(iter(range(0))), type(iter(range(1 << 1000))),
+    type(iter(set())), type(iter("")), type(iter(())), type(iter(zip())),
+)
+
+_CONTAINER = ("__len__", "__iter__", "__contains__")
 _ITERATOR = ("__iter__", "__next__")
-_BUILTIN_METHODS = {
-    object: ("__hash__",),
-    dict: ("__reversed__",),
-    bytes: ("__buffer__",),
-    bytearray: ("__buffer__",),
-    memoryview: ("__buffer__",),
-    type: ("__call__",),
-    type(_yields): ("__call__",),
-    type(len): ("__call__",),
-    type(_WithMethod().method): ("__call__",),
-    staticmethod: ("__call__",),
-    type(iter([])): _ITERATOR,
-    type(iter(())): _ITERATOR,
-    type(iter("")): _ITERATOR,
-    type(iter(b"")): _ITERATOR,
-    type(iter(bytearray())): _ITERATOR,
-    type(iter({})): _ITERATOR,
-    type(iter(set())): _ITERATOR,
-    type(iter(range(0))): _ITERATOR,
-    type(reversed([])): _ITERATOR,
-    zip: _ITERATOR,
-    map: _ITERATOR,
-    filter: _ITERATOR,
-    enumerate: _ITERATOR,
-    reversed: _ITERATOR,
-    type(_yields()): _ITERATOR + ("send", "throw", "close"),
-}
-_UNHASHABLE = (list, dict, set, bytearray)
 
 
-def _defines(cls, names):
-    """True when ``cls`` or a base defines every one of ``names``; a name set
-    to None withdraws a protocol that a base supports."""
+def _builtin_methods():
+    """Builtin type -> the special methods its namespace leaves out. A name
+    with "-" in front is one CPython sets to None there."""
+    table = {
+        object: ("__hash__",),
+        type: ("__hash__", "__call__"),
+        type(None): ("__hash__",),
+        complex: ("__hash__",),
+        slice: ("__hash__",),
+        list: _CONTAINER + ("__reversed__", "-__hash__"),
+        dict: _CONTAINER + ("__reversed__", "-__hash__"),
+        set: _CONTAINER + ("-__hash__",),
+        frozenset: _CONTAINER + ("__hash__",),
+        _dict_keys: _CONTAINER + ("__reversed__", "-__hash__"),
+        _dict_items: _CONTAINER + ("__reversed__", "-__hash__"),
+        _dict_values: ("__len__", "__iter__", "__reversed__"),
+        _function: ("__call__",),
+        _method: ("__call__", "__hash__"),
+        _builtin_function: ("__call__", "__hash__"),
+        _generator: _ITERATOR + ("send", "throw", "close"),
+        _coroutine: ("__await__", "send", "throw", "close"),
+        _async_generator: ("__aiter__", "__anext__", "asend", "athrow", "aclose"),
+        map: _ITERATOR,
+        filter: _ITERATOR,
+        zip: _ITERATOR,
+        enumerate: _ITERATOR,
+        reversed: _ITERATOR,
+        staticmethod: ("__call__",),
+    }
+    for iterator in _ITERATORS:
+        if iterator not in table:
+            table[iterator] = _ITERATOR
+    return table
+
+
+_BUILTIN_METHODS = _builtin_methods()
+
+
+def _check_methods(cls, *names):
+    """True when every name is defined for ``cls`` and none is None there."""
     order = cls.__mro__
     for name in names:
-        found = False
         for base in order:
-            namespace = vars(base)
+            namespace = base.__dict__
             if name in namespace:
                 if namespace[name] is None:
                     return NotImplemented
-                found = True
                 break
-            if name == "__hash__" and base in _UNHASHABLE:
+            builtin = _BUILTIN_METHODS.get(base, ())
+            if name in builtin:
+                break
+            if "-" + name in builtin:
                 return NotImplemented
-            if name in _BUILTIN_METHODS.get(base, ()):
-                found = True
+            if name in _ITERATOR and base.__module__ == "_io":
+                # The builtin file types.
                 break
-        if not found:
+        else:
             return NotImplemented
     return True
 
+
+# --- one method, or a few ----------------------------------------------------
 
 class Hashable(metaclass=ABCMeta):
     __slots__ = ()
@@ -100,9 +150,9 @@ class Hashable(metaclass=ABCMeta):
         return 0
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Hashable:
-            return _defines(C, ("__hash__",))
+            return _check_methods(subclass, "__hash__")
         return NotImplemented
 
 
@@ -114,10 +164,23 @@ class Awaitable(metaclass=ABCMeta):
         yield
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Awaitable:
-            return _defines(C, ("__await__",))
+            return _check_methods(subclass, "__await__")
         return NotImplemented
+
+    __class_getitem__ = classmethod(GenericAlias)
+
+
+def _raise_thrown(typ, val, tb):
+    """What throw() without a handler does with its arguments."""
+    if val is None:
+        if tb is None:
+            raise typ
+        val = typ()
+    if tb is not None:
+        val = val.with_traceback(tb)
+    raise val
 
 
 class Coroutine(Awaitable):
@@ -125,24 +188,16 @@ class Coroutine(Awaitable):
 
     @abstractmethod
     def send(self, value):
-        """Send a value into the coroutine; return the next yielded value or
-        raise StopIteration."""
+        """Resume with ``value``; return the next yielded value."""
         raise StopIteration
 
     @abstractmethod
     def throw(self, typ, val=None, tb=None):
-        """Raise an exception in the coroutine; return the next yielded value
-        or raise StopIteration."""
-        if val is None:
-            if tb is None:
-                raise typ
-            val = typ()
-        if tb is not None:
-            val = val.with_traceback(tb)
-        raise val
+        """Raise an exception where the coroutine is suspended."""
+        _raise_thrown(typ, val, tb)
 
     def close(self):
-        """Raise GeneratorExit inside the coroutine."""
+        """Raise GeneratorExit where the coroutine is suspended."""
         try:
             self.throw(GeneratorExit)
         except (GeneratorExit, StopIteration):
@@ -151,9 +206,9 @@ class Coroutine(Awaitable):
             raise RuntimeError("coroutine ignored GeneratorExit")
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Coroutine:
-            return _defines(C, ("__await__", "send", "throw", "close"))
+            return _check_methods(subclass, "__await__", "send", "throw", "close")
         return NotImplemented
 
 
@@ -165,10 +220,12 @@ class AsyncIterable(metaclass=ABCMeta):
         return AsyncIterator()
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is AsyncIterable:
-            return _defines(C, ("__aiter__",))
+            return _check_methods(subclass, "__aiter__")
         return NotImplemented
+
+    __class_getitem__ = classmethod(GenericAlias)
 
 
 class AsyncIterator(AsyncIterable):
@@ -176,16 +233,16 @@ class AsyncIterator(AsyncIterable):
 
     @abstractmethod
     async def __anext__(self):
-        """Return the next item or raise StopAsyncIteration when exhausted."""
+        """Return the next item or raise StopAsyncIteration."""
         raise StopAsyncIteration
 
     def __aiter__(self):
         return self
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is AsyncIterator:
-            return _defines(C, ("__anext__", "__aiter__"))
+            return _check_methods(subclass, "__anext__", "__aiter__")
         return NotImplemented
 
 
@@ -193,29 +250,21 @@ class AsyncGenerator(AsyncIterator):
     __slots__ = ()
 
     async def __anext__(self):
-        """Return the next item or raise StopAsyncIteration when exhausted."""
+        """Return the next item or raise StopAsyncIteration."""
         return await self.asend(None)
 
     @abstractmethod
     async def asend(self, value):
-        """Send a value into the asynchronous generator; return the next
-        yielded value or raise StopAsyncIteration."""
+        """Resume with ``value``; return the next yielded value."""
         raise StopAsyncIteration
 
     @abstractmethod
     async def athrow(self, typ, val=None, tb=None):
-        """Raise an exception in the asynchronous generator; return the next
-        yielded value or raise StopAsyncIteration."""
-        if val is None:
-            if tb is None:
-                raise typ
-            val = typ()
-        if tb is not None:
-            val = val.with_traceback(tb)
-        raise val
+        """Raise an exception where the generator is suspended."""
+        _raise_thrown(typ, val, tb)
 
     async def aclose(self):
-        """Raise GeneratorExit inside the asynchronous generator."""
+        """Raise GeneratorExit where the generator is suspended."""
         try:
             await self.athrow(GeneratorExit)
         except (GeneratorExit, StopAsyncIteration):
@@ -224,9 +273,9 @@ class AsyncGenerator(AsyncIterator):
             raise RuntimeError("asynchronous generator ignored GeneratorExit")
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is AsyncGenerator:
-            return _defines(C, ("__aiter__", "__anext__", "asend", "athrow", "aclose"))
+            return _check_methods(subclass, "__aiter__", "__anext__", "asend", "athrow", "aclose")
         return NotImplemented
 
 
@@ -239,10 +288,12 @@ class Iterable(metaclass=ABCMeta):
             yield None
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Iterable:
-            return _defines(C, ("__iter__",))
+            return _check_methods(subclass, "__iter__")
         return NotImplemented
+
+    __class_getitem__ = classmethod(GenericAlias)
 
 
 class Iterator(Iterable):
@@ -250,16 +301,16 @@ class Iterator(Iterable):
 
     @abstractmethod
     def __next__(self):
-        """Return the next item or raise StopIteration when exhausted."""
+        """Return the next item or raise StopIteration."""
         raise StopIteration
 
     def __iter__(self):
         return self
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Iterator:
-            return _defines(C, ("__iter__", "__next__"))
+            return _check_methods(subclass, "__iter__", "__next__")
         return NotImplemented
 
 
@@ -272,9 +323,9 @@ class Reversible(Iterable):
             yield None
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Reversible:
-            return _defines(C, ("__reversed__", "__iter__"))
+            return _check_methods(subclass, "__reversed__", "__iter__")
         return NotImplemented
 
 
@@ -282,29 +333,21 @@ class Generator(Iterator):
     __slots__ = ()
 
     def __next__(self):
-        """Return the next item or raise StopIteration when exhausted."""
+        """Return the next item or raise StopIteration."""
         return self.send(None)
 
     @abstractmethod
     def send(self, value):
-        """Send a value into the generator; return the next yielded value or
-        raise StopIteration."""
+        """Resume with ``value``; return the next yielded value."""
         raise StopIteration
 
     @abstractmethod
     def throw(self, typ, val=None, tb=None):
-        """Raise an exception in the generator; return the next yielded value
-        or raise StopIteration."""
-        if val is None:
-            if tb is None:
-                raise typ
-            val = typ()
-        if tb is not None:
-            val = val.with_traceback(tb)
-        raise val
+        """Raise an exception where the generator is suspended."""
+        _raise_thrown(typ, val, tb)
 
     def close(self):
-        """Raise GeneratorExit inside the generator."""
+        """Raise GeneratorExit where the generator is suspended."""
         try:
             self.throw(GeneratorExit)
         except (GeneratorExit, StopIteration):
@@ -313,9 +356,9 @@ class Generator(Iterator):
             raise RuntimeError("generator ignored GeneratorExit")
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Generator:
-            return _defines(C, ("__iter__", "__next__", "send", "throw", "close"))
+            return _check_methods(subclass, "__iter__", "__next__", "send", "throw", "close")
         return NotImplemented
 
 
@@ -327,9 +370,9 @@ class Sized(metaclass=ABCMeta):
         return 0
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Sized:
-            return _defines(C, ("__len__",))
+            return _check_methods(subclass, "__len__")
         return NotImplemented
 
 
@@ -337,23 +380,25 @@ class Container(metaclass=ABCMeta):
     __slots__ = ()
 
     @abstractmethod
-    def __contains__(self, x):
+    def __contains__(self, value):
         return False
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Container:
-            return _defines(C, ("__contains__",))
+            return _check_methods(subclass, "__contains__")
         return NotImplemented
+
+    __class_getitem__ = classmethod(GenericAlias)
 
 
 class Collection(Sized, Iterable, Container):
     __slots__ = ()
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Collection:
-            return _defines(C, ("__len__", "__iter__", "__contains__"))
+            return _check_methods(subclass, "__len__", "__iter__", "__contains__")
         return NotImplemented
 
 
@@ -365,10 +410,49 @@ class Buffer(metaclass=ABCMeta):
         raise NotImplementedError
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Buffer:
-            return _defines(C, ("__buffer__",))
+            return _check_methods(subclass, "__buffer__")
         return NotImplemented
+
+
+def _is_parameter_expression(value):
+    """Whether a value stands for a whole parameter list: ``...``, a list, a
+    ParamSpec or typing.Concatenate."""
+    if value is Ellipsis or isinstance(value, list):
+        return True
+    kind = type(value)
+    return kind.__module__ == "typing" and kind.__name__ in ("ParamSpec", "_ConcatenateGenericAlias")
+
+
+class _CallableAlias(GenericAlias):
+    """``Callable[[int, str], float]``, whose ``__args__`` is flat."""
+
+    def __init__(self, origin, args):
+        if not (isinstance(args, tuple) and len(args) == 2):
+            raise TypeError("Callable must be used as Callable[[arg, ...], result].")
+        parameters, result = args
+        if isinstance(parameters, (tuple, list)):
+            args = (*parameters, result)
+        elif not _is_parameter_expression(parameters):
+            raise TypeError(f"Expected a list of types, an ellipsis, ParamSpec, or Concatenate. Got {parameters}")
+        super().__init__(origin, args)
+
+    def __getitem__(self, items):
+        flat = super().__getitem__(items).__args__
+        if isinstance(flat[0], (tuple, list)):
+            return _CallableAlias(Callable, flat)
+        return _CallableAlias(Callable, (flat[:-1], flat[-1]))
+
+    def __repr__(self):
+        args = self.__args__
+        text = super().__repr__()
+        if len(args) == 2 and _is_parameter_expression(args[0]):
+            return text
+        opening = text.index("[")
+        last = GenericAlias(Callable, (args[-1],)).__repr__()[opening + 1:]
+        inner = GenericAlias(Callable, args[:-1]).__repr__()[opening + 1:-1] if len(args) > 1 else ""
+        return text[:opening] + "[[" + inner + "], " + last
 
 
 class Callable(metaclass=ABCMeta):
@@ -379,19 +463,20 @@ class Callable(metaclass=ABCMeta):
         return False
 
     @classmethod
-    def __subclasshook__(cls, C):
+    def __subclasshook__(cls, subclass):
         if cls is Callable:
-            return _defines(C, ("__call__",))
+            return _check_methods(subclass, "__call__")
         return NotImplemented
 
+    __class_getitem__ = classmethod(_CallableAlias)
+
+
+# --- sets --------------------------------------------------------------------
 
 class Set(Collection):
-    """A finite, iterable container without duplicates: the comparisons and
-    the binary operations follow from __contains__, __iter__ and __len__.
-
-    A subclass whose constructor does not take an iterable overrides
-    ``_from_iterable``, which builds the results.
-    """
+    """A finite set: ``__contains__``, ``__iter__`` and ``__len__`` give the
+    comparisons and the operators. An operator builds its result with
+    ``_from_iterable``, which a class with another constructor overrides."""
 
     __slots__ = ()
 
@@ -400,8 +485,8 @@ class Set(Collection):
             return NotImplemented
         if len(self) > len(other):
             return False
-        for elem in self:
-            if elem not in other:
+        for item in self:
+            if item not in other:
                 return False
         return True
 
@@ -420,8 +505,8 @@ class Set(Collection):
             return NotImplemented
         if len(self) < len(other):
             return False
-        for elem in other:
-            if elem not in self:
+        for item in other:
+            if item not in self:
                 return False
         return True
 
@@ -431,30 +516,27 @@ class Set(Collection):
         return len(self) == len(other) and self.__le__(other)
 
     @classmethod
-    def _from_iterable(cls, it):
-        """The set of the values of ``it``, as an instance of the class."""
-        return cls(it)
+    def _from_iterable(cls, items):
+        return cls(items)
 
     def __and__(self, other):
         if not isinstance(other, Iterable):
             return NotImplemented
-        return self._from_iterable([value for value in other if value in self])
+        return self._from_iterable(item for item in other if item in self)
 
     __rand__ = __and__
 
     def isdisjoint(self, other):
-        """Return True if two sets have a null intersection."""
-        for value in other:
-            if value in self:
+        """Whether the two have no item in common."""
+        for item in other:
+            if item in self:
                 return False
         return True
 
     def __or__(self, other):
         if not isinstance(other, Iterable):
             return NotImplemented
-        values = [value for value in self]
-        values.extend(other)
-        return self._from_iterable(values)
+        return self._from_iterable(item for items in (self, other) for item in items)
 
     __ror__ = __or__
 
@@ -463,14 +545,14 @@ class Set(Collection):
             if not isinstance(other, Iterable):
                 return NotImplemented
             other = self._from_iterable(other)
-        return self._from_iterable([value for value in self if value not in other])
+        return self._from_iterable(item for item in self if item not in other)
 
     def __rsub__(self, other):
         if not isinstance(other, Set):
             if not isinstance(other, Iterable):
                 return NotImplemented
             other = self._from_iterable(other)
-        return self._from_iterable([value for value in other if value not in self])
+        return self._from_iterable(item for item in other if item not in self)
 
     def __xor__(self, other):
         if not isinstance(other, Set):
@@ -482,80 +564,144 @@ class Set(Collection):
     __rxor__ = __xor__
 
     def _hash(self):
-        """A hash of the elements, whatever their order, equal to the hash of
-        the frozenset with the same elements."""
-        return hash(frozenset(self))
+        """The hash of the items, equal to that of a frozenset of them. A
+        set type is not hashable on its own: one that never changes can
+        define ``__hash__`` with this."""
+        largest = sys.maxsize
+        mask = 2 * largest + 1
+        result = (1927868237 * (len(self) + 1)) & mask
+        for item in self:
+            one = hash(item)
+            result ^= (one ^ (one << 16) ^ 89869747) * 3644798167
+            result &= mask
+        result ^= (result >> 11) ^ (result >> 25)
+        result = (result * 69069 + 907133923) & mask
+        if result > largest:
+            result -= mask + 1
+        if result == -1:
+            result = 590923713
+        return result
 
 
 class MutableSet(Set):
-    """A Set with add() and discard()."""
+    """A set that ``add`` and ``discard`` change."""
 
     __slots__ = ()
 
     @abstractmethod
     def add(self, value):
-        """Add an element."""
+        """Add an item."""
         raise NotImplementedError
 
     @abstractmethod
     def discard(self, value):
-        """Remove an element. Do not raise an exception if absent."""
+        """Remove an item if it is there."""
         raise NotImplementedError
 
     def remove(self, value):
-        """Remove an element. If not a member, raise a KeyError."""
+        """Remove an item; KeyError if it is not there."""
         if value not in self:
             raise KeyError(value)
         self.discard(value)
 
     def pop(self):
-        """Return the popped value. Raise KeyError if empty."""
-        it = iter(self)
+        """Remove and return some item; KeyError when empty."""
+        items = iter(self)
         try:
-            value = next(it)
+            value = next(items)
         except StopIteration:
             raise KeyError from None
         self.discard(value)
         return value
 
     def clear(self):
-        """Remove every element."""
+        """Remove every item."""
         try:
             while True:
                 self.pop()
         except KeyError:
             pass
 
-    def __ior__(self, it):
-        for value in it:
+    def __ior__(self, items):
+        for value in items:
             self.add(value)
         return self
 
-    def __iand__(self, it):
-        for value in self - it:
+    def __iand__(self, items):
+        for value in self - items:
             self.discard(value)
         return self
 
-    def __ixor__(self, it):
-        if it is self:
-            self.clear()
-            return self
-        if not isinstance(it, Set):
-            it = self._from_iterable(it)
-        for value in it:
-            if value in self:
-                self.discard(value)
-            else:
-                self.add(value)
-        return self
-
-    def __isub__(self, it):
-        if it is self:
+    def __ixor__(self, items):
+        if items is self:
             self.clear()
         else:
-            for value in it:
+            if not isinstance(items, Set):
+                items = self._from_iterable(items)
+            for value in items:
+                if value in self:
+                    self.discard(value)
+                else:
+                    self.add(value)
+        return self
+
+    def __isub__(self, items):
+        if items is self:
+            self.clear()
+        else:
+            for value in items:
                 self.discard(value)
         return self
+
+
+# --- mappings ----------------------------------------------------------------
+
+class Mapping(Collection):
+    """Keys to values: ``__getitem__``, ``__iter__`` and ``__len__`` give the
+    rest."""
+
+    __slots__ = ()
+
+    # A match pattern takes the instances for mappings.
+    __abc_tpflags__ = 1 << 6
+
+    @abstractmethod
+    def __getitem__(self, key):
+        raise KeyError
+
+    def get(self, key, default=None):
+        """``self[key]``, or ``default`` when the key is missing."""
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __contains__(self, key):
+        try:
+            self[key]
+        except KeyError:
+            return False
+        else:
+            return True
+
+    def keys(self):
+        """A set-like view of the keys."""
+        return KeysView(self)
+
+    def items(self):
+        """A set-like view of the (key, value) pairs."""
+        return ItemsView(self)
+
+    def values(self):
+        """A view of the values."""
+        return ValuesView(self)
+
+    def __eq__(self, other):
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return dict(self.items()) == dict(other.items())
+
+    __reversed__ = None
 
 
 class MappingView(Sized):
@@ -570,13 +716,15 @@ class MappingView(Sized):
     def __repr__(self):
         return f"{self.__class__.__name__}({self._mapping!r})"
 
+    __class_getitem__ = classmethod(GenericAlias)
+
 
 class KeysView(MappingView, Set):
     __slots__ = ()
 
     @classmethod
-    def _from_iterable(cls, it):
-        return set(it)
+    def _from_iterable(cls, items):
+        return set(items)
 
     def __contains__(self, key):
         return key in self._mapping
@@ -589,16 +737,17 @@ class ItemsView(MappingView, Set):
     __slots__ = ()
 
     @classmethod
-    def _from_iterable(cls, it):
-        return set(it)
+    def _from_iterable(cls, items):
+        return set(items)
 
     def __contains__(self, item):
         key, value = item
         try:
-            stored = self._mapping[key]
+            found = self._mapping[key]
         except KeyError:
             return False
-        return stored is value or stored == value
+        else:
+            return found is value or found == value
 
     def __iter__(self):
         for key in self._mapping:
@@ -610,8 +759,8 @@ class ValuesView(MappingView, Collection):
 
     def __contains__(self, value):
         for key in self._mapping:
-            stored = self._mapping[key]
-            if stored is value or stored == value:
+            found = self._mapping[key]
+            if found is value or found == value:
                 return True
         return False
 
@@ -620,52 +769,8 @@ class ValuesView(MappingView, Collection):
             yield self._mapping[key]
 
 
-class Mapping(Collection):
-    """A container of key/value pairs: everything follows from __getitem__,
-    __iter__ and __len__."""
-
-    __slots__ = ()
-
-    @abstractmethod
-    def __getitem__(self, key):
-        raise KeyError
-
-    def get(self, key, default=None):
-        """D.get(k[,d]) -> D[k] if k in D, else d.  d defaults to None."""
-        try:
-            return self[key]
-        except KeyError:
-            return default
-
-    def __contains__(self, key):
-        try:
-            self[key]
-        except KeyError:
-            return False
-        return True
-
-    def keys(self):
-        """D.keys() -> a set-like object providing a view on D's keys"""
-        return KeysView(self)
-
-    def items(self):
-        """D.items() -> a set-like object providing a view on D's items"""
-        return ItemsView(self)
-
-    def values(self):
-        """D.values() -> an object providing a view on D's values"""
-        return ValuesView(self)
-
-    def __eq__(self, other):
-        if not isinstance(other, Mapping):
-            return NotImplemented
-        return dict(self.items()) == dict(other.items())
-
-    __reversed__ = None
-
-
 class MutableMapping(Mapping):
-    """A Mapping with __setitem__ and __delitem__."""
+    """A mapping that ``__setitem__`` and ``__delitem__`` change."""
 
     __slots__ = ()
 
@@ -678,21 +783,20 @@ class MutableMapping(Mapping):
         raise KeyError
 
     def pop(self, key, default=_MISSING):
-        """D.pop(k[,d]) -> v, remove specified key and return the corresponding
-        value.  If key is not found, d is returned if given, otherwise KeyError
-        is raised."""
+        """Remove a key and return its value. A missing key gives ``default``,
+        or KeyError without one."""
         try:
             value = self[key]
         except KeyError:
             if default is _MISSING:
                 raise
             return default
-        del self[key]
-        return value
+        else:
+            del self[key]
+            return value
 
     def popitem(self):
-        """D.popitem() -> (k, v), remove and return some (key, value) pair as
-        a 2-tuple; but raise KeyError if D is empty."""
+        """Remove and return some (key, value) pair; KeyError when empty."""
         try:
             key = next(iter(self))
         except StopIteration:
@@ -702,7 +806,7 @@ class MutableMapping(Mapping):
         return key, value
 
     def clear(self):
-        """D.clear() -> None.  Remove all items from D."""
+        """Remove every key."""
         try:
             while True:
                 self.popitem()
@@ -710,7 +814,8 @@ class MutableMapping(Mapping):
             pass
 
     def update(self, other=(), /, **kwds):
-        """D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F."""
+        """Set the pairs of a mapping, of an object with keys(), or of an
+        iterable of pairs, and then those given as keywords."""
         if isinstance(other, Mapping):
             for key in other:
                 self[key] = other[key]
@@ -724,7 +829,7 @@ class MutableMapping(Mapping):
             self[key] = value
 
     def setdefault(self, key, default=None):
-        """D.setdefault(k[,d]) -> D.get(k,d), also set D[k]=d if k not in D"""
+        """``self[key]``, setting it to ``default`` first when missing."""
         try:
             return self[key]
         except KeyError:
@@ -732,11 +837,15 @@ class MutableMapping(Mapping):
         return default
 
 
+# --- sequences ---------------------------------------------------------------
+
 class Sequence(Reversible, Collection):
-    """A container indexed by integers: everything follows from __getitem__
-    and __len__."""
+    """Items by position: ``__getitem__`` and ``__len__`` give the rest."""
 
     __slots__ = ()
+
+    # A match pattern takes the instances for sequences.
+    __abc_tpflags__ = 1 << 5
 
     @abstractmethod
     def __getitem__(self, index):
@@ -763,8 +872,7 @@ class Sequence(Reversible, Collection):
             yield self[index]
 
     def index(self, value, start=0, stop=None):
-        """S.index(value, [start, [stop]]) -> integer -- return first index of
-        value.  Raises ValueError if the value is not present."""
+        """The first position of ``value``; ValueError if it is not there."""
         if start is not None and start < 0:
             start = max(len(self) + start, 0)
         if stop is not None and stop < 0:
@@ -781,7 +889,7 @@ class Sequence(Reversible, Collection):
         raise ValueError
 
     def count(self, value):
-        """S.count(value) -> integer -- return number of occurrences of value"""
+        """How many items equal ``value``."""
         total = 0
         for item in self:
             if item is value or item == value:
@@ -790,7 +898,7 @@ class Sequence(Reversible, Collection):
 
 
 class MutableSequence(Sequence):
-    """A Sequence with __setitem__, __delitem__ and insert()."""
+    """A sequence that ``__setitem__``, ``__delitem__`` and ``insert`` change."""
 
     __slots__ = ()
 
@@ -804,15 +912,15 @@ class MutableSequence(Sequence):
 
     @abstractmethod
     def insert(self, index, value):
-        """S.insert(index, value) -- insert value before index"""
+        """Insert ``value`` before position ``index``."""
         raise IndexError
 
     def append(self, value):
-        """S.append(value) -- append value to the end of the sequence"""
+        """Add ``value`` at the end."""
         self.insert(len(self), value)
 
     def clear(self):
-        """S.clear() -> None -- remove all items from S"""
+        """Remove every item."""
         try:
             while True:
                 self.pop()
@@ -820,32 +928,27 @@ class MutableSequence(Sequence):
             pass
 
     def reverse(self):
-        """S.reverse() -- reverse *IN PLACE*"""
+        """Reverse the order in place."""
         size = len(self)
         for index in range(size // 2):
             other = size - index - 1
-            value = self[index]
-            self[index] = self[other]
-            self[other] = value
+            self[index], self[other] = self[other], self[index]
 
     def extend(self, values):
-        """S.extend(iterable) -- extend sequence by appending elements from
-        the iterable"""
+        """Add every item of an iterable at the end."""
         if values is self:
             values = list(values)
         for value in values:
             self.append(value)
 
     def pop(self, index=-1):
-        """S.pop([index]) -> item -- remove and return item at index (default
-        last).  Raise IndexError if list is empty or index is out of range."""
+        """Remove and return the item at ``index``, by default the last."""
         value = self[index]
         del self[index]
         return value
 
     def remove(self, value):
-        """S.remove(value) -- remove first occurrence of value.  Raise
-        ValueError if the value is not present."""
+        """Remove the first item equal to ``value``."""
         del self[self.index(value)]
 
     def __iadd__(self, values):
@@ -853,15 +956,27 @@ class MutableSequence(Sequence):
         return self
 
 
+# --- the builtin types -------------------------------------------------------
+
+Coroutine.register(_coroutine)
+AsyncGenerator.register(_async_generator)
+for _iterator in _ITERATORS:
+    Iterator.register(_iterator)
+del _iterator
+Generator.register(_generator)
+Set.register(frozenset)
+MutableSet.register(set)
+Mapping.register(MappingProxyType)
+if "_pcc_frozendict" in sys.modules:
+    Mapping.register(sys.modules["_pcc_frozendict"].frozendict)
+MutableMapping.register(dict)
+KeysView.register(_dict_keys)
+ItemsView.register(_dict_items)
+ValuesView.register(_dict_values)
 Sequence.register(tuple)
 Sequence.register(str)
-Sequence.register(range)
 Sequence.register(bytes)
+Sequence.register(range)
 Sequence.register(memoryview)
 MutableSequence.register(list)
 MutableSequence.register(bytearray)
-Set.register(frozenset)
-MutableSet.register(set)
-MutableMapping.register(dict)
-# A dictionary view is a plain list here, and no list is a Set or a view:
-# KeysView, ItemsView and ValuesView accept their own subclasses only.

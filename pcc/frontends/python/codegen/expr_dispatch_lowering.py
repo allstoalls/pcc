@@ -752,10 +752,13 @@ class ExprDispatchLoweringMixin:
                 return cell_value
             if self._generator_ctx_stack:
                 sentinel = self._yield_sentinel_call(expr)
-                if sentinel is not None and sentinel[0] == "yield":
+                if sentinel is not None:
                     # Yield is an expression in every Python expression
                     # position, including an except-clause class selector.
-                    sent = self._emit_generator_yield_expr(sentinel[1])
+                    if sentinel[0] == "yield":
+                        sent = self._emit_generator_yield_expr(sentinel[1])
+                    else:
+                        sent = self._emit_generator_yield_from_expr(sentinel[1])
                     self._note_owned_object_value(sent)
                     return sent
             str_default_cell = str_default_cell_ref(expr)

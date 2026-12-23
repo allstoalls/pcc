@@ -513,6 +513,10 @@ def test_generator_method_owned_result_ir(tmp_path, monkeypatch, target):
     from tests.owned_ir_validation import verify_ir_text
 
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    # The checks follow the result into an owned argument tuple, which calls
+    # the tuple-free entries do not take (over eight operands, keywords) build.
+    monkeypatch.setenv("PCC_VECTOR_VALUES", "0")
+    monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS", "0")
     source = tmp_path / "generator_method_owner.py"
     source.write_text(PROGRAM)
     output = source.with_suffix(".ll")

@@ -268,6 +268,57 @@ def test_get_stats_has_required_keys(tmp_path):
     ]
 
 
+def test_get_stats_counts_collections_by_generation(tmp_path):
+    """gc.collect(n) counts for generation n and automatic collections for
+    the generation they examine, with what they collected and how long."""
+    result = _compile_and_run(tmp_path, """
+        import gc
+
+        class Node:
+            pass
+
+        def cycles(count):
+            for _ in range(count):
+                node = Node()
+                node.me = node
+
+        def change(before):
+            return [
+                {key: new[key] - old[key] for key in old}
+                for old, new in zip(before, gc.get_stats())
+            ]
+
+        def main() -> None:
+            gc.collect()
+            gc.disable()
+            for generation in (0, 1, 2):
+                before = gc.get_stats()
+                cycles(100)
+                collected = gc.collect(generation)
+                rows = change(before)
+                print([row["collections"] for row in rows], collected >= 100,
+                      rows[generation]["collected"] == collected,
+                      rows[generation]["candidates"] >= collected,
+                      rows[generation]["duration"] > 0.0,
+                      sum(row["uncollectable"] for row in rows))
+            gc.enable()
+            before = gc.get_stats()
+            cycles(100000)
+            rows = change(before)
+            print(rows[0]["collections"] > 10, rows[0]["duration"] > 0.0,
+                  sum(row["collected"] for row in rows) > 80000)
+
+        if __name__ == "__main__":
+            main()
+        """)
+    assert result.stdout.strip().split("\n") == [
+        "[1, 0, 0] True True True True 0",
+        "[0, 1, 0] True True True True 0",
+        "[0, 0, 1] True True True True 0",
+        "True True True",
+    ], result.stderr
+
+
 def test_gc_results_are_operands_directly(tmp_path):
     """Each gc.* result can be compared or passed on without a name."""
     result = _compile_and_run(tmp_path, """
