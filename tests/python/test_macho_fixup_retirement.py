@@ -193,8 +193,8 @@ def test_old_slots_retire_during_conversion_and_segments_before_later_work(tmp_p
             assert all(parent["seg_fixups"][key] == [] for key in parent["seg_infos"])
             assert parent["fixups"]
             segments.append(parent["seg_index"])
-        elif format == "<7I" and frame.f_code is macho_exec._prepare_executable_image.__code__:
-            parent = frame.f_locals
+        elif format == "<7I" and frame.f_code is macho_exec._chained_fixups.__code__:
+            parent = frame.f_back.f_locals
             assert parent["seg_fixups"] == {}
             assert parent["fixups"] is None
             final.append(True)

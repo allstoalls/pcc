@@ -54,6 +54,12 @@ def _function(name, namespace, source=SOURCE):
     return namespace[name]
 
 
+@pytest.fixture(autouse=True)
+def _ordinary_link(monkeypatch):
+    """These tests are about the ordinary link, which a prelinked runtime skips."""
+    monkeypatch.setenv("PCC_RUNTIME_LINK_CACHE_DIR", "off")
+
+
 def _stub(monkeypatch, name, **attrs):
     module = types.ModuleType(name)
     vars(module).update(attrs)

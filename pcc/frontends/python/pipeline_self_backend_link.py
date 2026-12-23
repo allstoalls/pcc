@@ -377,11 +377,39 @@ def _owned_macho_link_in_process(
         native_count = 0
         archives = []
         windowed = False
+        sign_times = [0.0, 0.0]
+
+        def link_phase(event):
+            if event == "sign_begin":
+                sign_times[0] = time.monotonic()
+            elif event == "sign_end":
+                sign_times[1] += (time.monotonic() - sign_times[0]) * 1000.0
+
+        # The runtime's own part of a link is the same for every program that
+        # selects the same members, so it is merged once and kept.
+        image = None
+        if (runtime_archive is not None and not export_symbols and not extra_link_inputs
+                and os.environ.get("PCC_MACHO_LINK_PHASE_EVENTS", "") != "1"):
+            from pcc.frontends.python.pipeline_runtime_prelink import link_with_prelinked_runtime
+            before_link = time.monotonic()
+            image = link_with_prelinked_runtime(
+                ordered, str(runtime_archive),
+                phase_callback=link_phase, coordinator_timing=coordinator_timing,
+            )
+        prelinked = image is not None
+        if prelinked:
+            if coordinator_timing is not None:
+                coordinator_timing.complete("macho_stage_inputs", stage_started)
+            for kind, _path in ordered:
+                if kind == "ASM":
+                    asm_count += 1
+                else:
+                    native_count += 1
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
             # Both executable kinds can stream PCO inputs. The staged
             # output writer does not encode an export trie.
-            if (compact_budget is not None and ordered
+            if (not prelinked and compact_budget is not None and ordered
                     and not extra_link_inputs and all(kind == "PCO" for kind, _path in ordered)):
                 from pcc.backend.macho_host_prepare import prepare_executable_from_paths
                 from pcc.backend.macho_host_output import _owned_output_supported
@@ -413,7 +441,7 @@ def _owned_macho_link_in_process(
                     phase_events("prepare_inputs_end")
                 native_count = len(ordered)
                 windowed = True
-        if not windowed:
+        if not windowed and not prelinked:
             import sys as execution_runtime
             if execution_runtime.implementation.name == "cpython":
                 if phase_events is not None:
@@ -495,14 +523,6 @@ def _owned_macho_link_in_process(
                     phase_events("reference_prepare_end")
         objects.clear()
         archives.clear()
-        sign_times = [0.0, 0.0]
-
-        def link_phase(event):
-            if event == "sign_begin":
-                sign_times[0] = time.monotonic()
-            elif event == "sign_end":
-                sign_times[1] += (time.monotonic() - sign_times[0]) * 1000.0
-
         image_started = 0
         if coordinator_timing is not None:
             image_started = coordinator_timing.begin("macho_link_image")
@@ -544,7 +564,7 @@ def _owned_macho_link_in_process(
                     export_symbols=export_symbols, compact_budget=compact_budget,
                     coordinator_timing=coordinator_timing,
                 )
-        elif not owned_output and compact_budget is None:
+        elif not owned_output and not prelinked and compact_budget is None:
             if coordinator_timing is None:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,
@@ -554,7 +574,7 @@ def _owned_macho_link_in_process(
                     pending.pop(), entry="_main", phase_callback=link_phase,
                     coordinator_timing=coordinator_timing,
                 )
-        elif not owned_output:
+        elif not owned_output and not prelinked:
             if coordinator_timing is None:
                 image = link_prepared_executable(
                     pending.pop(), entry="_main", phase_callback=link_phase,

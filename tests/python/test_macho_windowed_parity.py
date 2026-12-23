@@ -29,6 +29,12 @@ from tests.python.test_macho_archive_symbol_state import _unit
 from tests.python.test_macho_section_placement import _inputs as _placement_inputs
 
 
+@pytest.fixture(autouse=True)
+def _ordinary_link(monkeypatch):
+    """These tests are about the ordinary link, which a prelinked runtime skips."""
+    monkeypatch.setenv("PCC_RUNTIME_LINK_CACHE_DIR", "off")
+
+
 def _budget():
     # Deliberately sufficient on each route: capacity belongs to the separate
     # windowed-preparation fixture, not this semantic differential.

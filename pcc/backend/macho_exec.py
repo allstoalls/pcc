@@ -103,6 +103,10 @@ LIBSYSTEM = b"/usr/lib/libSystem.B.dylib"
 ACCELERATE = b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"
 DYLINKER = b"/usr/lib/dyld"
 
+_S_THREAD_LOCAL_REGULAR = 0x11
+_S_THREAD_LOCAL_ZEROFILL = 0x12
+_S_THREAD_LOCAL_VARIABLES = 0x13
+
 # adrp x16, <page> ; ldr x16, [x16, #<off>] ; br x16
 _STUB_SIZE = 12
 _VENEER_SIZE = 12  # adrp x16, page ; add x16, x16, pageoff ; br x16
@@ -1291,6 +1295,374 @@ def _defined_nlist_rows(ordered, string_offsets, section_addr, section_numbers, 
         free(table)
 
 
+def _data_layout_rank(out):
+    stype = out.flags & spec.SECTION_TYPE
+    if stype == _S_THREAD_LOCAL_VARIABLES:
+        return -1
+    if stype == _S_THREAD_LOCAL_REGULAR:
+        return 2
+    if stype == _S_THREAD_LOCAL_ZEROFILL:
+        return 3
+    if stype == spec.S_ZEROFILL:
+        return 4
+    return 0
+
+
+@dataclass(slots=True)
+class _ImageLayout:
+    """Where every segment of an executable lands, in the file and in memory."""
+
+    text_sections: list
+    sizeofcmds: int
+    ncmds: int
+    text_filesize: int
+    data_const_off: int
+    data_const_end: int
+    data_off: int
+    data_content_end: int
+    data_file_end: int
+    data_end: int
+    debug_file_off: int
+    debug_vm_off: int
+    debug_size: int
+    linkedit_off: int
+    linkedit_vm_off: int
+
+
+def _segment_command_size(sections: int) -> int:
+    return spec.SEGMENT_COMMAND_64.size + sections * spec.SECTION_64.size
+
+
+def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
+                  *, frameworks: bool, exports: bool) -> _ImageLayout:
+    """Assign each output section its file offset and address."""
+    code_imports = len(stubs.data) > 0
+    veneer_island_count = len(veneer_islands)
+    # Load-command size is needed before addresses; compute it by counting.
+    sizeofcmds = (
+        _segment_command_size(0)                                   # __PAGEZERO
+        + _segment_command_size(
+            len(text_out)
+            + (1 if code_imports else 0)
+            + veneer_island_count
+        )
+        + _segment_command_size(1 if code_imports else 0)          # __DATA_CONST
+        + (_segment_command_size(len(data_out)) if data_out else 0)
+        + (_segment_command_size(len(debug_out)) if debug_out else 0)
+        + _segment_command_size(0)                                 # __LINKEDIT
+        + 16   # LC_DYLD_CHAINED_FIXUPS
+        + spec.SYMTAB_COMMAND.size
+        + spec.DYSYMTAB_COMMAND.size
+        + _align(12 + len(DYLINKER) + 1, 8)               # LC_LOAD_DYLINKER
+        + 24                                              # LC_UUID
+        + spec.BUILD_VERSION_COMMAND.size                 # LC_BUILD_VERSION (ntools 0)
+        + 24                                              # LC_MAIN
+        + _align(24 + len(LIBSYSTEM) + 1, 8)              # LC_LOAD_DYLIB
+        + (_align(24 + len(ACCELERATE) + 1, 8) if frameworks else 0)
+        + 16                                              # LC_CODE_SIGNATURE
+        + (16 if exports else 0)                   # LC_DYLD_EXPORTS_TRIE
+    )
+    ncmds = (
+        1 + 1 + 1 + (1 if data_out else 0) + (1 if debug_out else 0) + 1  # segments
+        + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1     # the nine others
+        + (1 if frameworks else 0)
+        + (1 if exports else 0)
+    )
+
+    cursor = spec.MACH_HEADER_64.size + sizeofcmds
+    # Island 0 leads __TEXT; the rest are inserted once the bytes since the
+    # previous island reach the span, so no point is further than one span
+    # from an island.
+    text_sections: list[_Out] = []
+    _remaining_islands = list(veneer_islands)
+    if _remaining_islands:
+        text_sections.append(_remaining_islands.pop(0))
+    _since_island = 0
+    for _out in list(text_out) + ([stubs] if code_imports else []):
+        if _remaining_islands and _since_island >= _VENEER_ISLAND_SPAN:
+            text_sections.append(_remaining_islands.pop(0))
+            _since_island = 0
+        text_sections.append(_out)
+        _since_island += len(_out.data)
+    text_sections.extend(_remaining_islands)
+    for out in text_sections:
+        cursor = _align(cursor, 1 << out.align_log2)
+        out.fileoff = cursor
+        out.addr = TEXT_BASE + cursor
+        cursor += len(out.data)
+    text_filesize = _align(cursor, PAGE)
+    # AArch64 b/bl reach is +-128 MiB.  A single thunk island can only serve
+    # call sites within that of itself, so once __text passes the reach the
+    # link fails late, deep in the relocation pass, with only "worst |delta|"
+    # to reverse-engineer the span from.  Report the span and its margin here
+    # -- before any of that work -- so a build that cannot fit says so up
+    # front instead of after the whole codegen phase.
+    _text_span = cursor - (spec.MACH_HEADER_64.size + sizeofcmds)
+    _reach = 1 << 27
+    _margin = _reach - _text_span
+    if _text_span_report_wanted(os.environ.get("PCC_LINK_REPORT_TEXT_SPAN"), _margin):
+        sys.stderr.write(
+            "pcc link: __text span "
+            + str(_text_span)
+            + " bytes ("
+            + ("%.1f" % (_text_span / (1 << 20)))
+            + " MiB), branch reach "
+            + ("%.0f" % (_reach / (1 << 20)))
+            + " MiB, margin "
+            + ("%+.1f" % (_margin / (1 << 20)))
+            + " MiB"
+            + ", "
+            + str(veneer_island_count)
+            + (" island" if veneer_island_count == 1 else " islands")
+            + (
+                ""
+                if _margin >= 0
+                else " (span exceeds the reach, so the islands carry it)"
+            )
+            + "\n"
+        )
+
+    data_const_off = text_filesize
+    if code_imports:
+        got.fileoff = data_const_off
+        got.addr = TEXT_BASE + data_const_off
+    data_const_end = _align(data_const_off + len(got.data), PAGE)
+
+    data_off = data_const_end
+    file_cursor = data_off
+    vm_cursor = data_off
+    data_content_end = data_off
+    # Descriptor offsets align within a template starting at zero. Align its
+    # actual base to every template section's requirement so later absolute
+    # alignment has exactly the same padding, even after descriptor reordering.
+    tls_alignment = 1
+    for out in data_out:
+        if (out.flags & spec.SECTION_TYPE) in (
+            _S_THREAD_LOCAL_REGULAR, _S_THREAD_LOCAL_ZEROFILL,
+        ):
+            tls_alignment = max(tls_alignment, 1 << out.align_log2)
+    tls_started = False
+    for out in data_out:
+        alignment = 1 << out.align_log2
+        if not tls_started and (out.flags & spec.SECTION_TYPE) in (
+            _S_THREAD_LOCAL_REGULAR, _S_THREAD_LOCAL_ZEROFILL,
+        ):
+            alignment = max(alignment, tls_alignment)
+            tls_started = True
+        if out.zerofill_size:
+            vm_cursor = _align(vm_cursor, alignment)
+            out.addr = TEXT_BASE + vm_cursor
+            out.fileoff = 0
+            vm_cursor += out.zerofill_size
+        else:
+            file_cursor = _align(file_cursor, alignment)
+            vm_cursor = file_cursor
+            out.fileoff = file_cursor
+            out.addr = TEXT_BASE + file_cursor
+            file_cursor += len(out.data)
+            vm_cursor = file_cursor
+            data_content_end = file_cursor
+    data_file_end = _align(data_content_end, PAGE) if data_out else data_const_end
+    data_end = _align(vm_cursor, PAGE) if data_out else data_const_end
+
+    # Zerofill extends __DATA only in VM space.  __LINKEDIT follows the
+    # __DATA VM end (below) but reuses the compact file offset immediately
+    # after __DATA's file-backed bytes.  Darwin requires the file and VM
+    # offsets to be page-congruent, not equal; both ends are PAGE-aligned.
+    # Binding the file offset to data_end would materialize the entire BSS as
+    # zero padding and make executable size grow with virtual-only storage.
+    # Debug data is a read-only, non-executable segment. Code addresses in
+    # its DWARF are image addresses interpreted/slid by the debugger, not
+    # runtime pointers for dyld's chained-fixup walker.
+    debug_file_off, debug_vm_off, debug_size = data_file_end, data_end, 0
+    if debug_out:
+        debug_alignment = max(PAGE, max(1 << out.align_log2 for out in debug_out))
+        debug_file_off = _align(data_file_end, debug_alignment)
+        debug_vm_off = _align(data_end, debug_alignment)
+        debug_cursor = 0
+        for out in debug_out:
+            debug_cursor = _align(debug_cursor, 1 << out.align_log2)
+            out.fileoff = debug_file_off + debug_cursor
+            out.addr = TEXT_BASE + debug_vm_off + debug_cursor
+            debug_cursor += len(out.data)
+        debug_size = _align(debug_cursor, PAGE)
+    linkedit_off = debug_file_off + debug_size
+    linkedit_vm_off = debug_vm_off + debug_size
+
+    return _ImageLayout(
+        text_sections, sizeofcmds, ncmds, text_filesize, data_const_off, data_const_end,
+        data_off, data_content_end, data_file_end, data_end,
+        debug_file_off, debug_vm_off, debug_size, linkedit_off, linkedit_vm_off,
+    )
+
+
+def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, nlists,
+                  symtab_off: int, strtab, strtab_off: int, exports, exports_off: int,
+                  n_local: int, n_extdef: int, n_imports: int, entry_offset: int, minos,
+                  frameworks: bool, sig_off: int, sig_size: int, thread_locals: bool) -> bytes:
+    """The Mach-O header and load commands of a laid-out executable."""
+    n_defined = n_local + n_extdef
+    linkedit_size = sig_off + sig_size - layout.linkedit_off
+    # --- load commands -----------------------------------------------------
+    def segment(name, vmaddr, vmsize, fileoff, filesize, maxp, initp, secs,
+                flags=0):
+        body = spec.SEGMENT_COMMAND_64.pack({
+            "cmd": spec.LC_SEGMENT_64,
+            "cmdsize": _segment_command_size(len(secs)),
+            "segname": name.encode().ljust(16, b"\0"),
+            "vmaddr": vmaddr, "vmsize": vmsize,
+            "fileoff": fileoff, "filesize": filesize,
+            "maxprot": maxp, "initprot": initp,
+            "nsects": len(secs), "flags": flags,
+        })
+        for out in secs:
+            body += spec.SECTION_64.pack({
+                "sectname": out.sectname.encode().ljust(16, b"\0"),
+                "segname": out.segname.encode().ljust(16, b"\0"),
+                "addr": out.addr, "size": out.vm_size,
+                "offset": 0 if out.zerofill_size else out.fileoff,
+                "align": out.align_log2,
+                "reloff": 0, "nreloc": 0, "flags": out.flags,
+                "reserved1": out.reserved1, "reserved2": out.reserved2,
+                "reserved3": 0,
+            })
+        return body
+
+    RX = spec.VM_PROT_READ | spec.VM_PROT_EXECUTE
+    RW = spec.VM_PROT_READ | spec.VM_PROT_WRITE
+    cmds = bytearray()
+    cmds += segment("__PAGEZERO", 0, PAGEZERO_SIZE, 0, 0, 0, 0, [])
+    cmds += segment("__TEXT", TEXT_BASE, layout.text_filesize, 0, layout.text_filesize,
+                    RX, RX, layout.text_sections)
+    cmds += segment("__DATA_CONST", TEXT_BASE + layout.data_const_off,
+                    layout.data_const_end - layout.data_const_off, layout.data_const_off,
+                    layout.data_const_end - layout.data_const_off, RW, RW,
+                    [got] if got is not None else [], flags=SG_READ_ONLY)
+    if data_out:
+        # The file payload ends at the last file-backed section (data_content_end),
+        # NOT the page-aligned data_file_end: the alignment padding between them
+        # overlaps the __bss/__common globals, and backing those addresses with
+        # file bytes instead of zero-fill made them read garbage at startup
+        # (SIGBUS in run_compiled_module_init on the self-hosted pcc1).  The
+        # dyld zero-fills everything beyond the file payload inside vmsize.
+        cmds += segment("__DATA", TEXT_BASE + layout.data_off, layout.data_end - layout.data_off,
+                        layout.data_off, layout.data_content_end - layout.data_off,
+                        RW, RW, data_out)
+    if debug_out:
+        cmds += segment("__DWARF", TEXT_BASE + layout.debug_vm_off, layout.debug_size,
+                        layout.debug_file_off, layout.debug_size,
+                        spec.VM_PROT_READ, spec.VM_PROT_READ, debug_out)
+    cmds += segment("__LINKEDIT", TEXT_BASE + layout.linkedit_vm_off,
+                    _align(linkedit_size, PAGE), layout.linkedit_off, linkedit_size,
+                    spec.VM_PROT_READ, spec.VM_PROT_READ, [])
+    cmds += struct.pack("<IIII", spec.LC_DYLD_CHAINED_FIXUPS, 16,
+                        fixups_off, len(fixups))
+    cmds += spec.SYMTAB_COMMAND.pack({
+        "cmd": spec.LC_SYMTAB, "cmdsize": spec.SYMTAB_COMMAND.size,
+        "symoff": symtab_off, "nsyms": n_defined + n_imports,
+        "stroff": strtab_off, "strsize": len(strtab),
+    })
+    cmds += spec.DYSYMTAB_COMMAND.pack({
+        "cmd": spec.LC_DYSYMTAB, "cmdsize": spec.DYSYMTAB_COMMAND.size,
+        "ilocalsym": 0, "nlocalsym": n_local,
+        "iextdefsym": n_local, "nextdefsym": n_extdef,
+        "iundefsym": n_defined, "nundefsym": n_imports,
+        "tocoff": 0, "ntoc": 0, "modtaboff": 0, "nmodtab": 0,
+        "extrefsymoff": 0, "nextrefsyms": 0,
+        "indirectsymoff": 0, "nindirectsyms": 0,
+        "extreloff": 0, "nextrel": 0, "locreloff": 0, "nlocrel": 0,
+    })
+    dl_size = _align(12 + len(DYLINKER) + 1, 8)
+    cmds += struct.pack("<III", spec.LC_LOAD_DYLINKER, dl_size, 12)
+    cmds += DYLINKER.ljust(dl_size - 12, b"\0")
+    uuid_at = len(cmds) + 8
+    cmds += struct.pack("<II", spec.LC_UUID, 24) + bytes(16)
+    cmds += spec.BUILD_VERSION_COMMAND.pack({
+        "cmd": spec.LC_BUILD_VERSION,
+        "cmdsize": spec.BUILD_VERSION_COMMAND.size,
+        "platform": spec.PLATFORM_MACOS,
+        "minos": (minos[0] << 16) | (minos[1] << 8),
+        "sdk": 0, "ntools": 0,
+    })
+    cmds += struct.pack("<IIQQ", spec.LC_MAIN, 24,
+                        entry_offset, 0)
+    dylib_size = _align(24 + len(LIBSYSTEM) + 1, 8)
+    cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, dylib_size, 24,
+                        0, 0x10000, 0x10000)
+    cmds += LIBSYSTEM.ljust(dylib_size - 24, b"\0")
+    if frameworks:
+        framework_size = _align(24 + len(ACCELERATE) + 1, 8)
+        cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, framework_size, 24,
+                            0, 0x10000, 0x10000)
+        cmds += ACCELERATE.ljust(framework_size - 24, b"\0")
+    if exports:
+        cmds += struct.pack("<IIII", spec.LC_DYLD_EXPORTS_TRIE, 16,
+                            exports_off, len(exports))
+    cmds += struct.pack("<IIII", spec.LC_CODE_SIGNATURE, 16, sig_off, sig_size)
+
+    if len(cmds) != layout.sizeofcmds:
+        raise LinkError(
+            f"load-command size mismatch: predicted {layout.sizeofcmds}, built {len(cmds)}"
+        )
+    cmds[uuid_at:uuid_at + 16] = _image_uuid(cmds, fixups, nlists, strtab, exports)
+
+    # MH_HAS_TLV_DESCRIPTORS (0x800000): dyld only processes thread-local
+    # descriptors — replacing each thunk with tlv_get_addr and allocating the
+    # pthread key — when this flag is set. Without it a __thread_vars section
+    # is inert and the first TLV access calls the raw __tlv_bootstrap thunk,
+    # which aborts.
+    mh_flags = 0x00200085
+    if thread_locals:
+        mh_flags |= 0x00800000
+    header = spec.MACH_HEADER_64.pack({
+        "magic": spec.MH_MAGIC_64, "cputype": spec.CPU_TYPE_ARM64,
+        "cpusubtype": spec.CPU_SUBTYPE_ARM64_ALL, "filetype": spec.MH_EXECUTE,
+        "ncmds": layout.ncmds, "sizeofcmds": layout.sizeofcmds,
+        "flags": mh_flags, "reserved": 0,
+    })
+    return header + bytes(cmds)
+
+
+def _chained_fixups(seg_infos, seg_count: int, imports, provider_ordinals, weak_imports) -> bytes:
+    """LC_DYLD_CHAINED_FIXUPS: the segments' chain starts and the import table."""
+    sym_blob = bytearray(b"\0")
+    import_entries = []
+    for name in imports:
+        if len(sym_blob) >= (1 << 23):
+            raise LinkError("chained-import symbol string offset exceeds 23 bits")
+        import_entries.append(
+            provider_ordinals.get(name, 1)
+            | ((1 if name in weak_imports else 0) << 8) | (len(sym_blob) << 9)
+        )
+        sym_blob += name.encode() + b"\0"
+    while len(sym_blob) % 8:
+        sym_blob += b"\0"
+
+    starts_off = 32
+    # seg_count word + per-segment offset table, then the seg_info blobs.
+    offsets = [0] * seg_count
+    cursor = 4 + seg_count * 4
+    for seg_index in sorted(seg_infos):
+        offsets[seg_index] = cursor
+        cursor += len(seg_infos[seg_index])
+    starts = bytearray(struct.pack("<I", seg_count))
+    for i in range(seg_count):
+        starts += struct.pack("<I", offsets[i])
+    for seg_index in sorted(seg_infos):
+        starts += seg_infos[seg_index]
+    while len(starts) % 8:
+        starts += b"\0"
+    imports_off = starts_off + len(starts)
+    imports_blob = struct.pack("<%dI" % len(import_entries), *import_entries)
+    while len(imports_blob) % 8:
+        imports_blob += b"\0"
+    syms_off = imports_off + len(imports_blob)
+    return struct.pack(
+        "<7I", 0, starts_off, imports_off, syms_off,
+        len(import_entries), CHAINED_IMPORT, 0,
+    ) + b"\0" * (starts_off - 28) + bytes(starts) + imports_blob + bytes(sym_blob)
+
+
 def _prepare_executable_image(
     merged: NativeObject,
     *,
@@ -1422,9 +1794,6 @@ def _prepare_executable_image(
     # data pointer (UNSIGNED) — e.g. a TLV descriptor's __tlv_bootstrap thunk
     # — needs neither, just an ordinal and a chained-fixup bind at the data
     # location. GOT_LOAD of an import also needs a GOT slot.
-    _S_THREAD_LOCAL_REGULAR = 0x11
-    _S_THREAD_LOCAL_ZEROFILL = 0x12
-    _S_THREAD_LOCAL_VARIABLES = 0x13
     code_imports_set: set[str] = set()
     relocated_imports: set[str] = set()
     branch_targets_set: set[str] = set()
@@ -1648,18 +2017,6 @@ def _prepare_executable_image(
     # TLS data followed by TLS zerofill, then ordinary zerofill. Stable sorting
     # preserves relative order within each semantic class (including multiple TLS
     # sections) remains the merged-object order used by thread_block_offset.
-    def _data_layout_rank(out):
-        stype = out.flags & spec.SECTION_TYPE
-        if stype == _S_THREAD_LOCAL_VARIABLES:
-            return -1
-        if stype == _S_THREAD_LOCAL_REGULAR:
-            return 2
-        if stype == _S_THREAD_LOCAL_ZEROFILL:
-            return 3
-        if stype == spec.S_ZEROFILL:
-            return 4
-        return 0
-
     data_out.sort(key=_data_layout_rank)
     if dropped_unwind:
         # Visible on stderr so a caller knows the binary has no unwind tables.
@@ -1723,157 +2080,18 @@ def _prepare_executable_image(
     veneer_islands = [_make_veneer_island() for _ in range(veneer_island_count)]
     veneers = veneer_islands[0] if veneer_islands else _make_veneer_island()
 
-    # Load-command size is needed before addresses; compute it by counting.
-    seg_cmd_size = lambda n: spec.SEGMENT_COMMAND_64.size + n * spec.SECTION_64.size
-    sizeofcmds = (
-        seg_cmd_size(0)                                   # __PAGEZERO
-        + seg_cmd_size(
-            len(text_out)
-            + (1 if code_imports else 0)
-            + veneer_island_count
-        )
-        + seg_cmd_size(1 if code_imports else 0)          # __DATA_CONST
-        + (seg_cmd_size(len(data_out)) if data_out else 0)
-        + (seg_cmd_size(len(debug_out)) if debug_out else 0)
-        + seg_cmd_size(0)                                 # __LINKEDIT
-        + 16   # LC_DYLD_CHAINED_FIXUPS
-        + spec.SYMTAB_COMMAND.size
-        + spec.DYSYMTAB_COMMAND.size
-        + _align(12 + len(DYLINKER) + 1, 8)               # LC_LOAD_DYLINKER
-        + 24                                              # LC_UUID
-        + spec.BUILD_VERSION_COMMAND.size                 # LC_BUILD_VERSION (ntools 0)
-        + 24                                              # LC_MAIN
-        + _align(24 + len(LIBSYSTEM) + 1, 8)              # LC_LOAD_DYLIB
-        + (_align(24 + len(ACCELERATE) + 1, 8) if accelerate_symbols else 0)
-        + 16                                              # LC_CODE_SIGNATURE
-        + (16 if export_symbols else 0)                   # LC_DYLD_EXPORTS_TRIE
+    layout = _layout_image(
+        text_out, data_out, debug_out, stubs, got, veneer_islands,
+        frameworks=bool(accelerate_symbols), exports=bool(export_symbols),
     )
-    ncmds = (
-        1 + 1 + 1 + (1 if data_out else 0) + (1 if debug_out else 0) + 1  # segments
-        + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1     # the nine others
-        + (1 if accelerate_symbols else 0)
-        + (1 if export_symbols else 0)
-    )
-
-    cursor = spec.MACH_HEADER_64.size + sizeofcmds
-    # Island 0 leads __TEXT; the rest are inserted once the bytes since the
-    # previous island reach the span, so no point is further than one span
-    # from an island.
-    text_sections = []
-    _remaining_islands = list(veneer_islands)
-    if _remaining_islands:
-        text_sections.append(_remaining_islands.pop(0))
-    _since_island = 0
-    for _out in list(text_out) + ([stubs] if code_imports else []):
-        if _remaining_islands and _since_island >= _VENEER_ISLAND_SPAN:
-            text_sections.append(_remaining_islands.pop(0))
-            _since_island = 0
-        text_sections.append(_out)
-        _since_island += len(_out.data)
-    text_sections.extend(_remaining_islands)
-    for out in text_sections:
-        cursor = _align(cursor, 1 << out.align_log2)
-        out.fileoff = cursor
-        out.addr = TEXT_BASE + cursor
-        cursor += len(out.data)
-    text_filesize = _align(cursor, PAGE)
-    # AArch64 b/bl reach is +-128 MiB.  A single thunk island can only serve
-    # call sites within that of itself, so once __text passes the reach the
-    # link fails late, deep in the relocation pass, with only "worst |delta|"
-    # to reverse-engineer the span from.  Report the span and its margin here
-    # -- before any of that work -- so a build that cannot fit says so up
-    # front instead of after the whole codegen phase.
-    _text_span = cursor - (spec.MACH_HEADER_64.size + sizeofcmds)
-    _reach = 1 << 27
-    _margin = _reach - _text_span
-    if _text_span_report_wanted(os.environ.get("PCC_LINK_REPORT_TEXT_SPAN"), _margin):
-        sys.stderr.write(
-            "pcc link: __text span "
-            + str(_text_span)
-            + " bytes ("
-            + ("%.1f" % (_text_span / (1 << 20)))
-            + " MiB), branch reach "
-            + ("%.0f" % (_reach / (1 << 20)))
-            + " MiB, margin "
-            + ("%+.1f" % (_margin / (1 << 20)))
-            + " MiB"
-            + ", "
-            + str(veneer_island_count)
-            + (" island" if veneer_island_count == 1 else " islands")
-            + (
-                ""
-                if _margin >= 0
-                else " (span exceeds the reach, so the islands carry it)"
-            )
-            + "\n"
-        )
-
-    data_const_off = text_filesize
-    if code_imports:
-        got.fileoff = data_const_off
-        got.addr = TEXT_BASE + data_const_off
-    data_const_end = _align(data_const_off + len(got.data), PAGE)
-
-    data_off = data_const_end
-    file_cursor = data_off
-    vm_cursor = data_off
-    data_content_end = data_off
-    # Descriptor offsets align within a template starting at zero. Align its
-    # actual base to every template section's requirement so later absolute
-    # alignment has exactly the same padding, even after descriptor reordering.
-    tls_alignment = 1
-    for out in data_out:
-        if (out.flags & spec.SECTION_TYPE) in (
-            _S_THREAD_LOCAL_REGULAR, _S_THREAD_LOCAL_ZEROFILL,
-        ):
-            tls_alignment = max(tls_alignment, 1 << out.align_log2)
-    tls_started = False
-    for out in data_out:
-        alignment = 1 << out.align_log2
-        if not tls_started and (out.flags & spec.SECTION_TYPE) in (
-            _S_THREAD_LOCAL_REGULAR, _S_THREAD_LOCAL_ZEROFILL,
-        ):
-            alignment = max(alignment, tls_alignment)
-            tls_started = True
-        if out.zerofill_size:
-            vm_cursor = _align(vm_cursor, alignment)
-            out.addr = TEXT_BASE + vm_cursor
-            out.fileoff = 0
-            vm_cursor += out.zerofill_size
-        else:
-            file_cursor = _align(file_cursor, alignment)
-            vm_cursor = file_cursor
-            out.fileoff = file_cursor
-            out.addr = TEXT_BASE + file_cursor
-            file_cursor += len(out.data)
-            vm_cursor = file_cursor
-            data_content_end = file_cursor
-    data_file_end = _align(data_content_end, PAGE) if data_out else data_const_end
-    data_end = _align(vm_cursor, PAGE) if data_out else data_const_end
-
-    # Zerofill extends __DATA only in VM space.  __LINKEDIT follows the
-    # __DATA VM end (below) but reuses the compact file offset immediately
-    # after __DATA's file-backed bytes.  Darwin requires the file and VM
-    # offsets to be page-congruent, not equal; both ends are PAGE-aligned.
-    # Binding the file offset to data_end would materialize the entire BSS as
-    # zero padding and make executable size grow with virtual-only storage.
-    # Debug data is a read-only, non-executable segment. Code addresses in
-    # its DWARF are image addresses interpreted/slid by the debugger, not
-    # runtime pointers for dyld's chained-fixup walker.
-    debug_file_off, debug_vm_off, debug_size = data_file_end, data_end, 0
-    if debug_out:
-        debug_alignment = max(PAGE, max(1 << out.align_log2 for out in debug_out))
-        debug_file_off = _align(data_file_end, debug_alignment)
-        debug_vm_off = _align(data_end, debug_alignment)
-        debug_cursor = 0
-        for out in debug_out:
-            debug_cursor = _align(debug_cursor, 1 << out.align_log2)
-            out.fileoff = debug_file_off + debug_cursor
-            out.addr = TEXT_BASE + debug_vm_off + debug_cursor
-            debug_cursor += len(out.data)
-        debug_size = _align(debug_cursor, PAGE)
-    linkedit_off = debug_file_off + debug_size
-    linkedit_vm_off = debug_vm_off + debug_size
+    text_sections = layout.text_sections
+    text_filesize = layout.text_filesize
+    data_const_off = layout.data_const_off
+    data_const_end = layout.data_const_end
+    data_off = layout.data_off
+    data_file_end = layout.data_file_end
+    debug_size = layout.debug_size
+    linkedit_off = layout.linkedit_off
 
     import sys as execution_runtime
     if execution_runtime.implementation.name == "cpython":
@@ -2518,42 +2736,7 @@ def _prepare_executable_image(
             seg_fixups.clear()
             fixups = None
 
-    sym_blob = bytearray(b"\0")
-    import_entries = []
-    for name in imports:
-        if len(sym_blob) >= (1 << 23):
-            raise LinkError("chained-import symbol string offset exceeds 23 bits")
-        import_entries.append(
-            provider_ordinals.get(name, 1)
-            | ((1 if name in weak_imports else 0) << 8) | (len(sym_blob) << 9)
-        )
-        sym_blob += name.encode() + b"\0"
-    while len(sym_blob) % 8:
-        sym_blob += b"\0"
-
-    starts_off = 32
-    # seg_count word + per-segment offset table, then the seg_info blobs.
-    offsets = [0] * seg_count
-    cursor = 4 + seg_count * 4
-    for seg_index in sorted(seg_infos):
-        offsets[seg_index] = cursor
-        cursor += len(seg_infos[seg_index])
-    starts = bytearray(struct.pack("<I", seg_count))
-    for i in range(seg_count):
-        starts += struct.pack("<I", offsets[i])
-    for seg_index in sorted(seg_infos):
-        starts += seg_infos[seg_index]
-    while len(starts) % 8:
-        starts += b"\0"
-    imports_off = starts_off + len(starts)
-    imports_blob = struct.pack("<%dI" % len(import_entries), *import_entries)
-    while len(imports_blob) % 8:
-        imports_blob += b"\0"
-    syms_off = imports_off + len(imports_blob)
-    fixups = struct.pack(
-        "<7I", 0, starts_off, imports_off, syms_off,
-        len(import_entries), CHAINED_IMPORT, 0,
-    ) + b"\0" * (starts_off - 28) + bytes(starts) + imports_blob + bytes(sym_blob)
+    fixups = _chained_fixups(seg_infos, seg_count, imports, provider_ordinals, weak_imports)
 
     fixups_off = linkedit_off
     symtab_off = _align(fixups_off + len(fixups), 8)
@@ -2608,7 +2791,6 @@ def _prepare_executable_image(
     ))
     n_local = len(local_defs)
     n_extdef = len(external_defs)
-    n_defined = n_local + n_extdef
     for name in imports:
         strx = string_offsets[name]
         nlist_parts.append(spec.NLIST_64_STRUCT.pack(
@@ -2647,101 +2829,7 @@ def _prepare_executable_image(
     sig_size = _align8(
         20 + _CD_FIXED + len(identifier) + 1 + ((sig_off + 4095) // 4096) * 32
     )
-    linkedit_size = sig_off + sig_size - linkedit_off
 
-    # --- load commands -----------------------------------------------------
-    def segment(name, vmaddr, vmsize, fileoff, filesize, maxp, initp, secs,
-                flags=0):
-        body = spec.SEGMENT_COMMAND_64.pack({
-            "cmd": spec.LC_SEGMENT_64,
-            "cmdsize": seg_cmd_size(len(secs)),
-            "segname": name.encode().ljust(16, b"\0"),
-            "vmaddr": vmaddr, "vmsize": vmsize,
-            "fileoff": fileoff, "filesize": filesize,
-            "maxprot": maxp, "initprot": initp,
-            "nsects": len(secs), "flags": flags,
-        })
-        for out in secs:
-            body += spec.SECTION_64.pack({
-                "sectname": out.sectname.encode().ljust(16, b"\0"),
-                "segname": out.segname.encode().ljust(16, b"\0"),
-                "addr": out.addr, "size": out.vm_size,
-                "offset": 0 if out.zerofill_size else out.fileoff,
-                "align": out.align_log2,
-                "reloff": 0, "nreloc": 0, "flags": out.flags,
-                "reserved1": out.reserved1, "reserved2": out.reserved2,
-                "reserved3": 0,
-            })
-        return body
-
-    RX = spec.VM_PROT_READ | spec.VM_PROT_EXECUTE
-    RW = spec.VM_PROT_READ | spec.VM_PROT_WRITE
-    cmds = bytearray()
-    cmds += segment("__PAGEZERO", 0, PAGEZERO_SIZE, 0, 0, 0, 0, [])
-    cmds += segment("__TEXT", TEXT_BASE, text_filesize, 0, text_filesize,
-                    RX, RX, text_sections)
-    cmds += segment("__DATA_CONST", TEXT_BASE + data_const_off,
-                    data_const_end - data_const_off, data_const_off,
-                    data_const_end - data_const_off, RW, RW,
-                    [got] if code_imports else [], flags=SG_READ_ONLY)
-    if data_out:
-        # The file payload ends at the last file-backed section (data_content_end),
-        # NOT the page-aligned data_file_end: the alignment padding between them
-        # overlaps the __bss/__common globals, and backing those addresses with
-        # file bytes instead of zero-fill made them read garbage at startup
-        # (SIGBUS in run_compiled_module_init on the self-hosted pcc1).  The
-        # dyld zero-fills everything beyond the file payload inside vmsize.
-        cmds += segment("__DATA", TEXT_BASE + data_off, data_end - data_off,
-                        data_off, data_content_end - data_off, RW, RW, data_out)
-    if debug_out:
-        cmds += segment("__DWARF", TEXT_BASE + debug_vm_off, debug_size,
-                        debug_file_off, debug_size, spec.VM_PROT_READ, spec.VM_PROT_READ, debug_out)
-    cmds += segment("__LINKEDIT", TEXT_BASE + linkedit_vm_off,
-                    _align(linkedit_size, PAGE), linkedit_off, linkedit_size,
-                    spec.VM_PROT_READ, spec.VM_PROT_READ, [])
-    cmds += struct.pack("<IIII", spec.LC_DYLD_CHAINED_FIXUPS, 16,
-                        fixups_off, len(fixups))
-    cmds += spec.SYMTAB_COMMAND.pack({
-        "cmd": spec.LC_SYMTAB, "cmdsize": spec.SYMTAB_COMMAND.size,
-        "symoff": symtab_off, "nsyms": n_defined + len(imports),
-        "stroff": strtab_off, "strsize": len(strtab),
-    })
-    cmds += spec.DYSYMTAB_COMMAND.pack({
-        "cmd": spec.LC_DYSYMTAB, "cmdsize": spec.DYSYMTAB_COMMAND.size,
-        "ilocalsym": 0, "nlocalsym": n_local,
-        "iextdefsym": n_local, "nextdefsym": n_extdef,
-        "iundefsym": n_defined, "nundefsym": len(imports),
-        "tocoff": 0, "ntoc": 0, "modtaboff": 0, "nmodtab": 0,
-        "extrefsymoff": 0, "nextrefsyms": 0,
-        "indirectsymoff": 0, "nindirectsyms": 0,
-        "extreloff": 0, "nextrel": 0, "locreloff": 0, "nlocrel": 0,
-    })
-    dl_size = _align(12 + len(DYLINKER) + 1, 8)
-    cmds += struct.pack("<III", spec.LC_LOAD_DYLINKER, dl_size, 12)
-    cmds += DYLINKER.ljust(dl_size - 12, b"\0")
-    uuid_at = len(cmds) + 8
-    cmds += struct.pack("<II", spec.LC_UUID, 24) + bytes(16)
-    cmds += spec.BUILD_VERSION_COMMAND.pack({
-        "cmd": spec.LC_BUILD_VERSION,
-        "cmdsize": spec.BUILD_VERSION_COMMAND.size,
-        "platform": spec.PLATFORM_MACOS,
-        "minos": (minos[0] << 16) | (minos[1] << 8),
-        "sdk": 0, "ntools": 0,
-    })
-    cmds += struct.pack("<IIQQ", spec.LC_MAIN, 24,
-                        sym_addr[entry] - TEXT_BASE, 0)
-    dylib_size = _align(24 + len(LIBSYSTEM) + 1, 8)
-    cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, dylib_size, 24,
-                        0, 0x10000, 0x10000)
-    cmds += LIBSYSTEM.ljust(dylib_size - 24, b"\0")
-    if accelerate_symbols:
-        framework_size = _align(24 + len(ACCELERATE) + 1, 8)
-        cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, framework_size, 24,
-                            0, 0x10000, 0x10000)
-        cmds += ACCELERATE.ljust(framework_size - 24, b"\0")
-    if export_symbols:
-        cmds += struct.pack("<IIII", spec.LC_DYLD_EXPORTS_TRIE, 16,
-                            exports_off, len(exports))
     if link_receipt is not None:
         # Describe the load command and ordinal actually emitted. libSystem
         # may reexport these names; this makes no physical symbol-owner claim.
@@ -2763,28 +2851,15 @@ def _prepare_executable_image(
                 {"symbol": name, "image_offset": sym_addr[name] - TEXT_BASE}
                 for name in export_symbols
             ]
-    cmds += struct.pack("<IIII", spec.LC_CODE_SIGNATURE, 16, sig_off, sig_size)
-
-    if len(cmds) != sizeofcmds:
-        raise LinkError(
-            f"load-command size mismatch: predicted {sizeofcmds}, built {len(cmds)}"
-        )
-    cmds[uuid_at:uuid_at + 16] = _image_uuid(cmds, fixups, nlists, strtab, exports)
-
-    # MH_HAS_TLV_DESCRIPTORS (0x800000): dyld only processes thread-local
-    # descriptors — replacing each thunk with tlv_get_addr and allocating the
-    # pthread key — when this flag is set. Without it a __thread_vars section
-    # is inert and the first TLV access calls the raw __tlv_bootstrap thunk,
-    # which aborts.
-    mh_flags = 0x00200085
-    if has_tlv_bind_sites:
-        mh_flags |= 0x00800000
-    header = spec.MACH_HEADER_64.pack({
-        "magic": spec.MH_MAGIC_64, "cputype": spec.CPU_TYPE_ARM64,
-        "cpusubtype": spec.CPU_SUBTYPE_ARM64_ALL, "filetype": spec.MH_EXECUTE,
-        "ncmds": ncmds, "sizeofcmds": sizeofcmds,
-        "flags": mh_flags, "reserved": 0,
-    })
+    header = _image_header(
+        layout, got if code_imports else None, data_out, debug_out,
+        fixups=fixups, fixups_off=fixups_off, nlists=nlists, symtab_off=symtab_off,
+        strtab=strtab, strtab_off=strtab_off, exports=exports, exports_off=exports_off,
+        n_local=n_local, n_extdef=n_extdef, n_imports=len(imports),
+        entry_offset=sym_addr[entry] - TEXT_BASE, minos=minos,
+        frameworks=bool(accelerate_symbols), sig_off=sig_off, sig_size=sig_size,
+        thread_locals=has_tlv_bind_sites,
+    )
 
     import sys as execution_runtime
     if execution_runtime.implementation.name == "cpython":
@@ -2792,7 +2867,7 @@ def _prepare_executable_image(
             return _owned_output.plan(
                 sig_off,
                 text_sections + ([got] if code_imports else []) + data_out + debug_out,
-                ((0, header + bytes(cmds), "header/load commands"),
+                ((0, header, "header/load commands"),
                  (fixups_off, fixups, "chained fixups"),
                  (symtab_off, nlists, "symbol table"),
                  (strtab_off, strtab, "string table")),
@@ -2806,14 +2881,14 @@ def _prepare_executable_image(
             for out in text_sections + ([got] if code_imports else []) + data_out + debug_out
         )
         metadata_raw_bytes = (
-            len(header) + len(cmds) + len(fixups) + len(nlists) + len(strtab) + len(exports)
+            len(header) + len(fixups) + len(nlists) + len(strtab) + len(exports)
         )
         _check_compact_copy_peak(
             compact_budget,
             source_raw_bytes + 2 * output_raw_bytes + 3 * metadata_raw_bytes,
             "Mach-O OutputRegion snapshots",
         )
-    regions = [OutputRegion(0, header + bytes(cmds), "header/load commands")]
+    regions = [OutputRegion(0, header, "header/load commands")]
     for out in text_sections + ([got] if code_imports else []) + data_out + debug_out:
         if out.zerofill_size:
             continue  # zerofill occupies vm only; nothing in the file
