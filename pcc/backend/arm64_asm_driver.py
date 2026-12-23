@@ -510,6 +510,13 @@ class AArch64ModuleBuilder:
                     except (ValueError, OverflowError) as exc:
                         raise EncodeError(f"bad {directive} item {item!r}") from exc
                 return
+            if directive == ".byte":
+                # The emitters write static bytes as lines of integers.
+                try:
+                    self.current.append(bytes([int(item, 0) for item in rest.split(",")]))
+                    return
+                except ValueError:
+                    pass  # a negative or malformed item: below
             width = {
                 ".quad": 8, ".long": 4, ".short": 2, ".byte": 1,
             }[directive]
