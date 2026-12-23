@@ -209,8 +209,9 @@ def test_set_add_commits_key_hash_and_counters_under_graph_lock():
 
 def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
     header = (REPO_ROOT / "utils" / "fake_libc_include" / "Python.h").read_text(encoding="utf-8")
-    shift = _re.search(r"#define PCC_TPFLAGS_MANAGED_DEALLOC \(1UL << (\d+)\)", header)
-    managed = 1 << int(shift.group(1))
+    flags = {name: 1 << int(shift) for name, shift in
+             _re.findall(r"#define (P\w+_TPFLAGS_\w+) \(1UL << (\d+)\)", header)}
+    managed = flags["PCC_TPFLAGS_MANAGED_DEALLOC"]
     assert managed == 1 << 62
     # The runtime's own extension types publish the flag. Deallocation does
     # not depend on it: tp_dealloc runs for every extension type, as in
@@ -228,5 +229,5 @@ def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
         }
         _load_functions(RUNTIME_DIR / "py" / f"py_capi_{name}_runtime.py", [f"_{name}_type"], namespace)
         namespace[f"_{name}_type"]()
-        assert words[176] & managed, name
-        assert words[176] & (1 << 24) == 0, f"{name}: bit 24 means an int subclass"
+        expected = flags["Py_TPFLAGS_READY"] | flags["Py_TPFLAGS_HAVE_GC"] | managed
+        assert words[176] == expected, name
