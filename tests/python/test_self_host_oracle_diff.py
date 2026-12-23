@@ -4340,8 +4340,10 @@ def pcc1_self_host_binary(tmp_path_factory, worker_id):
     if _marker_oracle_dir() is not None:
         from scripts.ci_pytest_markers import admitted_stage1
 
+        # The shards name the admitted compiler itself; any other is refused.
         for key in ("PCC1_BINARY", "PCC1_RECEIPT"):
-            if os.environ.get(key):
+            override = os.environ.get(key)
+            if override and override != os.environ["PCC_TEST_COMPILER"]:
                 pytest.fail(f"refuse {key} override for the CI self-host chain")
         pcc1 = admitted_stage1(
             REPO_ROOT,

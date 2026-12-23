@@ -80,13 +80,14 @@ class FindMemory(str_support.StringMemory):
             "store_i8": self.write,
             "py_obj_has_index": self.has_index,
             "py_obj_index_slots": self.index_slots,
+            "pcc_capi_is_cext_type_tag": lambda tag: 0,
         })
         _load_functions(self.ns, "py_str_accessors.py", {
             "_bytes_eq", "_byte_find", "_byte_offset_to_cp_offset",
             "_utf8_codepoint_count", "_str_cp_len",
             "_utf8_byte_offset_for_codepoint", "py_str_find_range",
         })
-        _load_functions(self.ns, "py_class.py", {"py_bytes_payload"})
+        _load_functions(self.ns, "py_class.py", {"_is_c_object", "py_bytes_payload"})
         _load_functions(self.ns, "py_obj_stubs.py", {
             "_type_of", "_bytes_data", "_bytearray_length_exact", "py_bytes_len", "py_bytes_find_range",
         }, constants=("_BUFFER_BYTES",))

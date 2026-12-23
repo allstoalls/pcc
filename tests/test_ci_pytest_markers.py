@@ -695,12 +695,15 @@ def test_self_host_oracle_uses_admitted_stage1(tmp_path, monkeypatch):
     assert receipt.is_relative_to(report) and not oracle.pcc1_receipt_path(compiler).exists()
     assert json.loads(receipt.read_text())["binary_sha256"] == gate.digest(compiler)
     assert calls == [(oracle.REPO_ROOT, manifest, runtime)]
+    # The shard exports the admitted compiler under this name too.
     monkeypatch.setenv("PCC1_BINARY", str(compiler))
+    assert oracle.pcc1_self_host_binary.__wrapped__(None, "gw0") == compiler
+    other = tmp_path / "other"
+    other.write_bytes(b"another compiler")
+    monkeypatch.setenv("PCC1_BINARY", str(other))
     with pytest.raises(pytest.fail.Exception, match="refuse PCC1_BINARY"):
         oracle.pcc1_self_host_binary.__wrapped__(None, "gw0")
     monkeypatch.delenv("PCC1_BINARY")
-    other = tmp_path / "other"
-    other.write_bytes(b"another compiler")
     monkeypatch.setenv("PCC_TEST_COMPILER", str(other))
     with pytest.raises(AssertionError):
         oracle.pcc1_self_host_binary.__wrapped__(None, "gw0")
