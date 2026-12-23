@@ -356,7 +356,6 @@ def test_default_xdist_keeps_bounded_workers_for_compiler_heavy_suite():
     conftest = (ROOT / "tests/conftest.py").read_text(encoding="utf-8")
     assert "def pytest_xdist_auto_num_workers" not in conftest
     assert "from tests.xdist_cpu_budget import (" in conftest
-    assert "items[:] = warmup + remaining" in conftest
 
 
 def test_boc_speedup_proofs_share_one_measured_performance_lane():
@@ -519,12 +518,11 @@ def test_oracle_accepts_static_elf_and_rejects_malformed_headers(tmp_path):
         oracle._links_libpython(binary)
 
 
-def test_self_host_oracle_stages_are_shared_across_xdist_workers():
+def test_self_host_oracle_shares_one_stage1_across_xdist_workers():
     source = (ROOT / "tests/python/test_self_host_oracle_diff.py").read_text(
         encoding="utf-8"
     )
     cache = (ROOT / "tests/runtime_build_cache.py").read_text(encoding="utf-8")
-    conftest = (ROOT / "tests/conftest.py").read_text(encoding="utf-8")
     assert "cached_self_host_oracle_dir()" in source
     assert "self_host_source_key()" in source
     assert "self_backend_object_cache_key()" in source
@@ -535,11 +533,28 @@ def test_self_host_oracle_stages_are_shared_across_xdist_workers():
 
     assert oracle._self_host_artifact_lock is exclusive_file_lock
     assert "os.replace(temporary, pcc1)" in source
-    assert "os.replace(temporary, pcc2)" in source
-    assert "os.replace(temporary, pcc3)" in source
     assert "pcc.self-host-test-artifact.v2" in cache
     assert "self-host-oracle" in cache
-    assert "test_000_self_host_oracle_stage_cache_warmup" in conftest
+
+
+def test_successor_compiler_check_reports_every_different_program(tmp_path, monkeypatch):
+    import subprocess
+
+    from tests.python import test_self_host_oracle_diff as oracle
+
+    def build_and_run(compiler, source, output):
+        text = "wrong" if compiler == ["pcc2"] and source.stem in different else source.stem
+        return subprocess.CompletedProcess([], 0, text, "")
+
+    monkeypatch.setattr(oracle, "_compile_and_run", build_and_run)
+    monkeypatch.setattr(oracle, "_links_libpython", lambda path: False)
+    different = ()
+    oracle.check_successor_compiler(Path("pcc2"), tmp_path)
+    different = ("lambda_add", "nested_def_across_try")
+    with pytest.raises(AssertionError) as failure:
+        oracle.check_successor_compiler(Path("pcc2"), tmp_path)
+    assert all(name + ": " in str(failure.value) for name in different)
+    assert "ternary_inline: " not in str(failure.value)
 
 
 def test_uv_locked_wheel_bundles_a_current_source_pcc1():

@@ -1,6 +1,6 @@
 {
-  "candidate_count": 175,
-  "candidate_names_sha256": "13b45c471182a224ae3fddd671dc3be359417b716e523f2a0b1fd9c4da17e468",
+  "candidate_count": 176,
+  "candidate_names_sha256": "87fa443e5704b97955b21a88ea09f010902081646f0053621d36bbbfcbf96f75",
   "default_classification": "applicable",
   "exclusions": [],
   "registry": "tests.python.test_self_host_oracle_diff.CASES",

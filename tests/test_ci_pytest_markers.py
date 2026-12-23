@@ -664,14 +664,14 @@ def test_macos_full_gc_fixture_uses_explicit_admitted_input(tmp_path, monkeypatc
         full.shared_stage1_pcc1.__wrapped__(runtime)
 
 
-def test_self_host_oracle_uses_admitted_stage1_and_builds_both_successors(tmp_path, monkeypatch):
+def test_self_host_oracle_uses_admitted_stage1(tmp_path, monkeypatch):
     from tests.python import test_self_host_oracle_diff as oracle
 
     compiler = tmp_path / oracle._stage_filename("pcc1")
     compiler.write_bytes(b"fixture compiler")
     compiler.chmod(0o755)
     runtime, manifest, report = (tmp_path / name for name in ("runtime.a", "manifest.json", "report"))
-    for key in ("PCC1_BINARY", "PCC1_RECEIPT", "PCC2_BINARY", "PCC3_BINARY"):
+    for key in ("PCC1_BINARY", "PCC1_RECEIPT"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("PCC_CI_STAGE1_MANIFEST", str(manifest))
     monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(report))
@@ -687,27 +687,20 @@ def test_self_host_oracle_uses_admitted_stage1_and_builds_both_successors(tmp_pa
         calls.append((root, path, archive))
         return compiler
 
-    def build(previous, output):
-        calls.append(previous)
-        output.write_bytes(previous.read_bytes() + b"+")
-        return output
-
     monkeypatch.setattr(gate, "admitted_stage1", admit)
-    monkeypatch.setattr(oracle, "_build_next_stage", build)
     stage1 = oracle.pcc1_self_host_binary.__wrapped__(None, "gw0")
     assert stage1 == compiler
     receipt = oracle._selected_pcc1_receipt_path(stage1)
     assert receipt.is_relative_to(report) and not oracle.pcc1_receipt_path(compiler).exists()
     assert json.loads(receipt.read_text())["binary_sha256"] == gate.digest(compiler)
-    stage2 = oracle.pcc2_self_host_binary.__wrapped__(None, "gw0", stage1)
-    stage3 = oracle.pcc3_self_host_binary.__wrapped__(None, "gw0", stage2)
-    assert calls == [(oracle.REPO_ROOT, manifest, runtime), stage1, stage2]
-    assert stage3.is_relative_to(report) and stage3.read_bytes() == b"fixture compiler++"
-    monkeypatch.setenv("PCC2_BINARY", str(stage2))
-    with pytest.raises(pytest.fail.Exception, match="refuse PCC2_BINARY"):
+    assert calls == [(oracle.REPO_ROOT, manifest, runtime)]
+    monkeypatch.setenv("PCC1_BINARY", str(compiler))
+    with pytest.raises(pytest.fail.Exception, match="refuse PCC1_BINARY"):
         oracle.pcc1_self_host_binary.__wrapped__(None, "gw0")
-    monkeypatch.delenv("PCC2_BINARY")
-    monkeypatch.setenv("PCC_TEST_COMPILER", str(stage2))
+    monkeypatch.delenv("PCC1_BINARY")
+    other = tmp_path / "other"
+    other.write_bytes(b"another compiler")
+    monkeypatch.setenv("PCC_TEST_COMPILER", str(other))
     with pytest.raises(AssertionError):
         oracle.pcc1_self_host_binary.__wrapped__(None, "gw0")
     monkeypatch.delenv("PCC_CI_STAGE1_MANIFEST")

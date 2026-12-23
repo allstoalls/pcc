@@ -10,11 +10,11 @@ import shutil
 import subprocess
 import sys
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from pcc.diagnostics.macho_normalize import normalize_macho_metadata
 from scripts.file_lock import exclusive_file_lock as _self_host_artifact_lock
 from tests.host_pcc_pcc1_parity import (
     ParityContractError,
@@ -44,6 +44,22 @@ REPO_ROOT = Path(__file__).absolute().parents[2]
 NO_HOST_PYTHON = shutil.which("false") or "/usr/bin/false"
 
 CASES: tuple[tuple[str, str], ...] = (
+    (
+        "nested_def_across_try",
+        """
+        def locate(mod_name: str):
+            def candidates(root: str) -> list[str]:
+                return [root + mod_name]
+
+            try:
+                origin = candidates("root")[0]
+            except Exception:
+                return None
+            return origin
+
+        print(locate("x"))
+        """,
+    ),
     (
         "ternary_value",
         """
@@ -4101,6 +4117,7 @@ APPLICABLE_INTENT_PARITY_CASES = INTENT_PARITY_APPLICABILITY.applicable
 
 FIXPOINT_SMOKE_CASES = frozenset(
     {
+        "nested_def_across_try",
         "ternary_inline",
         "lambda_add",
         "kwargs_defaults",
@@ -4250,31 +4267,9 @@ FIXPOINT_CASES = tuple(
     (name, source) for name, source in CASES if name in FIXPOINT_SMOKE_CASES
 )
 
-# Set from RECORDED current-source stage costs, not widened as a reflex
-# (INFRA-P1-SELF-HOST-ORACLE-WARMUP-BUDGET).  The oracle builds stages with
-# 4 frontend jobs; the recorded strict-cold stage2 at that shape was
-# 1290.9 s (2026-08-26 evidence), and the 2026-08-27 admission-wave landing
-# takes ~58 s off the oversized lane
-# (docs/goal/evidence/2026-08-27-oversized-admission-waves-implemented.md:
-# 10-job cold stage2 664.2 s quiet / 867.8 s loaded).  1500 covers the
-# recorded 4-job cold cost with margin while still going red on a real
-# regression; PERF-P0-STAGE2-COLD-CACHE-REGRESSION owns shrinking the cost
-# itself.
+# A local run may have to build Stage1; CI brings an admitted one.
 _SELF_HOST_BUILD_TIMEOUT_SECONDS = 1500
 _SELF_HOST_STAGE_FRONTEND_JOBS = "4"
-
-
-def _stage_budget_timeout_message(stage_label: str) -> str:
-    return (
-        f"self-host oracle {stage_label} exceeded its "
-        f"{_SELF_HOST_BUILD_TIMEOUT_SECONDS}s budget. This budget is set "
-        "from the RECORDED cold stage costs (4-job strict-cold stage2 "
-        "1290.9s on 2026-08-26; 10-job cold 664.2s quiet / 867.8s loaded "
-        "on 2026-08-27), so exceeding it means a stage-cost regression "
-        "beyond the recorded envelope or a severely loaded machine — "
-        "re-measure the stage cost before widening the budget "
-        "(INFRA-P1-SELF-HOST-ORACLE-WARMUP-BUDGET)."
-    )
 
 
 def _child_env() -> dict[str, str]:
@@ -4345,7 +4340,7 @@ def pcc1_self_host_binary(tmp_path_factory, worker_id):
     if _marker_oracle_dir() is not None:
         from scripts.ci_pytest_markers import admitted_stage1
 
-        for key in ("PCC1_BINARY", "PCC1_RECEIPT", "PCC2_BINARY", "PCC3_BINARY"):
+        for key in ("PCC1_BINARY", "PCC1_RECEIPT"):
             if os.environ.get(key):
                 pytest.fail(f"refuse {key} override for the CI self-host chain")
         pcc1 = admitted_stage1(
@@ -4420,7 +4415,8 @@ def pcc1_self_host_binary(tmp_path_factory, worker_id):
                 )
             except subprocess.TimeoutExpired as exc:
                 raise AssertionError(
-                    _stage_budget_timeout_message("stage1 (pcc0 -> pcc1)")
+                    f"building pcc1 for the self-host oracle took more than "
+                    f"{_SELF_HOST_BUILD_TIMEOUT_SECONDS} s"
                 ) from exc
             assert result.returncode == 0, (
                 "failed to build pcc1 for self-host oracle\n"
@@ -4446,94 +4442,6 @@ def pcc1_self_host_binary(tmp_path_factory, worker_id):
     return pcc1
 
 
-def _build_next_stage(
-    compiler: Path,
-    out: Path,
-) -> Path:
-    try:
-        result = subprocess.run(
-            [
-                str(compiler),
-                "--backend",
-                "self",
-                "pcc/__main__.py",
-                "-o",
-                str(out),
-            ],
-            cwd=str(REPO_ROOT),
-            env=_child_env(),
-            capture_output=True,
-            text=True,
-            timeout=_SELF_HOST_BUILD_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise AssertionError(
-            _stage_budget_timeout_message(
-                f"stage build ({compiler.name} -> {out.name})"
-            )
-        ) from exc
-    assert result.returncode == 0, (
-        f"failed to build {out.name} for self-host oracle\n"
-        f"stdout:\n{result.stdout}\n"
-        f"stderr:\n{result.stderr}"
-    )
-    return out
-
-
-@pytest.fixture(scope="session")
-def pcc2_self_host_binary(tmp_path_factory, worker_id, pcc1_self_host_binary):
-    explicit_pcc2 = os.environ.get("PCC2_BINARY")
-    if explicit_pcc2:
-        pcc2 = Path(explicit_pcc2).resolve()
-        assert pcc2.is_file(), f"PCC2_BINARY does not exist: {pcc2}"
-        return pcc2
-    out_dir = _shared_self_host_oracle_dir(tmp_path_factory, worker_id)
-    pcc2 = out_dir / _stage_filename("pcc2")
-    with _self_host_artifact_lock(out_dir / "pcc2.lock"):
-        if not pcc2.is_file():
-            temporary = out_dir / _stage_filename(f".pcc2.{os.getpid()}.tmp")
-            try:
-                _build_next_stage(pcc1_self_host_binary, temporary)
-                os.replace(temporary, pcc2)
-            finally:
-                if temporary.exists():
-                    temporary.unlink()
-    return pcc2
-
-
-@pytest.fixture(scope="session")
-def pcc3_self_host_binary(tmp_path_factory, worker_id, pcc2_self_host_binary):
-    explicit_pcc3 = os.environ.get("PCC3_BINARY")
-    if explicit_pcc3:
-        pcc3 = Path(explicit_pcc3).resolve()
-        assert pcc3.is_file(), f"PCC3_BINARY does not exist: {pcc3}"
-        return pcc3
-    out_dir = _shared_self_host_oracle_dir(tmp_path_factory, worker_id)
-    pcc3 = out_dir / _stage_filename("pcc3")
-    with _self_host_artifact_lock(out_dir / "pcc3.lock"):
-        if not pcc3.is_file():
-            temporary = out_dir / _stage_filename(f".pcc3.{os.getpid()}.tmp")
-            try:
-                _build_next_stage(pcc2_self_host_binary, temporary)
-                os.replace(temporary, pcc3)
-            finally:
-                if temporary.exists():
-                    temporary.unlink()
-    return pcc3
-
-
-def test_000_self_host_oracle_stage_cache_warmup(
-    pcc1_self_host_binary,
-    pcc2_self_host_binary,
-    pcc3_self_host_binary,
-):
-    """Start the unavoidable stage chain early so it overlaps other tests."""
-
-    assert pcc1_self_host_binary.is_file()
-    assert pcc2_self_host_binary.is_file()
-    assert pcc3_self_host_binary.is_file()
-
-
 def _links_libpython(binary: Path) -> bool:
     from scripts.verify_nolibpython import PythonLinkageError, check_native_linkage
 
@@ -4543,21 +4451,6 @@ def _links_libpython(binary: Path) -> bool:
     except PythonLinkageError:
         return True
     return False
-
-
-def _signature_stripped_copy(src: Path, dst: Path) -> Path:
-    shutil.copyfile(src, dst)
-    if sys.platform == "darwin":
-        subprocess.run(
-            ["codesign", "--remove-signature", str(dst)],
-            cwd=str(REPO_ROOT),
-            env=_child_env(),
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
-        )
-        normalize_macho_metadata(dst)
-    return dst
 
 
 def _compile_and_run(
@@ -4958,36 +4851,6 @@ def test_pcc1_runtime_rebuild_uses_repo_python_and_surfaces_make_error(
     assert "PCC_UNBLESSED_PATH_PYTHON_USED" not in diagnostic
     assert "failed to build required Python runtime archive" in diagnostic
     assert "undefined symbol" not in diagnostic.lower()
-
-
-def test_pcc2_hoists_nested_closure_across_try_handler(
-    pcc2_self_host_binary,
-    tmp_path,
-):
-    src = tmp_path / "nested_closure_try.py"
-    src.write_text(
-        textwrap.dedent("""
-            def locate(mod_name: str):
-                def candidates(root: str) -> list[str]:
-                    return [root + mod_name]
-
-                try:
-                    origin = candidates("root")[0]
-                except Exception:
-                    return None
-                return origin
-
-            print(locate("x"))
-            """).lstrip(),
-        encoding="utf-8",
-    )
-    result = _compile_and_run(
-        [str(pcc2_self_host_binary)],
-        src,
-        tmp_path / "nested_closure_try.out",
-    )
-    assert result.returncode == 0
-    assert result.stdout == "rootx\n"
 
 
 def test_pcc1_bare_reraise_preserves_active_exception(
@@ -7608,57 +7471,23 @@ def test_pcc1_no_host_matches_cpython_for_getattr_and_args_or_kwargs(
     assert pcc1.stderr == cpython.stderr
 
 
-def test_pcc2_pcc3_fixpoint_and_no_libpython(
-    pcc1_self_host_binary,
-    pcc2_self_host_binary,
-    pcc3_self_host_binary,
-    tmp_path,
-):
-    assert not _links_libpython(pcc1_self_host_binary)
-    assert not _links_libpython(pcc2_self_host_binary)
-    assert not _links_libpython(pcc3_self_host_binary)
+def check_successor_compiler(compiler: Path, directory: Path) -> None:
+    """``compiler``, a pcc2 or pcc3, needs no libpython and builds the smoke
+    programs as the host compiler does. The bootstrap test calls this with the
+    compilers of its own chain, so no other test has to build a stage."""
+    assert not _links_libpython(compiler)
+    directory.mkdir(parents=True, exist_ok=True)
 
-    pcc2 = _signature_stripped_copy(
-        pcc2_self_host_binary,
-        tmp_path / "pcc2.nosig",
-    )
-    pcc3 = _signature_stripped_copy(
-        pcc3_self_host_binary,
-        tmp_path / "pcc3.nosig",
-    )
-    assert pcc2.read_bytes() == pcc3.read_bytes()
+    def check(case) -> str:
+        name, source = case
+        program = directory / f"{name}.py"
+        program.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
+        outcomes = []
+        for label, command in (("host", [sys.executable, "-m", "pcc"]), ("native", [str(compiler)])):
+            result = _compile_and_run(command, program, directory / f"{name}.{label}.out")
+            outcomes.append((result.returncode, result.stdout, result.stderr))
+        return "" if outcomes[0] == outcomes[1] else f"{name}: {outcomes}"
 
-
-@pytest.mark.parametrize("name, source", FIXPOINT_CASES)
-def test_pcc2_pcc3_match_stage0_for_smoke_idioms(
-    pcc2_self_host_binary,
-    pcc3_self_host_binary,
-    tmp_path,
-    name,
-    source,
-):
-    src = tmp_path / f"{name}.py"
-    src.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
-
-    stage0 = _compile_and_run(
-        [sys.executable, "-m", "pcc"],
-        src,
-        tmp_path / f"{name}.stage0.out",
-    )
-    pcc2 = _compile_and_run(
-        [str(pcc2_self_host_binary)],
-        src,
-        tmp_path / f"{name}.pcc2.out",
-    )
-    pcc3 = _compile_and_run(
-        [str(pcc3_self_host_binary)],
-        src,
-        tmp_path / f"{name}.pcc3.out",
-    )
-
-    assert pcc2.returncode == stage0.returncode
-    assert pcc2.stdout == stage0.stdout
-    assert pcc2.stderr == stage0.stderr
-    assert pcc3.returncode == stage0.returncode
-    assert pcc3.stdout == stage0.stdout
-    assert pcc3.stderr == stage0.stderr
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        different = [message for message in pool.map(check, FIXPOINT_CASES) if message]
+    assert not different, "\n".join(different)

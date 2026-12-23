@@ -28,12 +28,6 @@ if os.environ.get("PCC_TEST_COMPILER"):
     _install_pcc1_route()
 
 
-_SELF_HOST_WARMUP_NODEID = (
-    "tests/python/test_self_host_oracle_diff.py::"
-    "test_000_self_host_oracle_stage_cache_warmup"
-)
-
-
 # --- pcc_gate: opt-in/hardware gates are deselected, never skipped ---------
 #
 # Policy: a test either runs and verifies, or it is not part of the run.
@@ -359,7 +353,7 @@ def _pcc_gate_blocked_reason(item) -> str | None:
 
 
 def pytest_collection_modifyitems(config, items):
-    """Deselect unmet pcc_gate items; order the self-host warmup first."""
+    """Deselect unmet pcc_gate items."""
 
     deselected = [
         item for item in items if _pcc_gate_blocked_reason(item) is not None
@@ -368,12 +362,6 @@ def pytest_collection_modifyitems(config, items):
         config.hook.pytest_deselected(items=deselected)
         dropped = {id(item) for item in deselected}
         items[:] = [item for item in items if id(item) not in dropped]
-
-    warmup = [item for item in items if item.nodeid == _SELF_HOST_WARMUP_NODEID]
-    if not warmup:
-        return
-    remaining = [item for item in items if item not in warmup]
-    items[:] = warmup + remaining
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
