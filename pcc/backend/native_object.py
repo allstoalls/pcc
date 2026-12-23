@@ -682,7 +682,7 @@ def _validate_source_sections(
             (section.segname, section.sectname): section
             for section in sections
         }
-        known = {name: index for index, name in enumerate(seen)}
+        known = dict.fromkeys(seen, 0)
         if relocation_source is None:
             # Each section's records are checked against shared, read-only
             # source metadata only, so sections are independent work.
@@ -1716,8 +1716,12 @@ def _mark_ordered_macho_rows(
     return 1
 
 
-def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, symbol_count: int):
+def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, symbol_count: int,
+                               wanted=None):
     """Prove one Mach-O code section's rows and return the symbols they name.
+
+    ``wanted`` limits the result to those symbol indices; the proof itself
+    still covers every row.
 
     The proof is the one packed decode gives a text section: every row is an
     extern four-byte instruction fixup with no companion, on the instruction
@@ -1739,7 +1743,7 @@ def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, s
                     data, i64(cursor), i64(cursor + count * 8), i64(size - 4),
                     i64(symbol_count), i64(ptr_to_int(seen))) == 0:
                 return None
-            for symbol in range(symbol_count):
+            for symbol in range(symbol_count) if wanted is None else wanted:
                 if load_i8(seen, symbol):
                     targets.add(symbol)
         finally:
@@ -1928,9 +1932,12 @@ class OwnedMergedSourceView:
 
         self._sections = _final_section_rows(source_sections, self._payloads, addrs)
         self._symbols = _final_symbol_rows(source_sections, undefined_names, weak_names, addrs)
-        self._symbol_index = {
-            symbol["name"]: index for index, symbol in enumerate(self._symbols)
-        }
+        symbol_index = {}
+        index = 0
+        for symbol in self._symbols:
+            symbol_index[symbol["name"]] = index
+            index += 1
+        self._symbol_index = symbol_index
         if len(self._symbol_index) != len(self._symbols):
             raise NativeObjectError("merged object has duplicate symbol names")
 

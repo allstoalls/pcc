@@ -44,7 +44,7 @@ import struct
 from dataclasses import dataclass
 
 from pcc.unsafe import (
-    abi_constant, load_i32, load_i64, null, ptr_is_null, store_i32, store_i64,
+    abi_constant, load_i32, load_i64, load_ptr, null, ptr_is_null, store_i32, store_i64,
 )
 
 
@@ -1780,7 +1780,13 @@ def merge_stack_map_payloads(
     location_size = _LOCATION.size
     record_size = _RECORD.size
     function_size = _FUNCTION.size
+    payload_data = 0
+    blob_data = 0
+    if _NATIVE_RECORD_READS:
+        payload_data = abi_constant("object.bytes.data_offset")
+        blob_data = abi_constant("object.bytearray.data_offset")
     for payload in payloads:
+        native = _NATIVE_RECORD_READS and type(payload) is bytes
         if compact_budget is None:
             _count, scanned, table_start, table_count = _scan_stack_map_payload(payload)
         elif _consume_payloads or _share_suffixes:
@@ -1876,14 +1882,22 @@ def merge_stack_map_payloads(
             cursor = function_size
             if compact_budget is not None:
                 compact_budget.charge_records(record_count)
+            # A fresh bytearray holds its bytes inline until it is resized.
+            native_blob = native and ptr_is_null(
+                load_ptr(blob, abi_constant("object.bytearray.block_offset"))) != 0
             for _ in range(record_count):
-                count = blob[cursor + 20] | (blob[cursor + 21] << 8)
-                index = (
-                    blob[cursor + 28]
-                    | (blob[cursor + 29] << 8)
-                    | (blob[cursor + 30] << 16)
-                    | (blob[cursor + 31] << 24)
-                )
+                if native:
+                    record = payload_data + fn_start + cursor
+                    count = load_i32(payload, record + 20) & 0xFFFF
+                    index = load_i32(payload, record + 28) & 0xFFFFFFFF
+                else:
+                    count = blob[cursor + 20] | (blob[cursor + 21] << 8)
+                    index = (
+                        blob[cursor + 28]
+                        | (blob[cursor + 29] << 8)
+                        | (blob[cursor + 30] << 16)
+                        | (blob[cursor + 31] << 24)
+                    )
                 if index + count > table_count:
                     raise PreciseStackMapError(
                         "stack-map record names locations outside its table"
@@ -1930,10 +1944,13 @@ def merge_stack_map_payloads(
                         # A duplicate equal key is not owned by table_index.
                         # Retire its transient bytes before the next record.
                         key = None
-                blob[cursor + 28] = merged_index & 0xFF
-                blob[cursor + 29] = (merged_index >> 8) & 0xFF
-                blob[cursor + 30] = (merged_index >> 16) & 0xFF
-                blob[cursor + 31] = (merged_index >> 24) & 0xFF
+                if native_blob:
+                    store_i32(blob, blob_data + cursor + 28, merged_index)
+                else:
+                    blob[cursor + 28] = merged_index & 0xFF
+                    blob[cursor + 29] = (merged_index >> 8) & 0xFF
+                    blob[cursor + 30] = (merged_index >> 16) & 0xFF
+                    blob[cursor + 31] = (merged_index >> 24) & 0xFF
                 cursor += record_size
             # The caller relocates this field. Zero it before the record is
             # frozen so the final table can be joined without growing and
@@ -2651,20 +2668,30 @@ def _check_runtime_rows(
     previous_id = -1
     cursor = header_size
     for _function in range(function_count):
-        # Through _take, as the walk reads it: the span is already checked,
-        # but wire instrumentation observes the same reads in the same order.
-        function = _take(payload, cursor, _RUNTIME_FUNCTION, "runtime function")[0]
+        if native:
+            raw = payload_data + cursor
+            function_id = _function_row_id(payload, cursor)
+            address = load_i64(payload, raw + 8)
+            code_size = load_i32(payload, raw + 16) & 0xFFFFFFFF
+            frame_size = load_i32(payload, raw + 20) & 0xFFFFFFFF
+            first = load_i32(payload, raw + 24) & 0xFFFFFFFF
+            count = load_i32(payload, raw + 28) & 0xFFFFFFFF
+        else:
+            # Through _take, as the walk reads it: the span is already checked,
+            # but wire instrumentation observes the same reads in the same order.
+            function = _take(payload, cursor, _RUNTIME_FUNCTION, "runtime function")[0]
+            function_id = function[0]
+            address = function[1]
+            code_size = int(function[2])
+            frame_size = int(function[3])
+            first = int(function[4])
+            count = int(function[5])
         cursor += function_size
-        function_id = function[0]
-        code_size = int(function[2])
-        frame_size = int(function[3])
-        first = int(function[4])
-        count = int(function[5])
         if function_id <= previous_id or function_id == 0:
             raise PreciseStackMapError("runtime functions are not ordered by stable id")
         if code_size <= 0 or frame_size % 16 or first != expected_first:
             raise PreciseStackMapError("invalid runtime function entry")
-        if final_image and function[1] == 0:
+        if final_image and address == 0:
             raise PreciseStackMapError("final runtime stack map has an unresolved function address")
         previous_id = function_id
         expected_first = first + count

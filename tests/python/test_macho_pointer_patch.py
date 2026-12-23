@@ -19,6 +19,10 @@ from pcc.backend.native_object import (
 )
 
 
+class _RawBlock(bytearray):
+    pass
+
+
 def _raw_words(monkeypatch):
     calls = []
 
@@ -38,15 +42,50 @@ def _raw_words(monkeypatch):
         calls.append(("store64", buffer, offset - 24, value))
         struct.pack_into("<q", buffer, offset - 24, value)
 
+    # Raw allocations are addressed from zero, object payloads from their header.
+    raw = {}
+
+    def allocate(size):
+        block = _RawBlock(size)
+        raw[id(block)] = block
+        return block
+
+    def at(buffer, offset):
+        return offset if type(buffer) is _RawBlock else offset - 24
+
+    def load(form):
+        return lambda buffer, offset: struct.unpack_from(form, buffer, at(buffer, offset))[0]
+
+    def store(form, mask):
+        return lambda buffer, offset, value: struct.pack_into(form, buffer, at(buffer, offset), value & mask)
+
+    def load_word(buffer, offset):
+        if type(buffer) is bytearray:
+            return load64(buffer, offset)
+        return struct.unpack_from("<q", buffer, at(buffer, offset))[0]
+
+    def store_word(buffer, offset, value):
+        if type(buffer) is bytearray:
+            store64(buffer, offset, value)
+        else:
+            struct.pack_into("<q", buffer, offset, value)
+
     monkeypatch.setattr(executable, "_NATIVE_PATCH_WORDS", True)
     monkeypatch.setattr(executable, "abi_constant", abi_constant)
     monkeypatch.setattr(executable, "load_ptr", lambda buf, at: 0 if at == 16 else pytest.fail("block"))
-    monkeypatch.setattr(executable, "ptr_is_null", lambda p: p == 0)
-    monkeypatch.setattr(executable, "load_i64", load64)
-    monkeypatch.setattr(executable, "store_i64", store64)
-    monkeypatch.setattr(executable, "load_i32", lambda b, o: struct.unpack_from("<i", b, o - 24)[0])
-    monkeypatch.setattr(executable, "load_i8", lambda b, o: struct.unpack_from("<b", b, o - 24)[0])
-    monkeypatch.setattr(executable, "store_i32", lambda b, o, v: struct.pack_into("<I", b, o - 24, v & 0xFFFFFFFF))
+    monkeypatch.setattr(executable, "ptr_is_null", lambda p: type(p) is int and p == 0)
+    monkeypatch.setattr(executable, "malloc", allocate)
+    monkeypatch.setattr(executable, "calloc", lambda count, size: allocate(count * size))
+    monkeypatch.setattr(executable, "free", lambda block: raw.pop(id(block)))
+    monkeypatch.setattr(executable, "ptr_to_int", id)
+    monkeypatch.setattr(executable, "int_to_ptr", raw.__getitem__)
+    monkeypatch.setattr(executable, "_py_bytes_new", lambda block, size: bytes(block[:size]))
+    monkeypatch.setattr(executable, "load_i64", load_word)
+    monkeypatch.setattr(executable, "store_i64", store_word)
+    monkeypatch.setattr(executable, "load_i32", load("<i"))
+    monkeypatch.setattr(executable, "load_i8", load("<b"))
+    monkeypatch.setattr(executable, "store_i32", store("<I", 0xFFFFFFFF))
+    monkeypatch.setattr(executable, "store_i8", store("<B", 0xFF))
     return calls
 
 

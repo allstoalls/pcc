@@ -433,6 +433,16 @@ def test_host_text_pass_leaves_unusual_rows_to_the_general_loop():
     assert data[4:] == before[4:]
     data.append(0)  # every view was released
 
+    # With stub addresses a call to an import is ordinary too; a GOT load of a
+    # defined symbol relaxes to its address, one of an import stays.
+    data = bytearray(struct.pack("<5I", 0x94000000, 0x90000001, 0xF9400022, 0x90000001, 0xF9400022))
+    rows = b"".join(struct.pack("<III", i * 4, symbol, kind << 24)
+                    for i, (symbol, kind) in enumerate(((1, 2), (0, 5), (0, 6), (1, 5), (1, 6))))
+    assert apply_defined_text_rows(
+        rows, data, 0x1000, [0x5678, None], _pageoff12, LinkError, stubs=[None, 0x2000]) == [3, 4]
+    assert struct.unpack("<5I", data) == (
+        0x94000400, 0x90000021, 0x9119E022, 0x90000001, 0xF9400022)
+
 
 _MACHO_ROW_PROGRAM = '''
 import struct
@@ -511,38 +521,96 @@ def test_native_macho_row_kernels_match_cpython(tmp_path, pcc_runtime_archive, p
 _NATIVE_PATCH_PROGRAM = '''
 import struct
 import sys
+from typing import cast
+from pcc import i64
+from pcc.extern import c_int64, c_obj, c_ptr, extern
 from pcc.unsafe import (
-    abi_constant, free, int_to_ptr, load_i8, load_i32, load_i64, load_ptr,
-    malloc, null, ptr_is_null, ptr_to_int, store_i32, store_i64,
+    abi_constant, calloc, free, int_to_ptr, load_i8, load_i32, load_i64, load_ptr,
+    malloc, null, ptr_is_null, ptr_to_int, store_i8, store_i32, store_i64,
 )
 
 class LinkError(Exception):
     pass
 
-@AVAILABLE@
-_NATIVE_PATCH_WORDS = _native_patch_words_available()
+class spec:
+    ARM64_RELOC_BRANCH26 = 2
+    ARM64_RELOC_GOT_LOAD_PAGE21 = 5
+    ARM64_RELOC_GOT_LOAD_PAGEOFF12 = 6
+    N_EXT = 1
+    N_PEXT = 0x10
+    N_SECT = 0xE
+    NLIST_64_STRUCT = struct.Struct("<IBBHQ")
 
-@APPLY@
+class Out:
+    def __init__(self, data):
+        self.data = data
+
+TEXT_BASE = 0x100000000
+_py_bytes_new: "extern" = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
+
+@FUNCTIONS@
+def parse(field):
+    result = {}
+    for item in field.split(","):
+        name, value = item.split("=")
+        result[name] = int(value)
+    return result
+
 def main():
     fields = open(sys.argv[1]).read().split("\\n")
     rows = bytes.fromhex(fields[0])
     data = bytearray(bytes.fromhex(fields[1]))
     names = fields[2].split(",")
-    addresses = {}
-    for item in fields[3].split(","):
-        name, value = item.split("=")
-        addresses[name] = int(value)
+    addresses = parse(fields[3])
+    stubs = parse(fields[4])
+    targets = _native_address_table(names, addresses)
+    stub_table = _native_address_table(names, stubs)
     count = len(rows) // 12
     # Two runs: the later one is visited first.
     left = _apply_native_text_rows(
         rows, ((0, count // 3), (count // 3, count - count // 3)),
-        data, 0x100004000, names, addresses)
+        data, 0x100004000, targets, stub_table)
     print(left)
     print(bytes(data).hex())
     try:
-        _apply_native_text_rows(rows, ((0, count + 1),), data, 0, names, addresses)
+        _apply_native_text_rows(rows, ((0, count + 1),), data, 0, targets, stub_table)
     except LinkError as error:
         print(error)
+
+    relocated = set()
+    code = set()
+    branches = set()
+    _classify_native_rows(rows, names, set(stubs), relocated, code, branches)
+    print(sorted(relocated), sorted(code), sorted(branches))
+    try:
+        _classify_native_rows(rows, names[:3], set(stubs), relocated, code, branches)
+    except LinkError as error:
+        print(error)
+
+    pointers = bytes.fromhex(fields[5])
+    out = Out(bytearray(struct.pack("<4q", 0, 24, -8, 1 << 40)))
+    sites = []
+    print(_apply_native_data_pointers(pointers, [2, 0, 1], out, targets, sites))
+    print([(site[0] is out, site[1], site[2]) for site in sites])
+    print(bytes(out.data).hex())
+    before = bytes(out.data)
+    for position in range(0, 12):
+        wrong = bytearray(pointers)
+        wrong[12 + position] ^= 0x80
+        if position < 8 and position not in (3, 7):
+            continue
+        print(_apply_native_data_pointers(bytes(wrong), [2, 0, 1], out, targets, sites))
+    print(len(sites), bytes(out.data) == before)
+
+    text = Out(bytearray(4))
+    ordered = []
+    for index, name in enumerate(names[:4]):
+        ordered.append((name, {"n_type": (0x0E, 0x0F, 0x1F, 0x1E)[index], "n_sect": 1 + index % 2}))
+    sections = {1: (text, 0), 2: (out, 0)}
+    print(_defined_nlist_rows(
+        ordered, {name: 0xFFFFFFF0 + index for index, name in enumerate(names)},
+        sections, {id(text): 200, id(out): 3}, addresses).hex())
+    print([item[0] for item in _in_address_order(ordered, [2, 1], addresses)])
 
 main()
 '''
@@ -560,10 +628,13 @@ def test_native_text_patches_match_the_host_pass(tmp_path, pcc_runtime_archive, 
     base = 0x100004000
     chooser = random.Random(20261223)
     names = ["_s" + str(index) for index in range(40)]
-    addresses = {}
+    addresses, stubs = {}, {}
     for index, name in enumerate(names[:36]):  # the last four are imports
         addresses[name] = base + chooser.randrange(1 << 26) * 4 + (index % 5 == 0) * 2
     addresses[names[1]] = base + (1 << 29)  # beyond branch reach
+    for index, name in enumerate(names[36:39]):  # the last import has no stub
+        stubs[name] = base + 0x3000 + index * 12
+    stubs[names[38]] = base + (1 << 29)
     # add; byte, half, word, doubleword and Q loads and stores
     loads = (0x91000000, 0x39400000, 0x79400000, 0xB9400000, 0xF9400000,
              0x3DC00000, 0x3D800000, 0xF9000000, 0xBD400000, 0xFD400000)
@@ -579,36 +650,111 @@ def test_native_text_patches_match_the_host_pass(tmp_path, pcc_runtime_archive, 
     expected = bytearray(payload)
     left = apply_defined_text_rows(
         rows, expected, base, [addresses.get(name) for name in names],
-        macho_exec._pageoff12, macho_exec.LinkError)
+        macho_exec._pageoff12, macho_exec.LinkError, stubs=[stubs.get(name) for name in names])
     assert 0 < len(left) < 3000 and bytes(expected) != payload
     kinds_left = {packed[index][2] >> 24 for index in left}
     assert kinds_left == {2, 3, 4, 5, 6}
+    # The relaxed GOT rows are what the general loop writes for them.
+    for index, (offset, symbol, shape) in enumerate(packed):
+        if index in left or shape >> 24 not in (5, 6):
+            continue
+        target = addresses[names[symbol]]
+        if shape >> 24 == 5:
+            word = macho_exec._adrp_imm(words[index], (target >> 12) - (base + offset >> 12))
+        else:
+            word = 0x91000000 | (target & 0xFFF) << 10 | words[index] & 0x3FF
+        assert struct.unpack_from("<I", expected, offset)[0] == word
 
-    program = _NATIVE_PATCH_PROGRAM
-    for marker, function in (
-        ("@AVAILABLE@", macho_exec._native_patch_words_available),
-        ("@APPLY@", macho_exec._apply_native_text_rows),
-    ):
-        program = program.replace(marker, inspect.getsource(function))
+    program = _NATIVE_PATCH_PROGRAM.replace("@FUNCTIONS@", "\n\n".join(
+        (inspect.getsource(macho_exec._native_patch_words_available)
+         + "\n_NATIVE_PATCH_WORDS = _native_patch_words_available()\n",
+         *(inspect.getsource(function) for function in (
+             macho_exec._write_patch_u64, macho_exec._patch_native_text_run,
+             macho_exec._native_address_table, macho_exec._native_patch_target,
+             macho_exec._apply_native_text_rows, macho_exec._apply_native_data_pointers,
+             macho_exec._mark_native_row_symbols, macho_exec._next_native_flag,
+             macho_exec._classify_native_rows, macho_exec._in_address_order,
+             macho_exec._defined_nlist_rows)))))
     source = tmp_path / "patch_rows.py"
     source.write_text(program, encoding="utf-8")
+    pointer_rows = [(8, 3, 0x00010300), (16, 4, 0x00010300), (24, 5, 0x00010300)]
     case = tmp_path / "case.txt"
     case.write_text("\n".join((
         rows.hex(), payload.hex(), ",".join(names),
-        ",".join(name + "=" + str(value) for name, value in addresses.items()))), encoding="utf-8")
+        ",".join(name + "=" + str(value) for name, value in addresses.items()),
+        ",".join(name + "=" + str(value) for name, value in stubs.items()),
+        b"".join(struct.pack("<III", *row) for row in pointer_rows).hex(),
+    )), encoding="utf-8")
     output = tmp_path / "patch_rows"
     python_program_compiler(str(source), str(output), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
     result = subprocess.run([str(output), str(case)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
+
     ordered = [index for index in left if index >= 1000] + [index for index in left if index < 1000]
+    used = {}
+    for _offset, symbol, shape in packed:
+        used.setdefault(names[symbol], set()).add(shape >> 24)
+    referenced = sorted(name for name in used if name in stubs)
+    fields = [0, 24, -8, 1 << 40]
+    sites = []
+    for offset, symbol, _shape in (pointer_rows[2], pointer_rows[0], pointer_rows[1]):
+        fields[offset // 8] += addresses[names[symbol]] - macho_exec.TEXT_BASE
+        sites.append((True, offset, fields[offset // 8]))
+    types = (0x0E, 0x0F, 0x1F, 0x1E)
+    nlist = b"".join(
+        struct.pack("<IBBHQ", 0xFFFFFFF0 + index, types[index], (200, 3)[index % 2], 0,
+                    addresses[names[index]]) for index in range(4))
+    in_order = sorted(names[:4], key=lambda name: addresses[name])
     assert result.stdout.splitlines() == [
-        str(ordered), expected.hex(), "text relocation run is outside its rows"]
+        str(ordered), expected.hex(), "text relocation run is outside its rows",
+        " ".join((str(referenced),
+                  str(sorted(name for name in referenced if used[name] & {2, 5, 6})),
+                  str(sorted(name for name in used if 2 in used[name])))),
+        "relocation names a symbol outside the merged object",
+        "True", str(sites), struct.pack("<4q", *fields).hex(),
+        *["False"] * 6, "3 True", nlist.hex(), str(in_order),
+    ]
 
 
 def test_native_text_patches_decline_on_a_host():
     from pcc.backend import macho_exec
 
-    data = bytearray(4)
-    assert macho_exec._apply_native_text_rows(bytes(12), ((0, 1),), data, 0, ["_x"], {"_x": 0}) is None
-    assert data == bytearray(4)
+    assert not macho_exec._native_patch_target(bytes(12), bytearray(4))
+
+
+def test_symbols_are_listed_by_address_then_name():
+    from pcc.backend import macho_exec
+
+    def order(rows, sections):
+        items = [(name, {"n_sect": section}) for name, section, _address in rows]
+        listed = macho_exec._in_address_order(
+            items, sections, {name: address for name, _section, address in rows})
+        return [name for name, _symbol in listed]
+
+    rows = [("_b", 1, 80), ("_a", 1, 96), ("_d", 2, 16), ("_c", 2, 32)]
+    assert order(rows, [2, 1]) == ["_d", "_c", "_b", "_a"]
+    # Equal addresses fall back to the name, unsorted input to a real sort.
+    assert order([("_z", 1, 8), ("_y", 1, 8), ("_x", 1, 0)], [1]) == ["_x", "_y", "_z"]
+    # A section's end label may equal the next section's start.
+    assert order([("_end", 1, 16), ("_begin", 2, 16)], [1, 2]) == ["_begin", "_end"]
+    assert order([], [1]) == []
+
+
+def test_only_relocated_temporaries_are_tracked_and_kept():
+    from pcc.backend import macho_link
+
+    source = NativeObject.from_sections([
+        Section(
+            sectname="__text", segname="__TEXT", flags=TEXT_SECTION_FLAGS, align_log2=2,
+            data=_BL_PLACEHOLDER + _RET + _RET,
+            symbols=(TextSymbol("_main", 0), TextSymbol("Lused", 4, external=False),
+                     TextSymbol("ltmp9", 8, external=False)),
+            relocations=(Relocation(0, "Lused", spec.ARM64_RELOC_BRANCH26, True),),
+        ),
+    ])
+    parsed = macho_link._inspect_link_input((0, _macho(source)))
+    assert {parsed.symbols[index]["name"] for index in parsed.relocation_target_indices} == {"Lused"}
+    view = link_relocatable_native(
+        [_macho(source)], _consume_inputs=True, _source_view=True, _final_executable=True)
+    assert {symbol["name"] for symbol in view.symbols()} == {"_main", "Lused"}

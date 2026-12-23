@@ -331,9 +331,14 @@ def _owned_macho_link_in_process(
     from pcc.backend.macho_exec import prepare_executable_object, link_prepared_executable
     from pcc.backend.macho_codesign import parse_signature, _build_signature_prefix
     from pcc.backend.macho_internal_inputs import load_ordered_link_inputs, read_internal_input_manifest
+    import gc
 
     pending = []
     link_failure = None
+    # Link records are acyclic and die by reference count. Automatic
+    # collections only re-traversed a growing heap: a seventh of a native link.
+    collector_was_enabled = gc.isenabled()
+    gc.disable()
     try:
         compact_budget = None
         import sys as execution_runtime
@@ -676,6 +681,8 @@ def _owned_macho_link_in_process(
                 close_staged_source_rows(source, _error=link_failure)
         pending.clear()
         link_failure = None
+        if collector_was_enabled:
+            gc.enable()
 
 
 def run_link_command(

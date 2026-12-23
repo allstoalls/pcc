@@ -172,6 +172,8 @@ class _MergedSection:
 class _InspectedLinkInput:
     obj: object
     symbols: object
+    # Relocated symbols. The merge asks only about assembler-local
+    # temporaries, so a Mach-O input lists no other symbol here.
     relocation_target_indices: frozenset[int]
     section_addrs: tuple[int, ...] = ()
     # One-based Mach-O code sections proven by ``ordered_macho_text_targets``.
@@ -190,6 +192,8 @@ class _InspectedLinkInput:
 
 _N_WEAK_REF = spec.N_WEAK_REF
 _N_WEAK_DEF = spec.N_WEAK_DEF
+# Mach-O assembler-local temporaries are spelled with one of these.
+_TEMPORARY_PREFIXES = ("l", "L")
 
 
 def _symbol_is_weak_reference(symbol) -> bool:
@@ -562,8 +566,13 @@ def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
     for symbols in symbol_tables:
         local_table: list[str] = []
         for symbol in symbols:
-            name = _symbol_name(symbol)
-            symbol_type: int = _symbol_type(symbol)
+            # A parsed Mach-O row needs no accessor call per field.
+            if type(symbol) is dict:
+                name = symbol["name"]
+                symbol_type: int = symbol["n_type"]
+            else:
+                name = _symbol_name(symbol)
+                symbol_type = _symbol_type(symbol)
             reserved_names.add(name)
             if symbol_type & external_bit:
                 used_names.add(name)
@@ -1163,12 +1172,18 @@ def _inspect_link_input(
     undefined_type = spec.N_UNDF
     section_type = spec.N_SECT
     external_bit = spec.N_EXT
+    # Tracking every relocated symbol costs a set insertion per symbol, taken
+    # under one lock by all the workers. Only temporaries are ever dropped.
+    temporaries: set[int] = set()
     for symbol_index in range(len(symbols)):
         symbol = symbols[symbol_index]
         symbol_type = symbol["n_type"]
         kind = symbol_type & type_mask
         if kind == section_type:
-            if symbol_type & external_bit:
+            if not symbol_type & external_bit:
+                if symbol["name"].startswith(_TEMPORARY_PREFIXES):
+                    temporaries.add(symbol_index)
+            else:
                 definitions.append((
                     symbol["name"],
                     SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(symbol)),
@@ -1199,6 +1214,7 @@ def _inspect_link_input(
                 and (section["flags"] & spec.SECTION_TYPE) == spec.S_REGULAR):
             targets = ordered_macho_text_targets(
                 obj.data, section["reloff"], section["nreloc"], section["size"], symbol_count,
+                temporaries,
             )
             if targets is not None:
                 targeted.update(targets)
@@ -1220,7 +1236,8 @@ def _inspect_link_input(
                         {},
                         context=f"input {index} relocation",
                     )
-                targeted.add(symbol_index)
+                if symbol_index in temporaries:
+                    targeted.add(symbol_index)
     return _InspectedLinkInput(
         obj, symbols, frozenset(targeted), (), frozenset(ordered_text),
         tuple(definitions),
@@ -1286,8 +1303,14 @@ def _merge_input_symbols(
     placements: dict = {}
     for symbol_index in range(len(symbols)):
         sym = symbols[symbol_index]
-        name = _symbol_name(sym)
-        sym_type = _symbol_type(sym)
+        # A parsed Mach-O row needs no accessor call per field.
+        parsed_row = type(sym) is dict
+        if parsed_row:
+            name = sym["name"]
+            sym_type = sym["n_type"]
+        else:
+            name = _symbol_name(sym)
+            sym_type = _symbol_type(sym)
         kind = sym_type & type_mask
         if kind == undefined_type:
             referenced.add(name)
@@ -1302,7 +1325,7 @@ def _merge_input_symbols(
         if (
             not external
             and symbol_index not in targeted_indices
-            and name[:1] in ("l", "L")
+            and name.startswith(_TEMPORARY_PREFIXES)
         ):
             # Mach-O assembler-local temporaries that nothing references:
             # they delimit atoms inside one input and mean nothing after
@@ -1313,7 +1336,12 @@ def _merge_input_symbols(
             # assembler-local temporaries, regardless of their spelling.
             continue
         name = local_rename.get(name, name)
-        weak_definition = _symbol_is_weak_definition(sym)
+        if parsed_row:
+            weak_definition = bool(sym["n_desc"] & _N_WEAK_DEF)
+            sec_index = sym["n_sect"]
+        else:
+            weak_definition = _symbol_is_weak_definition(sym)
+            sec_index = _symbol_section_index(sym)
         if external:
             if not _owns_definition(external_definitions.owner(name), index, symbol_index):
                 if weak_definition:
@@ -1323,7 +1351,6 @@ def _merge_input_symbols(
                 raise LinkError(f"duplicate definition of {name!r}")
         if name in defined:
             raise LinkError(f"duplicate definition of {name!r}")
-        sec_index = _symbol_section_index(sym)
         placement = placements.get(sec_index)
         if placement is None:
             if sec_index not in bases:
@@ -1340,7 +1367,7 @@ def _merge_input_symbols(
             )
             placements[sec_index] = placement
         target_symbols, base, shift = placement
-        if isinstance(sym, (NativeSymbol, PackedNativeSymbol)):
+        if not parsed_row and isinstance(sym, (NativeSymbol, PackedNativeSymbol)):
             offset = sym.offset + base
         else:
             offset = sym["n_value"] + shift
