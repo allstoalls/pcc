@@ -12,7 +12,7 @@ from pcc.frontends.c.codegen.c_complex_lowering import ComplexInitializerError
 from pcc.frontends.c.codegen.c_layout import BitFieldRef
 from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
-from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t
+from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t, voidptr_t
 from pcc.frontends.c.ast import c_ast as c_ast
 
 
@@ -1433,6 +1433,42 @@ class CInitializerLoweringMixin:
             return
         gv.value_type = widened.type
         gv.initializer = widened
+
+    def _is_constant_table(self, init_node):
+        """Whether a local array's initializer is a list of at least 16
+        elements, all of them number or character literals."""
+        if not isinstance(init_node, c_ast.InitList) or len(init_node.exprs or ()) < 16:
+            return False
+        pending = list(init_node.exprs)
+        while pending:
+            expr = pending.pop()
+            if isinstance(expr, c_ast.InitList):
+                pending.extend(expr.exprs or ())
+                continue
+            if isinstance(expr, c_ast.UnaryOp) and expr.op == "-":
+                expr = expr.expr
+            if not isinstance(expr, c_ast.Constant) or expr.type == "string":
+                return False
+        return True
+
+    def _copy_constant_table(self, dest_ptr, ir_type, init_node):
+        """Initialize a local array from a read-only copy of its values: one
+        copy instead of a store for each element."""
+        table = ir.GlobalVariable(self.module, ir_type, self.module.get_unique_name("localtable"))
+        table.initializer = self._build_const_init(init_node, ir_type)
+        table.global_constant = True
+        table.linkage = "internal"
+        memcpy = self._get_or_declare_intrinsic(
+            "llvm.memcpy.p0.p0.i64",
+            ir.VoidType(),
+            [voidptr_t, voidptr_t, int64_t, ir.IntType(1)],
+        )
+        self.builder.call(memcpy, [
+            self.builder.bitcast(dest_ptr, voidptr_t),
+            self.builder.bitcast(table, voidptr_t),
+            ir.Constant(int64_t, self._ir_type_size(ir_type)),
+            ir.Constant(ir.IntType(1), 0),
+        ])
 
     def _init_array(self, base_addr, init_list, elem_ir_type, prefix_idx):
         """Recursively initialize array elements from an InitList."""

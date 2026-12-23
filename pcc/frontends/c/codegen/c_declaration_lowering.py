@@ -699,6 +699,8 @@ class CDeclarationLoweringMixin:
                                 "global array initializer could not be lowered as "
                                 "a compile-time constant"
                             ) from exc
+                elif self._is_constant_table(node.init) and "volatile" not in (node.quals or ()):
+                    self._copy_constant_table(var_addr, var_ir_type, node.init)
                 elif isinstance(node.init, c_ast.InitList):
                     self._safe_store(self._zero_initializer(var_ir_type), var_addr)
                     self._init_runtime_value(var_addr, var_ir_type, node.init)
