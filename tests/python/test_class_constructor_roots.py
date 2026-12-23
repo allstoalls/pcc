@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_exception_constructor_roots import _Memory, _Object, _Slots
+from py_class_sources import RUNTIME_PY, joined_source_path
 
-PORT = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
+PORT = joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")
 
 
 class _Payload(_Slots):
@@ -388,18 +389,18 @@ def test_class_constructor_roots_reach_owned_emitter(tmp_path,monkeypatch,triple
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.frontends.python.owned_runtime_build import runtime_ir_passes
     from pcc.frontends.python.pipeline import compile_python
-    source=tmp_path/"py_runtime_class"/"py"/"py_class.py"
+    source=tmp_path/"py_runtime_class"/"py"/"py_class_create.py"
     source.parent.mkdir(parents=True)
-    source.write_text(PORT.read_text())
+    source.write_text((RUNTIME_PY/"py_class_create.py").read_text())
     output=tmp_path/"py_class.ll"
     monkeypatch.setenv("PCC_WITH_THREADS","1")
-    monkeypatch.setenv("PCC_PYTHON_IR_PASSES",runtime_ir_passes(str(PORT.parent.parent)))
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES",runtime_ir_passes(str(RUNTIME_PY.parent)))
     compile_python(str(source),str(output),emit_llvm_only=True,python_library=True,
                    backend="self",ir_scaffold_mode="on",target_triple=triple)
     text=output.read_text()
     assert "@pcc_class_construct_owned_frame_map" in text
     assert "@pcc_class_construct_borrowed_frame_map" in text
-    assert "@user_py_class__class_construct_snapshot(" in text
+    assert "@user_py_class_create__class_construct_snapshot(" in text
     payload=emit_owned_object(text,triple)
     assert len(payload)>64
     (tmp_path/"py_class.o").write_bytes(payload)

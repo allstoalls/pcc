@@ -22,6 +22,7 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 import test_set_call_slot_roots as slot_support
 import test_str_method_slot_models as str_support
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,15 +36,15 @@ _FUNCTION_CACHE = {}
 def current_runtime_sources(monkeypatch):
     """A sparse checkout may reuse test adapters, never their old runtime."""
     monkeypatch.setattr(slot_support, "PORT", PORT / "py_set.py")
-    monkeypatch.setattr(str_support, "PORT", PORT / "py_class.py")
+    monkeypatch.setattr(str_support, "PORT", joined_source_path(PORT / "py_class.py"))
     monkeypatch.setattr(str_support, "_TREES", {
-        name: ast.parse((PORT / name).read_text())
+        name: ast.parse(joined_source_path(PORT / name).read_text())
         for name in ("py_class.py", "py_obj_ops_dispatch.py", "py_str_accessors.py")
     })
 
 
 def _load_functions(namespace, filename, names, prefix=(), constants=()):
-    path = PORT / filename
+    path = joined_source_path(PORT / filename)
     key = (filename, tuple(sorted(names)), prefix, constants, path.stat().st_mtime_ns)
     if key in _FUNCTION_CACHE:
         exec(_FUNCTION_CACHE[key], namespace)

@@ -5,6 +5,7 @@ import pytest
 
 from tests.python.test_finalizer_callback_lease import FinalizerModel, TERMINAL
 from tests.python.runtime_body_model import load_functions
+from py_class_sources import joined_source_path
 
 RUNTIME = Path(__file__).resolve().parents[2] / 'pcc/runtime/py'
 
@@ -50,7 +51,7 @@ class DeallocationModel(FinalizerModel):
             pcc_gc_free_object_memory=self.free,
         )
         load_functions(RUNTIME / 'py_obj.py', {'_py_decref_finish'}, self.ns)
-        load_functions(RUNTIME / 'py_class.py', {
+        load_functions(joined_source_path(RUNTIME / 'py_class.py'), {
             '_instance_storage_slot_count', '_instance_reserved_owner_slot',
             '_instance_builtin_payload_slot', 'py_instance_dealloc',
         }, self.ns)

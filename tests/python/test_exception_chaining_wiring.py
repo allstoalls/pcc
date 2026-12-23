@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from py_class_sources import joined_source_path
 
 
 def test_exception_accessor_symbols_are_wired_in_c_py_and_abi():
@@ -375,7 +376,7 @@ def test_user_protocol_dunder_calls_guard_silent_null_before_cleanup():
 
 
 def test_class_descriptor_callbacks_guard_silent_null_before_cleanup():
-    class_py = Path("pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
+    class_py = joined_source_path(Path("pcc/runtime/py/py_class.py")).read_text(encoding="utf-8")
     for source in (class_py,):
         assert "require_result" in source
         assert "class callback argument tuple allocation failed" in source

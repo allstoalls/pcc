@@ -12,6 +12,7 @@ from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_dict_super_slot_roots import DictMemory
 from tests.python.test_set_call_slot_roots import Block, Object
 from tests.python.runtime_model_declarations import global_i32_declarations
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2] / 'pcc/runtime/py'
@@ -96,7 +97,7 @@ class NamespaceMemory(DictMemory):
                 '_class_new_from_objects', 'py_class_new_from_objects',
                 '_class_write_acquire_namespace', '_class_read_namespace_body', 'py_class_read_namespace_slots'}),
         ):
-            path = ROOT / file
+            path = joined_source_path(ROOT / file)
             body = []
             module = ast.parse(path.read_text())
             self.maps.update(global_i32_declarations(module, self.ns))

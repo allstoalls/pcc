@@ -11,6 +11,7 @@ from tests.runtime_build_cache import (
     cached_threaded_pcc_python_runtime,
 )
 from tests.owned_c_execution import run_c_build
+from py_class_sources import joined_source_path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -122,7 +123,7 @@ def test_last_decref_resurrection_delays_metadata_removal_in_both_mirrors():
     assert "delay_instance_metadata" in py_finish
     assert "delay_zpage_freeing_note == 0 and delay_instance_metadata == 0" in py_finish
 
-    py_class = (RUNTIME_DIR / "py" / "py_class.py").read_text(encoding="utf-8")
+    py_class = joined_source_path(RUNTIME_DIR / "py" / "py_class.py").read_text(encoding="utf-8")
     py_dealloc = py_class.split("def py_instance_dealloc(o) -> None:", 1)[
         1
     ].split("# C3 keeps the existing 16-byte MergeSeq state", 1)[0]

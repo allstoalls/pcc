@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_set_call_slot_roots import Memory, Object, Block, Ptr
+from py_class_sources import joined_source_path
 
-PORT = Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_class.py'
+PORT = joined_source_path(Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_class.py')
 
 
 class TupleMemory(Memory):

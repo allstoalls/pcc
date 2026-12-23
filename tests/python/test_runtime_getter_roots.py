@@ -8,6 +8,7 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.runtime_body_model import load_functions
 from test_exception_constructor_roots import _Object, _Slots
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,7 +69,7 @@ class _GetterMemory:
     def load(self, relative):
         # Load real bodies, their constants and cross-object export aliases
         # through the shared runtime model loader.
-        load_functions(ROOT / relative, None, self.namespace)
+        load_functions(joined_source_path(ROOT / relative), None, self.namespace)
 
     def global_cell(self, name):
         # A data-segment global starts zeroed: the backend is not yet
@@ -927,7 +928,7 @@ def test_classmethod_instance_descriptor_uses_actual_class_owner(rooted, raises)
         return bound
 
     memory.namespace['_classmethod_bind'] = bind
-    tree = ast.parse((ROOT / 'pcc/runtime/py/py_class.py').read_text())
+    tree = ast.parse(joined_source_path(ROOT / 'pcc/runtime/py/py_class.py').read_text())
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_descriptor_call_get')
     exec(compile(ast.Module(body=[function], type_ignores=[]), '<descriptor get>', 'exec'), memory.namespace)
     slots = _Slots(64) if rooted else None

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
+from py_class_sources import joined_source_path
 
 
 OPS = (
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def _load_bodies(namespace, relative, names, constant_prefixes=()):
-    source = ROOT / relative
+    source = joined_source_path(ROOT / relative)
     nodes = []
     for node in ast.parse(source.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):

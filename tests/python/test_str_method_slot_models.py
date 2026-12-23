@@ -12,6 +12,7 @@ import random
 import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_set_call_slot_roots import Memory, Object, Block, Ptr
+from py_class_sources import joined_source_path
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "pcc/runtime/py/py_class.py"
@@ -23,7 +24,7 @@ _TREES = {}
 
 def _runtime_tree(name):
     if name not in _TREES:
-        _TREES[name] = ast.parse(PORT.with_name(name).read_text())
+        _TREES[name] = ast.parse(joined_source_path(PORT.with_name(name)).read_text())
     return _TREES[name]
 
 

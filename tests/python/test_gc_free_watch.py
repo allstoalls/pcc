@@ -15,6 +15,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_INT,
     PY_TYPE_VALUEBOX,
 )
+from py_class_sources import joined_source_path
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc/runtime/py"
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.xdist_group("gc_free_watch")
 
 
 def _load(filename, names, namespace):
-    path = RUNTIME / filename
+    path = joined_source_path(RUNTIME / filename)
     tree = ast.parse(path.read_text(encoding="utf-8"))
     nodes = []
     for node in tree.body:

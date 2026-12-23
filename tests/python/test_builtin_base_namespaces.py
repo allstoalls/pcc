@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from py_class_sources import joined_source_path
 
 
 def _run_on_five_collectors(tmp_path, stem, source, expected):
@@ -336,7 +337,7 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     )
     from tests.python import pcc1_gate
 
-    source = (pcc1_gate.repo_root() / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
+    source = joined_source_path(pcc1_gate.repo_root() / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
     body = source.split("def _builtin_namespace_names(index: int):", 1)[1].split("\ndef ", 1)[0]
     # Namespace 0 is BaseException's, 1 KeyError's, 3 list's and 4 set's
     # (_builtin_namespace_index); 5 to 11 belong to the exceptions with

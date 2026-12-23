@@ -13,6 +13,7 @@ from pcc.frontends.python.pipeline import compile_python
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_set_call_slot_roots import Block, Memory, Object
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from py_class_sources import joined_source_path
 
 
 def test_class_namespace_method_collection_matches_cpython(tmp_path, pcc_runtime_archive):
@@ -109,7 +110,7 @@ class DirMemory(Memory):
             "py_obj_sorted_slots": self.sorted,
             "pcc_platform_abort": lambda: (_ for _ in ()).throw(AssertionError("lease invariant")),
         })
-        path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
+        path = joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")
         tree = ast.parse(path.read_text())
         names = {"_special_open", "_special_error", "_special_copy", "_special_adopt",
                  "_special_drop", "_special_close", "_special_publish", "_class_is_module_locked",
@@ -607,7 +608,7 @@ def _dir_lock_probe(text, move, missing=False):
 
 @pytest.mark.parametrize("move,missing", ((False, False), (True, False), (True, True)))
 def test_dir_loads_canonical_module_class_after_parking_lock(move, missing):
-    path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
+    path = joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")
     result = _dir_lock_probe(path.read_text(), move, missing)
     assert result["result"] == (0 if missing else 1)
     assert result["events"][0] == "acquire"

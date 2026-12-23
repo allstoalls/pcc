@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).absolute().parents[2]
 
 
 def _text(path: str) -> str:
-    return _abi_values((ROOT / path).read_text(encoding="utf-8"))
+    return _abi_values(joined_source_path(ROOT / path).read_text(encoding="utf-8"))
 
 
 def _abi_values(text: str) -> str:

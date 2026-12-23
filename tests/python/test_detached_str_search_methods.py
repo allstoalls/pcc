@@ -9,6 +9,7 @@ from tests.python.owned_regression_support import (
 )
 from tests.python.test_shared_call_binding import _emit
 from tests.owned_ir_validation import verify_ir_text
+from py_class_sources import joined_source_path
 
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAMS = {
@@ -184,7 +185,7 @@ def test_detached_search_native_five_gc(case, python_program_compiler, request,
 
 def test_string_descriptor_runtime_strict_ir(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
-    source = ROOT / 'pcc/runtime/py/py_class.py'
+    source = joined_source_path(ROOT / 'pcc/runtime/py/py_class.py')
     tree = ast.parse(source.read_text())
     functions = {node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
     selected = {name for name in functions if name.startswith(('_str_method_', '_str_type_'))}
@@ -257,18 +258,21 @@ def test_shadowed_str_keeps_ordinary_receiver_lookup(expression):
     assert '@py_obj_getattr(' in text
 
 
-def test_full_class_runtime_strict_ir(tmp_path):
+@pytest.mark.parametrize('module, entry', [
+    ('py_class', r'@py_instance_bind_method\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)'),
+    ('py_class_builtin_types', r'@py_str_getattr\(ptr[^,]*, ptr[^)]*\)'),
+])
+def test_full_class_runtime_strict_ir(tmp_path, module, entry):
     from pcc.frontends.python.pipeline import compile_python
-    output=tmp_path/'py_class.ll'
-    compile_python(str(ROOT/'pcc/runtime/py/py_class.py'),str(output),
+    output=tmp_path/(module+'.ll')
+    compile_python(str(ROOT/'pcc/runtime/py'/(module+'.py')),str(output),
                    backend='self',emit_llvm_only=True,python_library=True)
     text=output.read_text()
     verify_ir_text(text)
     has_stub='strict.nolib.stub' in text
     has_cpy=bool(re.search(r'\bcall\b[^\n]*@py_cpy_', text))
     assert not has_stub and not has_cpy
-    assert re.search(r'^define[^\n]*@py_str_getattr\(ptr[^,]*, ptr[^)]*\)',text,re.M)
-    assert re.search(r'^define[^\n]*@py_instance_bind_method\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)',text,re.M)
+    assert re.search(r'^define[^\n]*'+entry,text,re.M)
 
 
 def test_unbound_descriptor_lookup_precedes_operands():

@@ -14,6 +14,7 @@ import sys
 import pytest
 
 from test_foreign_address_leases import _functions
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,7 +80,7 @@ class ProtocolModel:
             "_resolve_root_slot_mode", "pcc_gc_resolve_borrowed_root_slot_unlocked",
             "pcc_gc_resolve_root_slot_unlocked", "pcc_gc_object_is_known_no_lock",
         }, self.ns)
-        _functions(RUNTIME / "py_class.py", {"_special_adopt", "_special_drop"}, self.ns)
+        _functions(joined_source_path(RUNTIME / "py_class.py"), {"_special_adopt", "_special_drop"}, self.ns)
         _functions(RUNTIME / "py_protocol_runtime.py", {"_named_adopt", "_named_drop"}, self.ns)
 
     def address(self, base, offset):

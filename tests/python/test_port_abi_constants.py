@@ -19,6 +19,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from py_class_sources import joined_source_path
 
 _CC_MISSING = None if shutil.which(os.environ.get("CC", "cc")) else "cc not available"
 
@@ -673,7 +674,7 @@ def test_generated_type_tags_are_not_used_as_offsets_or_private_enum_values():
 
 
 def test_py_class_does_not_mix_named_instance_tag_with_literal_11():
-    source = (REPO / "pcc" / "runtime" / "py" / "py_class.py").read_text(
+    source = joined_source_path(REPO / "pcc" / "runtime" / "py" / "py_class.py").read_text(
         encoding="utf-8"
     )
     tree = ast.parse(source)
@@ -1018,7 +1019,7 @@ def test_core_runtime_docstrings_do_not_copy_generated_layouts():
 )
 def test_core_port_readers_consume_generated_abi_constants(filename, constants):
     """A generated file alone is insufficient if owners still use literals."""
-    path = REPO / "pcc" / "runtime" / "py" / filename
+    path = joined_source_path(REPO / "pcc" / "runtime" / "py" / filename)
     text = path.read_text(encoding="utf-8")
     tree = ast.parse(text)
     imported = {
@@ -1055,7 +1056,7 @@ def test_core_object_owners_do_not_reintroduce_raw_header_offsets():
     )
     violations: list[str] = []
     for filename in owners:
-        text = (REPO / "pcc" / "runtime" / "py" / filename).read_text(
+        text = joined_source_path(REPO / "pcc" / "runtime" / "py" / filename).read_text(
             encoding="utf-8"
         )
         for needle in forbidden:

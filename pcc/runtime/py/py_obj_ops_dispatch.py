@@ -7867,7 +7867,7 @@ def _descriptor_call_body(slots, tokens, tag: int) -> int:
     return 0
 
 
-# Mirrors py_class.py: set by py_class_mark_exception_subclass.
+# Mirrors py_class_create.py: set by py_class_mark_exception_subclass.
 _EXCEPTION_SUBCLASS_CLASS_FLAG = 16777216
 
 

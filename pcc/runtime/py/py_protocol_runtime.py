@@ -1711,7 +1711,7 @@ def py_user_delitem_dispatch(obj, key, handled) -> int:
 
 @c_abi_export("py_dict_subclass_getattr")
 def py_dict_subclass_getattr(obj, name):
-    # dict's native members (py_class.py), bound to a dict subclass instance;
+    # dict's native members (py_class_members.py), bound to a dict subclass instance;
     # they act on its item storage. NULL when dict has no such member.
     if _class_is_dict_subclass(obj) == 0 or ptr_is_null(name) != 0:
         return null()

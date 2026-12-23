@@ -6,6 +6,7 @@ import sys
 import textwrap
 from pathlib import Path
 from tests.owned_c_execution import run_c_build
+from py_class_sources import joined_source_path
 
 
 
@@ -54,7 +55,7 @@ def test_class_lookup_matches_method_name_on_mro_walk() -> None:
     internal_header = (RUNTIME / "src" / "py_internal.h").read_text(
         encoding="utf-8"
     )
-    py_source = (RUNTIME / "py" / "py_class.py").read_text(encoding="utf-8")
+    py_source = joined_source_path(RUNTIME / "py" / "py_class.py").read_text(encoding="utf-8")
     substrate_source = (RUNTIME / "py" / "py_substrate.py").read_text(
         encoding="utf-8"
     )

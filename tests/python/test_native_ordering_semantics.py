@@ -18,6 +18,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import textwrap
+from py_class_sources import PY_CLASS_MODULES
 
 
 PROGRAM = textwrap.dedent(
@@ -209,7 +210,7 @@ COLLECTOR_PROBE = textwrap.dedent(
 ).lstrip()
 NATIVE_PROGRAM = COLLECTOR_PROBE + "\n" + PROGRAM
 SOURCE_INPUTS = (
-    "pcc/runtime/py/py_class.py",
+    *("pcc/runtime/py/" + name + ".py" for name in PY_CLASS_MODULES),
     "pcc/runtime/py/py_protocol_runtime.py",
     "pcc/runtime/py/py_obj_ops_compare.py",
     "tests/python/test_native_ordering_semantics.py",

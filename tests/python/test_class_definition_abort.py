@@ -22,6 +22,7 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_class_metaclass_retirement import Retirement, load_functions
 from test_class_namespace_default_roots import _emit
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).parents[2]
@@ -92,7 +93,7 @@ class DefinitionAbort(Retirement):
         )
         load_functions(ROOT / 'pcc/runtime/py/freestanding_class_namespace.py',
                        ('_class_namespace_source_locked', 'pcc_class_abort_definition_slots'), self.env)
-        load_functions(ROOT / 'pcc/runtime/py/py_class.py',
+        load_functions(joined_source_path(ROOT / 'pcc/runtime/py/py_class.py'),
                        ('py_class_abort_definition_slots',), self.env)
 
     def allocate(self, size):

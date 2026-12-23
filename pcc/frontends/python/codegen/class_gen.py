@@ -2070,7 +2070,7 @@ def _classgen_emit_discarded_call(
 
 
 # The members the runtime serves to list and set subclasses from those
-# builtins' native namespaces (py_class.py _container_namespace_fill).
+# builtins' native namespaces (py_class_members.py _container_namespace_fill).
 _CONTAINER_SUBCLASS_RUNTIME_MEMBERS = {
     "list": frozenset((
         "append", "clear", "copy", "count", "extend", "index", "insert", "pop",
@@ -8806,7 +8806,7 @@ class ClassLowering:
 
     # Dict-inherited methods the runtime serves for classes that subclass the
     # builtin ``dict`` (PY_CLASS_FLAG_DICT_SUBCLASS): py_dict_subclass_getattr
-    # binds dict's native namespace members (py_class.py) to the instance's
+    # binds dict's native namespace members (py_class_members.py) to the instance's
     # item storage when the user class does not define an override. Keep
     # this set in sync with that namespace's ordinary method names.
     _DICT_SUBCLASS_RUNTIME_METHODS = frozenset(

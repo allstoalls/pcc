@@ -10,6 +10,7 @@ import pytest
 
 from test_foreign_address_leases import _functions
 from test_runtime_entry_handoff import SpecialCallModel
+from py_class_sources import joined_source_path
 
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
@@ -51,7 +52,7 @@ class _LookupCleanupModel(SpecialCallModel):
             _instance_getattr_custom_body=self.instance_body,
         )
         _functions(
-            RUNTIME / "py_class.py",
+            joined_source_path(RUNTIME / "py_class.py"),
             {
                 "py_class_metaclass_call",
                 "_instance_getattr_default_rooted",

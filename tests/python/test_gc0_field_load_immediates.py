@@ -21,9 +21,10 @@ from pathlib import Path
 import types
 
 import pytest
+from py_class_sources import joined_source_path
 
 
-RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
+RUNTIME = joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")
 STATICS = {"py_none_storage": 0x1000, "py_true_storage": 0x1020, "py_false_storage": 0x1040}
 
 

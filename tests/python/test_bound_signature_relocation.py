@@ -8,10 +8,11 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_set_call_slot_roots import Block, Object
 from test_str_method_slot_models import StringMemory
+from py_class_sources import joined_source_path
 
 
 PORT = Path(os.environ.get("PCC_SIGNATURE_PORT",
-    str(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")))
+    str(joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"))))
 
 
 class SignatureMemory(StringMemory):

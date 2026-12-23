@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests.owned_runtime_c_fixture import link_c_harness_bounded
+from py_class_sources import joined_source_path
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
@@ -211,7 +212,7 @@ def test_pyclass_layout_matches_pcc_python_mirror(tmp_path):
 
 def test_del_method_is_update_only_in_both_runtime_sources():
     py_dunder = (RUNTIME_DIR / "py" / "py_dunder.py").read_text(encoding="utf-8")
-    py_class = (RUNTIME_DIR / "py" / "py_class.py").read_text(encoding="utf-8")
+    py_class = joined_source_path(RUNTIME_DIR / "py" / "py_class.py").read_text(encoding="utf-8")
     py_gc = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
 
     py_dispatch = py_dunder.split("def py_user_del_dispatch(o) -> None:", 1)[1]

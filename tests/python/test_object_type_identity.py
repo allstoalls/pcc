@@ -16,6 +16,7 @@ from tests.python.owned_regression_support import (
     explicit_owned_runtime,
     select_program_ir,
 )
+from py_class_sources import joined_source_path
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
 
@@ -52,6 +53,8 @@ class _PredicateModel:
             memset=lambda value, fill, size: value.fields.clear(),
             load_i32=self.load,
             load_i64=self.load,
+            pcc_capi_type_to_value=lambda value: value,
+            atomic_load_i64=lambda cell, offset, order: self.globals.get(cell, 0),
             load_ptr=self.load,
             store_i32=self.store,
             store_i64=self.store,
@@ -89,7 +92,7 @@ class _PredicateModel:
             py_class_metaclass=lambda cls: None,
         )
         _functions(RUNTIME / "py_substrate.py", {"py_subs_object_root"}, self.ns)
-        _functions(RUNTIME / "py_class.py", {"_object_root", "py_isinstance"}, self.ns)
+        _functions(joined_source_path(RUNTIME / "py_class.py"), {"_object_root", "py_isinstance"}, self.ns)
         _functions(RUNTIME / "py_obj_ops_dispatch.py", {
             "_builtin_type_class_for_tag", "_return_builtin_type",
             "py_obj_isinstance", "py_obj_issubclass", "py_builtin_type_class_tag",

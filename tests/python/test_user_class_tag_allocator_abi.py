@@ -36,7 +36,7 @@ def test_header_export_and_only_production_caller_agree():
                     and isinstance(node.args[0], ast.Constant)
                     and node.args[0].value == SYMBOL):
                 callers.append((path.name, ast.unparse(node.args[1]), ast.unparse(node.args[2])))
-    assert callers == [("py_class.py", "()", "c_int32")]
+    assert callers == [("py_class_create.py", "()", "c_int32")]
 
 
 def assert_allocator_component_abi(name, text):
@@ -49,7 +49,7 @@ def assert_allocator_component_abi(name, text):
         assert re.search(r"ret i32 -1\b", body) or re.search(r"trunc i64 -1 to i32", body)
         assert re.search(r"trunc i64 %[-\w.]+ to i32", body)
     else:
-        match = re.search(r"^define[^\n]*@user_py_class__alloc_user_tag\(\)[^\n{]*\{\n(.*?)^}", text, re.M | re.S)
+        match = re.search(r"^define[^\n]*@user_py_class_create__alloc_user_tag\(\)[^\n{]*\{\n(.*?)^}", text, re.M | re.S)
         assert match
         body = match.group(1)
         call = re.search(r"(%[-\w.]+) = call i32(?: \(\))? @" + SYMBOL + r"\(\)", body)
@@ -59,7 +59,7 @@ def assert_allocator_component_abi(name, text):
         assert re.search(r"ret i64 " + re.escape(extension.group(1)) + r"\b", body)
 
 
-@pytest.mark.parametrize("name", ["py_substrate", "py_class"])
+@pytest.mark.parametrize("name", ["py_substrate", "py_class_create"])
 def test_actual_runtime_component_preserves_allocator_abi(tmp_path, name):
     output = tmp_path / (name + ".ll")
     _compile_runtime_module(name, str(ROOT / "pcc/runtime/py" / (name + ".py")),

@@ -9,6 +9,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).parents[2]
@@ -80,7 +81,7 @@ class NamespaceWriterModel:
             self.store(value, self.env['PYOBJECTHEADER_TYPE_TAG_OFFSET'], self.env['PY_TYPE_DICT'])
         self.registered.update((self.input_class, self.input_value))
         load_functions(ROOT / 'pcc/runtime/py/freestanding_class_namespace.py', LOCKED_NAMES, self.env)
-        load_functions(ROOT / 'pcc/runtime/py/py_class.py', WRITER_NAMES, self.env)
+        load_functions(joined_source_path(ROOT / 'pcc/runtime/py/py_class.py'), WRITER_NAMES, self.env)
 
     def alloc(self, size):
         self.next_address += size + 64
@@ -365,7 +366,7 @@ def test_invalid_receiver_is_failure_without_namespace_retry(receiver):
 
 
 def test_graph_transactions_are_contained_in_freestanding_entries():
-    path = ROOT / 'pcc/runtime/py/py_class.py'
+    path = joined_source_path(ROOT / 'pcc/runtime/py/py_class.py')
     tree = ast.parse(path.read_text())
     for function in tree.body:
         if isinstance(function, ast.FunctionDef) and function.name in WRITER_NAMES:
@@ -488,7 +489,7 @@ class SharedHelperNamespaceWriterModel(NamespaceWriterModel):
                 name, 900000 + 64 * len(self.global_cells)),
         })
         self.global_cells = {}
-        load_functions(ROOT / 'pcc/runtime/py/py_class.py', (
+        load_functions(joined_source_path(ROOT / 'pcc/runtime/py/py_class.py'), (
             '_special_open', '_special_error', '_special_copy', '_special_adopt',
             '_special_drop', '_special_close',
         ), env)
@@ -524,7 +525,7 @@ def test_dictionary_key_writer_owns_key_and_reuses_transaction(existing, relocat
     model.store(key_input, 0, model.key)
     model.registered.add(key_input)
     model.env['_ptr_can_have_header'] = lambda _: False
-    load_functions(ROOT / 'pcc/runtime/py/py_class.py', ('py_class_write_namespace_key_slots',), model.env)
+    load_functions(joined_source_path(ROOT / 'pcc/runtime/py/py_class.py'), ('py_class_write_namespace_key_slots',), model.env)
     result = model.env['py_class_write_namespace_key_slots'](model.input_class, key_input, model.input_value)
     assert result == 0
     assert not model.locked and not model.leased and not model.plans

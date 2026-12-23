@@ -10,10 +10,11 @@ import threading
 import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CLASS_SOURCE = ROOT / 'pcc/runtime/py/py_class.py'
+CLASS_SOURCE = joined_source_path(ROOT / 'pcc/runtime/py/py_class.py')
 SUBSTRATE_SOURCE = ROOT / 'pcc/runtime/py/py_substrate.py'
 START, LIMIT = abi.PY_TYPE_USER_CLASS_START, abi.PY_TYPE_CEXT_TAG_BASE
 # Address of the class name copy py_class_new allocates in these models.

@@ -65,14 +65,14 @@ _CPY_BUILTIN_TYPE_NAMES = frozenset(
 )
 
 
-# Members the builtin bases' native namespaces provide (py_class.py,
+# Members the builtin bases' native namespaces provide (py_class_members.py,
 # _builtin_namespace_names). ``dict.get(d, k)``, ``Exception.__str__(e)``
 # and the like resolve them on the native type object; another name keeps
 # the CPython route, which the native pipeline reports at compile time.
 NATIVE_EXCEPTION_NAMESPACE_MEMBERS = frozenset((
     "__init__", "__str__", "__repr__", "add_note", "with_traceback",
 ))
-# object's callable members (py_class.py, _object_namespace_build).
+# object's callable members (py_class_members.py, _object_namespace_build).
 NATIVE_OBJECT_NAMESPACE_MEMBERS = frozenset((
     "__init__", "__repr__", "__str__", "__hash__", "__eq__", "__ne__", "__lt__",
     "__le__", "__gt__", "__ge__", "__format__", "__getattribute__",
@@ -87,7 +87,7 @@ NATIVE_DICT_NAMESPACE_MEMBERS = frozenset((
     "values", "items", "pop", "popitem", "setdefault", "update", "clear",
     "copy",
 ))
-# list's and set's unbound members (py_class.py, _container_member_add).
+# list's and set's unbound members (py_class_members.py, _container_member_add).
 # ``list.append(self, x)`` and ``set.__contains__(self, x)`` act on the
 # container a subclass instance holds, past the subclass's own override.
 _CONTAINER_UNBOUND_MEMBERS = frozenset((
@@ -113,7 +113,7 @@ NATIVE_SET_UNBOUND_MEMBERS = _CONTAINER_UNBOUND_MEMBERS | _FROZENSET_UNBOUND_MEM
     "symmetric_difference_update",
 ))
 NATIVE_BYTES_UNBOUND_MEMBERS = frozenset(("find",))
-# The str, bytes and bytearray type namespaces (py_class.py,
+# The str, bytes and bytearray type namespaces (py_class_builtin_types.py,
 # _str_type_member_names and _bytes_type_member_names): ``str.upper(s)`` and
 # ``bytes.split(b)`` call the namespace function, which binds the CPython
 # signature and rejects a receiver of another type.
@@ -159,7 +159,7 @@ NATIVE_BYTEARRAY_SPECIAL_MEMBERS = _BYTES_AND_BYTEARRAY_SPECIAL_MEMBERS | frozen
 ))
 # The bytearray mutators an instance binds without its type's namespace.
 NATIVE_BYTEARRAY_BOUND_MEMBERS = frozenset(("append", "extend", "insert", "pop", "reverse"))
-# The int and float type namespaces (py_class.py, _number_type_member_names):
+# The int and float type namespaces (py_class_builtin_types.py, _number_type_member_names):
 # ``int.__add__(3, 4)`` and ``float.hex(x)`` call the namespace function, as
 # an int or float subclass's MRO lookup does. ``__new__`` is lowered apart,
 # and so are direct ``int.from_bytes(...)`` and ``float.fromhex(...)`` calls

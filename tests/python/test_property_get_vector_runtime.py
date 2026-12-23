@@ -4,10 +4,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from py_class_sources import joined_source_path
 
 
 def _model(*, handled=True, pending=False, missing=False, class_access=False, result="result"):
-    owner = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
+    owner = joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")
     node = next(n for n in ast.parse(owner.read_text()).body
                 if isinstance(n, ast.FunctionDef) and n.name == "_descriptor_call_get")
     calls = []

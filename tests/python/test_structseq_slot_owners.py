@@ -11,8 +11,9 @@ import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_set_call_slot_roots import Object, Block
 from test_tuple_subclass_slot_models import TupleMemory
+from py_class_sources import joined_source_path
 
-PORT = Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_class.py'
+PORT = joined_source_path(Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_class.py')
 
 
 class StructSeqMemory(TupleMemory):

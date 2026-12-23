@@ -7,11 +7,12 @@ import pytest
 
 from tests.python.test_dict_super_slot_roots import DictMemory
 from tests.python.test_set_call_slot_roots import Block, Object
+from py_class_sources import joined_source_path
 
 
 def frame_functions(memory, kind):
     if kind == "special":
-        path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
+        path = joined_source_path(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py")
         names = {"_special_open", "_special_close", "_special_copy", "_special_drop"}
         body = [node for node in ast.parse(path.read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name in names]

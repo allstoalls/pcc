@@ -36,6 +36,7 @@ from pcc.frontends.python.codegen.unary_call_lowering import (
     NATIVE_BYTES_UNBOUND_MEMBERS,
     NATIVE_STR_TYPE_MEMBERS,
 )
+from py_class_sources import joined_source_path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -210,7 +211,7 @@ def _write(tmp_path, kind):
 
 
 def _runtime_table(path, function):
-    source = (REPO_ROOT / path).read_text(encoding="utf-8")
+    source = joined_source_path(REPO_ROOT / path).read_text(encoding="utf-8")
     body = source.split(f"def {function}():", 1)[1].split("\ndef ", 1)[0]
     (table,) = re.findall(r"cstr\('([^']*)'\)", body)
     return set(table.split())

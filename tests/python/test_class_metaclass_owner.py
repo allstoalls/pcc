@@ -8,10 +8,11 @@ import pytest
 
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.runtime.py import py_abi_constants as abi
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CLASS_SOURCE = ROOT / 'pcc/runtime/py/py_class.py'
+CLASS_SOURCE = joined_source_path(ROOT / 'pcc/runtime/py/py_class.py')
 SLOTS_SOURCE = ROOT / 'pcc/runtime/py/freestanding_gc_object_slots.py'
 
 

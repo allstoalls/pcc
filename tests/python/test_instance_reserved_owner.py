@@ -14,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from py_class_sources import joined_source_path
 
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
@@ -37,7 +38,7 @@ SLOTS_ONLY = _constants()["PY_FLAG_CLASS_SLOTS_ONLY"]
 
 @lru_cache(maxsize=1)
 def _production_code():
-    path = RUNTIME / "py_class.py"
+    path = joined_source_path(RUNTIME / "py_class.py")
     names = {
         "_instance_reserved_owner_slot", "_dynamic_attr_slot", "_instance_dict_of",
         "_instance_fields_dict", "_instance_storage_slot_count",

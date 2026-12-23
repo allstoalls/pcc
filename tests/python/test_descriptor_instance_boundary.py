@@ -6,6 +6,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 from tests.owned_c_execution import run_c_build
+from py_class_sources import joined_source_path
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -104,7 +105,7 @@ def test_every_refcount_and_gc_dispatch_owns_descriptor_deallocation():
         assert tag in typed
     assert "py_descriptor_dealloc(o)" in typed
 
-    py_class = (RUNTIME / "py" / "py_class.py").read_text(encoding="utf-8")
+    py_class = joined_source_path(RUNTIME / "py" / "py_class.py").read_text(encoding="utf-8")
     py_release = py_class.split("def _descriptor_release_slot", 1)[1]
     py_release = py_release.split('@c_abi_export("py_descriptor_dealloc")', 1)[0]
     assert py_release.index("store_ptr(owner, offset, null())") < py_release.index("py_decref(value)")

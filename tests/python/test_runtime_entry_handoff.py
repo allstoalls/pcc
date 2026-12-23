@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from test_foreign_address_leases import Model, _functions
+from py_class_sources import joined_source_path
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -274,7 +275,7 @@ class SpecialCallModel(HandoffModel):
             _object_typed_error=lambda before, value, after: setattr(
                 self, "error", self.exception(before + str(value) + after)),
         )
-        path = ROOT / "pcc/runtime/py/py_class.py"
+        path = joined_source_path(ROOT / "pcc/runtime/py/py_class.py")
         names = {node.name for node in ast.parse(path.read_text()).body
                  if isinstance(node, ast.FunctionDef)
                  and (node.name.startswith("_special_") or node.name in {

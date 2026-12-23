@@ -38,6 +38,7 @@ from pcc.frontends.python.codegen.unary_call_lowering import (
     NATIVE_INT_TYPE_MEMBERS,
 )
 from tests.python.test_text_type_members import REPO_ROOT, _run_cpython, _run_pcc
+from py_class_sources import joined_source_path
 
 
 PROGRAM = '''\
@@ -323,7 +324,7 @@ for k in range(I(2)):
 
 
 def _runtime_number_members():
-    source = (REPO_ROOT / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
+    source = joined_source_path(REPO_ROOT / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
     body = source.split("def _number_type_member_names(tag: int):", 1)[1].split("\ndef ", 1)[0]
     complex_names, float_names, int_names = re.findall(r"cstr\('([^']*)'\)", body)
     return set(int_names.split()), set(float_names.split()), set(complex_names.split())
