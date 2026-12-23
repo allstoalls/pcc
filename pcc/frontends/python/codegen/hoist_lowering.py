@@ -168,11 +168,14 @@ def _hoist_class_cell_reads(node):
 
 
 def _hoist_nested_scope_funcdefs(body):
-    """List immediate lexical child functions, including control-flow bodies."""
+    """List immediate lexical child functions, including control-flow bodies
+    and the methods of a class, whose scope does not enclose them."""
     children = []
     for statement in body:
         if isinstance(statement, _FuncDef):
             children.append(statement)
+        elif isinstance(statement, _ClassDef):
+            children.extend(_hoist_nested_scope_funcdefs(statement.body))
         elif isinstance(statement, (_If, _While, _For)):
             children.extend(_hoist_nested_scope_funcdefs(statement.body))
             children.extend(_hoist_nested_scope_funcdefs(statement.else_body))

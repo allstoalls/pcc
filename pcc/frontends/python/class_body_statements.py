@@ -1015,6 +1015,15 @@ def class_scope_reads(statements) -> tuple:
     return tuple(class_reads)
 
 
+def nested_scope_reads(statement, names) -> tuple:
+    """The ``names`` a scope nested in ``statement`` of a class body may read:
+    a lambda, a comprehension or a function. They are not the class's there."""
+    nested_reads = []
+    if names:
+        _declared_reads(statement, names, False, [], nested_reads)
+    return tuple(nested_reads)
+
+
 def is_run_function(definition) -> bool:
     """Whether lower_class_body_statements made this function."""
     return (len(definition.args) > 0 and definition.args[0].name.startswith(BLOCK_NAME_PREFIX)

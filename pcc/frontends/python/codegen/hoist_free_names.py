@@ -7,6 +7,7 @@ analysis independent of the Layer1 codegen inheritance graph.
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Assign as _Assign, AugAssign as _AugAssign, Call as _Call, ClassDef as _ClassDef, For as _For, FuncDef as _FuncDef, Global as _GL, If as _If, Lambda as _Lambda, Name as _Name, Nonlocal as _NL, Try as _Try, TupleExpr as _TupleExpr, While as _While, With as _With
+from pcc.frontends.python.class_body_statements import RUN_FUNCTION, nested_scope_reads
 from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, append_name_once, copy_names, extend_names_once, filter_capture_names, hoist_stat_inc, name_in
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
@@ -23,6 +24,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
 # position (comprehensions, walrus, yield). They never
 # refer to a user binding, so never count as a capture.
 SENTINEL_NAMES = (
+    RUN_FUNCTION,
     CELL_CAPTURE,
     CELL_READ,
     CELL_UNBOUND,
@@ -242,6 +244,27 @@ def compute_free_names(
             return target, iter_expr, ifs_expr
         return None
 
+    def walk_class(definition, header_bound, bound):
+        # The class body runs in this function's frame and reads the variable
+        # of an enclosing function for a name it does not bind itself
+        # (LOAD_CLASSDEREF). A scope nested in it skips the class's names.
+        walk(definition.bases, header_bound)
+        walk(definition.keywords, header_bound)
+        walk(definition.decorators, header_bound)
+        class_names = collect_scope_bindings(definition.body)
+        class_bound = copy_names(bound)
+        extend_names_once(class_bound, class_names)
+        extend_names_once(class_bound, scope_declared_names(definition.body, True, False))
+        for member in definition.body:
+            if isinstance(member, _ClassDef):
+                walk_class(member, class_bound, bound)
+                continue
+            walk(member, class_bound)
+            if not isinstance(member, _FuncDef):
+                for name in nested_scope_reads(member, class_names):
+                    if resolved_scope.get(name) is None and not name_in(bound, name):
+                        append_name_once(free, name)
+
     def walk(x, bound=None):
         # Fast bail for the metadata scalars the generic field loop still
         # yields (None, strings, numbers): each would otherwise pay the full
@@ -259,9 +282,7 @@ def compute_free_names(
                 walk(_dataclass_field_value(arg, "default", None), bound)
             return
         if isinstance(x, _ClassDef):
-            walk(x.bases, bound)
-            walk(x.keywords, bound)
-            walk(x.decorators, bound)
+            walk_class(x, bound, bound)
             return
         if isinstance(x, tuple):
             # Plain tuples show up in places like

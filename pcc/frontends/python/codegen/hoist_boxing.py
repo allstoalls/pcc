@@ -790,6 +790,7 @@ def _box_class_header(stmt, boxed, free, header_boxed=None):
         name for name in boxed
         if not name_in(class_bound, name) and not name_in(class_globals, name)
     )
+    class_hidden = _without_names(boxed, class_boxed)
     body = []
     changed = False
     for member in stmt.body:
@@ -817,6 +818,7 @@ def _box_class_header(stmt, boxed, free, header_boxed=None):
             # A nested class's methods skip both class scopes.
             member = _box_class_header(member, boxed, free, class_boxed)
         else:
+            member = _box_nested_scopes(member, class_hidden)
             member = _box_expr(member, class_boxed, free=free)
         if member is not original:
             changed = True
@@ -826,6 +828,48 @@ def _box_class_header(stmt, boxed, free, header_boxed=None):
         return stmt
     return _replace(stmt, bases=bases, keywords=keywords, decorators=decorators,
                     body=tuple(body))
+
+
+def _box_nested_scopes(node, boxed):
+    """Box the reads of ``boxed`` that the lambdas and comprehensions of a
+    class-body statement make. The class binds those names too, which only its
+    own scope sees: a lambda's defaults, a comprehension's first iterable."""
+    if not boxed or node is None or _is_scalar(node):
+        return node
+    if isinstance(node, tuple):
+        items = tuple(_box_nested_scopes(item, boxed) for item in node)
+        for index, item in enumerate(items):
+            if item is not node[index]:
+                return items
+        return node
+    if isinstance(node, Lambda):
+        rewritten = _box_lambda(node, boxed, "", True)
+        params = []
+        changed = rewritten.body is not node.body
+        for param in node.params:
+            default = _dataclass_field_value(param, "default", None)
+            new_default = _box_nested_scopes(default, boxed)
+            if new_default is not default:
+                param = _replace(param, default=new_default)
+                changed = True
+            params.append(param)
+        return _replace(rewritten, params=tuple(params)) if changed else node
+    parts = _comprehension_parts(node)
+    if parts is not None:
+        first = parts[1][0][1]
+        heads, clauses = _comprehension_parts(_box_comprehension(node, parts, boxed, "", True))
+        target, _iterable, ifs, source = clauses[0]
+        clause = (target, _box_nested_scopes(first, boxed), ifs, source)
+        return _rebuild_comprehension(node, heads, (clause,) + tuple(clauses[1:]))
+    changes = {}
+    for slot in _dataclass_field_names(node):
+        if slot in _CELL_SKIP_FIELDS:
+            continue
+        value = _dataclass_field_value(node, slot, None)
+        new_value = _box_nested_scopes(value, boxed)
+        if new_value is not value:
+            changes[slot] = new_value
+    return _replace(node, **changes) if changes else node
 
 
 def _box_import(stmt, boxed):
@@ -1171,6 +1215,14 @@ def _scan_expr(scan, expr, loops, shadow):
         _scan_expr(scan, _dataclass_field_value(expr, slot, None), loops, shadow)
 
 
+def _scan_nested_lambdas(scan, body, loops, local):
+    """The lambdas in the body of a function or class made here."""
+    free = []
+    _names_read_in_lambdas(body, tuple(local), False, free)
+    if free:
+        scan.lambdas.append((tuple(free), scan.tick(), loops))
+
+
 def _scan_target(scan, target, loops):
     _scan_expr(scan, target, loops, ())
     names = []
@@ -1234,15 +1286,19 @@ def _scan_stmt(scan, stmt, loops):
         _scan_stmts(scan, stmt.else_body, loops)
         _scan_stmts(scan, stmt.finally_body, loops)
     elif isinstance(stmt, FuncDef):
-        # The body is its own scope; defaults and decorators run here.
+        # The body is its own scope; defaults and decorators run here. A
+        # lambda in it, made by any later call, reads this scope's variable.
         for arg in stmt.args:
             _scan_expr(scan, _dataclass_field_value(arg, "default", None), loops, ())
         _scan_expr(scan, stmt.decorators, loops, ())
+        _scan_nested_lambdas(scan, stmt.body, loops, function_local_bindings(stmt))
         scan.bind(stmt.name, loops)
     elif isinstance(stmt, ClassDef):
         _scan_expr(scan, stmt.bases, loops, ())
         _scan_expr(scan, stmt.keywords, loops, ())
         _scan_expr(scan, stmt.decorators, loops, ())
+        # The names of a class body do not hide this scope's from a lambda.
+        _scan_nested_lambdas(scan, stmt.body, loops, ())
         scan.bind(stmt.name, loops)
     elif isinstance(stmt, Import):
         for mod_name, asname in stmt.names:
