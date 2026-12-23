@@ -1,8 +1,8 @@
 # Owned queue implementation
 
-`queue.py` is CPython 3.15.0's `Lib/queue.py`, unchanged. pcc has no `_queue`
-module, so `SimpleQueue` and `Empty` are the Python versions that file
-defines for that case.
+`queue.py` is CPython 3.15.0's `Lib/queue.py`, unchanged. `_queue.py`, a C
+module in CPython, has only `Empty` here, so `SimpleQueue` is the Python
+version that `queue.py` defines for that case.
 
 Upstream SHA-256:
 
