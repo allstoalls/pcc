@@ -481,6 +481,7 @@ class _MissingFieldMemory(_FieldMemory):
             # The byte lookup declines; the owned key takes the rooted path.
             'pcc_dict_get_name_bytes': lambda dyn, name, length, slot: -1,
             'py_exc_has_member': lambda cls, name: 0,
+            'global_load_ptr': lambda name: None,
         })
 
     def class_attribute(self, cls, name):
