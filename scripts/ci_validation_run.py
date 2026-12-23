@@ -349,6 +349,7 @@ SHARED_SINGLETON_NODES = {
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc0]",
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_final_link_row_kernels_execute_natively[pcc1]",
+        "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
     ),
@@ -625,6 +626,27 @@ def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, 
             raise ValueError("CI integration singleton requires compile-worker policy")
         return compile_workers
     return batch_workers(batch, compile_files, compile_workers)
+
+
+def singleton_compile_environment(environment, batch, domain, lane):
+    """Let the host compiler of a one-test batch use the tree it has alone.
+
+    Automatic admission reserves 2 GiB for each host compile worker, so inside
+    the 1-GiB tree one worker compiled every module in turn: run 51259441841
+    stopped a 52-module driver and the native C parser at 90 seconds with peaks
+    of 417 and 437 MiB. A host worker of these programs stays near 200 MiB, so
+    three fit beside pytest. Native pcc1 workers are larger and keep the
+    automatic width.
+    """
+    if len(batch) != 1 or "PCC_PY_FRONTEND_JOBS" in environment:
+        return environment
+    node = batch[0]["canonical_nodeid"]
+    owners = (SHARED_SINGLETON_NODES.get(lane, ()) if domain == "shared" else
+              CI_CONTRACT_INTEGRATION_SINGLETON_NODES
+              if domain == "ci-contracts" and lane == "integration" else ())
+    if node not in owners or node.endswith("[pcc1]"):
+        return environment
+    return dict(environment, PCC_PY_FRONTEND_JOBS="3")
 
 
 def guarded_command(directory, command):
@@ -1015,6 +1037,7 @@ def run(args):
                        PCC_VALIDATION_WORKERS=str(workers),
                        PCC_MARKER_REPORT_DIR=str(directory / "marker-reports"))
             batch_environment = packed_link_trace_environment(env, directory, expected, packed_link_trace)
+            batch_environment = singleton_compile_environment(batch_environment, batch, args.domain, args.lane)
             code, guard_error = None, None
             try:
                 code = run_guard(directory, pytest_command(directory, sorted({row["file"] for row in batch}),

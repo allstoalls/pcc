@@ -97,6 +97,7 @@ SHARED = {
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc0]",
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_final_link_row_kernels_execute_natively[pcc1]",
+        "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
     ],
@@ -168,3 +169,26 @@ def test_shared_linux_singleton_prerequisites_remain_unrun():
     result = run.campaign_batches(rows, "shared", "integration", platform="linux-x86_64")
     assert result == [[row] for row in rows[1:]]
     assert not rows[0]["selected_by_repository"]
+
+
+def test_one_test_batches_compile_on_three_host_workers():
+    environment = {"PATH": "/usr/bin"}
+    def batch(*nodes):
+        return [{"canonical_nodeid": node} for node in nodes]
+    parser = run.SHARED_SINGLETON_NODES["ordinary"][0]
+    drivers = [node for node in run.CI_CONTRACT_INTEGRATION_SINGLETON_NODES
+               if "test_resource_acceptance_driver_native_five_collectors" in node]
+    assert [node[-6:] for node in drivers] == ["[pcc0]", "[pcc1]"]
+    widened = dict(environment, PCC_PY_FRONTEND_JOBS="3")
+    select = run.singleton_compile_environment
+    assert select(environment, batch(parser), "shared", "ordinary") == widened
+    assert select(environment, batch(drivers[0]), "ci-contracts", "integration") == widened
+    assert environment == {"PATH": "/usr/bin"}
+    # Native workers, batches of several tests, other lanes and an explicit
+    # width keep what they had.
+    assert select(environment, batch(drivers[1]), "ci-contracts", "integration") is environment
+    assert select(environment, batch(parser, drivers[0]), "shared", "ordinary") is environment
+    assert select(environment, batch(parser), "shared", "integration") is environment
+    assert select(environment, batch(parser), "cpp", "ordinary") is environment
+    explicit = {"PCC_PY_FRONTEND_JOBS": "1"}
+    assert select(explicit, batch(parser), "shared", "ordinary") is explicit
