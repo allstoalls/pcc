@@ -35,6 +35,7 @@ def test_cstyle_other_owners_unchanged(name, source, code):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cstyle_object_void_executes_originals(name, source, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, ((name+'.cpp',source),))
 

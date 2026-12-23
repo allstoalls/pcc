@@ -191,6 +191,7 @@ def test_blank_declarations_do_not_bypass_import_scope_or_visibility(packages, m
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_fixture_has_independent_full_width_native_result(tmp_path, monkeypatch):
     original = units(FIXTURE)
     with monkeypatch.context() as denied:
@@ -203,6 +204,7 @@ def test_complete_fixture_has_independent_full_width_native_result(tmp_path, mon
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_originals_and_package_graphs_execute_owned_main(tmp_path, monkeypatch):
     cases = [(units(FIXTURE), None)] + [((('original.go', text),), None) for text in VALID]
     cases += [(flattened(packages), packages) for packages in (*IMPORT_GRAPHS, upstream_packages())]
@@ -219,6 +221,7 @@ def test_complete_originals_and_package_graphs_execute_owned_main(tmp_path, monk
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_and_graduated_originals_match_official_processes(tmp_path, monkeypatch):
     originals = (units(FIXTURE),) + tuple((('original.go', text),) for text in VALID)
     for index, original in enumerate(originals):
@@ -239,6 +242,7 @@ def test_identical_complete_and_graduated_originals_match_official_processes(tmp
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_import_graphs_and_official_package_keep_raw_process_evidence(tmp_path, monkeypatch):
     for index, packages in enumerate((*IMPORT_GRAPHS, upstream_packages())):
         original = flattened(packages)

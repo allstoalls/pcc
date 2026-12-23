@@ -152,6 +152,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,arguments,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_full_width_deterministic_pointer_program_observation(name, arguments, expected, tmp_path, monkeypatch):
     originals = units(('pointers_deterministic.go',))
     with monkeypatch.context() as denied:
@@ -171,6 +172,7 @@ def test_full_width_deterministic_pointer_program_observation(name, arguments, e
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_deterministic_pointer_program_main_executes(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -183,6 +185,7 @@ def test_deterministic_pointer_program_main_executes(tmp_path, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_same_deterministic_pointer_program_matches_official_raw_process_streams(tmp_path, monkeypatch):
     originals = units(('pointers_deterministic.go',))
     with monkeypatch.context() as denied:
@@ -278,6 +281,7 @@ def test_original_review_invalid_sources_never_reach_ir(name, original, monkeypa
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,original', REVIEW_POSITIVES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_review_programs_execute_owned(name, original, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -291,6 +295,7 @@ def test_original_review_programs_execute_owned(name, original, tmp_path, monkey
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('name,original', REVIEW_POSITIVES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_review_programs_match_official_raw_streams(name, original, tmp_path, monkeypatch):
     originals = (('original.go', original),)
     with monkeypatch.context() as denied:
@@ -392,6 +397,7 @@ ORIGINAL_POINTER_SHA256 = '139227ec468ebf966943d0d60e047019570c7f629b835c45a0e7b
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_retained_original_pointer_order_diagnostic(tmp_path, monkeypatch):
     original = units(('pointers.go',))
     observer = units(('pointers_observer_test.go',))[0][1]

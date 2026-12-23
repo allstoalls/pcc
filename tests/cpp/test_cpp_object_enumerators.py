@@ -150,5 +150,6 @@ def test_discarded_class_glvalues_do_not_emit_aggregate_loads(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", OBJECT_ENUM_CASES, ids=[x[0] for x in OBJECT_ENUM_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_object_enumerator_owned_execution_matches_explicit_cpp17_reference(name, source, value, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + ".cpp", source),), value)

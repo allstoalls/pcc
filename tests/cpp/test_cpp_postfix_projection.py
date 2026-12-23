@@ -37,6 +37,7 @@ def test_postfix_original_artifacts_are_byte_stable(name,source,owned_only):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',CASES,ids=[r[0] for r in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_postfix_originals_match_same_cpp17_reference(name,source,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',source),),42)
 

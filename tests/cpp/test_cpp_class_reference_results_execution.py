@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_constructor_direct_list_execution import syntax_referenc
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_class_reference_results_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_class_reference_result_aliases_original(opt, tmp_path, monkeypatch):
     source = ('int calls=0;struct S{int n;};S&borrow(S*p){++calls;return *p;}'
               'int main(){S s{17};borrow(&s).n+=25;if(calls!=1)return 1;return s.n;}')

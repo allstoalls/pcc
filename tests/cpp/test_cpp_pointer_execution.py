@@ -169,6 +169,7 @@ def execute_and_compare(tmp_path, monkeypatch, units, value):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_pointer_owned_execution_matches_explicit_cpp17_reference(
     tmp_path, monkeypatch, name, source, value,
 ):
@@ -176,6 +177,7 @@ def test_cpp_pointer_owned_execution_matches_explicit_cpp17_reference(
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_pointer_separate_translation_units_execute_with_const_signature_identity(tmp_path, monkeypatch):
     units = (
         ("helper.cpp", "int *id(int *const p){return p;}"
@@ -187,6 +189,7 @@ def test_cpp_pointer_separate_translation_units_execute_with_const_signature_ide
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_nullptr_negation_owned_execution_follows_contextual_bool(tmp_path, monkeypatch):
     # N4659 [expr.unary.op]/9 and [conv]/4: ! contextually converts to bool,
     # whose validity is direct-initialization, not implicit copy-init. G++14.2

@@ -141,6 +141,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,args,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_original_helpers_return_full_width_native_results(name, args, expected, tmp_path, monkeypatch):
     original = units(('local_builtin_shadows.go',))
     with monkeypatch.context() as denied:
@@ -161,6 +162,7 @@ def test_complete_original_helpers_return_full_width_native_results(name, args, 
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_original_main_checks_scope_restoration_and_evaluation_once(tmp_path, monkeypatch):
     original = units(('local_builtin_shadows.go',))
     with monkeypatch.context() as denied:
@@ -174,6 +176,7 @@ def test_complete_original_main_checks_scope_restoration_and_evaluation_once(tmp
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_shadow_program_has_owned_and_official_native_self_checks(tmp_path, monkeypatch):
     original = units(('local_builtin_shadows.go',))
     with monkeypatch.context() as denied:

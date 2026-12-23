@@ -103,6 +103,7 @@ def test_reference_kind_survives_class_argument_mangling():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name',POSITIVE)
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_compile_time_class_partial_same_original_execution(name,tmp_path,monkeypatch):
     import subprocess
     from tests.cpp.owned_execution import Execution

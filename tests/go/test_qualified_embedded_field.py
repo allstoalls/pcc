@@ -44,6 +44,7 @@ def test_qualified_unexported_embed_stays_invalid():
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_qualified_embedded_value_copy_matches_official_go(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

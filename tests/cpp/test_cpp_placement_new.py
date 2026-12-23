@@ -141,6 +141,7 @@ def test_placement_originals_have_stable_owned_artifacts(name, body, owned_only)
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,body', CASES, ids=[name for name, _ in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_placement_originals_execute_against_genuine_cpp17_reference(name, body, tmp_path, monkeypatch):
     units = ((name + '.cpp', DECLARATION + body),)
     with monkeypatch.context() as guard:
@@ -272,6 +273,7 @@ def test_real_new_header_original_is_valid_for_explicit_external_reference(tmp_p
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_compile_and_execute_with_unchanged_owned_new_header(tmp_path):
     source = '#include <new>\nint cpp_test_entry(){return 42;}\n'
     filename = 'owned-new-header.cpp'

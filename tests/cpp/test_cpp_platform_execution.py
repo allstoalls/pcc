@@ -200,6 +200,7 @@ def test_cpp_platform_cross_objects(tmp_path, monkeypatch, target, name, source,
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_platform_owned_native_execution(tmp_path, monkeypatch, name, source, value):
     target = native_target()  # Unsupported real hosts fail, never skip.
     with monkeypatch.context() as guard:
@@ -233,6 +234,7 @@ def _platform_reference_admission_path(basetemp: Path, *, is_worker: bool) -> Pa
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cpp_platform_explicit_cpp17_reference(tmp_path, tmp_path_factory, request, name, source, value):
     target = native_target()
     requested = os.environ.get("PCC_CPP_ORACLE")

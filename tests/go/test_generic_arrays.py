@@ -135,6 +135,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_generic_arrays_execute_full_width_native(name, expected, tmp_path, monkeypatch):
     originals = units(('generic_arrays.go',))
     with monkeypatch.context() as denied:
@@ -156,6 +157,7 @@ def test_generic_arrays_execute_full_width_native(name, expected, tmp_path, monk
 @pytest.mark.parametrize('originals', [
     (('graduated.go', GRADUATED),), tuple(units(('generic_arrays.go',))),
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_generic_arrays_execute_owned(originals, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -171,6 +173,7 @@ def test_complete_generic_arrays_execute_owned(originals, tmp_path, monkeypatch)
 @pytest.mark.parametrize('originals', [
     (('graduated.go', GRADUATED),), tuple(units(('generic_arrays.go',))),
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_array_generic_programs_match_official(originals, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -232,6 +235,7 @@ def test_imported_array_inference_keeps_unexported_element_identity(monkeypatch)
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_imported_array_generics_match_official(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

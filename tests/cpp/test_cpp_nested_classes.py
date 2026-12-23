@@ -67,6 +67,7 @@ def test_owner_paths_are_distinct():
         "struct O{struct I{static int n;};};int O::I::n=42;int cpp_test_entry(){return O::I::n;}",
     ],
 )
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_owned_reference_execution(source, tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
 
@@ -87,6 +88,7 @@ def test_original_nested_enum_identity():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_original_nested_enum_observation(tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
 
@@ -116,6 +118,7 @@ def test_original_nested_empty_identity():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_original_nested_empty_observation(tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
 
@@ -155,6 +158,7 @@ def test_additional_invalid(source, code):
         "struct A{struct I{int n;};};struct B{struct I{int n;};};int f(A::I*x){return x->n;}int f(B::I*x){return x->n+1;}int cpp_test_entry(){A::I a{17};B::I b{24};return f(&a)+f(&b);}",
     ],
 )
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_nested_identity_execution(source, tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
 

@@ -55,6 +55,7 @@ def test_explicit_value_parameter_replays_existing_value_pattern():
      'template<int M>int f(int x){return hidden<M>(x);}};'
      'int cpp_test_entry(){S s;return s.f<2>(40);}'),
 ))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_named_private_template_arguments_execute_from_the_declaring_context(name, source, tmp_path):
     import os
     import shutil

@@ -36,5 +36,6 @@ def test_inline_c1_original_artifacts_are_byte_stable(owned_only, name, units):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_inline_c1_originals_execute_against_real_cpp17_reference(name, units, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, units, 42)

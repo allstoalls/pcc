@@ -218,6 +218,7 @@ def test_original_standard_package_now_reaches_its_real_type_frontier():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("observe_result", [False, True])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cross_package_calls_execute_through_owned_ir_backend_and_elf(tmp_path, observe_result):
     assert sys.platform == "linux", "real Linux execution is required"
     artifact = compile_module(compile_go_packages(fixture_packages()), observe_result=observe_result)
@@ -229,6 +230,7 @@ def test_cross_package_calls_execute_through_owned_ir_backend_and_elf(tmp_path, 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("observe_result", [False, True])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_escaped_import_graph_executes_full_width_owned_result(tmp_path, monkeypatch, observe_result):
     from tests.go.test_execution import forbid_external_compiler
     from tests.go.test_labels import observed
@@ -247,6 +249,7 @@ def test_escaped_import_graph_executes_full_width_owned_result(tmp_path, monkeyp
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
 @pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_package_sources_match_the_official_go_oracle(tmp_path, monkeypatch):
     import os
     from tests.go.owned_execution import compile_reference_packages, compile_reference_packages_rejection

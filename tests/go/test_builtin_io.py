@@ -167,6 +167,7 @@ def capture(directory, owner, binary, input_hash):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('original,expected_stderr', PANICS + [(p, own) for p, own, _ in REPORT_DIFFERENCES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_real_terminal_panics_execute_without_returning_or_losing_payload(original, expected_stderr, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -180,6 +181,7 @@ def test_real_terminal_panics_execute_without_returning_or_losing_payload(origin
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('original,expected_stderr', PANICS + [(p, own) for p, own, _ in REPORT_DIFFERENCES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_official_terminal_panic_keeps_full_implementation_specific_streams(original, expected_stderr, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -207,6 +209,7 @@ def test_official_terminal_panic_keeps_full_implementation_specific_streams(orig
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('name', ['original-ken-for', 'authored-builtin-output'])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_original_and_output_programs_match_full_raw_streams(name, tmp_path, monkeypatch):
     originals = (('for.go', ken_original()),) if name == 'original-ken-for' else units(('builtin_io.go',))
     expected = Execution(0, b'', b'' if name == 'original-ken-for' else OUTPUT)
@@ -260,6 +263,7 @@ def test_original_rune_fixture_graduates_unchanged_to_owned_ir(monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_rune_fixture_executes_owned_native_with_complete_streams(tmp_path, monkeypatch):
     original = rune_frontier()
     with monkeypatch.context() as denied:
@@ -274,6 +278,7 @@ def test_original_rune_fixture_executes_owned_native_with_complete_streams(tmp_p
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_retained_rune_fixture_matches_official_complete_streams(tmp_path, monkeypatch):
     original = rune_frontier()
     with monkeypatch.context() as denied:

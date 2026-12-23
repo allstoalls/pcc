@@ -39,6 +39,7 @@ def command_receipt(argv, result, cwd=None):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_merge_originals_match_cpp17_with_exact_receipts(name, units, tmp_path, monkeypatch):
     original_run = subprocess.run
     receipts = []

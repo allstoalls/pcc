@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_local_static_arrays import DEFERRED, INVALID, PROGRAMS
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_static_arrays_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_static_array_persistence(opt, tmp_path, monkeypatch):
     source = ('int next(){static int a[]={16,24};return ++a[0]+ ++a[1];}'
               'int main(){if(next()!=42)return 1;return next()-2;}')

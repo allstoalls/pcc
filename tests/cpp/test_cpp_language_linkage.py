@@ -166,11 +166,13 @@ def test_public_cpp_pipeline_preserves_plain_c_names_without_ir_rewriting():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source", CASES, ids=[x[0] for x in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_linkage_executes_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + ".cpp", source),), 42)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_linkage_identity_across_independent_translation_units(tmp_path, monkeypatch):
     units = (("helper.cpp", 'namespace A{extern "C" int f(int x){return x+1;}}'),
              ("entry.cpp", 'extern "C" int f(int);int cpp_test_entry(){return f(41);}'))
@@ -178,6 +180,7 @@ def test_c_linkage_identity_across_independent_translation_units(tmp_path, monke
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_eight_argument_entry_is_observed_by_independent_amd64_assembly(tmp_path, monkeypatch):
     source = ('extern "C" long long c_check(long long a,long long b,long long c,long long d,'
               'long long e,long long f,long long g,long long h){'

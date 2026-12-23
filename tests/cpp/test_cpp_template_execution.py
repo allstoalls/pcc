@@ -150,6 +150,7 @@ def test_cpp_template_failure_is_not_an_oracle_or_lowering_fallback(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_template_host_owned_matches_explicit_cpp17_oracle(
     tmp_path,
     monkeypatch,
@@ -183,6 +184,7 @@ def test_cpp_template_host_owned_matches_explicit_cpp17_oracle(
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_template_multi_tu_explicit_cpp17_reference_only(tmp_path):
     assert sys.platform == "linux" and platform.machine() in (
         "x86_64",

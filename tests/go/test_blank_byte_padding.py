@@ -47,6 +47,7 @@ def test_padding_has_no_selector_or_key(body):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_fixed_byte_padding_native_differential(tmp_path, monkeypatch):
     units = (("padding.go", ORIGINAL),)
     with monkeypatch.context() as denied:
@@ -97,6 +98,7 @@ def test_blank_named_records_still_reject_non_padding_shapes(padding):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nested_named_padding_native_differential(tmp_path, monkeypatch):
     originals = (("named_padding.go", NAMED_PADDING),)
     with monkeypatch.context() as denied:

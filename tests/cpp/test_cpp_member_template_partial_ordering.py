@@ -118,6 +118,7 @@ def test_supported_incomparable_templates_are_ambiguous(name, source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[x[0] for x in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_same_source_ordering_has_owned_and_cpp17_execution(tmp_path, monkeypatch, name, source):
     assert sys.platform == 'linux' and platform.machine() in ('x86_64', 'AMD64')
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))

@@ -230,6 +230,7 @@ def test_namespace_enum_compilation_is_deterministic_and_owned(name, source, val
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_unfixed_enum_range_original_executes_owned(tmp_path, monkeypatch):
     name, source, value = UNFIXED_RANGE_CASE
     # No reference substitution and no external process during PCC emission.
@@ -295,6 +296,7 @@ def test_public_parser_retains_enum_identity_in_alias_and_function_signature():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", ENUM_CASES, ids=[case[0] for case in ENUM_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_namespace_enum_owned_execution_matches_explicit_cpp17_reference(
     name, source, value, tmp_path, monkeypatch,
 ):

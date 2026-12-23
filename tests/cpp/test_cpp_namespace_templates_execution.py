@@ -23,6 +23,7 @@ from tests.cpp.test_cpp_namespace_templates import (
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,units", CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_namespace_template_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
@@ -59,6 +60,7 @@ def test_named_namespace_template_multi_tu_is_valid_reference_only(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_namespace_template_exports_match_itanium_reference(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
 

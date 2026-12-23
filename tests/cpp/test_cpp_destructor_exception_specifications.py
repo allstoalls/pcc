@@ -125,6 +125,7 @@ def test_template_explicit_destructor_requests_the_real_instantiated_body():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_virtual_d1_crosses_translation_units_with_real_overrides(tmp_path):
     header = (
         'using size_type=unsigned long;void*operator new(size_type,void*)noexcept;'
@@ -179,6 +180,7 @@ def test_potentially_throwing_d1_does_not_admit_unknown_automatic_or_heap_cleanu
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_explicit_potentially_throwing_d1_still_accepts_a_proven_direct_body(tmp_path):
     units = (('body.cpp',
               'using size_type=unsigned long;void*operator new(size_type,void*)noexcept;'

@@ -134,11 +134,13 @@ def test_default_const_and_prior_extern_linkage_are_distinct():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[x[0] for x in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_namespace_object_execution_matches_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_namespace_object_external_symbols_across_two_translation_units(tmp_path, monkeypatch):
     units = (('helper.cpp', 'namespace n{int value=17;extern const int delta=25;}'),
              ('entry.cpp', 'namespace n{extern int value;extern const int delta;}'
@@ -147,6 +149,7 @@ def test_namespace_object_external_symbols_across_two_translation_units(tmp_path
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_internal_objects_with_same_spelling_are_distinct_across_translation_units(tmp_path, monkeypatch):
     units = (('a.cpp', 'namespace n{const int value=17;}int first(){return n::value;}'),
              ('b.cpp', 'namespace n{const int value=25;}int second(){return n::value;}'),
@@ -155,6 +158,7 @@ def test_internal_objects_with_same_spelling_are_distinct_across_translation_uni
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_namespace_data_names_and_full_width_storage_have_an_independent_observer(tmp_path, monkeypatch):
     source = ('namespace n{int value=17;unsigned long long bits=0xf123456789abc000ULL;}'
               'extern "C" int inspect_data();int cpp_test_entry(){return inspect_data();}')

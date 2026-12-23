@@ -37,6 +37,7 @@ def test_callback_aliases_have_real_function_types_and_c_declarators(owned_only)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_callback_declaration_originals_link_against_real_cpp17_reference(tmp_path, monkeypatch):
     from tests.cpp.test_cpp_class_execution import execute_and_record
     execute_and_record(tmp_path, monkeypatch, UNITS, 42)

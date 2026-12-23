@@ -163,6 +163,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nullable_pointer_full_width_native_observations(name, expected, tmp_path, monkeypatch):
     original = units(('nullable_pointers.go',))
     with monkeypatch.context() as denied:
@@ -196,6 +197,7 @@ def record_pair(tmp_path, original_hash, native, reference):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_nullable_pointer_main_executes_owned(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -208,6 +210,7 @@ def test_complete_nullable_pointer_main_executes_owned(tmp_path, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_nullable_pointer_program_matches_official_raw_streams(tmp_path, monkeypatch):
     original = units(('nullable_pointers.go',))
     with monkeypatch.context() as denied:
@@ -225,6 +228,7 @@ def test_identical_nullable_pointer_program_matches_official_raw_streams(tmp_pat
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('original', GRADUATED)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_graduated_frontiers_match_official_raw_streams(original, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -268,6 +272,7 @@ def test_imported_pointer_callees_are_analyzed_from_nullable_parameters(monkeypa
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_imported_pointer_project_matches_official_raw_streams(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

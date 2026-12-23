@@ -144,11 +144,13 @@ def test_public_array_pipeline_preserves_original_source_and_is_deterministic():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[row[0] for row in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_fixed_arrays_execute_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name+'.cpp', source),), 42)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_array_parameter_abi_across_independent_translation_units(tmp_path, monkeypatch):
     units = (('helper.cpp', 'int sum(const int a[][3]){return a[0][1]+a[1][2];}'),
              ('entry.cpp', 'int sum(const int(*p)[3]);int cpp_test_entry(){int a[2][3]={{0,17},{0,0,25}};return sum(a);}'))
@@ -164,6 +166,7 @@ def test_array_bound_uses_converted_target_const_proof_without_allocating(target
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_array_pointer_mangle_and_row_stride_have_an_independent_observer(tmp_path, monkeypatch):
     import struct
     from tests.cpp.owned_execution import Execution, compile_reference_cpp, write_host_executable
@@ -221,5 +224,6 @@ def test_preserved_trivial_record_array_original_has_real_storage_and_stable_art
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_preserved_trivial_record_array_original_executes_against_cpp17_reference(tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,TRIVIAL_RECORD_ARRAY_UNITS,42)

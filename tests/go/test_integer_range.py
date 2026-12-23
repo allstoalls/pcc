@@ -156,6 +156,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,arguments,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_integer_range_helpers_have_full_width_native_observations(name, arguments, expected, tmp_path, monkeypatch):
     original = units(('integer_range.go',))
     with monkeypatch.context() as denied:
@@ -175,6 +176,7 @@ def test_original_integer_range_helpers_have_full_width_native_observations(name
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_integer_range_program_main_executes_owned(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -191,6 +193,7 @@ def test_complete_integer_range_program_main_executes_owned(tmp_path, monkeypatc
     pytest.param(None, id='complete-program'),
     *[pytest.param((('original.go', text),), id='graduated-' + str(i)) for i, text in enumerate(GRADUATED)],
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_integer_range_program_matches_official_raw_streams(originals, tmp_path, monkeypatch):
     originals = units(('integer_range.go',)) if originals is None else originals
     with monkeypatch.context() as denied:

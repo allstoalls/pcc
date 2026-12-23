@@ -14,6 +14,7 @@ from tests.cpp.test_cpp_character_literals import INVALID, PROGRAMS
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,units", PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_character_originals_match_cpp17_reference(name, units, tmp_path, monkeypatch):
     assert TARGET == "x86_64-unknown-linux-gnu", "character corpus requires the matching fixed-target reference"
     execute_row_pair(tmp_path, monkeypatch, units)

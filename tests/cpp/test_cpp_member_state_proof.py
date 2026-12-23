@@ -100,6 +100,7 @@ def test_actual_new_branch_requires_same_state_proof():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_exact_member_state_path_preserves_native_behavior(tmp_path):
     _require_linux_x86_64()
     # The separate reference and owned compiler receive the same original

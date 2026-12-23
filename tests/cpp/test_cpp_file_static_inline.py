@@ -31,6 +31,7 @@ def test_file_static_inline_does_not_export_or_coalesce():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_file_static_inline_executes_against_explicit_cpp17(tmp_path):
     artifact = compile_host_cpp(UNITS)
     owned = tmp_path / "owned"

@@ -66,6 +66,7 @@ def test_float_c_definition_and_separate_caller_are_byte_stable(owned_only):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_float_double_native_registers_match_real_cpp17_reference(tmp_path):
     artifact = compile_host_cpp((('caller.cpp',CALLER),),owned_support_assembly=(ASSEMBLY,))
     binary = tmp_path/'owned'
@@ -80,5 +81,6 @@ def test_c_float_double_native_registers_match_real_cpp17_reference(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units',[('original-declaration',ORIGINAL_UNITS),('float-return',FLOAT_UNITS),*CONST_UNITS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_floating_originals_execute_against_real_cpp17_reference(name,units,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,units,42)

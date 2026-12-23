@@ -84,6 +84,7 @@ func main() {}
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_owned_native_slices_preserve_raw_bytes_descriptor_and_operand_evaluation(tmp_path,monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -120,6 +121,7 @@ def test_dynamic_string_slice_panics_through_libsystem_on_apple_arm64():
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_borrowed_dynamic_string_valid_and_panic_lines_match_go(tmp_path, monkeypatch):
     import os
     from tests.go.owned_execution import compile_reference
@@ -185,6 +187,7 @@ def test_named_string_index_checks_unsigned_bound_before_load():
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_dynamic_string_index_native_reference_success_and_panics(tmp_path, monkeypatch):
     import os
     from tests.go.owned_execution import compile_reference

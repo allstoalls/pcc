@@ -155,11 +155,13 @@ def test_class_enum_identity_access_and_storage_are_separate():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CLASS_ENUM_CASES, ids=[c[0] for c in CLASS_ENUM_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_class_enum_owned_execution_matches_explicit_cpp17_reference(name, source, value, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + ".cpp", source),), value)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_member_enum_value_abi_across_independent_translation_units(tmp_path, monkeypatch):
     declaration = (
         "namespace n{struct S{enum class E:unsigned char{Value=42};};"

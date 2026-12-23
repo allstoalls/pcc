@@ -164,6 +164,7 @@ RAW_CASES = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,arguments,width,expected", RAW_CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_integer_helpers_return_exact_raw_abi_bytes(tmp_path, monkeypatch, name, arguments, width, expected):
     import hashlib
     import json

@@ -122,6 +122,7 @@ def test_cpp_overload_host_owned_artifact_is_deterministic(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_overload_host_owned_matches_explicit_cpp17_oracle(
     tmp_path,
     monkeypatch,

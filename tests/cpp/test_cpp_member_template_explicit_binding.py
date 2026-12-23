@@ -27,6 +27,7 @@ def test_member_template_explicit_binding_accepts_program(name, source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_selected_viable_specialization_executes(name, source, tmp_path):
     units = ((name + '.cpp', source),)
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))

@@ -139,6 +139,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_pointer_switch_full_width_native_observations(name, expected, tmp_path, monkeypatch):
     originals = units(('pointer_switches.go',))
     with monkeypatch.context() as denied:
@@ -158,6 +159,7 @@ def test_pointer_switch_full_width_native_observations(name, expected, tmp_path,
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_pointer_switch_program_executes_owned(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -174,6 +176,7 @@ def test_complete_pointer_switch_program_executes_owned(tmp_path, monkeypatch):
     pytest.param(None, id='complete-program'),
     *[pytest.param((('original.go', text),), id='graduated-'+str(i)) for i, text in enumerate(GRADUATED)],
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_pointer_switch_originals_match_official_raw_streams(originals, tmp_path, monkeypatch):
     originals = units(('pointer_switches.go',)) if originals is None else originals
     with monkeypatch.context() as denied:

@@ -38,6 +38,7 @@ def test_string_literal_programs_compile_to_stable_artifacts(owned_only, name, s
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', PROGRAMS, ids=[item[0] for item in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_string_literal_programs_execute_against_real_cpp17_reference(name, source, tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
     execute_row_pair(tmp_path, monkeypatch, ((name + '.cpp', source),))

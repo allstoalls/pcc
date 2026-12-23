@@ -9,6 +9,7 @@ from tests.cpp.test_cpp_static_void_pointer_casts import DEFERRED, INVALID, PROG
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_static_void_pointer_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 

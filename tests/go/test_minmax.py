@@ -243,6 +243,7 @@ def test_complete_fmt_original_retains_missing_original_dependency():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('entry,arguments,expected,byte_width', ENTRIES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_independent_native_results_keep_all_declared_bits(entry, arguments, expected, byte_width, tmp_path, monkeypatch):
     original = units(FIXTURE)
     with monkeypatch.context() as denied:
@@ -260,6 +261,7 @@ def test_independent_native_results_keep_all_declared_bits(entry, arguments, exp
 
 @pytest.mark.integration
 @pytest.mark.parametrize('entry,arguments,expected,byte_width', RANGE_ENTRIES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_range_original_preserves_side_effects_once(entry, arguments, expected, byte_width, tmp_path, monkeypatch):
     original = units(RANGE_FIXTURE)
     with monkeypatch.context() as denied:
@@ -277,6 +279,7 @@ def test_complete_range_original_preserves_side_effects_once(entry, arguments, e
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_whole_fixture_and_original_package_companion_execute_owned_main(tmp_path, monkeypatch):
     cases = ((units(FIXTURE), False), (units(RANGE_FIXTURE), False),
              (flattened(upstream_packages()), True))
@@ -293,6 +296,7 @@ def test_whole_fixture_and_original_package_companion_execute_owned_main(tmp_pat
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_and_graduated_originals_match_official_raw_execution(tmp_path, monkeypatch):
     originals = (units(FIXTURE), units(RANGE_FIXTURE)) + tuple((('original.go', text),) for text in VALID)
     for index, original in enumerate(originals):
@@ -313,6 +317,7 @@ def test_identical_complete_and_graduated_originals_match_official_raw_execution
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_upstream_package_graph_has_official_source_and_raw_process_evidence(tmp_path, monkeypatch):
     packages = upstream_packages()
     original = flattened(packages)

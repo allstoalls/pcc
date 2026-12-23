@@ -71,6 +71,7 @@ def test_exact_aggregate_switch_frontiers_are_now_supported(original, monkeypatc
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('original', GRADUATED_AGGREGATE_SWITCHES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_exact_aggregate_switch_frontiers_match_native_and_official_streams(original, tmp_path, monkeypatch):
     from tests.go.test_nullable_pointers import record_pair
     originals = (('original.go', original),)
@@ -119,6 +120,7 @@ RAW=[('Ordered',2127),('Snapshot',91),('NoImplicitFallthrough',7),('FallthroughM
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected',RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_switch_helpers_have_independent_full_width_observations(name,expected,tmp_path,monkeypatch):
     original=units(('switches_valid.go',))
     with monkeypatch.context() as denied:
@@ -133,6 +135,7 @@ def test_original_switch_helpers_have_independent_full_width_observations(name,e
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_switch_program_main_executes(tmp_path,monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied);artifact=compile_owned(units(('switches_valid.go',)))

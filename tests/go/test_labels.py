@@ -276,6 +276,7 @@ def test_goto_preserves_a_real_dominating_nonnil_proof(original, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('entry,expected', ENTRIES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_label_fixture_executes_full_width_owned_results(entry, expected, tmp_path, monkeypatch):
     original = units(FIXTURE)
     with monkeypatch.context() as denied:
@@ -289,6 +290,7 @@ def test_complete_label_fixture_executes_full_width_owned_results(entry, expecte
 
 @pytest.mark.integration
 @pytest.mark.parametrize('path', [UPSTREAM, FIXTURE])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_originals_execute_owned_main(path, tmp_path, monkeypatch):
     original = units(path)
     with monkeypatch.context() as denied:
@@ -303,6 +305,7 @@ def test_complete_originals_execute_owned_main(path, tmp_path, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_and_scope_originals_match_official_raw_execution(tmp_path, monkeypatch):
     originals = (units(UPSTREAM), units(FIXTURE)) + tuple(
         (('original.go', item),) for item in (*VALID, *POINTER_VALID))

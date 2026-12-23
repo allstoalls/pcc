@@ -50,6 +50,7 @@ def test_wchar_originals_have_stable_owned_artifacts(name,source,owned_only):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',CASES,ids=[x[0] for x in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_wchar_originals_match_actual_cpp17_reference(name,source,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',source),),42)
 

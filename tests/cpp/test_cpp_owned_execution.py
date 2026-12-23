@@ -245,6 +245,7 @@ def _require_linux_x86_64():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,units,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_host_owned_executable_exact_outcome(
     tmp_path, monkeypatch, name, units, value
 ):
@@ -265,6 +266,7 @@ def test_cpp_host_owned_executable_exact_outcome(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,units,value", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cpp_host_owned_matches_explicit_cpp17_oracle(tmp_path, name, units, value):
     _require_linux_x86_64()
     compiler = os.environ.get("PCC_CPP_ORACLE", "clang++")

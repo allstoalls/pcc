@@ -84,6 +84,7 @@ def test_reference_compiler_returns_the_same_value(name, units, tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_programs_execute_against_real_cpp17_reference_on_linux(name, units, tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
     execute_row_pair(tmp_path, monkeypatch, units)

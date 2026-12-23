@@ -165,6 +165,7 @@ def test_dot_syntax_cannot_overwrite_a_named_alias():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,packages', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_dot_import_graphs_execute_owned_with_full_width_results(name, packages, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -179,6 +180,7 @@ def test_dot_import_graphs_execute_owned_with_full_width_results(name, packages,
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('name,packages', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_same_dot_import_graphs_match_official_go(name, packages, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

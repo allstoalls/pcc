@@ -193,6 +193,7 @@ def test_dynamic_rune_string_conversion_does_not_open_allocation(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('entry,expected,byte_width', ENTRIES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_rune_fixture_executes_full_width_native_results(entry, expected, byte_width, tmp_path, monkeypatch):
     original = units(FIXTURE)
     with monkeypatch.context() as denied:
@@ -208,6 +209,7 @@ def test_complete_rune_fixture_executes_full_width_native_results(entry, expecte
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_rune_fixture_executes_owned_main(tmp_path, monkeypatch):
     original = units(FIXTURE)
     with monkeypatch.context() as denied:
@@ -222,6 +224,7 @@ def test_complete_rune_fixture_executes_owned_main(tmp_path, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_complete_rune_originals_match_official_raw_execution(tmp_path, monkeypatch):
     originals = (units(FIXTURE),) + tuple((('original.go', text),) for text in SPELLING_ORIGINALS)
     for index, original in enumerate(originals):

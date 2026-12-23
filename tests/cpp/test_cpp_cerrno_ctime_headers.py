@@ -255,6 +255,7 @@ def owned_executable(source, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name', ORIGINALS)
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_header_originals_execute_against_explicit_cpp17_reference(name, tmp_path, monkeypatch):
     from tests.cpp.owned_execution import Execution
     from tests.cpp.test_cpp_class_execution import record_execution

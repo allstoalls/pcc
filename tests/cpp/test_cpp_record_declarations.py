@@ -41,6 +41,7 @@ def test_original_record_declaration_retains_nominal_result_parameter_and_ir(sou
 
 @pytest.mark.integration
 @pytest.mark.parametrize('units',[UNITS,CONST_UNITS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_record_declaration_matches_real_cpp17_reference(units,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,units,42)
 

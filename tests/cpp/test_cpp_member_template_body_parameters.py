@@ -23,6 +23,7 @@ CASES = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_parameter_and_object_context_execute(name, source, tmp_path):
     units = ((name + '.cpp', source),)
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))

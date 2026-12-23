@@ -119,6 +119,7 @@ PROGRAMS = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[case[0] for case in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c1_contract_programs_match_cpp17(name, units, tmp_path):
     artifact = compile_host_cpp(units)
     binary = tmp_path / 'owned'
@@ -130,6 +131,7 @@ def test_c1_contract_programs_match_cpp17(name, units, tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_reserved_placement_can_call_declared_nonthrowing_c1_across_tus(tmp_path):
     declaration = 'using size_type=unsigned long;void*operator new(size_type,void*)noexcept;'
     units = (

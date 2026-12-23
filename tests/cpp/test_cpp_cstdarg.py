@@ -58,6 +58,7 @@ def test_cstdarg_originals_have_byte_stable_owned_artifacts(name,source,owned_on
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',PROGRAMS,ids=[p[0] for p in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cstdarg_originals_execute_against_explicit_cpp17_reference(name,source,tmp_path,monkeypatch):
     units=((name+'.cpp',source),)
     with monkeypatch.context() as guard:
@@ -174,6 +175,7 @@ def test_variadic_independent_translation_units_keep_stable_ellipsis_symbols(own
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_variadic_independent_translation_units_match_real_cpp17_reference(tmp_path,monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args,**kwargs):

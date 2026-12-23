@@ -127,6 +127,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,expected", RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_record_helpers_have_independent_full_width_observations(name, expected, tmp_path, monkeypatch):
     original = units(("records.go",))
     with monkeypatch.context() as denied:
@@ -146,6 +147,7 @@ def test_original_record_helpers_have_independent_full_width_observations(name, 
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_record_program_main_executes(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -173,6 +175,7 @@ def test_original_record_program_emits_real_arm64_darwin_object(monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_imported_record_project_runs_owned(tmp_path, monkeypatch):
     from tests.go.owned_execution import compile_module
     with monkeypatch.context() as denied:

@@ -184,6 +184,7 @@ def test_shared_plan_does_not_open_dynamic_string_or_interface_native_paths(monk
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_exact_static_backing_original_executes_owned_native(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -196,6 +197,7 @@ def test_exact_static_backing_original_executes_owned_native(tmp_path, monkeypat
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_static_backing_original_matches_official_go(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

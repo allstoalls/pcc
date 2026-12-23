@@ -58,6 +58,7 @@ def test_constant_initialization_uses_tls_storage(owned_only, source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("source", (RECORD, NUMBERS, ARGS))
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_native_thread_storage_matches_cpp20(tmp_path, monkeypatch, source):
     execute_row_pair(tmp_path, monkeypatch, (("storage.cpp", source),), reference_standard="c++20")
 

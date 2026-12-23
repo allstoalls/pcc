@@ -96,6 +96,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_array_range_helpers_have_independent_full_width_observations(name, expected, tmp_path, monkeypatch):
     original=units(('array_range.go',))
     with monkeypatch.context() as denied:
@@ -114,6 +115,7 @@ def test_original_array_range_helpers_have_independent_full_width_observations(n
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_array_range_program_main_executes(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied);artifact=compile_owned(units(('array_range.go',)))

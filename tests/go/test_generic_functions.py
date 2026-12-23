@@ -314,6 +314,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_generic_value_helpers_execute_full_width_native(name, expected, tmp_path, monkeypatch):
     originals = units(('generic_functions.go',))
     with monkeypatch.context() as denied:
@@ -333,6 +334,7 @@ def test_generic_value_helpers_execute_full_width_native(name, expected, tmp_pat
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_generic_value_program_executes_owned(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -344,6 +346,7 @@ def test_complete_generic_value_program_executes_owned(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('observe', [False, True])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_unnamed_type_parameter_program_executes_full_width_result(observe, tmp_path, monkeypatch):
     from tests.go.test_labels import observed
     originals = units(('unnamed_type_parameters.go',))
@@ -359,6 +362,7 @@ def test_unnamed_type_parameter_program_executes_full_width_result(observe, tmp_
 
 @pytest.mark.integration
 @pytest.mark.parametrize('observe', [False, True])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_named_empty_constraint_program_executes_full_width_result(observe, tmp_path, monkeypatch):
     from tests.go.test_labels import observed
     originals = units(('named_empty_constraints.go',))
@@ -375,6 +379,7 @@ def test_named_empty_constraint_program_executes_full_width_result(observe, tmp_
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_generic_value_program_matches_official_raw_streams(tmp_path, monkeypatch):
     for filename in ('generic_functions.go', 'unnamed_type_parameters.go', 'named_empty_constraints.go'):
         directory = tmp_path / filename
@@ -474,6 +479,7 @@ def test_imported_generic_instances_keep_declaration_scope_and_owner_identity(mo
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_imported_generic_graph_matches_official_raw_streams(tmp_path, monkeypatch):
     for name, graph in (('original', PROJECT), ('empty-constraints', EMPTY_CONSTRAINT_PROJECT)):
         directory = tmp_path/name

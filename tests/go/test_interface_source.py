@@ -290,6 +290,7 @@ def test_qualified_generic_embedding_keeps_explicit_capability_boundary():
 @pytest.mark.parametrize('fixture,expected', (
     (FIXTURE, 42), (RECOVERED_ORIGINAL, 42), (NAMED_ANCHORS, 0xfedcba9876543210),
 ))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_declaration_original_executes_owned_native(fixture, expected, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -303,6 +304,7 @@ def test_complete_declaration_original_executes_owned_native(fixture, expected, 
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('fixture', (FIXTURE, RECOVERED_ORIGINAL, NAMED_ANCHORS))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_declaration_original_has_real_reference_execution(fixture, tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -318,6 +320,7 @@ def test_identical_declaration_original_has_real_reference_execution(fixture, tm
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_package_declarations_have_reference_execution(tmp_path, monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)

@@ -137,6 +137,7 @@ RAW_DECLARATIONS = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,args,expected", RAW_DECLARATIONS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_declaration_helpers_return_exact_full_width_bytes(tmp_path, monkeypatch, name, args, expected):
     original = units(("declarations.go",))
     with monkeypatch.context() as owned:
@@ -158,6 +159,7 @@ def test_original_declaration_helpers_return_exact_full_width_bytes(tmp_path, mo
 
 @pytest.mark.integration
 @pytest.mark.parametrize("filename", ["declarations.go", "parenthesized_types.go"])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_declarations_main_executes_owned_native_code(tmp_path, monkeypatch, filename):
     with monkeypatch.context() as owned:
         forbid_external_compiler(owned)
@@ -168,6 +170,7 @@ def test_original_declarations_main_executes_owned_native_code(tmp_path, monkeyp
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_parenthesized_declarations_return_full_width_native_value(tmp_path, monkeypatch):
     originals = units(("parenthesized_types.go",))
     with monkeypatch.context() as owned:
@@ -191,6 +194,7 @@ def test_parenthesized_declarations_return_full_width_native_value(tmp_path, mon
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
 @pytest.mark.xdist_group(name="go-reference")
 @pytest.mark.parametrize("filename", ["declarations.go", "parenthesized_types.go"])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_official_go_receives_identical_complete_declarations_program(tmp_path, monkeypatch, filename):
     original = units((filename,))
     reference = compile_reference(original, tmp_path / "reference", compiler=os.environ["PCC_GO_REFERENCE"],

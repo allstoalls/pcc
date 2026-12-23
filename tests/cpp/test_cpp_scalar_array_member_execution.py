@@ -20,12 +20,14 @@ from tests.cpp.test_cpp_scalar_array_members import GAPS, INVALID, PLACEMENT_PRO
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_scalar_array_member_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PLACEMENT_PROGRAMS, ids=[row[0] for row in PLACEMENT_PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_scalar_array_placement_originals_match_real_new_reference(name, units, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):

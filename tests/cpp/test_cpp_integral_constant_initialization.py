@@ -188,6 +188,7 @@ def test_bool_literal_pattern_retains_proof_without_becoming_a_null_literal(sour
 @pytest.mark.integration
 @pytest.mark.parametrize("name,source,value", CONSTANT_CASES,
                          ids=[case[0] for case in CONSTANT_CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_integral_constant_admission_executes_original_ast_against_cpp17_reference(
     name, source, value, tmp_path, monkeypatch,
 ):

@@ -174,6 +174,7 @@ def test_original_unqualified_base_contracts_remain_unsupported(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', POSITIVE, ids=[c[0] for c in POSITIVE])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_source_owned_and_gcc17(tmp_path, monkeypatch, name, source):
     _host()
     compiler = _compiler()

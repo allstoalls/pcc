@@ -183,6 +183,7 @@ def test_other_member_dependencies_remain_explicit(source):
 
 @pytest.mark.parametrize('case', POINTER_CASES, ids=[row[0] for row in POINTER_CASES])
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_pointer_receiver_original_source_executes_with_foreign_object_fixture(case, tmp_path, monkeypatch):
     source, provider, assembly = fixture_source(case)
     with monkeypatch.context() as guard:
@@ -212,6 +213,7 @@ def test_public_member_pipeline_does_not_load_object_to_form_this(source):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_pointer_method_this_and_stack_slots_observed_by_independent_assembly(tmp_path):
     header='struct S{int x;int check(int,int,int,int,int,int,int,int)const;};'
     case=('stack-observer',header,'','return fixture()->check(1,2,3,4,5,6,7,8);','{6}','.quad 6')
@@ -232,6 +234,7 @@ def test_pointer_method_this_and_stack_slots_observed_by_independent_assembly(tm
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_pointer_member_calls_between_independent_cpp_translation_units(tmp_path):
     header='struct S{int x;int add(int)const;};'
     case=('two-units',header,'','return fixture()->add(25);','{17}','.quad 17')

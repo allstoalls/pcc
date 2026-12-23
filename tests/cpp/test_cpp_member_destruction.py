@@ -224,6 +224,7 @@ ORDER_AFTER_UNKNOWN_CALL = ('void effect(int*p){*p=*p*10+1;}'
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_member_destruction_after_an_unknown_body_call_executes_like_cpp17(tmp_path, monkeypatch):
     from tests.cpp.sizeof_execution import execute_row_pair
     execute_row_pair(tmp_path, monkeypatch, (('order.cpp', ORDER_AFTER_UNKNOWN_CALL),))

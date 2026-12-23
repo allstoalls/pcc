@@ -39,14 +39,16 @@ def reference_syntax_with_receipt(tmp_path, name, source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_conditional_host_pcc0_native_output_matches_cpp17(name, units, tmp_path, monkeypatch):
     sizeof_execution.execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', ORIGINAL_PLACEMENT, ids=[row[0] for row in ORIGINAL_PLACEMENT])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_original_placement_conditional_matches_real_new_reference(name, units, tmp_path, monkeypatch):
-    def reference_with_new(originals, directory, *, compiler):
+    def reference_with_new(originals, directory, *, compiler, standard):
         return compile_reference_with_new(originals, directory)
 
     # Change only this test's reference hook; the unchanged owned helper still

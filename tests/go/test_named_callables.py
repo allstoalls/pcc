@@ -46,6 +46,7 @@ func main(){if Result()!=42{panic("callback value")}}
 # 2, then wrong adds 99 before subtracting 97: full-width result is 42.
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_real_sequence_declarations_and_callable_code_addresses(tmp_path,monkeypatch):
     assert hashlib.sha256(UPSTREAM.read_bytes()).hexdigest()=="e868b6ef54b1c4f437444e10bc455479dfc6e936540e738016a3447bd244f249"
     raw=UPSTREAM.read_text()
@@ -59,6 +60,7 @@ def test_real_sequence_declarations_and_callable_code_addresses(tmp_path,monkeyp
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_sequence_program_against_official_go(tmp_path,monkeypatch):
     units=(('sequence.go',PROGRAM),)
     with monkeypatch.context() as denied:
@@ -76,6 +78,7 @@ GRADUATED = (*GRADUATED_FUNCTION_TYPES, GRADUATED_FUNCTION_TYPE_CASE[1])
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
 @pytest.mark.parametrize('text',GRADUATED)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_exact_former_unsupported_source_runs_on_both_owners(text,tmp_path,monkeypatch):
     inputs=(('graduate.go',text),)
     with monkeypatch.context() as denied:
@@ -150,6 +153,7 @@ func main(){callee()(arg());println("continued")}
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nil_calls_evaluate_callee_and_args_before_uncaught_runtime_error(tmp_path,monkeypatch):
     units=(('nilcall.go',NIL),)
     with monkeypatch.context() as denied:
@@ -186,6 +190,7 @@ func main(){if Result()!=42{panic("imported Seq")}}
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_cross_package_template_and_specialization_own_the_same_signature(tmp_path,monkeypatch):
     with monkeypatch.context() as denied:
         forbid_external_compiler(denied)
@@ -256,6 +261,7 @@ func main(){if Result()!=42{panic("indirect argument transport")}}
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env='PCC_GO_REFERENCE')
 @pytest.mark.xdist_group(name='go-reference')
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_indirect_mixed_scalar_registers_and_stack_arguments(tmp_path,monkeypatch):
     inputs=(('mixed.go',MIXED),)
     with monkeypatch.context() as denied:

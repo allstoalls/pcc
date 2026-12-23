@@ -93,6 +93,7 @@ def test_decltype_nullptr_original_artifacts_are_byte_stable(name,source,owned_o
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',PROGRAMS,ids=[p[0] for p in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_decltype_nullptr_originals_execute_against_explicit_cpp17_reference(name,source,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',source),),42)
 
@@ -180,6 +181,7 @@ def test_real_cstddef_original_executes_with_separate_system_header_reference(tm
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nullptr_parameter_and_result_cross_translation_units(tmp_path,monkeypatch):
     units=(('provider.cpp',PREFIX+'N identity(N n){return n;}int pick(N){return 42;}'),
            ('caller.cpp',PREFIX+'N identity(N);int pick(N);int cpp_test_entry(){return pick(identity(nullptr));}'))
@@ -210,6 +212,7 @@ def test_nullptr_no_fetch_originals_are_stable(name,source,owned_only):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source',NO_FETCH_PROGRAMS,ids=[p[0] for p in NO_FETCH_PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nullptr_no_fetch_originals_match_explicit_cpp17_reference(name,source,tmp_path,monkeypatch):
     execute_and_record(tmp_path,monkeypatch,((name+'.cpp',source),),42)
 
@@ -287,6 +290,7 @@ def test_pure_nullptr_keeps_static_pointer_initializer_constant_shape():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_exact_namespace_nullptr_initializer_executes_against_cpp17_reference(tmp_path,monkeypatch):
     units=(('static-null.cpp','int*q=nullptr;int cpp_test_entry(){if(q==nullptr)return 42;return 0;}'),)
     execute_and_record(tmp_path,monkeypatch,units,42)

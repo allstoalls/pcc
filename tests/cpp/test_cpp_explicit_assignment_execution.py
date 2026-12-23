@@ -9,12 +9,14 @@ from tests.cpp.test_cpp_constructor_direct_list_execution import syntax_referenc
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_explicit_assignment_matches_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_explicit_assignment_mutates_original(opt, tmp_path, monkeypatch):
     source = ('struct S{int n;S&operator=(const S&other){n=other.n;return *this;}};'
               'int main(){S a{17};S b{42};S&r=a.operator=(b);if(&r!=&a)return 1;return a.n;}')

@@ -119,6 +119,7 @@ def test_stddef_aliases_link_across_owned_objects(owned_only):
     *((('stddef.cpp', header + BODY),) for header in HEADERS),
     CROSS_UNITS,
 ), ids=('repeated', 'stddef-first', 'cstddef-first', 'cross-object'))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_stddef_originals_execute_against_real_system_header_reference(units, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):

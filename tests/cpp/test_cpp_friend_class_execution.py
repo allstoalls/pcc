@@ -21,6 +21,7 @@ from tests.cpp.test_cpp_friend_classes import INVALID, PROGRAMS, UNIMPLEMENTED
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_friend_originals_execute_against_explicit_cpp17_reference(name, units, tmp_path, monkeypatch):
     (tmp_path / 'original-inputs.json').write_text(json.dumps([
         {'filename': filename, 'source_hex': source.encode('utf-8').hex(),

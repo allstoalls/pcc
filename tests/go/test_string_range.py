@@ -116,6 +116,7 @@ RAW = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,expected', RAW)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_string_range_helpers_have_full_width_native_observations(name, expected, tmp_path, monkeypatch):
     original = units(('string_range.go',))
     with monkeypatch.context() as denied:
@@ -140,6 +141,7 @@ def test_original_string_range_helpers_have_full_width_native_observations(name,
     pytest.param(None, id='complete-program'),
     *[pytest.param((('original.go', text),), id='graduated-' + str(i)) for i, text in enumerate(GRADUATED)],
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_and_graduated_string_range_programs_execute_owned(originals, tmp_path, monkeypatch):
     originals = units(('string_range.go',)) if originals is None else originals
     with monkeypatch.context() as denied:
@@ -157,6 +159,7 @@ def test_complete_and_graduated_string_range_programs_execute_owned(originals, t
     pytest.param(None, id='complete-program'),
     *[pytest.param((('original.go', text),), id='graduated-' + str(i)) for i, text in enumerate(GRADUATED)],
 ])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_identical_string_range_programs_match_official_raw_streams(originals, tmp_path, monkeypatch):
     originals = units(('string_range.go',)) if originals is None else originals
     with monkeypatch.context() as denied:

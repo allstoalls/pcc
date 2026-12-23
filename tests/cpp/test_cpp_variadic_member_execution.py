@@ -23,6 +23,7 @@ from tests.cpp.test_cpp_variadic_members import (
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_variadic_members_execute_against_real_cpp17(name, units, tmp_path, monkeypatch):
     originals = tmp_path/'originals'
     originals.mkdir()
@@ -63,6 +64,7 @@ def test_variadic_members_execute_against_real_cpp17(name, units, tmp_path, monk
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_member_varargs_keep_hidden_this_abi(opt, tmp_path, monkeypatch):
     execute_public_row_pair(PUBLIC_SOURCE, opt, tmp_path, monkeypatch)
 

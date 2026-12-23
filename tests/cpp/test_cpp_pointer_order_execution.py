@@ -12,12 +12,14 @@ from tests.cpp.test_cpp_pointer_order import INVALID_OPERANDS, PROGRAMS
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pointer_order_originals_execute_against_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', (0, 2))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_pointer_order_executes_at_both_optimization_levels(opt, tmp_path, monkeypatch):
     source = ('int main(){int a[4][3]{};int(*p)[3]=a;const int(*q)[3]=a+4;'
               'if(!(p<q)||!(p<=q)||!(q>p)||!(q>=p))return 1;'

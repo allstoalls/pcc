@@ -24,12 +24,14 @@ from tests.cpp.test_cpp_placement_new import compile_reference_with_new
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_defaulted_d1_originals_match_cpp17(name, units, tmp_path, monkeypatch):
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,units', PLACEMENT_PROGRAMS, ids=[row[0] for row in PLACEMENT_PROGRAMS])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_defaulted_d1_placement_matches_real_new_reference(name, units, tmp_path, monkeypatch):
     # The reference force-includes its real <new>; original TU bytes match,
     # effective include closures differ. No substitute allocation stub is used.

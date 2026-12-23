@@ -136,11 +136,13 @@ def test_c_pointer_canonical_signature_retains_const_and_nominal_identity():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source', CASES, ids=[case[0] for case in CASES])
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_c_object_pointers_execute_against_explicit_cpp17_reference(name, source, tmp_path, monkeypatch):
     execute_and_record(tmp_path, monkeypatch, ((name + '.cpp', source),), 42)
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_const_record_c_pointer_across_independent_translation_units(tmp_path, monkeypatch):
     units = (
         ('caller.cpp', 'struct Record{int tag;unsigned long long wide;long long tail;};'
@@ -155,6 +157,7 @@ def test_const_record_c_pointer_across_independent_translation_units(tmp_path, m
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_const_record_c_pointer_has_independent_owned_layout_observer(tmp_path, monkeypatch):
     declaration = 'struct AbiRecord{int tag;unsigned long long wide;long long signed_value;};'
     source = (declaration + 'extern "C" unsigned long long inspect_record(const AbiRecord*);'

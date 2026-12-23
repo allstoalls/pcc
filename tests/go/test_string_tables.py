@@ -33,6 +33,7 @@ def expected_bytes():
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_complete_original_table_component_has_all_1024_native_bytes(tmp_path,monkeypatch):
     from pcc.backend.elf_x86_64 import link_static_executable,parse_relocatable
     from pcc.backend.owned_object_emit import emit_owned_object
@@ -84,6 +85,7 @@ observe_next:
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_GO_REFERENCE")
 @pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_official_go_checks_the_same_complete_table_file_and_authored_component_main(tmp_path,monkeypatch):
     inputs=component_inputs()
     with monkeypatch.context() as denied:
