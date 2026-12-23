@@ -32,7 +32,7 @@ _CSTR = _I8.as_pointer()
 
 # What CPython calls when the main program ends, in this order, if the
 # module was imported.
-_PROGRAM_END_CALLS = (("threading", "_shutdown"),)
+_PROGRAM_END_CALLS = (("threading", "_shutdown"), ("atexit", "_run_exitfuncs"))
 
 
 def _is_owned_core_builtin_port(module_name: str, source) -> bool:
