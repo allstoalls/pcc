@@ -230,9 +230,9 @@ finished
 @pytest.mark.parametrize("program, expected", [(PROGRAM, EXPECTED), (ASYNCIO_PROGRAM, ASYNCIO_EXPECTED)],
                          ids=["signal", "asyncio"])
 def test_handlers_match_cpython(program, expected, tmp_path, python_program_compiler,
-                                explicit_owned_runtime, capfd):
-    compiler, mode = python_program_compiler
-    assert_owned_program(program, expected, tmp_path, compiler, mode, explicit_owned_runtime, capfd)
+                                explicit_owned_runtime, capfd, request):
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(program, expected, tmp_path, python_program_compiler, mode, explicit_owned_runtime, capfd)
 
 
 UNCAUGHT = '''
@@ -250,7 +250,7 @@ serve()
 @pytest.mark.integration
 def test_an_uncaught_interrupt_ends_the_process_with_sigint(
         tmp_path, python_program_compiler, explicit_owned_runtime):
-    compiler, _ = python_program_compiler
+    compiler = python_program_compiler
     source, binary = tmp_path / "serve.py", tmp_path / "serve"
     source.write_text(UNCAUGHT)
     compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",

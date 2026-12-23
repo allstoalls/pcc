@@ -95,6 +95,6 @@ True super
 
 
 @pytest.mark.integration
-def test_operands_match_cpython(tmp_path, python_program_compiler, explicit_owned_runtime, capfd):
-    compiler, mode = python_program_compiler
-    assert_owned_program(PROGRAM, EXPECTED, tmp_path, compiler, mode, explicit_owned_runtime, capfd)
+def test_operands_match_cpython(tmp_path, python_program_compiler, explicit_owned_runtime, capfd, request):
+    mode = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(PROGRAM, EXPECTED, tmp_path, python_program_compiler, mode, explicit_owned_runtime, capfd)
