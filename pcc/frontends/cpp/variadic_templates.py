@@ -7,18 +7,7 @@ names the remaining arguments. `sizeof...(P)`, an expansion `pattern...` in a
 braced list and `P...` in a template argument list read them. A partial
 specialization can end its own argument list with its pack.
 
-A function template with a pack is implemented in one form,
-
-    template <class... P> static constexpr R f(C<P...>) { return E; }
-
-and only as the whole initializer of a constexpr static data member. Such a
-call is evaluated when the program is compiled. It instantiates no function, so
-a call that would need one stays an explicit gap, like every other use of a
-pack.
-
-Another function template of a namespace that has a pack is only declared. It is
-diagnosed where it is named, so a header can define one that a unit never uses.
-[temp.res]/8 requires no diagnostic for its definition.
+Function templates with a pack belong to parameter_packs.py.
 """
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -27,16 +16,6 @@ from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 
 def unsupported(coord, message="template parameter packs are not implemented"):
     raise CppDiagnostic("cpp.unsupported.variadic-templates", message, coord)
-
-
-def unsupported_use(symbol, coord):
-    if symbol.kind == "template-pack":
-        unsupported(coord, "the parameter pack '" + symbol.name + "' is not expanded here")
-    if symbol.pack_function is None:
-        unsupported(coord, "the function template '" + symbol.name + "' has a parameter pack, and this form of it is "
-                           "not implemented")
-    unsupported(coord, "the function template '" + symbol.name + "' has a parameter pack, and can only be called "
-                       "as the initializer of a constexpr static data member")
 
 
 def parse_declaration(parser, parameters, parent, member_definition=None, pack_type=None):
@@ -61,13 +40,7 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
         if retained_variable_templates.pack_definition_ahead(parser, member_definition, parent):
             retained_variable_templates.parse_definition(parser, parameters, parent, (pack, pack_type))
             return
-        if member_definition is None and _declared_only(parser):
-            _declare_only(parser, parent)
-            return
-        if parameters or pack is None or pack_type is not None:
-            unsupported(ellipsis.coord)
-        _parse_function(parser, pack, parent, member_definition)
-        return
+        unsupported(ellipsis.coord, "this template with a parameter pack is not implemented")
     _parse_class(parser, parameters, pack, pack_type, parent, ellipsis.coord)
 
 
@@ -241,147 +214,3 @@ def expand_clause(parser, parse):
         parser.scope = parent
     parser._expect("...")
     return True
-
-
-class PackFunction:
-    """The tokens of one implemented function template with a pack."""
-
-    def __init__(self, name, pack, scope, result, body, coord):
-        self.name, self.pack, self.scope, self.coord = name, pack, scope, coord
-        self.result, self.body = result, body
-        self.definition_serial = declaration_serial()
-        self.template = None
-
-
-def _declared_only(parser):
-    """Whether a function template that is not constexpr follows."""
-    index, tokens = _declarator_end(parser), parser.cursor.tokens
-    return (tokens[index].value == "(" and tokens[index - 1].kind == "ID" and tokens[index - 2].value not in (":", "::")
-            and not any(tokens[at].value in ("constexpr", "operator") for at in range(parser.cursor.position, index)))
-
-
-def _declarator_end(parser):
-    """The first token after the name in the declarator of this simple declaration."""
-    tokens, index, depth = parser.cursor.tokens, parser.cursor.position, 0
-    while tokens[index].kind != "EOF" and (depth or tokens[index].value not in ("(", "=", ";", "{", "}")):
-        depth += {"<": 1, ">": -1, ">>": -2}.get(tokens[index].value, 0)
-        index += 1
-    return index
-
-
-def _declare_only(parser, parent):
-    from pcc.frontends.cpp.inline_constructors import collect_body
-    parser.cursor.position = _declarator_end(parser) - 1
-    name, depth = parser._identifier(), 0
-    while depth or parser._peek().value not in (";", "{"):
-        token = parser.cursor.take()
-        if token.kind == "EOF":
-            parser._expect(";")
-        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(token.value, 0)
-    if parser._accept(";") is None:
-        collect_body(parser)
-    symbol = Symbol(name.value, "pack-function-template", name.coord)
-    symbol.pack_function = None
-    if name.value in parent.names:
-        unsupported(name.coord, "overloading a function template with a pack is not implemented")
-    parent.declare(symbol)
-
-
-def _parse_function(parser, pack, parent, member_definition):
-    from pcc.frontends.cpp.inline_constructors import collect_body
-    start = parser._peek()
-    specifiers = set()
-    while parser._peek().value in ("static", "constexpr", "inline"):
-        specifier = parser.cursor.take()
-        if specifier.value in specifiers:
-            raise CppDiagnostic("cpp.duplicate-specifier", "duplicate " + specifier.value, specifier.coord)
-        specifiers.add(specifier.value)
-    if "constexpr" not in specifiers or member_definition is not None and "static" not in specifiers:
-        unsupported(start.coord, "a function template with a parameter pack must be constexpr, and static in a class")
-    tokens, first, index, depth = parser.cursor.tokens, parser.cursor.position, parser.cursor.position, 0
-    while depth or tokens[index].value != "(":
-        if tokens[index].kind == "EOF" or tokens[index].value in (";", "{", "}"):
-            unsupported(start.coord, "this function template with a parameter pack is not implemented")
-        depth += {"<": 1, ">": -1, ">>": -2}.get(tokens[index].value, 0)
-        index += 1
-    result = tuple(tokens[first:index - 1])
-    parser.cursor.position = index - 1
-    name = parser._identifier()
-    if not result or result[-1].value in (":", "::"):
-        unsupported(name.coord, "a qualified function template with a parameter pack is not implemented")
-    parser._expect("(")
-    template = parser.scope.resolve_name(parser._name())
-    if template is None or template.kind != "class-template" or not template.dtype.variadic or template.dtype.parameters:
-        unsupported(name.coord, "the parameter must be a specialization of a class template with one pack")
-    parser._expect("<")
-    argument = parser._identifier()
-    if argument.value != pack:
-        unsupported(argument.coord, "the parameter must have the whole pack as its arguments")
-    for value in ("...", ">"):
-        parser._expect(value)
-    if parser._peek().kind == "ID":
-        unsupported(parser._peek().coord, "a named parameter of a function template with a pack is not implemented")
-    parser._expect(")")
-    if parser._peek().value != "{":
-        unsupported(parser._peek().coord, "this function template with a parameter pack is not implemented")
-    body = collect_body(parser)
-    if body[1].value != "return" or [token.value for token in body].count(";") != 1 or body[-2].value != ";":
-        unsupported(name.coord, "the body of this function template must be one return statement")
-    function = PackFunction(name.value, pack, parent, result, body[2:-1], name.coord)
-    function.template = template
-    symbol = Symbol(name.value, "pack-function-template", name.coord)
-    symbol.pack_function = function
-    if member_definition is not None:
-        symbol.class_owner, symbol.access = member_definition.dtype, member_definition.access
-        parent = member_definition.scope
-        function.scope = parent
-        if name.value in parent.names:
-            unsupported(name.coord, "overloading a function template with a pack is not implemented")
-    elif name.value in parent.names:
-        unsupported(name.coord, "overloading a function template with a pack is not implemented")
-    parent.declare(symbol)
-
-
-def constant_call_ahead(parser):
-    """Whether `f(`, with such a function template `f`, starts here."""
-    if parser._peek().kind != "ID" and parser._peek().value not in (":", "::"):
-        return False
-    with parser.cursor.tentative():
-        symbol = parser.scope.resolve_name(parser._name())
-        return (symbol is not None and symbol.kind == "pack-function-template" and symbol.pack_function is not None
-                and parser._peek().value == "(")
-
-
-def constant_call(parser):
-    """Evaluate `f(C<...>())`: the typed expression that it returns."""
-    from pcc.frontends.cpp.retained_class_templates import enter, leave
-    from pcc.frontends.cpp.types import unqualified
-    name = parser._name()
-    symbol = parser.scope.resolve_name(name)
-    parser._expect("(")
-    parser.unevaluated_depth += 1
-    try:
-        arguments = parser._call_arguments()
-    finally:
-        parser.unevaluated_depth -= 1
-    function = symbol.pack_function
-    owner = unqualified(arguments[0].dtype) if len(arguments) == 1 else None
-    if getattr(owner, "template_origin", None) is not function.template:
-        raise CppDiagnostic("cpp.no-viable-overload", "no viable overload for '" + symbol.name + "'", name.coord)
-    scope = Scope(function.scope)
-    _declare_types(scope, function.pack, owner.template_arguments, function.coord)
-    previous = parser.retained_parameters
-    saved = enter(parser, function.result + function.body, scope, previous if previous is not None else scope,
-                  function.definition_serial)
-    try:
-        result = parser._abstract_pointer_type(parser._type())
-        expression = parser._expression()
-        parser._expect(";")
-        if unqualified(expression.dtype) is not unqualified(result):
-            unsupported(function.coord, "a conversion of the returned value is not implemented")
-        return expression
-    except CppDiagnostic as error:
-        raise CppDiagnostic(error.code, error.message + " (while evaluating " + symbol.name + " at "
-                            + str(name.coord) + ")", error.coord)
-    finally:
-        leave(parser, saved)

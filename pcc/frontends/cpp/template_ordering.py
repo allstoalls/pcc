@@ -124,9 +124,12 @@ def _equal(first, second):
     return _equal(first[1], second[1])
 
 
-def _at_least(argument_shapes, parameter_shapes):
+def _at_least(argument_shapes, parameter_shapes, argument_pack, parameter_pack):
     bindings = {}
-    for argument, parameter in zip(argument_shapes, parameter_shapes):
+    for index, (argument, parameter) in enumerate(zip(argument_shapes, parameter_shapes)):
+        # [temp.deduct.type]/10: a function parameter pack gives no argument for another parameter.
+        if index in argument_pack and index not in parameter_pack:
+            return False
         a, a_ref, a_const = _normalized(argument)
         p, p_ref, p_const = _normalized(parameter)
         if not _match(p, _transform(a), bindings):
@@ -170,8 +173,12 @@ def compare_template_order(first, second, argument_count):
         if any(t is None for t in selected):
             return None
         shapes.append(selected)
-    first_at_least = _at_least(shapes[0], shapes[1])
-    second_at_least = _at_least(shapes[1], shapes[0])
+    packs = first.pack_elements, second.pack_elements
+    first_at_least = _at_least(*shapes, *packs)
+    second_at_least = _at_least(*reversed(shapes), *reversed(packs))
     if first_at_least == second_at_least:
-        return 0
+        # [temp.deduct.partial]/11: the template without a trailing pack.
+        trailing = [item.pack_variant is not None and item.pack_variant[0].position is not None
+                    for item in (first, second)]
+        return 0 if not first_at_least or trailing[0] == trailing[1] else 1 if trailing[0] else -1
     return -1 if first_at_least else 1

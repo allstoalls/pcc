@@ -6,7 +6,7 @@ definition. This lane keeps the body's tokens and binds them for each
 specialization, with the template parameters declared as the concrete types
 and constants. It owns the forms that the Pattern lane has no rules for:
 `inline`, `static` and `constexpr` definitions, default template arguments,
-pointer parameters and reference parameters other than `T &`, and bodies with
+pointer parameters, unnamed parameters and reference parameters other than `T &`, and bodies with
 dependent casts, names such as `T::member`, `T{}`, compiler builtins, jumps, or
 calls such as `f<T>(x)` of a template of this lane. Its signatures may also name
 `typename T::type`, class template-ids of the parameters and classes by value.
@@ -30,7 +30,7 @@ from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
 from pcc.frontends.cpp.function_pointers import pointer_to_function
 from pcc.frontends.cpp.range_loops import ahead as range_ahead
-from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
+from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 from pcc.frontends.cpp.template_defaults import has_default
 from pcc.frontends.cpp.templates import (
     VALUE_ARGUMENTS, FunctionArgument, TypeParameter, dependent, parameter_members, substitute,
@@ -86,6 +86,8 @@ def _deduces_retained_template(parser, tokens, index):
     if symbol is None or symbol.kind != "function" or not any(
             candidate.bind_signature_type for candidate in symbol.overloads):
         return False
+    if any(candidate.pack_template is not None for candidate in symbol.overloads):
+        return True
     referents = [dtype.referent for candidate in symbol.overloads for dtype in candidate.parameters
                  if isinstance(dtype, ReferenceType)]
     return bool(referents) and (len(symbol.overloads) > 1
@@ -241,6 +243,8 @@ def _signature_ahead(parser, parameters):
                 opening = index
             depth += 1
         elif value == ")":
+            if depth == 1 and not closed and _unnamed(tokens, index, names):
+                specifiers.add("unnamed parameter")
             depth -= 1
             closed = closed or not depth
         elif value == "operator" and opening is None and not depth:
@@ -264,6 +268,8 @@ def _signature_ahead(parser, parameters):
             specifiers.add("const value")
         elif value == "=" and depth == 1:
             specifiers.add("default argument")
+        elif value == "," and depth == 1 and not closed and _unnamed(tokens, index, names):
+            specifiers.add("unnamed parameter")
         if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
                 names_alias(parser, tokens[index]) or retained_type_ahead(parser, index, parameters)):
             specifiers.add("typename")
@@ -276,6 +282,16 @@ def _signature_ahead(parser, parameters):
     if _declared_here(parser, tokens[opening - 1].value, parameters):
         specifiers.add("redeclaration")
     return index, specifiers
+
+
+def _unnamed(tokens, end, names):
+    """Whether the function parameter that ends before `end` is only a type."""
+    last, before = tokens[end - 1], tokens[end - 2].value
+    if last.value in ("*", "&", "&&", ">") or last.value in names:
+        return True
+    if last.value in TYPE_WORDS:
+        return last.value != "void" or before != "("
+    return last.kind == "ID" and before in ("(", ",", "const")
 
 
 def _declared_here(parser, name, parameters):
@@ -299,7 +315,7 @@ def definition_ahead(parser, parameters):
     index, specifiers = _signature_ahead(parser, parameters)
     if specifiers is None or parser.cursor.tokens[index].value != "{":
         return False
-    return (bool(specifiers & (_SIGNATURES | {"inline", "static", "constexpr", "&", "&&"}))
+    return (bool(specifiers & (_SIGNATURES | {"inline", "static", "constexpr", "&", "&&", "unnamed parameter"}))
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or _calls_parameter(parser, index, _type_names(parameters)) or body_ahead(parser, index, parameters))
 
@@ -388,7 +404,7 @@ def retain(parser, symbol, parameter_symbols, declaration_scope):
         raise CppDiagnostic("cpp.redefinition", "redefinition of '" + symbol.name + "'", symbol.coord)
     symbol.parameter_symbols = parameter_symbols
     declare(parser, symbol)
-    symbol.definition_serial = declaration_serial()
+    symbol.definition_serial = retained_serial(declaration_scope)
     symbol.definition_scope = declaration_scope
     symbol.retained_body = collect_body(parser)
 

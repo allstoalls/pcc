@@ -19,18 +19,20 @@ def has_private_name(function, arguments):
             or owner is not None and getattr(owner, 'internal_linkage', False))
 
 
-def mangle_function_arguments(parameters, arguments, substitutions, private=False, pack=False, overloadable=True):
+def mangle_function_arguments(parameters, arguments, substitutions, private=False, pack=None, overloadable=True):
     """Encode the declaration of a dependent non-type parameter before its value.
 
-    With `pack`, the arguments after those of the parameters are one argument pack. Only a template
-    that can be overloaded needs the declaration.
+    `pack` has the position, the length and, for a pack of values, the type of an argument pack. An empty
+    pack does not show that type. Only a template that can be overloaded needs the declaration.
     """
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, ValueParameter, dependent, mangle_argument
 
-    parts = []
+    parts, (first, count, pack_type) = [], pack or (None, 0, None)
+    empty = 'JE' if pack_type is None or not overloadable else (
+        'TpTn' + mangle_template_type(pack_type, substitutions, private) + 'JE' if not count else '')
     for index, argument in enumerate(arguments):
-        if pack and index == len(parameters):
-            parts.append('J')
+        if index == first:
+            parts.append('J' if count else empty)
         if isinstance(argument, VALUE_ARGUMENTS):
             parameter = parameters[index] if index < len(parameters) else None
             if overloadable and isinstance(parameter, ValueParameter) and dependent(parameter.dtype):
@@ -40,8 +42,10 @@ def mangle_function_arguments(parameters, arguments, substitutions, private=Fals
             parts.append(mangle_argument(argument, substitutions))
         else:
             parts.append(_mangle_type(argument, substitutions))
-    if pack:
-        parts.append('E' if len(arguments) > len(parameters) else 'JE')
+        if count and index == first + count - 1:
+            parts.append('E')
+    if first == len(arguments):
+        parts.append(empty)
     return ''.join(parts)
 
 
@@ -106,7 +110,9 @@ def mangle_template_type(dtype, substitutions, private=False):
 
     def encode(part):
         return mangle_template_type(part, None if complete else substitutions, private)
-    if kept_type:
+    if getattr(dtype, 'cpp_pack_expansion', False):
+        encoded = 'Dp' + encode(dtype.pattern)
+    elif kept_type:
         encoded = expression_abi.encode_decltype(dtype, None if complete else substitutions)
     elif isinstance(dtype, TypeParameter):
         encoded = 'T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_'
@@ -150,7 +156,11 @@ def mangle_template_type(dtype, substitutions, private=False):
                 substitutions.append(('namespace-prefix', namespaces[:i + 1]))
             prefix += str(len(parts[-1])) + parts[-1]
             substitutions.append(prefix_key)
-        args = ''.join([encode(a) for a in _written_arguments(dtype, private)])
+        args = [encode(a) for a in _written_arguments(dtype, private)]
+        if dtype.symbol.dtype.variadic:
+            args.insert(len(dtype.symbol.dtype.parameters), 'J')
+            args.append('E')
+        args = ''.join(args)
         encoded = prefix + 'I' + args + 'E'
         if namespaces and namespaces != ('std',):
             encoded = 'N' + encoded + 'E'

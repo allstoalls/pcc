@@ -28,11 +28,12 @@ def active_instance(parser):
 def select(parser, group, receiver, arguments, coord, explicit=None):
     from pcc.frontends.cpp.member_template_instances import make_candidate
     from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.parameter_packs import expanded
     actuals = [receiver] + arguments
     survey = Symbol(group.name, 'function', coord)
     _types, arrays = separate(argument_types(arguments))
     binding_errors = []
-    for origin in group.overloads:
+    for origin in expanded(group, _types, explicit).overloads:
         method = origin
         defaults = tuple(getattr(origin, 'default_arguments', (None,) * len(origin.parameters)))
         if origin.template_parameters:

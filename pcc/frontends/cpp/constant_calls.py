@@ -335,3 +335,67 @@ def reached(condition, value):
     """Whether evaluation goes on to the operand that `condition == value` selects."""
     fact = condition.constant_fact
     return fact is not None and fact.status == KNOWN and bool(fact.value) == value
+
+
+def returns_list_ahead(parser):
+    """Whether `f(`, with a constexpr function template `f`, starts the initializer of a static class object."""
+    if parser._peek().kind != "ID" and parser._peek().value not in (":", "::"):
+        return False
+    with parser.cursor.tentative():
+        symbol = parser.scope.resolve_name(parser._name())
+        return (symbol is not None and symbol.kind == "function" and parser._peek().value == "("
+                and any([candidate.constexpr_function and candidate.retained_body is not None
+                         for candidate in symbol.overloads]))
+
+
+def returned_list(parser):
+    """The `C{...}` that a call of a constexpr function template returns.
+
+    The body must be one return statement that names no parameter of the
+    function. The call instantiates no function.
+    """
+    from pcc.frontends.cpp.array_references import argument_types
+    from pcc.frontends.cpp.member_template_calls import select
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    from pcc.frontends.cpp.sema import resolve_overload
+    from pcc.frontends.cpp.types import PointerType
+    name = parser._name()
+    group = parser.scope.resolve_name(name)
+    parser._expect("(")
+    parser.unevaluated_depth += 1
+    try:
+        arguments = [parser._decay_array(argument) for argument in parser._call_arguments()]
+    finally:
+        parser.unevaluated_depth -= 1
+    if getattr(group, "class_owner", None) is not None:
+        selected = select(parser, group, Expression(None, PointerType(group.class_owner)), arguments, name.coord)
+        parser.scope.check_member_access(selected, name.coord)
+    else:
+        selected = resolve_overload(group, argument_types(arguments), parser.types, name.coord,
+                                    [argument.null_pointer for argument in arguments],
+                                    [argument.lvalue or argument.assignment_result for argument in arguments])
+    origin = selected.template_origin
+    tokens = [] if origin is None or not origin.constexpr_function else [token.value for token in origin.retained_body]
+    named = [] if origin is None else [symbol.name for symbol in origin.parameter_symbols if symbol is not None]
+    if (tokens[1:2] != ["return"] or tokens.count(";") != 1 or tokens[-2] != ";"
+            or getattr(selected, "class_owner", None) is not None and not selected.method_static
+            or any([token in named for token in tokens])):
+        raise CppDiagnostic("cpp.unsupported.constant-evaluation",
+                            "a constant class object from this call is not implemented", name.coord)
+    scope = parameter_scope(origin.definition_scope, origin.template_parameters, selected.template_arguments)
+    previous = parser.retained_parameters
+    saved = enter(parser, origin.retained_body[2:-1], scope, previous if previous is not None else scope,
+                  origin.definition_serial)
+    try:
+        expression = parser._expression()
+        parser._expect(";")
+        if unqualified(expression.dtype) is not unqualified(selected.dtype):
+            raise CppDiagnostic("cpp.unsupported.constant-evaluation",
+                                "a conversion of the returned value is not implemented", name.coord)
+        return expression
+    except CppDiagnostic as error:
+        raise CppDiagnostic(error.code, error.message + " (while evaluating " + selected.name + " at "
+                            + str(name.coord) + ")", error.coord)
+    finally:
+        leave(parser, saved)

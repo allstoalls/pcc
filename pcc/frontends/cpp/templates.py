@@ -226,6 +226,8 @@ def type_key(dtype):
         return ('template-id', dtype.symbol, tuple(type_key(a) for a in dtype.arguments))
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
         return ('member-type', type_key(dtype.owner), dtype.name)
+    if getattr(dtype, 'cpp_pack_expansion', False):
+        return ('pack-expansion', type_key(dtype.pattern))
     if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
         return ('retained-type', dtype.key)
     if getattr(dtype, 'cpp_omitted_default', False):
@@ -324,7 +326,7 @@ def _substitute_function(dtype, arguments, instantiate_class):
 def signature_key(function):
     parameters = tuple(("type",) if isinstance(p, TypeParameter)
                        else ("value", type_key(p.dtype)) for p in function.template_parameters)
-    return (parameters, type_key(function.dtype),
+    return (parameters, function.pack_position, type_key(function.dtype),
             tuple(type_key(p) for p in function.parameters))
 
 
@@ -636,8 +638,10 @@ def mangle_argument(argument, substitutions):
 
 def mangle_instance(function, arguments, substitutions=None):
     """Namespace-owned function template ABI, sharing all substitution entries."""
+    from pcc.frontends.cpp.parameter_packs import encoded
     from pcc.frontends.cpp.template_abi import has_private_name, mangle_function_arguments, mangle_template_type
-    private = has_private_name(function, arguments)
+    private, declared = has_private_name(function, arguments), function.template_parameters
+    function, arguments, pack = encoded(function, arguments)
     path = function.owner.namespace_path() if function.owner is not None else ()
     substitutions = [] if substitutions is None else substitutions
     key = ('function-template-prefix', function)
@@ -648,7 +652,7 @@ def mangle_instance(function, arguments, substitutions=None):
             encoded_operator(function.name, len(function.parameters)) or str(len(function.name)) + function.name)
         substitutions.append(key)
     name = (template + 'I'
-            + mangle_function_arguments(function.template_parameters, arguments, substitutions, private) + 'E')
+            + mangle_function_arguments(declared, arguments, substitutions, private, pack) + 'E')
     if path not in ((), ('std',)):
         name = 'N' + name + 'E'
     signature = mangle_template_type(function.dtype, substitutions, private)

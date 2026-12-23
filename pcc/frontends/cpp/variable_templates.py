@@ -71,9 +71,11 @@ def mangle_variable(origin, arguments):
                      for i in range(len(path)) if path[:i + 1] != ("std",)]
     substitutions.append(("variable-template-prefix", origin))
     from pcc.frontends.cpp.template_abi import mangle_function_arguments
+    fixed = len(origin.template_parameters)
+    variadic = getattr(getattr(origin, "retained_variable", None), "variadic", False)
     name = (str(len(origin.name)) + origin.name + "I"
             + mangle_function_arguments(origin.template_parameters, arguments, substitutions,
-                                        pack=getattr(getattr(origin, "retained_variable", None), "variadic", False),
+                                        pack=(fixed, len(arguments) - fixed, None) if variadic else None,
                                         overloadable=False) + "E")
     if path == ("std",):
         name = "St" + name

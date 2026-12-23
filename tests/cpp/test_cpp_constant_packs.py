@@ -96,6 +96,8 @@ ADMITTED = (
     'template <int... V> struct S { int n() { return 1; } }; template <> struct S<1, 2> { int n() { return 0; } }; int main() { S<1, 2> s; return s.n(); }',
     'template <int... V> struct S { int n() { return 0; } }; template <int A> struct S<A, 3> { int n() { return 1; } }; int main() { S<1, 2> s; S<1, 3> t; return s.n() + t.n() - 1; }',
     'template <int A, int B> struct P { int n() { return B; } }; template <int... V> struct S { int n() { P<V...> p; return p.n(); } }; int main() { S<1, 0> t; return t.n(); }',
+    'template <int... V> int f() { return sizeof...(V); } int main() { return f<1>() - 1; }',
+    'template <int... V> struct S { template <int... W> int n() { return sizeof...(W); } }; int main() { S<1> s; return s.n<1>() - 1; }',
 )
 INVALID = (
     ('template <int N> struct I { static constexpr int v = N; }; template <class T> struct L { static constexpr int k = I<sizeof...(T)>::v; }; int main() { return L<int>::k; }', 'cpp.invalid-pack'),
@@ -120,8 +122,6 @@ INVALID = (
 )
 GAPS = (
     ('template <typename T, T... V> struct S { int n() { return sizeof...(V); } }; int main() { S<int, 1> s; return s.n() - 1; }', 'cpp.unsupported.variadic-templates'),
-    ('template <int... V> int f() { return sizeof...(V); } int main() { return f<1>() - 1; }', 'cpp.unsupported.variadic-templates'),
-    ('template <int... V> struct S { template <int... W> int n() { return sizeof...(W); } }; int main() { S<1> s; return s.n<1>() - 1; }', 'cpp.unsupported.variadic-templates'),
     ('template <int... V> struct S { int n() { return 1; } }; template <int A, int... V> struct S<A, V...> { int n() { return 2; } }; template <int A> struct S<A, 3> { int n() { return 0; } }; int main() { S<1, 3> t; return t.n(); }', 'cpp.unsupported.class-templates'),
 )
 

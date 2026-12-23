@@ -52,6 +52,7 @@ from pcc.frontends.cpp.types import (
     pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
 )
 from pcc.frontends.cpp.inline_methods import define_outside, static_definitions
+from pcc.frontends.cpp.parameter_packs import require_implemented
 from pcc.frontends.cpp.retained_types import here as retained_type_ahead, take as take_retained_type
 from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
 from pcc.frontends.cpp.templates import (
@@ -93,6 +94,9 @@ _ALTERNATIVE_TOKENS = {"and": "&&", "or": "||", "not": "!", "bitand": "&",
 
 
 class CppToken:
+    # In a signature for a symbol name: the pack expansions that start here (pack_expansion.py).
+    pack = None
+
     def __init__(self, kind, value, coord):
         self.kind = kind
         self.value = value
@@ -224,6 +228,8 @@ class CppParser:
         self.current_function = None
         self.this_symbol = None
         self.parsing_template = False
+        # The function template with a pack that _template parses (parameter_packs.py).
+        self.pack_variant = None
         self.instantiating_template = False
         self.unevaluated_depth = 0
         from pcc.frontends.cpp.constant_calls import ConstantCalls
@@ -1320,7 +1326,10 @@ class CppParser:
         if self.language_linkage == "C":
             raise CppDiagnostic("cpp.template-c-linkage",
                                 "templates cannot have C language linkage", keyword.coord)
+        from pcc.frontends.cpp.parameter_packs import ahead as pack_ahead, parse as parse_pack
         from pcc.frontends.cpp.template_defaults import has_default, retain_type
+        if pack_ahead(self):
+            return parse_pack(self, member_definition)
         self._expect("<")
         parent = self.scope
         self.scope = Scope(parent)
@@ -1421,8 +1430,9 @@ class CppParser:
                     retained_variable_templates.parse_definition(self, tuple(parameters), parent)
                     return
                 from pcc.frontends.cpp.retained_templates import require_parameter_lane
-                require_parameter_lane(self, parameters, member_definition, keyword.coord)
-                if any(map(has_default, parameters)) and (
+                if self.pack_variant is None:
+                    require_parameter_lane(self, parameters, member_definition, keyword.coord)
+                if self.pack_variant is None and any(map(has_default, parameters)) and (
                         member_definition is None and not definition_ahead(self, parameters)):
                     raise CppDiagnostic("cpp.unsupported.template-default-arguments",
                                         "template defaults here require a free function template definition", keyword.coord)
@@ -1579,7 +1589,8 @@ class CppParser:
         attributes = []
         from pcc.frontends.cpp.retained_templates import declaration_ahead, definition_ahead
         from pcc.frontends.cpp.retained_member_templates import ahead as retained_member_ahead
-        retained = bool(template_parameters) and (
+        variant, self.pack_variant = self.pack_variant, None
+        retained = variant is not None or bool(template_parameters) and (
             retained_member_ahead(self, member_definition, template_parameters) if member_definition is not None
             else declaration_scope is not None and declaration_scope.kind == "namespace"
             and (definition_ahead(self, template_parameters) or declaration_ahead(self, template_parameters)))
@@ -2044,6 +2055,8 @@ class CppParser:
         new_symbol.template_parameters = template_parameters
         new_symbol.scalar_reference_template = scalar_reference_template
         new_symbol.requested_language_linkage = self.language_linkage
+        if variant is not None:
+            variant.mark(new_symbol)
         if member_owner is None and self.language_linkage == "C" and (
                 function_scope.internal_linkage or explicit_static):
             # [dcl.link]/4: language linkage applies to names with external
@@ -2096,6 +2109,8 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.inline-declarations",
                                     "an external inline function requires a definition in its own namespace",
                                     name.coord)
+        if variant is not None:
+            variant.symbol = symbol
         from pcc.frontends.cpp.exceptions import declare_nonthrowing
         declare_nonthrowing(self, symbol)
         if definition and symbol.noreturn:
@@ -2134,7 +2149,7 @@ class CppParser:
                 return None
             if retained and member_owner is not None:
                 from pcc.frontends.cpp.retained_member_templates import retain as retain_member
-                retain_member(self, member_definition, symbol, parameter_symbols)
+                retain_member(self, member_owner, symbol, parameter_symbols, outside=member_definition is None)
                 return None
             if retained:
                 from pcc.frontends.cpp.retained_templates import retain
@@ -3966,6 +3981,8 @@ class CppParser:
                     for t in candidate.parameters if isinstance(t, ReferenceType)) for candidate in group.overloads):
                 raise CppDiagnostic("cpp.unsupported.references", "reference calls in template replay require value-category deduction", coord)
         templates = [candidate for candidate in group.overloads if candidate.template_parameters]
+        if templates:
+            require_implemented(group)
         retained_only = (bool(templates) and self.template_function is None and not self.instantiating_template
                          and all(candidate.bind_signature_type for candidate in templates))
         if any(contains_array(arg.dtype) for arg in arguments):
@@ -4158,7 +4175,7 @@ class CppParser:
                 if self._template_arguments_end():
                     break
                 continue
-            kept = None
+            kept, expansion = None, self._peek().pack
             if position < len(class_parameters) and not function_type_allowed:
                 from pcc.frontends.cpp.retained_types import argument_here
                 kept = argument_here(self)
@@ -4203,6 +4220,9 @@ class CppParser:
                         or isinstance(dtype, (ConstType, VolatileType)) or is_enum_type(dtype))):
                     raise CppDiagnostic("cpp.unsupported.template-type-arguments",
                                         "explicit template type arguments require arithmetic types", coord)
+                if expansion is not None:
+                    from pcc.frontends.cpp.parameter_packs import PackExpansion
+                    dtype = PackExpansion(dtype)
                 argument = TemplateArgument("type", dtype, coord)
             elif kept is not None:
                 argument = TemplateArgument("value", kept, coord)
@@ -4375,9 +4395,9 @@ class CppParser:
             captured_object = None if closure is None else captured(self, closure, symbol, token.coord)
             if captured_object is not None:
                 return captured_object
-        if symbol is not None and symbol.kind in ("template-pack", "pack-function-template"):
-            from pcc.frontends.cpp.variadic_templates import unsupported_use
-            unsupported_use(symbol, token.coord)
+        if symbol is not None and symbol.kind == "template-pack":
+            from pcc.frontends.cpp.variadic_templates import unsupported
+            unsupported(token.coord, "the parameter pack '" + symbol.name + "' is not expanded here")
         if symbol is not None and symbol.kind == "variable-template":
             from pcc.frontends.cpp.retained_variable_templates import parse_use as parse_retained, retained
             from pcc.frontends.cpp.variable_templates import parse_use

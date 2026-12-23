@@ -154,7 +154,7 @@ INVALID = (
 )
 GAPS = (
     ('template<class T>constexpr int k=3;template<class T>constexpr int k<T*> =4;int main(){return k<int>;}', 'cpp.unsupported.template-id-declarators'),
-    ('template<class R,class...A>R mk(R(*f)(A...),A...a){return f(a...);}static int two(int x){return 2*x;}int main(){return mk(two,4);}', 'cpp.unsupported.variadic-templates'),
+    ('template<class R,class...A>R mk(R(*f)(A...),A...a){return f(a...);}static int two(int x){return 2*x;}int main(){return mk(two,4);}', 'cpp.unsupported.function-pointers'),
 )
 
 

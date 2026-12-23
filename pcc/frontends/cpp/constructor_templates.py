@@ -38,6 +38,7 @@ def parse(parser, definition, parameters):
     from pcc.frontends.cpp.inline_constructors import collect_definition
     from pcc.frontends.cpp.member_template_calls import signature_operation
     from pcc.frontends.cpp.retained_member_templates import retain_tokens
+    variant, parser.pack_variant = parser.pack_variant, None
     specifiers = set()
     while parser._peek().value in _SPECIFIERS or parser._peek().value == "__attribute__":
         if parser._peek().value == "__attribute__":
@@ -65,6 +66,9 @@ def parse(parser, definition, parameters):
                                  exception_specification=exception_specification)
     symbol.template_parameters = parameters
     record(parser, symbol, exception_specification)
+    if variant is not None:
+        variant.mark(symbol)
+        variant.symbol = symbol
     for previous in definition.constructors.overloads:
         if previous.template_parameters and signature_key(previous) == signature_key(symbol):
             raise CppDiagnostic("cpp.redeclaration", "constructor cannot be redeclared within its class", name.coord)

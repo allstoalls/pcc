@@ -29,7 +29,7 @@ other arguments give the parameters. The specialization then matches if its
 tokens form the actual argument, and does not if they form no type.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure, noted
-from pcc.frontends.cpp.sema import Symbol, declaration_serial
+from pcc.frontends.cpp.sema import Symbol, retained_serial
 from pcc.frontends.cpp.template_defaults import named_symbol, names_template
 from pcc.frontends.cpp.types import unqualified
 
@@ -68,7 +68,7 @@ class _Retained:
         self.parameters = tuple(parameters)
         # The parameters of the function that a trailing result type can name.
         self.operands = tuple(operands)
-        self.serial = declaration_serial()
+        self.serial = retained_serial(scope)
         self.coord = self.tokens[0].coord
         # What expression_abi.py reads from the tokens, and where it looks up their names.
         self.encoding = self.encoding_scope = None

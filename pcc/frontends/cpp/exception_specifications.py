@@ -109,8 +109,8 @@ class TemplateCondition(RetainedCondition):
     """The condition of a function template."""
 
     def __init__(self, parser):
-        from pcc.frontends.cpp.sema import declaration_serial
-        self.serial = declaration_serial()
+        from pcc.frontends.cpp.sema import retained_serial
+        self.serial = retained_serial(parser.scope)
         self.parameters = tuple([symbol for symbol in parser.scope.names.values() if symbol.kind == "value"])
         super().__init__(parser)
 

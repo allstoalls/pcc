@@ -2182,6 +2182,34 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[calls-forwarding-and-folds]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constants-addresses-and-specializations]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[declarations-and-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[overloads-and-explicit-arguments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_function_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[array-and-enum-parameters]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

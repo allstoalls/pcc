@@ -442,7 +442,7 @@ class DeferredMember:
 # Parser state that belongs to the declaration being parsed, and its value
 # where a separately bound definition starts. Lists are created afresh.
 _CONTEXT = (
-    ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False),
+    ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False), ("pack_variant", None),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
     ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),

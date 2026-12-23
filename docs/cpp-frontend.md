@@ -370,7 +370,7 @@ same template. The compiler uses the host stack for them, and reports
 
 Member function templates are bound the same way if the class is, or if they
 are `constexpr`, have default arguments or use one of the forms listed for
-function templates (`retained_member_templates.py`). They must be defined inside the class.
+function templates (`retained_member_templates.py`). They must be defined inside the class, unless they have a pack.
 Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
 Partial ordering between member templates, and overload sets with an ellipsis,
 are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
@@ -379,9 +379,19 @@ A trailing parameter pack of a class, variable or namespace alias template may h
 types or integral and enumeration
 constants. Expansions work in template argument lists, and `sizeof...` counts a
 pack. Unnamed packs such as the one in C++17 `std::void_t` still check
-each supplied argument. Function templates have no packs of constants yet. A function
-template with a pack in its signature can be declared; a call of it is
-diagnosed. Alias templates work in namespaces and in classes
+each supplied argument.
+
+A function template, a member template or a constructor template can have one pack, of
+types or of constants (`parameter_packs.py`). The call gives the number of elements,
+and the compiler writes the declaration out for that number (`pack_expansion.py`): function
+parameters, `f(std::forward<A>(a)...)`, fold expressions, braced lists, template arguments and
+`sizeof...`. Overload resolution, partial ordering, explicit arguments and symbol names treat it as the
+one template that it is. It can be declared first and defined later, also outside its
+class. A second pack, a pack in the type of a function pointer parameter and a friend template with a pack are
+diagnosed; a template that is not implemented is diagnosed only where it is called
+([pack tests](../tests/cpp/test_cpp_function_parameter_packs.py)).
+
+Alias templates work in namespaces and in classes
 (`alias_templates.py`). One in a namespace may be declared again if it names
 the same type. In
 `const C name = expression`, where `C` is a class template, the arguments come
@@ -910,7 +920,8 @@ The tests are `test_cpp_class_values.py`,
 `test_cpp_retained_class_templates.py`, `test_cpp_aggregate_and_string_arrays.py`,
 `test_cpp_atomic_header.py`, `test_cpp_enum_casts_and_inline_functions.py`,
 `test_cpp_alias_templates.py`, `test_cpp_member_pointers.py`,
-`test_cpp_constant_packs.py`, `test_cpp_member_and_explicit_templates.py`,
+`test_cpp_constant_packs.py`, `test_cpp_function_parameter_packs.py`,
+`test_cpp_member_and_explicit_templates.py`,
 `test_cpp_class_prvalues.py`, `test_cpp_class_temporaries.py`,
 `test_cpp_deleted_functions.py`,
 `test_cpp_block_function_declarations.py`,
@@ -938,7 +949,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Types and names | Remaining fundamental types/literals, extended long-double values/call ABI, volatile, multilevel pointers/references/arrays, remaining recursive declarators, namespaces, qualified/dependent lookup, using declarations, ADL and access checks |
 | Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
-| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, parameter packs, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
+| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, several parameter packs in one template, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |

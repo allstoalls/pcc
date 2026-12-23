@@ -24,6 +24,12 @@ def declaration_serial():
     return _serials[0]
 
 
+def retained_serial(scope):
+    """What the tokens of a signature or a body that is kept now can name later ([temp.nondep]/1)."""
+    horizon = scope.global_scope().definition_horizon
+    return declaration_serial() if horizon is None else horizon
+
+
 def _next_declaration_serial():
     # A namespace using-declaration or using-directive changes lookup
     # even if it reuses existing symbols without allocating a new one.
@@ -73,6 +79,14 @@ class Symbol:
         # Substitutes template arguments into the signature. Only function
         # templates of that kind have it, defined or not.
         self.bind_signature_type = None
+        # For a function template with a parameter pack (parameter_packs.py):
+        # its declarations and the position of the pack, or, for the
+        # template that a number of elements gives, that number and the
+        # function parameters from the pack.
+        self.pack_template = self.pack_position = self.pack_variant = None
+        # Why another such template cannot be called.
+        self.pack_gap = None
+        self.pack_elements, self.pack_placeholder = (), False
         self.parameter_symbols = []
         # Objects of the body for named parameters that the C function lacks.
         self.parameter_objects = ()
@@ -827,7 +841,9 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
     of a converting constructor ([over.best.ics]/4).
     """
     from pcc.frontends.cpp import array_references
+    from pcc.frontends.cpp.parameter_packs import expanded
     source_arguments, arrays = array_references.separate(arguments)
+    group = expanded(group, source_arguments, explicit_arguments)
     arguments = [unqualified(argument) for argument in source_arguments]
     if lvalues is None and any(isinstance(t, ReferenceType)
                                for candidate in group.overloads for t in candidate.parameters):

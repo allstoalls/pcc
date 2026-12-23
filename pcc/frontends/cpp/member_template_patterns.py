@@ -62,6 +62,8 @@ def pattern_member_access(parser, expression, operator, token):
 
 def accepts_argument_count(method, count):
     """Missing fixed parameters require real defaults; ellipsis supplies none."""
+    if method.pack_template is not None or method.pack_gap is not None:
+        return True  # The call gives the number of elements (parameter_packs.py).
     fixed = len(method.parameters)
     if count > fixed:
         return bool(method.variadic)

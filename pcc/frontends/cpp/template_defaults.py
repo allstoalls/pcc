@@ -11,7 +11,7 @@ for the other retained definitions ([temp.nondep]/1). A default that no
 template-id uses is not checked. [temp.res]/8 requires no diagnostic for it.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
-from pcc.frontends.cpp.sema import declaration_serial
+from pcc.frontends.cpp.sema import retained_serial
 
 _OPENING, _CLOSING = ("(", "[", "{"), (")", "]", "}")
 
@@ -22,7 +22,7 @@ class RetainedDefault:
     def __init__(self, tokens, parameters, scope):
         self.tokens = tuple(tokens)
         self.parameters, self.scope = tuple(parameters), scope
-        self.serial = declaration_serial()
+        self.serial = retained_serial(scope)
 
 
 def has_default(parameter):
@@ -62,7 +62,7 @@ def names_template(parser, index):
         return False
     if symbol.kind == "function":
         return any(candidate.template_parameters for candidate in symbol.overloads or (symbol,))
-    return (symbol.kind in ("class-template", "alias-template", "variable-template", "pack-function-template")
+    return (symbol.kind in ("class-template", "alias-template", "variable-template")
             or getattr(symbol, "injected_template", None) is not None)
 
 
@@ -112,9 +112,9 @@ def retain_type(parser, parameter, parameters):
     It names an alias template, a compound type or a member type. A member of a
     parameter also has a typed pattern, which function templates substitute.
     """
-    from pcc.frontends.cpp.alias_templates import names_alias
     tokens, (end, _) = parser.cursor.tokens, _end(parser)
-    if not any(tokens[at].value in ("*", "&", "&&") or tokens[at + 1].value == "<" and names_alias(parser, tokens[at])
+    if not any(tokens[at].value in ("*", "&", "&&") or tokens[at + 1].value == "<"
+               and getattr(named_symbol(parser, at), "kind", None) == "alias-template"
                for at in range(parser.cursor.position, end)):
         if parser._peek().value == "typename" and not any(
                 token.value == "<" for token in tokens[parser.cursor.position:end]):

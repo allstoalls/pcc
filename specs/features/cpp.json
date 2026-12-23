@@ -994,11 +994,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a210f3e0eb36b7eb47343c198c3b969aa52d26340258f4f38eb468bbe6d6119d",
+        "source_revision": "sha256:39e7d1eab879349725c0d15b012f07718ebc6df05152d2ae5e984aa0df3c0d2e",
         "sources": [
           {
             "path": "pcc/frontends/cpp/objects.py",
-            "sha256": "22e593ae08742df60f0ad45974d38b4743d75409f40e8cbe071860ebea55d58b"
+            "sha256": "5dca1fbf24dfc9e8587eeb4222fd9036e8ae696b4555565cc3e367957c78b528"
           }
         ]
       }
@@ -1194,7 +1194,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:69ef81818b5b9799cd00f48fb87b5f7f490f7fb86afd97a02c97d315739d6f38",
+        "source_revision": "sha256:20f31ec12ac0f9fb5d4c423698879c30a0910083468912fa2631ebfca9cfc633",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_prvalues.py",
@@ -1218,11 +1218,11 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "70810b5443cae2e19db7077e3ef91ddcdfb695b5e08d72d885bede5687a5dc7b"
+            "sha256": "49dbfa0b578c714c6ac7d8eaa39af2540225bbc905e43b9ca8c8c793a761e148"
           },
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "bebbe129de0aaec1c194003c4cbfcf289631cf058f3d0d8a755682c02f9188d4"
+            "sha256": "8ddb35507ff0c74d60f5de7f03da47638d1aab22f923cb1d45428fa3cb173938"
           },
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
@@ -1247,15 +1247,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5823644d4512afc578a27aeb56f8d6a0768636d5b555a0ac9fabad1908bbbb15",
+        "source_revision": "sha256:11a57db58d8f156d134d2ffb055308ac6566a1da89bb62e64a6bdc83fae483ed",
         "sources": [
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "bebbe129de0aaec1c194003c4cbfcf289631cf058f3d0d8a755682c02f9188d4"
+            "sha256": "8ddb35507ff0c74d60f5de7f03da47638d1aab22f923cb1d45428fa3cb173938"
           },
           {
             "path": "pcc/frontends/cpp/retained_templates.py",
-            "sha256": "626d4843685eda6f191c53da9abd44a1534d8a5b54010caec4677c7bd2db8532"
+            "sha256": "13424e024b24c2120dc5248e652c6bf032f31b7206b73f0cf118debf295d7117"
           },
           {
             "path": "pcc/frontends/cpp/retained_variable_templates.py",
@@ -1267,15 +1267,43 @@
           },
           {
             "path": "pcc/frontends/cpp/template_abi.py",
-            "sha256": "d5323140e2eefda0d225f8fa2c328522663eba670fa7e915f8b0db63e0e5bea1"
+            "sha256": "7faaa01305a8021f6f45c9aefdbc6c3a12fa203a0bb6e930a37ade94e50667ca"
           },
           {
             "path": "pcc/frontends/cpp/variable_templates.py",
-            "sha256": "5e2449ef42e630107fae3468ddded3f1a4c938423f960a531231346781eba433"
+            "sha256": "11ab2c9285a901ec8e2eafada0519c90ed479d8d50366894a377a48c084d3b32"
           },
           {
             "path": "pcc/frontends/cpp/variadic_templates.py",
-            "sha256": "73733eb19ac8b647fd6275cd0f868626fea5f040e745952cd1f95a98b5224033"
+            "sha256": "6a874fcaa303cc87700ff463864604ace9afe4a2d01d9e8a9b52041f995359ff"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.function-parameter-packs",
+      "title": "Function templates with a parameter pack",
+      "chapter_ids": [
+        "temp",
+        "over"
+      ],
+      "scope": "One pack of types or constants in a free function, member or constructor template. A call gives the number of elements, and the declaration is written out for it: function parameters, expansions in calls, braced lists and template arguments, fold expressions and sizeof... . Includes overloads, partial ordering, explicit arguments, declarations before definitions and the ABI's symbol names. Not two packs in one template, a pack in the type of a function pointer parameter, or friend templates. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_function_parameter_packs.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a8997b473698d8fd883b71131831eaed81e3f2c87a2b66d11bc4169839710225",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/pack_expansion.py",
+            "sha256": "cdfc7a5ac997df054d605441bbe55a8d0d1d0bf76752f03df2fc5cba141d3b56"
+          },
+          {
+            "path": "pcc/frontends/cpp/parameter_packs.py",
+            "sha256": "f271465a66e73afb1afd5db7743fba4c3e863d88fff3e366daa7d537b480a8f4"
           }
         ]
       }
@@ -1990,11 +2018,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e44b77f10dd93410444b3a0ae04baa229a1612a3ee582f137181becad55fdddc",
+        "source_revision": "sha256:210516777d1e0ea6d891440d1f3b2be8c51d9f29d57c8f0809d9a32009436b96",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_temporaries.py",
-            "sha256": "46dc5c695eafd9099d7a0ff300b2fbe80b6a25e293666aad5fa69f951592c7cf"
+            "sha256": "2a7247c1676114583d91def036caac5d74609eb75626f316ea055c81de5a13fd"
           },
           {
             "path": "pcc/frontends/cpp/class_values.py",
@@ -2002,7 +2030,7 @@
           },
           {
             "path": "pcc/frontends/cpp/constructor_templates.py",
-            "sha256": "0c490acf7514e66489aec10d46410b09c1acd8d2f6421866c4f5aa5a3b6ed2fe"
+            "sha256": "bb7148244dc76496ea8263ae0365da3e80f707d64d6a91268a93c5f37231c73a"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
@@ -3198,11 +3226,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:dddaf7866d947212822369c0400a1c1ad9d73ca9c0d8a3f19869478872683a3a",
+        "source_revision": "sha256:0d3bbeab0f7d7e524117574cc7181281157694c5d09de8895b5b8bd6401e38ed",
         "sources": [
           {
             "path": "pcc/frontends/cpp/exception_specifications.py",
-            "sha256": "e42d76bc2b1057754ee2dfbaaa72ba2fc9a01e6c3f14191ab3d2dfb7e76ea4bb"
+            "sha256": "bdc7a4ac9d327de9a694644d75ac473fcb307b96025a2d5026c3e68e440be1af"
           },
           {
             "path": "pcc/frontends/cpp/exceptions.py",

@@ -142,11 +142,11 @@ def static_array_initializer(parser, dtype, coord, element=None):
 def braced_clauses(parser, owner, coord):
     """`= {...}`, `{...}` or `= T{...}` as the list that initializes the class `owner`."""
     from pcc.frontends.cpp.initializers import parse_initializer_list
-    from pcc.frontends.cpp.variadic_templates import constant_call, constant_call_ahead
+    from pcc.frontends.cpp.constant_calls import returned_list, returns_list_ahead
     parser._accept("=")
     if parser._peek().value == "{":
         return parse_initializer_list(parser)
-    expression = constant_call(parser) if constant_call_ahead(parser) else parser._expression()
+    expression = returned_list(parser) if returns_list_ahead(parser) else parser._expression()
     if unqualified(expression.dtype) is not owner or expression.list_value is None:
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                             "this initializer of a static class object is not implemented", coord)

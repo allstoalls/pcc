@@ -191,8 +191,10 @@ def converts(source, destination, lvalue, types, null_pointer=False):
 
     Its own parameter gets a standard conversion only.
     """
+    from pcc.frontends.cpp.constructor_lists import converting_candidates
     from pcc.frontends.cpp.constructors import is_copy_constructor
     from pcc.frontends.cpp.inheritance import derived_to_base
+    from pcc.frontends.cpp.parameter_packs import expanded
     from pcc.frontends.cpp.references import conversion_rank, value_conversion_rank
     destination = unqualified(destination)
     if (not is_class_type(destination) or unqualified(source) is destination
@@ -203,9 +205,8 @@ def converts(source, destination, lvalue, types, null_pointer=False):
         complete_layout(None)
     if destination.definition is None or not destination.complete:
         return False
-    for constructor in destination.definition.constructors.overloads:
-        if (getattr(constructor, "constructor_explicit", False) or not constructor.parameters
-                or is_copy_constructor(constructor, destination)):
+    for constructor in expanded(converting_candidates(destination.definition.constructors), [source]).overloads:
+        if not constructor.parameters or is_copy_constructor(constructor, destination):
             continue
         defaults = getattr(constructor, "default_arguments", ())
         if len(constructor.parameters) > 1 and (len(defaults) != len(constructor.parameters)

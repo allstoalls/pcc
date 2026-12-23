@@ -57,6 +57,26 @@ def _operator(code, coord, operands, typed=None):
                  any(operand.typed for operand in operands) if typed is None else typed)
 
 
+_FOLDS = {"left fold": "fl", "right fold": "fr"}
+
+
+def _expanded(node, pack):
+    """The node for a pack expansion or a fold, of which `node` is the pattern."""
+    if pack is None:
+        return node
+    kind, inner = pack
+    node = _expanded(node, inner)
+    if kind == "expansion":
+        if node.kind == "type":
+            from pcc.frontends.cpp.parameter_packs import PackExpansion
+            return _type_node(PackExpansion(node.value), node.coord)
+        return _operator("sp", node.coord, (node,))
+    code = dict([item for level in _BINARY for item in level]).get(kind[1], "cm" if kind[1] == "," else None)
+    if kind[0] not in _FOLDS or code is None:
+        _unsupported(node.coord, "the symbol name of a signature with this fold expression is not implemented")
+    return _operator(_FOLDS[kind[0]] + code, node.coord, (node,))
+
+
 def _type_node(dtype, coord):
     from pcc.frontends.cpp.templates import dependent
     named = dependent(dtype)
@@ -291,7 +311,8 @@ class _Reader:
     def _parentheses(self, read):
         self.parser._expect("(")
         angle, self.angle = self.angle, False
-        result = read()
+        pack = self.parser._peek().pack
+        result = read() if pack is None else _expanded(read(), pack)
         self.angle = angle
         self.parser._expect(")")
         return result
@@ -323,8 +344,8 @@ class _Reader:
     def _size(self, token):
         from pcc.frontends.c.c_abi_layout import c_size_type_name
         from pcc.frontends.cpp.size_queries import object_layout
-        if self.parser._peek().value == "...":
-            _unsupported(token.coord, "the symbol name of a signature with `sizeof...` is not implemented")
+        if self._next("..."):
+            return _operator("sZ", token.coord, (self._parentheses(self._pack),), False)
         dtype = self._parenthesized_type()
         if dtype is None:
             operand = self.unary()
@@ -338,6 +359,14 @@ class _Reader:
         layout = object_layout(dtype, self.parser.types, token.coord)
         value = layout.size if token.value == "sizeof" else layout.alignment
         return _Node("literal", token.coord, (c_size_type_name(self.parser.types.target_triple), str(value)))
+
+    def _pack(self):
+        """The operand of `sizeof...`: a template parameter or a function parameter."""
+        name = self.parser._identifier()
+        symbol = self.parser.scope.lookup(name.value)
+        if symbol.kind == "template-type":  # Its name here is no substitution candidate.
+            return _Node("parameter", name.coord, symbol.dtype.index, (), True)
+        return self._unqualified(symbol, (name.value, None), name.coord)
 
     def primary(self):
         parser, token = self.parser, self.parser._peek()
@@ -425,7 +454,8 @@ class _Reader:
         parser._expect(opening)
         angle, self.angle = self.angle, False
         while parser._peek().value != closing:
-            operands.append(self.conditional())
+            pack = parser._peek().pack
+            operands.append(_expanded(self.conditional(), pack))
             if self._next(",") is None:
                 break
         self.angle = angle
@@ -491,17 +521,17 @@ class _Reader:
 
     def _argument(self):
         parser = self.parser
-        coord = parser._peek().coord
+        coord, pack = parser._peek().coord, parser._peek().pack
         if self._names_type():
             with parser.cursor.tentative():
                 self._type_id()
                 is_type = parser._peek().value in (",", ">", ">>")
             if is_type:
-                return _type_node(self._type_id(), coord)
+                return _expanded(_type_node(self._type_id(), coord), pack)
         angle, self.angle = self.angle, True
         node = self.conditional()
         self.angle = angle
-        return node
+        return _expanded(node, pack)
 
     def _name(self):
         parser, token = self.parser, self.parser._peek()

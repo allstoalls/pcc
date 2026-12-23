@@ -155,10 +155,11 @@ def template_id_designator(parser, group, explicit, coord):
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "a function template-id is implemented only as a direct call here", coord)
     from pcc.frontends.cpp.deleted_functions import require_usable
+    from pcc.frontends.cpp.parameter_packs import expanded
     from pcc.frontends.cpp.sema import function_specialization
     from pcc.frontends.cpp.templates import deduce, names_member_types
     found, errors = [], []
-    for candidate in group.overloads:
+    for candidate in expanded(group, None, explicit).overloads:
         parameters = candidate.template_parameters
         if len(parameters) < len(explicit) or not parameters:
             continue
