@@ -37,18 +37,6 @@ _GATE = None if _IS_ARM64_DARWIN else "needs Darwin arm64"
 pytestmark = pytest.mark.pcc_gate(unavailable=_GATE)
 
 
-def _repo_root() -> Path:
-    cur = Path(__file__).resolve().parent
-    while cur != cur.parent:
-        if (cur / "AGENTS.md").exists():
-            return cur
-        cur = cur.parent
-    raise RuntimeError("AGENTS.md not found above " + __file__)
-
-
-REPO = _repo_root()
-
-
 def _bodies(data: bytes) -> dict[str, bytes]:
     obj = spec.parse_object(data)
     text = next(
@@ -75,14 +63,9 @@ def _bodies(data: bytes) -> dict[str, bytes]:
     return out
 
 
-def test_every_function_body_matches_ld_r(tmp_path):
-    archive = REPO / "pcc" / "runtime" / "libpy_runtime_pcc_py.a"
-    if not archive.exists():
-        raise AssertionError(
-            f"{archive} missing; build it with "
-            "`make -C pcc/runtime libpy_runtime_pcc_py.a`"
-        )
-    members = read_archive(archive.read_bytes())
+@pytest.mark.integration
+def test_every_function_body_matches_ld_r(tmp_path, pcc_runtime_archive):
+    members = read_archive(pcc_runtime_archive.read_bytes())
     defines = set().union(*(m.defines for m in members))
     seed = {n for n in ("py_list_len", "_py_list_len", "py_dict_new",
                         "_py_dict_new", "py_str_concat", "_py_str_concat")

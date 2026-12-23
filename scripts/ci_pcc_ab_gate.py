@@ -494,7 +494,8 @@ def verify_arm(api, arm, files, root, *, candidate, context):
     jobs = api.pages(f"/actions/runs/{arm['run_id']}/attempts/{arm['run_attempt']}/jobs", "jobs")
     job_ids = validate_jobs(jobs, expected_jobs(plan), arm)
     coverage = artifact(f"aggregate-source-platform-coverage-{arm['sha']}-{arm['run_attempt']}").json("source-coverage.json")
-    require(coverage.get("status") == "PASS" and coverage.get("errors") == []
+    # Tests still owned by the complete pytest are proven by its coverage below.
+    require(coverage.get("status") in ("PASS", "COMPLETE_PYTEST_PENDING") and coverage.get("errors") == []
             and coverage.get("unresolved") == [], "affected whole-source coverage not proven")
     source_hash = source_snapshot(files)
     # This job read the reports of every pytest job of the run.

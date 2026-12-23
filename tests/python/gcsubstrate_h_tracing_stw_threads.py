@@ -5,6 +5,8 @@ that facade so pytest node ids stay stable.
 """
 from _gc_substrate_common import *  # noqa: F401,F403
 
+from tests.owned_c_execution import run_c_build
+
 
 def test_no_libpython_all_backends_collect_through_thread_gate(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
@@ -123,7 +125,7 @@ def test_pthread_substrate_stop_the_world_stress(tmp_path):
         "-o",
         str(exe),
     ]
-    build = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    build = run_c_build(cmd, capture_output=True, text=True, timeout=30)
     assert build.returncode == 0, build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
@@ -181,7 +183,7 @@ def test_concurrent_stop_the_world_requesters_are_serialized(tmp_path):
         }
         """).lstrip(), encoding="utf-8")
 
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc,
             "-DPCC_WITH_THREADS=1",
@@ -260,7 +262,7 @@ def test_threaded_allocator_boundary_is_safepoint_for_stw(tmp_path):
         }
         """).lstrip(), encoding="utf-8")
 
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc,
             "-std=c11",

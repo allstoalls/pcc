@@ -233,7 +233,7 @@ def test_proven_plain_positional_call_preserves_internal_path_and_ignores_shadow
 
 @pytest.mark.parametrize("name", NO_DEFAULT_PROGRAMS)
 def test_no_default_keyword_calls_keep_source_signature_binding(name):
-    codegen, text = _generate(NO_DEFAULT_PROGRAMS[name][0])
+    codegen, text = _generate(NO_DEFAULT_PROGRAMS[name][0], "arm64-apple-darwin")
     outer = next(node for node in codegen.ast_module.body if isinstance(node, FuncDef) and node.name == "outer")
     assert any(isinstance(node, Assign) and isinstance(node.value, Name)
                and "inner" in node.value.ident for node in outer.body), outer.body

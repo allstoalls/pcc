@@ -678,7 +678,7 @@ main()
 """)
     output = tmp_path / "condition_calls.ll"
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     text = output.read_text()
     calls = set(re.findall(r"\bcall i64[^\n]*@([^(\s]+)\(", text))
     for name in ("py_threading_condition_wait_vthread_timeout",
@@ -947,7 +947,7 @@ def test_condition_semantic_program_reaches_owned_emitter(tmp_path):
     source.write_text(PROGRAM)
     output = tmp_path / "condition_semantics.ll"
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     assert len(emit_owned_object(output.read_text(), "arm64-apple-darwin")) > 64
 
 

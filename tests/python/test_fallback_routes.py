@@ -15,4 +15,4 @@ def test_fallback_route_json_marks_cpython_fallback():
     route = route_from_classification("numpy", "cpython_fallback")
     data = json.loads(explain_routes([route], fmt="json"))
     assert data["routes"][0]["native"] is False
-    assert "libpython" in data["routes"][0]["reason"]
+    assert "no native provider" in data["routes"][0]["reason"]

@@ -34,7 +34,7 @@ def mutate(path, change):
 
 
 def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='reference', go_source=False, shared_handoff=False,
-          compile_batch=False, cpp_policy=False):
+          compile_batch=False, cpp_policy=False, elsewhere=None):
     root = tmp_path / 'checkout'
     root.mkdir()
     domain = 'cpp' if cpp_policy else ('shared' if shared_handoff else 'go')
@@ -58,6 +58,9 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
          'tools': {'linux-x86_64': [], 'macos-arm64': ['clang']}}]}
     manifest['overrides'].append({'domain': 'go', 'lane': owned_lane, 'nodeid': module + '::test_darwin',
         'platforms': ['macos-arm64'], 'tools': {'macos-arm64': ['clang']}})
+    if elsewhere == 'owned':
+        manifest['overrides'].append({'domain': 'go', 'lane': 'ordinary', 'nodeid': module + '::test_elsewhere',
+            'platforms': ['linux-aarch64'], 'tools': {'linux-aarch64': []}})
     if cpp_policy:
         manifest['overrides'] = []
     if go_source:
@@ -119,6 +122,11 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
                 reference_activity='model', selected_by_repository=True) for lane in runner.LANES]
     raw.append(dict(raw[-1], lane=owned_lane, function='test_darwin', nodeid=module + '::test_darwin',
                     canonical_nodeid=module + '::test_darwin'))
+    if elsewhere:
+        # Gated away on both source platforms, with or without an owner row.
+        raw.append(dict(raw[0], lane='ordinary', function='test_elsewhere', nodeid=module + '::test_elsewhere',
+                        canonical_nodeid=module + '::test_elsewhere', selected_by_repository=False,
+                        gates=[{'unavailable': 'needs Linux arm64'}]))
     base_rows = source_rows if real_source else raw
     if cpp_policy:
         # Exact reference owner node identities and one integration-only
@@ -166,7 +174,7 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
         receipt['coverage'] = dict(schema=1, context=current, host=coverage.HOSTS[platform],
                                    manifest_sha256=sha, scope='domain' if platform == 'linux-x86_64' else 'owned-modules',
                                    **partition)
-        receipt['transfers'] = [dict(row, status='TRANSFER_PENDING') for row in partition['transfers']]
+        receipt['transfers'] = owners.transfer_records(partition['transfers'])
         receipt['unrun'] = [dict(row, status='UNRUN_PREREQUISITE') for row in raw
                             if row['canonical_nodeid'] in partition['local_nodeids']
                             and not row['selected_by_repository']]
@@ -323,6 +331,50 @@ def test_modeled_two_owner_pass_uses_real_summary_functions(tmp_path, monkeypatc
     receipt.write_bytes(saved)
     mutate(receipt, lambda row: row['coverage'].update(host=coverage.HOSTS['linux-x86_64']))
     assert join(data)['status'] == 'FAIL'
+
+
+def test_a_test_of_the_complete_pytest_is_listed_as_pending_and_never_passed(tmp_path, monkeypatch):
+    data = model(tmp_path, monkeypatch, elsewhere='owned')
+    node = 'tests/go/test_model.py::test_elsewhere'
+    receipt = data['directories'][('ordinary', 'linux-x86_64')] / 'receipt.json'
+    # A run without the complete pytest jobs has nobody to run the test.
+    result = join(data)
+    assert result['status'] == 'FAIL' and result['errors'] == [] and result['complete_pytest'] == []
+    assert [(row['nodeid'], row['reason']) for row in result['unresolved']] == [
+        (node, 'this run plans no complete pytest')]
+    mutate(data['plan'], lambda plan: plan.update(legacy=True))
+    result = join(data)
+    pending = dict(domain='go', lane='ordinary', nodeid=node, platform='linux-aarch64', tools=[],
+                   owner='complete pytest on linux-aarch64', status='OWNED_BY_COMPLETE_PYTEST')
+    assert result['status'] == 'COMPLETE_PYTEST_PENDING' and result['errors'] == result['unresolved'] == []
+    assert result['complete_pytest'] == [pending] and pending in result['obligations']
+    assert all(row['status'] == 'PASS' for row in result['obligations'] if row['nodeid'] != node)
+    # The command accepts it only because scripts/ci_pytest_coverage.py requires
+    # that test's pass on the named platform.
+    with monkeypatch.context() as patch:
+        patch.setattr(coverage, 'reconcile', lambda *args: result)
+        assert coverage.main(['--plan', 'unused', '--artifacts', 'unused', '--out', str(tmp_path / 'out.json')]) == 0
+    assert json.loads((tmp_path / 'out.json').read_text())['complete_pytest'] == [pending]
+    # The lane cannot report a result for it, nor drop its owner.
+    saved = receipt.read_bytes()
+    for change in (lambda row: row['transfers'][-1].update(status='PASS'),
+                   lambda row: row['transfers'][-1].pop('owner'),
+                   lambda row: row['transfers'].pop()):
+        mutate(receipt, change)
+        forged = join(data)
+        assert forged['status'] == 'FAIL' and 'transfer declarations differ' in str(forged['errors'])
+        receipt.write_bytes(saved)
+    assert join(data)['status'] == 'COMPLETE_PYTEST_PENDING'
+
+
+def test_a_test_gated_away_without_an_owner_keeps_the_lane_incomplete(tmp_path, monkeypatch):
+    data = model(tmp_path, monkeypatch, elsewhere='unowned')
+    mutate(data['plan'], lambda plan: plan.update(legacy=True))
+    receipt = json.loads((data['directories'][('ordinary', 'linux-x86_64')] / 'receipt.json').read_text())
+    assert receipt['status'] == 'INCOMPLETE_UNRUN'
+    assert [row['canonical_nodeid'] for row in receipt['unrun']] == ['tests/go/test_model.py::test_elsewhere']
+    result = join(data)
+    assert result['status'] == 'FAIL' and result['complete_pytest'] == []
 
 
 def test_compile_worker_batches_replay_their_declared_worker_count(tmp_path, monkeypatch):

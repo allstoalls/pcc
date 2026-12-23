@@ -135,6 +135,16 @@ READS = {
         'B g(void){return d;}\n'
         'int main(void){B b=d;printf("%d %d\\n",*({b;}),({g();})[1]);return 0;}',
         '250 200\n'),
+    "static-local": (
+        'typedef unsigned char B4[2];\n'
+        'int main(void){static unsigned char b[2]={250,200},one=251;static B p[2];static B4 m[2]={{1,2},{3,248}};\n'
+        'p[1]=b;one++;printf("%d %d %d %d %d\\n",b[0],one,p[1][1],*p[1],m[1][1]);return 0;}',
+        '250 252 200 250 248\n'),
+    "static-local-wide": (
+        'unsigned g(void){return 4000000001u;}\n'
+        'int main(void){static unsigned v=4000000000u;static unsigned(*f)(void)=g;static unsigned short h=65000;\n'
+        'long x=v,y=f();h++;printf("%ld %ld %d %d %d\\n",x,y,h,h/2,v>5);return 0;}',
+        '4000000000 4000000001 65001 32500 1\n'),
     "signed-stay": (
         'signed char s[2]={-5,7};typedef signed char*SB;SB g(void){return s;}\n'
         'int main(void){SB b=s;printf("%d %d %d %d\\n",*b,b[1],*g(),g()[1]);return 0;}',

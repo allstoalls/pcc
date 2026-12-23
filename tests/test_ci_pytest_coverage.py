@@ -200,6 +200,61 @@ def test_a_test_that_passed_nowhere_fails_the_release_check(tmp_path, monkeypatc
     assert result["status"] == "PASS" and result["not_run_in_ci"] == {"tests/test_3.py::test_gap": "a reason"}
 
 
+def owner_result(root, node, platform):
+    result = coverage.coverage(root, COMMIT, FILES, "not integration", {node: platform})
+    return result["status"], result["owned_by_complete_pytest"], result["not_passed_on_owner"]
+
+
+@pytest.mark.parametrize("platform", coverage.COMPLETE_PYTEST_PLATFORMS)
+def test_a_test_owned_by_the_complete_pytest_must_pass_on_its_platform(tmp_path, monkeypatch, platform):
+    node = "tests/test_4.py::test_owned"
+    ran = {name: dict(HOST) for name in coverage.PLATFORMS}
+    ran[platform][node] = "passed"
+    owned = {node: {"platform": platform, "status": "PASS"}}
+    assert owner_result(artifacts(tmp_path / "passed", FILES, ran), node, platform) == ("PASS", owned, [])
+    owned[node]["status"] = "UNRESOLVED"
+    for number, outcome in enumerate(("skipped", "failed", "xfailed", None)):
+        # Another platform's pass and a listed reason do not stand in for it.
+        ran = {name: {**HOST, node: "passed"} for name in coverage.PLATFORMS}
+        del ran[platform][node]
+        if outcome:
+            ran[platform][node] = outcome
+        monkeypatch.setitem(coverage.NOT_RUN_IN_CI, node, "a reason")
+        root = artifacts(tmp_path / str(number), FILES, ran)
+        assert owner_result(root, node, platform) == ("FAIL", owned, [node])
+    # A row whose test no longer exists is not proven either.
+    gone = "tests/test_4.py::test_renamed"
+    assert owner_result(root, gone, platform)[2] == [gone]
+
+
+def test_the_release_check_reads_the_owners_and_lists_an_unselected_group(tmp_path, monkeypatch):
+    node, other = "tests/test_4.py::test_owned", "tests/test_4.py::test_native"
+    ran = {name: {**HOST, node: "passed" if name == "linux-aarch64" else "skipped"} for name in coverage.PLATFORMS}
+    root = artifacts(tmp_path / "in", FILES, ran)
+    owned = {"not integration": {node: "linux-aarch64"}, "integration": {other: "windows-x86_64"}}
+    monkeypatch.setenv("GITHUB_SHA", COMMIT)
+    monkeypatch.setattr(coverage, "test_files", lambda root: FILES)
+    monkeypatch.setattr(coverage, "owned_tests", lambda root: owned)
+    arguments = ["--markers", '["not integration"]', "--artifacts", str(root), "--out", str(tmp_path / "out.json")]
+    coverage.main(arguments)
+    result = json.loads((tmp_path / "out.json").read_text())
+    assert result["status"] == "PASS"
+    assert result["owned_by_unselected_group"] == {"integration": {other: "windows-x86_64"}}
+    assert result["markers"]["not integration"]["owned_by_complete_pytest"] == {
+        node: {"platform": "linux-aarch64", "status": "PASS"}}
+    owned["not integration"][node] = "windows-x86_64"
+    with pytest.raises(ValueError, match="did not pass on the platform that owns it"):
+        coverage.main(arguments)
+
+
+def test_owned_tests_come_from_the_ownership_rows():
+    owned = coverage.owned_tests(markers.ROOT)
+    assert set(owned) == set(MARKERS)
+    assert {marker: sorted(set(tests.values())) for marker, tests in owned.items()} == {
+        "not integration": ["linux-aarch64"], "integration": ["linux-aarch64", "windows-x86_64"]}
+    assert not {node for tests in owned.values() for node in tests if coverage.explanation(node)}
+
+
 @pytest.mark.parametrize("marker", MARKERS)
 def test_failed_missing_or_foreign_jobs_are_not_hidden(tmp_path, marker):
     files = sorted(FILES + OWNED * (marker == "integration"))

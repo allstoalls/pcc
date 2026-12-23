@@ -116,6 +116,7 @@ def test_unicode_cross_module_exports_match_definitions(tmp_path):
         codegen = L1CodeGen(typed, ir_scaffold_mode="on")
         codegen._native_module_exports = exports
         codegen._prefer_native_callable_values = True
+        codegen._target_triple = "arm64-apple-darwin"
         text = str(codegen.generate(typed))
         assert text.isascii()
         assert codegen.class_lowering.classes["Boîte"].methods["méthode"].name == expected

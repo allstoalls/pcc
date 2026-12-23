@@ -432,27 +432,18 @@ def assert_dict_copy_error_cleanup(body):
     for name, block in blocks.items():
         if not name.startswith("call.slot.cleanup."):
             continue
-        stores = list(re.finditer(r"@pcc_gc_store_root\(ptr (%[\w.]+), ptr null\)", block))
-        if not stores:
+        # One helper saves the pending exception, clears the owners it is given
+        # and restores the exception; the block then only ends the root frames.
+        helpers = re.findall(r"@py_cleanup_\w+_roots?_preserving_exception\(([^)]*)\)", block)
+        if not helpers:
             continue  # Lease-only cleanup cannot finalize an operand.
-        owners = frozenset(original(store[1]).split(".operand")[0].lstrip("%") for store in stores)
-        # Each disposing block owns a private exception slot only on this
-        # error path. No borrowed current-exception pointer is ever needed.
-        assert "@py_current_exception" not in block
-        swaps = list(re.finditer(r"@py_tls_exc_swap_slot\(ptr (%[\w.]+)\)", block))
-        assert len(swaps) == 2, block
-        saved = original(swaps[0][1])
-        assert saved == original(swaps[1][1]) and saved.startswith("%call.slot.exception.")
-        # The frame map is passed directly (@global) or through an identity cast.
-        enters = list(re.finditer(r"@pcc_gc_frame_enter_lifo\(ptr [%@][^,]+, ptr (%[\w.]+)\)", block))
-        assert len(enters) == 1 and original(enters[0][1]) == saved, block
-        clear = block.index("@py_clear_exception(")
-        assert enters[0].start() < swaps[0].start() < stores[0].start()
-        assert stores[-1].start() < clear < swaps[1].start(), block
-        leaves = list(re.finditer(r"@pcc_gc_frame_leave_lifo\(ptr (%[\w.]+)\)", block))
-        assert original(leaves[0][1]) == saved and swaps[1].start() < leaves[0].start()
-        assert [original(leave[1]) for leave in leaves[1:]] == [original(store[1]) for store in stores]
-        assert "@pcc_gc_store_root" not in block[swaps[1].end():], block
+        assert len(helpers) == 1, block
+        slots = [original(slot) for slot in re.findall(r"ptr (%[\w.]+)", helpers[0])]
+        owners = frozenset(slot.split(".operand")[0].lstrip("%") for slot in slots)
+        assert "@py_current_exception" not in block and "@pcc_gc_store_root" not in block, block
+        leaves = re.findall(r"@pcc_gc_frame_leave_lifo\w*\(ptr (%[\w.]+)\)", block)
+        left = [original(slot) for slot in leaves]
+        assert left == left[:1] + [slot for slot in reversed(slots) if slot not in left[:1]], block
         assert "err.exit" in reachable(name), block
         cleanup_by_owners.setdefault(owners, set()).add(name)
 

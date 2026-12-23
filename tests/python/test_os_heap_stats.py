@@ -16,6 +16,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.owned_c_execution import run_c_build
 from tests.runtime_build_cache import cached_pcc_python_runtime
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -74,7 +75,7 @@ def test_heap_stats_report_sane_values(tmp_path):
     src = tmp_path / "heap_probe.c"
     exe = tmp_path / "heap_probe.out"
     src.write_text(textwrap.dedent(_PROBE).lstrip(), encoding="utf-8")
-    build = subprocess.run(
+    build = run_c_build(
         [
             _cc(),
             "-std=c11",

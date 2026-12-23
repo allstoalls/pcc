@@ -5,6 +5,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.owned_c_execution import run_c_build
 from tests.runtime_build_cache import cached_threaded_pcc_python_runtime
 
 
@@ -221,7 +222,7 @@ def test_pthread_thread_object_survives_dropped_user_reference(tmp_path):
         }
         """).lstrip(), encoding="utf-8")
     cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc, "-std=c11", "-pthread",
             f"-I{work_runtime / 'include'}",

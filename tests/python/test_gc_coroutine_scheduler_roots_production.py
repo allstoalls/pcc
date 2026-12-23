@@ -5,6 +5,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.owned_c_execution import run_c_build
 from tests.runtime_build_cache import cached_pcc_python_runtime, cached_threaded_pcc_python_runtime
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -28,7 +29,7 @@ def _compile_and_run(tmp_path: Path, source: str, *, with_threads: bool = False)
     exe = tmp_path / "coroutine_scheduler_roots_probe.out"
     src.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
     thread_flags = ["-DPCC_WITH_THREADS=1", "-pthread"] if with_threads else []
-    build = subprocess.run(
+    build = run_c_build(
         [
             _cc(),
             *thread_flags,
@@ -168,7 +169,7 @@ def test_virtual_thread_typed_resume_and_persistent_pool_pin_blocking(tmp_path):
         tmp_path,
         """
         #include "py_runtime.h"
-        #include <poll.h>
+        #include <unistd.h>
         #include <stdio.h>
 
         static PyObject *global_lock = 0;
@@ -219,12 +220,12 @@ def test_virtual_thread_typed_resume_and_persistent_pool_pin_blocking(tmp_path):
             if (vt == 0) return 5;
             if (py_virtual_thread_carrier_pool_start(2) != 2) return 6;
             for (int i = 0; i < 200 && py_virtual_thread_carrier_count() < 2; i++) {
-                (void)poll(NULL, 0, 1);
+                (void)usleep(1000);
             }
             if (py_virtual_thread_carrier_count() < 2) return 7;
             if (py_virtual_thread_start(vt) != 0) return 8;
             for (int i = 0; i < 200 && py_virtual_thread_state(vt) != 4; i++) {
-                (void)poll(NULL, 0, 1);
+                (void)usleep(1000);
             }
             if (py_virtual_thread_state(vt) != 4) return 9;
             if (py_virtual_thread_carrier_pool_stop() != 2) return 10;

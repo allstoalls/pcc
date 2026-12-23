@@ -1108,6 +1108,15 @@ class CCodeGenerator(
             except (AttributeError, TypeError):
                 self._unsigned_return_bindings.add(binding)
 
+    def _mark_declared_signedness(self, binding, decl_type):
+        """Record how the declared C type reads what ``binding`` stores."""
+        if self._is_unsigned_scalar_decl_type(decl_type):
+            self._mark_unsigned(binding)
+        if self._has_unsigned_scalar_pointee(decl_type):
+            self._mark_unsigned_pointee(binding)
+        if isinstance(decl_type, c_ast.PtrDecl) and self._func_decl_returns_unsigned(decl_type.type):
+            self._mark_unsigned_return(binding)
+
     def _is_unsigned_val(self, val):
         """Check if a value should use unsigned operations."""
         # C _Bool values are always 0 or 1, including after loads, calls and
@@ -7839,20 +7848,8 @@ class CCodeGenerator(
                     if self._volatile_function and self._unaliased_type(p.type)[1]:
                         self._mark_volatile_slot(var)
                 self._safe_store(self.function.args[param_idx], var)
-                # Track unsigned params
-                if isinstance(p, c_ast.Decl) and isinstance(
-                    getattr(p, "type", None), c_ast.TypeDecl
-                ):
-                    if isinstance(p.type.type, c_ast.IdentifierType):
-                        if self._is_unsigned_type_names(p.type.type.names):
-                            self._mark_unsigned(var)
                 if isinstance(p, c_ast.Decl):
-                    if self._has_unsigned_scalar_pointee(p.type):
-                        self._mark_unsigned_pointee(var)
-                    if isinstance(p.type, c_ast.PtrDecl) and self._func_decl_returns_unsigned(
-                        p.type.type
-                    ):
-                        self._mark_unsigned_return(var)
+                    self._mark_declared_signedness(var, p.type)
 
             for _pname, _arg_type, p in param_infos:
                 if isinstance(p, c_ast.Decl):
