@@ -22,19 +22,8 @@ fetched 2026-05-05.
 | `ocaml_garbage_collector.html` | https://ocaml.org/docs/garbage-collector |
 | `ocaml_parallelism.html` | https://ocaml.org/manual/5.4/parallelism.html |
 | `openjdk_jep439_zgc.html` | https://openjdk.org/jeps/439 |
-| `pcc_README.md` | repo `README.md` @ c902fc2f (self-ref) |
-| `pcc_bench_pcc1.py` | repo `bench/bench_pcc1.py` @ c902fc2f |
-| `pcc_c_codegen.py` | repo `pcc/codegen/c_codegen.py` @ c902fc2f |
-| `pcc_c_evaluator.py` | repo `pcc/evaluater/c_evaluator.py` @ c902fc2f |
-| `pcc_gc-semantics-gap.md` | repo `docs/issues/gc-semantics-gap.md` @ c902fc2f |
-| `pcc_pipeline.py` | repo `pcc/py_frontend/pipeline.py` @ c902fc2f |
 
-The pcc self-references at commit `c902fc2f` were extracted via
-`git show c902fc2f:<path>` because the public mirror at
-`github.com/ikshengmin/pcc` is unreachable.
-
-To refresh, re-run `bash /tmp/dl_refs.sh` (saved in scratch) and the
-`git show` lines for the pcc self-refs.
+To refresh a file, download it again from its source URL.
 
 
 ## `gc-research/` — full GC algorithm source snapshots
