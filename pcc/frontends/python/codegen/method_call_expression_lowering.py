@@ -1388,6 +1388,7 @@ class MethodCallExpressionLoweringMixin:
             and _method_is_name(attr.obj)
             and self._native_builtin_value_for_name(_method_ident(attr.obj)) == "builtins.object"
             and len(expr.args) == 1
+            and not self._has_unpacked_operands(expr.args, expr.kwargs)
             and not expr.kwargs
         ):
             # The new instance can immediately become a method receiver.

@@ -357,7 +357,6 @@ def test_classgen_helper_parameters_have_only_proven_callers():
         ("call_expression_lowering.py", "_emit_class_init_call"),
         ("exception_lowering.py", "_build_exception_value"),
         ("native_modules.py", "_maybe_emit_native_module_alias_call"),
-        ("unary_call_lowering.py", "_maybe_emit_builtin_type_method"),
     ]
 
 

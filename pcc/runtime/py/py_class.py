@@ -2998,8 +2998,9 @@ def _object_allocator_supports_class(cls) -> bool:
         if ptr_is_null(owner) == 0:
             builtin_tag: int = py_builtin_type_class_tag(owner)
             # -1 is object, -2 is an ordinary user class. Other builtin
-            # classes need their allocator; object layout is not a fallback.
-            if builtin_tag >= PY_TYPE_NONE or builtin_tag == -3:
+            # classes (-3 super, -6 frozenset) need their allocator; object
+            # layout is not a fallback.
+            if builtin_tag >= PY_TYPE_NONE or builtin_tag == -3 or builtin_tag == -6:
                 return False
             exc_index: int = 0
             while exc_index < 65:
@@ -3081,6 +3082,8 @@ def _object_member_captures(first) -> c_ptr:
 
 
 def _object_new_accepts_excess(cls) -> bool:
+    """Whether ``object.__new__(cls, ...)`` leaves the further arguments to
+    an ``__init__`` of the class; else False with CPython's TypeError set."""
     current = _class_new_lookup(cls)
     inherited = _object_new_cached(global_load_ptr("py_object_root_cache"))
     same: int = ptr_eq(current, inherited)
@@ -3092,13 +3095,22 @@ def _object_new_accepts_excess(cls) -> bool:
         same = ptr_eq(current_func, inherited_func)
     py_decref(inherited)
     py_decref(current)
+    if py_err_occurred() != 0:
+        return False
     if same == 0:
+        py_raise_owned(py_exc_new(3, cstr("object.__new__() takes exactly one argument (the type to instantiate)")))
         return False
     init = _class_attr_lookup_in_mro(cls, cstr("__init__"))
     if ptr_is_null(init) == 0:
         py_decref(init)
         return True
-    return ptr_is_null(_class_lookup_in_mro(cls, cstr("__init__"))) == 0
+    if ptr_is_null(_class_lookup_in_mro(cls, cstr("__init__"))) == 0:
+        return True
+    parts = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(parts, 0, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, C_POINTER_SIZE, cstr("() takes no arguments"))
+    _super_raise_message(3, parts, 2)
+    return False
 
 
 pcc_capi_new_checked = extern("pcc_capi_new_checked", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -3131,8 +3143,16 @@ def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         py_decref(cls)
         return result
     if not _ptr_is_class(cls):
+        shown = py_obj_type_name(cls)
         py_decref(cls)
-        py_raise_owned(py_exc_new(3, cstr("object.__new__() argument must be a type")))
+        if ptr_is_null(shown) != 0:
+            return null()
+        parts = stack_alloc(3 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("object.__new__(X): X is not a type object ("))
+        store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(")"))
+        _super_raise_message(3, parts, 3)
+        py_decref(shown)
         return null()
     if not _object_allocator_supports_class(cls):
         py_decref(cls)
@@ -3141,8 +3161,6 @@ def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     if has_excess != 0:
         if not _object_new_accepts_excess(cls):
             py_decref(cls)
-            if py_err_occurred() == 0:
-                py_raise_owned(py_exc_new(3, cstr("object.__new__() takes exactly one argument for this class")))
             return null()
     result = py_instance_new(cls)
     py_decref(cls)

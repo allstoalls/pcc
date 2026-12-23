@@ -968,23 +968,11 @@ class UnaryCallLoweringMixin:
         if builtin_name == "tuple" and attr.name in _TUPLE_NAMESPACE_METHODS:
             return self._emit_slot_call_object(expr, "tuple." + attr.name)
         if attr.name == "__new__":
-            if builtin_name in ("str", "int", "float", "tuple", "bytes"):
+            if builtin_name in ("object", "str", "int", "float", "tuple", "bytes"):
                 # The allocator must receive the requested class. Rewriting
                 # str.__new__(cls, x) as str(x) discards subclass identity.
                 return self._emit_slot_call_object(expr, builtin_name + ".__new__")
             ctor_args = expr.args
-            if (
-                ctor_args
-                and isinstance(ctor_args[0], Name)
-                and ctor_args[0].ident == "cls"
-                and builtin_name == "object"
-                and self.current_class is not None
-            ):
-                return self.class_lowering.emit_instantiate(
-                    self.current_class.name,
-                    (),
-                    self,
-                )
             if (
                 ctor_args
                 and isinstance(ctor_args[0], Name)
