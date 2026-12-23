@@ -402,3 +402,28 @@ def test_program_below_a_checkout_does_not_compile_the_extern_declarations(tmp_p
     targets = closure._top_level_import_targets(
         str(root), "from pcc.extern import extern\n", top_level_only=True, importer_src=importer)
     assert "pcc.extern" in [name for _, name in targets]
+
+
+@pytest.mark.parametrize("call, expected", (
+    ("__import__(name)", True),
+    ("__import__(name, level=0)", True),
+    ("__import__('os' if name else 'sys')", True),
+    ("__import__('os')", False),
+    ("__import__(\"os.path\", None)", False),
+    ("print('__import__(name)')", False),
+))
+def test_an_import_by_a_computed_name_brings_the_builtins_module(tmp_path, call, expected):
+    """``__import__(name)`` may be given "builtins", which every program has
+    in sys.modules. The provider comes only when a name is computed."""
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "consumer.py"
+    entry.write_text("def load(name):\n    return " + call + "\n\n\nprint(load)\n", encoding="utf-8")
+    paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+        str(entry), "consumer", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    closure = pipeline._prepare_multi_source_compile_closure(
+        paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
+    )[1]
+    assert ("builtins" in closure) is expected

@@ -1671,6 +1671,12 @@ def _source_absolute_imports_for_discovery_with_field_state(
             and (".__reduce_ex__(" in masked_source or ".__reduce__(" in masked_source)):
         seen.add("_pcc_reduce")
         out.append("_pcc_reduce")
+    # ``__import__(name)`` with a name made at run time can ask for builtins,
+    # which every program has in sys.modules.
+    if (include_function_bodies and "builtins" not in seen
+            and _computed_dunder_import(source, masked_source)):
+        seen.add("builtins")
+        out.append("builtins")
     for mod_name, imported_names in _iter_source_import_from_specs(
         scan_source,
         top_level_only=False,
@@ -1808,6 +1814,24 @@ def _literal_dunder_import_names(
         index += 1
     return names
 
+
+def _computed_dunder_import(source: str, masked_source: str) -> bool:
+    """Whether ``__import__`` is called with a name that is no plain literal."""
+    if type(source) is not str or type(masked_source) is not str or "__import__(" not in masked_source:
+        return False
+    source_lines = source.splitlines()
+    masked_lines = masked_source.splitlines()
+    index = 0
+    while index < len(masked_lines) and index < len(source_lines):
+        if "__import__(" in masked_lines[index]:
+            line = source_lines[index]
+            start = line.find("__import__(")
+            while start >= 0:
+                if not _literal_dunder_import_name_at(line, start):
+                    return True
+                start = line.find("__import__(", start + 1)
+        index += 1
+    return False
 
 
 def _field_discovery_readers_are_original(source, field_state):
