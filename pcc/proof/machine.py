@@ -151,7 +151,7 @@ class Machine:
             return self.apply_closure(fn.closure, arg)
         if isinstance(fn, VNeutral):
             value = VNeutral(fn.head, fn.spine + (arg,))
-            if isinstance(fn.head, HFun):
+            if isinstance(fn.head, HFun) and not self.sig.is_silent(fn.head.name):
                 return self.force(value)
             return value
         if isinstance(fn, VData):
@@ -321,11 +321,29 @@ class Machine:
 
     # -- readback ------------------------------------------------------------
 
+    def read(self, value):
+        """``value`` computed as far as its outside goes, unless it is a proof.
+
+        Which proof of an equation it is makes no difference to anything, so a
+        call that gives one is written down as it stands. Its computation can
+        be long: it is the whole argument behind the equation.
+        """
+        return value if self.proves(value) else self.force(value)
+
+    def proves(self, value):
+        """Whether ``value`` is a call that proves an equation."""
+        return (
+            isinstance(value, VNeutral) and isinstance(value.head, HFun) and self.sig.is_silent(value.head.name)
+        )
+
     def quote(self, value, depth):
-        """The normal form of a value, as a term at ``depth``."""
+        """The normal form of a value, as a term at ``depth``.
+
+        Calls that prove equations are left as they are; see :meth:`read`.
+        """
         if isinstance(value, VNat):
             return NatLit(value.value)
-        value = self.force(value)
+        value = self.read(value)
         number = self._numeral_value(value)
         if number is not None:
             return NatLit(number)
@@ -358,7 +376,7 @@ class Machine:
         """Like :meth:`quote`, sending each level in ``renaming`` to its image."""
         if isinstance(value, VNat):
             return NatLit(value.value)
-        value = self.force(value)
+        value = self.read(value)
         number = self._numeral_value(value)
         if number is not None:
             return NatLit(number)
@@ -417,6 +435,12 @@ class Machine:
         return found[2]
 
     def _conv(self, left, right, depth):
+        if (
+            self.proves(left) and self.proves(right) and left.head == right.head
+            and len(left.spine) == len(right.spine)
+            and all(self.conv(one, other, depth) for one, other in zip(left.spine, right.spine))
+        ):
+            return True
         left = self.force(left)
         right = self.force(right)
         if self._conv_forced(left, right, depth):

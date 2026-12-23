@@ -29,6 +29,35 @@ def raised(term, by, bound=0):
     return term
 
 
+def placed(term, size, outer, known, bound=0):
+    """``term`` over ``size`` variables, as one over the first ``outer`` of them.
+
+    ``known`` gives a term over ``outer`` variables for each of the others.
+    """
+    if isinstance(term, Var):
+        if term.index < bound:
+            return term
+        level = size + bound - 1 - term.index
+        if level in known:
+            return raised(known[level], bound)
+        return Var(outer + bound - 1 - level)
+    if isinstance(term, App):
+        return App(placed(term.fn, size, outer, known, bound), placed(term.arg, size, outer, known, bound))
+    if isinstance(term, Lam):
+        return Lam(
+            term.name,
+            placed(term.domain, size, outer, known, bound),
+            placed(term.body, size, outer, known, bound + 1),
+        )
+    if isinstance(term, Pi):
+        return Pi(
+            term.name,
+            placed(term.domain, size, outer, known, bound),
+            placed(term.codomain, size, outer, known, bound + 1),
+        )
+    return term
+
+
 class Lift:
     """Moves a case tree and its context into the context of a new function."""
 

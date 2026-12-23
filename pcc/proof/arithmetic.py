@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pcc.proof.prelude import Eq, Refl, band, sym, trans
-from pcc.proof.runtime import Bool, Nat, impossible, suc
+from pcc.proof.prelude import Eq, Refl, band, bor, decided, monus, sym, trans
+from pcc.proof.runtime import Bool, Fn, Nat, impossible, suc
 
 
 # -- equations -------------------------------------------------------------------
@@ -460,3 +460,86 @@ def not_of_false(a: Bool, p: Eq[a, False]) -> Eq[not a, True]:
     match p:
         case Refl():
             return Refl()
+
+
+def bor_left(a: Bool, b: Bool, p: Eq[bor(a, b), False]) -> Eq[a, False]:
+    match a:
+        case True:
+            return p
+        case False:
+            return Refl()
+
+
+def bor_right(a: Bool, b: Bool, p: Eq[bor(a, b), False]) -> Eq[b, False]:
+    match a:
+        case True:
+            return impossible(p)
+        case False:
+            return p
+
+
+def above_zero(n: Nat, p: Eq[n == 0, False]) -> Eq[1 <= n, True]:
+    match n:
+        case 0:
+            return impossible(p)
+        case _:
+            return Refl()
+
+
+def above_zero_left(n: Nat, p: Eq[0 == n, False]) -> Eq[1 <= n, True]:
+    match n:
+        case 0:
+            return impossible(p)
+        case _:
+            return Refl()
+
+
+def monus_enough(a: Nat, b: Nat) -> Eq[a <= monus(a, b) + b, True]:
+    match a, b:
+        case (_, 0):
+            return le_refl(a)
+        case (0, _):
+            return Refl()
+        case (_, _):
+            return monus_enough(a - 1, b - 1)
+
+
+def monus_at_most(a: Nat, b: Nat) -> Eq[monus(a, b) <= a, True]:
+    match a, b:
+        case (_, 0):
+            return le_refl(a)
+        case (0, _):
+            return Refl()
+        case (_, _):
+            return le_step(monus(a - 1, b - 1), a - 1, monus_at_most(a - 1, b - 1))
+
+
+def monus_back(a: Nat, b: Nat, p: Eq[b <= a, True]) -> Eq[a, monus(a, b) + b]:
+    match a, b:
+        case (_, 0):
+            return Refl()
+        case (0, _):
+            return impossible(p)
+        case (_, _):
+            return cong_suc(monus_back(a - 1, b - 1, p))
+
+
+def band_told(a: Bool, b: Fn[Eq[a, True], Bool], no: Fn[Eq[a, False], Bool], p: Eq[band(a, decided(a, b, no)), True]) -> Eq[
+    b(band_left(a, decided(a, b, no), p)), True
+]:
+    """The right side of ``a and b``, which may use that ``a`` holds."""
+    match a:
+        case True:
+            return p
+        case False:
+            return impossible(p)
+
+
+def bor_told(a: Bool, yes: Fn[Eq[a, True], Bool], b: Fn[Eq[a, False], Bool], p: Eq[bor(a, decided(a, yes, b)), False]) -> Eq[
+    b(bor_left(a, decided(a, yes, b), p)), False
+]:
+    match a:
+        case True:
+            return impossible(p)
+        case False:
+            return p

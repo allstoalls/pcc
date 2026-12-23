@@ -273,7 +273,7 @@ def test_a_wrong_invariant_is_refused_in_the_names_of_the_program(tmp_path):
 def total(n: Nat) -> Exists[Nat, lambda s: Eq[2 * s + n, n * n]]:
     s = 0
     k = 0
-    ok: Eq[2 * s + k, k * k] = Refl()
+    ok: Eq[2 * s, k * k] = Refl()
     while k < n:
         decreases(n - k)
         s += k
@@ -282,6 +282,22 @@ def total(n: Nat) -> Exists[Nat, lambda s: Eq[2 * s + n, n * n]]:
     return Pair(s, follows(ok))
 """, "linear arithmetic does not prove")
     assert "old k" in str(error) and "%" not in str(error)
+
+
+def test_an_invariant_that_does_not_give_the_result(tmp_path):
+    """The invariant holds, and is a long proof, but says nothing of ``n``."""
+    refused(tmp_path, """
+def total(n: Nat) -> Exists[Nat, lambda s: Eq[2 * s + n, n * n]]:
+    s = 0
+    k = 0
+    ok: Eq[2 * s + k, k * k] = Refl()
+    while k < n:
+        decreases(n - k)
+        s += k
+        k += 1
+        ok = linear(ok)
+    return Pair(s, follows(ok))
+""", "these equations do not prove")
 
 
 def test_a_wrong_claim_about_a_loop(tmp_path):
@@ -345,12 +361,14 @@ class Program:
 
     def number(self, names):
         pick = self.random.randrange
-        kind = pick(5)
+        kind = pick(6)
         if kind == 0 or not names:
             return str(pick(4))
         name = names[pick(len(names))]
         if kind < 3:
             return name
+        if kind == 5:
+            return f"({name} {self.random.choice(('//', '%'))} {pick(1, 4)})"
         return f"{name} {'+*'[pick(2)]} {self.number([])}" if kind == 3 else f"({name} + {names[pick(len(names))]})"
 
     def test(self, names):

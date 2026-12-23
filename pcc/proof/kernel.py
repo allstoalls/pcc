@@ -181,6 +181,7 @@ class FunInfo(Instances):
     arity: int
     tree: object  # None while the function is being checked
     nlevels: int = 0
+    silent: object = None  # see ``Signature.is_silent``; ``None`` until it is asked for
 
     @property
     def complete(self):
@@ -213,6 +214,28 @@ class Signature:
             if name in declared:
                 return declared[name]
         raise KernelError(f"unknown constant {name}")
+
+    def is_silent(self, name):
+        """Whether the results of a function tell nothing but that they exist.
+
+        So it is when its result type has at most one constructor and that has
+        no arguments beside the parameters, like an equation. The machine then
+        waits with the call until something asks for the result.
+        """
+        info = self.functions[name]
+        if info.silent is None:
+            result = info.type
+            for _ in range(info.arity):
+                result = result.codomain if isinstance(result, Pi) else None
+            head, _ = unapply(result)
+            data = self.datas.get(head.name) if isinstance(head, Const) else None
+            info.silent = (
+                data is not None
+                and data.complete
+                and len(data.constructors) <= 1
+                and all(self.constructors[name].nargs == 0 for name in data.constructors)
+            )
+        return info.silent
 
     def type_of(self, name, levels=()):
         """The type of ``name`` at ``levels``, one for each level parameter."""
@@ -1320,8 +1343,13 @@ class Kernel:
         con = self.sig.constructors.get(cname)
         if con is None or con.data != data.name:
             raise KernelError(f"{cname} is not a constructor of {data.name}")
-        params = scrutinee_type.args[: data.nparams]
-        indices = scrutinee_type.args[data.nparams :]
+        # A function that waits for the fields of a record may yet say which
+        # constructor an index is.
+        given = tuple(
+            opened if isinstance(opened := machine.open(argument), VCon) else argument
+            for argument in scrutinee_type.args
+        )
+        params, indices = given[: data.nparams], given[data.nparams :]
         telescope = machine.evaluate(con.at(scrutinee_type.levels).type, ())
         for param in params:
             telescope = machine.apply_closure(machine.force(telescope).closure, param)

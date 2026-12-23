@@ -44,7 +44,7 @@ logic: what a name refers to, what a statement means, and what a cache claims.
 | 8 | Holes, named goals, machine-readable errors, step limits | Proofs written by agents | small | 1,000-2,000 |
 | 9 | Validators for stack maps and register allocation | Native backends | no | 4,000-8,000 |
 | 10 | Executable IR semantics and a simulation library | Every IR pass | no | 5,000-10,000 |
-| 11 | Contracts, invariants and obligations on Python source (loops with invariants on numbers done; lists, strings, mutable objects and exceptions open) | User programs | no | 3,000-6,000 |
+| 11 | Contracts, invariants and obligations on Python source (loops with invariants, lists, tuples, strings, `assert` and unreachable `raise` done; mutable objects, dictionaries and caught exceptions open) | User programs | no | 3,000-6,000 |
 | 12 | Heap logic with ownership and reachability | Runtime, collector, mutable objects | probably none | 5,000-25,000 |
 
 Capability 2 exists since 2026-12-22, first for natural numbers. In checked source,

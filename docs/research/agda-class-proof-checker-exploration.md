@@ -586,13 +586,69 @@ several names at once, and may use `for i in range(n)`, `while`, `break`,
   and its false condition are what is known about it.
 - Inside `if`, and after `while`, `linear` knows the condition. `given()` is the
   proof of it.
-- Not allowed: a loop over something other than `range`, `else` after a loop, a
+- `assert test` has to be shown to hold, and `raise Error("...")` never to be
+  reached. Both use the equations and conditions known at that place. What
+  follows an `assert` knows its condition.
+- Not allowed: `else` after a loop, a
   `while` loop that calls the function it stands in, a loop name that has a value
   before the loop, and a lambda that refers to a name which is assigned later.
 
 `tests/proof/test_loops.py` compares random programs with loops against CPython.
 The kernel gained no rule. It can now declare a helper function while another
 function is being declared.
+
+### Python's own values
+
+A checked function uses Python's types directly; no class of the library stands
+between it and the program that runs.
+
+| Python | In the logic | Shown first |
+| --- | --- | --- |
+| `n // m`, `n % m` on naturals | `div`, `mod` in `pcc/proof/division.py`, with `n == m * (n // m) + n % m` | `m` is not 0 |
+| `list[A]`: `[a, *xs]`, `xs + ys`, `len`, `sum`, `xs[i:j]`, comprehensions, list patterns | an inductive list, `pcc/proof/lists.py` | |
+| `xs[i]`, `s[i]` | `item`, `letter` | `i` is below the length |
+| `for x in xs`, `enumerate(xs)`, `zip(xs, ys)` | `each`, `numbered`, `zipped` | |
+| `tuple[A, B]` to six items, unpacking, `t[0]` | a record for each length | |
+| `str`: literals, `+`, `len`, slices, `==`, iteration | the numbers of its letters, `pcc/proof/strings.py` | |
+| `f(x, by=2)`, `def f(x: Nat, by: Nat = 2)` | the same call with every argument | |
+
+What a condition says is known where Python reads the next part: in both sides of
+`a if test else b`, to the right of `and` and `or`, and below `if`, `while` and
+`assert`. So `xs[0] if len(xs) > 0 else 0` and `i < len(xs) and xs[i] == x` are
+accepted as they stand. `a - b` is accepted where `b <= a` is known.
+
+A list is a value here, so nothing may change one: `xs += ys` and `xs.append(x)`
+are refused, because another name could hold the same list. Objects that change,
+dictionaries, sets, floats, `try` and generators are not in the checked language
+yet. `tests/proof/test_lists.py` and `test_python_forms.py` run every program
+in CPython as well and compare the results.
+
+### What `linear` knows, and the library
+
+`linear` proves equations and inequalities between sums. Without being asked it
+also uses:
+
+- products of unknowns, multiplied out and brought into one order
+  (`pcc/proof/ring.py` proves the rearrangement); it does not find that a product
+  of larger factors is larger, `mul_mono_right` says that
+- quotient and rest for a divisor that is written out: `n == 10 * (n // 10) + n % 10`
+  and `n % 10 < 10`
+- `a - b + b == a` where the other facts give `b <= a`
+- the lengths of joined, sliced, mapped, filtered and reversed lists
+
+`(a + b) * (a + b)` equals `a * a + 2 * (a * b) + b * b` is therefore
+`return linear()`. Reasons that need whole numbers, such as `2 * a != 2 * b + 1`,
+are not found.
+
+| Module | Programs | Proved |
+| --- | --- | --- |
+| `numbers.py` | `gcd`, `power` | quotient and rest are the only ones; laws of divisors; `gcd` divides both numbers and every common divisor divides it |
+| `sorting.py` | `merge_sort`, `count` | the result is sorted and holds every number as often as before |
+| `induction.py` | recursion down a size or a relation without endless ways down | the step may use every smaller case |
+| `lists.py`, `strings.py`, `division.py` | what Python's own operations mean | their usual laws |
+
+`tests/proof/test_library.py` runs these programs in Python against the standard
+library and uses the theorems from other files.
 
 ### The core proves no falsehood
 

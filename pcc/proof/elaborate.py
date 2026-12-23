@@ -23,9 +23,9 @@ from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, UNUSED, Context, KernelError, uses_last
 from pcc.proof import equal_search
-from pcc.proof.lift import Lift, lowered, raised
-from pcc.proof.loop_body import LOOPS, LoopBodies, SNext, SRemember, SStay, SUnpack, closes, path_count
-from pcc.proof.linear_search import INTEGER, LINEAR, LinearProof, NoProof
+from pcc.proof.lift import Lift, lowered, placed, raised
+from pcc.proof.loop_body import LISTS, LOOPS, LoopBodies, SDone, SNext, SRemember, SStay, SUnpack, closes, path_count
+from pcc.proof.linear_search import INTEGER, LINEAR, RING, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
 from pcc.proof.surface import (
@@ -59,9 +59,20 @@ from pcc.proof.surface import (
     SWhile,
     SName,
     SInvert,
+    SComprehension,
+    SKeyword,
+    SList,
+    SPart,
+    SPass,
+    SRange,
+    SSlice,
+    SStar,
+    SText,
+    STuple,
     SMinus,
     SNot,
     SNum,
+    SRefute,
     SReturn,
 )
 from pcc.proof.terms import (
@@ -69,6 +80,7 @@ from pcc.proof.terms import (
     Const,
     HField,
     HFun,
+    Field,
     HMeta,
     HVar,
     Lam,
@@ -194,15 +206,6 @@ INTEGER_FUNCTIONS = {
 }
 
 
-@dataclass(frozen=True)
-class SDone:
-    """An operand that is already elaborated."""
-
-    term: object
-    type_value: object
-    line: int = 0
-
-
 class ElabError(Exception):
     def __init__(self, message, line=0, goals=()):
         super().__init__(message)
@@ -245,6 +248,8 @@ class Global:
     callable: bool = True  # function: declared with def, not as a constant
     level: int = 0  # sort
     special: str = ""
+    names: tuple = ()  # function and constructor: the names of the explicit ones
+    defaults: tuple = ()  # function: a value or ``None`` for each of them
 
 
 BUILTIN_SCOPE = {
@@ -257,6 +262,8 @@ BUILTIN_SCOPE = {
     "Int": Global("data", "Int"),
     "nonneg": Global("constructor", "nonneg", explicit=1),
     "negsuc": Global("constructor", "negsuc", explicit=1),
+    "codes": Global("function", "codes", explicit=1, names=("s",)),
+    "text": Global("constructor", "text", explicit=1, names=("codes",)),
     "Data": Global("special", special="Data"),
     "Pi": Global("special", special="Pi"),
     "Fn": Global("special", special="Fn"),
@@ -269,13 +276,67 @@ BUILTIN_SCOPE = {
     "given": Global("special", special="given"),
 }
 
-#: Names that only the reading of loops uses, and the modules that declare them.
+DIVISION = "pcc.proof.division"
+
+#: The modules that ``pcc.proof.ring`` itself needs.
+RING_BASE = tuple(f"pcc.proof.{name}" for name in ("prelude", "arithmetic", "linear", "lists", "ring"))
+
+#: What becomes of a condition inside a function: a function of its own, an
+#: argument of ``decided``, or a case distinction that nothing outside sees.
+PARTS, DECIDED, PLAIN = "parts", "decided", "plain"
+
+
+STRINGS = "pcc.proof.strings"
+
+#: Expressions that stand for calls of functions in ``LISTS`` and ``STRINGS``.
+FORMS = (SList, SComprehension, SSlice, SPass, STuple, SText)
+
+#: Python's own types, which every module knows under Python's names.
+PYTHON_NAMES = {"list": "%list", "len": "%length", "str": "%str", "sum": "%total", "tuple": "%tuple2"}
+TUPLES = range(2, 7)
+LIST_SCOPE = {
+    **{f"tuple{count}": Global("data", f"tuple{count}", implicit=(False,) * count) for count in TUPLES},
+    **{
+        f"pack{count}": Global(
+            "constructor", f"pack{count}", positions=tuple(range(count)), leading=count, explicit=count
+        )
+        for count in TUPLES
+    },
+    "str": Global("data", "str"),
+    "list": Global("data", "list", implicit=(False,)),
+    "nil": Global("constructor", "nil", positions=(0,), leading=1),
+    "cons": Global("constructor", "cons", positions=(0,), leading=1, explicit=2),
+}
+
+#: Names that no source writes, and the modules that declare them.
 HIDDEN = {
     "%Inl": "pcc.proof.prelude",
     "%Inr": "pcc.proof.prelude",
     "%Refl": "pcc.proof.prelude",
     "%monus": "pcc.proof.prelude",
+    "%absurd": "pcc.proof.prelude",
     "%shorter": LOOPS,
+    "%div": DIVISION,
+    "%mod": DIVISION,
+    "%true_is_not_false": "pcc.proof.linear",
+    "%append": LISTS,
+    "%joined": STRINGS,
+    "%letter": STRINGS,
+    "%letters": STRINGS,
+    "%numbered": LISTS,
+    "%part": STRINGS,
+    "%same": LISTS,
+    "%same_text": STRINGS,
+    "%size": STRINGS,
+    "%zipped": LISTS,
+    "%between": LISTS,
+    "%dropped": LISTS,
+    "%item": LISTS,
+    "%kept": LISTS,
+    "%length": LISTS,
+    "%mapped": LISTS,
+    "%taken": LISTS,
+    "%total": LISTS,
 }
 
 
@@ -538,9 +599,26 @@ class Local:
 
 def mentions_loop(term, local):
     """Whether ``term`` reads a value that a loop changes."""
+    loops = [f"{LOOPS}.{name}" for name in ("repeat", "runs", "until")] + [f"{LISTS}.each"]
     return any(
         local.ctx.names[level] in ("%flow", "%state", "_loop") for level in free_levels(term, local.depth)
-    ) or any(mentions_const(term, f"{LOOPS}.{name}") for name in ("repeat", "runs", "until"))
+    ) or any(mentions_const(term, name) for name in loops)
+
+
+def _brief(term, local, otherwise):
+    """``term`` for a message, or ``otherwise`` if it is long."""
+    text = show(term, local.ctx.names)
+    return text if len(text) <= 60 else otherwise
+
+
+def _asks(e):
+    """Whether something in ``e`` has to be shown from what is known around it."""
+    return any(
+        isinstance(node, SIndex)
+        or (isinstance(node, SBin) and node.op in ("-", "//", "%"))
+        or (isinstance(node, SCall) and isinstance(node.fn, SName) and node.fn.name in ("linear", "given", "follows"))
+        for node in _nodes(e)
+    )
 
 
 def _nodes(tree):
@@ -608,7 +686,7 @@ class Elaborator(LoopBodies):
         self.checked = []
         self.open_holes = []  # (term, local, goal, line) in the current expression
         self.goals = []  # of the current declaration
-        self.lifting = False  # whether case distinctions become functions
+        self.lifting = PLAIN  # what case distinctions become
         self.lifted = []  # (name, tree) of parts that use the function itself
         self.simplified = False  # whether some case distinction was lifted
         self.current = None  # kernel name of the function being read
@@ -731,6 +809,8 @@ class Elaborator(LoopBodies):
                 f"does not see the module's {node.name} here; rename one of them",
             )
         entry = self.scope.get(node.name)
+        if entry is None and node.name in PYTHON_NAMES:
+            return self.hidden(PYTHON_NAMES[node.name])
         if entry is None:
             if node.name in self.level_names:
                 self.fail(node.line, f"{node.name} is a universe level; it is used as Type[{node.name}]")
@@ -740,7 +820,11 @@ class Elaborator(LoopBodies):
     def hidden(self, name):
         """The meaning of a name that no source can write."""
         if name in HIDDEN:
-            return self.session.modules[HIDDEN[name]][name[1:]]
+            module = HIDDEN[name]
+            scope = self.scope if module == self.module else self.session.modules[module]
+            return scope[name[1:]]
+        if name[1:] in LIST_SCOPE:
+            return LIST_SCOPE[name[1:]]
         return BUILTIN_SCOPE[name[1:]]
 
     def reserve(self, name, line):
@@ -756,6 +840,17 @@ class Elaborator(LoopBodies):
     def run(self, module):
         declarations = module.declarations
         position = 0
+        if self.module not in RING_BASE and any(
+            isinstance(node, SBin) and node.op == "*" for node in _nodes(declarations)
+        ):
+            self.session.load(RING.rstrip("."), self.path)
+        if any(isinstance(node, SBin) and node.op in ("//", "%") for node in _nodes(declarations)):
+            self.session.load(DIVISION, self.path)
+        if self.module not in (LISTS, STRINGS) and any(map(self._about_lists, _nodes(declarations))):
+            self.session.load(STRINGS, self.path)
+            self.session.load(LINEAR.rstrip("."), self.path)
+        if any(isinstance(node, SRefute) for node in _nodes(declarations)):
+            self.session.load(LINEAR.rstrip("."), self.path)
         while position < len(declarations):
             declaration = declarations[position]
             position += 1
@@ -860,6 +955,103 @@ class Elaborator(LoopBodies):
         return run[: last + 1]
 
     @staticmethod
+    def _about_lists(node):
+        if isinstance(node, SName):
+            return node.name in PYTHON_NAMES
+        return isinstance(node, FORMS) or (
+            isinstance(node, SFor) and node.source is not None
+        )
+
+    def list_form(self, local, e):
+        """A list expression as calls of the functions in ``pcc.proof.lists``."""
+        line = e.line
+
+        def call(name, *arguments):
+            return SCall(SName(name, line), arguments, line)
+
+        if isinstance(e, STuple):
+            if len(e.items) not in TUPLES:
+                self.fail(line, f"a checked tuple has {TUPLES[0]} to {TUPLES[-1]} items")
+            return call(f"%pack{len(e.items)}", *e.items)
+        if isinstance(e, SText):
+            return call("%text", SList(tuple(SNum(ord(letter), line) for letter in e.value), line))
+        if isinstance(e, SPass):
+            if e.name in local.scope or e.name in self.assigned or e.name in self.scope:
+                self.fail(line, f"{e.name} has another meaning here")
+            return call("%numbered" if e.name == "enumerate" else "%zipped", *e.args)
+        if isinstance(e, SList):
+            result = None
+            for item in reversed(e.items):
+                if isinstance(item, SStar) and result is None:
+                    result = self.copied(local, item.value)
+                elif isinstance(item, SStar):
+                    result = call("%append", item.value, result)
+                elif result is None:
+                    result = call("%cons", item, call("%nil"))
+                else:
+                    result = call("%cons", item, result)
+            return result or call("%nil")
+        if isinstance(e, SSlice):
+            if e.start is None and e.stop is None:
+                return self.copied(local, e.base)
+            term, type_value = self.infer(local, e.base)
+            result = SDone(term, type_value, line)
+            if self._is(local, type_value, "str"):
+                start, stop = e.start or SNum(0, line), e.stop or call("%size", result)
+                return call("%part", result, start, stop)
+            if e.start is not None:
+                result = call("%dropped", result, e.start)
+            if e.stop is not None:
+                count = e.stop if e.start is None else call("%monus", e.stop, e.start)
+                result = call("%taken", result, count)
+            return result
+        source = e.source
+        if isinstance(source, SRange):
+            if "range" in local.scope or "range" in self.assigned or "range" in self.scope:
+                self.fail(line, "range has another meaning here")
+            start, count = SNum(0, line), source.stop
+            if source.start is not None:
+                start, count = source.start, call("%monus", source.stop, source.start)
+            source = call("%between", start, count)
+        if e.test is not None:
+            source = call("%kept", source, SLambda((e.target,), e.test, line))
+        if isinstance(e.item, SName) and e.item.name == e.target:
+            return source
+        return call("%mapped", source, SLambda((e.target,), e.item, line))
+
+    def copied(self, local, e):
+        """A copy of a list, which is the same value."""
+        term, type_value = self.infer(local, e)
+        known = self.machine(local).force(type_value)
+        if isinstance(known, VNeutral) and isinstance(known.head, HMeta):
+            level = self.metas.fresh_level()
+            ident = self.fresh_meta(local, e.line)
+            element = VNeutral(HMeta(ident), ())
+            self.metas.kinds[ident] = VSort(level)
+            self.metas.typings.append((local, element, VSort(level)))
+            type_value = VData("list", (element,), (level,))
+            self.constrain(local, known, type_value, e.line)
+        elif not self._is_list(local, type_value):
+            self.fail(e.line, f"this has type {self.show_value(local, type_value)} but a list is needed")
+        return SDone(term, type_value, e.line)
+
+    def _is(self, local, type_value, name):
+        type_value = self.machine(local).force(type_value)
+        return isinstance(type_value, VData) and type_value.name == name
+
+    def _is_list(self, local, type_value):
+        return self._is(local, type_value, "list")
+
+    def part(self, local, e):
+        """One item of a tuple."""
+        term, type_value = self.infer(local, e.base)
+        type_value = self.machine(local).force_type(type_value)
+        if not (isinstance(type_value, VData) and type_value.name == f"tuple{e.count}"):
+            self.fail(e.line, f"this needs a tuple of {e.count} items but has type "
+                              f"{self.show_value(local, type_value)}")
+        return App(Field(f"pack{e.count}", e.index, f"item{e.index}"), term), type_value.args[e.index]
+
+    @staticmethod
     def _family_of(constructor):
         base = constructor.base
         if isinstance(base, SIndex):
@@ -872,6 +1064,8 @@ class Elaborator(LoopBodies):
             if name not in exported:
                 self.fail(declaration.line, f"{declaration.module} does not define {name}")
             self.define(local_name, exported[name], declaration.line)
+            if exported[name].name == "text" and not self.session.is_trusted_name(self.module):
+                self.fail(declaration.line, "text builds a string from any numbers; only the library uses it")
             if exported[name].special == "linear":
                 # Its theorems must be declared before any proof uses them.
                 self.session.load(LINEAR.rstrip("."), self.path, declaration.line)
@@ -1420,6 +1614,8 @@ class Elaborator(LoopBodies):
     # -- expressions ---------------------------------------------------------
 
     def infer(self, local, e):
+        while isinstance(e, FORMS):
+            e = self.list_form(local, e)
         if isinstance(e, SName):
             return self.name(local, e)
         if isinstance(e, SNum):
@@ -1441,12 +1637,20 @@ class Elaborator(LoopBodies):
             return self.invert(local, e)
         if isinstance(e, SIf):
             test = self.check(local, e.test, VData("Bool", ()))
+            then = self.told(local, test, "true", e.then, None)
+            if then is not None:
+                type_value = then[1]
+                return self.told_apart(local, e, test, then[0], None, type_value), type_value
             then, type_value = self.infer(local, e.then)
+            if _asks(e.orelse):
+                return self.told_apart(local, e, test, None, then, type_value), type_value
             orelse = self.check(local, e.orelse, type_value)
             carrier = self.machine(local).quote(type_value, local.depth)
             return self.conditional(local, type_value, e.line, [carrier, test, then, orelse]), type_value
         if isinstance(e, SAttr):
             return self.projection(local, e)
+        if isinstance(e, SPart):
+            return self.part(local, e)
         if isinstance(e, SLambda):
             self.fail(e.line, "the type of a lambda is not known here; pass it where a function is expected")
         if isinstance(e, SHole):
@@ -1454,6 +1658,8 @@ class Elaborator(LoopBodies):
         self.fail(getattr(e, "line", 0), "this expression is outside the checked fragment")
 
     def check(self, local, e, expected):
+        while isinstance(e, FORMS):
+            e = self.list_form(local, e)
         machine = self.machine(local)
         if isinstance(e, SHole):
             term = Meta(self.fresh_meta(local, e.line))
@@ -1486,6 +1692,8 @@ class Elaborator(LoopBodies):
             return Lam(e.params[0], domain, body)
         if isinstance(e, SIf):
             test = self.check(local, e.test, VData("Bool", ()))
+            if _asks(e.then) or _asks(e.orelse):
+                return self.told_apart(local, e, test, None, None, expected)
             then = self.check(local, e.then, expected)
             orelse = self.check(local, e.orelse, expected)
             carrier = machine.quote(expected, local.depth)
@@ -1507,6 +1715,66 @@ class Elaborator(LoopBodies):
             return App(Const("nonneg"), term)
         self.constrain(local, type_value, expected, e.line)
         return term
+
+    def solved(self, local, term):
+        """``term`` with everything that is known of its unknowns by now."""
+        return map_levels(self.resolved(local, term, 0), self.metas.level)
+
+    def told(self, local, test, name, e, expected):
+        """``e`` where the condition ``test`` is known to be ``name``.
+
+        Returns the term, which has one more variable for the fact, and its
+        type, or ``None`` when ``e`` does not ask for facts.
+        """
+        if self.module == self.session.prelude_module or not _asks(e):
+            return None
+        test = self.solved(local, test)
+        if contains_meta(test):
+            return None
+        prelude = self.session.prelude_module
+        fact = apps(Const(f"{prelude}.Eq", (0,)), [Const("Bool"), test, Const(name)])
+        same = self.machine(local).evaluate(fact, local.env)
+        first = len(self.metas.solutions)
+        inner = local.push("_case", same, visible=False)
+        scope = dict(inner.scope)
+        scope[f"%case{local.depth}"] = (var(local.depth), same)
+        inner = inner.with_scope(inner.ctx, scope)
+        if expected is None:
+            term, type_value = self.infer(inner, e)
+            carrier = self.resolved(inner, self.machine(inner).quote(type_value, inner.depth), first)
+            if uses_last(carrier):
+                self.fail(e.line, "the type of this depends on the condition; annotate the value")
+            type_value = self.machine(local).evaluate(raised(carrier, -1), local.env)
+        else:
+            term, type_value = self.check(inner, e, expected), expected
+        return self.resolved(inner, term, first), type_value
+
+    def told_apart(self, local, e, test, then, plain, type_value):
+        """A conditional expression whose cases may use the condition.
+
+        ``then`` is the first case over the fact and ``plain`` the first case
+        without it, if either was read already.
+        """
+        cases = []
+        for name, case, read in (("true", e.then, then), ("false", e.orelse, None)):
+            if read is None and not (name == "true" and plain is not None):
+                found = self.told(local, test, name, case, type_value)
+                read = found[0] if found else raised(self.check(local, case, type_value), 1)
+            cases.append(raised(plain, 1) if read is None else read)
+        carrier = self.machine(local).quote(type_value, local.depth)
+        if not any(uses_last(case) for case in cases):
+            return self.conditional(local, type_value, e.line, [carrier, test, *(raised(case, -1) for case in cases)])
+        return self.by_cases(local, type_value, carrier, test, cases)
+
+    def by_cases(self, local, type_value, carrier, test, cases):
+        prelude = self.session.prelude_module
+        level = self.metas.fresh_level()
+        self.metas.typings.append((local, type_value, VSort(level)))
+        branches = [
+            Lam("_case", apps(Const(f"{prelude}.Eq", (0,)), [Const("Bool"), test, Const(name)]), case)
+            for name, case in zip(("true", "false"), cases)
+        ]
+        return apps(Const(f"{prelude}.decided", (level,)), [carrier, test, *branches])
 
     def some_function_type(self, local, line):
         """A function type of which nothing is known yet, for a lambda."""
@@ -1639,6 +1907,16 @@ class Elaborator(LoopBodies):
                 head = head.base
         if not (isinstance(head, SName) and head.name not in local.scope):
             if style != "call":
+                term, type_value = self.infer(local, head)
+                base = SDone(term, type_value, e.line)
+                if self._is_list(local, type_value) or self._is(local, type_value, "str"):
+                    return self.item(local, base, e)
+                kind = self.machine(local).force(type_value)
+                if isinstance(kind, VData) and kind.name.startswith("tuple"):
+                    if len(args) != 1 or not isinstance(args[0], SNum) or args[0].value >= len(kind.args):
+                        self.fail(e.line, f"a tuple of {len(kind.args)} items is read at a number below that")
+                    return self.part(local, SPart(base, args[0].value, len(kind.args), e.line))
+            if style != "call":
                 self.fail(e.line, "only a declared type or constructor takes [...]")
             if len(args) != 1:
                 self.fail(e.line, "a function value is called with exactly one argument")
@@ -1646,6 +1924,18 @@ class Elaborator(LoopBodies):
             return self.apply_explicit(local, term, type_value, args[0], e.line)
         entry = self.lookup(head)
         name = head.name
+        if entry.name == "tuple2" and name == "tuple":
+            if len(args) not in TUPLES or style != "index":
+                self.fail(e.line, f"a tuple type is written tuple[A, B], with {TUPLES[0]} to {TUPLES[-1]} items")
+            entry = LIST_SCOPE[f"tuple{len(args)}"]
+        if entry.name == f"{LISTS}.length" and name == "len" and len(args) == 1:
+            base = SDone(*self.infer(local, args[0]), e.line)
+            if self._is(local, base.type_value, "str"):
+                entry = self.hidden("%size")
+            e = SCall(head, (base,), e.line)
+            args = e.args
+        if style == "call" and entry.kind in ("constructor", "function"):
+            args = self.arguments(entry, e)
         if entry.kind == "special":
             return self.special(local, entry, e, args, style)
         if entry.kind == "sort":
@@ -1694,6 +1984,66 @@ class Elaborator(LoopBodies):
         return self.apply_slots(
             local, *self.constant_at(entry.name, e.line), slots, expected, e.line
         )
+
+    def item(self, local, base, e):
+        """``xs[i]``, where ``i`` has to be shown to be below ``len(xs)``."""
+        line = e.line
+        if len(e.args) != 1:
+            self.fail(line, "a list takes one index")
+        natural = VData("Nat", ())
+        index = SDone(self.check(local, e.args[0], natural), natural, line)
+        text = self._is(local, base.type_value, "str")
+        size, _ = self.infer(local, SCall(SName("%size" if text else "%length", line), (base,), line))
+        inside = apps(Const(self.operator("<", line)), [index.term, size])
+        proof, goal = self.shown(local, inside, line)
+        if proof is None:
+            self.fail(
+                line,
+                f"this index must be shown to be below the length; "
+                f"test it with if or assert first",
+            )
+        return self.application(
+            local, SCall(SName("%letter" if text else "%item", line), (base, index, SDone(proof, goal, line)), line), None
+        )
+
+    def shown(self, local, truth, line):
+        """A proof that ``truth``, a term, is true by what is known here, or ``None``."""
+        goal = self.machine(local).evaluate(
+            apps(Const(f"{self.session.prelude_module}.Eq", (0,)), [Const("Bool"), truth, Const("true")]),
+            local.env,
+        )
+        call = SCall(SName("%linear", line), self.equations(local, line), line)
+        try:
+            return self.linear(local, call, goal), goal
+        except ElabError:
+            return None, goal
+
+    def arguments(self, entry, call):
+        """The arguments of ``call`` in the order of the parameters."""
+        args = call.args
+        if len(args) == entry.explicit and not isinstance(args[-1] if args else None, SKeyword):
+            return args
+        name = call.fn.name if isinstance(call.fn, SName) else "this"
+        places = [None] * entry.explicit
+        for position, argument in enumerate(args):
+            if isinstance(argument, SKeyword):
+                if argument.name not in entry.names:
+                    self.fail(call.line, f"{name} has no parameter {argument.name}")
+                position = entry.names.index(argument.name)
+                if places[position] is not None:
+                    self.fail(call.line, f"{name} gets {argument.name} twice")
+                argument = argument.value
+            if position < entry.explicit:
+                places[position] = argument
+        if len(args) <= entry.explicit:
+            for position, default in enumerate(entry.defaults):
+                if places[position] is None:
+                    places[position] = default
+            if None not in places:
+                return tuple(places)
+            if entry.names and any(isinstance(argument, SKeyword) for argument in args):
+                self.fail(call.line, f"{name} needs {entry.names[places.index(None)]}")
+        return args
 
     def apply_explicit(self, local, term, type_value, argument, line):
         machine = self.machine(local)
@@ -1900,8 +2250,12 @@ class Elaborator(LoopBodies):
             facts.append((self.zonk(local, term), type_value))
         goal = self.settle(local, expected, e.line)
         cases = self.case_facts(local)
-        for known in (facts, facts + cases) if cases else (facts,):
-            proof = LinearProof(machine, local.depth, lambda value: self.show_value(local, value))
+        attempts = [(facts, False), (facts + cases, False)] if cases else [(facts, False)]
+        while attempts:
+            known, multiply = attempts.pop(0)
+            proof = LinearProof(
+                machine, local.depth, lambda value: self.show_value(local, value), multiply
+            )
             for index, (term, type_value) in enumerate(known):
                 if not proof.add_fact(term, type_value) and index < len(facts):
                     proof.ignored.append(self.show_value(local, type_value))
@@ -1909,6 +2263,13 @@ class Elaborator(LoopBodies):
                 return self.keeping(local, proof.prove(goal), facts)
             except NoProof as failed:
                 reason = failed
+            if proof.settle_differences():
+                try:
+                    return self.keeping(local, proof.prove(goal), facts)
+                except NoProof as failed:
+                    reason = failed
+            if proof.products and not multiply and RING + "worth" in self.sig.functions:
+                attempts.append((known, True))
         self.fail(
             e.line, f"linear arithmetic does not prove {self.show_value(local, goal)}: {reason}"
         )
@@ -2024,8 +2385,32 @@ class Elaborator(LoopBodies):
         nat = VData("Nat", ())
         boolean = VData("Bool", ())
         op = e.op
+        if op in ("+", "+=") and not isinstance(e.left, (SNum, SHole)):
+            left, left_type = self.infer(local, e.left)
+            left = SDone(left, left_type, e.line)
+            if self._is(local, left_type, "str"):
+                return self.application(local, SCall(SName("%joined", e.line), (left, e.right), e.line), None)
+            if self._is_list(local, left_type):
+                if op == "+=":
+                    self.fail(e.line, "xs += ys changes a list that others may share; write xs = xs + ys")
+                return self.application(local, SCall(SName("%append", e.line), (left, e.right), e.line), None)
+            e = SBin("+", left, e.right, e.line)
+        if op == "+=":
+            op = "+"
+            e = SBin("+", e.left, e.right, e.line)
+        if op in ("==", "!=") and not isinstance(e.left, (SNum, SHole)):
+            left, left_type = self.infer(local, e.left)
+            left = SDone(left, left_type, e.line)
+            for kind, name in (("str", "%same_text"), ("list", "%same")):
+                if self._is(local, left_type, kind):
+                    call = SCall(SName(name, e.line), (left, e.right), e.line)
+                    term, _ = self.application(local, call, None)
+                    return (App(Const(self.operator("not", e.line)), term) if op == "!=" else term), boolean
+            e = SBin(op, left, e.right, e.line)
         read = self._integers(local, e)
         if read is not None and read[1]:
+            if op not in INTEGER_FUNCTIONS:
+                self.fail(e.line, f"{op} is checked only on natural numbers")
             left, right = read[0]
             if op in (">", ">="):
                 left, right = right, left
@@ -2038,15 +2423,21 @@ class Elaborator(LoopBodies):
             (left, left_type, _), (right, right_type, _) = read[0]
             e = SBin(op, SDone(left, left_type, e.left.line), e.right if op == "-" else
                      SDone(right, right_type, e.right.line), e.line)
+        if op in ("//", "%"):
+            left = self.check(local, e.left, nat)
+            right = self.check(local, e.right, nat)
+            self.require_nonzero(local, right, e)
+            entry = self.hidden("%div" if op == "//" else "%mod")
+            return apps(Const(entry.name), [left, right]), nat
         if op in ("+", "*"):
             left = self.check(local, e.left, nat)
             right = self.check(local, e.right, nat)
             return apps(Const(self.operator(op, e.line)), [left, right]), nat
         if op == "-":
-            if not isinstance(e.right, SNum):
-                self.fail(e.line, "only n - <literal> is checked; use monus(n, m) otherwise")
             machine = self.machine(local)
             left = self.check(local, e.left, nat)
+            if not isinstance(e.right, SNum):
+                return self.difference(local, left, self.check(local, e.right, nat), e), nat
             value = machine.evaluate(left, local.env)
             number = machine.literal(value)
             if number is not None and number >= e.right.value:
@@ -2054,11 +2445,7 @@ class Elaborator(LoopBodies):
             for _ in range(e.right.value):
                 value = machine.force(value)
                 if not (isinstance(value, VCon) and value.name == "suc" and len(value.args) == 1):
-                    self.fail(
-                        e.line,
-                        f"n - {e.right.value} is checked only where n is known to be at least "
-                        f"{e.right.value}; match on it first or use monus",
-                    )
+                    return self.difference(local, left, NatLit(e.right.value), e), nat
                 value = value.args[0]
             return machine.quote(value, local.depth), nat
         if op in ("<", "<=", ">", ">="):
@@ -2077,9 +2464,82 @@ class Elaborator(LoopBodies):
             return term, boolean
         if op in ("and", "or"):
             left = self.check(local, e.left, boolean)
+            # Python reads the right side only when the left one leaves it open.
+            right = self.told(local, left, "true" if op == "and" else "false", e.right, boolean)
+            if right is not None:
+                term, _ = right
+                if uses_last(term):
+                    cases = [term, Const("false")] if op == "and" else [Const("true"), term]
+                    term = self.by_cases(local, boolean, Const("Bool"), left, cases)
+                else:
+                    term = raised(term, -1)
+                return apps(Const(self.operator(op, e.line)), [left, term]), boolean
             right = self.check(local, e.right, boolean)
             return apps(Const(self.operator(op, e.line)), [left, right]), boolean
         self.fail(e.line, f"operator {op} is outside the checked fragment")
+
+    def difference(self, local, left, right, e):
+        """``left - right``, which is a natural number only if ``left`` is not smaller."""
+        left, right = self.solved(local, left), self.solved(local, right)
+        if not (contains_meta(left) or contains_meta(right)):
+            enough = apps(Const(self.operator("<=", e.line)), [right, left])
+            if self.shown(local, enough, e.line)[0] is not None:
+                return apps(Const(f"{self.session.prelude_module}.monus"), [left, right])
+        shown = _brief(left, local, "the left side"), _brief(right, local, "the right side")
+        self.fail(
+            e.line,
+            f"{shown[0]} - {shown[1]} is checked only where {shown[0]} is known to be at least "
+            f"{shown[1]}; test it first or use monus",
+        )
+
+    def require_nonzero(self, local, divisor, e):
+        """Python raises for a zero divisor, so there must not be one."""
+        divisor = self.solved(local, divisor)
+        machine = self.machine(local)
+        value = machine.force(machine.evaluate(divisor, local.env))
+        if isinstance(value, VCon) and value.name == "suc":
+            return
+        if not (isinstance(value, VCon) or contains_meta(divisor)):
+            positive = apps(Const(self.operator("<", e.line)), [NatLit(0), divisor])
+            if self.shown(local, positive, e.line)[0] is not None:
+                return
+        self.fail(
+            e.line,
+            f"{_brief(divisor, local, 'the divisor')} must be shown not to be 0; test it with if or assert first",
+        )
+
+    def equations(self, local, line):
+        """The names around the current place that prove equations of numbers or truth values."""
+        machine = self.kernel.machine(local.ctx)
+        found = []
+        for name, (value, type_value) in local.scope.items():
+            if name.startswith("%") or name in local.erased:
+                continue
+            if type_value is None:
+                type_value = self.kernel.type_of_value(local.ctx, value)
+            type_value = machine.force(type_value)
+            if isinstance(type_value, VData) and type_value.name == f"{self.session.prelude_module}.Eq":
+                carrier = machine.force(type_value.args[0])
+                if isinstance(carrier, VData) and carrier.name in ("Nat", "Bool"):
+                    found.append(SName(name, line))
+        return tuple(found)
+
+    def refute(self, local, goal, node):
+        """The end of a path that nothing may reach: its facts must clash."""
+        line = node.line
+        facts = self.equations(local, line)
+        linear = SCall(SName("%linear", line), facts, line)
+        try:
+            return self.leaf(local, SCall(SName("%absurd", line), (linear,), line), goal)
+        except ElabError as error:
+            first = error
+        follows = SCall(SName("%true_is_not_false", line), (SCall(SName("%follows", line), facts, line),), line)
+        try:
+            return self.leaf(local, SCall(SName("%absurd", line), (follows,), line), goal)
+        except ElabError:
+            shown = "to hold" if node.what == "assertion" else "never to be reached"
+            first.message = f"this {node.what} is not shown {shown}: {first.message}"
+            raise first from None
 
     # -- statements and case trees -------------------------------------------
 
@@ -2112,6 +2572,8 @@ class Elaborator(LoopBodies):
             if self.frame is not None or not isinstance(first, SReturn):
                 return self.round_end(local, first, goal)
             return Leaf(self.leaf(local, first.value, goal))
+        if isinstance(first, SRefute):
+            return Leaf(self.refute(local, goal, first))
         if isinstance(first, SLet):
             return self.let(local, first, rest, goal)
         if isinstance(first, SMatch):
@@ -2183,6 +2645,8 @@ class Elaborator(LoopBodies):
             value = var(local.depth)
         scope[node.name] = (value, type_value)
         tree = self.body(inner.with_scope(inner.ctx, scope), rest, goal, node.line)
+        if self.lifting == DECIDED and isinstance(tree, Leaf) and tree.body is not None:
+            return Leaf(App(Lam("_let", machine.quote(type_value, local.depth), tree.body), term))
         return With(term, motive, tree, ())
 
     def _is_proof(self, local, type_value):
@@ -2210,8 +2674,8 @@ class Elaborator(LoopBodies):
         if expression.fn.name in local.scope or expression.fn.name in self.assigned:
             return False
         name = expression.fn.name
-        if name == "%linear":
-            return special == "linear"
+        if name in ("%linear", "%follows"):
+            return special == name[1:]
         entry = self.scope.get(name)
         return entry is not None and entry.kind == "special" and entry.special == special
 
@@ -2307,8 +2771,10 @@ class Elaborator(LoopBodies):
 
     def lift(self, local, tree, goal, wrappers):
         """Declare the cases of computed values as a function and call it."""
-        if not self.lifting or self.goals:
+        if self.lifting == PLAIN or self.goals:
             return None
+        if self.lifting == DECIDED:
+            return self.decided(local, tree, goal, wrappers)
         outer_size = wrappers[0][3]
         passed, shown = {}, []
         for term, _, rebinds, level in wrappers:
@@ -2331,6 +2797,41 @@ class Elaborator(LoopBodies):
             return None
         self.simplified = True
         return Leaf(apps(self.helper(type_term, arity, body)[0], arguments))
+
+    def decided(self, local, tree, goal, wrappers):
+        """The two cases of a condition as arguments of ``decided``.
+
+        A recursive call in a case stays in this function, where its arguments
+        can be compared with the parameters; in a function of its own the parts
+        of a parameter would have lost their connection.
+        """
+        if len(wrappers) != 2 or not isinstance(tree, Split) or len(tree.branches) != 2:
+            return None
+        (refl, _, _, outer), (condition, _, rebinds, level) = wrappers
+        cases = dict(tree.branches)
+        if (
+            local.ctx.names[outer] != "_case"
+            or tree.level != level
+            or len(rebinds) != 1
+            or not all(isinstance(case, Leaf) and case.body is not None for case in cases.values())
+        ):
+            return None
+        condition = lowered(condition, level, outer)
+        carrier = self.kernel.machine(local.ctx).quote(goal, local.depth)
+        if any(place >= outer for place in free_levels(carrier, local.depth)):
+            return None
+        equation = Const(f"{self.session.prelude_module}.Eq", (0,))
+        branches = []
+        for name in ("true", "false"):
+            fact = apps(equation, [Const("Bool"), condition, Const(name)])
+            known = {outer: raised(refl, 1), level: Const(name), level + 1: Var(0)}
+            body = placed(cases[name].body, local.depth, outer + 1, known)
+            branches.append(Lam("_case", fact, body))
+        self.simplified = True
+        carrier = placed(carrier, local.depth, outer, {})
+        universe = self.kernel.sort_of_value(local.ctx, goal)
+        head = Const(f"{self.session.prelude_module}.decided", (universe,))
+        return Leaf(apps(head, [carrier, condition, *branches]))
 
     def helper(self, type_term, arity, tree):
         """Declare a part of the current function; returns it and whether it computes."""
@@ -2432,10 +2933,12 @@ class Elaborator(LoopBodies):
         """
         machine = self.kernel.machine(local.ctx)
         changed = [False]
+        # A call that computes something else than a proof is no part of one.
+        computes = isinstance(target, VNeutral) and isinstance(target.head, HFun) and not machine.proves(target)
 
         def go(value, depth):
-            value = machine.force(value)
-            if machine.conv(value, target, depth):
+            value = machine.read(value)
+            if not (computes and machine.proves(value)) and machine.conv(value, target, depth):
                 changed[0] = True
                 return Var(depth - 1 - with_level)
             number = machine.literal(value) if isinstance(value, VCon) else None
@@ -2612,11 +3115,35 @@ class Elaborator(LoopBodies):
             pattern = row.patterns[pick]
             while pattern[0] == "as":
                 pattern = pattern[1]
+            if data.name.startswith("tuple") and pattern[0] == "con" and pattern[1] in ("nil", "cons"):
+                pattern = self._tuple_pattern(pattern, data.nparams, line)
+                row.patterns[pick] = self._inside(row.patterns[pick], pattern)
             if pattern[0] == "con" and pattern[1] not in data.constructors:
                 self.fail(
                     pattern[3] or line,
                     f"{self._short(pattern[1])} is not a constructor of {self._short(data.name)}",
                 )
+
+    @staticmethod
+    def _inside(pattern, core):
+        """``pattern`` with ``core`` below its ``as`` bindings."""
+        names = []
+        while pattern[0] == "as":
+            names.append(pattern[2])
+            pattern = pattern[1]
+        for name in reversed(names):
+            core = ("as", core, name)
+        return core
+
+    def _tuple_pattern(self, pattern, count, line):
+        """Python writes ``(a, b)`` and ``[a, b]`` alike in a pattern."""
+        items, line = [], pattern[3] or line
+        while pattern[0] == "con" and pattern[1] == "cons":
+            items.append(pattern[2][0])
+            pattern = pattern[2][1]
+        if pattern[0] != "con" or len(items) != count:
+            self.fail(line, f"this pattern is not one for a tuple of {count} items")
+        return ("con", f"pack{count}", items, line)
 
     def _specialize(self, rows, pick, cname, fields, column):
         result = []
@@ -2685,27 +3212,26 @@ class Elaborator(LoopBodies):
         """
         names = [declaration.name for declaration in group]
         checked, assigned = len(self.checked), self.assigned
-        try:
-            self.declare_functions(group, True)
-            return
-        except (ElabError, KernelError, MachineError) as error:
-            if not self.simplified:
-                raise
-            first = error
-        self.kernel.abort()
-        self.goals = []
-        self.assigned = assigned
-        del self.checked[checked:]
-        for name in names:
-            self.scope.pop(name, None)
-        try:
-            self.declare_functions(group, False)
-        except (ElabError, KernelError, MachineError):
-            if self._loops_in(group):
-                # The plain form of a loop body hides what a proof about it needs.
-                self.kernel.abort()
-                raise first
-            raise
+        first = None
+        for lifting in (PARTS, DECIDED, PLAIN):
+            try:
+                self.declare_functions(group, lifting)
+                return
+            except (ElabError, KernelError, MachineError) as error:
+                if lifting != PLAIN and self.simplified:
+                    first = first or error
+                elif first is not None and self._loops_in(group):
+                    # The plain form of a loop body hides what a proof about it needs.
+                    self.kernel.abort()
+                    raise first
+                else:
+                    raise
+            self.kernel.abort()
+            self.goals = []
+            self.assigned = assigned
+            del self.checked[checked:]
+            for name in names:
+                self.scope.pop(name, None)
 
     @staticmethod
     def _loops_in(group):
@@ -2742,6 +3268,9 @@ class Elaborator(LoopBodies):
                 local.erase(parameter.name for parameter in tparams),
                 declaration.params,
             )
+            for parameter in declaration.params:
+                if parameter.default is not None:
+                    self.leaf(local, parameter.default, local.scope[parameter.name][1])
             binders = implicit_binders + binders
             result, _ = self.type_leaf(local, declaration.returns)
             headers.append((local, binders, result))
@@ -2762,6 +3291,8 @@ class Elaborator(LoopBodies):
                     leading=len(declaration.tparams) - len(level_names[0]),
                     explicit=len(declaration.params),
                     callable=True,
+                    names=tuple(parameter.name for parameter in declaration.params),
+                    defaults=tuple(parameter.default for parameter in declaration.params),
                 )
                 self.define(declaration.name, entry, declaration.line)
                 entries.append((declaration.name, entry))
@@ -2773,7 +3304,7 @@ class Elaborator(LoopBodies):
                     local.scope
                 )
                 goal = self.kernel.machine(local.ctx).evaluate(result, local.env)
-                self.lifting = lifting and not self._proves(result)
+                self.lifting = PLAIN if self._proves(result) else lifting
                 self.current = name
                 bodies.append((name, self.body(local, declaration.body, goal, declaration.line)))
             self.require_possible()
@@ -2785,7 +3316,7 @@ class Elaborator(LoopBodies):
             raise
         finally:
             self.assigned = frozenset()
-            self.lifting = False
+            self.lifting = PLAIN
         for name, entry in entries:
             self.declared(name, entry)
 
@@ -2922,6 +3453,7 @@ class Elaborator(LoopBodies):
                         positions=positions,
                         leading=len(constructor.tparams) - nlevels,
                         explicit=len(constructor.fields),
+                        names=tuple(parameter.name for parameter in constructor.fields),
                     )
                     entries.append((constructor, ctype, entry))
                 needed.append(need)

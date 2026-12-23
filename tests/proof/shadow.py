@@ -19,6 +19,16 @@ class Disagreement(AssertionError):
     """The two checkers reached different verdicts."""
 
 
+def withdrawn(checker):
+    """Forget what followed from names that may now be declared differently.
+
+    A certificate never takes a name back, so the checker itself keeps the
+    types of closed terms.
+    """
+    checker.forget()
+    checker._closed_types = {}
+
+
 class Shadow:
     """The certificate reader that follows one kernel."""
 
@@ -41,7 +51,7 @@ class Shadow:
         except recheck.Rejected as error:
             checker.families, checker.makers, checker.functions = kept
             checker.group = ()
-            checker.forget()
+            withdrawn(checker)
             return str(error)
 
     def compare(self, lines, refusal):
@@ -129,7 +139,7 @@ def follow(monkeypatch):
             checker = shadow(self).reader.checker
             for name in dropped:
                 del checker.functions[name]
-            checker.forget()
+            withdrawn(checker)
 
     monkeypatch.setattr(Kernel, "add_helper", shadowed_helper)
     monkeypatch.setattr(Kernel, "abort", shadowed_abort)

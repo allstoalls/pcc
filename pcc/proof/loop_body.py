@@ -33,6 +33,7 @@ from pcc.proof.surface import (
     SLet,
     SMatch,
     SName,
+    SRefute,
     SNum,
     SReturn,
     SWhile,
@@ -40,6 +41,7 @@ from pcc.proof.surface import (
 from pcc.proof.terms import App, Const, Lam, Leaf, Var, VData, With, apps, level_max, var
 
 LOOPS = "pcc.proof.loops"
+LISTS = "pcc.proof.lists"
 PRELUDE = "pcc.proof.prelude"
 
 
@@ -86,7 +88,7 @@ def closes(statements):
     if not statements:
         return False
     last = statements[-1]
-    if isinstance(last, (SReturn, SBreak, SContinue, SNext, SStay)):
+    if isinstance(last, (SReturn, SRefute, SBreak, SContinue, SNext, SStay)):
         return True
     if isinstance(last, SIfStmt):
         return closes(last.then) and closes(last.orelse)
@@ -120,7 +122,7 @@ def path_count(statements):
     """How many paths run past the end of ``statements``, and how many end inside."""
     past, ended = 1, 0
     for statement in statements:
-        if isinstance(statement, (SReturn, SBreak, SContinue, SNext, SStay)):
+        if isinstance(statement, (SReturn, SRefute, SBreak, SContinue, SNext, SStay)):
             return 0, ended + past
         if isinstance(statement, SIfStmt):
             parts = [path_count(statement.then), path_count(statement.orelse)]
@@ -378,10 +380,11 @@ class LoopBodies:
         if not rest:
             self.fail(line, "this path does not return a value")
         counted = isinstance(node, SFor)
+        source = node.source if counted else None
         breaks, returns = leaving(node.body)
-        bound = set(self._bound_names(node.body))
+        bound = {name for name in self._bound_names(node.body) if not name.startswith("%")}
         if counted:
-            if "range" in local.scope or "range" in self.assigned or "range" in self.scope:
+            if source is None and ("range" in local.scope or "range" in self.assigned or "range" in self.scope):
                 self.fail(line, "range has another meaning here")
             if node.target != "_":
                 if node.target in bound or node.target in local.scope:
@@ -400,7 +403,16 @@ class LoopBodies:
         frame = Frame(names, frozenset(bound), breaks, returns)
         natural = VData("Nat", ())
         machine = self.kernel.machine(local.ctx)
-        if counted:
+        if source is not None:
+            times, listed = self.standalone(local, source)
+            listed = machine.force_type(listed)
+            if isinstance(listed, VData) and listed.name == "str":
+                letters = SCall(SName("%letters", line), (SDone(times, listed, line),), line)
+                times, listed = self.standalone(local, letters)
+                listed = machine.force_type(listed)
+            if not (isinstance(listed, VData) and listed.name == "list"):
+                self.fail(line, f"this loop goes over {self.show_value(local, listed)}, not a list")
+        elif counted:
             times = self.leaf(local, node.stop, natural)
             if node.start is not None:
                 start = self.leaf(local, node.start, natural)
@@ -441,8 +453,15 @@ class LoopBodies:
             self.require_no_goals()
             if frame.leaves:
                 first = self._either("Inl", flow, first, local)
-            step, complete = self._round(local, node, flow, line)
-            if counted:
+            rounds = listed.args[0] if source is not None else natural
+            step, complete = self._round(local, node, flow, line, rounds)
+            if source is not None:
+                carrier = machine.quote(rounds, local.depth)
+                term = apps(
+                    Const(f"{LISTS}.each", (*listed.levels, level)),
+                    [carrier, flow_term, step, times, first],
+                )
+            elif counted:
                 term = apps(Const(f"{LOOPS}.repeat", (level,)), [flow_term, step, times, first])
             else:
                 if not complete:
@@ -520,11 +539,11 @@ class LoopBodies:
         known = self.kernel.machine(local.ctx).force(value)
         return known if self._saturated(known) else var(level)
 
-    def _round(self, local, node, flow, line):
+    def _round(self, local, node, flow, line, rounds):
         """One round as a function, and whether it can compute already."""
         parameters = [("%flow", flow)]
         if isinstance(node, SFor):
-            parameters.insert(0, ("%index", VData("Nat", ())))
+            parameters.insert(0, ("%index", rounds))
         return self.piece(
             local,
             parameters,
@@ -537,13 +556,13 @@ class LoopBodies:
         frame = self.frame
         if isinstance(node, SFor) and node.target != "_":
             scope = dict(inner.scope)
-            index, natural = scope["%index"]
+            index, kind = scope["%index"]
             if node.start is not None:
                 term, _ = self.standalone(
                     inner, SBin("+", SName("%start", line), SName("%index", line), line)
                 )
                 index = self.kernel.machine(inner.ctx).evaluate(term, inner.env)
-            scope[node.target] = (index, natural)
+            scope[node.target] = (index, kind)
             inner = inner.with_scope(inner.ctx, scope)
         body = tuple(node.body)
         if not closes(body):
@@ -604,6 +623,15 @@ class LoopBodies:
         finally:
             self.frame = frame
         return go, step, size, proof
+
+
+@dataclass(frozen=True)
+class SDone:
+    """An operand that is already elaborated."""
+
+    term: object
+    type_value: object
+    line: int = 0
 
 
 @dataclass(frozen=True)

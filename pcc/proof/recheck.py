@@ -1030,7 +1030,8 @@ class Checker:
             self.functions[name] = Function(name, nlevels, arity, kind)
         self.group = tuple(names)
         calls = []
-        for name, arity, kind, tree in members:
+        cases = []
+        for name, arity, kind, _ in members:
             case = Case({}, [], kind, [])
             for _ in range(arity):
                 goal = self.reduce(case.goal)
@@ -1041,6 +1042,8 @@ class Checker:
                 case.slots.append(number)
                 case.goal = fill(goal.b, [number])
             case.params = list(case.slots)
+            cases.append(case)
+        for (name, _, _, tree), case in zip(members, cases):
             try:
                 self._check_tree(name, tree, case, calls)
             except Rejected as error:

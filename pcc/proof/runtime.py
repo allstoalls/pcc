@@ -23,6 +23,8 @@ name            in the logic                when the module runs
                 number ``n``                matches a negative number
 ``Bool``        false and true              ``bool``
 ``suc``         the successor constructor   ``n + 1``
+``codes``       the numbers of the letters  ``[ord(c) for c in s]``
+                of a string
 ``impossible``  a case with no instances    raises if ever reached
 ``rewrite``     replaces the left side of   its second argument
                 an equation in the goal
@@ -98,6 +100,16 @@ def suc(n):
     if isinstance(n, (TypeVar, _TypeForm)):
         return _TypeForm("suc")
     return n + 1
+
+
+def codes(s):
+    """The numbers of the letters of a string."""
+    return [ord(letter) for letter in s]
+
+
+def text(codes):
+    """The string with letters of these numbers."""
+    return "".join(map(chr, codes))
 
 
 class _Part(type):

@@ -46,7 +46,9 @@ def runs[u: Level, S: Type[u]](go: Fn[S, Bool], step: Fn[S, S], fuel: Nat, start
         case 0:
             return start
         case _:
-            return chosen(go(start), runs(go, step, fuel - 1, step(start)), start)
+            if go(start):
+                return runs(go, step, fuel - 1, step(start))
+            return start
 
 
 def until[u: Level, S: Type[u]](
