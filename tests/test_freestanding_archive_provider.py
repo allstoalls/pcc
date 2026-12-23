@@ -134,6 +134,9 @@ def test_zlib_preserves_original_runtime_and_platform_contract():
     assert fn.args.args[-1].arg == "monkeypatch"
     fn.args.args.pop()
     del fn.body[:4]
+    # Windows has no freestanding C library; the gate only names the platforms.
+    gate = fn.decorator_list.pop()
+    assert ast.unparse(gate) == "pytest.mark.pcc_gate(platforms=('linux', 'darwin'))"
     count = ast.parse("assert len(provider_witnesses) == 2").body[0]
     members = ast.parse('assert {row["member"] for row in provider_witnesses} == {"freestanding_gc_state.o", "freestanding_runtime_traps.o"}').body[0]
     matches = [node for node in ast.walk(fn) if isinstance(node, ast.If)

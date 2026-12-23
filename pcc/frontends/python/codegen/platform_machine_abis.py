@@ -130,6 +130,7 @@ PLATFORM_MACHINE_ABIS = {
     'pcc_linux_thread_exit_free': ('(c_ptr,c_int64,c_ptr,c_int64)', 'c_void'),
     'pcc_linux_thread_spawn': ('(c_ptr,c_ptr,c_ptr,c_ptr,c_ptr)', 'c_int64'),
     'pcc_platform_abort': ('()', 'c_void'),
+    'pcc_platform_cpu_count': ('()', 'c_int64'),
     'pcc_platform_env_init': ('(c_ptr,)', 'c_int'),
     'pcc_platform_getenv': ('(c_ptr,)', 'c_ptr'),
     'pcc_platform_getpid': ('()', 'c_int64'),

@@ -85,7 +85,7 @@ def test_linux_export_exact_abi_object(tmp_path, target, deny_external_compilers
     assert undefined <= {"pcc_errno_set", "pcc_platform_abort", "malloc", "free", "fflush",
                          "__fini_array_start", "__fini_array_end",
                          "pcc_errno_linux_c_locale_message", "strtol", "pcc_errno_location",
-                         "pcc_platform_getenv"}
+                         "pcc_platform_cpu_count", "pcc_platform_getenv"}
     assert not re.search(r"call[^\n]*@(py_box_|py_int_)", text)
 
 
