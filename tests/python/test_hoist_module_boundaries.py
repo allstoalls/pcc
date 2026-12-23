@@ -150,7 +150,9 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # -36: module_block_definitions.py also holds the header renaming of
     # lifted nested classes, and one statement binds a class that a function
     # declares global.
-    assert combined_lines <= 6018
+    # +3: a module name that only a function binds, after ``global``, is not
+    # the symbol of a class made in a function either.
+    assert combined_lines <= 6021
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

@@ -75,6 +75,7 @@ from pcc.frontends.python.codegen.module_block_definitions import (
 from pcc.frontends.python.codegen.hoist_free_names import _hoist_cache_key4
 from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.pipeline_exports import class_base_root
+from pcc.frontends.python.pipeline_exports import function_bound_module_names
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.hoist_free_names import compute_free_names as analyze_free_names
 from pcc.frontends.python.codegen.hoist_predicates import body_has_yield, body_needs_nested_rewrite, hoist_stmt_kind
@@ -765,6 +766,8 @@ class _HoistLoweringPass:
             return False
 
         module_scope_names_base, module_import_names, module_bound_names = _hoist_module_scope_names(ast_module.body)
+        # A name that only a function binds, after ``global``, is the module's too.
+        module_bound_names = tuple(module_bound_names) + tuple(sorted(function_bound_module_names(ast_module.body)))
 
         module_definitions = []
         module_definition_statements(ast_module.body, module_definitions)
