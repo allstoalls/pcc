@@ -105,6 +105,13 @@ def intern(value, /) -> str:
     return _intern_string(value)
 
 
+def _getframe(depth=0, /):
+    """The frame ``depth`` activations below the caller."""
+    # len(range()) reads depth as an index and a negative one as 0, as
+    # CPython does. One more activation is this function's own.
+    return _native_sys._getframe(len(range(depth)) + 1)
+
+
 def exception():
     """The exception being handled, or None."""
     if _native_sys.implementation.name != "pcc":

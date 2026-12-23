@@ -9,6 +9,7 @@ i64-accumulator fold, which narrowed every element through
 for an empty list. Such containers -- and a user iterator, whose elements are
 unknown -- now go through ``py_obj_min_max``, which compares the objects and
 raises CPython's ValueError; only declared ``pcc.i64`` elements keep the fold.
+A set, dict or range had no route at all and raised NameError for the builtin.
 The run test compares every shape with CPython on all five collectors.
 """
 from __future__ import annotations
@@ -49,6 +50,17 @@ PROGRAM = (
     "        self.i += 1\n"
     "        return v\n"
     "\n"
+    "def extremes(items: list[int]):\n"
+    "    unique = {i + 1 for i in items}\n"
+    "    table = {i: -i for i in items}\n"
+    "    return min(unique), max(unique), min(table), max(table), min(range(3, 9)), max(range(3, 9))\n"
+    "\n"
+    "def not_iterable(n: int) -> str:\n"
+    "    try:\n"
+    "        return str(min(n))\n"
+    "    except TypeError as exc:\n"
+    "        return 'TypeError: ' + str(exc)\n"
+    "\n"
     "def main() -> None:\n"
     "    big = (1 << 100) + 5\n"
     "    print(above([1, big]), above([1, 2]))\n"
@@ -56,6 +68,7 @@ PROGRAM = (
     "    print(pair_extremes((big, -big)), pair_extremes((3, 9)))\n"
     "    print(max([3, -big, 7]), min([3, -big, 7]))\n"
     "    print(empty([]), empty([4]))\n"
+    "    print(extremes([5, big, 2]), not_iterable(3))\n"
     "    print(max(Values([3, big, 2])), min(Values([3, -big, 2])))\n"
     "    print(max(Values(['b', 'c', 'a'])), min(Values(['b', 'c', 'a'])))\n"
     "\n"

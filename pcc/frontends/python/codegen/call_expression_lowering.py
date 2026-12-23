@@ -771,6 +771,10 @@ class CallExpressionLoweringMixin:
             self.builder.position_at_end(continue_bb)
 
         for class_name, info in self.class_lowering.classes.items():
+            if "." in class_name:
+                # The class of a base written ``module.Class``; the module
+                # binds no name to it.
+                continue
             if live_import_global_slot(self, class_name) is not None:
                 continue
             if class_name in getattr(
@@ -1973,7 +1977,7 @@ class CallExpressionLoweringMixin:
             return self._emit_owned_descriptor_constructor(
                 expr, "py_" + name + "_new", 1,
             )
-        if name == "property" and 1 <= len(expr.args) <= 3 and not expr.kwargs:
+        if name == "property" and len(expr.args) <= 3 and not expr.kwargs:
             return self._emit_owned_descriptor_constructor(expr, "py_property_new", 3)
         if name == "sorted" and len(expr.args) == 1:
             # Root all keyword values in source order. The runtime converts

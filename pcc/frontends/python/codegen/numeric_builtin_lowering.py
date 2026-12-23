@@ -619,16 +619,15 @@ class NumericBuiltinLoweringMixin:
         A managed list or tuple stores Python int objects: an ordinary ``int``
         element annotation bounds nothing (a big element overflowed the i64
         lane), so only declared ``pcc.i64`` elements take the integer fold.
-        A user iterator's elements are unknown, like a dyn iterable's."""
-        if isinstance(ty, (StrType, DynType, ClassType)):
-            return True
+        Any other iterable is read through the iterator protocol, which also
+        raises for a value that is not iterable."""
         if isinstance(ty, ListType):
             return not _min_max_i64_element(getattr(ty, "elem", None))
         if isinstance(ty, TupleType):
             return not ty.elems or any(
                 not _min_max_i64_element(elem) for elem in ty.elems
             )
-        return False
+        return True
 
     def _min_max_obj_lt_class(self, arg):
         """If ``arg`` is a list of valueclass boxes with a user ``__lt__``,
@@ -837,11 +836,7 @@ class NumericBuiltinLoweringMixin:
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cleanup
-        # Only a list or tuple of declared pcc.i64 elements remains here: a
-        # user iterator, a dyn iterable and ordinary int elements took the
-        # object route above.
-        if not isinstance(arg_ty, (ListType, TupleType)):
-            return None
+        # Only a list or tuple of declared pcc.i64 elements remains here.
         return self._emit_min_max_i64_fold(expr, name)
 
     def _emit_min_max_i64_item(self, source, index, name, span):
