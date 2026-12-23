@@ -689,13 +689,18 @@ class MethodCallFallbackLoweringMixin:
             )
             return result
         if isinstance(obj_ty, (ListType, DictType, TupleType)):
-            # Typed-collection receiver whose method isn't on the pcc-
-            # native fast path (e.g. ``.reverse`` / ``.clear`` /
-            # ``.update``). Fall through to the CPython fallback the
-            # same way StrType does: pulls libpython for that specific
-            # use but lets the solo-compile survey advance. Revisit
-            # with a native helper when the call reaches the
-            # self-host critical path.
+            # The builtin has no native fast path for this name. The receiver
+            # may be a subclass instance (docs/python-howto.md) with a method
+            # of its own, so look the method up on the actual object.
+            if (
+                not attr.name.startswith("__")
+                and not getattr(self, "_freestanding_module", False)
+                and not getattr(self, "_runtime_port_module", False)
+                and not self._expr_looks_cpython(attr.obj)
+            ):
+                return self._emit_slot_call_object(expr, "method." + attr.name)
+            # A special method, or a CPython receiver, takes the CPython
+            # bridge, which needs libpython for that specific use.
             raw_val = self._emit_expr(attr.obj)
             cpy_val, owned = self._marshal_to_cpython_consuming_source(
                 raw_val,

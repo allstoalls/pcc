@@ -263,5 +263,10 @@ def test_list_and_dict_subclasses(tmp_path, pcc_runtime_archive):
     _same_as_cpython(OPERATIONS.read_text(encoding="utf-8"), tmp_path, pcc_runtime_archive)
 
 
+def test_set_subclasses_and_annotated_assignments(tmp_path, pcc_runtime_archive):
+    source = OPERATIONS.with_name("static_set_operations.py").read_text(encoding="utf-8")
+    _same_as_cpython(source, tmp_path, pcc_runtime_archive)
+
+
 def test_zip_loop_reads_each_source_once(tmp_path, pcc_runtime_archive):
     _same_as_cpython(ZIP_PROGRAM, tmp_path, pcc_runtime_archive)

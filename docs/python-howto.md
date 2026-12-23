@@ -52,8 +52,11 @@ body: its methods and operators answer, as in CPython. Where the body expects
 the builtin's result, an override's result is converted: a comparison or a
 predicate such as `startswith` gives the result's truth, and an `int` operation
 or count gives its `__index__`, which raises TypeError for anything else. A
-`list`, `dict`, `tuple`, `set`, `bytes` or `bytearray` subclass instance passes
-the check, but the body does not yet call its overrides.
+`list`, `dict` or `set` subclass instance answers with its own methods as well.
+A `tuple`, `bytes` or `bytearray` subclass instance passes the check, but the
+body does not yet call its overrides. The same types may be assigned to an
+annotated name or field: `rules: dict = defaultdict(list)` keeps the
+`defaultdict`.
 
 A float argument of an `int` parameter raises the same TypeError at the call
 instead of being truncated. An `int` argument of a `float` parameter becomes a

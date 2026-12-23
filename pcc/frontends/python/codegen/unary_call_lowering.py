@@ -86,17 +86,30 @@ NATIVE_DICT_NAMESPACE_MEMBERS = frozenset((
     "values", "items", "pop", "popitem", "setdefault", "update", "clear",
     "copy",
 ))
-# Unbound descriptors use the builtin namespace. In particular, explicit
-# list.__contains__ calls the storage operation in py_class, even if the
-# receiver's subclass overrides the membership operator.
-NATIVE_LIST_UNBOUND_MEMBERS = frozenset((
-    "__contains__", "extend", "insert", "remove", "index", "count", "reverse", "copy", "clear",
+# list's and set's unbound members (py_class.py, _container_member_add).
+# ``list.append(self, x)`` and ``set.__contains__(self, x)`` act on the
+# container a subclass instance holds, past the subclass's own override.
+_CONTAINER_UNBOUND_MEMBERS = frozenset((
+    "__init__", "__repr__", "__lt__", "__le__", "__eq__", "__ne__", "__gt__",
+    "__ge__", "__iter__", "__len__", "__contains__", "clear", "copy", "pop",
+    "remove",
 ))
-NATIVE_SET_UNBOUND_MEMBERS = frozenset((
-    "add", "remove", "discard", "clear", "copy", "issubset", "issuperset",
-    "isdisjoint", "__contains__", "union", "intersection", "difference",
-    "update", "intersection_update", "difference_update",
-    "symmetric_difference", "symmetric_difference_update",
+NATIVE_LIST_UNBOUND_MEMBERS = _CONTAINER_UNBOUND_MEMBERS | frozenset((
+    "__getitem__", "__setitem__", "__delitem__", "__add__", "__mul__",
+    "__rmul__", "__iadd__", "__imul__", "__reversed__", "append", "count",
+    "extend", "index", "insert", "reverse", "sort",
+))
+# The set methods that frozenset has too (py_obj_ops_dispatch's
+# _builtin_type_unbound_method).
+_FROZENSET_UNBOUND_MEMBERS = frozenset((
+    "__contains__", "copy", "issubset", "issuperset", "isdisjoint", "union",
+    "intersection", "difference", "symmetric_difference",
+))
+NATIVE_SET_UNBOUND_MEMBERS = _CONTAINER_UNBOUND_MEMBERS | _FROZENSET_UNBOUND_MEMBERS | frozenset((
+    "__sub__", "__rsub__", "__and__", "__rand__", "__xor__", "__rxor__",
+    "__or__", "__ror__", "__isub__", "__iand__", "__ixor__", "__ior__", "add",
+    "discard", "update", "intersection_update", "difference_update",
+    "symmetric_difference_update",
 ))
 NATIVE_BYTES_UNBOUND_MEMBERS = frozenset(("find",))
 # The str, bytes and bytearray type namespaces (py_class.py,
@@ -162,12 +175,7 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
     "dict": NATIVE_DICT_NAMESPACE_MEMBERS,
     "list": NATIVE_LIST_UNBOUND_MEMBERS,
     "set": NATIVE_SET_UNBOUND_MEMBERS,
-    # frozenset's are set's without the mutators (py_obj_ops_dispatch's
-    # _set_mutator_name).
-    "frozenset": NATIVE_SET_UNBOUND_MEMBERS - {
-        "add", "remove", "discard", "clear", "update", "intersection_update",
-        "difference_update", "symmetric_difference_update",
-    },
+    "frozenset": _FROZENSET_UNBOUND_MEMBERS,
     "str": NATIVE_STR_TYPE_MEMBERS,
     "bytes": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTES_TYPE_MEMBERS | NATIVE_BYTES_SPECIAL_MEMBERS,
     "bytearray": NATIVE_BYTES_UNBOUND_MEMBERS | NATIVE_BYTEARRAY_TYPE_MEMBERS | {"pop", "reverse"},

@@ -5353,8 +5353,8 @@ def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
 
 def _py_unbound_method_entry(captures, args):
     # ``set.intersection(a, *rest)``: the builtin type's method descriptor.
-    # The first argument must be an instance of exactly that builtin type;
-    # its bound method is then called with the remaining arguments.
+    # The first argument must be an instance of that builtin type; its bound
+    # method is then called with the remaining arguments.
     tag: int = py_int_value_i64(py_tuple_get(captures, 0))
     operation: int = py_int_value_i64(py_tuple_get(captures, 1))
     count: int = py_tuple_len(args)
@@ -5369,6 +5369,14 @@ def _py_unbound_method_entry(captures, args):
         receiver_tag = load_i32(receiver, 8)  # the header type tag
         if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
             receiver_tag = -6  # frozenset's descriptors take only frozensets
+    if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET):
+        # A subclass instance: act on the container it holds, past an override.
+        held = py_container_subclass_storage(receiver, tag)
+        if ptr_is_null(held) == 0:
+            py_incref(held)
+            py_decref(receiver)
+            receiver = held
+            receiver_tag = tag
     if receiver_tag != tag:
         _raise_unbound_method_error(tag, operation, receiver)
         py_decref(receiver)

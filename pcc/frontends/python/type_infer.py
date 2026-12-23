@@ -4873,6 +4873,8 @@ def _isinstance_contradicts_static_type(ctx: _InferCtx, current, candidate) -> b
         return False
     if type_eq(current, candidate):
         return False
+    if isinstance(candidate, ClassType) and _is_builtin_subclass_instance(current, candidate):
+        return True  # the builtin's own type would hide the subclass's attributes
     if _is_assignable(current, candidate) or _is_assignable(candidate, current):
         return False
     if _class_relation_unknown(ctx, current, candidate) or _class_relation_unknown(
@@ -9408,6 +9410,8 @@ def _is_assignable(declared: Type, got: Type) -> bool:
         return True
     if _builtin_container_name_assignable(declared, got):
         return True
+    if isinstance(got, ClassType) and _is_builtin_subclass_instance(declared, got):
+        return True
     if isinstance(declared, FuncType) and isinstance(got, (FuncType, ClassType)):
         # ``Callable[...]`` is satisfied by any callable object: a function
         # over other parameter types (Python checks none), a class, or an
@@ -9471,6 +9475,21 @@ def _builtin_container_name_assignable(declared: Type, got: Type) -> bool:
         return True
     if name == "tuple" and _tuple_type_parts(got) is not None:
         return True
+    return False
+
+
+def _is_builtin_subclass_instance(declared: Type, got: ClassType) -> bool:
+    """Whether ``got`` derives from the builtin that ``declared`` names.
+
+    ``rules: dict = defaultdict(list)`` holds the subclass instance itself. The
+    code that reads the slot admits one, as it does for a parameter. A builtin
+    base carries no fields or bases; an imported class's names its module.
+    """
+    if not isinstance(declared, (DictType, ListType, SetType, TupleType, StrType, BytesType)):
+        return False
+    for base in _class_mro_list(got):
+        if base.name == declared.name and not _class_type_fields(base) and not _class_type_bases(base):
+            return True
     return False
 
 

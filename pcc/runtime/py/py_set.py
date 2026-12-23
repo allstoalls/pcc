@@ -80,6 +80,9 @@ pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
 pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
 pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
+py_typed_method_run = extern(
+    "py_typed_method_run", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_void
+)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_obj_hash          = extern("py_obj_hash",          (c_ptr,),                     c_int64)
 py_str_hash          = extern("py_str_hash",          (c_ptr,),                     c_int64)
@@ -590,6 +593,10 @@ def py_set_add(s, item) -> None:
     if ptr_is_null(s) != 0:
         return
     if ptr_is_null(item) != 0:
+        return
+    if not _ptr_is_set(s):
+        # A subclass instance behind a set annotation (py_typed_containers.py).
+        py_typed_method_run(s, cstr("add"), 1, item, null())
         return
     _set_lookup_rooted(s, item, 2, 0, 0)
 

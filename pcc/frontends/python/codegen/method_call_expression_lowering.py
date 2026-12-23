@@ -1587,7 +1587,17 @@ class MethodCallExpressionLoweringMixin:
             if native is not None:
                 return native
         if self._is_native_set_dyn(obj_ty0):
-            native = self._maybe_emit_set_method(expr)
+            # A set annotation admits a subclass instance, which holds its
+            # items elsewhere: only a set built right here takes the kernels
+            # untested. The runtime's add tests the receiver itself.
+            built_here = isinstance(attr.obj, Call) and (
+                attr.obj.is_set_literal
+                or isinstance(attr.obj.func, Name) and attr.obj.func.ident == "set"
+            )
+            if attr.name == "add" or built_here or self._expr_looks_cpython(attr.obj):
+                native = self._maybe_emit_set_method(expr)
+            else:
+                native = self._maybe_emit_set_method_via_dyn(expr)
             if native is not None:
                 return native
         elif isinstance(obj_ty0, SetType) and not self._expr_looks_cpython(attr.obj):
