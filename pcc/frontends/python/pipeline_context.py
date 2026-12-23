@@ -13,6 +13,7 @@ from typing import Optional
 
 from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
+    SUBSCRIPTED_BASE_NAMES,
     annotate_descendant_class_facts,
     class_attribute_names,
     own_class_descendant_facts,
@@ -1228,7 +1229,20 @@ def build_closed_world_context(
                         )
             base_names = []
             base_origins = []
+            # ``Stack[int]`` and ``typing.Sequence[T]`` name the class whose
+            # methods the new class may override, without giving it that
+            # class's compile-time layout.
+            subscripted_base_names = []
             for base in stmt_bases:
+                if _closed_world_is_node(base, _Subscript):
+                    generic = _py_ast_field_value(base, "obj", None)
+                    if _closed_world_is_node(generic, _Name):
+                        subscripted_base_names.append(_py_ast_field_value(generic, "ident", ""))
+                    elif _closed_world_is_node(generic, _Attr):
+                        qualified_base = qualified_class_base_name(generic, ast_body, stmt, mod_name, src)
+                        subscripted_base_names.append(
+                            qualified_base or _py_ast_field_value(generic, "name", ""))
+                    continue
                 base_ident = _py_ast_field_value(base, "ident", "")
                 if _closed_world_is_node(base, _Name) and base_ident != "object":
                     base_names.append(base_ident)
@@ -1274,6 +1288,7 @@ def build_closed_world_context(
                 "qualified_name": f"{mod_name}.{stmt_name}",
                 "base_names": tuple(base_names),
                 "base_origins": tuple(base_origins),
+                SUBSCRIPTED_BASE_NAMES: tuple(subscripted_base_names),
                 "field_names": tuple(field_names),
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,

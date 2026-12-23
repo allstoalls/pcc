@@ -334,3 +334,155 @@ def test_subclass_self_type_requires_an_extending_layout():
     assert _derived_layout_extends(ctx, "Analyzer", analyzer, "model", "Tail", None)
     # A class without fields (a mixin) is extended by any layout.
     assert _derived_layout_extends(ctx, "Edge", None, "model", "Derived", None)
+
+
+BASE_SHAPES = '''from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+
+class Named(Generic[T]):
+    def step(self):
+        return "base"
+
+    def run(self):
+        return self.step()
+
+
+class Qualified(Generic[T]):
+    def step(self):
+        return "base"
+
+    def run(self):
+        return self.step()
+
+
+class Aliased:
+    def step(self):
+        return "base"
+
+    def run(self):
+        return self.step()
+
+
+class Called:
+    def step(self):
+        return "base"
+
+    def run(self):
+        return self.step()
+
+
+class Sized:
+    def size(self):
+        return 0
+
+    def run(self):
+        return self.size()
+
+
+class Measured:
+    def size(self):
+        return 3
+'''
+BASE_SHAPES_MAIN = '''import shapes
+from shapes import Measured, Named, Sized
+
+
+class A(Named[int]):
+    def step(self):
+        return "subscripted name"
+
+
+class B(shapes.Qualified[int]):
+    def step(self):
+        return "subscripted attribute"
+
+
+Alias = shapes.Aliased
+
+
+class C(Alias):
+    def step(self):
+        return "assigned name"
+
+
+def pick():
+    return shapes.Called
+
+
+class D(pick()):
+    def step(self):
+        return "call"
+
+
+class E(Measured, Sized):
+    pass
+
+
+print(A().run())
+print(B().run())
+print(C().run())
+print(D().run())
+print(E().run())
+'''
+
+
+def test_every_base_spelling_overrides_the_method_its_base_calls(tmp_path):
+    """3.3.3.1 and 8.8: a base class is whatever its expression evaluates to.
+
+    ``shapes`` is compiled without the subclasses in sight. Each ``run`` called
+    the base's own method directly, because the classes deriving through a
+    subscript, an assigned name or a call were not counted as subclasses, and
+    ``E`` takes ``size`` from a class that ``Sized`` does not know.
+    """
+    from pcc.frontends.python.pipeline import compile_python
+
+    (tmp_path / "shapes.py").write_text(BASE_SHAPES, encoding="utf-8")
+    source = tmp_path / "main.py"
+    source.write_text(BASE_SHAPES_MAIN, encoding="utf-8")
+    expected = _cpython(source, tmp_path)
+    assert expected == ["subscripted name", "subscripted attribute", "assigned name", "call", "3"]
+    executable = tmp_path / "main"
+    compile_python(str(source), str(executable), ir_scaffold_mode="on", backend="self")
+    result = _run(executable)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == expected
+
+
+def test_overrides_reach_bases_named_by_a_subscript_another_branch_or_at_run_time():
+    from pcc.frontends.python.codegen.class_override_index import (
+        SUBSCRIPTED_BASE_NAMES,
+        build_export_method_overrides,
+    )
+
+    def record(owner, bases, methods, subscripted=(), run_time=False):
+        return {"kind": "class", "owning_module": owner, "base_names": tuple(bases),
+                SUBSCRIPTED_BASE_NAMES: tuple(subscripted), "runtime_layout": run_time,
+                "methods": tuple({"name": name} for name in methods)}
+
+    exports = {
+        "abc": {
+            "Sized": record("abc", (), ("__len__",)),
+            "Sequence": record("abc", ("Sized",), ("index",)),
+            "MutableSequence": record("abc", ("Sequence",), ("insert", "append")),
+            "MutableMapping": record("abc", (), ("update", "__getitem__")),
+        },
+        "m": {
+            "Base": record("m", (), ("__len__", "__getitem__"), subscripted=("Sequence",)),
+            "Rep": record("m", (), ("insert",), subscripted=("Base", "MutableSequence")),
+            # typing.MutableMapping is no class of typing.
+            "Table": record("m", ("typing.MutableMapping",), ("__getitem__",)),
+            "Plain": record("m", (), ("helper",)),
+            "Open": record("m", (), ("update", "helper", "other"), run_time=True),
+        },
+    }
+    overrides = build_export_method_overrides(exports)
+    # Rep defines insert and takes __len__ from Base, ahead of MutableSequence.
+    assert overrides["abc.MutableSequence"] == {"insert", "__len__"}
+    assert overrides["abc.Sequence"] == {"insert", "append", "__len__", "__getitem__"}
+    assert overrides["m.Base"] == {"insert"}
+    # Open may derive from any class; only names a class resolves matter to it.
+    assert overrides["abc.MutableMapping"] == {"__getitem__", "update"}
+    assert overrides["m.Plain"] == {"helper"}
+    assert "other" not in overrides.get("abc.Sized", ())
