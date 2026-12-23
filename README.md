@@ -68,7 +68,21 @@ show the latest validation.
 
 ## Install
 
-With Git and [uv](https://docs.astral.sh/uv/):
+Install the released compilers with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install python-cc
+```
+
+This puts two commands on your `PATH`: `pcc`, which runs on CPython, and
+`pcc1`, the native compiler. There are wheels for macOS arm64, Linux x86_64,
+Linux arm64 and Windows x86_64. Each one contains the compiled runtime, so the
+first compilation does not have to build it. `uv tool upgrade python-cc`
+installs a later release.
+
+### From a checkout
+
+To work on pcc or use the latest source, install Git and uv, then run:
 
 ```bash
 git clone https://github.com/allstoalls/pcc.git
@@ -81,15 +95,33 @@ pcc needs Python 3.13 or newer; uv uses the version pinned in
 `.python-version`. If a command reports a locale or encoding error, see
 [locale troubleshooting](docs/developer-reference.md#locale-troubleshooting).
 
-Use the source checkout for now. The [PyPI package](https://pypi.org/project/python-cc/)
-`python-cc` 0.1.7 is an older design that depends on LLVM and does not match
-this page. Version 0.1.8 is
-[being prepared](https://github.com/allstoalls/pcc/issues/186).
+On macOS and Linux, one more command builds `pcc1` from the checkout and
+installs it as `~/.local/bin/pcc1`:
+
+```bash
+uv run python scripts/install_pcc1_toolchain.py --from-source .
+```
+
+It builds the compiler, has that compiler build itself, and compiles a test
+program before it installs anything. An existing command is never replaced.
+To upgrade, prepare the new version first, then switch to it with the
+`installation` path that the first command prints:
+
+```bash
+uv run python scripts/install_pcc1_toolchain.py --from-source . --stage-only
+uv run python scripts/install_pcc1_toolchain.py --activate INSTALLATION
+```
+
+The switch is atomic and keeps the previous version. It prints a transaction
+that `--rollback` takes to go back. `--promote` also switches, but it refuses a
+version without a complete set of test results. The
+[toolchain guide](docs/developer-reference.md#one-installed-compiler-for-multiple-projects)
+explains both.
 
 ## Quick start
 
-Run these from the source checkout on macOS arm64 or Linux x86_64.
-`uv run pcc` and `uv run python -m pcc` are the same command.
+These commands use the source checkout. With the released package, leave out
+`uv run`; `pcc1` takes the same arguments as `pcc`.
 
 ### Compile Python
 
@@ -107,8 +139,8 @@ uv run pcc square.py -o square
 ./square               # 49
 ```
 
-The first compilation also builds pcc's runtime, which takes several minutes
-on a busy or slower machine. Later compilations reuse it.
+From a checkout, the first compilation also builds pcc's runtime, which takes
+several minutes on a busy or slower machine. Later compilations reuse it.
 
 Without `-o`, pcc compiles and runs the program in one step. `--emit-llvm=PATH`
 writes the IR instead of an executable. See
