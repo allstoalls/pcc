@@ -526,6 +526,22 @@ def py_int_from_bytes_signed(bytes_obj, byteorder, is_signed: int):
         converted = _int_from_bytes_leased_base(copied, big, is_signed)
         py_decref(copied)
         return converted
+    if not ptr_is_null(bytes_obj) and ptr_is_null(_int_bytes_like_base(bytes_obj)):
+        # Anything else goes through bytes(), as CPython's PyObject_Bytes:
+        # an iterable of ints, a buffer, an object with __bytes__. An int is
+        # not a length here, and a str has no encoding.
+        if is_tagged_int(bytes_obj) or load_i32(bytes_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_INT:
+            _raise_int_bytes(3, cstr("cannot convert 'int' object to bytes"))
+            return null()
+        if load_i32(bytes_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+            _raise_int_bytes(3, cstr("cannot convert 'str' object to bytes"))
+            return null()
+        copied = py_bytes_from_obj(bytes_obj)
+        if ptr_is_null(copied):
+            return null()
+        converted = _int_from_bytes_leased_base(copied, big, is_signed)
+        py_decref(copied)
+        return converted
     base_slot = stack_alloc(8)
     store_ptr(base_slot, 0, null())
     base_handle = pcc_gc_scheduler_root_register_handle(base_slot)

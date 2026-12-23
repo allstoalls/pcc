@@ -104,6 +104,13 @@ def _is_coroutine(value):
     return load_i32(value, 8) == 20
 
 
+def iscoroutinefunction(func):
+    """Whether ``func`` is an ``async def`` function: its code has the
+    CO_COROUTINE flag."""
+    code = getattr(func, "__code__", None)
+    return code is not None and (code.co_flags & 0x0080) != 0
+
+
 # A stream read step returns this when its fd has no data yet.
 _WOULD_BLOCK = object()
 
@@ -2023,7 +2030,7 @@ class _Loop:
 
     def add_signal_handler(self, sig, callback, *args):
         """Call callback(*args) from the loop when the signal arrives."""
-        if _is_coroutine(callback):
+        if _is_coroutine(callback) or iscoroutinefunction(callback):
             raise TypeError('coroutines cannot be used with add_signal_handler()')
         if _sys.platform == 'win32':
             raise NotImplementedError
