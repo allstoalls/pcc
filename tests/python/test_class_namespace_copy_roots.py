@@ -68,6 +68,8 @@ class NamespaceMemory(DictMemory):
             'py_list_append_from_slots': self.append_from_slots,
             # These classes have no builtin base, so no flag to mark.
             '_class_mark_builtin_roles': lambda cls: None,
+            # None of them defines __eq__, which would clear __hash__.
+            '_class_new_clear_hash': lambda cls: 0,
         })
         for file, prefixes, names in (
             ('py_protocol_runtime.py', (), {'py_dict_storage_slots'}),

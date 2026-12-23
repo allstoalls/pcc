@@ -56,6 +56,8 @@ class _C3Memory(_Memory):
             "py_iter_adapter_class_kind":lambda _cls:0,
             # A program's class is a collectable container (py_class_new).
             "py_gc_track":self.tracked.append,
+            # The list of live classes is not part of this model.
+            "_class_list_add":lambda _cls:0,
         })
         parsed=ast.parse(PORT.read_text(),filename=str(PORT))
         functions=[node for node in parsed.body if isinstance(node,ast.FunctionDef)

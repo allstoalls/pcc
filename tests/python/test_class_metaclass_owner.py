@@ -55,6 +55,8 @@ class RelationMemory:
             py_decref=self.release,
             free=lambda value: self.events.append(('free_payload', value)),
             _bump_class_attr_cache_epoch=lambda: self.events.append(('invalidate_cache', self.owner)),
+            # The list of live classes is not part of this model.
+            _class_list_remove=lambda owner: None,
             pcc_gc_free_object_memory=lambda value: self.events.append(('free_class', value)),
             abi_constant=ABI_CONSTANTS.__getitem__,
             pcc_capi_is_cext_type_tag=lambda tag: 0,

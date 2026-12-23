@@ -61,6 +61,7 @@ from pcc.unsafe import (
     define_global_ptr_null,
     f32_narrow,
     f64_bits,
+    free,
     global_load_ptr,
     global_store_ptr,
     i64_to_float,
@@ -72,6 +73,7 @@ from pcc.unsafe import (
     load_ptr,
     logical_shift_left_i64,
     logical_shift_right_i64,
+    malloc,
     memcpy,
     memmove,
     null,
@@ -97,8 +99,6 @@ pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_memoryview_free_owned_buffer = extern("pcc_memoryview_free_owned_buffer", (c_ptr,), c_void)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
-py_mem_alloc = extern("py_mem_alloc", (c_int64,), c_ptr)
-py_mem_free = extern("py_mem_free", (c_ptr,), c_void)
 py_bytearray_view_export = extern("py_bytearray_view_export", (c_ptr, c_int64), c_void)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
@@ -1287,13 +1287,13 @@ def _assign_slice(view, key, value) -> int:
             memmove(into, from_, count * itemsize)
     elif count > 0:
         # The two may overlap in any pattern: copy through a private block.
-        block = py_mem_alloc(count * itemsize)
+        block = malloc(count * itemsize)
         if ptr_is_null(block) != 0:
             status = _fail(_EXC_MEMORY_ERROR, cstr("memoryview: out of memory"))
         else:
             _copy_strided(block, itemsize, from_, source_stride, count, itemsize)
             _copy_strided(into, target_stride, block, itemsize, count, itemsize)
-            py_mem_free(block)
+            free(block)
     py_decref(part)
     return status
 

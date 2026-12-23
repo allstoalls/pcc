@@ -113,6 +113,10 @@ class _DecoderModel(BufferModel):
             py_unicode_encode_error=self.encode_error,
             # The operand TypeError names no type here; its code is checked.
             py_obj_type_name=lambda value: None,
+            # No operand is an instance of a bytes subclass.
+            py_bytes_payload=lambda value: None,
+            py_str_payload=lambda value: value if isinstance(value, tuple)
+                and value[0].tag == abi.PY_TYPE_STR else None,
             py_raise_type_named_error=lambda prefix, value, suffix: self.raise_owned(
                 self.error(3, prefix + suffix)),
             i64=int,

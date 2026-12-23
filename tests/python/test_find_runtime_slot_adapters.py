@@ -89,7 +89,7 @@ class FindMemory(str_support.StringMemory):
             "_utf8_codepoint_count", "_str_cp_len",
             "_utf8_byte_offset_for_codepoint", "py_str_find_range",
         })
-        _load_functions(self.ns, "py_class.py", {"py_bytes_payload"})
+        _load_functions(self.ns, "py_class.py", {"py_bytes_payload", "_is_c_object"})
         _load_functions(self.ns, "py_obj_stubs.py", {
             "_type_of", "_bytes_data", "_bytearray_length_exact", "py_bytes_len", "py_bytes_find_range",
         }, constants=("_BUFFER_BYTES",))

@@ -76,6 +76,8 @@ class _IntTextModel:
             "py_int_mul": self.multiply, "py_int_add": lambda a, b: a + b,
             "py_incref": lambda _obj: None, "py_decref": lambda _obj: None,
             "py_obj_truthy": bool,
+            # No operand is an instance of a str or bytes subclass.
+            "py_str_payload": lambda _value: None, "py_bytes_payload": lambda _value: None,
             "py_int_to_i64": self.to_i64, "py_obj_index": self.index,
             "py_exc_new": self.exception, "py_raise_owned": self.raise_owned,
             "py_err_occurred": lambda: int(self.error is not None),

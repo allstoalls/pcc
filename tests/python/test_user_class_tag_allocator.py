@@ -197,9 +197,11 @@ def test_class_dealloc_frees_the_owned_name():
         free=lambda address: events.append(('free', address)),
         _bump_class_attr_cache_epoch=lambda: None,
         pcc_class_retire_metaclass=lambda value: None,
+        _class_list_remove=lambda value: events.append(('unlist', value)),
         pcc_gc_free_object_memory=lambda value: events.append(('object', value)),
     )
     _load(CLASS_SOURCE, ('py_class_dealloc',), env)
     env['py_class_dealloc'](1024)
+    assert events[0] == ('unlist', 1024)
     assert events.count(('free', NAME)) == 1
     assert events[-1] == ('object', 1024)
