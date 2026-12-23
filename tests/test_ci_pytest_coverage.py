@@ -84,6 +84,7 @@ def test_workflow_runs_each_shard_once_per_platform(tmp_path):
     assert {row["platform"] for row in rows if row["marker"] == "integration"} == {"macos-arm64"}
 
 
+@pytest.mark.xdist_group(name="ci_marker_pytest_fixtures")
 def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     corpus = tmp_path / "corpus"
     (corpus / "tests").mkdir(parents=True)
