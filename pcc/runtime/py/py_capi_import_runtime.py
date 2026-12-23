@@ -83,36 +83,6 @@ define_global_i64("Py_Version", _CAPI_VERSION)
 define_global_ptr_null("pcc_capi_sys_module")
 
 
-def _not_found_message(name) -> c_ptr:
-    # "PCC-PYEXT-IMPORT-001 [pcc-native/no-libpython] module not found: <name>"
-    prefix = cstr("PCC-PYEXT-IMPORT-001 [pcc-native/no-libpython] module not found: ")
-    plen = strlen(prefix)
-    nlen = strlen(name)
-    buf = malloc(plen + nlen + 1)
-    if ptr_is_null(buf):
-        return null()
-    memcpy(buf, prefix, plen)
-    memcpy(ptr_add(buf, plen), name, nlen)
-    store_i8(buf, plen + nlen, 0)
-    return buf
-
-
-def _python_not_found_message(name) -> c_ptr:
-    prefix = cstr("No module named '")
-    suffix = cstr("'")
-    plen = strlen(prefix)
-    nlen = strlen(name)
-    slen = strlen(suffix)
-    buf = malloc(plen + nlen + slen + 1)
-    if ptr_is_null(buf):
-        return null()
-    memcpy(buf, prefix, plen)
-    memcpy(ptr_add(buf, plen), name, nlen)
-    memcpy(ptr_add(buf, plen + nlen), suffix, slen)
-    store_i8(buf, plen + nlen + slen, 0)
-    return buf
-
-
 def _set_module_value(module, name, value) -> int:
     if ptr_is_null(value):
         return -1
@@ -225,21 +195,19 @@ def PyImport_ImportModule(name) -> c_ptr:
     if ptr_is_null(name) or load_i8(name, 0) == 0:
         py_raise_owned(py_exc_new(2, cstr("empty module name")))  # PY_EXC_VALUEERROR
         return null()
-    module = py_native_extension_import_by_name(name)
-    if ptr_is_null(module) and py_err_occurred() == 0:
-        module = py_compiled_module_import_by_name(name)
+    module = _import_by_name(name)
     if ptr_is_null(module) and py_err_occurred() == 0 and _cstr_is(name, cstr("sys")) != 0:
         module = _capi_sys_module()
     if ptr_is_null(module) and py_err_occurred() == 0:
-        message = _not_found_message(name)
-        if ptr_is_null(message):
-            py_raise_owned(
-                py_exc_new(7, cstr("PCC-PYEXT-IMPORT-001 module not found"))
-            )
-        else:
-            exc = py_exc_new(7, message)
-            free(message)
-            py_raise_owned(exc)
+        _raise_not_found(name)
+    return module
+
+
+def _import_by_name(name) -> c_ptr:
+    """NEW module, or NULL: with an exception unless nothing has the name."""
+    module = py_native_extension_import_by_name(name)
+    if ptr_is_null(module) and py_err_occurred() == 0:
+        module = py_compiled_module_import_by_name(name)
     return module
 
 
@@ -251,6 +219,7 @@ py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_raise_module_not_found = extern("py_raise_module_not_found", (c_ptr, c_ptr), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
@@ -344,6 +313,36 @@ def _join_text(left, middle, right) -> c_ptr:
     return text
 
 
+def _raise_not_found(name) -> None:
+    """The error of a failed import of ``name``. CPython imports the packages
+    of a dotted name first, so the error names the first one that is missing."""
+    part = _join_text(name, cstr(""), cstr(""))
+    if ptr_is_null(part):
+        return
+    index: int = 0
+    while load_i8(name, index) != 0:
+        if load_i8(name, index) == 46:
+            store_i8(part, index, 0)
+            package = _import_by_name(part)
+            if ptr_is_null(package):
+                if py_err_occurred() == 0:
+                    py_raise_module_not_found(part, null())
+                free(part)
+                return
+            search = _module_attr(package, cstr("__path__"))
+            py_decref(package)
+            if ptr_is_null(search):
+                if py_err_occurred() == 0:
+                    py_raise_module_not_found(name, part)
+                free(part)
+                return
+            py_decref(search)
+            store_i8(part, index, 46)
+        index += 1
+    free(part)
+    py_raise_module_not_found(name, null())
+
+
 def _import_submodule(module, module_name, item) -> int:
     """Import ``module_name.item`` when ``module`` has no such attribute."""
     if is_tagged_int(item) or py_type_of(item) != PY_TYPE_STR:
@@ -363,9 +362,7 @@ def _import_submodule(module, module_name, item) -> int:
     full = _join_text(module_name, cstr("."), py_str_utf8(item))
     if ptr_is_null(full):
         return -1
-    child = py_native_extension_import_by_name(full)
-    if ptr_is_null(child) and py_err_occurred() == 0:
-        child = py_compiled_module_import_by_name(full)
+    child = _import_by_name(full)
     free(full)
     if ptr_is_null(child):
         # A name that is no submodule is the importing statement's error.
@@ -541,19 +538,10 @@ def _builtin_import_body(slots) -> int:
         py_raise_owned(py_exc_new(2, cstr("module name contains a null character")))
         return -1
     # The name's owning slot also keeps its borrowed UTF-8 buffer alive.
-    # Python-level __import__ retains its ModuleNotFoundError diagnostic.
-    store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, py_native_extension_import_by_name(cname))
-    if ptr_is_null(load_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE)) and py_err_occurred() == 0:
-        store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, py_compiled_module_import_by_name(cname))
+    store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, _import_by_name(cname))
     if ptr_is_null(load_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE)):
         if py_err_occurred() == 0:
-            message = _python_not_found_message(cname)
-            if ptr_is_null(message):
-                py_raise_owned(py_exc_new(21, cstr("module not found")))
-            else:
-                exc = py_exc_new(21, message)
-                free(message)
-                py_raise_owned(exc)
+            _raise_not_found(cname)
         return -1
     fromlist = load_ptr(slots, _IMPORT_FROMLIST * C_POINTER_SIZE)
     fromlist_count: int = 0

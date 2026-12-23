@@ -124,6 +124,8 @@ pcc_gc_load_ptr  = extern("pcc_gc_load_ptr",  (c_ptr, c_ptr),           c_ptr)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_user_iter_dispatch = extern("py_user_iter_dispatch", (c_ptr,),       c_ptr)
 py_user_next_dispatch = extern("py_user_next_dispatch", (c_ptr,),       c_ptr)
+pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
+PySequence_Check = extern("PySequence_Check", (c_ptr,), c_int32)
 pcc_capi_is_cext_type_tag = extern(
     "pcc_capi_is_cext_type_tag", (c_int64,), c_int64
 )
@@ -1947,7 +1949,27 @@ def _reversed_of(seq):
         # CPython: a __reversed__ member answers (None: not reversible);
         # without one, any type with __getitem__ is a sequence.
         state: int = 0
-        if user != 0:
+        if pcc_capi_is_cext_type_tag(tag) != 0:
+            # A C type: its own __reversed__, else its sq_item.
+            method = pcc_capi_special_bound(seq, cstr("__reversed__"))
+            if ptr_is_null(method) == 0 and ptr_eq(method, global_load_ptr("py_None")) == 0:
+                py_decref(source)
+                call_args = py_tuple_new(0)
+                answer = null()
+                if ptr_is_null(call_args) == 0:
+                    answer = py_obj_call(method, call_args, null())
+                    py_decref(call_args)
+                py_decref(method)
+                return answer
+            if ptr_is_null(method) == 0:
+                py_decref(method)
+                state = 2
+            elif py_err_occurred() != 0:
+                py_decref(source)
+                return null()
+            elif PySequence_Check(seq) == 0:
+                state = 2
+        elif user != 0:
             state = py_obj_special_state(seq, cstr("__reversed__"))
         if state == 1:
             py_decref(source)
@@ -1956,7 +1978,8 @@ def _reversed_of(seq):
             return py_user_special_dispatch(
                 seq, cstr("__reversed__"), null(), null(), 0, 0, null(), handled,
             )
-        if state == 0 and (user == 0 or py_obj_special_present(seq, cstr("__getitem__")) == 0):
+        if (state == 0 and pcc_capi_is_cext_type_tag(tag) == 0
+                and (user == 0 or py_obj_special_present(seq, cstr("__getitem__")) == 0)):
             state = 2
         if state == 2:
             # __reversed__ = None, or neither __reversed__ nor a sequence.

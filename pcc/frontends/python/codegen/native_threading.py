@@ -363,14 +363,11 @@ class NativeThreadingLoweringMixin:
                 self.runtime["py_threading_thread_new"], operands,
                 name=self._fresh("threading.Thread"),
             )
-            result_root = self._enter_container_temp_root(result, self._fresh("thread.result"))
+            result_root = self._extern_enter_root(result, True, "thread.result")
             self._release_rooted_pcc_lifetimes(roots)
-            result = self.builder.call(
-                self.runtime["pcc_gc_load_ptr"],
-                [ir.Constant(_CSTR, None), self._as_gc_ptr(result_root)],
-                name=self._fresh("thread.result.current"),
-            )
-            self._leave_container_temp_root(result_root)
+            # The take is the last instruction: a call on the new thread
+            # publishes the value into its own root right after it.
+            result = self._extern_take_root(result_root)
             self._note_owned_object_value(result)
             return result
         return None

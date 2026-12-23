@@ -479,6 +479,35 @@ def _restore_pending_exception(host, slot):
     host.builder.call(swap, [host._as_gc_ptr(slot)])
 
 
+def _leave_with_raised(host, span, open_dead_continuation=False) -> None:
+    """Give the pending exception this frame and go to the handler.
+
+    ``open_dead_continuation`` leaves the block after it for more code."""
+    frame_exc = host.builder.call(
+        host.runtime["py_current_exception"],
+        [],
+        name=host._fresh("raise.frame.exc"),
+    )
+    host._emit_exception_frame(frame_exc, span)
+    err_target = host._current_try_err_block()
+    if err_target is None:
+        err_target = host._ensure_fn_err_exit()
+    host.builder.branch(err_target)
+    cont = host.current_function.append_basic_block(name=host._fresh("raise.cont"))
+    host.builder.position_at_end(cont)
+    if not open_dead_continuation:
+        host.builder.unreachable()
+
+
+def emit_module_not_found(host, module_name: str, span) -> None:
+    """Raise ModuleNotFoundError for ``module_name``, whose ``name`` it holds."""
+    host.builder.call(
+        host.runtime["py_raise_module_not_found"],
+        [host._pooled_cstr_ptr(module_name, ".import.missing"), ir.Constant(_CSTR, None)],
+    )
+    _leave_with_raised(host, host._error_site_span(span))
+
+
 class ExceptionLoweringMixin:
     def _begin_handled_exception_scope(self, exception_slot, preserve=False):
         visible = exception_slot
@@ -1200,22 +1229,7 @@ class ExceptionLoweringMixin:
         )
         self.builder.call(self.runtime["py_raise"], [exc])
         self._gc_release(exc)  # TLS retained the NEW constructor result.
-        frame_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("raise.frame.exc"),
-        )
-        self._emit_exception_frame(frame_exc, span)
-        err_target = self._current_try_err_block()
-        if err_target is None:
-            err_target = self._ensure_fn_err_exit()
-        self.builder.branch(err_target)
-        cont = self.current_function.append_basic_block(
-            name=self._fresh("raise.cont"),
-        )
-        self.builder.position_at_end(cont)
-        if not open_dead_continuation:
-            self.builder.unreachable()
+        _leave_with_raised(self, span, open_dead_continuation)
 
     def _emit_attribute_error_if_null(
         self,

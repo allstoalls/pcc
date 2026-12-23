@@ -109,7 +109,9 @@ def test_reader_of_an_unprovided_import_stays_native(source, path, module, funct
     for name, body in functions.items():
         assert "strict.nolib.stub:" not in body, name
         assert not re.search(r"\bcall [^\n]*@py_cpy_", body), (name, body)
-    assert "No module named " + repr(missing) + "\0" in _c_strings(text)
+    # The runtime makes the message: py_raise_module_not_found.
+    assert missing + "\0" in _c_strings(text)
+    assert re.search(r"\bcall [^\n]*@py_raise_module_not_found\(", text)
     reader = [
         body for name, body in functions.items()
         if name.endswith("_" + function)

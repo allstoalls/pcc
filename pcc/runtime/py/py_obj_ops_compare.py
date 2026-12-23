@@ -648,14 +648,12 @@ def py_obj_abs(o):
     if tag == PY_TYPE_COMPLEX:
         return py_complex_abs(o)
     if pcc_capi_is_cext_type_tag(tag) != 0:
+        # nb_absolute alone decides: an __abs__ further along the MRO of a
+        # type that takes its number table from another base does not count.
         magnitude = pcc_capi_cext_unary_number(o, 64)
         if ptr_is_null(magnitude) == 0 or py_err_occurred() != 0:
             return magnitude
-        # abs() reads a C type's nb_absolute and nothing else. A type below
-        # str has no number slots of a second base, whose __abs__ a lookup
-        # along the MRO would still find.
-        return _abs_operand_error(o)
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+    elif tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
         r = py_user_abs_dispatch(o)
         if ptr_is_null(r) == 0:
             return r

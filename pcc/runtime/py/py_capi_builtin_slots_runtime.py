@@ -223,6 +223,12 @@ def pcc_capi_held_value(o, kind: int) -> c_ptr:
     return pcc_gc_load_ptr(o, ptr_add(o, 32))
 
 
+@c_abi_typed_export("pcc_capi_held_slot", "ptr", ("ptr",))
+def pcc_capi_held_slot(o) -> c_ptr:
+    """The slot in which pcc_capi_held_value finds the text of ``o``."""
+    return ptr_add(o, 32)
+
+
 def _rank(value) -> int:
     """1 int or bool, 2 float, 3 complex, 0 for anything else."""
     if ptr_is_null(value):

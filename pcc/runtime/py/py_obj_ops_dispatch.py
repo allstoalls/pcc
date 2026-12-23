@@ -62,6 +62,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_SET,
     PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
+    PY_TYPE_THREAD,
     PY_TYPE_THREAD_CONDITION,
     PY_TYPE_THREAD_EVENT,
     PY_TYPE_THREAD_LOCK,
@@ -273,6 +274,9 @@ py_threading_semaphore_acquire_args = extern(
 py_threading_semaphore_release_args = extern(
     "py_threading_semaphore_release_args", (c_ptr, c_ptr), c_int64
 )
+py_threading_thread_start = extern("py_threading_thread_start", (c_ptr,), c_int64)
+py_threading_thread_join_args = extern("py_threading_thread_join_args", (c_ptr, c_ptr), c_int64)
+py_threading_thread_is_alive = extern("py_threading_thread_is_alive", (c_ptr,), c_int64)
 py_threading_event_wait_args = extern(
     "py_threading_event_wait_args", (c_ptr, c_ptr), c_int64
 )
@@ -4006,6 +4010,9 @@ _SYNC_IS_SET = 6
 _SYNC_WAIT = 7
 _SYNC_NOTIFY = 8
 _SYNC_NOTIFY_ALL = 9
+_SYNC_START = 10
+_SYNC_JOIN = 11
+_SYNC_IS_ALIVE = 12
 
 
 def _py_sync_rc_bool(rc: int):
@@ -4021,6 +4028,14 @@ def _py_sync_rc_bool(rc: int):
 def _py_sync_invoke(o, op: int):
     tag: int = load_i32(o, 8)
     none = global_load_ptr("py_None")
+    if tag == PY_TYPE_THREAD:
+        if op == _SYNC_START:
+            if py_threading_thread_start(o) != 0:
+                return null()
+            return none
+        if py_threading_thread_is_alive(o) != 0:
+            return global_load_ptr("py_True")
+        return global_load_ptr("py_False")
     if tag == PY_TYPE_THREAD_SEMAPHORE:
         if op == _SYNC_ACQUIRE:
             return _py_sync_rc_bool(py_threading_semaphore_acquire(o))
@@ -4149,6 +4164,27 @@ def _py_sync_wait_entry(captures, args):
     return result
 
 
+def _py_thread_start_entry(captures, args):
+    return _py_sync_call_captured(captures, _SYNC_START)
+
+
+def _py_thread_is_alive_entry(captures, args):
+    return _py_sync_call_captured(captures, _SYNC_IS_ALIVE)
+
+
+def _py_thread_join_entry(captures, args):
+    o = _py_sync_captured(captures)
+    if ptr_is_null(o):
+        return null()
+    timeout = py_tuple_get(args, 0)
+    rc: int = py_threading_thread_join_args(o, timeout)
+    py_decref(timeout)
+    py_decref(o)
+    if rc != 0:
+        return null()
+    return global_load_ptr("py_None")
+
+
 def _py_sync_notify_entry(captures, args):
     return _py_sync_call_captured(captures, _SYNC_NOTIFY)
 
@@ -4215,13 +4251,21 @@ def _py_sync_signature_captures(captures, count: int, first, first_len: int, fir
 
 
 def _py_condition_wait_captures(captures):
-    # wait(timeout=None) / Event.wait(timeout=None): one bound argument.
+    # wait(timeout=None) and Thread.join(timeout=None): one bound argument.
     return _py_sync_signature_captures(
         captures, 1, cstr("timeout"), 7, global_load_ptr("py_None"), null(), 0, null()
     )
 
 
 def _py_sync_method_op(tag: int, name) -> int:
+    if tag == PY_TYPE_THREAD:
+        if strcmp(name, cstr("start")) == 0:
+            return _SYNC_START
+        if strcmp(name, cstr("join")) == 0:
+            return _SYNC_JOIN
+        if strcmp(name, cstr("is_alive")) == 0:
+            return _SYNC_IS_ALIVE
+        return -1
     if tag != PY_TYPE_THREAD_EVENT:
         if _cstr_is_dunder_enter(name) != 0:
             return _SYNC_ENTER
@@ -4265,7 +4309,7 @@ def _py_sync_method_bound(o, tag: int, name):
         semaphore_call = 1
     wrapped = null()
     wrap: int = 0
-    if (tag == PY_TYPE_THREAD_CONDITION or tag == PY_TYPE_THREAD_EVENT) and op == _SYNC_WAIT:
+    if op == _SYNC_WAIT or op == _SYNC_JOIN:
         wrapped = _py_condition_wait_captures(captures)
         wrap = 1
     elif semaphore_call != 0 and op == _SYNC_ACQUIRE:
@@ -4306,6 +4350,12 @@ def _py_sync_method_bound(o, tag: int, name):
         fn = py_func_new_bound(_py_sync_is_set_entry, captures, cstr("is_set"), o)
     elif op == _SYNC_WAIT:
         fn = py_func_new_bound(_py_sync_wait_entry, captures, cstr("wait"), o)
+    elif op == _SYNC_START:
+        fn = py_func_new_bound(_py_thread_start_entry, captures, cstr("start"), o)
+    elif op == _SYNC_JOIN:
+        fn = py_func_new_bound(_py_thread_join_entry, captures, cstr("join"), o)
+    elif op == _SYNC_IS_ALIVE:
+        fn = py_func_new_bound(_py_thread_is_alive_entry, captures, cstr("is_alive"), o)
     elif op == _SYNC_NOTIFY_ALL:
         fn = py_func_new_bound(_py_sync_notify_all_entry, captures, cstr("notify_all"), o)
     else:
@@ -5858,6 +5908,7 @@ def _py_obj_getattr_impl(o, name, fallback):
         tag == PY_TYPE_THREAD_SEMAPHORE
         or tag == PY_TYPE_THREAD_EVENT
         or tag == PY_TYPE_THREAD_CONDITION
+        or tag == PY_TYPE_THREAD
     ):
         sync_method = _py_sync_method_bound(o, tag, name)
         if ptr_is_null(sync_method) == 0:

@@ -294,10 +294,13 @@ def _pack_plan(byteorder: str, plan, value_count: int, values) -> bytes:
             else:
                 # CPython takes integers through __index__ only: a float or a
                 # str is an error, not a value to truncate or parse.
-                try:
-                    numeric = value if type(value) is int else _operator.index(value)
-                except TypeError as exc:
-                    raise error("required argument is not an integer") from exc
+                # An error that __index__ itself raises passes through.
+                if type(value) is int:
+                    numeric = value
+                elif hasattr(type(value), "__index__"):
+                    numeric = _operator.index(value)
+                else:
+                    raise error("required argument is not an integer")
                 parts.append(_pack_int(numeric, width, signed, byteorder))
     return b"".join(parts)
 
