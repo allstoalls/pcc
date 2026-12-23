@@ -216,6 +216,7 @@ py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
 py_dict_popitem = extern("py_dict_popitem", (c_ptr,), c_ptr)
+py_dict_take = extern("py_dict_take", (c_ptr, c_ptr), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_dict_setdefault_slots = extern("py_dict_setdefault_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_copy_copy = extern("py_copy_copy", (c_ptr,), c_ptr)
@@ -4673,14 +4674,13 @@ def _py_dict_pop_bound_entry(captures, args):
     if ptr_is_null(key) != 0:
         py_decref(d)
         return null()
-    out = py_dict_get(d, key)
-    if ptr_is_null(out) == 0:
-        py_dict_del(d, key)
-    elif nargs == 2:
-        out = py_tuple_get(args, 1)
-    else:
-        exc = py_exc_new_with_value(4, key)  # PY_EXC_KEYERROR
-        py_raise_owned(exc)
+    out = py_dict_take(d, key)
+    if ptr_is_null(out) != 0 and py_err_occurred() == 0:
+        if nargs == 2:
+            out = py_tuple_get(args, 1)
+        else:
+            exc = py_exc_new_with_value(4, key)  # PY_EXC_KEYERROR
+            py_raise_owned(exc)
     py_decref(key)
     py_decref(d)
     return out

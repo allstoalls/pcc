@@ -2749,6 +2749,7 @@ py_dict_get_default = extern("py_dict_get_default", (c_ptr, c_ptr, c_ptr), c_ptr
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_dict_popitem = extern("py_dict_popitem", (c_ptr,), c_ptr)
+py_dict_take = extern("py_dict_take", (c_ptr, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
@@ -9053,13 +9054,8 @@ def _dict_pop_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
                                                          _member_call_given(slots),
                                                          _member_call_keywords(slots)) == 0:
         key = _object_call_arg(slots, 0)
-        result = py_dict_get(storage, key)
-        if ptr_is_null(result) == 0:
-            py_dict_del(storage, key)
-            if py_err_occurred() != 0:
-                py_decref(result)
-                result = null()
-        elif py_err_occurred() == 0:
+        result = py_dict_take(storage, key)
+        if ptr_is_null(result) != 0 and py_err_occurred() == 0:
             if _member_call_given(slots) == 2:
                 result = _object_call_arg(slots, 1)
             else:

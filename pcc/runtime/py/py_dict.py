@@ -208,20 +208,45 @@ def _is_typed_receiver(o) -> int:
     return 1 if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START else 0
 
 
+def _alloc_indices(capacity: int, generation: int):
+    """``capacity`` empty index slots, then the generation of the tables.
+
+    Whatever replaces a dict's tables or starts them again (_rehash,
+    py_dict_clear) adds one to the generation. An operation that has released
+    the lock can so tell the tables it read from later ones, also when the
+    allocator put those at the same address. NULL when there is no memory.
+    """
+    indices = malloc(capacity * 8 + 8)
+    if ptr_is_null(indices) != 0:
+        return indices
+    i: int = 0
+    while i < capacity:
+        store_i64(indices, i * 8, -1)
+        i = i + 1
+    store_i64(indices, capacity * 8, generation)
+    return indices
+
+
+def _dict_same_tables_locked(d, indices, capacity: int, generation: int) -> int:
+    """1 while ``d`` has the tables an earlier transaction read."""
+    if ptr_eq(load_ptr(d, PYDICTOBJECT_INDICES_OFFSET), indices) == 0:
+        return 0
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) != capacity:
+        return 0
+    if load_i64(indices, capacity * 8) != generation:
+        return 0
+    return 1
+
+
 def _alloc_tables(d, capacity: int) -> int:
     # Returns 0 on success, -1 on alloc failure.
-    indices = malloc(capacity * 8)
+    indices = _alloc_indices(capacity, 0)
     if ptr_is_null(indices) != 0:
         return -1
     entries = malloc(capacity * DICTENTRY_SIZE)
     if ptr_is_null(entries) != 0:
         free(indices)
         return -1
-    # Init indices[] to PY_DICT_EMPTY (-1).
-    i: int = 0
-    while i < capacity:
-        store_i64(indices, i * 8, -1)
-        i = i + 1
     # entries[] is only read for 0..entries_used, so no init.
     store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
     store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, entries)
@@ -376,8 +401,9 @@ def _dict_table_lock(d) -> None:
     In container mode (GC0 and the count-free tracers, without the
     provenance probe) every transaction on ``d``'s indices, entries or
     counts holds this lock, readers and writers alike. A lookup, an eager
-    keys/values/items copy and a str/tagged-int set of an ordinary dict hold
-    it alone (_dict_read_lock, _dict_set_gc0_locked), so carriers working on
+    keys/values/items copy, a str/tagged-int set or delete, a popitem and the
+    clear of a small dict hold it alone when the dict is an ordinary one
+    (_dict_read_lock, _dict_set_needs_graph_lock), so carriers working on
     different dicts do not queue on the graph lock. Every other transaction
     takes the graph lock outside it, as before, which keeps a class
     namespace (_DICT_CLASS_NAMESPACE_FLAG) and a table replacement (_rehash)
@@ -429,7 +455,8 @@ def py_dict_mark_class_namespace(d) -> None:
 
 
 def _dict_set_needs_graph_lock(d) -> int:
-    """1 when a set of ``d`` must take the graph lock outside its table lock."""
+    """1 when a set, delete, popitem or clear of ``d`` must take the graph
+    lock outside its table lock."""
     if load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0:
         return 1
     if (atomic_load_i32(d, PYOBJECTHEADER_FLAGS_OFFSET, "acquire") & _DICT_CLASS_NAMESPACE_FLAG) != 0:
@@ -459,6 +486,7 @@ def _dict_insert_rooted_slot(
     indices,
     entries,
     capacity: int,
+    generation: int,
     entries_used: int,
     slot: int,
     hash_val: int,
@@ -487,9 +515,7 @@ def _dict_insert_rooted_slot(
         committed = -2
     elif _ptr_is_dict(d):
         if (
-            ptr_eq(load_ptr(d, PYDICTOBJECT_INDICES_OFFSET), indices) != 0
-            and ptr_eq(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), entries) != 0
-            and load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == capacity
+            _dict_same_tables_locked(d, indices, capacity, generation) != 0
             and load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) == entries_used
             and slot >= 0
             and slot < capacity
@@ -545,6 +571,7 @@ def _dict_replace_value_rooted_slot(
     indices,
     entries,
     capacity: int,
+    generation: int,
     slot: int,
     ix: int,
     hash_val: int,
@@ -568,9 +595,7 @@ def _dict_replace_value_rooted_slot(
     elif _ptr_is_dict(d):
         entry_off: int = ix * DICTENTRY_SIZE
         if (
-            ptr_eq(load_ptr(d, PYDICTOBJECT_INDICES_OFFSET), indices) != 0
-            and ptr_eq(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), entries) != 0
-            and load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == capacity
+            _dict_same_tables_locked(d, indices, capacity, generation) != 0
             and slot >= 0
             and slot < capacity
             and load_i64(indices, slot * 8) == ix
@@ -600,6 +625,7 @@ def _dict_del_rooted_slot(
     indices,
     entries,
     capacity: int,
+    generation: int,
     slot: int,
     ix: int,
     namespace_commit_context: int = 0,
@@ -626,9 +652,7 @@ def _dict_del_rooted_slot(
     elif _ptr_is_dict(d):
         entry_off: int = ix * DICTENTRY_SIZE
         if (
-            ptr_eq(load_ptr(d, PYDICTOBJECT_INDICES_OFFSET), indices) != 0
-            and ptr_eq(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), entries) != 0
-            and load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == capacity
+            _dict_same_tables_locked(d, indices, capacity, generation) != 0
             and slot >= 0
             and slot < capacity
             and load_i64(indices, slot * 8) == ix
@@ -648,6 +672,8 @@ def _dict_del_rooted_slot(
                 ptr_add(entries, entry_off + DICTENTRY_VALUE_OFFSET),
                 null(),
             )
+            if key_ok != 0:
+                _dict_mark_removed_locked(entries, ix)
             if key_ok != 0 and value_ok != 0:
                 store_i64(indices, slot * 8, -2)  # PY_DICT_TOMBSTONE
                 size: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET)
@@ -662,234 +688,380 @@ def _dict_del_rooted_slot(
     return committed
 
 
+def _dict_retain_locked(destination, source, plan, graph: int) -> int:
+    """Retain the entry field ``source`` into the empty ``destination``.
+
+    Returns 0 when it cannot: without the graph lock the count may be
+    contended or its object special, so the caller takes that lock. With it,
+    the caller finishes ``plan`` after the unlock.
+    """
+    if graph == 0:
+        return pcc_gc_try_init_ptr_locked(destination, source)
+    if pcc_gc_root_copy_owned_prepare_locked(destination, source, plan) < 0:
+        return 0
+    return 1
+
+
+def _dict_probe_lock(d, graph: int) -> None:
+    """Lock ``d``'s tables, with ``graph`` inside the graph lock."""
+    if graph != 0:
+        _dict_graph_table_lock(d)
+    else:
+        _dict_read_lock(d)
+
+
+def _dict_probe_unlock(d, graph: int) -> None:
+    if graph != 0:
+        _dict_graph_table_unlock(d)
+    else:
+        _dict_read_unlock(d)
+
+
+# What a probe found, for the commit that follows it.
+_DICT_FOUND_INDICES = 0
+_DICT_FOUND_ENTRIES = 1
+_DICT_FOUND_CAPACITY = 2
+_DICT_FOUND_GENERATION = 3
+_DICT_FOUND_USED = 4
+_DICT_FOUND_SLOT = 5
+_DICT_FOUND_ENTRY = 6
+_DICT_FOUND_COUNT = 7
+_DICT_PROBE_RAISED = -1
+_DICT_PROBE_CHANGED = -2
+_DICT_PROBE_NEEDS_GRAPH = -3
+_DICT_PROBE_NO_TABLES = -4
+
+
+def _dict_plain_key_eq_locked(a, b) -> int:
+    """Compare two unequal pointers without running user code: 1 or 0, or -1
+    when only py_obj_eq can tell.
+
+    It knows a str, a small int, and a tuple in which these and identical
+    objects decide. Such a tuple is the common key of the rooted operation;
+    comparing it in the transaction saves leaving and entering the lock.
+    """
+    if is_tagged_int(a) != 0 or is_tagged_int(b) != 0:
+        return 0 if is_tagged_int(a) == is_tagged_int(b) else -1
+    tag: int = load_i32(a, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET) != tag:
+        return -1
+    if tag == PY_TYPE_STR:
+        return py_str_eq(a, b)
+    if tag != PY_TYPE_TUPLE:
+        return -1
+    length: int = load_i64(a, PYTUPLEOBJECT_LEN_OFFSET)
+    if load_i64(b, PYTUPLEOBJECT_LEN_OFFSET) != length:
+        return -1
+    index: int = 0
+    while index < length:
+        offset: int = PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE
+        left = load_ptr(a, offset)
+        right = load_ptr(b, offset)
+        if ptr_eq(left, right) == 0:
+            if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
+                return -1
+            if is_tagged_int(left) != 0 or is_tagged_int(right) != 0:
+                return 0 if is_tagged_int(left) == is_tagged_int(right) else -1
+            if load_i32(left, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+                return -1
+            if load_i32(right, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+                return -1
+            if py_str_eq(left, right) == 0:
+                return 0
+        index = index + 1
+    return 1
+
+
+def _dict_mark_removed_locked(entries, ix: int) -> None:
+    """Note in the hash field of the removed entry ``ix`` where its run of
+    removed entries begins, as far as known, so that popitem can step over the
+    run at once. Every removed entry has such a note."""
+    start: int = ix
+    if ix > 0:
+        before = ptr_add(entries, (ix - 1) * DICTENTRY_SIZE)
+        if ptr_is_null(load_ptr(before, DICTENTRY_KEY_OFFSET)) != 0:
+            start = load_i64(before, DICTENTRY_HASH_OFFSET)
+    store_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET, start)
+
+
+def _dict_take_entry_locked(d, ix: int, taken) -> None:
+    """Remove entry ``ix`` from ``d``.
+
+    Its key and value move to taken[0] and taken[1]. The caller holds the
+    dict's table lock, and the graph lock where _dict_set_needs_graph_lock
+    says so. It releases the two references after the unlock, where a
+    finalizer may run.
+    """
+    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    entry = ptr_add(entries, ix * DICTENTRY_SIZE)
+    # The stored hash leads to the index slot that names the entry.
+    indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+    mask: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) - 1
+    perturb: int = load_i64(entry, DICTENTRY_HASH_OFFSET)
+    slot: int = perturb & mask
+    while load_i64(indices, slot * 8) != ix:
+        perturb = _perturb_shift5(perturb)
+        slot = (slot * 5 + perturb + 1) & mask
+    store_i64(indices, slot * 8, -2)  # PY_DICT_TOMBSTONE
+    store_ptr(taken, 0, load_ptr(entry, DICTENTRY_KEY_OFFSET))
+    store_ptr(taken, C_POINTER_SIZE, load_ptr(entry, DICTENTRY_VALUE_OFFSET))
+    store_ptr(entry, DICTENTRY_KEY_OFFSET, null())
+    store_ptr(entry, DICTENTRY_VALUE_OFFSET, null())
+    _dict_mark_removed_locked(entries, ix)
+    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) - 1)
+
+
+def _dict_probe_rooted(d, key, hash_val: int, found, result_slot, taken, graph: int) -> int:
+    """Look ``key`` up where an equality may run user code.
+
+    The tables are read only under the dict's read lock (with ``graph``, the
+    graph lock and the dict's), so growth in another carrier cannot free them
+    meanwhile. A user __eq__ runs without the lock on a retained key, and the
+    probe goes on only if its entry is still in place.
+
+    Returns 1 for a match and 0 when no entry matches; the answer was true at
+    one moment of the call. A negative result is one of the _DICT_PROBE_
+    codes, with nothing retained. Each of these may be NULL: ``result_slot``
+    gets the matching entry's value, retained. ``taken`` gets the entry
+    itself, removed in the same transaction (_dict_take_entry_locked).
+    ``found`` describes the tables and the slot to a commit, which checks
+    them again.
+    """
+    plan = stack_alloc(128)
+    candidate_slot = stack_alloc(C_POINTER_SIZE)
+    _dict_probe_lock(d, graph)
+    capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+    indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    if capacity <= 0 or ptr_is_null(indices) != 0 or ptr_is_null(entries) != 0:
+        _dict_probe_unlock(d, graph)
+        return _DICT_PROBE_NO_TABLES
+    generation: int = load_i64(indices, capacity * 8)
+    used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+    limit: int = used
+    mask: int = capacity - 1
+    perturb: int = hash_val
+    j: int = hash_val & mask
+    probes: int = 0
+    first_tombstone: int = -1
+    slot: int = -1
+    entry: int = -1
+    searching: int = 1
+    while searching != 0 and probes < capacity + 16:
+        ix: int = load_i64(indices, j * 8)
+        equal: int = 0
+        if ix == -1:
+            slot = j
+            searching = 0
+        elif ix == -2:
+            if first_tombstone < 0:
+                first_tombstone = j
+        elif ix >= 0 and ix < limit:
+            entry_off: int = ix * DICTENTRY_SIZE
+            entry_key = _entry_key(d, entries, entry_off)
+            if ptr_is_null(entry_key) == 0 and load_i64(entries, entry_off + DICTENTRY_HASH_OFFSET) == hash_val:
+                equal = 1
+                if ptr_eq(entry_key, key) == 0:
+                    equal = _dict_plain_key_eq_locked(entry_key, key)
+                if equal < 0:
+                    store_ptr(candidate_slot, 0, null())
+                    if _dict_retain_locked(
+                        candidate_slot, ptr_add(entries, entry_off + DICTENTRY_KEY_OFFSET), plan, graph
+                    ) == 0:
+                        _dict_probe_unlock(d, graph)
+                        if graph != 0:
+                            pcc_gc_store_root_plan_finish(plan)
+                        return _DICT_PROBE_NEEDS_GRAPH
+                    _dict_probe_unlock(d, graph)
+                    if graph != 0:
+                        pcc_gc_store_root_plan_finish(plan)
+                    candidate = load_ptr(candidate_slot, 0)
+                    equal = py_obj_eq(candidate, key)
+                    py_decref(candidate)
+                    if py_err_occurred() != 0:
+                        # A raising __eq__ answers 0. Treating that as "not
+                        # equal" would keep probing and, for d[k] = v, insert:
+                        # mutating the dict though the statement raises.
+                        return _DICT_PROBE_RAISED
+                    _dict_probe_lock(d, graph)
+                    # An entry's index slot names it until it is removed, and
+                    # no entry is used twice in one generation of the tables.
+                    if (
+                        _dict_same_tables_locked(d, indices, capacity, generation) == 0
+                        or load_i64(indices, j * 8) != ix
+                    ):
+                        _dict_probe_unlock(d, graph)
+                        return _DICT_PROBE_CHANGED
+                    limit = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+        if equal != 0:
+            slot = j
+            entry = ix
+            searching = 0
+        elif searching != 0:
+            perturb = _perturb_shift5(perturb)
+            j = (j * 5 + perturb + 1) & mask
+            probes = probes + 1
+    status: int = 0
+    if entry >= 0:
+        status = 1
+        if ptr_is_null(result_slot) == 0:
+            if _dict_retain_locked(
+                result_slot, ptr_add(entries, entry * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET), plan, graph
+            ) == 0:
+                status = _DICT_PROBE_NEEDS_GRAPH
+        elif ptr_is_null(taken) == 0:
+            _dict_take_entry_locked(d, entry, taken)
+    elif first_tombstone >= 0:
+        slot = first_tombstone
+    if ptr_is_null(found) == 0:
+        store_ptr(found, _DICT_FOUND_INDICES * 8, indices)
+        store_ptr(found, _DICT_FOUND_ENTRIES * 8, entries)
+        store_i64(found, _DICT_FOUND_CAPACITY * 8, capacity)
+        store_i64(found, _DICT_FOUND_GENERATION * 8, generation)
+        store_i64(found, _DICT_FOUND_USED * 8, used)
+        store_i64(found, _DICT_FOUND_SLOT * 8, slot)
+        store_i64(found, _DICT_FOUND_ENTRY * 8, entry)
+    _dict_probe_unlock(d, graph)
+    if entry >= 0 and graph != 0 and ptr_is_null(result_slot) == 0:
+        pcc_gc_store_root_plan_finish(plan)
+    return status
+
+
+_DICT_OP_GET = 0
+_DICT_OP_DELETE = 1
+_DICT_OP_SET = 2
+_DICT_OP_POP = 3
+
+
 def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_context: int = 0):
-    # mode 0: get, returning an owned value.  mode 1: delete.  mode 2: set -
-    # fresh insert or value replacement.  Modes 1 and 2 return null() and
-    # report through status_slot when it is non-null.
+    # Get returns an owned value.  Pop deletes and returns the removed value,
+    # owned.  Delete and set (a fresh insert or a value replacement) return
+    # null().  All but get report through status_slot when it is non-null: 1
+    # when done, -2 when the class namespace is no longer the class's.
     if ptr_is_null(status_slot) == 0:
         store_i64(status_slot, 0, 0)
-    dict_slot = stack_alloc(8)
-    key_slot = stack_alloc(8)
-    value_slot = stack_alloc(8)
-    candidate_slot = stack_alloc(8)
-    store_ptr(dict_slot, 0, d)
-    store_ptr(key_slot, 0, key)
-    store_ptr(value_slot, 0, value)
-    key = load_ptr(key_slot, 0)
     hash_val: int = py_obj_hash(key)
-    d = load_ptr(dict_slot, 0)
-    key = load_ptr(key_slot, 0)
     if py_err_occurred() != 0:
         py_hash_key_error(key, 1)
         return null()
 
-    result = null()
-    done: int = 0
+    dict_slot = stack_alloc(8)
+    key_slot = stack_alloc(8)
+    value_slot = stack_alloc(8)
+    store_ptr(dict_slot, 0, d)
+    store_ptr(key_slot, 0, key)
+    store_ptr(value_slot, 0, value)
+    found_space = stack_alloc(_DICT_FOUND_COUNT * 8)
+    result_space = stack_alloc(8)
+    taken_space = stack_alloc(2 * C_POINTER_SIZE)
+    found = null()
+    result_slot = null()
+    taken = null()
+    graph: int = 0
+    if mode == _DICT_OP_GET:
+        result_slot = result_space
+    elif mode == _DICT_OP_SET or namespace_commit_context != 0:
+        # A set may need room or a plan; a namespace delete also changes the
+        # class's method records. Their commits follow the probe.
+        found = found_space
+    else:
+        taken = taken_space
+        graph = _dict_set_needs_graph_lock(d)
     attempts: int = 0
-    # The probe reads the tables without a lock and the commit revalidates
-    # them under it, so an attempt fails only when another writer changed
-    # the dict meanwhile: retry until the operation completes. Giving up
-    # after a few attempts dropped a set (or reported a present key missing)
-    # with no error while other carriers kept inserting.
-    while done == 0:
+    # A commit checks what the probe found, so an attempt fails only when
+    # another writer changed the dict meanwhile: retry until the operation
+    # completes. Giving up after a few attempts dropped a set (or reported a
+    # present key missing) with no error while other carriers kept inserting.
+    while attempts < _DICT_OPERATION_ATTEMPT_LIMIT:
         attempts = attempts + 1
-        if attempts > _DICT_OPERATION_ATTEMPT_LIMIT:
-            py_runtime_error_if_unset(
-                cstr("dictionary operation"),
-                cstr("the dictionary changed during every attempt of the operation"),
-            )
-            return null()
-        d = load_ptr(dict_slot, 0)
-        key = load_ptr(key_slot, 0)
         if not _ptr_is_dict(d):
-            done = 1
-            continue
-        capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
-        indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
-        entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
-        entries_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-        if capacity <= 0 or ptr_is_null(indices) != 0 or ptr_is_null(entries) != 0:
-            done = 1
-            continue
-        mask: int = capacity - 1
-        perturb: int = hash_val
-        j: int = hash_val & mask
-        probes: int = 0
-        restart: int = 0
-        first_tombstone: int = -1
-        insert_slot: int = -1
-        mutated: int = 0
-        while probes < capacity + 16 and done == 0 and restart == 0:
-            ix: int = load_i64(indices, j * 8)
-            if ix == -1:
-                if first_tombstone >= 0:
-                    insert_slot = first_tombstone
-                else:
-                    insert_slot = j
-                done = 1
-            elif ix == -2:
-                if first_tombstone < 0:
-                    first_tombstone = j
-            elif ix >= 0 and ix < entries_used:
-                entry_off: int = ix * DICTENTRY_SIZE
-                entry_key = _entry_key(d, entries, entry_off)
-                entry_hash: int = load_i64(
-                    entries, entry_off + DICTENTRY_HASH_OFFSET
+            return null()
+        store_ptr(result_space, 0, null())
+        state: int = _dict_probe_rooted(d, key, hash_val, found, result_slot, taken, graph)
+        if state == _DICT_PROBE_RAISED or state == _DICT_PROBE_NO_TABLES:
+            return null()
+        if state == _DICT_PROBE_NEEDS_GRAPH:
+            if graph != 0:
+                py_runtime_error_if_unset(
+                    cstr("dictionary operation"),
+                    cstr("an entry of the dictionary is being destroyed"),
                 )
-                if ptr_is_null(entry_key) == 0 and entry_hash == hash_val:
-                    equal: int = 0
-                    callback: int = 0
-                    if ptr_eq(entry_key, key) != 0:
-                        equal = 1
-                    elif is_tagged_int(entry_key) != 0 and is_tagged_int(key) != 0:
-                        equal = 0
-                    elif (
-                        is_tagged_int(entry_key) == 0
-                        and is_tagged_int(key) == 0
-                        and load_i32(
-                            entry_key, PYOBJECTHEADER_TYPE_TAG_OFFSET
-                        ) == PY_TYPE_STR
-                        and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-                            == PY_TYPE_STR
-                    ):
-                        equal = py_str_eq(entry_key, key)
-                    else:
-                        callback = 1
-                        py_incref(entry_key)
-                        store_ptr(candidate_slot, 0, entry_key)
-                        before_d = d
-                        equal = py_obj_eq(entry_key, key)
-                        d = load_ptr(dict_slot, 0)
-                        key = load_ptr(key_slot, 0)
-                        candidate = load_ptr(candidate_slot, 0)
-                        stable: int = 0
-                        if ptr_eq(d, before_d) != 0 and _ptr_is_dict(d):
-                            if (
-                                load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
-                                    == capacity
-                                and ptr_eq(
-                                    load_ptr(d, PYDICTOBJECT_INDICES_OFFSET),
-                                    indices,
-                                ) != 0
-                                and ptr_eq(
-                                    load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET),
-                                    entries,
-                                ) != 0
-                                and load_i64(indices, j * 8) == ix
-                            ):
-                                current = _entry_key(d, entries, entry_off)
-                                if ptr_eq(current, candidate) != 0:
-                                    stable = 1
-                        py_decref(candidate)
-                        if py_err_occurred() != 0:
-                            # A raising __eq__ leaves py_obj_eq returning
-                            # 0.  Treating that as "not equal" would keep
-                            # probing and, in set mode, insert -- mutating
-                            # the dict even though the statement raises.
-                            return null()
-                        if stable == 0:
-                            restart = 1
-                    if callback == 0 or restart == 0:
-                        if equal != 0 and restart == 0 and done == 0:
-                            if mode == 1:
-                                removed: int = _dict_del_rooted_slot(
-                                    dict_slot,
-                                    null(),
-                                    indices,
-                                    entries,
-                                    capacity,
-                                    j,
-                                    ix,
-                                    namespace_commit_context,
-                                )
-                                if removed < 0:
-                                    if ptr_is_null(status_slot) == 0:
-                                        store_i64(status_slot, 0, -2)
-                                    mutated = 1
-                                    done = 1
-                                elif removed == 0:
-                                    restart = 1
-                                else:
-                                    if ptr_is_null(status_slot) == 0:
-                                        store_i64(status_slot, 0, 1)
-                                    mutated = 1
-                                    done = 1
-                            elif mode == 2:
-                                replaced: int = _dict_replace_value_rooted_slot(
-                                    dict_slot,
-                                    null(),
-                                    value_slot,
-                                    null(),
-                                    indices,
-                                    entries,
-                                    capacity,
-                                    j,
-                                    ix,
-                                    hash_val,
-                                    namespace_commit_context,
-                                )
-                                if replaced < 0:
-                                    if ptr_is_null(status_slot) == 0:
-                                        store_i64(status_slot, 0, -2)
-                                    mutated = 1
-                                    done = 1
-                                elif replaced == 0:
-                                    restart = 1
-                                else:
-                                    if ptr_is_null(status_slot) == 0:
-                                        store_i64(status_slot, 0, 1)
-                                    mutated = 1
-                                    done = 1
-                            else:
-                                found = _entry_value(d, entries, entry_off)
-                                if ptr_is_null(found) == 0:
-                                    py_incref(found)
-                                    result = found
-                                done = 1
-            if done == 0 and restart == 0:
-                perturb = _perturb_shift5(perturb)
-                j = (j * 5 + perturb + 1) & mask
-                probes = probes + 1
-        if mode != 2 and restart == 0 and done == 0:
-            # Every slot was probed and none was empty: the key is absent.
-            done = 1
-        if mode == 2 and restart == 0 and mutated == 0:
-            target: int = insert_slot
-            if target < 0:
-                target = first_tombstone
-            if target < 0 or entries_used >= capacity:
+                return null()
+            graph = 1
+        elif state >= 0:
+            if mode == _DICT_OP_GET:
+                return load_ptr(result_space, 0)
+            if state == 0 and mode != _DICT_OP_SET:
+                return null()
+            if ptr_is_null(taken) == 0:
+                if ptr_is_null(status_slot) == 0:
+                    store_i64(status_slot, 0, 1)
+                py_decref(load_ptr(taken, 0))
+                if mode == _DICT_OP_POP:
+                    return load_ptr(taken, C_POINTER_SIZE)
+                py_decref(load_ptr(taken, C_POINTER_SIZE))
+                return null()
+            indices = load_ptr(found, _DICT_FOUND_INDICES * 8)
+            entries = load_ptr(found, _DICT_FOUND_ENTRIES * 8)
+            capacity: int = load_i64(found, _DICT_FOUND_CAPACITY * 8)
+            generation: int = load_i64(found, _DICT_FOUND_GENERATION * 8)
+            used: int = load_i64(found, _DICT_FOUND_USED * 8)
+            slot: int = load_i64(found, _DICT_FOUND_SLOT * 8)
+            entry: int = load_i64(found, _DICT_FOUND_ENTRY * 8)
+            committed: int = 0
+            if mode != _DICT_OP_SET:
+                committed = _dict_del_rooted_slot(
+                    dict_slot, null(), indices, entries, capacity,
+                    generation, slot, entry, namespace_commit_context,
+                )
+            elif state != 0:
+                committed = _dict_replace_value_rooted_slot(
+                    dict_slot, null(), value_slot, null(), indices, entries, capacity,
+                    generation, slot, entry, hash_val, namespace_commit_context,
+                )
+            elif slot < 0 or used >= capacity:
                 # No free index or entry slot: grow the table (a concurrent
                 # grower may already have), then probe the new one.
-                done = 0
                 if _maybe_grow(d) < 0:
                     py_raise_owned(py_exc_new(19, cstr("dictionary entry storage allocation failed")))
                     return null()
             else:
-                inserted: int = _dict_insert_rooted_slot(
-                    dict_slot,
-                    null(),
-                    key_slot,
-                    null(),
-                    value_slot,
-                    null(),
-                    indices,
-                    entries,
-                    capacity,
-                    entries_used,
-                    target,
-                    hash_val,
-                    namespace_commit_context,
+                committed = _dict_insert_rooted_slot(
+                    dict_slot, null(), key_slot, null(), value_slot, null(), indices, entries,
+                    capacity, generation, used, slot, hash_val, namespace_commit_context,
                 )
-                if inserted < 0:
-                    if ptr_is_null(status_slot) == 0:
-                        store_i64(status_slot, 0, -2)
-                    done = 1
-                elif inserted == 0:
-                    done = 0
-                    restart = 1
-                elif ptr_is_null(status_slot) == 0:
-                    store_i64(status_slot, 0, 1)
-    return result
+            if committed != 0:
+                if ptr_is_null(status_slot) == 0:
+                    store_i64(status_slot, 0, -2 if committed < 0 else 1)
+                return null()
+    py_runtime_error_if_unset(
+        cstr("dictionary operation"),
+        cstr("the dictionary changed during every attempt of the operation"),
+    )
+    return null()
+
+
+def _dict_take_gc0_locked(d, key, kind: int, taken) -> int:
+    """Remove a str or tagged-int key in one transaction.
+
+    Returns 1 with the entry's key and value moved to ``taken``
+    (_dict_take_entry_locked), 0 when the key is absent, or -1 with the dict
+    unchanged when the rooted operation must decide.
+    """
+    hash_val: int = _dict_fast0_hash(key, kind)
+    insert_slot = stack_alloc(8)
+    status: int = -1
+    graph: int = _dict_set_needs_graph_lock(d)
+    _dict_probe_lock(d, graph)
+    if _dict_gc0_admitted_locked() != 0:
+        ix: int = _dict_probe_fast0(d, key, kind, hash_val, insert_slot, 0)
+        if ix >= 0:
+            _dict_take_entry_locked(d, ix, taken)
+            status = 1
+        elif ix == -1:
+            status = 0
+    _dict_probe_unlock(d, graph)
+    return status
 
 
 def _rehash_find_empty_slot(indices, capacity: int, hash_val: int) -> int:
@@ -943,7 +1115,7 @@ def _rehash(d, new_capacity: int) -> int:
         if old_size < 0 or old_size > new_capacity:
             break
 
-        new_indices = malloc(new_capacity * 8)
+        new_indices = _alloc_indices(new_capacity, 0)
         new_entries = malloc(new_capacity * DICTENTRY_SIZE)
         slot_pairs = null()
         if old_entries_used > 0:
@@ -960,10 +1132,6 @@ def _rehash(d, new_capacity: int) -> int:
         memset(new_entries, 0, new_capacity * DICTENTRY_SIZE)
         if old_entries_used > 0:
             memset(slot_pairs, 0, old_entries_used * 4 * 8)
-        init_index: int = 0
-        while init_index < new_capacity:
-            store_i64(new_indices, init_index * 8, -1)
-            init_index = init_index + 1
 
         pcc_py_gc_minor_graph_lock()
         # The copy and the installation are one table transaction: a set
@@ -1052,6 +1220,7 @@ def _rehash(d, new_capacity: int) -> int:
             pair_index = pair_index + 1
         # A reader under the container lock sees the old tables or the new
         # ones; the old ones are freed below, after it has left.
+        store_i64(new_indices, new_capacity * 8, load_i64(old_indices, old_capacity * 8) + 1)
         store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, new_indices)
         store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, new_entries)
         store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, new_capacity)
@@ -1131,7 +1300,7 @@ def py_dict_set(d, key, value) -> None:
     if kind != 0:
         if _dict_set_gc0_locked(d, key, value, kind) != 0:
             return
-    _dict_rooted_op(d, key, value, 2, null())
+    _dict_rooted_op(d, key, value, _DICT_OP_SET, null())
 
 
 def _dict_set_fast0(d, key, value, kind: int) -> int:
@@ -1510,7 +1679,7 @@ def py_dict_get(d, key):
             return load_ptr(result_slot, 0)
         if status == 0:
             return null()
-    return _dict_rooted_op(d, key, null(), 0, null())
+    return _dict_rooted_op(d, key, null(), _DICT_OP_GET, null())
 
 
 @c_abi_export("py_dict_get_default")
@@ -1593,11 +1762,34 @@ def py_dict_fromkeys(iterable, value):
     return d
 
 
+@c_abi_export("py_dict_take")
+def py_dict_take(d, key):
+    """Remove ``key`` and return its value, a NEW reference.
+
+    NULL when the key is absent, or with the exception set when its hash or
+    an equality raised. The value is the one the entry had when it was
+    removed, and only one of several carriers gets it.
+    """
+    if not _ptr_is_dict(d):
+        return null()
+    if ptr_is_null(key) != 0:
+        return null()
+    kind: int = _dict_fast0_key_kind(key)
+    if kind != 0:
+        taken = stack_alloc(2 * C_POINTER_SIZE)
+        status: int = _dict_take_gc0_locked(d, key, kind, taken)
+        if status > 0:
+            py_decref(load_ptr(taken, 0))
+            return load_ptr(taken, C_POINTER_SIZE)
+        if status == 0:
+            return null()
+    return _dict_rooted_op(d, key, null(), _DICT_OP_POP, null())
+
+
 @c_abi_export("py_dict_pop")
 def py_dict_pop(d, key):
-    v = py_dict_get(d, key)
+    v = py_dict_take(d, key)
     if ptr_is_null(v) == 0:
-        py_dict_del(d, key)
         return v
     if py_err_occurred() != 0:
         return null()
@@ -1608,37 +1800,50 @@ def py_dict_pop(d, key):
     return null()
 
 
+def _dict_take_last_locked(d, taken) -> int:
+    """Remove the last entry in one transaction: 1 with its key and value in
+    ``taken`` (_dict_take_entry_locked), 0 when the dict is empty."""
+    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    top: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) - 1
+    ix: int = top
+    while ix >= 0 and ptr_is_null(load_ptr(entries, ix * DICTENTRY_SIZE + DICTENTRY_KEY_OFFSET)) != 0:
+        ix = load_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET) - 1
+    if ix < 0:
+        return 0
+    _dict_take_entry_locked(d, ix, taken)
+    # The next call starts at the top again and steps over all of it.
+    store_i64(entries, top * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET,
+              load_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET))
+    return 1
+
+
 @c_abi_export("py_dict_popitem")
 def py_dict_popitem(d):
-    # Remove+return the LAST-inserted (key,value) as a 2-tuple (dicts are
-    # insertion-ordered); KeyError if empty. py_tuple_set_item increfs, so
-    # py_dict_del's decref leaves key/value owned by the tuple. No `break`
-    # (pcc-Python lacks it): a `found` flag in the loop condition exits.
+    # Remove and return the last-inserted (key, value) as a 2-tuple (dicts are
+    # insertion-ordered); KeyError if empty. The tuple is allocated first, so
+    # a failed allocation loses no entry.
     if not _ptr_is_dict(d):
         if _is_typed_receiver(d) != 0:
             return py_typed_method_call(d, cstr("popitem"), 0, null(), null())
         return null()
-    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
-    ei: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)  # entries_used
-    i: int = ei - 1
-    found: int = 0
-    result = null()
-    while i >= 0 and found == 0:
-        entry_off: int = i * DICTENTRY_SIZE
-        key = _entry_key(d, entries, entry_off)
-        if ptr_is_null(key) == 0:
-            val = _entry_value(d, entries, entry_off)
-            tup = py_tuple_new(2)
-            py_tuple_set_item(tup, 0, key)
-            py_tuple_set_item(tup, 1, val)
-            py_dict_del(d, key)
-            result = tup
-            found = 1
-        i = i - 1
+    pair = py_tuple_new(2)
+    if ptr_is_null(pair) != 0:
+        return null()
+    taken = stack_alloc(2 * C_POINTER_SIZE)
+    graph: int = _dict_set_needs_graph_lock(d)
+    _dict_probe_lock(d, graph)
+    found: int = _dict_take_last_locked(d, taken)
+    _dict_probe_unlock(d, graph)
     if found == 0:
+        py_decref(pair)
         py_raise_owned(py_exc_new(4, cstr("popitem(): dictionary is empty")))
         return null()
-    return result
+    # py_tuple_set_item retains: the entry's own references are released.
+    py_tuple_set_item(pair, 0, load_ptr(taken, 0))
+    py_tuple_set_item(pair, 1, load_ptr(taken, C_POINTER_SIZE))
+    py_decref(load_ptr(taken, 0))
+    py_decref(load_ptr(taken, C_POINTER_SIZE))
+    return pair
 
 
 @c_abi_export("py_dict_contains")
@@ -1660,42 +1865,111 @@ def py_dict_del(d, key) -> int:
         return -1
     if ptr_is_null(key) != 0:
         return -1
+    kind: int = _dict_fast0_key_kind(key)
+    if kind != 0:
+        taken = stack_alloc(2 * C_POINTER_SIZE)
+        removed: int = _dict_take_gc0_locked(d, key, kind, taken)
+        if removed > 0:
+            py_decref(load_ptr(taken, 0))
+            py_decref(load_ptr(taken, C_POINTER_SIZE))
+            return 0
+        if removed == 0:
+            return -1
     status = stack_alloc(8)
     store_i64(status, 0, 0)
-    _dict_rooted_op(d, key, null(), 1, status)
+    _dict_rooted_op(d, key, null(), _DICT_OP_DELETE, status)
     if load_i64(status, 0) != 0:
         return 0
     return -1
 
 
+def _dict_release_entries(entries, count: int) -> None:
+    """Release the references of ``count`` entries no dict has any more."""
+    i: int = 0
+    while i < count:
+        entry = ptr_add(entries, i * DICTENTRY_SIZE)
+        key = load_ptr(entry, DICTENTRY_KEY_OFFSET)
+        if ptr_is_null(key) == 0:
+            value = load_ptr(entry, DICTENTRY_VALUE_OFFSET)
+            py_decref(key)
+            py_decref(value)
+        i = i + 1
+
+
+# A dict up to this size is cleared in place.
+_DICT_CLEAR_SMALL_CAPACITY = 8
+
+
+def _dict_clear_small_locked(d, taken) -> int:
+    """Empty a small dict in its own tables and move its entries to
+    ``taken``. Returns how many there are, or -1 for a larger dict."""
+    capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+    if capacity > _DICT_CLEAR_SMALL_CAPACITY:
+        return -1
+    used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+    i: int = 0
+    while i < used:
+        offset: int = i * DICTENTRY_SIZE
+        store_ptr(taken, offset + DICTENTRY_KEY_OFFSET, load_ptr(entries, offset + DICTENTRY_KEY_OFFSET))
+        store_ptr(taken, offset + DICTENTRY_VALUE_OFFSET, load_ptr(entries, offset + DICTENTRY_VALUE_OFFSET))
+        i = i + 1
+    i = 0
+    while i < capacity:
+        store_i64(indices, i * 8, -1)
+        i = i + 1
+    # The entries will be used again: these are other tables now.
+    store_i64(indices, capacity * 8, load_i64(indices, capacity * 8) + 1)
+    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)
+    store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
+    return used
+
+
 @c_abi_export("py_dict_clear")
 def py_dict_clear(d) -> None:
+    # The entries leave the dict in one transaction and are released after
+    # it: a finalizer, like every other carrier, finds the dict empty and may
+    # fill it again.
     if not _ptr_is_dict(d):
         if _is_typed_receiver(d) != 0:
             py_typed_method_run(d, cstr("clear"), 0, null(), null())
         return
-    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
-    entries_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-    i: int = 0
-    while i < entries_used:
-        off: int = i * DICTENTRY_SIZE
-        k = _entry_key(d, entries, off)
-        if ptr_is_null(k) == 0:
-            v = _entry_value(d, entries, off)
-            py_decref(k)
-            py_decref(v)
-            store_i64(entries, off + DICTENTRY_HASH_OFFSET, 0)
-            store_ptr(entries, off + DICTENTRY_KEY_OFFSET, null())
-            store_ptr(entries, off + DICTENTRY_VALUE_OFFSET, null())
-        i = i + 1
-    indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+    taken = stack_alloc(_DICT_CLEAR_SMALL_CAPACITY * DICTENTRY_SIZE)
+    graph: int = _dict_set_needs_graph_lock(d)
+    _dict_probe_lock(d, graph)
+    count: int = _dict_clear_small_locked(d, taken)
     capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
-    j: int = 0
-    while j < capacity:
-        store_i64(indices, j * 8, -1)
-        j = j + 1
+    used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+    _dict_probe_unlock(d, graph)
+    if count >= 0:
+        _dict_release_entries(taken, count)
+        return
+    if used == 0:
+        return
+    # Empty tables take the place of the old ones.
+    indices = _alloc_indices(capacity, 0)
+    entries = malloc(capacity * DICTENTRY_SIZE)
+    if ptr_is_null(indices) != 0 or ptr_is_null(entries) != 0:
+        free(entries)
+        free(indices)
+        py_raise_owned(py_exc_new(19, cstr("dictionary entry storage allocation failed")))
+        return
+    _dict_graph_table_lock(d)
+    old_indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+    old_entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    old_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+    old_capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+    store_i64(indices, capacity * 8, load_i64(old_indices, old_capacity * 8) + 1)
+    store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
+    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, entries)
+    store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
     store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)
     store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
+    _dict_graph_table_unlock(d)
+    free(old_indices)
+    _dict_release_entries(old_entries, old_used)
+    free(old_entries)
 
 
 @c_abi_export("py_dict_len")
@@ -1966,6 +2240,9 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
         entries = load_ptr(owner, PYDICTOBJECT_ENTRIES_OFFSET)
         indices = load_ptr(owner, PYDICTOBJECT_INDICES_OFFSET)
         used: int = load_i64(owner, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+        generation: int = 0
+        if capacity > 0:
+            generation = load_i64(indices, capacity * 8)
         _dict_graph_table_unlock(owner)
         if capacity <= 0:
             return _dict_slot_error(cstr("dictionary has no hash table"))
@@ -1981,9 +2258,7 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
             entry: int = -3
             owner = load_ptr(slots, C_POINTER_SIZE)
             _dict_graph_table_lock(owner)
-            if (ptr_eq(load_ptr(owner, PYDICTOBJECT_ENTRIES_OFFSET), entries) == 0
-                or ptr_eq(load_ptr(owner, PYDICTOBJECT_INDICES_OFFSET), indices) == 0
-                or load_i64(owner, PYDICTOBJECT_CAPACITY_OFFSET) != capacity
+            if (_dict_same_tables_locked(owner, indices, capacity, generation) == 0
                 or load_i64(owner, PYDICTOBJECT_ENTRIES_USED_OFFSET) != used):
                 restart = 1
             else:
@@ -2018,7 +2293,7 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
                     ptr_add(slots, C_POINTER_SIZE), null(),
                     ptr_add(slots, 2 * C_POINTER_SIZE), null(),
                     ptr_add(slots, 3 * C_POINTER_SIZE), null(),
-                    indices, entries, capacity, used, target, hash_value, namespace_commit_context)
+                    indices, entries, capacity, generation, used, target, hash_value, namespace_commit_context)
                 if inserted < 0:
                     return -2
                 if inserted > 0:
@@ -2045,9 +2320,7 @@ def _dict_slot_set_core(slots, tokens, known_hash: int, hash_value: int, keep_ex
                     namespace_valid = py_class_namespace_validate_locked(int_to_ptr(namespace_commit_context), owner)
                 if namespace_valid == 0:
                     committed = -2
-                elif (ptr_eq(load_ptr(owner, PYDICTOBJECT_ENTRIES_OFFSET), entries) == 0
-                    or ptr_eq(load_ptr(owner, PYDICTOBJECT_INDICES_OFFSET), indices) == 0
-                    or load_i64(owner, PYDICTOBJECT_CAPACITY_OFFSET) != capacity
+                elif (_dict_same_tables_locked(owner, indices, capacity, generation) == 0
                     or load_i64(indices, bucket * 8) != entry):
                     restart = 1
                 elif ptr_eq(pcc_gc_resolve_root_slot_unlocked(
@@ -2211,7 +2484,7 @@ def py_dict_namespace_del_slots(dict_slot, key_slot, commit_context) -> int:
     status = stack_alloc(C_POINTER_SIZE)
     store_i64(status, 0, 0)
     _dict_rooted_op(
-        load_ptr(dict_slot, 0), load_ptr(key_slot, 0), null(), 1, status,
+        load_ptr(dict_slot, 0), load_ptr(key_slot, 0), null(), _DICT_OP_DELETE, status,
         ptr_to_int(commit_context),
     )
     if py_err_occurred() != 0:

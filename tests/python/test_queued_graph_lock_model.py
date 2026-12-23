@@ -1,12 +1,14 @@
 """Interleavings of the direct-handoff graph-lock protocol.
 
 The public word remains a 0/1 lock. A queued owner retains that word while
-its release grant transfers ownership to a linked successor. Only a new
-predecessor-less head competes with fast arrivals. Nodes and queue contexts
-are private to a thread and a lock respectively, never shared by hash collision.
+its release grant transfers ownership to a linked successor that polls. For a
+successor that sleeps it frees the word first and then wakes the successor as
+the queue's head. Only the head competes with fast arrivals. Nodes and queue
+contexts are private to a thread and a lock respectively, never shared by hash
+collision.
 """
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 
@@ -60,11 +62,11 @@ def advance(state, thread, locks):
     elif stage == 4:
         nxt[previous[thread]] = thread
         pc[thread] = 5
-    elif stage == 5:
-        if not grant[thread]:
+    elif stage == 5:  # grant: 0 polling, 1 owner, 2 asleep, 3 woken as head.
+        if grant[thread] in (0, 2):
             return None
-        assert word[lock] == thread
-        pc[thread] = 8
+        assert grant[thread] == 3 or word[lock] == thread
+        pc[thread] = 8 if grant[thread] == 1 else 7
     elif stage == 7:  # Only queued head may contend on the public word.
         assert queue[lock][0] == thread
         if word[lock] != -1:
@@ -97,7 +99,17 @@ def advance(state, thread, locks):
         successor = nxt[thread]
         assert queue[lock][0] == thread and queue[lock][1] == successor
         assert word[lock] == thread
-        word[lock], grant[successor] = successor, 1
+        if grant[successor] == 0:  # CAS polling->owner wins.
+            word[lock], grant[successor] = successor, 1
+            queue[lock] = queue[lock][1:]
+            linked[thread], pc[thread] = 0, 13
+        else:  # Asleep: any running thread may use the word meanwhile.
+            assert grant[successor] == 2
+            word[lock], pc[thread] = -1, 15
+    elif stage == 15:  # Wake the sleeper as the queue's head.
+        successor = nxt[thread]
+        assert queue[lock][:2] == (thread, successor) and grant[successor] == 2
+        grant[successor] = 3
         queue[lock] = queue[lock][1:]
         linked[thread], pc[thread] = 0, 13
     elif stage == 13:
@@ -113,17 +125,26 @@ def advance(state, thread, locks):
     return State(**{name: tuple(value) for name, value in fields.items()})
 
 
+def fall_asleep(state, thread):
+    """The waiter's CAS polling->asleep, after any number of polls."""
+    if state.pc[thread] != 5 or state.grant[thread] != 0:
+        return None
+    grant = list(state.grant)
+    grant[thread] = 2
+    return replace(state, grant=tuple(grant))
+
+
 def verify(state, locks):
     for lock, owner in enumerate(state.word):
         critical = [t for t, stage in enumerate(state.pc)
                     if locks[t] == lock and (
                         stage in (8, 9, 10, 11, 12, 16)
-                        or (stage == 5 and state.grant[t]))]
+                        or (stage == 5 and state.grant[t] == 1))]
         assert critical == ([] if owner == -1 else [owner])
         assert state.tail[lock] == (state.queue[lock][-1] if state.queue[lock] else -1)
         contenders = [t for t in state.queue[lock]
                       if state.pc[t] in (7, 8, 9, 10, 11, 12)
-                      or (state.pc[t] == 5 and state.grant[t])]
+                      or (state.pc[t] == 5 and state.grant[t] in (1, 3))]
         assert not contenders or contenders == [state.queue[lock][0]]
     for thread, linked in enumerate(state.linked):
         assert bool(linked) == any(thread in queue for queue in state.queue)
@@ -138,11 +159,15 @@ def test_all_two_and_three_thread_interleavings(locks, rounds, record_property):
     start = initial(locks, rounds)
     pending, seen = deque([start]), {start}
     terminal = 0
-    publication_race = False
+    publication_race = barged_past_sleeper = False
     while pending:
         state = pending.popleft()
         verify(state, locks)
         publication_race |= 11 in state.pc
+        barged_past_sleeper |= any(
+            state.grant[t] in (2, 3) and state.pc[t] in (5, 7) and owner not in (-1, t)
+            and not state.linked[owner]
+            for t in range(len(locks)) for owner in (state.word[locks[t]],))
         if all(stage == 14 for stage in state.pc):
             terminal += 1
             assert all(owner == -1 for owner in state.word)
@@ -152,14 +177,18 @@ def test_all_two_and_three_thread_interleavings(locks, rounds, record_property):
             candidate = advance(state, thread, locks)
             if candidate is not None:
                 following.append(candidate)
-                if candidate not in seen:
-                    seen.add(candidate)
-                    pending.append(candidate)
+            # Sleeping is no progress: a state in which it is the only step
+            # is one in which every thread waits for another.
+            for reached in (candidate, fall_asleep(state, thread)):
+                if reached is not None and reached not in seen:
+                    seen.add(reached)
+                    pending.append(reached)
         assert following, ('protocol deadlock', state)
         assert len(seen) < 250000, 'model bound, not a proof on truncated exploration'
     assert terminal
     if rounds > 1 or len(set(locks)) == 1:
         assert publication_race
+    assert barged_past_sleeper == (len(set(locks)) == 1)
     record_property('reachable_states', len(seen))
 
 
@@ -256,6 +285,8 @@ def kernel_model(allocation_results=()):
         memory[9000, 0] = 0
     def abort():
         raise AssertionError('unexpected native abort')
+    def must_not_sleep(*args):
+        raise AssertionError('unexpected sleep')
     def clock():
         value = 100 + len(clock_reads)
         clock_reads.append(value)
@@ -275,11 +306,18 @@ def kernel_model(allocation_results=()):
               atomic_cas_i64=cas, atomic_cas_i32=cas, atomic_rmw_i64=rmw,
               malloc=lambda size: next(allocations, 0), free=lambda p: events.append(('free', p)),
               pcc_current_thread_id=register, pcc_thread_safepoint=poll,
+              ptr_add=lambda p, offset: p + offset,
+              pthread_mutex_init=lambda m, a: 0, pthread_mutex_destroy=lambda m: 0,
+              pthread_cond_init=lambda c, a: 0, pthread_cond_destroy=lambda c: 0,
+              pthread_mutex_lock=lambda m: events.append(('lock', m)),
+              pthread_mutex_unlock=lambda m: events.append(('unlock', m)),
+              pthread_cond_signal=lambda c: events.append(('signal', c)),
+              pthread_cond_wait=must_not_sleep, pcc_platform_sleep_ns=must_not_sleep,
               sched_yield=lambda: pytest.fail("unexpected graph-wait scheduling hint"),
               pcc_platform_abort=abort, pcc_platform_monotonic_us=clock,
               pcc_gc_record_graph_lock_wait=record_wait,
               graph_wait_clock_reads=clock_reads, graph_wait_records=wait_records)
-    wanted = {'_graph_wait_node', '_graph_wait_context', '_graph_wait_acquire', '_graph_wait_pause',
+    wanted = {'_graph_wait_node', '_graph_wait_context', '_graph_wait_acquire', '_graph_wait_follow',
               '_graph_wait_release', 'pcc_thread_no_park_enter',
               'pcc_thread_graph_lock_acquire', 'pcc_thread_graph_lock_acquire_for',
               'pcc_thread_graph_lock_release',
@@ -419,15 +457,23 @@ def test_actual_two_successors_keep_word_owned_through_publication_and_stop(
     def checked_store(base, offset, value, order=None):
         assert base not in retired, 'accessed a detached node after grant'
         store(base, offset, value, order)
-        if base in nodes and offset == 8 and value == 1:
+
+    exchange = ns['atomic_cas_i64']
+
+    def checked_cas(base, offset, expected, desired, success, failure):
+        assert base not in retired, 'accessed a detached node after grant'
+        observed = exchange(base, offset, expected, desired, success, failure)
+        if base in nodes and offset == 8:
             owner = memory[node_tls, 0]
-            assert order == 'release' and memory[word, 0] == 1
+            assert (observed, desired, success) == (0, 1, 'release')
+            assert memory[word, 0] == 1
             assert memory[owner, 16] == 0 and memory[tls, 0] == held
             assert memory[base, 16] == context
             assert compare(word, 0, 0, 1, 'acq_rel', 'acquire') == 1
             grants.append((owner, base))
             # A successor may immediately finish and retire its node.
             retired.update((owner, base))
+        return observed
 
     def release_word(base, offset, value, order):
         assert (base, offset, value, order) == (word, 0, 0, 'release')
@@ -445,6 +491,7 @@ def test_actual_two_successors_keep_word_owned_through_publication_and_stop(
 
     ns.update(atomic_load_i64=checked_load, load_ptr=checked_load,
               atomic_store_i64=checked_store, store_ptr=checked_store,
+              atomic_cas_i64=checked_cas,
               atomic_store_i32=release_word, pcc_thread_safepoint=poll)
     for index, node in enumerate(nodes):
         if index:
@@ -832,42 +879,107 @@ def test_actual_slow_entry_refreshes_state_after_queue_or_oom_and_final_clock(
     assert memory[tls, 0] == registered
 
 
-@pytest.mark.parametrize('waiter', ('linked', 'head'))
-@pytest.mark.parametrize('failed_polls,yields', ((1024, 0), (1025, 1), (1100, 76)))
-def test_actual_long_wait_yields_the_cpu_to_a_thread_that_is_not_running(waiter, failed_polls, yields):
-    # With fewer CPUs than runnable threads, the owner cannot finish while
-    # its waiters use every CPU. Short waits never call the scheduler.
+def linked_waiter(**changes):
+    """An acquisition about to link behind a predecessor that holds the word."""
     ns, memory, events = kernel_model()
     node, predecessor, context, word = 10000, 11000, 12000, 9000
     memory['pcc_tls_thread_state_py', 0] = 562949953421312
     memory['pcc_tls_graph_wait_node_py', 0] = node
     memory['pcc_graph_wait_context_head_py', 0] = context
-    memory[context, 0] = word
-    memory[context, 16] = predecessor if waiter == 'linked' else 0
+    memory[context, 0], memory[context, 16] = word, predecessor
     memory[word, 0] = 1
-    polls, yielded = [], []
-    load, load_word = ns['atomic_load_i64'], ns['atomic_load_i32']
+    ns.update(_GRAPH_SPIN_POLLS=5, **changes)
+    return ns, memory, events, node, word
 
-    def granted(base, offset, order):
-        if waiter == 'linked' and (base, offset) == (node, ns['_GRAPH_WAIT_READY']):
-            polls.append(None)
-            return int(len(polls) > failed_polls)
-        return load(base, offset, order)
 
-    def released(base, offset, order):
-        assert waiter == 'head' and base == word
-        polls.append(None)
-        if len(polls) > failed_polls:
+def test_actual_waiter_sleeps_after_its_polls_and_wakes_as_the_head():
+    ns, memory, events, node, word = linked_waiter()
+    ready, mutex, cond = (node, 8), node + 128, node + 256
+
+    def wait(condition, held):
+        assert (condition, held) == (cond, mutex) and events[-1] == ('lock', mutex)
+        assert memory[ready] == 2
+        # Linked and no-park while asleep: a stop still waits for this thread.
+        assert memory['pcc_tls_thread_state_py', 0] & (1 << 52 | 16777215) == 1 << 52 | 1
+        events.append('wait')
+        if events.count('wait') == 2:  # The first wakeup is a spurious one.
+            memory[ready] = 3
             memory[word, 0] = 0
-        return load_word(base, offset, order)
+        else:
+            events.append(('lock', mutex))
+    ns['pthread_cond_wait'] = wait
+    load, polls = ns['atomic_load_i64'], []
 
-    def reschedule():
-        # Still linked and inside no-park: a stop waits for this queue.
-        assert memory[context, 16] == node
-        assert memory['pcc_tls_thread_state_py', 0] & 16777215 == 1
-        yielded.append(None)
-
-    ns.update(atomic_load_i64=granted, atomic_load_i32=released, sched_yield=reschedule)
+    def poll(base, offset, order):
+        if (base, offset) == ready and not events:
+            polls.append(memory[ready])
+        return load(base, offset, order)
+    ns['atomic_load_i64'] = poll
     assert ns['_graph_wait_acquire'](word) == 1
-    assert memory[word, 0] == 1 and len(polls) == failed_polls + 1
-    assert len(yielded) == yields and not events
+    assert polls == [0] * 5
+    assert events == [('lock', mutex), 'wait', ('lock', mutex), 'wait', ('unlock', mutex)]
+    # Nobody handed the word over: the woken head took it.
+    assert memory[word, 0] == 1
+
+
+def test_actual_grant_that_beats_the_sleep_is_taken_without_sleeping():
+    ns, memory, events, node, word = linked_waiter()
+    compare = ns['atomic_cas_i64']
+
+    def grant_first(base, offset, expected, desired, success, failure):
+        if (base, offset) == (node, 8):
+            assert (expected, desired) == (0, 2)
+            memory[node, 8] = 1
+        return compare(base, offset, expected, desired, success, failure)
+
+    def forbidden(*args):
+        raise AssertionError('granted successor touched the physical word')
+    ns.update(atomic_cas_i64=grant_first, atomic_load_i32=forbidden, atomic_cas_i32=forbidden)
+    assert ns['_graph_wait_acquire'](word) == 1
+    assert memory[node, 8] == 1 and memory[word, 0] == 1 and not events
+
+
+@pytest.mark.parametrize('tripwire', (False, True))
+def test_actual_release_frees_the_word_before_it_wakes_a_sleeper(tripwire):
+    ns, memory, events = kernel_model()
+    node, successor, context, word = 10000, 11000, 12000, 9000
+    tls = 'pcc_tls_thread_state_py'
+    memory[tls, 0] = 1 << 49 | 1 << 52 | 1 << 24 | 1 | (2251799813685248 if tripwire else 0)
+    memory['pcc_tls_graph_wait_node_py', 0] = node
+    memory[word, 0] = 1
+    memory[node, 0], memory[node, 16] = successor, context
+    memory[context, 0], memory[context, 16] = word, successor
+    memory[successor, 8], memory[successor, 16] = 2, context
+
+    def lock(mutex):
+        # A running thread can use the word while the sleeper wakes up.
+        assert ns['atomic_cas_i32'](word, 0, 0, 1, 'acq_rel', 'acquire') == 0
+        events.append(('lock', mutex, memory[successor, 8]))
+
+    def unlock(mutex):
+        events.append(('unlock', mutex, memory[successor, 8]))
+    ns.update(pthread_mutex_lock=lock, pthread_mutex_unlock=unlock)
+    assert ns['pcc_thread_graph_lock_release'](word) == int(tripwire)
+    assert events == [('lock', successor + 128, 2), ('signal', successor + 256),
+                      ('unlock', successor + 128, 3)]
+    assert memory[word, 0] == 1  # The barging thread's, not stored over.
+    assert memory[context, 16] == successor and memory[node, 16] == 0
+    assert memory[tls, 0] == 1 << 49 | int(tripwire)
+
+
+def test_actual_head_naps_between_polls_and_never_yields():
+    ns, memory, events = kernel_model((10001, 20001))
+    word, naps = 9000, []
+    memory['pcc_tls_thread_state_py', 0] = 562949953421312
+    memory[word, 0] = 1
+
+    def nap(nanoseconds):
+        naps.append(nanoseconds)
+        if len(naps) == 9:
+            memory[word, 0] = 0
+    ns.update(_GRAPH_SPIN_POLLS=5, pcc_platform_sleep_ns=nap)
+    assert ns['_graph_wait_acquire'](word) == 1
+    assert memory[word, 0] == 1
+    first, limit = ns['_GRAPH_NAP_FIRST_NS'], ns['_GRAPH_NAP_LIMIT_NS']
+    assert naps[0] == first and all(b == 2 * a for a, b in zip(naps, naps[1:7]))
+    assert limit <= naps[-1] == naps[-2] < 2 * limit

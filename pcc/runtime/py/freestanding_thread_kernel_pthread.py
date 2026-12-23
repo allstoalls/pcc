@@ -163,6 +163,20 @@ _GRAPH_WAIT_NEXT: i64 = 0
 _GRAPH_WAIT_READY: i64 = 8
 _GRAPH_WAIT_CONTEXT: i64 = 16
 _GRAPH_WAIT_ALLOCATION: i64 = 24
+# A waiter's sleep has lines of its own: grants and polls never touch them.
+_GRAPH_WAIT_MUTEX: i64 = 128
+_GRAPH_WAIT_COND: i64 = 256
+# READY is 0 while the waiter polls, 1 when it was handed the lock word, 2
+# while it sleeps, and 3 when it was woken as the queue's head, which has to
+# take the word itself. Only the waiter writes 2, only its predecessor 1 and 3.
+_GRAPH_READY_OWNER: i64 = 1
+_GRAPH_READY_ASLEEP: i64 = 2
+_GRAPH_READY_HEAD: i64 = 3
+# Polls before a waiter gives up its CPU: a few tens of microseconds, the
+# price of a sleep and a wakeup. Shorter waits never leave the CPU.
+_GRAPH_SPIN_POLLS: i64 = 65536
+_GRAPH_NAP_FIRST_NS: i64 = 20000
+_GRAPH_NAP_LIMIT_NS: i64 = 1000000
 _GRAPH_CONTEXT_WORD: i64 = 0
 _GRAPH_CONTEXT_NEXT: i64 = 8
 _GRAPH_CONTEXT_TAIL: i64 = 16
@@ -198,6 +212,7 @@ pthread_cond_signal = extern("pthread_cond_signal", (c_ptr,), c_int64)
 pthread_cond_broadcast = extern("pthread_cond_broadcast", (c_ptr,), c_int64)
 sched_yield = extern("sched_yield", (), c_int64)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
+pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_gc_thread_unregister_buffers = extern(
     "pcc_gc_thread_unregister_buffers", (), c_void
@@ -1038,12 +1053,20 @@ def _graph_wait_node():
     node = global_load_ptr("pcc_tls_graph_wait_node_py")
     if ptr_is_null(node) == 0:
         return node
-    # malloc(256) contains one complete 128-byte-aligned, 128-byte node.
-    # The allocator base is retained separately for exact thread-exit free.
-    allocation = malloc(256)
+    # malloc(512) contains three complete 128-byte-aligned lines: the queue
+    # words, the mutex and the condition of this thread's sleep. The allocator
+    # base is retained separately for exact thread-exit free.
+    allocation = malloc(512)
     if ptr_is_null(allocation) != 0:
         return null()
     node = int_to_ptr((ptr_to_int(allocation) + 127) & ~127)
+    if pthread_mutex_init(ptr_add(node, _GRAPH_WAIT_MUTEX), null()) != 0:
+        free(allocation)
+        return null()
+    if pthread_cond_init(ptr_add(node, _GRAPH_WAIT_COND), null()) != 0:
+        pthread_mutex_destroy(ptr_add(node, _GRAPH_WAIT_MUTEX))
+        free(allocation)
+        return null()
     store_ptr(node, _GRAPH_WAIT_ALLOCATION, allocation)
     atomic_store_i64(node, _GRAPH_WAIT_NEXT, 0, "relaxed")
     atomic_store_i64(node, _GRAPH_WAIT_READY, 0, "relaxed")
@@ -1083,18 +1106,30 @@ def _graph_wait_context(lock_word):
         # discard its own unpublished context if the same key already won.
 
 
-def _graph_wait_pause(spins: int) -> int:
-    """Yield the CPU once a wait outlasts any graph critical section.
+def _graph_wait_follow(node) -> int:
+    """Wait for the predecessor. Return 1 once this thread owns the lock word,
+    0 when it is the queue's head and has to take the word itself.
 
-    With more runnable threads than CPUs the owner, or the waiter next in
-    line, may not be running. Waiters that only spin then use up the CPU time
-    it needs: eight link threads spent 95% of their samples here. The budget
-    is that of pcc_mutex_lock. The waiter stays linked and no-park.
+    With more runnable threads than CPUs a waiter may not be running when its
+    turn comes, and a word handed to it stays unusable until it runs. So a
+    waiter that polled long enough says that it sleeps; its predecessor then
+    frees the word for whichever thread runs, and wakes it. The waiter stays
+    linked and no-park throughout.
     """
-    if spins < 1024:
-        return spins + 1
-    sched_yield()
-    return spins
+    polls: i64 = 0
+    while polls < _GRAPH_SPIN_POLLS:
+        if atomic_load_i64(node, _GRAPH_WAIT_READY, "acquire") != 0:
+            return 1
+        polls = polls + 1
+    if atomic_cas_i64(node, _GRAPH_WAIT_READY, 0, _GRAPH_READY_ASLEEP,
+                      "acq_rel", "acquire") != 0:
+        return 1
+    mutex = ptr_add(node, _GRAPH_WAIT_MUTEX)
+    pthread_mutex_lock(mutex)
+    while atomic_load_i64(node, _GRAPH_WAIT_READY, "acquire") == _GRAPH_READY_ASLEEP:
+        pthread_cond_wait(ptr_add(node, _GRAPH_WAIT_COND), mutex)
+    pthread_mutex_unlock(mutex)
+    return 0
 
 
 def _graph_wait_acquire(lock_word) -> int:
@@ -1122,22 +1157,29 @@ def _graph_wait_acquire(lock_word) -> int:
     if predecessor_bits != 0:
         predecessor = int_to_ptr(predecessor_bits)
         atomic_store_i64(predecessor, _GRAPH_WAIT_NEXT, ptr_to_int(node), "release")
-        spins: int = 0
-        while atomic_load_i64(node, _GRAPH_WAIT_READY, "acquire") == 0:
-            spins = _graph_wait_pause(spins)
-        # The queued predecessor retained lock_word=1. Its release grant
-        # transfers physical ownership and publishes the critical section.
-        return 1
-    # A predecessor-less head still competes with an unqueued owner or fast
-    # arrival. Poll read-only while held; followers wait on their own nodes.
+        if _graph_wait_follow(node) != 0:
+            # The queued predecessor retained lock_word=1. Its release grant
+            # transfers physical ownership and publishes the critical section.
+            return 1
+    # The head still competes with an unqueued owner or fast arrival. Poll
+    # read-only while held; followers wait on their own nodes. An unqueued
+    # owner does not know of the head and cannot wake it, so a long wait naps.
+    # sched_yield would not do: Darwin keeps a thread that yields below every
+    # busy one for up to 10 ms.
     acquired: int = 0
-    polls: int = 0
+    polls: i64 = 0
+    nap: i64 = _GRAPH_NAP_FIRST_NS
     while acquired == 0:
         if atomic_load_i32(lock_word, 0, "acquire") == 0:
             if atomic_cas_i32(lock_word, 0, 0, 1, "acq_rel", "acquire") == 0:
                 acquired = 1
         if acquired == 0:
-            polls = _graph_wait_pause(polls)
+            polls = polls + 1
+            if polls >= _GRAPH_SPIN_POLLS:
+                polls = 0
+                pcc_platform_sleep_ns(nap)
+                if nap < _GRAPH_NAP_LIMIT_NS:
+                    nap = nap * 2
     return 1
 
 
@@ -1166,8 +1208,19 @@ def _graph_wait_release(lock_word) -> None:
     successor = int_to_ptr(successor_bits)
     store_ptr(node, _GRAPH_WAIT_CONTEXT, null())
     # Keep lock_word=1: only this linked successor may take ownership.
-    atomic_store_i64(successor, _GRAPH_WAIT_READY, 1, "release")
-    # No subsequent access to successor or any shared field of this node.
+    if atomic_cas_i64(successor, _GRAPH_WAIT_READY, 0, _GRAPH_READY_OWNER,
+                      "release", "relaxed") == 0:
+        # No subsequent access to successor or any shared field of this node.
+        return
+    # The successor sleeps. Free the word first, so that a running thread can
+    # use it until the successor runs. The successor cannot leave its wait, let
+    # alone free its node, before it has this mutex.
+    atomic_store_i32(lock_word, 0, 0, "release")
+    mutex = ptr_add(successor, _GRAPH_WAIT_MUTEX)
+    pthread_mutex_lock(mutex)
+    atomic_store_i64(successor, _GRAPH_WAIT_READY, _GRAPH_READY_HEAD, "release")
+    pthread_cond_signal(ptr_add(successor, _GRAPH_WAIT_COND))
+    pthread_mutex_unlock(mutex)
 
 
 pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
@@ -1187,8 +1240,9 @@ def pcc_thread_graph_lock_acquire_for(lock_word, site: i64) -> None:
 
     A queued thread stays registered and no-park through dequeue. A stop waits
     for that finite queue to drain; a grant can never target a parked waiter.
-    Linked successors inherit ownership directly. A fresh fast CAS may
-    still barge before a predecessor-less queued head acquires the word.
+    A linked successor inherits ownership directly while it polls. One that
+    sleeps is woken as the queue's head after the word is free. A fresh fast
+    CAS may still barge before the head acquires the word.
     """
     state_slot = global_addr("pcc_tls_thread_state_py")
     state: int = load_i64(state_slot, 0)
@@ -1934,6 +1988,8 @@ def pcc_thread_unregister_current() -> None:
             pcc_platform_abort()
             return
         global_store_ptr("pcc_tls_graph_wait_node_py", null())
+        pthread_cond_destroy(ptr_add(node, _GRAPH_WAIT_COND))
+        pthread_mutex_destroy(ptr_add(node, _GRAPH_WAIT_MUTEX))
         free(load_ptr(node, _GRAPH_WAIT_ALLOCATION))
     store_i32(global_addr("pcc_tls_unregister_in_progress_py"), 0, 0)
 

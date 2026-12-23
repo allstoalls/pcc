@@ -92,7 +92,7 @@ def test_dict_fromkeys_mirrors_reject_iterator_errors_before_returning_dict():
     ).read_text(encoding="utf-8")
 
     py_body = py_source.split("def py_dict_fromkeys", 1)[1].split(
-        "def py_dict_pop", 1
+        "def py_dict_take", 1
     )[0]
 
     for body in (py_body,):

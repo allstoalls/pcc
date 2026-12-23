@@ -98,7 +98,7 @@ main()
     ("DATA.items()", "py_dict_view_new"),
     ("DATA.update(value)", "py_dict_update_slots"),
     ("DATA.copy()", "py_copy_copy"),
-    ("DATA.pop(key, value)", "py_dict_get"),
+    ("DATA.pop(key, value)", "py_dict_take"),
 ))
 def test_live_computed_import_retains_dictionary_guard(tmp_path, expression, helper):
     provider = tmp_path / "provider.py"

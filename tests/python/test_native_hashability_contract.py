@@ -61,12 +61,7 @@ def test_hash_runtime_mirrors_reject_mutable_builtins_and_guard_callers():
     assert dict_py.count(
         "if ptr_is_null(v) == 0:\n        return v\n"
         "    if py_err_occurred() != 0:\n        return null()"
-    ) == 2
-    assert (
-        "if ptr_is_null(v) == 0:\n        py_dict_del(d, key)\n        return v\n"
-        "    if py_err_occurred() != 0:\n        return null()"
-        in dict_py
-    )
+    ) == 3
 
 
 def test_mutable_builtin_hash_failures_match_cpython_without_mutation(

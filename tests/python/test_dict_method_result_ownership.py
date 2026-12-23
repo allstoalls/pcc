@@ -66,7 +66,7 @@ def test_dynamic_dict_method_results_have_an_owner(method, annotation, site):
     assert re.search(r"@py_obj_call_(vector_borrowed_roots|loaded_method_owned_roots)\(", function)
     assert "@py_tuple_from_owned_roots(" not in function
     assert "@py_obj_getattr(" not in function
-    runtime = "py_copy_copy" if method == "copy()" else "py_dict_get"
+    runtime = "py_copy_copy" if method == "copy()" else "py_dict_take"
     assert immediate_store(function, runtime) == 1
     assert "@py_obj_call(" not in function
     assert codegen._slot_call_root_records
@@ -90,7 +90,7 @@ def test_dynamic_dict_method_branches_publish_the_consumer_root(method):
     generic = _calls(function, "py_obj_call_loaded_method_owned_roots")
     assert len(generic) == 1
     assert "%probe.operand" in _with_slot_origins(function, generic[0])
-    runtime = "py_copy_copy" if method == "copy()" else "py_dict_get"
+    runtime = "py_copy_copy" if method == "copy()" else "py_dict_take"
     producer = re.search(
         r"(%[^ ]+) = call ptr[^\n]*@" + runtime
         + r"\([^\n]*\)\n\s+store ptr \1, ptr %probe\.operand",

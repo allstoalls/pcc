@@ -588,6 +588,7 @@ def _runtime_signatures_part_14():
 
 def _runtime_signatures_part_15():
     return {
+    "py_dict_take": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_chr_from_i64": (_PYOBJ, [_I64], False),
     "py_copy_copy": (_PYOBJ, [_PYOBJ], False),
     "py_copy_deepcopy": (_PYOBJ, [_PYOBJ], False),

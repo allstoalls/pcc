@@ -66,7 +66,8 @@ class NamespaceCommitModel:
         ), self.env)
         _load_helpers(ROOT / 'pcc/runtime/py/py_dict.py', (
             '_dict_insert_rooted_slot', '_dict_replace_value_rooted_slot',
-            '_dict_del_rooted_slot', '_dict_table_lock', '_dict_table_unlock', '_dict_graph_table_lock', '_dict_graph_table_unlock',
+            '_dict_del_rooted_slot', '_dict_mark_removed_locked', '_dict_same_tables_locked',
+            '_dict_table_lock', '_dict_table_unlock', '_dict_graph_table_lock', '_dict_graph_table_unlock',
         ), self.env)
         self.initialize()
 
@@ -195,15 +196,15 @@ class NamespaceCommitModel:
         if self.operation == 'insert':
             return self.env['_dict_insert_rooted_slot'](
                 self.dict_slot, 0, self.key_slot, 0, self.value_slot, 0,
-                self.indices, self.entries, capacity, 0, 0, 99, context,
+                self.indices, self.entries, capacity, 0, 0, 0, 99, context,
             )
         if self.operation == 'replace':
             return self.env['_dict_replace_value_rooted_slot'](
                 self.dict_slot, 0, self.value_slot, 0, self.indices,
-                self.entries, capacity, 0, 0, 99, context,
+                self.entries, capacity, 0, 0, 0, 99, context,
             )
         return self.env['_dict_del_rooted_slot'](
-            self.dict_slot, 0, self.indices, self.entries, capacity, 0, 0, context,
+            self.dict_slot, 0, self.indices, self.entries, capacity, 0, 0, 0, context,
         )
 
 

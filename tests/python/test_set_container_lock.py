@@ -76,7 +76,7 @@ class Heap:
     def set(self, keys, capacity=8, tombstones=()):
         """keys: (position, key, hash) triples placed as the probe finds them."""
         s = self.alloc(48)
-        entries = self.alloc(capacity * 16 + 8)
+        entries = self.alloc(capacity * 16 + 16)
         for position, key, hash_value in keys:
             self.store(entries, position * 16, hash_value)
             self.store(entries, position * 16 + 8, key)
@@ -417,6 +417,91 @@ def test_scalar_entry_tries_the_one_transaction_before_rooting():
             lines[call.func.id] = min(call.lineno, lines.get(call.func.id, call.lineno))
     # Contains and add of a tagged int or str register no root frame.
     assert lines["_set_scalar_gc0_locked"] < lines["pcc_gc_frame_enter"]
+
+
+GROWTH_NAMES = ["_maybe_grow", "_rehash", "_rehash_find_empty_slot", "_alloc_entries",
+                "_entry_key", "_perturb_shift5"] + LOCK_NAMES
+
+
+def _growth(heap, during_allocation):
+    """The real growth functions; ``during_allocation(size)`` is what other
+    carriers do while the new tables are allocated, and returns False when
+    that allocation fails."""
+    freed = []
+
+    def malloc(size):
+        assert heap.graph == 0 and not heap.table, "allocation inside a transaction"
+        return heap.alloc(size) if during_allocation(size) else 0
+
+    ns = _functions(heap, GROWTH_NAMES)
+    ns.update({
+        "malloc": malloc,
+        "free": lambda pointer: freed.append(pointer) if pointer else None,
+        "memset": lambda pointer, byte, size: None,
+        "pcc_gc_load_ptr": lambda owner, field: heap.load(field),
+    })
+    return ns, freed
+
+
+def _keys(heap, s):
+    return {heap.key_at(s, position) for position in range(heap.load(s, CAPACITY))} - {0, heap.dummy}
+
+
+def test_growth_finishes_while_other_carriers_change_the_set():
+    # Comparing the size and the fill with those read before the allocation
+    # made growth give up after eight changes, with the table still full.
+    heap = Heap()
+    s = heap.set([(position, heap.tagged(position), position) for position in range(6)])
+    old_entries = heap.load(s, ENTRIES)
+    present = [False]
+
+    def toggle(size):
+        if size == 16 * 16 + 16:  # once for each new table
+            key_field = old_entries + 7 * 16 + 8
+            if not heap.load(key_field):
+                heap.store(s, FILL, 7)
+            present[0] = not present[0]
+            heap.store(old_entries, 7 * 16, 7)
+            heap.store(key_field, 0, heap.tagged(7) if present[0] else heap.dummy)
+            heap.store(s, SIZE, 7 if present[0] else 6)
+        return True
+
+    ns, freed = _growth(heap, toggle)
+    assert ns["_maybe_grow"](s) == 0
+    assert (heap.load(s, SIZE), heap.load(s, CAPACITY), heap.load(s, FILL)) == (7, 16, 7)
+    assert _keys(heap, s) == {heap.tagged(position) for position in (0, 1, 2, 3, 4, 5, 7)}
+    assert old_entries in freed and heap.load(s, ENTRIES) not in freed
+
+
+def test_growth_keeps_the_table_another_carrier_installed():
+    heap = Heap()
+    s = heap.set([(position, heap.tagged(position), position) for position in range(6)])
+    other = heap.set([(position, heap.tagged(position), position) for position in range(6)], capacity=16)
+
+    def install(size):
+        for field in (SIZE, CAPACITY, FILL, ENTRIES):
+            heap.store(s, field, heap.load(other, field))
+        return True
+
+    ns, freed = _growth(heap, install)
+    before = heap.state(other)
+    assert ns["_rehash"](s, 16) == 0
+    assert heap.state(s) == before
+    assert len(freed) == 2 and before[3] not in freed
+    # A table that is no longer past its threshold needs no replacement.
+    freed.clear()
+    assert ns["_rehash"](s, 16) == 0
+    assert heap.state(s) == before and not freed
+
+
+@pytest.mark.parametrize("failing", [16 * 16 + 16, 8 * 16])
+def test_growth_reports_a_failed_allocation_and_changes_nothing(failing):
+    heap = Heap()
+    s = heap.set([(position, heap.tagged(position), position) for position in range(8)])
+    before = heap.state(s)
+    ns, freed = _growth(heap, lambda size: size != failing)
+    assert ns["_maybe_grow"](s) == -1
+    assert heap.state(s) == before and before[3] not in freed and len(freed) == 1
 
 
 def test_the_concurrent_collector_scans_a_set_under_its_lock():

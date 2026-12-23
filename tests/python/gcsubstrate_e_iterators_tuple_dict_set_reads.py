@@ -150,16 +150,20 @@ def test_tuple_method_scans_share_rooted_callback_and_owned_element_cleanup():
 
 
 def test_dict_get_contains_use_rooted_restartable_hash_equality_lookup():
-    # dict, key, value and the equality candidate are all rooted.
+    # The equality candidate is retained and compared outside the lock, and
+    # the probe goes on only in the tables it read. What another carrier may
+    # do meanwhile is in test_dict_shared_table_model.py.
 
     py_source = (RUNTIME_DIR / "py" / "py_dict.py").read_text(encoding="utf-8")
-    py_read = py_source.split("def _dict_rooted_op(", 1)[1].split(
-        "def _rehash_find_empty_slot", 1
-    )[0]
-    hash_at = py_read.index("hash_val: int = py_obj_hash(key)")
-    eq_at = py_read.index("equal = py_obj_eq(entry_key, key)")
-    assert hash_at < eq_at
-    assert "if stable == 0:" in py_read
+    py_probe = py_source.split("def _dict_probe_rooted(", 1)[1].split("\n\n\n", 1)[0]
+    eq_at = py_probe.index("equal = py_obj_eq(candidate, key)")
+    retained_at = py_probe.index("_dict_retain_locked(\n                        candidate_slot")
+    unlocked_at = py_probe.rindex("_dict_probe_unlock(d, graph)", 0, eq_at)
+    locked_at = py_probe.index("_dict_probe_lock(d, graph)", eq_at)
+    assert retained_at < unlocked_at < eq_at < locked_at
+    assert locked_at < py_probe.index("_dict_same_tables_locked(", locked_at)
+    py_read = py_source.split("def _dict_rooted_op(", 1)[1].split("\n\n\n", 1)[0]
+    assert py_read.index("hash_val: int = py_obj_hash(key)") < py_read.index("_dict_probe_rooted(")
 
 
 def test_set_contains_uses_rooted_restartable_hash_equality_lookup():

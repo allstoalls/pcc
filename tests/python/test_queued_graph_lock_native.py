@@ -235,3 +235,115 @@ def test_queued_graph_native_handoff_stop_registration_and_reuse(tmp_path, threa
         assert (result.returncode, result.stdout, result.stderr) == (
             0, f'QUEUED_GRAPH_OK gc={backend} fifo=012 reuse=1200\n', '',
         ), backend
+
+
+SLEEPING_SOURCE = r'''
+#include "py_runtime.h"
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t pcc_thread_start(void **, void *(*)(void *), void *);
+extern int64_t pcc_thread_join(void *, void **);
+extern int64_t pcc_platform_sleep_ns(int64_t);
+extern int32_t g_pcc_py_gc_minor_graph_lock;
+extern void *pcc_graph_wait_context_head_py;
+
+enum { WAITERS = 3, WORKERS = 8, ROUNDS = 40 };
+static int64_t entered, failure, counter, finished;
+static int64_t order[WAITERS];
+static int64_t ids[WORKERS] = {0, 1, 2, 3, 4, 5, 6, 7};
+
+static void fail(int64_t code) { __atomic_store_n(&failure, code, __ATOMIC_RELEASE); }
+static uint64_t tail(void) {
+    void *context = (void *)(uintptr_t)__atomic_load_n((uintptr_t *)&pcc_graph_wait_context_head_py, __ATOMIC_ACQUIRE);
+    while (context) {
+        if (*(void **)context == (void *)&g_pcc_py_gc_minor_graph_lock)
+            return __atomic_load_n((uint64_t *)((char *)context + 16), __ATOMIC_ACQUIRE);
+        context = *(void **)((char *)context + 8);
+    }
+    return 0;
+}
+static void *wait_once(void *argument) {
+    pcc_py_gc_minor_graph_lock();
+    order[entered++] = *(int64_t *)argument;
+    pcc_py_gc_minor_graph_unlock();
+    return 0;
+}
+/* Every hold outlasts a waiter's polls, so every handoff meets a sleeper. */
+static void *hold_long(void *unused) {
+    (void)unused;
+    for (int64_t round = 0; round < ROUNDS; round++) {
+        pcc_py_gc_minor_graph_lock();
+        int64_t before = counter;
+        pcc_platform_sleep_ns(200000);
+        if (counter != before) fail(20);
+        counter = before + 1;
+        pcc_py_gc_minor_graph_unlock();
+        if (pcc_thread_no_park_depth() != 0) fail(21);
+    }
+    __atomic_fetch_add(&finished, 1, __ATOMIC_ACQ_REL);
+    return 0;
+}
+
+int main(void) {
+    void *handles[WORKERS], *result = 0;
+    pcc_current_thread_id();
+    pcc_py_gc_minor_graph_lock();
+    for (int i = 0; i < WAITERS; i++) {
+        uint64_t previous = tail();
+        if (pcc_thread_start(&handles[i], wait_once, &ids[i]) != 0) return 1;
+        for (int polls = 0; tail() == previous; polls++) {
+            if (polls == 5000) return 2;
+            pcc_platform_sleep_ns(1000000);
+        }
+    }
+    pcc_platform_sleep_ns(500000000);
+    if (entered != 0) return 3;
+    pcc_py_gc_minor_graph_unlock();
+    for (int i = 0; i < WAITERS; i++)
+        if (pcc_thread_join(handles[i], &result) != 0 || result) return 4;
+    if (entered != 3 || order[0] != 0 || order[1] != 1 || order[2] != 2 || tail() != 0) return 5;
+
+    for (int i = 0; i < WORKERS; i++)
+        if (pcc_thread_start(&handles[i], hold_long, 0) != 0) return 6;
+    int64_t stops = 0;
+    while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) != WORKERS) {
+        /* A stop waits for the sleepers: none of them counts as stopped. */
+        if (pcc_stop_the_world() != 0) return 7;
+        if (tail() != 0 || __atomic_load_n(&g_pcc_py_gc_minor_graph_lock, __ATOMIC_ACQUIRE) != 0) return 8;
+        if (pcc_resume_world() != 0) return 9;
+        stops++;
+        pcc_platform_sleep_ns(3000000);
+    }
+    for (int i = 0; i < WORKERS; i++)
+        if (pcc_thread_join(handles[i], &result) != 0 || result) return 10;
+    if (__atomic_load_n(&failure, __ATOMIC_ACQUIRE)) return (int)failure;
+    if (counter != WORKERS * ROUNDS || tail() != 0 || stops == 0) return 11;
+    printf("SLEEPING_GRAPH_OK fifo=012 rounds=%lld\n", (long long)counter);
+    return 0;
+}
+'''
+
+
+@pytest.mark.integration
+def test_long_graph_waits_sleep_and_hand_the_lock_over(tmp_path, threaded_pcc_runtime_archive):
+    source = tmp_path / 'sleeping_graph.c'
+    source.write_text(SLEEPING_SOURCE)
+    binary = tmp_path / 'sleeping_graph'
+    compile_owned_c_with_runtime(source, binary, runtime_archive=threaded_pcc_runtime_archive)
+    resource = pytest.importorskip('resource')
+
+    def cpu_seconds():
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return usage.ru_utime + usage.ru_stime
+
+    before = cpu_seconds()
+    result = run_process_group_timeout(
+        [str(binary)], timeout=45,
+        env=dict(os.environ, PCC_GC_BACKEND='0', PCC_THREADS='1', PCC_REFCOUNT_KIND='atomic'),
+    )
+    used = cpu_seconds() - before
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, 'SLEEPING_GRAPH_OK fifo=012 rounds=320\n', '')
+    # Three waiters of a 0.5 s hold use 1.5 s when they keep polling.
+    assert used < 0.75
