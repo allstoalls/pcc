@@ -20,7 +20,6 @@ from pcc.runtime.py.py_abi_constants import (
     PYINTOBJECT_DIGITS_OFFSET,
     PYINTOBJECT_NDIGITS_OFFSET,
     PYINTOBJECT_SIGN_OFFSET,
-    PYMEMORYVIEWOBJECT_BASE_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -81,6 +80,8 @@ pcc_gc_retain_plan_finish = extern("pcc_gc_retain_plan_finish", (c_ptr,), c_void
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_memoryview_bytes_data = extern("py_memoryview_bytes_data", (c_ptr,), c_ptr)
+py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
 
 
 
@@ -129,17 +130,11 @@ def _raise_int_bytes(kind: int, message: c_ptr) -> None:
 
 
 def _int_bytes_like_base(value):
-    current = value
-    while not ptr_is_null(current) and not is_tagged_int(current):
-        tag: int = load_i32(current, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-        if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-            return current
-        if tag != PY_TYPE_MEMORYVIEW:
-            return null()
-        current = pcc_gc_load_ptr(
-            current,
-            ptr_add(current, PYMEMORYVIEWOBJECT_BASE_OFFSET),
-        )
+    if ptr_is_null(value) or is_tagged_int(value):
+        return null()
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        return value
     return null()
 
 
@@ -519,6 +514,18 @@ def py_int_from_bytes_signed(bytes_obj, byteorder, is_signed: int):
             cstr("byteorder must be either 'little' or 'big'"),
         )
         return null()
+    if (not ptr_is_null(bytes_obj) and not is_tagged_int(bytes_obj)
+            and load_i32(bytes_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_MEMORYVIEW):
+        # CPython asks a view for one adjacent run of bytes: a strided view
+        # is a BufferError, a released one a ValueError.
+        if ptr_is_null(py_memoryview_bytes_data(bytes_obj)):
+            return null()
+        copied = py_memoryview_tobytes(bytes_obj)
+        if ptr_is_null(copied):
+            return null()
+        converted = _int_from_bytes_leased_base(copied, big, is_signed)
+        py_decref(copied)
+        return converted
     base_slot = stack_alloc(8)
     store_ptr(base_slot, 0, null())
     base_handle = pcc_gc_scheduler_root_register_handle(base_slot)
@@ -527,8 +534,7 @@ def py_int_from_bytes_signed(bytes_obj, byteorder, is_signed: int):
         return null()
     retain_plan = stack_alloc(56)
     pcc_py_gc_minor_graph_lock()
-    # A memoryview's owner does not own its child buffer's bytes. Resolve
-    # and retain that actual owner under the graph lock into a traced slot.
+    # Retain the byte object under the graph lock into a traced slot.
     base = _int_bytes_like_base(bytes_obj)
     base = pcc_gc_retain_plan_prepare_locked(retain_plan, base)
     store_ptr(base_slot, 0, base)

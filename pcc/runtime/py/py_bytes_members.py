@@ -116,6 +116,7 @@ py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_clear_exception = extern("py_clear_exception", (), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -525,6 +526,8 @@ def _require_bytes_like(value) -> int:
     """0 for a bytes-like ``value``; else CPython's TypeError and -1."""
     if _bytes_like(value) != 0:
         return 0
+    if py_err_occurred() != 0:
+        return -1  # A memoryview whose elements are not adjacent.
     py_raise_type_named_error(cstr("a bytes-like object is required, not '"), value, cstr("'"))
     return -1
 
@@ -741,6 +744,8 @@ def _affix_member(operation: int, receiver, args):
             index = index + 1
         return _bool(0)
     if _bytes_like(affix) == 0:
+        if py_err_occurred() != 0:
+            return null()
         prefix = cstr("startswith first arg must be bytes or a tuple of bytes, not ")
         if at_end != 0:
             prefix = cstr("endswith first arg must be bytes or a tuple of bytes, not ")
@@ -1158,6 +1163,7 @@ def _join_member(receiver, args):
     while index < count:
         item = py_tuple_get(items, index) if tag == PY_TYPE_TUPLE else py_list_get(items, index)
         if _bytes_like(item) == 0:
+            py_clear_exception()
             message = stack_alloc(64)
             position: int = _append_text(message, 0, cstr("sequence item "))
             position = _append_decimal(message, position, index)
@@ -1475,6 +1481,7 @@ def _concat_member(receiver, value, owner):
     if ptr_is_null(other) == 0:
         return py_bytes_concat(receiver, other)
     if _bytes_like(value) == 0:
+        py_clear_exception()
         return _concat_error(value, owner)
     copied = py_bytes_from_obj(value)
     if ptr_is_null(copied) != 0:

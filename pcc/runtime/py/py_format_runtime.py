@@ -101,6 +101,7 @@ py_bigint_to_base_cstr = extern("py_bigint_to_base_cstr", (c_ptr, c_int32, c_int
 py_chr_from_i64 = extern("py_chr_from_i64", (c_int64,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_int_from_f64_exact = extern("py_int_from_f64_exact", (c_double,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -3180,13 +3181,10 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
 
 def _bytes_payload(value):
     tag: int = _type_of(value)
-    if tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_data_ptr(value)
     if tag == PY_TYPE_BYTES:
         return ptr_add(value, 24)
-    if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(value, ptr_add(value, 16))
-        return _bytes_payload(base)
     held = py_bytes_payload(value)
     if ptr_is_null(held) == 0:
         return ptr_add(held, 24)
@@ -3198,8 +3196,7 @@ def _bytes_payload_length(value) -> int:
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         return load_i64(value, 16)
     if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(value, ptr_add(value, 16))
-        return _bytes_payload_length(base)
+        return py_bytes_len(value)
     held = py_bytes_payload(value)
     if ptr_is_null(held) == 0:
         return load_i64(held, 16)

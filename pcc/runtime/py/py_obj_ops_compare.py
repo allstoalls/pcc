@@ -32,7 +32,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
-from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYMEMORYVIEWOBJECT_BASE_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
+from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
 from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
 from pcc.unsafe import (
     atomic_load_i32,
@@ -82,6 +82,9 @@ py_str_contains      = extern("py_str_contains",      (c_ptr, c_ptr),           
 py_str_contains_item = extern("py_str_contains_item", (c_ptr, c_ptr),              c_int64)
 py_bytes_find        = extern("py_bytes_find",        (c_ptr, c_ptr),              c_int64)
 py_bytes_data_ptr    = extern("py_bytes_data_ptr",    (c_ptr,),                    c_ptr)
+py_bytes_len         = extern("py_bytes_len",         (c_ptr,),                    c_int64)
+py_memoryview_equal  = extern("py_memoryview_equal",  (c_ptr, c_ptr),              c_int64)
+py_memoryview_hash   = extern("py_memoryview_hash",   (c_ptr,),                    c_int64)
 py_str_len           = extern("py_str_len",           (c_ptr,),                    c_int64)
 
 py_list_new          = extern("py_list_new",          (c_int64,),                  c_ptr)
@@ -267,20 +270,14 @@ def _is_bytes_like_tag(tag: int) -> int:
 
 def _bytes_len(o) -> int:
     if _type_of(o) == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(o, ptr_add(o, PYMEMORYVIEWOBJECT_BASE_OFFSET))
-        return _bytes_len(base)
+        return py_bytes_len(o)
     return load_i64(o, PYBYTESOBJECT_BYTE_LEN_OFFSET)
 
 
 def _bytes_data_ptr(o):
     tag: int = _type_of(o)
-    if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(o, ptr_add(o, PYMEMORYVIEWOBJECT_BASE_OFFSET))
-        return _bytes_data_ptr(base)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_data_ptr(o)
-    # View construction does not yet validate every terminal exporter.
-    # Keep that pre-existing path separate from the exact-leaf accessor.
     return ptr_add(o, PYBYTESOBJECT_DATA_OFFSET)
 
 
@@ -306,6 +303,8 @@ def _bytes_cmp(a, b) -> int:
         n = lb
     da = _bytes_data_ptr(a)
     db = _bytes_data_ptr(b)
+    if ptr_is_null(da) != 0 or ptr_is_null(db) != 0:
+        return 0  # A view without adjacent bytes: BufferError is set.
     i: int = 0
     while i < n:
         ba: int = load_i8(da, i) & 0xFF
@@ -746,7 +745,7 @@ def py_obj_eq_value(a, b) -> int:
     if ptr_eq(a, b) != 0:
         # A live weakref delegates even self-comparison to its referent.
         if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_COMPLEX and ta != PY_TYPE_INSTANCE
-                and ta != PY_TYPE_WEAKREF and ta < PY_TYPE_USER_CLASS_START):
+                and ta != PY_TYPE_WEAKREF and ta != PY_TYPE_MEMORYVIEW and ta < PY_TYPE_USER_CLASS_START):
             return 1
 
     # numpy / C-extension scalar ==: drive its tp_richcompare (Py_EQ=2), same as
@@ -818,7 +817,11 @@ def py_obj_eq_value(a, b) -> int:
         if reflected >= 0:
             return reflected
 
-    if _is_bytes_like_tag(ta) != 0:
+    if ta == PY_TYPE_MEMORYVIEW or (tb == PY_TYPE_MEMORYVIEW and _is_bytes_like_tag(ta) != 0):
+        viewed: int = py_memoryview_equal(a, b)
+        if viewed != 2:
+            return 1 if viewed == 1 else 0
+    elif _is_bytes_like_tag(ta) != 0:
         if _is_bytes_like_tag(tb) != 0:
             if _bytes_cmp(a, b) == 0:
                 return 1
@@ -1050,6 +1053,8 @@ def py_obj_hash(o) -> int:
     if tag == PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("unhashable type: 'bytearray'")))
         return -1
+    if tag == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_hash(o)
     if tag == PY_TYPE_TUPLE:                      # TUPLE
         # CPython's tuple_hash (xxHash lanes): XXPRIME_5 seed, each element
         # hash * XXPRIME_2 added, rotated left 31 bits, times XXPRIME_1.

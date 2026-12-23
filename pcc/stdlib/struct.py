@@ -114,7 +114,29 @@ def _buffer_argument(value):
         raise TypeError(
             "a bytes-like object is required, not '" + type(value).__name__ + "'"
         ) from None
-    return bytes(view)
+    return _byte_view(view)
+
+
+def _writable_bytes(buffer):
+    """``buffer`` as a bytearray or a writable view of bytes, else None."""
+    if isinstance(buffer, bytearray):
+        return buffer
+    try:
+        view = memoryview(buffer)
+        return None if view.readonly else _byte_view(view)
+    except (TypeError, ValueError, BufferError):
+        return None
+
+
+def _byte_view(view):
+    """The same memory as a plain sequence of bytes, without a copy."""
+    if not view.c_contiguous:
+        raise BufferError("memoryview: underlying buffer is not C-contiguous")
+    if view.ndim == 1 and view.format == "B":
+        return view
+    if view.nbytes == 0:
+        return b""
+    return view.cast("B")
 
 
 def _parse_format(fmt: str):
@@ -495,6 +517,10 @@ def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
     offset = _normalize_offset(len(raw), offset)
     if offset + size > len(raw):
         raise _short_buffer("unpack_from", "unpacking", offset, size, len(raw))
+    if type(raw) is memoryview:
+        # Copy one record, never the whole buffer.
+        raw = bytes(raw[offset:offset + size])
+        offset = 0
     if (_NATIVE_PAYLOAD_READS and type(raw) is bytes
             and byteorder == "little" and not _plan_has_float(plan)):
         return _unpack_native_little(plan, raw, offset)
@@ -780,9 +806,7 @@ class Struct:
                 + " bytes"
             )
         # A memoryview stays a view, so later writes to its exporter are seen.
-        if not isinstance(buffer, memoryview):
-            buffer = raw
-        return self._iter_unpack_chunks(buffer, total)
+        return self._iter_unpack_chunks(raw, total)
 
     def _iter_unpack_chunks(self, buffer, total: int):
         offset = 0
@@ -809,25 +833,19 @@ class Struct:
         self._pack_into(1, buffer, offset, values)
 
     def _pack_into(self, position: int, buffer, offset, values) -> None:
-        if not isinstance(buffer, bytearray) and (
-                not isinstance(buffer, memoryview) or isinstance(buffer.obj, bytes)):
+        target = _writable_bytes(buffer)
+        if target is None:
             raise TypeError(
                 "pack_into() argument " + str(position)
                 + " must be read-write bytes-like object, not "
                 + ("None" if buffer is None else type(buffer).__name__)
             )
         payload = self.pack(*values)
-        offset = _normalize_offset(len(buffer), offset)
-        if offset + len(payload) > len(buffer):
+        offset = _normalize_offset(len(target), offset)
+        if offset + len(payload) > len(target):
             raise _short_buffer(
-                "pack_into", "packing", offset, len(payload), len(buffer))
-        if type(buffer) is bytearray:
-            buffer[offset:offset + len(payload)] = payload
-            return
-        index = 0
-        while index < len(payload):
-            buffer[offset + index] = payload[index]
-            index += 1
+                "pack_into", "packing", offset, len(payload), len(target))
+        target[offset:offset + len(payload)] = payload
 
 
 _FORMAT_CACHE = {}

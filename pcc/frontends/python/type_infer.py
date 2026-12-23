@@ -2600,8 +2600,11 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 ty = obj_ty
             elif isinstance(obj_ty, StrType):
                 ty = TYPE_STR
-            elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+            elif isinstance(obj_ty, (BytesType, ByteArrayType)):
                 ty = TYPE_BYTES
+            elif isinstance(obj_ty, MemoryViewType):
+                # A slice of a view is another view of the same memory.
+                ty = TYPE_MEMORYVIEW
             elif isinstance(obj_ty, TupleType):
                 if obj_ty.elems:
                     ty = TupleType(
@@ -2629,7 +2632,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             ty = ctx.resolve_type_refs(obj_ty.value)
         elif isinstance(obj_ty, StrType):
             ty = TYPE_STR
-        elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+        elif isinstance(obj_ty, (BytesType, ByteArrayType)):
             ty = TYPE_INT
         else:
             ty = TYPE_DYN

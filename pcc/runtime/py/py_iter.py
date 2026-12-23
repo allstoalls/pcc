@@ -87,7 +87,9 @@ py_str_char_at_byte = extern("py_str_char_at_byte", (c_ptr, c_int64), c_ptr)
 py_str_codepoint_byte_len = extern("py_str_codepoint_byte_len", (c_ptr, c_int64), c_int64)
 py_bytes_len     = extern("py_bytes_len",     (c_ptr,),                 c_int64)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
-py_bytes_getitem = extern("py_bytes_getitem", (c_ptr, c_ptr),           c_ptr)
+py_memoryview_check_iterable = extern("py_memoryview_check_iterable", (c_ptr,), c_int64)
+py_memoryview_item = extern("py_memoryview_item", (c_ptr, c_int64), c_ptr)
+py_memoryview_len = extern("py_memoryview_len", (c_ptr,), c_int64)
 py_int_from_i64  = extern("py_int_from_i64",  (c_int64,),               c_ptr)
 py_dict_keys     = extern("py_dict_keys",     (c_ptr,),                 c_ptr)
 py_set_items     = extern("py_set_items",     (c_ptr,),                 c_ptr)
@@ -626,6 +628,8 @@ def _obj_iter_body(o, unpacking: int):
         or tag == PY_TYPE_BYTEARRAY
         or tag == PY_TYPE_MEMORYVIEW
     ):                                      # list / tuple / str / bytes-like
+        if tag == PY_TYPE_MEMORYVIEW and py_memoryview_check_iterable(o) != 0:
+            return null()
         return _require_result(
             _iter_new(o),
             cstr("py_iter_new"),
@@ -952,21 +956,13 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
             return null()
         item = tag_int(load_i8(py_bytes_data_ptr(seq), index) & 255)
     elif tag == PY_TYPE_MEMORYVIEW:
-        n = py_bytes_len(seq)
+        n = py_memoryview_len(seq)
+        if py_err_occurred() != 0:
+            return null()  # Released while it was iterated.
         if index >= n:
             _iter_exhausted(quiet_exhaustion)
             return null()
-        idx = py_int_from_i64(index)
-        if ptr_is_null(idx):
-            return _require_result(
-                null(),
-                cstr("py_int_from_i64"),
-                cstr("bytes iterator could not allocate its index"),
-            )
-        it_obj = load_ptr(it_slot, 0)
-        seq = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
-        item = py_bytes_getitem(seq, idx)
-        py_decref(idx)
+        item = py_memoryview_item(seq, index)
     else:
         # CPython's sequence iterator: seq[index], ending at IndexError or
         # StopIteration, after which the iterator drops its sequence.

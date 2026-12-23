@@ -138,7 +138,10 @@ py_bytes_decode_with_encoding = extern("py_bytes_decode_with_encoding", (c_ptr, 
 py_str_encode_with_encoding = extern("py_str_encode_with_encoding", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
-py_memoryview_exporter = extern("py_memoryview_exporter", (c_ptr,), c_ptr)
+py_memoryview_getattr = extern("py_memoryview_getattr", (c_ptr, c_ptr), c_ptr)
+py_memoryview_len = extern("py_memoryview_len", (c_ptr,), c_int64)
+py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
+py_memoryview_setitem = extern("py_memoryview_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
 py_bytearray_append = extern("py_bytearray_append", (c_ptr, c_ptr), c_ptr)
@@ -990,8 +993,12 @@ def py_obj_truthy(o) -> int:
         if load_i64(o, 16) != 0:
             return 1
         return 0
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         if py_bytes_len(o) != 0:
+            return 1
+        return 0
+    if tag == PY_TYPE_MEMORYVIEW:
+        if py_memoryview_len(o) != 0:
             return 1
         return 0
     if tag == PY_TYPE_DICT:  # PY_TYPE_DICT — size@16
@@ -2328,8 +2335,10 @@ def py_obj_len(o) -> int:
         return py_tuple_len(o)
     if tag == PY_TYPE_STR:
         return py_str_len(o)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         return py_bytes_len(o)
+    if tag == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_len(o)
     if tag == PY_TYPE_DICT:
         return py_dict_len(o)
     if tag == PY_TYPE_SET:
@@ -2358,9 +2367,13 @@ def py_builtin_len(o) -> int:
     if ptr_is_null(o) == 0:
         tag: int = _type_of(o)
         if (tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR
-                or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW
+                or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY
                 or tag == PY_TYPE_DICT or tag == PY_TYPE_SET):
             return py_obj_len(o)
+        if tag == PY_TYPE_MEMORYVIEW:
+            # A released or 0-dimension view has no length.
+            viewed: int = py_memoryview_len(o)
+            return -1 if py_err_occurred() != 0 else viewed
         if pcc_capi_is_cext_type_tag(tag) != 0:
             cext_len: int = pcc_capi_cext_object_length(o)
             if cext_len >= 0 or py_err_occurred() != 0:
@@ -2528,7 +2541,7 @@ def py_obj_getitem(o, k):
     if pcc_capi_is_cext_type_tag(tag) != 0:
         return pcc_capi_cext_object_getitem(o, k)
     if (tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR
-            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW):
+            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
         if _key_is_slice(k) != 0:
             return _sequence_slice_key_getitem(o, k)
     if tag == PY_TYPE_LIST:
@@ -2700,6 +2713,8 @@ def py_obj_setitem(o, k, v) -> int:
         return 0
     if tag == PY_TYPE_BYTEARRAY:
         return py_bytearray_setitem(o, k, v)
+    if tag == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_setitem(o, k, v)
     if _is_instance_tag(tag) != 0:
         return py_user_setitem_dispatch(o, k, v, null())
     return -1
@@ -2728,6 +2743,10 @@ def py_obj_setitem_i64(o, idx: int, v) -> int:
         return 0
     if tag == PY_TYPE_BYTEARRAY:
         rc: int = py_bytearray_setitem(o, key, v)
+        py_decref(key)
+        return rc
+    if tag == PY_TYPE_MEMORYVIEW:
+        rc: int = py_memoryview_setitem(o, key, v)
         py_decref(key)
         return rc
     if _is_instance_tag(tag) != 0:
@@ -2786,6 +2805,8 @@ def py_obj_delitem(o, k) -> int:
         return removed
     if tag == PY_TYPE_DICT:
         return py_dict_del(o, k)
+    if tag == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_setitem(o, k, null())
     if _is_instance_tag(tag) != 0:
         return py_user_delitem_dispatch(o, k, null())
     return -1
@@ -3286,12 +3307,8 @@ def _builtin_type_class_for_tag(tag: int):
         # Their namespaces carry the text methods (py_bytes_members).
         return py_bytes_type_new(tag)
     if tag == PY_TYPE_MEMORYVIEW:  # PY_TYPE_MEMORYVIEW
-        cls = global_load_ptr("pcc_type_cls_memoryview")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("memoryview"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_memoryview", cls)
-        return _return_builtin_type(cls)
+        # Its namespace carries the members (py_memoryview_runtime).
+        return py_number_type_new(tag)
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
         cls = global_load_ptr("pcc_type_cls_coroutine")
         if ptr_is_null(cls) != 0:
@@ -5605,7 +5622,7 @@ def py_obj_getattr_for_call(o, name, out_self):
             return result
         return _raise_attribute_error(o, name)
     if (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT
-            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
+            or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW):
         return _builtin_getattr_for_call(o, name, out_self)
     return py_obj_getattr(o, name)
 
@@ -5675,8 +5692,10 @@ def _py_obj_getattr_impl(o, name, fallback):
             return result
         return _getattr_missing(o, name, fallback)
 
-    if tag == PY_TYPE_MEMORYVIEW and strcmp(name, cstr("obj")) == 0:
-        return py_memoryview_exporter(o)
+    if tag == PY_TYPE_MEMORYVIEW:
+        result = py_memoryview_getattr(o, name)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
 
     if tag == PY_TYPE_PROPERTY:
         field_offset: int = -1
@@ -6897,7 +6916,7 @@ def _constructor_tag(tag: int) -> int:
         return 1
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_COMPLEX:
         return 1
-    return 0
+    return 1 if tag == PY_TYPE_MEMORYVIEW else 0
 
 
 def _constructor_owner(tag: int):
@@ -6911,13 +6930,15 @@ def _constructor_owner(tag: int):
         return cstr("bytearray")
     if tag == PY_TYPE_COMPLEX:
         return cstr("complex")
+    if tag == PY_TYPE_MEMORYVIEW:
+        return cstr("memoryview")
     return cstr("dict")
 
 
 def _constructor_maximum(tag: int) -> int:
     if tag == PY_TYPE_INT or tag == PY_TYPE_COMPLEX:
         return 2
-    if tag == PY_TYPE_DICT:
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_MEMORYVIEW:
         return 1
     return _CONSTRUCTOR_PARAMETER_COUNT
 
@@ -6944,6 +6965,8 @@ def _constructor_parameter_name(tag: int, index: int):
             return cstr("real")
         if index == 1:
             return cstr("imag")
+    if tag == PY_TYPE_MEMORYVIEW and index == 0:
+        return cstr("object")
     return null()
 
 
@@ -7187,6 +7210,11 @@ def _constructor_result(slots, tokens, tag: int, owner) -> int:
         return _constructor_publish(slots, tokens, py_bytes_decode_with_encoding(first, second, third))
     if tag == PY_TYPE_COMPLEX:
         return _constructor_publish(slots, tokens, py_complex_from_parts(first, second))
+    if tag == PY_TYPE_MEMORYVIEW:
+        if ptr_is_null(first) != 0:
+            py_raise_owned(py_exc_new(3, cstr("memoryview() missing required argument 'object' (pos 1)")))
+            return -1
+        return _constructor_publish(slots, tokens, py_memoryview_new(first))
     return _constructor_bytes(slots, tokens, tag, owner)
 
 
@@ -7235,6 +7263,9 @@ def _constructor_call_body(slots, tokens, tag: int) -> int:
             elif py_err_occurred() != 0:
                 return -1
         index = index + 1
+    if tag == PY_TYPE_MEMORYVIEW and index > nargs and remaining == nkwargs:
+        # Its one parameter is required, which is checked before the names.
+        remaining = 0
     if remaining > 0:
         return _constructor_keyword_error(slots, tokens, tag, owner, nargs, maximum)
     return _constructor_result(slots, tokens, tag, owner)

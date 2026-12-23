@@ -21,12 +21,14 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
-    PY_TYPE_STR, PY_TYPE_BYTEARRAY, PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
+    PY_TYPE_STR, PY_TYPE_BYTEARRAY, PY_TYPE_MEMORYVIEW, PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
+    PYMEMORYVIEWOBJECT_EXPORTS_OFFSET,
 )
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     abi_constant,
+    atomic_rmw_i64,
     call_i32_ptr1,
     call_i64_ptr_i64_i64_ptr,
     call_void_ptr2,
@@ -252,6 +254,9 @@ def PyBuffer_Release(view) -> None:
         pcc_py_gc_minor_graph_unlock()
         if not ptr_is_null(node):
             free_c(node)
+            if load_i32(obj, 8) == PY_TYPE_MEMORYVIEW:
+                # The view counted this record; release() waits for it.
+                atomic_rmw_i64("add", obj, PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, -1, "acq_rel")
     memset(view, 0, 80)
     py_decref(obj)
 

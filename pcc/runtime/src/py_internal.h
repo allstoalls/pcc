@@ -648,9 +648,22 @@ typedef struct {
     char data[];
 } PyByteArrayObject;
 
+/* A view of the elements of one bytes or bytearray object. base owns that
+ * object and is the only managed reference: a view of a view shares the
+ * base, and release() clears base and start. The base never moves, and an
+ * exported bytearray keeps its storage and length, so start stays valid. */
 typedef struct {
     PyObjectHeader h;
     PyObject *base;
+    void *buffer;     /* the Py_buffer PyMemoryView_GET_BUFFER publishes */
+    char *start;      /* element (0, ..., 0) */
+    int64_t nbytes;   /* product(shape) * itemsize */
+    int64_t itemsize;
+    char format[8];   /* native format, NUL-terminated */
+    int32_t readonly;
+    int32_t ndim;
+    int64_t exports;  /* live PyObject_GetBuffer records of this view */
+    int64_t dims[];   /* ndim lengths, then ndim strides in bytes */
 } PyMemoryViewObject;
 
 /* Private stable wrapper for an owned foreign payload.  The C API-visible

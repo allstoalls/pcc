@@ -177,7 +177,6 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
-pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
@@ -969,7 +968,6 @@ _BUFFER_RESULT = 4
 _BUFFER_ERROR = 5
 _BUFFER_COUNT = 6
 _BUFFER_BYTES = 8
-_BUFFER_EXPORTER_ATTRIBUTE_MODE = 3
 
 define_global_i32("pcc_buffer_borrowed_map", -1)
 define_global_i32("pcc_bytearray_append_borrowed_map", -2)
@@ -995,9 +993,14 @@ pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
-pcc_memoryview_free_owned_buffer = extern(
-    "pcc_memoryview_free_owned_buffer", (c_ptr,), c_void
-)
+py_memoryview_bytes_data = extern("py_memoryview_bytes_data", (c_ptr,), c_ptr)
+py_memoryview_bytes_len = extern("py_memoryview_bytes_len", (c_ptr,), c_int64)
+py_memoryview_copy_out = extern("py_memoryview_copy_out", (c_ptr, c_ptr), c_int64)
+py_memoryview_getitem = extern("py_memoryview_getitem", (c_ptr, c_ptr), c_ptr)
+py_memoryview_released = extern("py_memoryview_released", (c_ptr,), c_int64)
+py_memoryview_slice = extern("py_memoryview_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
+py_memoryview_whole_base = extern("py_memoryview_whole_base", (c_ptr,), c_int64)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_obj_index_slots = extern("py_obj_index_slots", (c_ptr, c_ptr), c_int64)
 
@@ -1126,31 +1129,29 @@ def _buffer_sequence_fill(slots, mutable: int) -> int:
 
 
 def _buffer_unwrap_leaf(slots) -> int:
+    """Own in the LEAF slot an exact bytes or bytearray with the source's
+    bytes: the source itself, the base a view shows whole, or a bytes copy of
+    any other view's elements."""
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
-    leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
-    item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
-    if _buffer_copy(slots, _BUFFER_LEAF, source, 0) != 0:
-        return -1
-    while _type_of(load_ptr(leaf, 0)) == PY_TYPE_MEMORYVIEW:
-        # The current view is owned by its slot, so its actual managed base
-        # field remains an authoritative source slot throughout the retain.
-        base_slot = ptr_add(load_ptr(leaf, 0), PYMEMORYVIEWOBJECT_BASE_OFFSET)
-        if _buffer_copy(slots, _BUFFER_ITEM, base_slot, 1) != 0:
-            return -1
-        if ptr_is_null(load_ptr(item, 0)) != 0:
-            return 1  # View has no base; the caller supplies its operation-specific error.
-        _buffer_drop(slots, _BUFFER_LEAF)
-        if pcc_gc_root_move(leaf, item) != 0:
-            return _buffer_error(7, cstr("cannot transfer memoryview buffer owner"))
-    return 0
+    view = load_ptr(source, 0)
+    if _type_of(view) != PY_TYPE_MEMORYVIEW:
+        return _buffer_copy(slots, _BUFFER_LEAF, source, 0)
+    if py_memoryview_whole_base(view) != 0:
+        return _buffer_copy(slots, _BUFFER_LEAF, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET), 1)
+    store_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES, py_memoryview_tobytes(view))
+    return _buffer_adopt(slots, _BUFFER_LEAF)
 
 
 def _buffer_payload_fill(slots, mutable: int) -> int:
-    unwrapped: int = _buffer_unwrap_leaf(slots)
-    if unwrapped < 0:
+    source = load_ptr(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
+    if _type_of(source) == PY_TYPE_MEMORYVIEW:
+        # A view's export fixes the length and storage it reads.
+        viewed: int = py_memoryview_bytes_len(source)
+        if py_err_occurred() != 0 or _buffer_new_raw(slots, null(), viewed, mutable) != 0:
+            return -1
+        return py_memoryview_copy_out(source, _bytes_data(load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)))
+    if _buffer_unwrap_leaf(slots) != 0:
         return -1
-    if unwrapped != 0:
-        return _buffer_error(3, cstr("memoryview has no buffer owner"))
     leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
     # The actual leaf, not just an outer view, has its own owning slot.
     current = load_ptr(leaf, 0)
@@ -1268,41 +1269,6 @@ def _buffer_object_fill(slots, mutable: int) -> int:
 
 def _buffer_fill(slots, mode: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
-    result = ptr_add(slots, _BUFFER_RESULT * _BUFFER_BYTES)
-    if mode == _BUFFER_EXPORTER_ATTRIBUTE_MODE:
-        # .obj is the original exporter, not an intermediate view or a
-        # payload copy. The existing owner walk retains from each traced slot.
-        unwrapped: int = _buffer_unwrap_leaf(slots)
-        if unwrapped < 0:
-            return -1
-        if unwrapped != 0:
-            return _buffer_error(2, cstr("operation forbidden on released memoryview object"))
-        leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
-        leaf_tag: int = _type_of(load_ptr(leaf, 0))
-        if leaf_tag != PY_TYPE_BYTES and leaf_tag != PY_TYPE_BYTEARRAY:
-            return _buffer_error(3, cstr("memoryview base does not support buffer protocol"))
-        return _buffer_copy(slots, _BUFFER_RESULT, leaf, 0)
-    if mode == 2:
-        store_ptr(result, 0, pcc_gc_alloc(32, PY_TYPE_MEMORYVIEW, 0))
-        if ptr_is_null(load_ptr(result, 0)) != 0:
-            return _buffer_error(19, cstr("memoryview: out of memory"))
-        # Finish the traceable empty layout before the next parking call.
-        view = load_ptr(result, 0)
-        store_i64(view, 0, 1)
-        store_i32(view, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_MEMORYVIEW)
-        store_ptr(view, PYMEMORYVIEWOBJECT_BASE_OFFSET, null())
-        store_ptr(view, 24, null())
-        if _buffer_adopt(slots, _BUFFER_RESULT) != 0:
-            return -1
-        view = load_ptr(result, 0)
-        pcc_gc_store_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET), load_ptr(source, 0))
-        if py_err_occurred() != 0:
-            return -1
-        # A nested view retains its immediate base, which already owns the
-        # export. Only the view directly retaining the bytearray counts it.
-        if _type_of(load_ptr(source, 0)) == PY_TYPE_BYTEARRAY:
-            _bytearray_view_export(load_ptr(source, 0), 1)
-        return 0
     if ptr_is_null(load_ptr(source, 0)) != 0:
         return _buffer_new_raw(slots, null(), 0, mode)
     tag: int = _type_of(load_ptr(source, 0))
@@ -1406,8 +1372,8 @@ def _bytes_data(obj):
             return ptr_add(block, _BUFFER_BYTES)
         return ptr_add(obj, PYBYTEARRAYOBJECT_DATA_OFFSET)
     if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(obj, ptr_add(obj, 16))
-        return _bytes_data(base)
+        # NULL with BufferError when the elements are not adjacent.
+        return py_memoryview_bytes_data(obj)
     # A bytes subclass instance exports the buffer of the bytes it holds.
     payload = py_bytes_payload(obj)
     if ptr_is_null(payload) == 0:
@@ -1829,7 +1795,10 @@ def _bytearray_unlock(o) -> None:
     pcc_py_gc_minor_graph_unlock()
 
 
-def _bytearray_view_export(base, delta: int) -> None:
+@c_abi_export("py_bytearray_view_export")
+def py_bytearray_view_export(base, delta: int) -> None:
+    """Count one more (1) or one fewer (-1) view of a bytearray. While any is
+    counted, its length and storage do not change."""
     slot = stack_alloc(_BUFFER_BYTES)
     store_ptr(slot, 0, base)
     pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
@@ -1866,7 +1835,7 @@ def py_bytes_len(o) -> int:
     if tag == PY_TYPE_BYTEARRAY:
         return _bytearray_length_exact(o)
     if tag == PY_TYPE_MEMORYVIEW:
-        return py_bytes_len(load_ptr(o, 16))
+        return py_memoryview_bytes_len(o)
     payload = py_bytes_payload(o)
     if ptr_is_null(payload) == 0:
         return load_i64(payload, PYBYTESOBJECT_BYTE_LEN_OFFSET)
@@ -2635,8 +2604,6 @@ def py_bytearray_extend(o, iterable):
             status = _buffer_error(3, cstr("expected iterable of integers; got: 'str'"))
         elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
             status = _buffer_unwrap_leaf(slots)
-            if status > 0:
-                status = _buffer_error(2, cstr("operation forbidden on released memoryview object"))
         else:
             if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
                 store_ptr(source, 0, _bytes_from_int_sequence(arg, 1))
@@ -3010,49 +2977,6 @@ def py_bytearray_pop(o, index):
         py_raise_owned(py_exc_new(5, cstr("pop index out of range")))
         return null()
     return py_int_from_i64(result)
-
-
-@c_abi_export("py_memoryview_new")
-def py_memoryview_new(o):
-    if not ptr_is_null(o):
-        tag: int = _type_of(o)
-        if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
-            # A bytes subclass instance exports the buffer of the exact bytes
-            # it holds. The view's base is that bytes, so every view reader
-            # sees an exact leaf; its .obj is the held bytes, not the
-            # instance CPython gives. The caller's instance keeps it alive.
-            held = py_bytes_payload(o)
-            if ptr_is_null(held) == 0:
-                return _buffer_convert_owned(held, 2)
-            py_raise_type_named_error(
-                cstr("memoryview: a bytes-like object is required, not '"), o, cstr("'"))
-            return null()
-    return _buffer_convert_owned(o, 2)
-
-
-@c_abi_export("py_memoryview_exporter")
-def py_memoryview_exporter(o):
-    # Called only by exact-memoryview attribute dispatch.
-    return _buffer_convert_owned(o, _BUFFER_EXPORTER_ATTRIBUTE_MODE)
-
-
-@c_abi_export("py_dealloc_memoryview")
-def py_dealloc_memoryview(o) -> None:
-    if ptr_is_null(o):
-        return
-    buffer_view = load_ptr(o, 24)
-    if not ptr_is_null(buffer_view):
-        # The embedded Py_buffer.obj is a derived/borrowed alias of base;
-        # freeing this raw allocation must not decref it a second time.
-        # Its optional independent exporter root/lease is released separately.
-        store_ptr(o, 24, null())
-        pcc_memoryview_free_owned_buffer(buffer_view)
-    base = pcc_gc_load_ptr(o, ptr_add(o, 16))
-    if not ptr_is_null(base):
-        if _type_of(base) == PY_TYPE_BYTEARRAY:
-            _bytearray_view_export(base, -1)
-        py_decref(base)
-    pcc_gc_free_object_memory(o)
 
 
 # Text codecs share one incremental byte decoder. All input/output buffers in
@@ -3533,6 +3457,8 @@ def _bytearray_item_locked(current, i: int) -> int:
 
 @c_abi_export("py_bytes_getitem")
 def py_bytes_getitem(o, k):
+    if _type_of(o) == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_getitem(o, k)
     i: int = 0
     if is_tagged_int(k) != 0:
         i = py_int_value_i64(k)
@@ -3561,6 +3487,8 @@ def py_bytes_getitem(o, k):
 
 @c_abi_export("py_bytes_slice")
 def py_bytes_slice(o, lo, hi, step):
+    if _type_of(o) == PY_TYPE_MEMORYVIEW:
+        return py_memoryview_slice(o, lo, hi, step)
     data = _bytes_data(o)
     if ptr_is_null(data):
         return null()
@@ -4285,10 +4213,6 @@ def _bytearray_set_slice_owned(o, lo, hi, step: int, replacement) -> int:
             source = scratch
         elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
             status = _buffer_unwrap_leaf(slots)
-            if status == 0:
-                leaf_tag: int = _type_of(load_ptr(source, 0))
-                if leaf_tag != PY_TYPE_BYTES and leaf_tag != PY_TYPE_BYTEARRAY:
-                    status = 1
         else:
             status = 1
         if status > 0:
@@ -5245,6 +5169,12 @@ def _default_object_repr(o, tag: int):
         head = py_str_new(cstr("<function "), 10)
         head = _cat_take(head, py_func_display_name(o))
         head = _cat_take(head, py_str_new(cstr(" at "), 4))
+        return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_MEMORYVIEW:
+        head = py_str_new(cstr("<memory at "), 11)
+        if py_memoryview_released(o) != 0:
+            py_decref(head)
+            head = py_str_new(cstr("<released memory at "), 20)
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
     if tag == PY_TYPE_GEN:
         qualname = py_gen_qualname(o)

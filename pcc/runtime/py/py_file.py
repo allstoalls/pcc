@@ -13,7 +13,7 @@ from pcc.extern import (
 )
 from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET,
-    PYMEMORYVIEWOBJECT_BASE_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET,
+    PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_FLAG_GC_MALLOC_ALLOC, PY_FLAG_IMMORTAL, PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_FILE, PY_TYPE_INT,
@@ -195,19 +195,11 @@ def _file_bytes_or_str(file, data, n: int):
     return py_str_new(data, n)
 
 
-def _file_bytes_like_base(value):
-    current = value
-    while not ptr_is_null(current) and not is_tagged_int(current):
-        tag: int = _type_of(current)
-        if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-            return current
-        if tag != PY_TYPE_MEMORYVIEW:
-            return null()
-        current = pcc_gc_load_ptr(
-            current,
-            ptr_add(current, PYMEMORYVIEWOBJECT_BASE_OFFSET),
-        )
-    return null()
+def _file_bytes_like(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    tag: int = _type_of(value)
+    return 1 if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW else 0
 
 
 # File body: header + FILE* + closed/binary + access/codec/error bits + native
@@ -1419,7 +1411,7 @@ def _file_write_body(slots) -> int:
         if (load_i64(file, 32) & _FILE_SIGNATURE) != 0 and _file_write_signature(file) != 0:
             return -1
     else:
-        if ptr_is_null(_file_bytes_like_base(text)):
+        if _file_bytes_like(text) == 0:
             return _file_error(3, cstr("a bytes-like object is required for binary write"))
         store_ptr(slots, _FILE_TEMP * _FILE_BYTES, py_bytes_from_obj(text))
     if _file_adopt(slots, _FILE_TEMP) != 0:

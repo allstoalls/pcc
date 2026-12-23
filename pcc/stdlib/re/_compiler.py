@@ -404,12 +404,10 @@ def _mk_bitmap(bits, _CODEBITS=_CODEBITS, _int=int):
 
 def _bytes_to_codes(b):
     # Convert block indices to word array
-    # (pcc has no memoryview.cast yet)
-    import sys
-    size = _sre.CODESIZE
-    assert len(b) % size == 0
-    return [int.from_bytes(b[i:i + size], sys.byteorder)
-            for i in range(0, len(b), size)]
+    a = memoryview(b).cast('I')
+    assert a.itemsize == _sre.CODESIZE
+    assert len(a) * a.itemsize == len(b)
+    return a.tolist()
 
 def _simple(p):
     # check if this subpattern is a "simple" operator
