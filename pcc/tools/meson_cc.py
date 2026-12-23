@@ -112,7 +112,7 @@ def _parse(lang, args):
     preprocess = no_markers = pic = dependency_mode = False
     depfile = dep_target = None
     operands = {"-I", "-D", "-U", "-isystem", "-include"}
-    dialect = "-std=" + ("c11" if lang == "c" else "c++17")
+    dialects = ("-std=c11",) if lang == "c" else ("-std=c++17", "-std=c++20")
     sequence = iter(args)
     last_category = 0
     for arg in sequence:
@@ -152,7 +152,7 @@ def _parse(lang, args):
                 output = Path(value)
             else:
                 flags.extend((arg, value))
-        elif arg.startswith(("-I", "-D", "-U")) or arg in ("-nostdinc", dialect):
+        elif arg.startswith(("-I", "-D", "-U")) or arg in ("-nostdinc", *dialects):
             flags.append(arg)
         elif arg in ("-O0", "-O1", "-O2", "-O3"):
             level = int(arg[-1])

@@ -143,6 +143,9 @@ class Symbol:
 
 
 class Scope:
+    # Whether the unit is C++20, for the global scope.
+    cpp20 = False
+
     """Lexical scopes plus a namespace graph; directives do not copy names.
 
     Qualified lookup follows [namespace.qual], stopping at direct/inline
@@ -833,16 +836,29 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     return specialization
 
 
+class ViableCandidates:
+    """The viable candidates of a call with the ranks of their conversions, and what the ranking reads."""
+
+    def __init__(self, arguments, source_arguments, arrays, null_constants, viable, errors):
+        self.arguments, self.source_arguments, self.arrays = arguments, source_arguments, arrays
+        self.null_constants, self.viable, self.errors = null_constants, viable, errors
+
+
 def resolve_overload(group, arguments, types, coord, null_constants=None, lvalues=None,
                      explicit_arguments=None, *, user_conversions=True):
     """Select a unique best viable candidate, using a per-argument partial order.
 
-    Summing conversion costs is wrong: better on one argument and worse on
-    another makes candidates incomparable, not a numerical tie-break. The
-    richer reference/template rules must be added before those forms are
-    admitted by the parser. Without `user_conversions` the arguments are those
-    of a converting constructor ([over.best.ics]/4).
+    Without `user_conversions` the arguments are those of a converting
+    constructor ([over.best.ics]/4).
     """
+    return best_viable(group.name, viable_candidates(
+        group, arguments, types, coord, null_constants, lvalues, explicit_arguments,
+        user_conversions=user_conversions), types, coord)
+
+
+def viable_candidates(group, arguments, types, coord, null_constants=None, lvalues=None,
+                      explicit_arguments=None, *, user_conversions=True):
+    """[over.match.viable], after the deduction of each template."""
     from pcc.frontends.cpp import array_references
     from pcc.frontends.cpp.parameter_packs import expanded
     source_arguments, arrays = array_references.separate(arguments)
@@ -941,11 +957,24 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             ranks.extend([3] * (len(arguments) - len(candidate.parameters)))
         if len(ranks) == len(arguments):
             viable.append((candidate, ranks))
+    return ViableCandidates(arguments, source_arguments, arrays, null_constants, viable, binding_errors)
+
+
+def best_viable(name, found, types, coord):
+    """[over.match.best]. Summing conversion costs is wrong: better on one argument and
+    worse on another makes candidates incomparable, not a numerical tie-break.
+
+    A candidate's `rewritten` is 1 for a rewritten candidate of C++20 and 2 for one
+    whose parameters are in reversed order (rewritten_comparisons.py).
+    """
+    from pcc.frontends.cpp import array_references
+    arguments, source_arguments, arrays = found.arguments, found.source_arguments, found.arrays
+    null_constants, viable, binding_errors = found.null_constants, found.viable, found.errors
     if not viable:
         if binding_errors and all(error.code == binding_errors[0].code for error in binding_errors):
             raise binding_errors[0]
         raise CppDiagnostic("cpp.no-viable-overload",
-                            f"no viable overload for '{group.name}'", coord)
+                            f"no viable overload for '{name}'", coord)
     best = []
     potential_template_winners = []
     for candidate, ranks in viable:
@@ -985,6 +1014,10 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                                       and other.template_origin is not None)
             if no_worse and (better or non_template_preferred):
                 continue
+            rewritten, other_rewritten = (getattr(item, "rewritten", 0) for item in (candidate, other))
+            if (no_worse and not better and rewritten < other_rewritten
+                    and candidate.template_origin is None and other.template_origin is None):
+                continue
             if (no_worse and not better
                     and candidate.template_origin is not None
                     and other.template_origin is not None):
@@ -993,8 +1026,9 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 from pcc.frontends.cpp.template_ordering import compare_template_order
                 origin = candidate.template_origin
                 implicit_objects = len(candidate.parameters) - len(origin.parameters)
-                order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects)
-                if order == -1:
+                order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects,
+                                               (rewritten == 2, other_rewritten == 2))
+                if order == -1 or order == 0 and rewritten < other_rewritten:
                     continue
                 if order is None:
                     # This unresolved tie could become a win, but a third
@@ -1015,7 +1049,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             raise CppDiagnostic("cpp.unsupported.template-ordering",
                                 "partial ordering of these function templates is not implemented", coord)
         raise CppDiagnostic("cpp.ambiguous-overload",
-                            f"ambiguous overload for '{group.name}'", coord)
+                            f"ambiguous overload for '{name}'", coord)
     selected = best[0]
     for error in binding_errors:
         if error.code.startswith("cpp.unsupported."):

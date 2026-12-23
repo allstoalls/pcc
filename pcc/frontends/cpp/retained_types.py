@@ -33,7 +33,7 @@ from pcc.frontends.cpp.sema import Symbol, retained_serial
 from pcc.frontends.cpp.template_defaults import named_symbol, names_template
 from pcc.frontends.cpp.types import unqualified
 
-_OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "||", "?", "|", "^", "<<", ".", "->",
+_OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "<=>", "||", "?", "|", "^", "<<", ".", "->",
                         "sizeof", "alignof", "noexcept", "decltype", "static_cast", "const_cast",
                         "reinterpret_cast", "true", "false", "nullptr", "{"))
 _VALUES = ("value", "enumerator", "template-value", "template-constant", "function", "variable-template")

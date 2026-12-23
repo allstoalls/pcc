@@ -894,7 +894,7 @@ def _owned_compile_argv(command: BuildCommand, root: Path, output: Path, abi_mod
             args.append(token)
             index += 1
             continue
-        elif token == "-std=c++17" and command.language == "cxx":
+        elif token in ("-std=c++17", "-std=c++20") and command.language == "cxx":
             # Preserve the requested standard at the existing owned C++
             # preprocessor boundary. Other dialects remain explicit failures.
             args.append("--cpp-arg=" + token)

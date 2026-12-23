@@ -84,9 +84,12 @@ _FEATURES = {
 }
 _BINARY_PRECEDENCE = {
     "||": 1, "&&": 2, "|": 3, "^": 4, "&": 5, "==": 6, "!=": 6,
-    "<": 7, "<=": 7, ">": 7, ">=": 7, "<<": 8, ">>": 8,
-    "+": 9, "-": 9, "*": 10, "/": 10, "%": 10,
+    "<": 7, "<=": 7, ">": 7, ">=": 7, "<=>": 8, "<<": 9, ">>": 9,
+    "+": 10, "-": 10, "*": 11, "/": 11, "%": 11,
 }
+# The words that are identifiers in C++17 and keywords in C++20.
+_CPP20_KEYWORDS = frozenset(("char8_t", "concept", "consteval", "constinit", "co_await", "co_return", "co_yield",
+                             "requires"))
 _COMPARISONS = frozenset(("==", "!=", "<", "<=", ">", ">="))
 _ALTERNATIVE_TOKENS = {"and": "&&", "or": "||", "not": "!", "bitand": "&",
                        "bitor": "|", "xor": "^", "compl": "~", "not_eq": "!=",
@@ -213,7 +216,9 @@ class CppParser:
         self.signature_parameters = None
 
     def parse(self, text, filename=""):
+        from pcc.frontends.cpp.driver import CPP20_MARK
         self.scope = Scope()
+        self.cpp20 = self.scope.cpp20 = text.startswith(CPP20_MARK)
         self.variadic_virtual_obligations = None
         self.has_class_result_plans = False
         # The class temporaries of the statement being read, and the statements
@@ -301,7 +306,7 @@ class CppParser:
         self.constexpr_if_depth = 0
         self.default_argument_binding = None
         self.language_linkage = None
-        tokens = without_hints(self._tokenize(text, filename))
+        tokens = without_hints(self._tokenize(text[len(CPP20_MARK):] if self.cpp20 else text, filename))
         self.projection_names = {token.value for token in tokens if token.kind == "ID"}
         if "__pcc_cpp_assert_fail" in self.projection_names:
             # The assertion projection calls the target C runtime, not a
@@ -624,9 +629,18 @@ class CppParser:
             # C99's unadorned spelling is an ordinary C++ identifier.
             if token.value == "restrict":
                 kind = "ID"
-            tokens.append(CppToken(kind, _ALTERNATIVE_TOKENS.get(token.value, token.value),
-                                   Coord(lexer.filename, token.lineno,
-                                         lexer.find_tok_column(token))))
+            coord = Coord(lexer.filename, token.lineno, lexer.find_tok_column(token))
+            if self.cpp20:
+                previous = tokens[-1] if tokens else None
+                if (token.value == ">" and previous is not None and previous.value == "<=" and end == token.lexpos):
+                    previous.value = "<=>"  # C++20 [lex.operators]; the lexer is the one of C.
+                    continue
+                end = token.lexpos + len(token.value)
+                if token.value in _CPP20_KEYWORDS:
+                    kind = "CPP20_KEYWORD"
+                elif token.value.startswith(("u8\"", "u8'")):
+                    raise CppDiagnostic("cpp.unsupported.char8-t", "char8_t literals are not implemented", coord)
+            tokens.append(CppToken(kind, _ALTERNATIVE_TOKENS.get(token.value, token.value), coord))
         tokens.append(CppToken("EOF", "<eof>", Coord(lexer.filename, lexer.lineno)))
         return tokens
 
@@ -3335,6 +3349,7 @@ class CppParser:
             "pointer difference constant-expression proof is not implemented", coord))
 
     def _binary_expression(self, operator, lhs, rhs, coord):
+        operands = lhs, rhs
         lhs, rhs = self._decay_array(lhs), self._decay_array(rhs)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
             from pcc.frontends.cpp.operators import call
@@ -3355,6 +3370,9 @@ class CppParser:
                 lhs = converted(self, lhs, "bool", coord, direct=True)
                 rhs = converted(self, rhs, "bool", coord, direct=True)
         reject_pending('binary operator', coord, lhs, rhs)
+        if operator == "<=>":
+            from pcc.frontends.cpp.three_way_comparisons import compare
+            return compare(self, lhs, rhs, coord)
         self._require_value(lhs)
         self._require_value(rhs)
         left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)

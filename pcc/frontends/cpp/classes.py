@@ -155,6 +155,7 @@ class ClassDefinition:
         self.dtype = dtype
         self.scope = Scope(parent, kind="class", name=dtype.name)
         self.scope.class_type = dtype
+        self.cpp20 = self.scope.global_scope().cpp20
         self.class_key = class_key
         self.access = "private" if class_key == "class" else "public"
         self.members = []
@@ -288,6 +289,7 @@ class ClassDefinition:
         # C++17 excludes user-provided/explicit constructors, not every
         # user-declared constructor. A first-declaration, non-explicit defaulted
         # C1 does not prevent aggregate initialization, even if private/deleted.
+        # C++20 excludes every class with a user-declared constructor.
         # [dcl.init.aggr]/1 also excludes classes with virtual functions.
         # [dcl.init.aggr]/1 admits public non-virtual bases in C++17, but their
         # leading base elements are not modeled; keep derived classes outside
@@ -298,12 +300,19 @@ class ClassDefinition:
     def standard_aggregate(self):
         """[dcl.init.aggr]/1, which admits a public base."""
         # The class of a lambda-expression is none ([expr.prim.lambda.closure]/1).
-        return (not self.polymorphic and self.dtype.closure is None
+        return (not self.polymorphic and self.dtype.closure is None and not (self.cpp20 and self.declares_constructor)
                 and (self.base is None or self.base.access == "public")
                 and all(not getattr(constructor, "constructor_user_provided", True)
                         and not getattr(constructor, "constructor_explicit", False)
                         for constructor in self.constructors.overloads)
                 and all(member.access == "public" for member in self.members))
+
+    @property
+    def declares_constructor(self):
+        """Whether the class has a user-declared constructor, also one that is defaulted or deleted."""
+        from pcc.frontends.cpp.defaulted_copies import COPY_CONSTRUCTOR, MOVE_CONSTRUCTOR
+        return bool(self.constructors.overloads or COPY_CONSTRUCTOR in self.defaulted_copies
+                    or MOVE_CONSTRUCTOR in self.defaulted_copies)
 
     @property
     def user_default_constructor(self):

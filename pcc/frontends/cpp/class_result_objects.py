@@ -66,11 +66,15 @@ def declared(parser, symbol):
         owner.declared(parser, symbol)
 
 
-def _names_local_object(expression):
-    """Whether this id-expression names an automatic object, which `return` can move."""
+def _names_local_object(parser, expression):
+    """Whether this id-expression names an automatic object, which `return` can move.
+
+    C++20 [class.copy.elision]/3 also moves from the object of an rvalue reference.
+    """
     symbol = expression.symbol
     return (expression.lvalue and symbol is not None and symbol.kind == "value"
-            and not isinstance(symbol.dtype, ReferenceType) and not getattr(symbol, "namespace_object", False)
+            and (not isinstance(symbol.dtype, ReferenceType) or parser.cpp20 and symbol.dtype.rvalue)
+            and not getattr(symbol, "namespace_object", False)
             and getattr(symbol, "class_owner", None) is None and getattr(symbol, "jump_entry", None) != "static")
 
 
@@ -85,7 +89,7 @@ def _selected_copy(parser, candidates, expression, coord):
 
     if expression.xvalue_object is not None:
         return select(False), expression
-    if _names_local_object(expression) and any(
+    if _names_local_object(parser, expression) and any(
             candidate.parameters and isinstance(candidate.parameters[0], ReferenceType)
             and candidate.parameters[0].rvalue for candidate in candidates.overloads):
         try:

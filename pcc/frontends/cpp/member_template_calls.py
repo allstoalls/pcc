@@ -26,10 +26,22 @@ def active_instance(parser):
 
 
 def select(parser, group, receiver, arguments, coord, explicit=None):
+    survey, binding_errors = candidates(parser, group, arguments, coord, explicit)
+    if not survey.overloads and binding_errors and all(
+            exc.code == binding_errors[0].code for exc in binding_errors):
+        raise binding_errors[0]
+    actuals = [receiver] + arguments
+    selected = resolve_overload(survey, argument_types(actuals), parser.types, coord,
+                                [a.null_pointer for a in actuals],
+                                [a.lvalue or a.assignment_result for a in actuals])
+    return selected.member_origin
+
+
+def candidates(parser, group, arguments, coord, explicit=None):
+    """The candidates, with the object as first parameter, and the errors of those that were not examined."""
     from pcc.frontends.cpp.member_template_instances import make_candidate
     from pcc.frontends.cpp.members import object_pointer_type
     from pcc.frontends.cpp.parameter_packs import expanded
-    actuals = [receiver] + arguments
     survey = Symbol(group.name, 'function', coord)
     _types, arrays = separate(argument_types(arguments))
     binding_errors = []
@@ -76,13 +88,7 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
         candidate.deleted = getattr(method, 'deleted', False)
         candidate.default_arguments = (None,) + defaults
         survey.overloads.append(candidate)
-    if not survey.overloads and binding_errors and all(
-            exc.code == binding_errors[0].code for exc in binding_errors):
-        raise binding_errors[0]
-    selected = resolve_overload(survey, argument_types(actuals), parser.types, coord,
-                                [a.null_pointer for a in actuals],
-                                [a.lvalue or a.assignment_result for a in actuals])
-    return selected.member_origin
+    return survey, binding_errors
 
 
 def selected_member(parser, group, receiver, arguments, coord):
