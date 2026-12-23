@@ -251,7 +251,7 @@ These are the target packages and the results so far on macOS arm64.
 |---|---|---|---|
 | pproxy 1.9.5 | Pure-Python service | Not tested | Not tested |
 | NumPy 2.4.4 | Arrays, dtypes, linear algebra and serialization | Import, addition and `polyfit` with a prebuilt core | Same checks with a prebuilt core |
-| PyTorch 2.16.0 | CPU tensors, views, autograd and serialization | Two core C++ files compile and pass a [gradient-mode probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | Same probe passes |
+| PyTorch 2.16.0 | CPU tensors, views, autograd and serialization | [6 of the 90 c10 core sources](docs/reports/pytorch-claim-policy.md#strict-native-c10-census) compile; two pass a [gradient-mode probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | Same probe passes |
 | simplejson 4.1.1 | Native extension | Not tested | Not tested |
 
 NumPy is the furthest along. In a build without SIMD code, each compiler

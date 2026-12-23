@@ -149,6 +149,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    `Py_UNICODE_IS*` agrees with CPython for every code point. The runtime uses Unicode properties for
    `str.isspace()` and [eight other `str` predicates](../tests/python/test_str_unicode_predicates.py).
    The corresponding `bytes` and `bytearray` methods use ASCII rules.
+   **PyTorch has the same acceptance as NumPy.** pcc1 builds the unmodified 2.16.0 sources, links, imports
+   `torch` and passes PyTorch's own CPU tests; pcc0 may come first. Host pcc0 compiles
+   [6 of the 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census). Next are `<type_traits>` and
+   parameter packs, then `<tuple>` and `<variant>`, which stops 60 of them.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit
