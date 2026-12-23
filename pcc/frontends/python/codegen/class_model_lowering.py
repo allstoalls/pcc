@@ -8,6 +8,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Attr, Call, ClassDef, ClassType, DynType, Expr, FuncDef, ImportFrom, ListExpr, Name, Return, StrLit, TupleExpr, TupleType
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.class_override_index import CLASS_ATTRIBUTE_NAMES
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.symbol_names import identifier_symbol
 
@@ -673,6 +674,10 @@ class ClassModelLoweringMixin:
                 # 1. Try local registry first.
                 info = self.class_lowering.classes.get(cname)
                 if info is not None:
+                    if method_name not in info.field_names and info.binds_attribute(method_name):
+                        # Whatever value the class statement stored: only the
+                        # run-time lookup can call it.
+                        return None
                     if method_name in info.methods or method_name in info.field_names:
                         cache = getattr(self, "_method_mro_cache", None)
                         if cache is None:
@@ -715,6 +720,9 @@ class ClassModelLoweringMixin:
                         entry = _first_mro_class_export(native_table, cname)
                     if entry is not None:
                         mod_name, c_info = entry
+                        if (method_name in c_info.get(CLASS_ATTRIBUTE_NAMES, ())
+                                and method_name not in c_info.get("field_names", ())):
+                            return None
                         m_names = [m["name"] for m in c_info.get("methods", ())]
                         if method_name in m_names or method_name in c_info.get(
                             "field_names", ()

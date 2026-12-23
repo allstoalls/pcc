@@ -182,19 +182,98 @@ def _splittable(fd) -> bool:
     return True
 
 
+def _accessor_kind(fd):
+    """``setter`` for ``@name.setter def name``, which extends the property
+    ``name`` already is; likewise ``deleter``. None for any other function."""
+    for dec in fd.decorators:
+        if (isinstance(dec, Attr) and isinstance(dec.obj, Name)
+                and dec.obj.ident == fd.name and dec.name in ("setter", "deleter")):
+            return dec.name
+    return None
+
+
+def _bound_by_assignment(body):
+    """Indexes of the functions that class_gen, which keeps one method for a
+    name, cannot bind itself: those a later ``def`` of the name replaces, and
+    the accessors of a property that defines one kind of accessor twice."""
+    chains = {}
+    replaced = []
+    for index in range(len(body)):
+        stmt = body[index]
+        if not isinstance(stmt, FuncDef):
+            continue
+        kind = _accessor_kind(stmt)
+        chain = chains.get(stmt.name)
+        if chain is None:
+            chains[stmt.name] = [(index, kind)]
+            continue
+        if kind is None:
+            replaced.extend([item[0] for item in chain])
+            chains[stmt.name] = [(index, kind)]
+        else:
+            chain.append((index, kind))
+    for name in chains:
+        kinds = [item[1] for item in chains[name] if item[1] is not None]
+        if len(set(kinds)) != len(kinds):
+            replaced.extend([item[0] for item in chains[name]])
+    return replaced
+
+
+def _with_accessor(fd, dyn, kind, value):
+    """``name.setter(value)`` as the property it returns: ``name``, whose
+    ``kind`` accessor is ``value``."""
+    replaced = "fset" if kind == "setter" else "fdel"
+    accessors = []
+    for name in ("fget", "fset", "fdel"):
+        if name == replaced:
+            accessors.append(value)
+        else:
+            accessors.append(Attr(fd.span, dyn, Name(fd.span, dyn, fd.name), name))
+    return Call(fd.span, dyn, Name(fd.span, dyn, "property"), tuple(accessors))
+
+
+def _ignored_by_class_gen(dec) -> bool:
+    name = decorator_name(dec)
+    return (native_method_decorator(dec) and name not in _KIND_DECORATORS
+            and not name.endswith(".setter") and not name.endswith(".deleter"))
+
+
 def split_general_method_decorators(body):
-    """A class body with each generally decorated method split in two."""
+    """A class body with each generally decorated method split in two.
+
+    So is each method a later ``def`` of its name replaces: the body runs
+    them all, in order, and the last one stays bound. Each function then
+    needs a hidden name of its own; class_body_statements numbers its names
+    from 1000.
+    """
     out = []
     dyn = DynType(name="dyn")
-    for stmt in body:
-        if isinstance(stmt, FuncDef) and _splittable(stmt):
+    replaced = _bound_by_assignment(body)
+    split = []
+    for index in range(len(body)):
+        stmt = body[index]
+        if isinstance(stmt, FuncDef) and (index in replaced or _splittable(stmt)):
             hidden = HIDDEN_METHOD_PREFIX + stmt.name
-            out.append(replace(stmt, name=hidden, decorators=()))
+            if stmt.name in split:
+                hidden = hidden_definition_name(len(split), stmt.name)
+            split.append(stmt.name)
+            position = len(stmt.decorators) - 1
+            kind = ()
+            if position >= 0 and decorator_name(stmt.decorators[position]) in ("staticmethod", "classmethod"):
+                # The kind says what the first parameter is; the hidden name
+                # then reads as the staticmethod or classmethod object.
+                kind = (stmt.decorators[position],)
+                position = position - 1
+            out.append(replace(stmt, name=hidden, decorators=kind))
             value = Name(stmt.span, dyn, hidden)
-            index = len(stmt.decorators) - 1
-            while index >= 0:
-                value = Call(stmt.span, dyn, stmt.decorators[index], (value,))
-                index = index - 1
+            while position >= 0:
+                dec = stmt.decorators[position]
+                accessor = _accessor_kind(replace(stmt, decorators=(dec,)))
+                if accessor is not None:
+                    value = _with_accessor(stmt, dyn, accessor, value)
+                elif not _ignored_by_class_gen(dec):
+                    value = Call(stmt.span, dyn, dec, (value,))
+                position = position - 1
             out.append(Assign(stmt.span, (Name(stmt.span, dyn, stmt.name),), value))
         else:
             out.append(stmt)

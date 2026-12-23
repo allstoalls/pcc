@@ -1,6 +1,10 @@
 """Method overrides in the complete export graph, without IR declarations."""
 from __future__ import annotations
 
+from pcc.frontends.python.class_body_statements import run_call_parts
+from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.py_ast import Assign, ClassDef, FuncDef, Name, TupleExpr
+
 
 def _export_class_graph(native_exports):
     records = {}
@@ -133,6 +137,40 @@ def build_export_moved_fields(native_exports):
 DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
 DESCENDANT_METHODS = "descendant_methods"
 HAS_DESCENDANT = "has_descendant"
+CLASS_ATTRIBUTE_NAMES = "attribute_names"
+
+
+def value_binding_names(stmt):
+    """The names one statement of a class body binds, other than by ``def``."""
+    if isinstance(stmt, ClassDef):
+        return [stmt.name]
+    run = run_call_parts(stmt)
+    if run is not None:
+        return list(run[1])
+    names = []
+    if isinstance(stmt, Assign) and stmt.has_value:
+        pending = list(stmt.targets)
+        while pending:
+            target = pending.pop()
+            if isinstance(target, Name):
+                names.append(target.ident)
+            elif isinstance(target, TupleExpr):
+                pending.extend(target.elems)
+    return names
+
+
+def class_attribute_names(class_name, body):
+    """The names whose last binding in a class body is a value: ``b = f``, or
+    a ``def b`` whose decorators py_lift applies there. Each hides a method
+    ``b`` of a base class."""
+    names = {}
+    for stmt in body:
+        if isinstance(stmt, FuncDef):
+            names.pop(mangle_private_name(class_name, stmt.name), None)
+        else:
+            for name in value_binding_names(stmt):
+                names[mangle_private_name(class_name, name)] = True
+    return tuple(names)
 
 
 def _children_for_graph(records, parents):
@@ -224,7 +262,7 @@ def build_export_method_overrides(native_exports):
 def _method_overrides_for_graph(records, parents):
     overrides = {}
     for key, info in records.items():
-        methods = set()
+        methods = set(info.get(CLASS_ATTRIBUTE_NAMES, ()))
         for method in info.get("methods", ()):
             methods.add(method["name"])
         pending = list(parents[key])

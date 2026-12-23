@@ -12,7 +12,9 @@ import sys
 from typing import Optional
 
 from pcc.frontends.python.codegen.class_override_index import (
+    CLASS_ATTRIBUTE_NAMES,
     annotate_descendant_class_facts,
+    class_attribute_names,
     own_class_descendant_facts,
 )
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
@@ -1275,6 +1277,9 @@ def build_closed_world_context(
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
             }
+            attribute_names = class_attribute_names(stmt_name, stmt_body)
+            if attribute_names:
+                exports[stmt_name][CLASS_ATTRIBUTE_NAMES] = attribute_names
             if not class_is_valueclass:
                 # Retain defaults independently of the storage layout until
                 # qualified bases and re-exported classes have been resolved.

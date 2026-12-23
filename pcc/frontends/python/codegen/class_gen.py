@@ -80,12 +80,15 @@ from pcc.ir.ir import (
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.codegen.class_override_index import (
+    CLASS_ATTRIBUTE_NAMES,
     DESCENDANT_METHODS,
     DESCENDANT_MOVED_FIELDS,
     HAS_DESCENDANT,
     build_export_method_overrides,
     build_export_moved_fields,
     build_export_subclassed_classes,
+    class_attribute_names,
+    value_binding_names,
 )
 from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
@@ -2258,6 +2261,9 @@ class ClassInfo:
         self.class_attrs: dict[str, tuple[ir.GlobalVariable, Type]] = {}
         self.class_attr_values: dict[str, Expr] = {}
         self.class_attr_initializers: list[tuple[str, Expr]] = []
+        # The names whose last binding in the class body is a value and not
+        # a def (class_override_index.class_attribute_names).
+        self.attribute_names: frozenset = frozenset()
         self.firstlineno = 1
         self.methods: dict[str, ir.Function] = {}
         self.method_defs: list[tuple[str, FuncDef]] = []
@@ -2310,6 +2316,11 @@ class ClassInfo:
         self.dataclass_spec = ""
         self.dataclass_generated_init = False
         self.valueclass = False
+
+    def binds_attribute(self, name: str) -> bool:
+        """Whether the class body binds ``name`` to a value (``b = f``, or a
+        decorated ``def b``), which hides a base class's method ``b``."""
+        return name in self.attribute_names
 
 
 class ClassLowering:
@@ -4337,6 +4348,8 @@ class ClassLowering:
         protocol_like = self._is_protocol_like_class(cd)
         next_enum_value = 1
         abstract_methods: list[str] = []
+        rebound = _rebound_class_names(cd.body)
+        info.attribute_names = frozenset(class_attribute_names(info.name, cd.body))
         for statement_index, stmt in enumerate(cd.body):
             if (statement_index == 0 and _is_ast_node(stmt, ExprStmt)
                     and _is_ast_node(stmt.expr, StrLit)):
@@ -4401,7 +4414,13 @@ class ClassLowering:
                             alias_targets.extend(
                                 self._collect_chained_assignment_targets(chain_target)
                             )
-                if alias_source is not None:
+                # info keeps one method for a name, so an alias of or to a
+                # name bound again is an ordinary attribute.
+                aliases = alias_source is not None and alias_source not in rebound
+                for target in alias_targets:
+                    if target.ident in rebound:
+                        aliases = False
+                if aliases:
                     for target in alias_targets:
                         self._declare_method_alias(info, target.ident, alias_source)
                         if property_fget_alias:
@@ -4419,6 +4438,8 @@ class ClassLowering:
                         if (
                             _is_ast_node(stmt.value, Name)
                             and stmt.value.ident in info.methods
+                            and stmt.value.ident not in rebound
+                            and t.ident not in rebound
                         ):
                             src_name = stmt.value.ident
                             info.methods[t.ident] = info.methods[src_name]
@@ -5118,6 +5139,7 @@ class ClassLowering:
         has_valueclass_export = False
         extern_valueclass = False
         extern_runtime_layout = False
+        extern_attribute_names = ()
         native_table = getattr(self.parent, "_native_module_exports", None)
         if isinstance(native_table, dict):
             module_exports = native_table.get(owning_module)
@@ -5128,6 +5150,7 @@ class ClassLowering:
                     and class_export.get("kind") == "class"
                 ):
                     extern_runtime_layout = bool(class_export.get("runtime_layout", False))
+                    extern_attribute_names = class_export.get(CLASS_ATTRIBUTE_NAMES, ())
                     if (class_export.get("owning_module", owning_module) == owning_module
                             and class_export.get("class_name", class_name) == class_name
                             and "valueclass" in class_export):
@@ -5243,6 +5266,7 @@ class ClassLowering:
         info.valueclass = extern_valueclass
         # Built from run-time base values: no compile-time MRO or layout.
         info.dynamic_layout = extern_runtime_layout
+        info.attribute_names = frozenset(extern_attribute_names)
         info.field_names = list(effective_field_names)
         if not isinstance(field_types, tuple):
             field_types = ()
@@ -9686,7 +9710,7 @@ class ClassLowering:
         for other in candidates:
             if other is info:
                 continue
-            if method_name not in other.methods:
+            if method_name not in other.methods and not other.binds_attribute(method_name):
                 # A sibling base can supply the hook of a derived class.
                 if (method_name != "__getattribute__" or not other.bases_ast
                         or self.parent._resolve_method_mro(other.name, method_name) is None):
@@ -10989,6 +11013,25 @@ def _slot_names_from_expr(expr: Expr) -> Optional[list[str]]:
             out.append(elem.value)
         return out
     return None
+
+
+def _rebound_class_names(body):
+    """Names more than one statement of a class body binds. The accessors of
+    a property extend its binding."""
+    bound = set()
+    rebound = set()
+    for stmt in body:
+        if not _is_ast_node(stmt, FuncDef):
+            names = value_binding_names(stmt)
+        elif _funcdef_is_property_setter(stmt) or _funcdef_is_property_deleter(stmt):
+            continue
+        else:
+            names = [stmt.name]
+        for name in names:
+            if name in bound:
+                rebound.add(name)
+            bound.add(name)
+    return rebound
 
 
 def _funcdef_is_property_setter(fd: FuncDef) -> bool:

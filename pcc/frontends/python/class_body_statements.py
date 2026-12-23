@@ -52,6 +52,7 @@ from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
     AugAssign,
+    BoolLit,
     BoolType,
     Call,
     ClassDef,
@@ -60,6 +61,7 @@ from pcc.frontends.python.py_ast import (
     DynType,
     ExceptHandler,
     ExprStmt,
+    FloatLit,
     For,
     FuncDef,
     Global,
@@ -67,6 +69,7 @@ from pcc.frontends.python.py_ast import (
     IfExpr,
     Import,
     ImportFrom,
+    IntLit,
     Lambda,
     ListExpr,
     Name,
@@ -102,6 +105,8 @@ RUN_FUNCTION = "__pcc_class_run__"
 
 # Statements class_gen already runs as class-body events.
 _EVENT_STATEMENTS = (FuncDef, ClassDef, Assign, ExprStmt, Delete, Pass)
+# Values that a second evaluation cannot tell from the first.
+_REPEATABLE_VALUES = (Name, IntLit, FloatLit, BoolLit, StrLit, NoneLit)
 _SKIP_FIELDS = ("span", "ty", "annotation", "return_ty")
 
 
@@ -513,8 +518,12 @@ def _class_gen_event(statement) -> bool:
     An assignment is one when each target is a name or a literal tuple
     unpack; a subscript or attribute target (``table[key] = value``) or a
     dynamic unpack runs through a function like a compound statement.
+    class_gen evaluates the value once for each target, so ``a = b = f()``
+    does too: both names must get the one result.
     """
     if isinstance(statement, Assign):
+        if len(statement.targets) > 1 and not isinstance(statement.value, _REPEATABLE_VALUES):
+            return False
         for target in statement.targets:
             if not isinstance(target, Name) and not _static_unpack(target, statement.value):
                 return False
