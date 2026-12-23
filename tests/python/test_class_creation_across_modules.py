@@ -743,11 +743,12 @@ class Base(metaclass=Meta):
         "too late to call its __new__")
 
 
-def test_a_function_as_metaclass_is_refused(tmp_path):
+def test_a_function_as_metaclass_is_called(tmp_path):
     source = tmp_path / "main.py"
     source.write_text("def make(name, bases, ns):\n    return 42\n\n\nclass G(metaclass=make):\n    pass\n",
                       encoding="utf-8")
     from pcc.frontends.python.pipeline import compile_python
 
-    with pytest.raises(Exception, match="class G has the function make as its metaclass"):
-        compile_python(str(source), str(tmp_path / "main.ll"), emit_llvm_only=True, ir_scaffold_mode="on")
+    # test_metaclass_class_body.py runs such a class natively.
+    compile_python(str(source), str(tmp_path / "main.ll"), emit_llvm_only=True, ir_scaffold_mode="on")
+    assert (tmp_path / "main.ll").read_text(encoding="utf-8").count("@py_metaclass_call(") == 2

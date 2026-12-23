@@ -41,6 +41,9 @@ class NamespaceMemory(DictMemory):
             'py_str_utf8': self.name,
             'py_list_get': self.list_get,
             'py_tuple_get': self.tuple_get,
+            'py_dict_get': self.dict_get,
+            '_class_own_member': self.own_member,
+            '_class_fill_cell': self.fill_cell,
             'py_class_write_namespace_key_slots': self.publish_key,
             'py_class_abort_definition_slots': self.abort_class,
             'py_class_new_runtime_layout': self.class_new,
@@ -82,6 +85,7 @@ class NamespaceMemory(DictMemory):
             ('py_class.py', ('_class_apply_',), {'_special_open', '_special_copy', '_special_adopt',
                 '_special_drop', '_special_close', '_special_error', '_special_publish',
                 'py_class_apply_namespace_dict', '_class_new_from_objects_body', '_class_new_default_module',
+                '_class_declared_slots',
                 '_class_new_from_objects', 'py_class_new_from_objects',
                 '_class_write_acquire_namespace', '_class_read_namespace_body', 'py_class_read_namespace_slots'}),
         ):
@@ -215,6 +219,22 @@ class NamespaceMemory(DictMemory):
             value.refs += 1
         return value
 
+    def dict_get(self, container, key):
+        # A NEW value, or NULL for a missing key. Comparing keys can run
+        # Python code, so both operands need their owners.
+        self.collect('callback')
+        assert container.alive and container.leases > 0
+        assert key.alive and key.leases > 0
+        entries = self.read(container, abi.PYDICTOBJECT_ENTRIES_OFFSET)
+        for index in range(self.read(container, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET)):
+            entry = index * abi.DICTENTRY_SIZE
+            if self.unwrap(self.read(entries, entry + abi.DICTENTRY_KEY_OFFSET)) == key.value:
+                value = self.read(entries, entry + abi.DICTENTRY_VALUE_OFFSET)
+                if isinstance(value, Object):
+                    value.refs += 1
+                return value
+        return None
+
     def publish_key(self, class_slot, key_slot, value_slot):
         name = self.read(key_slot, 0)
         self.collect('callback')
@@ -255,6 +275,17 @@ class NamespaceMemory(DictMemory):
         for index in range(count):
             assert self.read(bases, index * 8).alive
         return self.make_class(name.value)
+
+    def own_member(self, cls, name):
+        assert cls.alive and cls.leases > 0
+        return int(name in self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields)
+
+    def fill_cell(self, cls):
+        # The __class__ cell is filled once the namespace is published and
+        # before __set_name__ and __init_subclass__ can call a method.
+        assert cls.alive and cls.leases > 0 and cls not in self.named
+        assert '__classcell__' not in self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields
+        return 0
 
     def set_names(self, cls):
         # type.__new__ calls the values' __set_name__ first.

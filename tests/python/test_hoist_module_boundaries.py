@@ -130,7 +130,10 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +13: a function that calls locals() keeps the binding of a nested
     # function it only calls, and a direct exec or eval lists the names an
     # assignment expression binds.
-    assert combined_lines <= 5954
+    # +13: the names of a class body that is run with a namespace are read
+    # there, and a ``def`` in it makes its function again (GLOBAL_READ,
+    # FUNCTION_REDEFINE).
+    assert combined_lines <= 5967
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

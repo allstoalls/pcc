@@ -258,7 +258,9 @@ def test_prepared_namespace_reference_and_ir(tmp_path, monkeypatch, source_text,
     compile_python(str(source), str(output), emit_llvm_only=True,
                    backend="self", ir_scaffold_mode="on")
     text = output.read_text()
-    assert "class.definition.namespace.prepared" in text
+    # The body runs in the mapping of __prepare__, before the metaclass call.
+    assert re.search(r"call ptr[^\n]*@py_metaclass_prepare\(", text)
+    assert re.search(r"call ptr[^\n]*@py_metaclass_call\(", text)
     # One collector: no address lease is taken (item 2 (d)).
     assert "namespace.body.lease" not in text
     assert "namespace.body.release" not in text
@@ -388,11 +390,13 @@ def test_prepared_namespace_reuses_method_signatures(tmp_path, monkeypatch):
     text = output.read_text()
     for symbol in ("main",):
         body = _body(text, symbol)
-        assert len(re.findall(r"call ptr[^\n]*@user_prepared_defaults_factory\(", body)) == 1
-        # Each namespace method is constructed once through the rooted callable
-        # ABI (label ``namespace.method``), never through a signature wrapper.
+        # The mapping could supply another ``factory``: it is looked up there
+        # and not called directly.
+        assert "@user_prepared_defaults_factory(" not in body
+        # Each method is constructed once through the rooted callable ABI,
+        # never through a signature wrapper.
         constructions = re.findall(
-            r"%namespace\.method\.construction\.status[\w.]* = call i64[^\n]*@py_func_new_signature_slots\(",
+            r"%method\.construction\.status[\w.]* = call i64[^\n]*@py_func_new_signature_slots\(",
             body,
         )
         assert len(constructions) == 2
@@ -478,12 +482,11 @@ except ValueError:
                    target_triple="arm64-apple-darwin23.6.0")
     ir_text = output.read_text()
     # The partial signature tuples and the class body unwind before the
-    # handler joins. Only a prepared namespace still pins its method objects;
-    # ordinary methods are built under the rooted callable ABI.
+    # handler joins; methods are built under the rooted callable ABI.
     assert re.search(r"signature(?:\.tuples)?\.unwind", ir_text)
-    if prepared:
-        assert "pin.unwind" in ir_text
-    assert "class.body.unwind" in ir_text
+    assert "pin.unwind" not in ir_text
+    if not prepared:
+        assert "class.body.unwind" in ir_text
     object_bytes = emit_owned_object(ir_text, "arm64-apple-darwin23.6.0")
     assert object_bytes[:4] == b"\xcf\xfa\xed\xfe"
 

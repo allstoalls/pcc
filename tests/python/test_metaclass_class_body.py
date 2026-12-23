@@ -548,6 +548,154 @@ try:
 except AttributeError as err:
     print(type(err).__name__, err)
 ''',
+    "errors_and_function_metaclass": r'''
+def attempt(tag, f):
+    try:
+        print(tag, f())
+    except BaseException as e:
+        print(tag, type(e).__name__, e, type(e.__context__).__name__)
+
+
+class M1(type):
+    def __new__(mcls, name, bases, ns):
+        return super().__new__(mcls, name, bases, ns)
+
+
+class M2(type):
+    def __new__(mcls, name, bases, ns):
+        return super().__new__(mcls, name, bases, ns)
+
+
+class A(metaclass=M1):
+    pass
+
+
+def conflict():
+    class C(A, metaclass=M2):
+        if True:
+            x = 1
+    return C
+
+
+attempt("conflict", conflict)
+
+
+class NoMap(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        return 5
+
+
+def nomap():
+    class C(metaclass=NoMap):
+        x = 1
+    return C
+
+
+attempt("nomap", nomap)
+
+
+class Drops(type):
+    def __new__(mcls, name, bases, ns):
+        ns = {k: v for k, v in ns.items() if k != "__classcell__"}
+        return super().__new__(mcls, name, bases, ns)
+
+
+def drops():
+    class C(metaclass=Drops):
+        def f(self):
+            return __class__
+    return C
+
+
+attempt("drops", drops)
+
+
+class Raises(type):
+    def __new__(mcls, name, bases, ns):
+        raise KeyError(name)
+
+
+def raises():
+    class C(metaclass=Raises):
+        if True:
+            x = 1
+    return C
+
+
+attempt("raises", raises)
+
+
+class InitRaises(type):
+    def __new__(mcls, name, bases, ns):
+        return super().__new__(mcls, name, bases, ns)
+
+    def __init__(cls, name, bases, ns):
+        raise ValueError("init " + name)
+
+
+def initraises():
+    class C(metaclass=InitRaises):
+        x = 1
+    return C
+
+
+attempt("initraises", initraises)
+
+
+def badslots():
+    class C(metaclass=M1):
+        __slots__ = ("a", 3)
+    return C
+
+
+attempt("badslots", badslots)
+
+
+def body(n):
+    class C(metaclass=M1):
+        a = 1
+        if n == 0:
+            b = 1 // n
+        elif n == 1:
+            b = undefined
+        elif n == 2:
+            del missing
+        else:
+            b = "ok"
+    return C.b
+
+
+for i in range(4):
+    attempt("body" + str(i), lambda: body(i))
+
+
+def handled():
+    class C(metaclass=M1):
+        try:
+            raise KeyError("k")
+        except KeyError:
+            del nothing
+    return C
+
+
+attempt("handled", handled)
+
+
+def callable_meta(name, bases, ns, **kw):
+    return name, bases, sorted(k for k in ns if not k.startswith("__")), kw
+
+
+class F(metaclass=callable_meta, tag=1):
+    if True:
+        q = 1
+
+    def m(self):
+        pass
+
+
+print(F)
+''',
 }
 
 
