@@ -1,4 +1,4 @@
-"""Programs about binding, generators, coroutines and buffers print what CPython prints."""
+"""Programs about binding, classes, generators, coroutines and buffers print what CPython prints."""
 
 import os
 import subprocess
@@ -39,6 +39,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "yield_from_delegation",
     # CPython has no resource module on Windows.
     pytest.param("cpu_clocks_and_resource", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+    pytest.param("path_join_ownership", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
 ])
 def test_program_matches_cpython(name, tmp_path, threaded_pcc_runtime_archive):
     source = PROGRAMS / (name + ".py")

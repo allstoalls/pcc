@@ -579,6 +579,7 @@ class ControlFlowLoweringMixin:
             if (
                 isinstance(coerced.type, ir.PointerType)
                 and self._is_object(expr.ty)
+                and self._if_expr_branches_are_owned(expr)
                 and not self._expr_returns_unsafe_raw_pointer(selected)
             ):
                 selected_is_owned = (
@@ -708,9 +709,8 @@ class ControlFlowLoweringMixin:
         pcc_owned_result = (
             isinstance(phi_ty, ir.PointerType)
             and not cpy_result
-            and (self._is_object(result_ty)
-                 or isinstance(result_ty, IntType) and self._if_expr_branches_are_owned(expr))
-            and not self._expr_returns_unsafe_raw_pointer(expr)
+            and (self._is_object(result_ty) or isinstance(result_ty, IntType))
+            and self._if_expr_branches_are_owned(expr)
         )
         if pcc_owned_result:
             then_is_owned = (
@@ -792,7 +792,12 @@ class ControlFlowLoweringMixin:
         return phi
 
     def _if_expr_branches_are_owned(self, expr: IfExpr) -> bool:
-        """Whether both branches of an object conditional hand over a reference."""
+        """Whether both branches of an object conditional hand over a reference.
+
+        A runtime module counts references by hand and also selects raw
+        addresses, which have no type of their own, so nothing is retained
+        there: ``a if c else b`` is the selected value, as in an ``if``.
+        """
         return not (
             getattr(self, "_runtime_port_module", False)
             or getattr(self, "_freestanding_module", False)
