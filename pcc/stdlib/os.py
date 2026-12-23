@@ -311,26 +311,33 @@ _STAT_FLAGS = 16
 _STAT_GEN = 17
 _STAT_BIRTHTIME = 18
 _STAT_BIRTHTIME_NS = 19
+# Windows fields, in the slots of fields that it does not have.
+_STAT_INO_HIGH = _STAT_BLKSIZE
+_STAT_FILE_ATTRIBUTES = _STAT_FLAGS
+_STAT_REPARSE_TAG = _STAT_GEN
 
 _STAT_SEQUENCE_NAMES = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid",
                         "st_gid", "st_size", "unnamed field", "unnamed field",
                         "unnamed field")
-# The named fields outside the tuple; Darwin adds st_flags, st_gen and
-# st_birthtime, as CPython's os.stat_result does there.
-_STAT_HIDDEN_NAMES = (("st_atime", "st_mtime", "st_ctime", "st_atime_ns",
-                       "st_mtime_ns", "st_ctime_ns", "st_blksize", "st_blocks",
-                       "st_rdev", "st_flags", "st_gen", "st_birthtime")
-                      if _platform_name == "darwin" else
-                      ("st_atime", "st_mtime", "st_ctime", "st_atime_ns",
-                       "st_mtime_ns", "st_ctime_ns", "st_blksize", "st_blocks",
-                       "st_rdev"))
+# The named fields outside the tuple. After the times, each platform has its
+# own, as in CPython's os.stat_result.
+if _platform_name == "darwin":
+    _STAT_PLATFORM_NAMES = ("st_blksize", "st_blocks", "st_rdev", "st_flags",
+                            "st_gen", "st_birthtime")
+elif _platform_name == "win32":
+    _STAT_PLATFORM_NAMES = ("st_birthtime", "st_birthtime_ns",
+                            "st_file_attributes", "st_reparse_tag")
+else:
+    _STAT_PLATFORM_NAMES = ("st_blksize", "st_blocks", "st_rdev")
+_STAT_HIDDEN_NAMES = ("st_atime", "st_mtime", "st_ctime", "st_atime_ns",
+                      "st_mtime_ns", "st_ctime_ns") + _STAT_PLATFORM_NAMES
 _STAT_NAMES = _STAT_SEQUENCE_NAMES + _STAT_HIDDEN_NAMES
 
 
-def _stat_hidden(value, index, name):
-    if index >= len(_STAT_HIDDEN_NAMES):
+def _stat_platform_field(value, name):
+    if name not in _STAT_PLATFORM_NAMES:
         raise AttributeError("'os.stat_result' object has no attribute '" + name + "'")
-    return _structseq.hidden_fields(value)[index]
+    return _structseq.hidden_fields(value)[6 + _STAT_PLATFORM_NAMES.index(name)]
 
 
 def _stat_time(value, index):
@@ -345,7 +352,7 @@ class stat_result(tuple):
     """stat_result: Result from stat, fstat, or lstat."""
     __slots__ = ()
     __pcc_struct_sequence__ = True
-    n_fields = 22 if _platform_name == "darwin" else 19
+    n_fields = 16 + len(_STAT_PLATFORM_NAMES)
     n_sequence_fields = 10
     n_unnamed_fields = 3
 
@@ -394,39 +401,51 @@ class stat_result(tuple):
 
     @property
     def st_atime_ns(self):
-        return _stat_hidden(self, 3, "st_atime_ns")
+        return _structseq.hidden_fields(self)[3]
 
     @property
     def st_mtime_ns(self):
-        return _stat_hidden(self, 4, "st_mtime_ns")
+        return _structseq.hidden_fields(self)[4]
 
     @property
     def st_ctime_ns(self):
-        return _stat_hidden(self, 5, "st_ctime_ns")
+        return _structseq.hidden_fields(self)[5]
 
     @property
     def st_blksize(self):
-        return _stat_hidden(self, 6, "st_blksize")
+        return _stat_platform_field(self, "st_blksize")
 
     @property
     def st_blocks(self):
-        return _stat_hidden(self, 7, "st_blocks")
+        return _stat_platform_field(self, "st_blocks")
 
     @property
     def st_rdev(self):
-        return _stat_hidden(self, 8, "st_rdev")
+        return _stat_platform_field(self, "st_rdev")
 
     @property
     def st_flags(self):
-        return _stat_hidden(self, 9, "st_flags")
+        return _stat_platform_field(self, "st_flags")
 
     @property
     def st_gen(self):
-        return _stat_hidden(self, 10, "st_gen")
+        return _stat_platform_field(self, "st_gen")
 
     @property
     def st_birthtime(self):
-        return _stat_hidden(self, 11, "st_birthtime")
+        return _stat_platform_field(self, "st_birthtime")
+
+    @property
+    def st_birthtime_ns(self):
+        return _stat_platform_field(self, "st_birthtime_ns")
+
+    @property
+    def st_file_attributes(self):
+        return _stat_platform_field(self, "st_file_attributes")
+
+    @property
+    def st_reparse_tag(self):
+        return _stat_platform_field(self, "st_reparse_tag")
 
     def __repr__(self):
         names = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid",
@@ -469,10 +488,19 @@ def _stat_slot(record, slot):
     return load_i64(record, slot * 8)
 
 
+def _stat_inode(record):
+    inode = _unsigned_64(_stat_slot(record, _STAT_INO))
+    if _platform_name == "win32":
+        high = _stat_slot(record, _STAT_INO_HIGH)
+        if high != 0:
+            inode = (_unsigned_64(high) << 64) | inode
+    return inode
+
+
 def _stat_result_from_record(record):
     values = [
         _stat_slot(record, _STAT_MODE),
-        _unsigned_64(_stat_slot(record, _STAT_INO)),
+        _stat_inode(record),
         _stat_device(_stat_slot(record, _STAT_DEV)),
         _stat_slot(record, _STAT_NLINK),
         _stat_owner(_stat_slot(record, _STAT_UID)),
@@ -490,6 +518,14 @@ def _stat_result_from_record(record):
         values.append(seconds + nanoseconds * 1e-9)
     for seconds, nanoseconds in times:
         values.append(seconds * 1000000000 + nanoseconds)
+    if _platform_name == "win32":
+        seconds = _stat_slot(record, _STAT_BIRTHTIME)
+        nanoseconds = _stat_slot(record, _STAT_BIRTHTIME_NS)
+        values.append(seconds + nanoseconds * 1e-9)
+        values.append(seconds * 1000000000 + nanoseconds)
+        values.append(_stat_slot(record, _STAT_FILE_ATTRIBUTES))
+        values.append(_stat_slot(record, _STAT_REPARSE_TAG))
+        return stat_result(values)
     values.append(_stat_slot(record, _STAT_BLKSIZE))
     values.append(_stat_slot(record, _STAT_BLOCKS))
     values.append(_stat_device(_stat_slot(record, _STAT_RDEV)))
@@ -506,8 +542,6 @@ def fstat(fd):
     if _native_sys.implementation.name != "pcc":
         return _native_os.fstat(fd)
     number = _native_c_int(fd)
-    if _platform_name == "win32":
-        raise NotImplementedError("native os.fstat requires an owned Windows provider")
     record = stack_alloc(160)  # twenty i64 fstat_fields slots
     status = fstat_fields(number, record)
     while status == -4:
@@ -544,8 +578,6 @@ def stat(path, *, dir_fd=None, follow_symlinks=True):
         if not follow_symlinks:
             raise ValueError("stat: cannot use fd and follow_symlinks together")
         return fstat(path)
-    if _platform_name == "win32":
-        raise NotImplementedError("native Windows os.stat requires a full owned stat_result provider")
     record = stack_alloc(160)
     _read_path_stat_fields(path, record, 0 if follow_symlinks else 1)
     return _stat_result_from_record(record)
@@ -553,17 +585,6 @@ def stat(path, *, dir_fd=None, follow_symlinks=True):
 
 def lstat(path, *, dir_fd=None):
     return stat(path, dir_fd=dir_fd, follow_symlinks=False)
-
-
-def _stat_path_basic(path):
-    """Exact Windows basic Path.stat compatibility record, not os.stat_result."""
-    record = stack_alloc(32)
-    _read_path_stat_fields(path, record, 2)
-    mode = load_i64(record, 0)
-    size = load_i64(record, 8)
-    seconds = load_i64(record, 16)
-    nanos = load_i64(record, 24)
-    return mode, size, seconds + nanos * 1e-9, seconds * 1000000000 + nanos
 
 
 def _native_dir_fd_functions():

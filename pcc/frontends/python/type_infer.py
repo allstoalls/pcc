@@ -789,7 +789,6 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "fstat_fields": TYPE_INT,
     "stat_fields": TYPE_INT,
     "lstat_fields": TYPE_INT,
-    "stat_path_basic": TYPE_INT,
     "socket_open": TYPE_INT,
     "socket_connect": TYPE_INT,
     "socket_bind": TYPE_INT,

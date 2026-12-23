@@ -149,7 +149,6 @@ UNSAFE_INTRINSICS = frozenset(
         "fstat_fields",
         "stat_fields",
         "lstat_fields",
-        "stat_path_basic",
         "socket_open",
         "socket_connect",
         "socket_bind",
@@ -431,7 +430,6 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'fstat_fields',
         'stat_fields',
         'lstat_fields',
-        'stat_path_basic',
     ),
     (
         'socket_open',
@@ -3759,9 +3757,6 @@ class UnsafeIntrinsicMixin:
             return self._emit_unsafe_fstat_fields(expr)
         if intrinsic in ("stat_fields", "lstat_fields"):
             return self._emit_unsafe_path_stat_fields(intrinsic, expr)
-        if intrinsic == "stat_path_basic":
-            # Windows has a separate owned platform provider.
-            return ir.Constant(_I64, -38)
         raise NotImplementedError(
             "pcc.unsafe internal intrinsic family mismatch"
         )

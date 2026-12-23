@@ -18,10 +18,16 @@ GetFinalPathNameByHandleW = extern("GetFinalPathNameByHandleW", (c_ptr, c_ptr, c
 GetLastError = extern("GetLastError", (), c_int)
 GetFileAttributesW = extern("GetFileAttributesW", (c_ptr,), c_int)
 GetFileInformationByHandleEx = extern("GetFileInformationByHandleEx", (c_ptr, c_int, c_ptr, c_int), c_int)
+GetFileInformationByHandle = extern("GetFileInformationByHandle", (c_ptr, c_ptr), c_int)
+GetFileType = extern("GetFileType", (c_ptr,), c_int)
+FindFirstFileW = extern("FindFirstFileW", (c_ptr, c_ptr), c_ptr)
+FindClose = extern("FindClose", (c_ptr,), c_int)
 GetFullPathNameW = extern("GetFullPathNameW", (c_ptr, c_int, c_ptr, c_ptr), c_int)
 utf16 = extern("pcc_win_utf16", (c_ptr,), c_ptr)
 utf8 = extern("pcc_win_utf8", (c_ptr,), c_ptr)
 error = extern("pcc_win_error", (), c_int64)
+error_code = extern("pcc_win_error_code", (c_int64,), c_int64)
+fd_handle = extern("pcc_win_fd_handle", (c_int64,), c_ptr)
 
 
 @c_abi_export("pcc_win_stat_size")
@@ -50,48 +56,257 @@ def stat_size(path: c_ptr) -> i64:
     return result
 
 
-@c_abi_export("pcc_win_stat_path_basic")
-def stat_path_basic(path: c_ptr, output: c_ptr) -> i64:
-    """Read actual metadata of the target, without a float timestamp roundtrip."""
+# The record os.py reads: one i64 slot for each field, by byte offset. It
+# matches the POSIX fstat_fields record; blksize, blocks, rdev, flags and gen
+# do not exist here, so their places hold the Windows fields.
+_MODE = 0
+_INO = 8
+_DEV = 16
+_NLINK = 24
+_SIZE = 48
+_ATIME = 56
+_MTIME = 72
+_CTIME = 88
+_INO_HIGH = 104
+_ATTRIBUTES = 128
+_REPARSE_TAG = 136
+_BIRTHTIME = 144
+_RECORD_SIZE = 160
+
+_ATTRIBUTE_READONLY = 1
+_ATTRIBUTE_DIRECTORY = 16
+_ATTRIBUTE_REPARSE_POINT = 1024
+_TAG_SYMLINK = 2684354572
+_TAG_NAME_SURROGATE = 536870912
+
+
+@c_abi_export("pcc_windows_stat_clear")
+def stat_clear(output: c_ptr) -> None:
+    offset: i64 = 0
+    while offset < _RECORD_SIZE:
+        store_i64(output, offset, 0)
+        offset = offset + 8
+
+
+@c_abi_export("pcc_windows_stat_time")
+def stat_time(output: c_ptr, offset: i64, ticks: i64) -> None:
+    # A FILETIME counts 100ns intervals since 1601-01-01.
+    seconds: i64 = ticks // 10000000
+    store_i64(output, offset, seconds - 11644473600)
+    store_i64(output, offset + 8, (ticks - seconds * 10000000) * 100)
+
+
+@c_abi_export("pcc_windows_stat_two_words")
+def two_words(buffer: c_ptr, high: i64, low: i64) -> i64:
+    return ((load_i32(buffer, high) & 4294967295) << 32) | (load_i32(buffer, low) & 4294967295)
+
+
+@c_abi_export("pcc_windows_stat_attributes")
+def stat_attributes(output: c_ptr, attributes: i64, tag: i64) -> None:
+    mode: i64 = 32768 | 438  # S_IFREG, 0666
+    if attributes & _ATTRIBUTE_READONLY:
+        mode = 32768 | 292  # 0444
+    if attributes & _ATTRIBUTE_DIRECTORY:
+        mode = (mode & 511) | 16384 | 73  # S_IFDIR, 0111
+    if attributes & _ATTRIBUTE_REPARSE_POINT and tag == _TAG_SYMLINK:
+        mode = (mode & 511) | 40960  # S_IFLNK
+    store_i64(output, _MODE, mode)
+    store_i64(output, _ATTRIBUTES, attributes)
+    store_i64(output, _REPARSE_TAG, tag)
+
+
+@c_abi_export("pcc_windows_stat_handle")
+def stat_handle(handle: c_ptr, tag: i64, output: c_ptr) -> i64:
+    """Fill the record of an open disk file."""
+    info = stack_alloc(56)  # BY_HANDLE_FILE_INFORMATION
+    basic = stack_alloc(40)  # FILE_BASIC_INFO
+    identity = stack_alloc(24)  # FILE_ID_INFO
+    if (GetFileInformationByHandle(handle, info) == 0
+            or GetFileInformationByHandleEx(handle, 0, basic, 40) == 0):
+        code: i64 = GetLastError()
+        if code == 1 or code == 50 or code == 87:
+            # A volume or a physical disk answers neither: a block device.
+            stat_clear(output)
+            store_i64(output, _MODE, 24576)
+            return 0
+        return error_code(code)
+    stat_clear(output)
+    stat_attributes(output, load_i32(info, 0) & 4294967295, tag)
+    store_i64(output, _SIZE, two_words(info, 32, 36))
+    store_i64(output, _NLINK, load_i32(info, 40) & 4294967295)
+    stat_time(output, _BIRTHTIME, load_i64(basic, 0))
+    stat_time(output, _ATIME, load_i64(basic, 8))
+    stat_time(output, _MTIME, load_i64(basic, 16))
+    stat_time(output, _CTIME, load_i64(basic, 24))
+    if GetFileInformationByHandleEx(handle, 18, identity, 24):
+        store_i64(output, _DEV, load_i64(identity, 0))
+        store_i64(output, _INO, load_i64(identity, 8))
+        store_i64(output, _INO_HIGH, load_i64(identity, 16))
+    else:
+        store_i64(output, _DEV, load_i32(info, 28) & 4294967295)
+    if load_i64(output, _INO) == 0 and load_i64(output, _INO_HIGH) == 0:
+        store_i64(output, _INO, two_words(info, 44, 48))
+    return 0
+
+
+@c_abi_export("pcc_windows_stat_device")
+def stat_device(kind: i64, directory: i64, output: c_ptr) -> None:
+    """The record of a console, a pipe or another handle that is no disk file."""
+    stat_clear(output)
+    if directory:
+        store_i64(output, _MODE, 16384)  # \\.\pipe\ itself
+    elif kind == 2:
+        store_i64(output, _MODE, 8192)  # S_IFCHR
+    elif kind == 3:
+        store_i64(output, _MODE, 4096)  # S_IFIFO
+
+
+@c_abi_export("pcc_windows_stat_from_directory")
+def stat_from_directory(wide: c_ptr, follow: i64, output: c_ptr) -> i64:
+    """Read a file that cannot be opened from its directory entry; 1 if done."""
+    data = stack_alloc(592)  # WIN32_FIND_DATAW
+    search = FindFirstFileW(wide, data)
+    if ptr_to_int(search) == -1:
+        return 0
+    FindClose(search)
+    attributes: i64 = load_i32(data, 0) & 4294967295
+    tag: i64 = 0
+    if attributes & _ATTRIBUTE_REPARSE_POINT:
+        tag = load_i32(data, 36) & 4294967295
+        if follow or not tag & _TAG_NAME_SURROGATE:
+            return 0
+    stat_clear(output)
+    stat_attributes(output, attributes, tag)
+    store_i64(output, _SIZE, two_words(data, 28, 32))
+    stat_time(output, _BIRTHTIME, two_words(data, 8, 4))
+    stat_time(output, _ATIME, two_words(data, 16, 12))
+    stat_time(output, _MTIME, two_words(data, 24, 20))
+    return 1
+
+
+@c_abi_export("pcc_windows_stat_executable")
+def stat_executable(wide: c_ptr) -> i64:
+    """Whether CreateProcessW runs files with this name's extension."""
+    length: i64 = 0
+    while u16(wide, length * 2):
+        length = length + 1
+    # The last component loses its trailing dots and spaces, except in \\?\ paths.
+    if not (length >= 4 and u16(wide, 0) == 92 and u16(wide, 2) == 92
+            and (u16(wide, 4) == 63 or u16(wide, 4) == 46) and u16(wide, 6) == 92):
+        while length > 0 and (u16(wide, length * 2 - 2) == 46 or u16(wide, length * 2 - 2) == 32):
+            length = length - 1
+    if length < 4 or u16(wide, length * 2 - 8) != 46:
+        return 0
+    suffix: i64 = 0
+    index: i64 = 3
+    while index > 0:
+        unit: i64 = u16(wide, (length - index) * 2)
+        if unit >= 65 and unit <= 90:
+            unit = unit + 32
+        suffix = suffix * 65536 + unit
+        index = index - 1
+    if suffix == 101 * 4294967296 + 120 * 65536 + 101:  # exe
+        return 1
+    if suffix == 98 * 4294967296 + 97 * 65536 + 116:  # bat
+        return 1
+    if suffix == 99 * 4294967296 + 109 * 65536 + 100:  # cmd
+        return 1
+    return 1 if suffix == 99 * 4294967296 + 111 * 65536 + 109 else 0  # com
+
+
+@c_abi_export("pcc_windows_stat_open")
+def stat_open(wide: c_ptr, follow: i64, output: c_ptr) -> i64:
+    # FILE_FLAG_BACKUP_SEMANTICS opens directories too.
+    flags: i64 = 33554432 if follow else 35651584
+    unhandled: i64 = 0
+    handle = CreateFileW(wide, 128, 7, null(), 3, flags, null())
+    if ptr_to_int(handle) == -1:
+        code: i64 = GetLastError()
+        if (code == 5 or code == 32) and stat_from_directory(wide, follow, output):
+            return 0
+        if code == 87:
+            # \\.\con needs read access as well.
+            handle = CreateFileW(wide, -2147483520, 3, null(), 3, flags, null())
+        elif code == 1920 and follow:
+            # No driver follows this reparse point: describe the point itself.
+            follow = 0
+            unhandled = 1
+            handle = CreateFileW(wide, 128, 7, null(), 3, 35651584, null())
+        if ptr_to_int(handle) == -1:
+            return error_code(code)
+    kind: i64 = GetFileType(handle)
+    if kind != 1:
+        failure: i64 = GetLastError() if kind == 0 else 0
+        if failure == 0:
+            attributes: i64 = GetFileAttributesW(wide)
+            stat_device(kind, 0 if attributes == -1 else attributes & _ATTRIBUTE_DIRECTORY, output)
+        CloseHandle(handle)
+        return error_code(failure) if failure else 0
+    tag: i64 = 0
+    if not follow:
+        information = stack_alloc(8)  # FILE_ATTRIBUTE_TAG_INFO
+        if GetFileInformationByHandleEx(handle, 9, information, 8) == 0:
+            refused: i64 = GetLastError()
+            if refused != 1 and refused != 50 and refused != 87:
+                CloseHandle(handle)
+                return error_code(refused)
+        elif load_i32(information, 0) & _ATTRIBUTE_REPARSE_POINT:
+            tag = load_i32(information, 4) & 4294967295
+            if tag & _TAG_NAME_SURROGATE:
+                if unhandled:
+                    CloseHandle(handle)
+                    return error_code(1920)
+            elif not unhandled:
+                # Not a link under another name: lstat describes its target.
+                CloseHandle(handle)
+                return stat_open(wide, 1, output)
+    status: i64 = stat_handle(handle, tag, output)
+    CloseHandle(handle)
+    return status
+
+
+@c_abi_export("pcc_windows_stat_path")
+def stat_path(path: c_ptr, follow: i64, output: c_ptr) -> i64:
     if ptr_is_null(path):
         return -14
     wide = utf16(path)
     if ptr_is_null(wide):
         return -22
-    # Same attribute-only, shared metadata handle as stat_size. It follows
-    # symlinks and can query directories; it does not open file contents.
-    handle = CreateFileW(wide, 128, 7, null(), 3, 33554432, null())
-    failure: i64 = error() if ptr_to_int(handle) == -1 else 0
+    status: i64 = stat_open(wide, follow, output)
+    if status == 0:
+        mode: i64 = load_i64(output, _MODE)
+        if mode & 32768 and not load_i64(output, _ATTRIBUTES) & _ATTRIBUTE_DIRECTORY:
+            if stat_executable(wide):
+                store_i64(output, _MODE, mode | 73)
+        # A path's st_ctime is its creation time.
+        store_i64(output, _CTIME, load_i64(output, _BIRTHTIME))
+        store_i64(output, _CTIME + 8, load_i64(output, _BIRTHTIME + 8))
     free(wide)
+    return status
+
+
+@c_abi_export("pcc_win_stat_fields")
+def stat_fields(path: c_ptr, output: c_ptr) -> i64:
+    return stat_path(path, 1, output)
+
+
+@c_abi_export("pcc_win_lstat_fields")
+def lstat_fields(path: c_ptr, output: c_ptr) -> i64:
+    return stat_path(path, 0, output)
+
+
+@c_abi_export("pcc_win_fstat_fields")
+def fstat_fields(fd: i64, output: c_ptr) -> i64:
+    handle = fd_handle(fd)
+    if ptr_to_int(handle) == -1:
+        return -9
+    kind: i64 = GetFileType(handle)
+    if kind == 1:
+        return stat_handle(handle, 0, output)
+    failure: i64 = GetLastError() if kind == 0 else 0
     if failure:
-        return failure
-    basic = stack_alloc(40)
-    standard = stack_alloc(24)
-    if GetFileInformationByHandleEx(handle, 0, basic, 40) == 0:
-        failure = error()
-    elif GetFileInformationByHandleEx(handle, 1, standard, 24) == 0:
-        failure = error()
-    CloseHandle(handle)
-    if failure:
-        return failure
-    mode: i64 = 32768
-    size: i64 = load_i64(standard, 8)
-    if load_i8(standard, 21):
-        mode = 16384
-        size = 0
-    # FILE_BASIC_INFO.LastWriteTime is a signed 64-bit count of 100ns
-    # intervals since 1601-01-01. Normalize exact seconds/nanoseconds,
-    # including times before the Unix epoch.
-    ticks: i64 = load_i64(basic, 16) - 116444736000000000
-    seconds: i64 = ticks // 10000000
-    remainder: i64 = ticks - seconds * 10000000
-    if remainder < 0:
-        seconds = seconds - 1
-        remainder = remainder + 10000000
-    store_i64(output, 0, mode)
-    store_i64(output, 8, size)
-    store_i64(output, 16, seconds)
-    store_i64(output, 24, remainder * 100)
+        return error_code(failure)
+    stat_device(kind, 0, output)
     return 0
 
 

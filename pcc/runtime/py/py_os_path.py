@@ -46,7 +46,6 @@ from pcc.unsafe import (
     stat_size,
     stat_fields,
     lstat_fields,
-    stat_path_basic,
     is_symlink,
     lstat_kind,
     readlink,
@@ -1027,8 +1026,6 @@ def py_os_path_stat_fields(path, output, operation: int) -> int:
             status = stat_fields(raw, output)
         elif operation == 1:
             status = lstat_fields(raw, output)
-        elif operation == 2:
-            status = stat_path_basic(raw, output)
         else:
             status = _fs_fail(2, cstr("invalid path stat operation"))
     _fs_close(slots)

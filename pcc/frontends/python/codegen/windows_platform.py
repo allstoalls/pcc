@@ -13,7 +13,7 @@ _SIGNATURES = {
     "stat_kind": ("i", "p"), "stat_mtime": ("d", "p"),
     "lstat_kind": ("i", "p"),
     "stat_size": ("i", "p"), "is_symlink": ("i", "p"),
-    "stat_path_basic": ("i", "pp"),
+    "stat_fields": ("i", "pp"), "lstat_fields": ("i", "pp"), "fstat_fields": ("i", "ip"),
     "access": ("i", "pi"), "mkdir": ("i", "pi"),
     "unlinkat": ("i", "pi"), "rename_file": ("i", "pp"),
     "chmod_file": ("i", "pi"), "clock_gettime": ("i", "ip"),

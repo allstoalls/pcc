@@ -69,6 +69,7 @@ PLATFORM_MACHINE_ABIS = {
     'GetExitCodeProcess': ('(c_ptr,c_ptr)', 'c_int'),
     'GetFileAttributesExW': ('(c_ptr,c_int,c_ptr)', 'c_int'),
     'GetFileAttributesW': ('(c_ptr,)', 'c_int'),
+    'GetFileInformationByHandle': ('(c_ptr,c_ptr)', 'c_int'),
     'GetFileInformationByHandleEx': ('(c_ptr,c_int,c_ptr,c_int)', 'c_int'),
     'GetFileType': ('(c_ptr,)', 'c_int'),
     'GetFinalPathNameByHandleW': ('(c_ptr,c_ptr,c_int,c_int)', 'c_int'),
