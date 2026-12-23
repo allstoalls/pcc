@@ -65,6 +65,7 @@ class SourceTree:
         self.runtime_dir = runtime_dir
         self._listings: dict = {}
         self._states: dict = {}
+        self._directory_states: dict = {}
         self._digests: dict = {}
         self._imports: dict = {}
 
@@ -83,7 +84,9 @@ class SourceTree:
         if found is None:
             found = set()
             path = self.file_path(directory)
+            self._directory_states[directory] = ()
             if os.path.isdir(path):
+                self._directory_states[directory] = _file_state(path)
                 found.update(os.listdir(path))
             self._listings[directory] = found
         return found
@@ -175,6 +178,23 @@ class SourceTree:
             if not same:
                 changed.append(relative)
         return changed
+
+    def observed(self) -> list:
+        """``(kind, path, state)`` of all that was read: "f" is a file, "d" a
+        directory listing, whose state is empty when there was no directory."""
+        rows = [("d", path, self._directory_states[path]) for path in sorted(self._directory_states)]
+        rows.extend(("f", path, self._states[path]) for path in sorted(self._states))
+        return rows
+
+    def still_observes(self, kind: str, relative: str, state: tuple) -> bool:
+        """Whether reading ``relative`` again would find what ``state`` had."""
+        path = self.file_path(relative)
+        if kind == "d" and not state:
+            return not os.path.isdir(path)
+        try:
+            return _file_state(path) == state
+        except OSError:
+            return False
 
     def imports(self, module: str, relative: str):
         """What the source of ``module`` loads, scanned once."""

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import ntpath
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -331,3 +332,79 @@ def test_windows_owned_providers_compute_current_checksum(source, monkeypatch, s
     marker.unlink()
     assert provenance.codegen_checksum() == "unknown"
     assert provenance.manifest_is_stale_for_current_codegen(manifest)
+
+
+@pytest.fixture
+def recorded(source, monkeypatch):
+    """A tree whose identity is recorded; counts the scans that follow."""
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
+    monkeypatch.setattr(bootstrap_identity, "_SETTLED_NS", -(10 ** 12))
+    (source / "pcc/runtime/build_owned").mkdir()
+    scans = []
+    scan = bootstrap_identity.runtime_compiler_files
+    monkeypatch.setattr(bootstrap_identity, "runtime_compiler_files",
+                        lambda *args: scans.append(args) or scan(*args))
+
+    def identity():
+        provenance._CODEGEN_CHECKSUM_CACHE.clear()
+        before = len(scans)
+        return provenance.codegen_checksum(), len(scans) - before
+
+    assert identity() == (_expected(source), 1)
+    assert identity() == (_expected(source), 0)
+    return identity
+
+
+def test_recorded_identity_follows_every_source(source, recorded):
+    for relative in (*_CLOSURE, _MAKEFILE):
+        path = source / relative
+        state = path.stat()
+        # Same size and write time: the change time still tells.
+        path.write_bytes(path.read_bytes().replace(b"synthetic", b"Synthetic").replace(b"frontend = 1", b"frontend = 2"))
+        os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns))
+        assert path.stat().st_size == state.st_size
+        assert recorded() == (_expected(source), 1), relative
+        assert recorded() == (_expected(source), 0), relative
+
+
+def test_recorded_identity_follows_new_and_removed_modules(source, recorded):
+    before = recorded()[0]
+    # A package now answers an import that a module answered.
+    package = source / "pcc/backend/arm64_asm_driver"
+    package.mkdir()
+    (package / "__init__.py").write_text("changed = 1\n")
+    changed, scans = recorded()
+    assert changed != before and scans == 1
+    (package / "__init__.py").unlink()
+    package.rmdir()
+    assert recorded() == (before, 1)
+    (source / "pcc/backend/arm64_asm_driver.py").unlink()
+    (source / "pcc/tools/ir_to_obj.py").unlink()
+    assert recorded()[0] == "unknown"
+
+
+def test_unusable_identity_records_are_computed_again(source, recorded, monkeypatch):
+    record, = (source / "pcc/runtime/build_owned").iterdir()
+    text = record.read_text()
+    lines = text.split("\n")
+    for broken in ("", "end", text[:-3], "\n".join([lines[0], "f" * 63, *lines[2:]]),
+                   "\n".join(["other", *lines[1:]]), text.replace("\t", " "),
+                   "\n".join([*lines[:-1], "x\t1\tpcc", "end"])):
+        record.write_text(broken)
+        assert recorded() == (_expected(source), 1)
+        assert record.read_text() == text
+    # Another compiler asks: its scan may answer differently.
+    monkeypatch.setattr(bootstrap_identity, "_IDENTITY_RECORD_SCHEMA", "next")
+    assert recorded() == (_expected(source), 1)
+
+
+def test_fresh_sources_and_installed_trees_leave_no_record(source, monkeypatch):
+    monkeypatch.setenv("PCC_SOURCE_ROOT", str(source))
+    assert provenance.codegen_checksum() == _expected(source)
+    directory = source / "pcc/runtime/build_owned"
+    assert not directory.exists()
+    directory.mkdir()
+    provenance._CODEGEN_CHECKSUM_CACHE.clear()
+    # The sources were written just now: an equal timestamp could hide an edit.
+    assert provenance.codegen_checksum() == _expected(source)
+    assert not list(directory.iterdir())

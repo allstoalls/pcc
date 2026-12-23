@@ -445,7 +445,9 @@ def codegen_checksum() -> str:
         cached = _CODEGEN_CHECKSUM_CACHE.get("value")
         if cached is not None and _CODEGEN_CHECKSUM_CACHE.get("root") == str(root):
             return cached
-        value = codegen_checksum_for_root(root)
+        from pcc.driver.bootstrap_cache_identity import current_runtime_compiler_sha256
+
+        value = current_runtime_compiler_sha256(root)
     except Exception:
         # Never fail an object build over provenance metadata; an unknown
         # identity is recorded verbatim so a reader can tell it apart from a
