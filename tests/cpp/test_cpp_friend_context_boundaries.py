@@ -2,9 +2,8 @@
 
 N4659 [class.friend]/1-2, [dcl.fct.default]/5,9 and [basic.lookup.argdep]/2.
 These sources exercise declaration-bound access through the existing default
-argument, member initializer, overload and ADL owners. They require only the
-saved existing-class friendship candidate. Hidden friend functions, templates,
-inheritance and whole-project acceptance remain outside this test slice.
+argument, member initializer, overload and ADL owners. Friend functions and
+friend templates are in test_cpp_friend_functions.py.
 """
 
 import pytest

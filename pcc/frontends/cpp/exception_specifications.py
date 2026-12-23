@@ -111,6 +111,10 @@ class TemplateCondition(RetainedCondition):
     def __init__(self, parser):
         from pcc.frontends.cpp.sema import retained_serial
         self.serial = retained_serial(parser.scope)
+        scope = parser.scope
+        while scope.kind == "block":
+            scope = scope.parent
+        self.friend_scope = scope if scope.kind == "friend" else None
         self.parameters = tuple([symbol for symbol in parser.scope.names.values() if symbol.kind == "value"])
         super().__init__(parser)
 
@@ -119,8 +123,10 @@ class TemplateCondition(RetainedCondition):
         from pcc.frontends.cpp.sema import Scope, Symbol
         origin, arguments = symbol.template_origin, symbol.template_arguments
         definition = getattr(origin, "class_definition", None)
-        scope = parameter_scope(origin.owner if definition is None else definition.scope,
-                                origin.template_parameters, arguments)
+        outer = self.friend_scope
+        if outer is None:
+            outer = origin.owner if definition is None else definition.scope
+        scope = parameter_scope(outer, origin.template_parameters, arguments)
         inner = Scope(scope)
         for source in self.parameters:
             dtype = origin.bind_signature_type(source.dtype, arguments)

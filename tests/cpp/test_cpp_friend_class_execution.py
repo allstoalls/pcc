@@ -16,7 +16,7 @@ import subprocess
 import pytest
 
 from tests.cpp.sizeof_execution import execute_row_pair
-from tests.cpp.test_cpp_friend_classes import INVALID, PROGRAMS, UNIMPLEMENTED
+from tests.cpp.test_cpp_friend_classes import ACCEPTED, INVALID, PROGRAMS
 
 
 @pytest.mark.integration
@@ -68,7 +68,7 @@ def test_invalid_friend_originals_require_cpp17_source_diagnostics(name, source,
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('name,source', UNIMPLEMENTED, ids=[row[0] for row in UNIMPLEMENTED])
-def test_unimplemented_friend_originals_are_reference_valid(name, source, tmp_path):
+@pytest.mark.parametrize('name,source', ACCEPTED, ids=[row[0] for row in ACCEPTED])
+def test_accepted_friend_forms_are_reference_valid(name, source, tmp_path):
     result, _ = reference_syntax(tmp_path, name, source)
     assert result.returncode == 0, result.stderr

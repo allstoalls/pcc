@@ -153,15 +153,7 @@ def _require_class_parameter(name, parameters):
 def _functions(parser, name, operands, coord):
     """[over.match.oper]/3: unqualified lookup that ignores member functions."""
     from pcc.frontends.cpp.sema import argument_dependent_lookup
-    scope = parser.scope
-    while scope.kind != 'namespace':
-        if scope.using_directives or scope.kind == 'block' and name in scope.names:
-            found = scope.lookup(name)
-            if found is not None and getattr(found, 'class_owner', None) is None:
-                raise CppDiagnostic('cpp.unsupported.class-operators',
-                                    'an operator function that a block names is not implemented', coord)
-        scope = scope.parent
-    ordinary = scope.lookup(name)
+    ordinary = parser.scope.lookup(name, coord, members=False)
     return argument_dependent_lookup(name, [operand.dtype for operand in operands], ordinary, coord)
 
 

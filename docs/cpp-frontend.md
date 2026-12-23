@@ -400,9 +400,17 @@ parameters, `f(std::forward<A>(a)...)`, fold expressions, braced lists, template
 one template that it is. It can be declared first and defined later, also outside its
 class. An expansion can name the pack of a class together with that of its member template, as in
 `g(T(u)...)`, and both must have the same length. Two function parameter packs in one function,
-a pack in the type of a function pointer parameter and a friend template with a pack are
+and a pack in the type of a function pointer parameter are
 diagnosed; a template that is not implemented is diagnosed only where it is called
 ([pack tests](../tests/cpp/test_cpp_function_parameter_packs.py)).
+
+A class can declare or define friend functions and friend function templates, and name friend
+classes, class templates and their specializations, also before their declaration. A friend that
+the namespace does not declare itself is found only by argument-dependent lookup. A friend that a
+class template defines is bound when it is called. Friend declarations in unions, friend functions
+of local classes, constructors, destructors and member templates as friends, and members of a
+class template specialization as friends are diagnosed
+([friend tests](../tests/cpp/test_cpp_friend_functions.py)).
 
 A parameter `const B<T> &` or `B<T> *` also accepts a class that derives from one
 specialization of `B` ([temp.deduct.call]/4.3). `X::template f<A>()` names a member template of

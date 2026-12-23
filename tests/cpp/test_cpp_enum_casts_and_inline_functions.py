@@ -48,6 +48,8 @@ int cpp_test_entry() {
 LINKED_PROGRAMS = PROGRAMS[:-1]
 ADMITTED = (
     'int f();inline int f(){return 1;}int g(){return f();}',
+    'inline int f();int g(){return f();}inline int f(){return 1;}',
+    'inline int f();int f(){return 1;}int g(){return f();}',
     'static int f();inline int f(){return 1;}int g(){return f();}',
     'enum E{A};int f(int *p){return (E)(long)p;}',
     'enum E:int;int f(){return (E)3;}',
@@ -60,7 +62,7 @@ ADMITTED = (
 )
 INVALID = (
     ('inline int main(){return 0;}', 'cpp.invalid-main-linkage'),
-    ('int f(){return 1;}inline int f();', 'cpp.unsupported.inline-declarations'),
+    ('int f(){return 1;}inline int f();', 'cpp.invalid-inline-specifier'),
     ('enum E{A};int f(int *p){return static_cast<E>(p);}', 'cpp.invalid-conversion'),
     ('enum E{A};int f(int *p){return (E)p;}', 'cpp.invalid-conversion'),
     ('enum class E{A};int f(){return static_cast<E>(1);}', 'cpp.invalid-conversion'),
@@ -77,7 +79,6 @@ INVALID = (
     ('enum E{A};E e;void f(){e=(E)1;e|=A;}', 'cpp.invalid-conversion'),
 )
 GAPS = (
-    ('inline int f();int g(){return f();}inline int f(){return 1;}', 'cpp.unsupported.inline-declarations'),
     ('inline int f(){static int n;return ++n;}int g(){return f();}', 'cpp.unsupported.static-initialization-analysis'),
     ('extern "C" inline int f(){return 1;}int g(){return f();}', 'cpp.unsupported.inline-declarations'),
     ('enum E:int{A};E f(int e){return E{e};}', 'cpp.unsupported.syntax'),

@@ -69,10 +69,18 @@ class ClassType:
         self.is_final = False
         # What the body of a lambda-expression can name, if this is its class (closures.py).
         self.closure = None
+        # The classes that name this class as a friend.
+        self.friend_of = []
 
     @property
     def complete(self):
         return self.definition is not None and self.definition.complete
+
+    @property
+    def friends_need_layout(self):
+        """Whether completing this specialization declares friends that a call can find."""
+        return (getattr(self, "layout_state", None) == "incomplete"
+                and getattr(self.layout_pattern, "declares_friends", False))
 
 
 def is_class_type(dtype):
@@ -180,7 +188,11 @@ class ClassDefinition:
         self.exception_conditions = []
         # Nominal class identities, not copied declarations or access flags.
         # Forward completion must not replace the nominated friend's identity.
+        # A class template or an undeclared name is a FriendName (friend_classes.py).
         self.friend_classes = []
+        # The friend functions (friend_functions.py), declared when the class is
+        # complete from the tokens in `friend_declarations`, and those defined here.
+        self.friend_functions, self.friend_declarations, self.friend_bodies = [], [], []
         # ABI lexical ordinal for unnamed class-scope types, including empty ones.
         self.unnamed_type_count = 0
         self.constructors = Symbol(dtype.name, "function", dtype.coord)
@@ -311,8 +323,9 @@ class ClassDefinition:
     def declares_constructor(self):
         """Whether the class has a user-declared constructor, also one that is defaulted or deleted."""
         from pcc.frontends.cpp.defaulted_copies import COPY_CONSTRUCTOR, MOVE_CONSTRUCTOR
-        return bool(self.constructors.overloads or COPY_CONSTRUCTOR in self.defaulted_copies
-                    or MOVE_CONSTRUCTOR in self.defaulted_copies)
+        return (COPY_CONSTRUCTOR in self.defaulted_copies or MOVE_CONSTRUCTOR in self.defaulted_copies
+                or any([not getattr(constructor, "constructor_implicit", False)
+                        for constructor in self.constructors.overloads]))
 
     @property
     def user_default_constructor(self):
@@ -548,7 +561,7 @@ def _local_class(parser, keyword):
     declaration = _parse_class_definition(parser, keyword, dtype)
     definition = dtype.definition
     if (definition.method_declarations or definition.nested_declarations
-            or definition.friend_classes or definition.member_templates
+            or definition.friend_classes or definition.friend_declarations or definition.member_templates
             or any(symbol.kind not in ("member", "type", "enumerator")
                    for symbol in definition.scope.names.values())
             or any(getattr(member, "default_initializer_tokens", None) for member in definition.members)):
@@ -653,6 +666,7 @@ def parse_class(parser):
 
 def _parse_class_definition(parser, keyword, dtype):
     """Complete and project one class, leaving any declarator to the caller."""
+    from pcc.frontends.cpp.friend_functions import ahead as friend_ahead
     enclosing = getattr(parser.scope, "class_type", None)
     # [class]/2: final is an identifier outside the class-virt-specifier
     # position. In particular, the class may itself be named final.
@@ -692,9 +706,11 @@ def _parse_class_definition(parser, keyword, dtype):
             if dtype.is_union and (token.value in ("~", "friend", "explicit", "static", "extern", "inline", "operator")
                                    or token.value == dtype.name and parser.cursor.tokens[parser.cursor.position + 1].value == "("):
                 _unsupported(token, "union member functions, friends and static members are not implemented")
-            if token.value == "friend":
-                from pcc.frontends.cpp.friend_classes import parse_friend_class
-                parse_friend_class(parser, definition)
+            if friend_ahead(parser):
+                from pcc.frontends.cpp.friend_functions import parse as parse_friend
+                if dtype.is_union:
+                    _unsupported(token, "union member functions, friends and static members are not implemented")
+                parse_friend(parser, definition)
                 continue
             if token.value == "static_assert":
                 from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
@@ -912,8 +928,11 @@ def _parse_class_definition(parser, keyword, dtype):
     if enclosing is None:
         from pcc.frontends.cpp.constant_calls import publish_members
         publish_members(definition)
+        from pcc.frontends.cpp.friend_functions import bind as bind_friends, declare as declare_friends
+        declare_friends(parser, definition)
         _prepare_completed_class_tree(parser, definition)
         _bind_completed_class_tree(parser, definition)
+        bind_friends(parser, definition)
     parser.last_class_definition = definition
     return definition.c_declaration(parser._scalar_type)
 
@@ -977,7 +996,8 @@ def _unnamed_member_class(parser, definition):
 
 def _plain_data_members(definition):
     """Only data members, at any depth of unnamed member classes."""
-    return not (definition.method_declarations or definition.friend_classes or definition.member_templates
+    return not (definition.method_declarations or definition.friend_classes or definition.friend_declarations
+                or definition.member_templates
                 or any(nested.dtype.name != "<unnamed>" or not _plain_data_members(nested)
                        for nested in definition.nested_definitions)
                 or len(definition.nested_declarations) != len(definition.nested_definitions)

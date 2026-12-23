@@ -24,7 +24,7 @@ from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.dynamic_initialization import Elements, NotStatic, initialize, not_static
-from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
     ConstType, array_type, is_enum_type, member_pointer_type, pointer_type, unqualified,
 )
@@ -49,10 +49,17 @@ def parenthesized_ahead(parser):
     first, second = tokens[index + 2], tokens[index + 3]
     if first.value in (")", "...", "__attribute__") or first.kind == "EOF":
         return False
+    parent = parser.scope
     with parser.cursor.tentative():
         parser.cursor.position = index + 2
-        if parser._is_type(first):
-            return second.value in ("(", "{", "<", ":") and not _function_declaration_ahead(parser)
+        # Which function this declares, if any, decides later whether it can name private members.
+        parser.scope = Scope(parent)
+        parser.scope.deferred_member_access = []
+        try:
+            if parser._is_type(first):
+                return second.value in ("(", "{", "<", ":") and not _function_declaration_ahead(parser)
+        finally:
+            parser.scope = parent
     if first.value in ("enum", "struct", "class", "union", "register"):
         return False  # An elaborated type or a storage class starts a parameter.
     return (first.kind != "ID" or first.value in _EXPRESSION_KEYWORDS

@@ -1616,12 +1616,14 @@ class CppParser:
             self._expect("]")
             noreturn = True
         storage = None
-        external_scope = (member_definition is None and self.scope.kind == "namespace"
+        # A friend declaration of a class (friend_functions.py).
+        befriending = self.scope.kind == "friend" or declaration_scope is not None and declaration_scope.kind == "friend"
+        external_scope = (member_definition is None and self.scope.kind in ("namespace", "friend")
                           and not self.scope.internal_linkage and not template_parameters
                           and self.language_linkage in (None, "C++"))
         # Collect declaration specifiers before deciding linkage. The order
         # of static, inline and the type specifiers does not change its kind.
-        namespace_declaration = (member_definition is None and self.scope.kind == "namespace")
+        namespace_declaration = (member_definition is None and self.scope.kind in ("namespace", "friend"))
         inline_specifiers = [] if (member_definition is not None or namespace_declaration
                                    or template_parameters) else None
         virtual_specifier = member_constexpr = None
@@ -1631,8 +1633,9 @@ class CppParser:
         variant, self.pack_variant = self.pack_variant, None
         retained = variant is not None or bool(template_parameters) and (
             retained_member_ahead(self, member_definition, template_parameters) if member_definition is not None
-            else declaration_scope is not None and declaration_scope.kind == "namespace"
-            and (definition_ahead(self, template_parameters) or declaration_ahead(self, template_parameters)))
+            else declaration_scope is not None and declaration_scope.kind in ("namespace", "friend")
+            and (declaration_scope.kind == "friend" or definition_ahead(self, template_parameters)
+                 or declaration_ahead(self, template_parameters)))
         while (self._peek().value in ("extern", "static", "__attribute__")
                or self._peek().value == "constexpr" and (
                    retained or member_definition is not None or not template_parameters and namespace_declaration)
@@ -1757,7 +1760,18 @@ class CppParser:
 
         variadic = []
         default_arguments = []
+        parameter_access = []
+
         def parameter_clause():
+            if member_owner is not None or befriending:
+                return parameter_declarations()
+            parameter_scope.deferred_member_access = parameter_access
+            try:
+                return parameter_declarations()
+            finally:
+                parameter_scope.deferred_member_access = None
+
+        def parameter_declarations():
             if template_parameters and (member_owner is not None or constexpr is not None or retained):
                 from pcc.frontends.cpp.member_template_calls import signature_operation
                 self.dependent_member_types = self.retained_signature = retained
@@ -1802,7 +1816,8 @@ class CppParser:
             declarator = None if function_pointer_object else DeclaratorParser(self.cursor, lambda: declaration_name(self), parameter_clause, self._array_bound,
                                           on_name=declarator_name,
                                           parse_noexcept=lambda: self._declaration_noexcept(
-                                              retained, None if self.parsing_template else member_definition),
+                                              retained, None if self.parsing_template
+                                              else parent.definition if befriending else member_definition),
                                           parse_trailing_type=trailing_type if trailing_result else None).parse()
             is_function = declarator is not None and any(chunk.kind == "function" for chunk in declarator.chunks)
             self._inert_attributes()
@@ -1839,8 +1854,12 @@ class CppParser:
                                 virtual_specifier.coord)
         function_scope = namespace_owner if namespace_owner is not None else parent
         access_scope = member_owner.scope if member_owner is not None else parent
-        for accessed, access_coord in return_lookup.deferred_member_access:
-            access_scope.check_member_access(accessed, access_coord)
+        # A function that is no member has the access of a friend, which its
+        # declaration shows below.
+        pending_access = [] if member_owner is not None or not is_function else (
+            return_lookup.deferred_member_access + parameter_access)
+        for accessed, access_coord, naming in [] if pending_access else return_lookup.deferred_member_access:
+            access_scope.check_named_member_access(accessed, access_coord, naming)
         if name.kind == "OPERATOR_FUNCTION_ID" and any(default_arguments) and name.value != "operator()":
             code = {"operator[]": "cpp.invalid-subscript-operator",
                     "operator=": "cpp.invalid-assignment-operator"}.get(name.value, "cpp.invalid-operator-function")
@@ -1939,7 +1958,9 @@ class CppParser:
             self, result_type, member_definition, template_parameters, name.coord))
         # A function that no other unit can name can have types that none can name.
         unit_local = (explicit_static or function_scope.internal_linkage
+                      or befriending and parent.kind == "friend" and parent.definition.dtype.internal_linkage
                       or member_owner is not None and member_owner.dtype.internal_linkage)
+        internal_signature = False
         for signature_index, signature_type in enumerate((result_type,) + tuple(dtype for param, dtype in params)):
             plain = unqualified(signature_type)
             if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
@@ -1959,6 +1980,7 @@ class CppParser:
             while pointer_type(pointee) or array_type(pointee) or isinstance(pointee, ReferenceType):
                 pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType)
                                       else pointee.pointee if pointer_type(pointee) else pointee.element)
+            internal_signature = internal_signature or befriending and getattr(pointee, "internal_linkage", False)
             if isinstance(pointee, ClassType) and pointee.internal_linkage and not (
                     unit_local and (static_definitions(pointee) or member_owner is not None
                                     and member_owner.dtype.closure is not None)):
@@ -1984,12 +2006,10 @@ class CppParser:
         if inline_specifiers and template_parameters and member_owner is None and not retained:
             raise CppDiagnostic('cpp.unsupported.inline-declarations',
                                 'inline free function templates require separate ODR tracking', name.coord)
-        if member_constexpr is not None and member_owner is None and not template_parameters:
-            if not definition and not deleted:
-                raise CppDiagnostic("cpp.unsupported.inline-declarations",
-                                    "a constexpr function declaration requires separate definition tracking", name.coord)
-            if not inline_specifiers:
-                inline_specifiers.append(member_constexpr)  # [dcl.constexpr]/1
+        if member_constexpr is not None and member_owner is None and not template_parameters and not inline_specifiers:
+            inline_specifiers.append(member_constexpr)  # [dcl.constexpr]/1
+        if befriending and definition and not inline_specifiers:
+            inline_specifiers.append(name)  # [class.friend]/7
         if (not definition and not deleted and member_owner is not None
                 and (member_constexpr is not None or inline_specifiers and virtual_specifier is not None)):
             raise CppDiagnostic("cpp.unsupported.inline-member-declarations",
@@ -2096,7 +2116,8 @@ class CppParser:
         new_symbol = Symbol(name.value, "function", name.coord, arity=len(params), dtype=result_type,
                             parameters=tuple(unqualified(dtype) for param, dtype in params))
         new_symbol.explicit_inline = bool(inline_specifiers)
-        new_symbol.internal_linkage = explicit_static
+        # No other unit can name a function whose signature names a class of this one.
+        new_symbol.internal_linkage = explicit_static or internal_signature
         new_symbol.constexpr = constexpr is not None
         new_symbol.constexpr_function = member_constexpr is not None
         new_symbol.deleted_template = deleted_template
@@ -2148,12 +2169,24 @@ class CppParser:
             symbol = declare_namespace_function(namespace_owner, new_symbol, definition)
         else:
             symbol = registry.declare_function(new_symbol, definition)
+        parameter_scope.function_symbol = symbol
+        for accessed, access_coord, naming in pending_access:
+            parameter_scope.check_named_member_access(accessed, access_coord, naming)
+        if (befriending and any(default_arguments) and not (definition and symbol is new_symbol)):
+            raise CppDiagnostic("cpp.invalid-friend", "a friend declaration with a default argument is the only "
+                                "declaration of the function, and defines it", name.coord)
+        if definition and symbol.explicit_inline and member_owner is None and not template_parameters and not inline_specifiers:
+            inline_specifiers.append(name)  # An earlier declaration says it ([dcl.inline]/6).
+        if (inline_specifiers and symbol.defined and not (definition or symbol.explicit_inline or symbol.constexpr_function
+                                                          or template_parameters) and member_owner is None):
+            raise CppDiagnostic("cpp.invalid-inline-specifier", "an inline declaration follows the definition of '"
+                                + symbol.name + "'", name.coord)
         if inline_specifiers and member_owner is None and not deleted:
             # The selected canonical declaration owns linkage, including a
             # plain or extern definition of a previously static declaration.
             # Internal inline function definitions never need external ODR
             # emission; preserve the existing external-inline boundary.
-            if symbol.internal_linkage or retained:
+            if symbol.internal_linkage or retained or not definition:
                 symbol.explicit_inline = True
             elif name.value == "main" and not function_scope.namespace_path():
                 raise CppDiagnostic("cpp.invalid-main-linkage", "main cannot be inline", name.coord)
@@ -2164,7 +2197,8 @@ class CppParser:
         if variant is not None:
             variant.symbol = symbol
         from pcc.frontends.cpp.exceptions import declare_nonthrowing
-        declare_nonthrowing(self, symbol)
+        if not befriending or symbol.nonthrowing_condition is None:  # A use needs the condition of a friend.
+            declare_nonthrowing(self, symbol)
         if definition and symbol.noreturn:
             raise CppDiagnostic("cpp.unsupported.exceptions", "definitions of inherited function contracts require runtime enforcement", name.coord)
         if template_parameters:
@@ -2176,7 +2210,8 @@ class CppParser:
             if parameter is not None:
                 parameter.c_name = self._local_projection_name(parameter.name)
         from pcc.frontends.cpp.default_arguments import merge
-        merge(self, symbol, default_arguments, member_owner.scope if member_owner is not None else registry)
+        merge(self, symbol, default_arguments, member_owner.scope if member_owner is not None
+              else registry.home if befriending else registry)
         if deleted:  # No declaration to project: nothing can use the function.
             if getattr(symbol, "method_virtual", False):
                 raise CppDiagnostic("cpp.unsupported.virtual-functions",
@@ -2195,7 +2230,7 @@ class CppParser:
                 return None
             if not definition:
                 self._expect(";")
-                if retained:
+                if retained and (symbol is new_symbol or not befriending):
                     from pcc.frontends.cpp.retained_templates import declare
                     declare(self, symbol)
                 return None
@@ -2280,6 +2315,9 @@ class CppParser:
                 symbol.definition_linkage = declaration.definition_linkage = 'external_odr'
             elif member_owner is not None:
                 define_outside(self, symbol, declaration, bool(inline_specifiers), name.coord)
+            if befriending:
+                from pcc.frontends.cpp.friend_functions import defer
+                return defer(self, parent, symbol, result_type, parameter_scope, parameter_symbols, declaration, name.coord)
             return self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                             declaration, this_symbol, member_owner, name.coord)
         declaration = self._decl(symbol.c_name, result_type, name.coord)
@@ -2314,6 +2352,9 @@ class CppParser:
             symbol.definition_linkage = declaration.definition_linkage = "external_odr"
         elif member_owner is not None:
             define_outside(self, symbol, declaration, bool(inline_specifiers), name.coord)
+        if befriending:
+            from pcc.frontends.cpp.friend_functions import defer
+            return defer(self, parent, symbol, result_type, parameter_scope, parameter_symbols, declaration, name.coord)
         from pcc.frontends.cpp.constant_calls import bind_body
         return bind_body(self, symbol, parameter_scope.parent, parameter_symbols,
                          lambda: self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
@@ -2348,6 +2389,7 @@ class CppParser:
         """One body-binding path for ordinary and delayed in-class definitions."""
         parent = self.scope
         self.scope = parameter_scope
+        parameter_scope.function_symbol = symbol
         previous_return_type = self.return_type
         previous_member, previous_this = self.member_function, self.this_symbol
         self.member_function, self.this_symbol = (symbol if member_owner is not None else None), this_symbol
@@ -3349,7 +3391,6 @@ class CppParser:
             "pointer difference constant-expression proof is not implemented", coord))
 
     def _binary_expression(self, operator, lhs, rhs, coord):
-        operands = lhs, rhs
         lhs, rhs = self._decay_array(lhs), self._decay_array(rhs)
         if is_class_type(lhs.dtype) or is_class_type(rhs.dtype):
             from pcc.frontends.cpp.operators import call
@@ -4142,6 +4183,9 @@ class CppParser:
                 (origin, selected.template_arguments), selected, context=coord,
             )
             selected = entry.value
+        elif selected.template_origin is None:  # A friend that a class template specialization defines.
+            from pcc.frontends.cpp.class_template_members import request_body
+            request_body(self, selected, coord)
         if self.unevaluated_depth:
             from pcc.frontends.cpp.exceptions import declare_nonthrowing
             declare_nonthrowing(self, selected)
