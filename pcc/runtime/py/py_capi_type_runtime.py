@@ -2425,7 +2425,8 @@ def _spec_member_offsets(type_obj, members) -> None:
     """The members through which a spec gives the struct's three offsets."""
     while not ptr_is_null(members) and not ptr_is_null(load_ptr(members, 0)):
         name = load_ptr(members, 0)
-        if load_i32(members, 8) == 19:  # Py_T_PYSSIZET
+        kind: int = load_i32(members, 8)
+        if kind == 19:  # Py_T_PYSSIZET
             offset: int = load_i64(members, 16)
             if strcmp(name, cstr("__dictoffset__")) == 0:
                 store_i64(type_obj, 296, offset)
