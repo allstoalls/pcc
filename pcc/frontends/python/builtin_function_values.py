@@ -630,6 +630,33 @@ def module_bound_names(body) -> set:
     return names
 
 
+def star_import_modules(body) -> list:
+    """The modules whose names the module's statements ``body`` import with
+    ``*``; a relative one is ``""``."""
+    modules: list = []
+    _star_import_modules(body, modules)
+    return modules
+
+
+def _star_import_modules(body, modules: list) -> None:
+    for node in body:
+        if isinstance(node, ImportFrom):
+            for attr_name, _alias in node.names:
+                if attr_name == "*":
+                    modules.append("" if node.level else node.module)
+        elif isinstance(node, (If, For, While)):
+            _star_import_modules(node.body, modules)
+            _star_import_modules(node.else_body, modules)
+        elif isinstance(node, With):
+            _star_import_modules(node.body, modules)
+        elif isinstance(node, Try):
+            _star_import_modules(node.body, modules)
+            for handler in node.handlers:
+                _star_import_modules(handler.body, modules)
+            _star_import_modules(node.else_body, modules)
+            _star_import_modules(node.finally_body, modules)
+
+
 _PARSED: dict = {}
 
 

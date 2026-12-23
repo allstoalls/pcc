@@ -173,7 +173,7 @@ from pcc.frontends.python.codegen.exact_int_lowering import (
     forced_exact_int_local_names,
     mixed_scalar_object_local_names,
 )
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing, is_builtin_name
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.module_name_lowering import module_symbol_suffix
@@ -2373,6 +2373,7 @@ class ClassLowering:
         # _module_runtime_base_flags.
         self._module_value_names = None
         self._module_binding_counts = None
+        self._module_bound_names = None
         self._module_import_origins = None
         # Module name -> whether it imports a C extension (_base_names_extension_value).
         self._extension_module_paths = {}
@@ -2412,7 +2413,8 @@ class ClassLowering:
                 runtime = False
             if not runtime and (self._base_names_extension_value(bases[index])
                                 or self._base_names_module_value(bases[index])
-                                or self._base_names_unlisted_value(bases[index], statement)):
+                                or self._base_names_unlisted_value(bases[index], statement)
+                                or self._base_name_is_unbound(bases[index])):
                 runtime = True
             merged.append(runtime)
             any_runtime = any_runtime or runtime
@@ -2495,6 +2497,31 @@ class ClassLowering:
         module_name = qualified.rpartition(".")[0]
         return (self.parent._native_export_module_in_program(module_name)
                 and base_is_run_time_value(self.parent._native_module_exports, qualified))
+
+    def _base_name_is_unbound(self, base) -> bool:
+        """True when no statement of the module binds the name a base starts
+        at. The class statement reads it, which raises NameError unless a
+        star import or ``globals()`` has bound it.
+
+        A star import from a module that this program does not compile leaves
+        the name to the compile-time handling of that module's names."""
+        from pcc.frontends.python.builtin_function_values import module_bound_names, star_import_modules
+        from pcc.frontends.python.pipeline_exports import class_base_root
+
+        root = class_base_root(base)
+        if (root is None or root.ident in self.classes or is_builtin_name(root.ident)
+                or getattr(self.parent, "_freestanding_module", False)
+                or getattr(self.parent, "_runtime_port_module", False)):
+            return False
+        names = self._module_bound_names
+        if names is None:
+            body = self.parent.ast_module.body
+            names = module_bound_names(body)
+            for module_name in star_import_modules(body):
+                if not self.parent._native_export_module_in_program(module_name):
+                    names.add("*")
+            self._module_bound_names = names
+        return root.ident not in names and "*" not in names
 
     def _base_names_extension_value(self, base) -> bool:
         """True when a base names a value of an imported C extension module.

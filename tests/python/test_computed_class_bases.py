@@ -375,6 +375,97 @@ print(W.__mro__)
 ''',
 }
 
+UNBOUND = r'''
+try:
+    class Bad(missing_base):
+        pass
+except NameError as error:
+    print("module", error)
+
+
+def f():
+    try:
+        class Bad(missing_base):
+            pass
+    except NameError as error:
+        print("function", error)
+
+
+f()
+
+
+class Outer:
+    try:
+        class Bad(missing_base):
+            pass
+    except NameError as error:
+        print("body", error)
+
+
+class Second:
+    if True:
+        try:
+            class Bad(int, missing_other):
+                pass
+        except NameError as error:
+            print("body", error)
+
+
+try:
+    from helper import *
+except ImportError:
+    pass
+
+
+class A(Base):
+    pass
+
+
+print(A.kind, A.__mro__[1].__name__)
+
+
+def install():
+    global Late
+
+    class Late:
+        kind = "late"
+
+
+install()
+
+
+class B(Late):
+    pass
+
+
+print(B.kind)
+if (Named := type("Named", (), {"kind": "walrus"})):
+    class C(Named):
+        pass
+print(C.kind)
+globals()["Dynamic"] = type("Dynamic", (), {"kind": "dynamic"})
+
+
+class D(Dynamic):
+    pass
+
+
+print(D.kind, D.__mro__[1].__name__)
+try:
+    class E(missing.Base):
+        pass
+except NameError as error:
+    print(error)
+'''
+
+UNBOUND_HELPER = r'''
+class Base:
+    kind = "star"
+
+
+value = 3
+'''
+
 HELPER = r'''
 class Holder:
     class Inner:
@@ -610,6 +701,11 @@ def test_bases_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_ar
 @pytest.mark.integration
 def test_values_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_archive):
     run_both(tmp_path, threaded_pcc_runtime_archive, VALUES, helper=VALUES_HELPER, mid=VALUES_MIDDLE)
+
+
+@pytest.mark.integration
+def test_a_base_nothing_binds_raises_as_in_cpython(tmp_path, threaded_pcc_runtime_archive):
+    run_both(tmp_path, threaded_pcc_runtime_archive, UNBOUND, helper=UNBOUND_HELPER)
 
 
 @pytest.mark.integration
