@@ -689,8 +689,8 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
     """Prove the observed owned bound-call ABI of the file-mutation helper.
 
     This is deliberately not a general dynamic-call exemption. The source
-    has twelve exact self._unsafe_ptr_arg(expr.args[index]) calls, including
-    the two new pointer pairs in symlink_file and utimens_file. Each emitted
+    has thirteen exact self._unsafe_ptr_arg(expr.args[index]) calls, including
+    the pointer pairs in symlink_file and utimens_file. Each emitted
     call must consume its own rooted argument tuple and produce a distinct
     owned result; the utime_file pair (positions 6/7) feeds the same call2.
     """
@@ -699,7 +699,7 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
                     and isinstance(node.func, ast.Attribute)
                     and node.func.attr == '_unsafe_ptr_arg']
     source_calls.sort(key=lambda node: (node.lineno, node.col_offset))
-    indices = (0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1)
+    indices = (0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0)
     assert len(source_calls) == len(indices)
     for node, index in zip(source_calls, indices):
         expected = ast.parse(f'self._unsafe_ptr_arg(expr.args[{index}])', mode='eval').body
@@ -1042,7 +1042,7 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
 
 def _exact_bound_method_sites(section, body, method, count):
     """Only the two additional observed unsafe-owner bound-call ABIs."""
-    assert (method, count) in (('_target_sys_platform_text', 9), ('_emit_unsafe_file_mutation', 1))
+    assert (method, count) in (('_target_sys_platform_text', 10), ('_emit_unsafe_file_mutation', 1))
     lines = body.splitlines()
     assignments = {}
     for line in lines:
@@ -1126,7 +1126,7 @@ def _require_bound_platform_text(source, section, body):
              and isinstance(n.func, ast.Attribute) and n.func.attr == '_target_sys_platform_text']
     calls.sort(key=lambda n: (n.lineno, n.col_offset))
     expected = ast.dump(ast.parse('self._target_sys_platform_text()', mode='eval').body, include_attributes=False)
-    assert len(calls) == 9 and all(ast.dump(n, include_attributes=False) == expected for n in calls)
+    assert len(calls) == 10 and all(ast.dump(n, include_attributes=False) == expected for n in calls)
     globals_by_name = {}
     for match in _GLOBAL.finditer(section):
         globals_by_name.setdefault('@' + match['symbol'].strip('"'), []).append(match['value'])
@@ -1139,9 +1139,9 @@ def _require_bound_platform_text(source, section, body):
         return rows[0]
 
     for number, (_whole, part, flow, take, assignments) in enumerate(
-            _exact_bound_method_sites(section, body, '_target_sys_platform_text', 9)):
+            _exact_bound_method_sites(section, body, '_target_sys_platform_text', 10)):
         # The utime membership expression consumes the exact result directly,
-        # whereas the other eight branches store it to platform_name.
+        # whereas the other nine branches store it to platform_name.
         if number == 5:
             comparisons = []
             for literal in (darwin, linux):

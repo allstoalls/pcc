@@ -1077,7 +1077,7 @@ def _check_owned_pointer_argument_calls():
     method, args_name = pool.name('_unsafe_ptr_arg'), pool.name('args')
     other = pool.name('unrelated')
     setup, calls = [], []
-    for number, index in enumerate((0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1)):
+    for number, index in enumerate((0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0)):
         setup.extend(f'  %{slot}{number} = alloca ptr'
                      for slot in ('fn', 'items', 'item', 'kwargs', 'out', 'destination'))
         setup.append(f'  %array{number} = alloca [1 x ptr]')
@@ -1180,7 +1180,7 @@ def _check_bound_platform_and_dispatch_calls():
         return name
     darwin, linux = object_string('darwin'), object_string('linux')
     platform_setup, platform_calls = [], []
-    for n in range(9):
+    for n in range(10):
         platform_setup.extend(f'  %{slot}{n} = alloca ptr' for slot in
                               ('f', 'a', 'k', 'out', 'platform'))
         site = f"""  %getter{n} = call ptr @py_obj_getattr(ptr %self, ptr {target})
