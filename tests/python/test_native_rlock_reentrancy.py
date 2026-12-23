@@ -10,9 +10,13 @@ def test_rlock_recursion_and_conditional_context_exit(tmp_path, pcc_runtime_arch
     source = tmp_path / "rlock_scope.py"
     source.write_text('''
 from threading import RLock
-from pcc.extern import c_obj, c_int64, extern
-release_status = extern("py_threading_rlock_release", (c_obj,), c_int64)
 lock = RLock()
+def release_unowned() -> str:
+    try:
+        lock.release()
+    except RuntimeError as error:
+        return str(error)
+    return "still owned"
 def nested():
     with lock:
         with lock:
@@ -23,9 +27,9 @@ def branch(flag: bool):
             return 10
     return 20
 def main():
-    print(nested(), release_status(lock))
-    print(branch(False), release_status(lock))
-    print(branch(True), release_status(lock))
+    print(nested(), release_unowned())
+    print(branch(False), release_unowned())
+    print(branch(True), release_unowned())
 main()
 ''', encoding="utf-8")
     binary = tmp_path / "rlock_scope"
@@ -35,4 +39,8 @@ main()
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
                                 env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
         assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == "42 -1\n20 -1\n10 -1\n", f"GC{backend}: {result.stdout}"
+        assert result.stdout == (
+            "42 cannot release un-acquired lock\n"
+            "20 cannot release un-acquired lock\n"
+            "10 cannot release un-acquired lock\n"
+        ), f"GC{backend}: {result.stdout}"

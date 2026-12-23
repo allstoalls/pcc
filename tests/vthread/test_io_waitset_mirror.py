@@ -466,8 +466,8 @@ def test_c_abi_io_waitset_semantics_and_capability(tmp_path, pcc_runtime_archive
         #include <stdio.h>
         #include <string.h>
         #include <fcntl.h>
-        #include <time.h>
         #include <unistd.h>
+        int64_t pcc_io_waitset_monotonic_ms(void);
         static int fail(const char *m){ fprintf(stderr,"FAIL: %s\n", m); return 1; }
         int main(void){
             PccIoWaitSet ws;
@@ -548,11 +548,12 @@ def test_c_abi_io_waitset_semantics_and_capability(tmp_path, pcc_runtime_archive
                 if(r.ready_len!=1 || !(r.ready[0].events & (PCC_IO_POLLIN|PCC_IO_POLLHUP))) return fail("kq-eof");
                 close(rfd);
                 /* kqueue timeout path: the kernel backends re-read the
-                 * monotonic clock after waiting, so deadlines are real
-                 * CLOCK_MONOTONIC milliseconds, not the poll tick. */
+                 * runtime's monotonic clock after waiting, so deadlines are
+                 * its milliseconds, not the poll tick. On Darwin that clock
+                 * is not CLOCK_MONOTONIC, which time adjustments slew: after
+                 * days of uptime the two are seconds apart. */
                 int fds2[2]; if(pipe(fds2)!=0) return fail("pipe2");
-                struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-                int64_t t0 = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+                int64_t t0 = pcc_io_waitset_monotonic_ms();
                 pcc_io_waitset_add(&kq, fds2[0], PCC_IO_POLLIN, t0 + 100, 0);
                 pcc_io_waitset_wait(&kq,t0,&r);
                 if(r.timeout_len!=0) return fail("kq-early");
