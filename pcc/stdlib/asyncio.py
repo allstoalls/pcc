@@ -46,6 +46,7 @@ _tcp_connect_finish: "extern" = extern("py_asyncio_tcp_connect_finish", (c_ptr,)
 _io_arm: "extern" = extern("py_asyncio_io_arm", (c_ptr, c_int64), c_int64)
 _io_disarm: "extern" = extern("py_asyncio_io_disarm", (c_ptr,), c_int64)
 _io_wait: "extern" = extern("py_asyncio_io_wait", (c_int64,), c_int64)
+_idle_wait: "extern" = extern("py_asyncio_idle_wait", (c_int64,), c_int64)
 _io_ready_fd: "extern" = extern("py_asyncio_io_ready_fd", (c_int64,), c_int64)
 _io_ready_events: "extern" = extern("py_asyncio_io_ready_events", (c_int64,), c_int64)
 _io_waitset_backend: "extern" = extern(
@@ -104,9 +105,16 @@ def _is_coroutine(value):
     return load_i32(value, 8) == 20
 
 
+def _is_partial(func):
+    functools = _sys.modules.get("functools")
+    return functools is not None and isinstance(func, functools.partial)
+
+
 def iscoroutinefunction(func):
     """Whether ``func`` is an ``async def`` function: its code has the
     CO_COROUTINE flag."""
+    while _is_partial(func):
+        func = func.func
     code = getattr(func, "__code__", None)
     return code is not None and (code.co_flags & 0x0080) != 0
 
@@ -152,6 +160,8 @@ _IO_READ_EVENTS = 0x0001 | 0x0008 | 0x0010 | 0x0020
 _IO_WRITE_EVENTS = 0x0004 | 0x0008 | 0x0010 | 0x0020
 # Upper bound of one blocking readiness wait in milliseconds. The loop has no
 # cross-thread wakeup, so it only bounds an idle wait; one wakeup per second.
+# It also bounds the delay of a signal that arrives just before the wait: the
+# wait does not see it, and its handler runs when the wait is over.
 _IO_WAIT_MAX_MS = 1000
 
 # StreamWriter.drain() waits while more than the high-water mark is queued
@@ -773,18 +783,39 @@ class TaskGroup:
 class Event:
     def __init__(self) -> None:
         self._flag = False
+        # The loop of the first wait(), and a future for each waiting task.
+        self._loop = None
+        self._waiters = []
 
     def is_set(self):
         return self._flag
 
     def set(self):
         self._flag = True
+        for waiter in self._waiters:
+            if not waiter.done():
+                waiter.set_result(True)
 
     def clear(self):
         self._flag = False
 
-    def wait(self):
-        return _completed_future(self._flag)
+    async def wait(self):
+        """Wait until the flag is set. A task that set() wakes returns True
+        even when clear() runs before the task does."""
+        if self._flag:
+            return True
+        loop = get_running_loop()
+        if self._loop is None:
+            self._loop = loop
+        elif self._loop is not loop:
+            raise RuntimeError(f'{self!r} is bound to a different event loop')
+        waiter = loop.create_future()
+        self._waiters.append(waiter)
+        try:
+            await waiter
+            return True
+        finally:
+            self._waiters.remove(waiter)
 
 
 class Queue:
@@ -1691,7 +1722,40 @@ class _SSLProtoModule:
 sslproto = _SSLProtoModule()
 
 
-class _Handle:
+_FunctionType = type(_is_none)
+
+
+def _callback_source(func):
+    """`` at FILE:LINE`` of the function a callback runs, or an empty str."""
+    while True:
+        if _is_partial(func):
+            func = func.func
+        elif hasattr(func, '__wrapped__'):
+            func = func.__wrapped__
+        else:
+            break
+    code = getattr(func, '__code__', None) if isinstance(func, _FunctionType) else None
+    # A lambda without captures has no location yet.
+    if not hasattr(code, 'co_firstlineno'):
+        return ''
+    return f' at {code.co_filename}:{code.co_firstlineno}'
+
+
+def _format_callback_source(func):
+    """A callback as CPython shows it, ``NAME() at FILE:LINE``. The arguments
+    are left out, because they may hold data that must not be logged."""
+    calls = '()'
+    called = func
+    while _is_partial(called):
+        calls += '()'
+        called = called.func
+    name = getattr(called, '__qualname__', None) or getattr(called, '__name__', None) or repr(called)
+    return name + calls + _callback_source(func)
+
+
+class Handle:
+    """What call_soon returns: a callback that can still be cancelled."""
+
     def __init__(self, callback, args, context):
         self._callback = callback
         self._args = args
@@ -1706,9 +1770,40 @@ class _Handle:
     def cancelled(self):
         return self._cancelled
 
+    def get_context(self):
+        return self._context
+
+    def _repr_info(self):
+        info = [type(self).__name__]
+        if self._cancelled:
+            info.append('cancelled')
+        if self._callback is not None:
+            info.append(_format_callback_source(self._callback))
+        return info
+
+    def __repr__(self):
+        return '<' + ' '.join(self._repr_info()) + '>'
+
     def _run(self):
         if not self._cancelled:
             self._context.run(self._callback, *self._args)
+
+
+class TimerHandle(Handle):
+    """What call_later and call_at return."""
+
+    def __init__(self, when, callback, args, context):
+        super().__init__(callback, args, context)
+        self._when = when
+
+    def when(self):
+        """The time of the call, in loop.time()."""
+        return self._when
+
+    def _repr_info(self):
+        info = super()._repr_info()
+        info.insert(2 if self._cancelled else 1, f'when={self._when}')
+        return info
 
 
 class _Loop:
@@ -1722,14 +1817,14 @@ class _Loop:
         self._timer_sequence = 0
         self._exception_handler = None
         self._task_factory = None
-        # fd -> _Handle of add_reader / add_writer. With a live kqueue/epoll/WSAPoll
+        # fd -> Handle of add_reader / add_writer. With a live kqueue/epoll/WSAPoll
         # waitset the loop blocks on readiness; otherwise it polls them.
         self._readers = {}
         self._writers = {}
         # fd -> interest currently registered in the waitset. A delivered fd
         # is unregistered (one-shot) and armed again while it still waits.
         self._armed = {}
-        # signal number -> _Handle of add_signal_handler.
+        # signal number -> Handle of add_signal_handler.
         self._signal_handlers = {}
 
     def create_future(self):
@@ -1781,7 +1876,7 @@ class _Loop:
                             or _open_server_count() > 0):
                         delay = min(delay, 0.001)
                 if delay > 0:
-                    _time.sleep(delay)
+                    _idle_wait(int(min(delay, _IO_WAIT_MAX_MS / 1000) * 1000000000))
             # Level-triggered, as a selector loop: a reader whose fd still
             # has data after its callback is scheduled again next pass.
             if self._readers:
@@ -1806,7 +1901,7 @@ class _Loop:
                 raise
             except BaseException as error:
                 self.call_exception_handler({
-                    'message': f'Exception in callback {handle._callback!r}',
+                    'message': f'Exception in callback {_format_callback_source(handle._callback)}',
                     'exception': error,
                     'handle': handle,
                 })
@@ -1941,14 +2036,14 @@ class _Loop:
     def call_soon(self, callback, *args, context=None):
         if self._closed:
             raise RuntimeError('event loop is closed')
-        handle = _Handle(callback, args, context)
+        handle = Handle(callback, args, context)
         self._ready.append(handle)
         return handle
 
     def call_at(self, when, callback, *args, context=None):
         if self._closed:
             raise RuntimeError('event loop is closed')
-        handle = _Handle(callback, args, context)
+        handle = TimerHandle(when, callback, args, context)
         self._timer_sequence += 1
         _heappush(self._timers, (when, self._timer_sequence, handle))
         return handle
@@ -2005,7 +2100,7 @@ class _Loop:
             raise RuntimeError('event loop is closed')
         if not isinstance(fd, int):
             fd = fd.fileno()
-        self._readers[fd] = _Handle(callback, args, None)
+        self._readers[fd] = Handle(callback, args, None)
 
     def remove_reader(self, fd):
         if not isinstance(fd, int):
@@ -2019,7 +2114,7 @@ class _Loop:
             raise RuntimeError('event loop is closed')
         if not isinstance(fd, int):
             fd = fd.fileno()
-        self._writers[fd] = _Handle(callback, args, None)
+        self._writers[fd] = Handle(callback, args, None)
 
     def remove_writer(self, fd):
         if not isinstance(fd, int):
@@ -2037,7 +2132,7 @@ class _Loop:
         self._check_signal(sig)
         if self._closed:
             raise RuntimeError('event loop is closed')
-        self._signal_handlers[sig] = _Handle(callback, args, None)
+        self._signal_handlers[sig] = Handle(callback, args, None)
         try:
             _signal.signal(sig, self._signal_arrived)
         except ValueError as error:
@@ -2275,30 +2370,150 @@ def current_task(loop=None):
     return loop._current_task
 
 
-async def wait_for(awaitable, timeout=None):
-    task = ensure_future(awaitable)
-    if timeout is None:
-        return await task
+# Timeout and wait_for adapted from CPython 3.15 asyncio/timeouts.py and
+# asyncio/tasks.py. Copyright Python Software Foundation; distributed under
+# the PSF license.
+class Timeout:
+    """Asynchronous context manager that cancels its body at a deadline and
+    turns that cancellation into TimeoutError; made by timeout() and
+    timeout_at()."""
+
+    def __init__(self, when) -> None:
+        # created, active, expiring, expired or finished
+        self._state = 'created'
+        self._timeout_handler = None
+        self._task = None
+        self._cancelling = 0
+        self._when = when
+
+    def when(self):
+        """The deadline in loop time, or None."""
+        return self._when
+
+    def reschedule(self, when):
+        """Move the deadline; None removes it."""
+        if self._state != 'active':
+            if self._state == 'created':
+                raise RuntimeError('Timeout has not been entered')
+            raise RuntimeError(f'Cannot change state of {self._state} Timeout')
+        self._when = when
+        if self._timeout_handler is not None:
+            self._timeout_handler.cancel()
+            self._timeout_handler = None
+        if when is not None:
+            loop = get_running_loop()
+            if when <= loop.time():
+                self._timeout_handler = loop.call_soon(self._on_timeout)
+            else:
+                self._timeout_handler = loop.call_at(when, self._on_timeout)
+
+    def expired(self):
+        """Whether the deadline passed inside the block."""
+        return self._state == 'expiring' or self._state == 'expired'
+
+    def __repr__(self):
+        shown = ''
+        if self._state == 'active':
+            when = None if self._when is None else round(self._when, 3)
+            shown = f' when={when}'
+        return f'<Timeout [{self._state}]{shown}>'
+
+    async def __aenter__(self):
+        if self._state != 'created':
+            raise RuntimeError('Timeout has already been entered')
+        task = current_task()
+        if task is None:
+            raise RuntimeError('Timeout should be used inside a task')
+        self._state = 'active'
+        self._task = task
+        self._cancelling = task.cancelling()
+        self.reschedule(self._when)
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        if self._timeout_handler is not None:
+            self._timeout_handler.cancel()
+            self._timeout_handler = None
+        if self._state == 'expiring':
+            self._state = 'expired'
+            if self._task.uncancel() <= self._cancelling and exc_type is not None:
+                # No other cancel request came in, so this one ends here.
+                if issubclass(exc_type, CancelledError):
+                    raise TimeoutError from exc_val
+                if exc_val is not None:
+                    self._insert_timeout_error(exc_val)
+                    if isinstance(exc_val, ExceptionGroup):
+                        for error in exc_val.exceptions:
+                            self._insert_timeout_error(error)
+        elif self._state == 'active':
+            self._state = 'finished'
+        return None
+
+    def _on_timeout(self):
+        self._task.cancel()
+        self._state = 'expiring'
+        self._timeout_handler = None
+
+    @staticmethod
+    def _insert_timeout_error(error):
+        # An error raised while the body handled this cancellation shows the
+        # timeout between the two.
+        while error.__context__ is not None:
+            if isinstance(error.__context__, CancelledError):
+                expired = TimeoutError()
+                expired.__context__ = expired.__cause__ = error.__context__
+                error.__context__ = expired
+                break
+            error = error.__context__
+
+
+def timeout(delay):
+    """``async with timeout(delay)``: TimeoutError when the block takes
+    longer than ``delay`` seconds; None for no limit."""
     loop = get_running_loop()
-    timed_out = [False]
-    def expire():
-        if not task.done():
-            timed_out[0] = True
-            task.cancel()
-    handle = loop.call_later(timeout, expire)
+    return Timeout(None if delay is None else loop.time() + delay)
+
+
+def timeout_at(when):
+    """timeout() with a deadline in loop.time()."""
+    return Timeout(when)
+
+
+async def _cancel_and_wait(future):
+    waiter = get_running_loop().create_future()
+
+    def release(done):
+        _set_result_unless_cancelled(waiter, None)
+
+    future.add_done_callback(release)
     try:
-        return await task
-    except CancelledError:
-        if timed_out[0]:
-            raise TimeoutError()
-        task.cancel()
-        try:
-            await task
-        except BaseException:
-            pass
-        raise
+        future.cancel()
+        # Not ``await future``: cancelling this task then would look the same
+        # as the cancellation asked for here.
+        await waiter
     finally:
-        handle.cancel()
+        future.remove_done_callback(release)
+
+
+async def wait_for(fut, timeout):
+    """The result of ``fut``, or TimeoutError when it takes longer than
+    ``timeout`` seconds, after cancelling it. None waits without a limit.
+
+    A coroutine runs in the caller's task. One that suppresses the
+    cancellation and returns gives its value.
+    """
+    if timeout is not None and timeout <= 0:
+        # A coroutine that is out of time before it starts does not start.
+        fut = ensure_future(fut)
+        if fut.done():
+            return fut.result()
+        await _cancel_and_wait(fut)
+        try:
+            return fut.result()
+        except CancelledError as error:
+            raise TimeoutError from error
+    async with Timeout(None if timeout is None else get_running_loop().time() + timeout):
+        return await fut
 
 
 FIRST_COMPLETED = 'FIRST_COMPLETED'

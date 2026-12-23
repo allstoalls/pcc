@@ -16,6 +16,8 @@ from tests.python.test_native_asyncio_taskgroup import model
 
 PROGRAM = '''
 import asyncio
+import io
+import sys
 
 async def exchange(handler):
     server = await asyncio.start_server(handler, "127.0.0.1", 0)
@@ -63,9 +65,16 @@ async def main():
     await asyncio.sleep(0)
     print([name for message, name in reports])
 
+    # The default handler reports on standard error.
     loop.set_exception_handler(None)
     loop.call_soon(broken)
-    await asyncio.sleep(0)
+    stderr, sys.stderr = sys.stderr, io.StringIO()
+    try:
+        await asyncio.sleep(0)
+        report = sys.stderr.getvalue().splitlines()
+    finally:
+        sys.stderr = stderr
+    print(report[0].split(" at ")[0], "/", report[-1])
     print("still running", loop.get_exception_handler())
     try:
         loop.set_exception_handler(1)

@@ -1363,6 +1363,7 @@ def test_asyncio_socket_runtime_is_owned_by_pcc_python(
         "py_asyncio_io_arm",
         "py_asyncio_io_disarm",
         "py_asyncio_io_wait",
+        "py_asyncio_idle_wait",
         "py_asyncio_io_ready_fd",
         "py_asyncio_io_ready_events",
     ):
