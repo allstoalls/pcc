@@ -26,7 +26,7 @@ from pcc.unsafe import (
 )
 
 
-py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
@@ -107,7 +107,7 @@ def py_tuple_slice(tuple_ptr, lo, hi, step):
 
     step_v: int = 1
     if _is_none_or_null(step) == 0:
-        step_v = py_obj_index_i64(step)
+        step_v = py_method_bound_i64(step, 0)
         if py_err_occurred() != 0:
             return null()
         if step_v == 0:
@@ -120,26 +120,26 @@ def py_tuple_slice(tuple_ptr, lo, hi, step):
         if _is_none_or_null(lo) != 0:
             lo_v = 0
         else:
-            lo_v = py_obj_index_i64(lo)
+            lo_v = py_method_bound_i64(lo, 0)
             if py_err_occurred() != 0:
                 return null()
         if _is_none_or_null(hi) != 0:
             hi_v = length
         else:
-            hi_v = py_obj_index_i64(hi)
+            hi_v = py_method_bound_i64(hi, 0)
             if py_err_occurred() != 0:
                 return null()
     else:
         if _is_none_or_null(lo) != 0:
             lo_v = length - 1
         else:
-            lo_v = py_obj_index_i64(lo)
+            lo_v = py_method_bound_i64(lo, 0)
             if py_err_occurred() != 0:
                 return null()
         if _is_none_or_null(hi) != 0:
             hi_v = -1
         else:
-            hi_v = py_obj_index_i64(hi)
+            hi_v = py_method_bound_i64(hi, 0)
             if py_err_occurred() != 0:
                 return null()
 

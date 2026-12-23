@@ -38,7 +38,7 @@ from pcc.unsafe import (
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
-py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 # What a receiver that is not an exact list gets.
 py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -368,7 +368,7 @@ def _set_slice_transaction(lst, lo, hi, step, replacement) -> int:
     step_none: int = _is_none_or_null(step)
     step_v: int = 1
     if step_none == 0:
-        step_v = py_obj_index_i64(step)
+        step_v = py_method_bound_i64(step, 0)
         if py_err_occurred() != 0 or step_v == 0:
             if step_v == 0:
                 py_raise_zero_slice_step()
@@ -377,14 +377,14 @@ def _set_slice_transaction(lst, lo, hi, step, replacement) -> int:
     lo_none: int = _is_none_or_null(lo)
     raw_lo: int = 0
     if lo_none == 0:
-        raw_lo = py_obj_index_i64(lo)
+        raw_lo = py_method_bound_i64(lo, 0)
         if py_err_occurred() != 0:
             return -1
     hi = load_ptr(hi_slot, 0)
     hi_none: int = _is_none_or_null(hi)
     raw_hi: int = 0
     if hi_none == 0:
-        raw_hi = py_obj_index_i64(hi)
+        raw_hi = py_method_bound_i64(hi, 0)
         if py_err_occurred() != 0:
             return -1
 

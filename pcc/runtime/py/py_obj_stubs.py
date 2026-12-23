@@ -116,6 +116,7 @@ py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
@@ -1763,7 +1764,7 @@ def _bytes_slice_lo(obj, length: int, step: int) -> int:
         if step > 0:
             return 0
         return length - 1
-    return py_int_value_i64(obj)
+    return py_method_bound_i64(obj, 0)
 
 
 def _bytes_slice_hi(obj, length: int, step: int) -> int:
@@ -1771,7 +1772,7 @@ def _bytes_slice_hi(obj, length: int, step: int) -> int:
         if step > 0:
             return length
         return -1
-    return py_int_value_i64(obj)
+    return py_method_bound_i64(obj, 0)
 
 
 def _bytes_normalize_lo(lo: int, length: int, step: int) -> int:
@@ -3606,13 +3607,19 @@ def py_bytes_slice(o, lo, hi, step):
     length: int = py_bytes_len(o)
     step_v: int = 1
     if _bytes_is_none_or_null(step) == 0:
-        step_v = py_int_value_i64(step)
+        step_v = py_method_bound_i64(step, 0)
+        if py_err_occurred() != 0:
+            return null()
         if step_v == 0:
             py_raise_owned(py_exc_new(2, cstr("slice step cannot be zero")))  # PY_EXC_VALUEERROR
             return null()
 
     lo_v: int = _bytes_slice_lo(lo, length, step_v)
+    if py_err_occurred() != 0:
+        return null()
     hi_v: int = _bytes_slice_hi(hi, length, step_v)
+    if py_err_occurred() != 0:
+        return null()
     lo_v = _bytes_normalize_lo(lo_v, length, step_v)
     hi_v = _bytes_normalize_hi(hi, hi_v, length, step_v)
 

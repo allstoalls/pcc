@@ -6,7 +6,7 @@ isinstance, weakref invalidation, GC-track no-ops, file-descriptor coercion,
 and length hinting.  Every function delegates to the existing pcc-Python
 object ABIs (py_obj_*, py_type_builtin, py_weakref_invalidate,
 py_user_len_dispatch) or to pcc-Python-owned C-API siblings
-(PyBool_FromLong, PyLong_Check/AsLong, PyObject_Free).
+(PyLong_Check/AsLong, PyObject_Free).
 
 Not yet moved (kept C-side, each a later bounded slice):
   PyObject_GetAttr/SetAttr/HasAttr (needs the retained
@@ -46,6 +46,7 @@ from pcc.unsafe import (
     load_i8,
     load_ptr,
     null,
+    ptr_eq,
     ptr_is_null,
     stack_alloc,
     store_i64,
@@ -78,16 +79,10 @@ py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
 py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delitem = extern("py_obj_delitem", (c_ptr, c_ptr), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
-py_obj_eq_value = extern("py_obj_eq_value", (c_ptr, c_ptr), c_int64)
-py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
-py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
-py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
-py_obj_ge = extern("py_obj_ge", (c_ptr, c_ptr), c_int64)
+py_obj_richcompare = extern("py_obj_richcompare", (c_ptr, c_ptr, c_int64), c_ptr)
 py_obj_isinstance = extern("py_obj_isinstance", (c_ptr, c_ptr), c_int64)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
-PyBool_FromLong = extern("PyBool_FromLong", (c_int64,), c_ptr)
 PyLong_Check = extern("PyLong_Check", (c_ptr,), c_int32)
 PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
 PyObject_Free = extern("PyObject_Free", (c_ptr,), c_void)
@@ -280,66 +275,37 @@ def PyObject_SelfIter(obj):
     return obj
 
 
-@c_abi_typed_export("PyObject_RichCompareBool", "i32", ("ptr", "ptr", "i32"))
-def PyObject_RichCompareBool(left, right, opid: int) -> int:
-    left = pcc_capi_type_to_value(left)
-    right = pcc_capi_type_to_value(right)
-    # Orderings raise TypeError for unorderable operands: -1, like EQ/NE.
-    if opid == 0:  # Py_LT
-        lt_result: int = py_obj_lt(left, right)
-        if py_err_occurred() != 0:
-            return -1
-        return 1 if lt_result != 0 else 0
-    if opid == 1:  # Py_LE
-        le_result: int = py_obj_le(left, right)
-        if py_err_occurred() != 0:
-            return -1
-        return 1 if le_result != 0 else 0
-    if opid == 2:  # Py_EQ
-        eq_result: int = py_obj_eq(left, right)
-        if py_err_occurred() != 0:
-            return -1
-        if eq_result != 0:
-            return 1
-        return 0
-    if opid == 3:  # Py_NE
-        ne_result: int = py_obj_eq(left, right)
-        if py_err_occurred() != 0:
-            return -1
-        if ne_result != 0:
-            return 0
-        return 1
-    if opid == 4:  # Py_GT
-        gt_result: int = py_obj_gt(left, right)
-        if py_err_occurred() != 0:
-            return -1
-        return 1 if gt_result != 0 else 0
-    if opid == 5:  # Py_GE
-        ge_result: int = py_obj_ge(left, right)
-        if py_err_occurred() != 0:
-            return -1
-        return 1 if ge_result != 0 else 0
-    py_raise_owned(py_exc_new(2, cstr("invalid rich-compare operation")))  # ValueError
-    return -1
-
-
 @c_abi_typed_export("PyObject_RichCompare", "ptr", ("ptr", "ptr", "i32"))
 def PyObject_RichCompare(left, right, opid: int):
-    left = pcc_capi_type_to_value(left)
-    right = pcc_capi_type_to_value(right)
-    if opid == 2 or opid == 3:
-        equal: int = py_obj_eq_value(left, right)
-        if py_err_occurred() != 0:
-            return null()
-        if opid == 3:
-            if equal != 0:
-                return PyBool_FromLong(0)
-            return PyBool_FromLong(1)
-        return PyBool_FromLong(equal)
-    result: int = PyObject_RichCompareBool(left, right, opid)
-    if result < 0:
+    """``left <op> right`` as the comparison methods answered it: an array
+    for elementwise operands, not its truth."""
+    if ptr_is_null(left) or ptr_is_null(right):
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(64, cstr("null argument to internal routine")))  # SystemError
         return null()
-    return PyBool_FromLong(result)
+    if opid < 0 or opid > 5:
+        py_raise_owned(py_exc_new(2, cstr("invalid rich-compare operation")))  # ValueError
+        return null()
+    result = py_obj_richcompare(pcc_capi_type_to_value(left), pcc_capi_type_to_value(right), opid)
+    if ptr_is_null(result):
+        return null()
+    return pcc_capi_class_to_type_new(result)
+
+
+@c_abi_typed_export("PyObject_RichCompareBool", "i32", ("ptr", "ptr", "i32"))
+def PyObject_RichCompareBool(left, right, opid: int) -> int:
+    """The truth of the comparison; an object equals itself."""
+    if ptr_eq(left, right) and not ptr_is_null(left):
+        if opid == 2:  # Py_EQ
+            return 1
+        if opid == 3:  # Py_NE
+            return 0
+    result = PyObject_RichCompare(left, right, opid)
+    if ptr_is_null(result):
+        return -1
+    truth: int = PyObject_IsTrue(result)
+    py_decref(result)
+    return truth
 
 
 @c_abi_typed_export("PyObject_IsInstance", "i32", ("ptr", "ptr"))

@@ -285,7 +285,11 @@ class PercentMemory:
             self.memory[slot] = None
             return value
         def getattr_(value, attribute):
-            self.park()
+            self.park(); self.object(value)
+            name = self.payload(attribute).decode()
+            if name in ('__module__', '__qualname__'):
+                text = 'package' if name == '__module__' else 'Outer.Inner'
+                return self.new(ABI['PY_TYPE_STR'], text, name, pending=True)
             return self.new(ABI['PY_TYPE_FUNC'], 'method', 'method', (value,), pending=True)
         def call(method, args, kwargs):
             self.park()
@@ -376,6 +380,11 @@ class PercentMemory:
             py_obj_repr=lambda value: self.rendered(value, 'repr'),
             py_obj_ascii=lambda value: self.rendered(value, 'ascii'),
             py_obj_type_name=type_name,
+            py_type_builtin=lambda value: (self.park(), self.object(value), self.new(ABI['PY_TYPE_CLASS'], None, 'class', pending=True))[2],
+            strcmp=lambda left, right: int(self.payload(left) != self.payload(right)),
+            # No instance of a C type here, and no bytes subclass.
+            pcc_capi_is_cext_type_tag=lambda tag: 0,
+            py_bytes_payload=lambda value: None,
             py_str_utf8=lambda value: Payload(value),
             py_str_byte_len=lambda value: len(self.object(value)['data'].encode()),
             py_str_payload=lambda value: value if self.object(value)['role'] == 'str-subclass' else None,
@@ -418,7 +427,7 @@ class PercentMemory:
         tree = ast.parse(self.source.read_text())
         names = {'_format_callback_drop', '_type_of',
                  '_format_percent', '_format_percent_body', '_parse_digits', '_skip_digits', '_is_digit_byte',
-                 '_append_type_name', '_append_type_name_body', '_append_pystr', '_bytes_payload', '_bytes_payload_length',
+                 '_append_type_name', '_append_type_name_body', '_is_heap_instance', '_slot_holds_str', '_append_pystr', '_bytes_payload', '_bytes_payload_length',
                  'py_str_mod', 'py_bytes_mod'}
         names.update(node.name for node in tree.body if isinstance(node, ast.FunctionDef)
                      and node.name.startswith('_percent_') and node.name not in self.env)
@@ -525,11 +534,20 @@ def test_percent_entry_parser_and_final_conversion_keep_result_rooted(runtime_so
 
 
 @pytest.mark.parametrize('relocate', (False, True))
-@pytest.mark.parametrize('case', ('mapping', 'missing-key', 'star', 'float-int', 'character', 'byte-character', 'type-name'))
+@pytest.mark.parametrize('case', ('mapping', 'missing-key', 'star', 'float-int', 'character', 'byte-character', 'type-name', 'class-name'))
 def test_percent_other_conversion_and_argument_owners(runtime_source, relocate, case):
     model = PercentMemory(runtime_source, relocate)
-    if case == 'type-name':
+    if case == 'class-name':
         value = model.new(ABI['PY_TYPE_INSTANCE'], 'value')
+        output = model.buffer(32)
+        model.env['_append_type_name'](output, value)
+        model.finish()
+        assert bytes(model.load(output).value) == b'package.Outer.Inner'
+        assert model.objects[value.identity]['refs'] == 1
+        assert sorted(model.disposed) == ['__module__', '__qualname__', 'class']
+        return
+    if case == 'type-name':
+        value = model.new(ABI['PY_TYPE_FUNC'], 'value')
         output = model.buffer(32)
         model.env['_append_type_name'](output, value)
         model.finish()

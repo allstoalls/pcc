@@ -499,7 +499,10 @@ def _comparable(left, right) -> int:
 def pcc_capi_value_richcompare(a, b, op: int) -> c_ptr:
     left = pcc_capi_builtin_value(a)
     right = pcc_capi_builtin_value(b)
-    if _comparable(left, right) != 0:
+    ordered: int = 1
+    if op != 2 and op != 3 and (_rank(left) == 3 or _rank(right) == 3):
+        ordered = 0  # complex numbers have no order
+    if ordered != 0 and _comparable(left, right) != 0:
         result = py_obj_richcompare(left, right, op)
     else:
         result = _not_implemented()

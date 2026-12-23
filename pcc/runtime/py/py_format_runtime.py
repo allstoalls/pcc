@@ -82,6 +82,8 @@ py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -91,6 +93,8 @@ py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+PyObject_CheckBuffer = extern("PyObject_CheckBuffer", (c_ptr,), c_int32)
+PyBytes_FromObject = extern("PyBytes_FromObject", (c_ptr,), c_ptr)
 PyNumber_Check = extern("PyNumber_Check", (c_ptr,), c_int32)
 PyNumber_Index = extern("PyNumber_Index", (c_ptr,), c_ptr)
 PyNumber_Long = extern("PyNumber_Long", (c_ptr,), c_ptr)
@@ -2354,24 +2358,99 @@ def _format_float_parsed(value: float, parsed, spec):
     return result
 
 
-def _format_float_value(value, spec, length: int):
+def _format_float_value(value, spec, length: int, type_name):
     parsed = stack_alloc(_SPEC_BYTES)
-    if _parse_format_spec(spec, length, parsed, 0, 62, cstr("float")) != 0:
+    if _parse_format_spec(spec, length, parsed, 0, 62, type_name) != 0:
         return null()
     code: int = load_i64(parsed, _SPEC_TYPE)
     if code != 0 and code != 110 and _is_float_code(code) == 0:
-        return _raise_unknown_code(code, cstr("float"))
+        return _raise_unknown_code(code, type_name)
     return _format_float_parsed(py_float_to_f64(value), parsed, spec)
 
 
-def _format_str_value(value, spec, length: int):
+def _format_complex_value(value, spec, length: int, type_name):
+    # complex.__format__ (format_complex_internal): both parts in the asked
+    # form, the imaginary one always signed, then padded as one text.
+    parsed = stack_alloc(_SPEC_BYTES)
+    if _parse_format_spec(spec, length, parsed, 0, 62, type_name) != 0:
+        return null()
+    code: int = load_i64(parsed, _SPEC_TYPE)
+    if code != 0 and code != 110 and (code == 37 or _is_float_code(code) == 0):
+        return _raise_unknown_code(code, type_name)
+    fill_offset: int = load_i64(parsed, _SPEC_FILL)
+    fill_len: int = load_i64(parsed, _SPEC_FILL_LEN)
+    fill = cstr(" ")
+    if fill_offset >= 0:
+        fill = ptr_add(spec, fill_offset)
+    if fill_len == 1 and load_i8(fill, 0) == 48:
+        return _raise_format_error(cstr("Zero padding is not allowed in complex format specifier"))
+    align: int = load_i64(parsed, _SPEC_ALIGN)
+    if align == 61:
+        return _raise_format_error(cstr("'=' alignment flag is not allowed in complex format specifier"))
+    width: int = load_i64(parsed, _SPEC_WIDTH)
+    real: float = load_f64(value, 16)
+    parentheses: int = 0
+    imag_only: int = 0
+    if code == 0:
+        # Without a type the text is str()'s: no real part when it is +0,
+        # else parentheses.  'r' keeps a whole number free of ".0".
+        store_i64(parsed, _SPEC_TYPE, 114)
+        if real == 0.0 and f64_signbit(real) == 0:
+            imag_only = 1
+        else:
+            parentheses = 1
+    store_i64(parsed, _SPEC_WIDTH, -1)
+    first = null()
+    if imag_only == 0:
+        first = _format_float_parsed(real, parsed, spec)
+        if ptr_is_null(first) != 0:
+            return null()
+        store_i64(parsed, _SPEC_SIGN, 43)
+    second = _format_float_parsed(load_f64(value, 24), parsed, spec)
+    if ptr_is_null(second) != 0:
+        if ptr_is_null(first) == 0:
+            py_decref(first)
+        return null()
+    size: int = py_str_byte_len(second) + 1 + 2 * parentheses
+    if ptr_is_null(first) == 0:
+        size = size + py_str_byte_len(first)
+    total: int = size
+    if width > size:
+        total = width
+    left: int = 0
+    if align == 62:
+        left = total - size
+    elif align == 94:
+        left = (total - size) // 2
+    state = _buffer_new(size + (total - size) * fill_len + 8)
+    result = null()
+    if ptr_is_null(state) == 0:
+        _buffer_fill(state, fill, fill_len, left)
+        if parentheses != 0:
+            _buffer_char(state, 40)
+        if ptr_is_null(first) == 0:
+            _append_pystr(state, first)
+        _append_pystr(state, second)
+        _buffer_char(state, 106)
+        if parentheses != 0:
+            _buffer_char(state, 41)
+        _buffer_fill(state, fill, fill_len, total - size - left)
+        result = _buffer_string(state)
+        _buffer_free(state)
+    if ptr_is_null(first) == 0:
+        py_decref(first)
+    py_decref(second)
+    return result
+
+
+def _format_str_value(value, spec, length: int, type_name):
     # str.__format__ (format_string_internal).
     parsed = stack_alloc(_SPEC_BYTES)
-    if _parse_format_spec(spec, length, parsed, 115, 60, cstr("str")) != 0:
+    if _parse_format_spec(spec, length, parsed, 115, 60, type_name) != 0:
         return null()
     code: int = load_i64(parsed, _SPEC_TYPE)
     if code != 115:
-        return _raise_unknown_code(code, cstr("str"))
+        return _raise_unknown_code(code, type_name)
     sign: int = load_i64(parsed, _SPEC_SIGN)
     if sign == 32:
         return _raise_format_error(cstr("Space not allowed in string format specifier"))
@@ -2557,12 +2636,44 @@ def py_obj_format(value, spec):
     if ptr_is_null(value) != 0:
         return null()
     tag: int = _type_of(value)
-    if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT and tag != PY_TYPE_STR:
+    if (tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT and tag != PY_TYPE_STR
+            and tag != PY_TYPE_COMPLEX):
         return _call_object_format(value, spec)
     return _format_value(value, spec)
 
 
+@c_abi_export("py_obj_format_for")
+def py_obj_format_for(value, spec, subject):
+    """py_obj_format of the exact ``value`` that ``subject``, an instance of
+    a subtype, stands for: errors name the subtype."""
+    name = py_obj_type_name(subject)
+    if ptr_is_null(name) != 0:
+        return null()
+    result = _format_scalar(value, spec, py_str_utf8(name))
+    py_decref(name)
+    return result
+
+
+def _scalar_type_name(tag: int):
+    if tag == PY_TYPE_INT:
+        return cstr("int")
+    if tag == PY_TYPE_BOOL:
+        return cstr("bool")
+    if tag == PY_TYPE_FLOAT:
+        return cstr("float")
+    if tag == PY_TYPE_COMPLEX:
+        return cstr("complex")
+    return cstr("str")
+
+
 def _format_value(value, spec):
+    tag: int = _type_of(value)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX or tag == PY_TYPE_STR:
+        return _format_scalar(value, spec, _scalar_type_name(tag))
+    return py_obj_format_for(value, spec, value)
+
+
+def _format_scalar(value, spec, type_name):
     # Ordinary scalar formatting and the existing object fallback.
     tag: int = _type_of(value)
     text = cstr("")
@@ -2574,19 +2685,21 @@ def _format_value(value, spec):
     if length == 0:
         return py_obj_str(value)
     if tag == PY_TYPE_INT:
-        return _format_int_value(value, text, length, cstr("int"))
+        return _format_int_value(value, text, length, type_name)
     if tag == PY_TYPE_BOOL:
-        return _format_int_value(value, text, length, cstr("bool"))
+        return _format_int_value(value, text, length, type_name)
     if tag == PY_TYPE_FLOAT:
-        return _format_float_value(value, text, length)
+        return _format_float_value(value, text, length, type_name)
+    if tag == PY_TYPE_COMPLEX:
+        return _format_complex_value(value, text, length, type_name)
     if tag == PY_TYPE_STR:
-        return _format_str_value(value, text, length)
+        return _format_str_value(value, text, length, type_name)
     payload = py_str_payload(value)
     if ptr_is_null(payload) == 0:
         exact = py_str_exact_copy(value)
         if ptr_is_null(exact) != 0:
             return null()
-        result = _format_str_value(exact, text, length)
+        result = _format_str_value(exact, text, length, type_name)
         py_decref(exact)
         return result
     # object.__format__ rejects any non-empty spec.
@@ -2765,6 +2878,16 @@ def _buffer_decimal(state, value: int) -> None:
         _buffer_char(state, load_i8(digits, count))
 
 
+def _is_heap_instance(value) -> int:
+    """Whether ``value`` is an instance of a class statement's class."""
+    if is_tagged_int(value) != 0:
+        return 0
+    tag: int = _type_of(value)
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    return 1 if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START else 0
+
+
 def _append_type_name(state, value) -> None:
     borrowed = stack_alloc(2 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, value)
@@ -2779,7 +2902,39 @@ def _append_type_name(state, value) -> None:
     _percent_frame_finish(slots, borrowed, -1)
 
 
+def _slot_holds_str(slots: c_ptr, index: int) -> int:
+    held = load_ptr(slots, index * C_POINTER_SIZE)
+    if ptr_is_null(held) != 0 or _type_of(held) != PY_TYPE_STR:
+        return 0
+    return 1
+
+
 def _append_type_name_body(state, value, slots: c_ptr) -> None:
+    # The type's qualified name after its module, which is left out for
+    # builtins and __main__; the name of a C type holds its module.
+    if _is_heap_instance(value) != 0:
+        # Every call can move the objects: each pointer is read from its
+        # slot right before its use.
+        store_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE, py_type_builtin(value))
+        if ptr_is_null(load_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE)) == 0:
+            store_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE,
+                      py_obj_getattr(load_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE), cstr("__module__")))
+            if py_err_occurred() != 0:
+                py_clear_exception()
+            store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE,
+                      py_obj_getattr(load_ptr(slots, _PERCENT_METHOD * C_POINTER_SIZE), cstr("__qualname__")))
+        if py_err_occurred() != 0:
+            py_clear_exception()
+        if _slot_holds_str(slots, _PERCENT_RESULT) != 0:
+            if _slot_holds_str(slots, _PERCENT_TEMP) != 0:
+                text = py_str_utf8(load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE))
+                if strcmp(text, cstr("builtins")) != 0 and strcmp(text, cstr("__main__")) != 0:
+                    _append_pystr(state, load_ptr(slots, _PERCENT_TEMP * C_POINTER_SIZE))
+                    _buffer_char(state, 46)
+            _append_pystr(state, load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE))
+            return
+        pcc_gc_store_root(ptr_add(slots, _PERCENT_RESULT * C_POINTER_SIZE), null())
+        value = load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE)
     store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, py_obj_type_name(value))
     name = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(name) == 0:
@@ -3170,6 +3325,11 @@ def _percent_char_body(output, argument, data, cursor, flags: int, width: int, b
     if ptr_is_null(number) == 0 and _type_of(number) != PY_TYPE_FLOAT:
         # An int subclass instance is the code point it holds.
         argument = number
+    elif bytes_mode == 0 and ptr_is_null(py_str_payload(argument)) == 0:
+        # As is a str subclass instance the text it holds.
+        argument = py_str_payload(argument)
+    elif bytes_mode != 0 and ptr_is_null(py_bytes_payload(argument)) == 0:
+        argument = py_bytes_payload(argument)
     tag: int = _type_of(argument)
     if bytes_mode != 0:
         if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
@@ -3302,6 +3462,13 @@ def _percent_text_body(output, argument, data, cursor, conversion: int, flags: i
                     return -1
             elif py_err_occurred() != 0:
                 py_clear_exception()
+            if ptr_is_null(converted) != 0 and pcc_capi_is_cext_type_tag(tag) != 0:
+                # A C type without __bytes__ gives the bytes of its buffer.
+                if PyObject_CheckBuffer(argument) != 0:
+                    store_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE, PyBytes_FromObject(argument))
+                    converted = load_ptr(slots, _PERCENT_RESULT * C_POINTER_SIZE)
+                    if ptr_is_null(converted) != 0:
+                        return -1
         converted_tag: int = -1
         if ptr_is_null(converted) == 0:
             converted_tag = _type_of(converted)

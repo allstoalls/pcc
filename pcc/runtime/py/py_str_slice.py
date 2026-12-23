@@ -31,7 +31,8 @@ pcc_str_ascii_char = extern("pcc_str_ascii_char", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
-py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 
 
@@ -142,16 +143,6 @@ def _type_of(obj) -> int:
     return load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 
 
-def _int_or_default(obj, default_value: int) -> int:
-    if ptr_is_null(obj) != 0:
-        return default_value
-    if ptr_eq(obj, global_load_ptr("py_None")) != 0:
-        return default_value
-    if _type_of(obj) == PY_TYPE_INT:
-        return py_int_value_i64(obj)
-    return default_value
-
-
 @c_abi_export("py_str_slice")
 def py_str_slice(s, lo, hi, step):
     if ptr_is_null(s) != 0:
@@ -162,7 +153,9 @@ def py_str_slice(s, lo, hi, step):
     cp_len: int = _str_cp_len(s)
     step_v: int = 1
     if _is_none_or_null(step) == 0:
-        step_v = _int_or_default(step, 1)
+        step_v = py_method_bound_i64(step, 1)
+        if py_err_occurred() != 0:
+            return null()
     if step_v == 0:
         py_raise_zero_slice_step()
         return null()
@@ -171,9 +164,13 @@ def py_str_slice(s, lo, hi, step):
         lo_v: int = 0
         hi_v: int = cp_len
         if _is_none_or_null(lo) == 0:
-            lo_v = _int_or_default(lo, 0)
+            lo_v = py_method_bound_i64(lo, 0)
+            if py_err_occurred() != 0:
+                return null()
         if _is_none_or_null(hi) == 0:
-            hi_v = _int_or_default(hi, cp_len)
+            hi_v = py_method_bound_i64(hi, cp_len)
+            if py_err_occurred() != 0:
+                return null()
         lo_v = _clamp_slice_index(lo_v, cp_len)
         hi_v = _clamp_slice_index(hi_v, cp_len)
         if lo_v >= hi_v:
@@ -223,9 +220,13 @@ def py_str_slice(s, lo, hi, step):
     lo_v2: int = default_lo
     hi_v2: int = default_hi
     if _is_none_or_null(lo) == 0:
-        lo_v2 = _int_or_default(lo, default_lo)
+        lo_v2 = py_method_bound_i64(lo, default_lo)
+        if py_err_occurred() != 0:
+            return null()
     if _is_none_or_null(hi) == 0:
-        hi_v2 = _int_or_default(hi, default_hi)
+        hi_v2 = py_method_bound_i64(hi, default_hi)
+        if py_err_occurred() != 0:
+            return null()
 
     if lo_v2 < 0:
         lo_v2 = lo_v2 + cp_len

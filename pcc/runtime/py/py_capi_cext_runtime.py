@@ -51,6 +51,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
+    PY_TYPE_COMPLEX,
+    PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
@@ -145,6 +147,14 @@ PySeqIter_New = extern("PySeqIter_New", (c_ptr,), c_ptr)
 pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_obj_richcompare = extern("py_obj_richcompare", (c_ptr, c_ptr, c_int64), c_ptr)
+py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
+py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
+py_obj_pow = extern("py_obj_pow", (c_ptr, c_ptr), c_ptr)
+py_obj_truediv = extern("py_obj_truediv", (c_ptr, c_ptr), c_ptr)
+pcc_capi_builtin_kind = extern("pcc_capi_builtin_kind", (c_ptr,), c_int64)
+pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
 PyType_IsSubtype = extern("PyType_IsSubtype", (c_ptr, c_ptr), c_int32)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -719,7 +729,15 @@ def pcc_capi_cext_richcompare_object(left, right, op: int) -> c_ptr:
             if _is_declined(result) == 0:
                 return result
             reflected = 1
-    result = _comparison_answer(left, left_type, right, op)
+    number = _complex_operand(left, right_type, right)
+    if ptr_is_null(number):
+        result = _comparison_answer(left, left_type, right, op)
+    elif op == 2 or op == 3:
+        result = py_obj_richcompare(left, number, op)
+        py_decref(number)
+    else:
+        result = _declined()
+        py_decref(number)
     if _is_declined(result) == 0:
         return result
     if reflected == 0:
@@ -834,6 +852,31 @@ def _number_slot_of(type_obj, offset: int) -> c_ptr:
     return load_ptr(methods, offset)
 
 
+def _complex_operand(left, right_type, right) -> c_ptr:
+    """complex's operators take an instance of a float subtype by its value:
+    that value (NEW) when ``left`` is a complex and ``right`` such an
+    instance of a C type, else NULL."""
+    if is_tagged_int(left) or load_i32(left, 8) != PY_TYPE_COMPLEX:
+        return null()
+    if pcc_capi_builtin_kind(right_type) != PY_TYPE_FLOAT:
+        return null()
+    return pcc_capi_builtin_value(right)
+
+
+def _complex_answer(left, number, op: int) -> c_ptr:
+    if op == 0:
+        return py_obj_add(left, number)
+    if op == 1:
+        return py_obj_sub(left, number)
+    if op == 2:
+        return py_obj_mul(left, number)
+    if op == 5:
+        return py_obj_pow(left, number)
+    if op == 12:
+        return py_obj_truediv(left, number)
+    return _declined()
+
+
 def _operand_answer(o, type_obj, left, right, op: int, reflected: int) -> c_ptr:
     """One operand's answer to ``left <op> right``: a new reference,
     NotImplemented included, or NULL with an exception.  A C type answers with
@@ -882,7 +925,12 @@ def _number_operands(left, right, op: int) -> c_ptr:
             if _is_declined(result) == 0:
                 return result
             ask_right = 0
-    result = _operand_answer(left, left_type, left, right, op, 0)
+    number = _complex_operand(left, right_type, right)
+    if ptr_is_null(number):
+        result = _operand_answer(left, left_type, left, right, op, 0)
+    else:
+        result = _complex_answer(left, number, op)
+        py_decref(number)
     if ask_right == 0 or _is_declined(result) == 0:
         return result
     return _operand_answer(right, right_type, left, right, op, 1)

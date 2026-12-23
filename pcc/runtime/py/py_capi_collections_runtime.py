@@ -85,6 +85,7 @@ py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 PyObject_CheckBuffer = extern("PyObject_CheckBuffer", (c_ptr,), c_int32)
+pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 PyObject_GetIter = extern("PyObject_GetIter", (c_ptr,), c_ptr)
 PyIter_Next = extern("PyIter_Next", (c_ptr,), c_ptr)
 PyUnicode_Check = extern("PyUnicode_Check", (c_ptr,), c_int32)
@@ -458,6 +459,9 @@ def PyBytes_FromObject(obj):
     if _is_exact_type(obj, PY_TYPE_BYTES) != 0:
         py_incref(obj)
         return obj
+    exported = pcc_capi_exporter_bytes(obj)
+    if not ptr_is_null(exported) or py_err_occurred() != 0:
+        return exported
     if (
         PyObject_CheckBuffer(obj) != 0
         or _is_exact_type(obj, PY_TYPE_LIST) != 0

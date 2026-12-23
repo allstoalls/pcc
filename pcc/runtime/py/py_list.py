@@ -99,7 +99,7 @@ py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
-py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -1609,7 +1609,7 @@ def _list_slice_gc0(lst, lo, hi, step):
     """
     step_v: int = 1
     if _is_none_or_null(step) == 0:
-        step_v = py_obj_index_i64(step)
+        step_v = py_method_bound_i64(step, 0)
         if py_err_occurred() != 0:
             return null()
         if step_v == 0:
@@ -1620,11 +1620,11 @@ def _list_slice_gc0(lst, lo, hi, step):
     raw_lo: int = 0
     raw_hi: int = 0
     if lo_none == 0:
-        raw_lo = py_obj_index_i64(lo)
+        raw_lo = py_method_bound_i64(lo, 0)
         if py_err_occurred() != 0:
             return null()
     if hi_none == 0:
-        raw_hi = py_obj_index_i64(hi)
+        raw_hi = py_method_bound_i64(hi, 0)
         if py_err_occurred() != 0:
             return null()
     bounds = stack_alloc(16)
@@ -1699,23 +1699,23 @@ def _native_body_py_list_del_slice(_native_inputs) -> int:
     step_none: int = _is_none_or_null(step)
     step_v: int = 1
     if step_none == 0:
-        step_v = py_obj_index_i64(step)
+        step_v = py_method_bound_i64(step, 0)
         if py_err_occurred() != 0 or step_v == 0:
-            if step_v == 0:
+            if py_err_occurred() == 0:
                 py_raise_zero_slice_step()
             return -1
     lo = load_ptr(lo_slot, 0)
     lo_none: int = _is_none_or_null(lo)
     raw_lo: int = 0
     if lo_none == 0:
-        raw_lo = py_obj_index_i64(lo)
+        raw_lo = py_method_bound_i64(lo, 0)
         if py_err_occurred() != 0:
             return -1
     hi = load_ptr(hi_slot, 0)
     hi_none: int = _is_none_or_null(hi)
     raw_hi: int = 0
     if hi_none == 0:
-        raw_hi = py_obj_index_i64(hi)
+        raw_hi = py_method_bound_i64(hi, 0)
         if py_err_occurred() != 0:
             return -1
 

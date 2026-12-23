@@ -91,6 +91,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
+    PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
@@ -15536,7 +15537,7 @@ def py_bytes_type_new(tag: int) -> c_ptr:
 # that type object in its MRO and its value in the appended payload owner
 # (py_number_payload), so the members reach its instances as well.
 _NUMBER_MEMBER_FIRST = 1
-_NUMBER_MEMBER_LAST = 61
+_NUMBER_MEMBER_LAST = 62
 _NUMBER_TYPE_DESCRIPTOR = 6
 py_number_member_call = extern("py_number_member_call", (c_int64, c_int64, c_ptr, c_ptr), c_ptr)
 py_number_member_name = extern("py_number_member_name", (c_int64,), c_ptr)
@@ -15551,33 +15552,40 @@ py_builtin_type_construct = extern("py_builtin_type_construct", (c_int64, c_ptr,
 
 def _number_type_member_names(tag: int):
     """Every attribute the int (or float) type answers for an exact receiver."""
+    if tag == PY_TYPE_COMPLEX:
+        return cstr(' real imag conjugate __add__ __sub__ __mul__ __truediv__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __hash__ __repr__ __getnewargs__ __format__ __complex__ ')
     if tag == PY_TYPE_FLOAT:
         return cstr(' real imag conjugate as_integer_ratio is_integer hex fromhex __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __round__ __format__ __new__ ')
     return cstr(' real imag numerator denominator conjugate bit_length bit_count to_bytes from_bytes as_integer_ratio is_integer __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __and__ __or__ __xor__ __lshift__ __rshift__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __invert__ __index__ __round__ __format__ __new__ ')
 
 
 def _number_type_name(tag: int):
-    """The name of int, float or (for its __new__) bytes."""
+    """The name of int, float, complex or (for its __new__) bytes."""
     if tag == PY_TYPE_BYTES:
         return cstr("bytes")
+    if tag == PY_TYPE_COMPLEX:
+        return cstr("complex")
     return cstr("float") if tag == PY_TYPE_FLOAT else cstr("int")
 
 
 def _number_member_receiver(receiver, owner: int) -> int:
     """Whether ``receiver`` belongs to the type ``owner`` (int: an int, a
     tagged int, a bool or an int subclass instance; float: a float or a
-    float subclass instance)."""
+    float subclass instance; complex: a complex). An instance of a C type
+    below float or complex belongs to it too."""
     if is_tagged_int(receiver) != 0:
         return 1 if owner == PY_TYPE_INT else 0
     tag: int = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if _is_c_object(receiver) != 0:
+        return 1 if pcc_capi_builtin_kind(pcc_capi_cext_type_for_object(receiver)) == owner else 0
     if _ptr_is_instance(receiver):
         cls = pcc_gc_load_ptr(receiver, ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET))
         if py_class_number_base(cls) != owner:
             return 0
         # An instance made without int.__new__ (object.__new__(cls)) has no value.
         return 0 if ptr_is_null(py_number_payload(receiver)) != 0 else 1
-    if owner == PY_TYPE_FLOAT:
-        return 1 if tag == PY_TYPE_FLOAT else 0
+    if owner != PY_TYPE_INT:
+        return 1 if tag == owner else 0
     return 1 if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL else 0
 
 
@@ -15599,8 +15607,11 @@ def _number_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         kind: int = 0 if py_number_member_is_slot(operation) != 0 else 1
         _member_receiver_error(kind, _number_type_name(owner), py_number_member_name(operation), receiver)
     else:
-        # The members compute on the exact value, which the receiver holds.
-        result = py_number_member_call(operation, owner, py_number_payload(receiver), args)
+        # The members compute on the exact value the receiver stands for.
+        exact = pcc_capi_builtin_value(receiver)
+        if ptr_is_null(exact) == 0:
+            result = py_number_member_call(operation, owner, exact, args)
+            py_decref(exact)
     py_decref(receiver)
     return result
 
@@ -15795,7 +15806,7 @@ def py_native_member_owner(fn: c_ptr) -> c_ptr:
         return cstr("str")
     if bytes_member != 0 and (owner == PY_TYPE_BYTES or owner == PY_TYPE_BYTEARRAY):
         return _bytes_type_name(owner)
-    if bytes_member == 0 and (owner == PY_TYPE_INT or owner == PY_TYPE_FLOAT):
+    if bytes_member == 0 and (owner == PY_TYPE_INT or owner == PY_TYPE_FLOAT or owner == PY_TYPE_COMPLEX):
         return _number_type_name(owner)
     return null()
 
@@ -15900,6 +15911,8 @@ def _number_type_install_new(slots, tokens, tag: int) -> int:
 
 
 def _number_type_root(tag: int):
+    if tag == PY_TYPE_COMPLEX:
+        return global_addr("pcc_type_cls_complex")
     if tag == PY_TYPE_FLOAT:
         return global_addr("pcc_type_cls_float")
     return global_addr("pcc_type_cls_int")
@@ -15915,7 +15928,7 @@ def _number_type_fill(slots, tokens, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("number type allocation failed"))
-    if _number_type_install_new(slots, tokens, tag) != 0:
+    if tag != PY_TYPE_COMPLEX and _number_type_install_new(slots, tokens, tag) != 0:
         return -1
     operation: int = _NUMBER_MEMBER_FIRST
     while operation <= _NUMBER_MEMBER_LAST:
@@ -15931,7 +15944,7 @@ def _number_type_fill(slots, tokens, tag: int) -> int:
 
 @c_abi_export("py_number_type_new")
 def py_number_type_new(tag: int) -> c_ptr:
-    """The int (or, for PY_TYPE_FLOAT, float) type object, NEW."""
+    """The int type object, or float or complex by its ``tag``, NEW."""
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_str_method_result_map"), output)
@@ -16233,10 +16246,12 @@ def py_str_getattr(receiver: c_ptr, name: c_ptr) -> c_ptr:
 
 @c_abi_export("py_number_getattr")
 def py_number_getattr(receiver: c_ptr, name: c_ptr, tag: int) -> c_ptr:
-    """An attribute of an exact int, bool or float receiver (``tag``) from
+    """An attribute of an exact int, bool, float or complex receiver (``tag``) from
     its type's namespace: a bound method or a data attribute's value; NULL
     without an error when the type has no such member."""
-    owner: int = PY_TYPE_FLOAT if tag == PY_TYPE_FLOAT else PY_TYPE_INT
+    owner: int = tag
+    if tag == PY_TYPE_BOOL:
+        owner = PY_TYPE_INT
     if _names_contain(_number_type_member_names(owner), name) == 0:
         return null()
     return _builtin_text_getattr(receiver, name, owner)
@@ -16259,9 +16274,9 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
     if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
         root = _number_type_root(PY_TYPE_INT)
         table = _number_type_member_names(PY_TYPE_INT)
-    elif tag == PY_TYPE_FLOAT:
-        root = _number_type_root(PY_TYPE_FLOAT)
-        table = _number_type_member_names(PY_TYPE_FLOAT)
+    elif tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
+        root = _number_type_root(tag)
+        table = _number_type_member_names(tag)
     elif tag == PY_TYPE_STR:
         root = global_addr("pcc_type_cls_str")
         table = _str_type_member_names()
@@ -16335,7 +16350,7 @@ def _builtin_text_getattr(receiver: c_ptr, name: c_ptr, tag: int) -> c_ptr:
         if status == 0:
             if tag == PY_TYPE_STR:
                 store_ptr(slots, 4 * C_POINTER_SIZE, py_str_type_new())
-            elif tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT:
+            elif tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
                 store_ptr(slots, 4 * C_POINTER_SIZE, py_number_type_new(tag))
             else:
                 store_ptr(slots, 4 * C_POINTER_SIZE, py_bytes_type_new(tag))

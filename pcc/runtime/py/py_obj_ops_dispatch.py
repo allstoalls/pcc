@@ -490,8 +490,6 @@ py_int_from_cstr_or_raise = extern("py_int_from_cstr_or_raise", (c_ptr, c_int32)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_concat_error = extern("py_str_concat_error", (c_ptr,), c_ptr)
 py_builtin_method_for_call = extern("py_builtin_method_for_call", (c_ptr, c_ptr), c_ptr)
-py_complex_real = extern("py_complex_real", (c_ptr,), c_ptr)
-py_complex_imag = extern("py_complex_imag", (c_ptr,), c_ptr)
 py_coroutine_class = extern("py_coroutine_class", (), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
@@ -860,34 +858,6 @@ def _cstr_is_args(s) -> int:
     return 1
 
 
-def _cstr_is_real(s) -> int:
-    if strlen(s) != 4:
-        return 0
-    if load_i8(s, 0) != 114:
-        return 0
-    if load_i8(s, 1) != 101:
-        return 0
-    if load_i8(s, 2) != 97:
-        return 0
-    if load_i8(s, 3) != 108:
-        return 0
-    return 1
-
-
-def _cstr_is_imag(s) -> int:
-    if strlen(s) != 4:
-        return 0
-    if load_i8(s, 0) != 105:
-        return 0
-    if load_i8(s, 1) != 109:
-        return 0
-    if load_i8(s, 2) != 97:
-        return 0
-    if load_i8(s, 3) != 103:
-        return 0
-    return 1
-
-
 def _cstr_is_send(s) -> int:
     if strlen(s) != 4:
         return 0
@@ -982,6 +952,10 @@ def py_obj_truthy(o) -> int:
     if tag == PY_TYPE_FLOAT:  # PY_TYPE_FLOAT — read i64 bits at offset 16
         # Only the two signed-zero encodings have zero magnitude bits.
         if (load_i64(o, 16) & 0x7fffffffffffffff) != 0:
+            return 1
+        return 0
+    if tag == PY_TYPE_COMPLEX:  # real bits at 16, imaginary bits at 24
+        if ((load_i64(o, 16) | load_i64(o, 24)) & 0x7fffffffffffffff) != 0:
             return 1
         return 0
     if tag == PY_TYPE_LIST:  # PY_TYPE_LIST — length@16
@@ -3319,13 +3293,9 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_type", cls)
         return _return_builtin_type(cls)
-    if tag == PY_TYPE_COMPLEX:  # PY_TYPE_COMPLEX
-        cls = global_load_ptr("pcc_type_cls_complex")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("complex"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_complex", cls)
-        return _return_builtin_type(cls)
+    if tag == PY_TYPE_COMPLEX:
+        # Its namespace carries the numeric members (py_number_members).
+        return py_number_type_new(tag)
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         # Their namespaces carry the text methods (py_bytes_members).
         return py_bytes_type_new(tag)
@@ -5886,7 +5856,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             return sync_method
     if tag == PY_TYPE_LIST and strcmp(name, cstr("append")) == 0:
         return _py_list_append_bound(o)
-    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT:
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
         # Their type namespaces carry the numeric members (py_number_members).
         result = py_number_getattr(o, name, tag)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
@@ -6088,12 +6058,6 @@ def _py_obj_getattr_impl(o, name, fallback):
         result = py_file_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-        return _getattr_missing(o, name, fallback)
-    if tag == PY_TYPE_COMPLEX:  # PY_TYPE_COMPLEX
-        if _cstr_is_real(name) != 0:
-            return py_complex_real(o)
-        if _cstr_is_imag(name) != 0:
-            return py_complex_imag(o)
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         if _cstr_is_args(name) != 0:

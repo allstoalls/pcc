@@ -110,7 +110,7 @@ py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr,
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_named_error = extern("py_raise_named_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
-PyIndex_Check = extern("PyIndex_Check", (c_ptr,), c_int64)
+PyIndex_Check = extern("PyIndex_Check", (c_ptr,), c_int32)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
@@ -201,6 +201,8 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 PyNumber_Index = extern("PyNumber_Index", (c_ptr,), c_ptr)
 PyNumber_Check = extern("PyNumber_Check", (c_ptr,), c_int32)
 pcc_capi_cext_inplace_number = extern(
@@ -258,8 +260,29 @@ def _special_call(obj, name, arg, nargs: int, handled):
     """
     store_i64(handled, 0, 0)
     if _is_user_instance(obj) == 0:
+        if is_tagged_int(obj) == 0 and pcc_capi_is_cext_type_tag(_type_of(obj)) != 0:
+            return _special_call_extension(obj, name, arg, nargs, handled)
         return null()
     return py_user_special_dispatch(obj, name, arg, null(), nargs, 0, null(), handled)
+
+
+def _special_call_extension(obj, name, arg, nargs: int, handled):
+    """_special_call for an instance of a C type: the member its type answers."""
+    bound = pcc_capi_special_bound(obj, name)
+    if ptr_is_null(bound) != 0:
+        if py_err_occurred() != 0:
+            store_i64(handled, 0, 1)
+        return null()
+    store_i64(handled, 0, 1)
+    args = py_tuple_new(nargs)
+    result = null()
+    if ptr_is_null(args) == 0:
+        if nargs != 0:
+            py_tuple_set_item(args, 0, arg)
+        result = py_obj_call(bound, args, null())
+        py_decref(args)
+    py_decref(bound)
+    return result
 
 
 def _protocol_require_result(result, helper_name, message):
@@ -845,7 +868,7 @@ def py_sequence_index_i64(key, prefix, suffix) -> int:
         return 0
     value = key
     if tag != PY_TYPE_INT:
-        if pcc_capi_is_cext_type_tag(tag) == 0 and py_obj_special_present(key, cstr("__index__")) == 0:
+        if py_obj_has_index(key) == 0:
             py_raise_type_named_error(prefix, key, suffix)
             return 0
         value = py_obj_index(key)

@@ -29,6 +29,8 @@ CASES = {
     "signatures": ("capi_signatures_probe.c", "sigprobe", {"_PyModule_AddType"}),
     # copy, pickle and the sequence operations C code asks of builtin objects.
     "copied_objects": ("capi_copied_objects_probe.c", "copyprobe", {"_PySequence_Repeat", "_PySequence_Concat"}),
+    # Scalar types: float and complex subtypes, __index__, comparisons that give no bool.
+    "scalar_types": ("capi_scalar_types_probe.c", "scalarprobe", {"_PyObject_RichCompare", "_PyModule_AddType"}),
 }
 
 
