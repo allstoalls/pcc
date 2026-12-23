@@ -1039,7 +1039,7 @@ class ImportLoweringMixin:
         _emit_owned_import_roots(
             self, "py_compiled_module_import_by_name", (mod_ptr,), names=names,
             # The import statement being lowered: its frame is at its line.
-            span=self._error_expr_span,
+            span=self.module.source_span,
             from_module=module_name,
         )
 

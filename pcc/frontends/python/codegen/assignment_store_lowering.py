@@ -256,14 +256,14 @@ class AssignmentStoreLoweringMixin:
     ) -> None:
         """Store ``value`` into ``lhs``; a store or unpack that fails is
         located at ``lhs``, as CPython locates STORE_* and UNPACK_*."""
-        previous_span = self._error_expr_span
+        previous_span = self.module.source_span
         span = getattr(lhs, "span", None)
         if span is not None:
-            self._error_expr_span = span
+            self.module.source_span = span
         try:
             self._store_unpack_target_lowered(lhs, value, value_ty, value_is_owned)
         finally:
-            self._error_expr_span = previous_span
+            self.module.source_span = previous_span
 
     def _store_unpack_target_lowered(
         self,

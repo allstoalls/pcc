@@ -2614,14 +2614,14 @@ class ForLoopLoweringMixin:
         # Getting the iterator and each item fails at the iterable, where
         # CPython locates GET_ITER and FOR_ITER; the target's stores and
         # the body's statements carry their own spans.
-        previous_span = self._error_expr_span
+        previous_span = self.module.source_span
         iter_span = getattr(stmt.iter, "span", None)
         if iter_span is not None:
-            self._error_expr_span = iter_span
+            self.module.source_span = iter_span
         try:
             self._emit_for_body(stmt)
         finally:
-            self._error_expr_span = previous_span
+            self.module.source_span = previous_span
             self._for_join_stmt_stack.pop()
 
     def _emit_for_body(self, stmt: For) -> None:

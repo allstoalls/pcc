@@ -920,14 +920,14 @@ class AssignmentStatementLoweringMixin:
         expressions carry their spans)."""
         if len(stmt.targets) != 1:
             return self._emit_chained_assign(stmt)
-        previous_span = self._error_expr_span
+        previous_span = self.module.source_span
         span = getattr(stmt.targets[0], "span", None)
         if span is not None and not isinstance(stmt.targets[0], Name):
-            self._error_expr_span = span
+            self.module.source_span = span
         try:
             return self._emit_assign_unchecked_lowered(stmt)
         finally:
-            self._error_expr_span = previous_span
+            self.module.source_span = previous_span
 
     def _emit_assign_unchecked_lowered(self, stmt: Assign) -> None:
         target = stmt.targets[0]

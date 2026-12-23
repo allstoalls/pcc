@@ -390,9 +390,9 @@ class L1CodeGenEntrypointMixin:
             self._cpy_operand_cleanup_block = scope_error
         # A statement lowered without going through _emit_expr for the
         # failing operation still records its frame at the statement line.
-        previous_error_span = self._error_expr_span
+        previous_error_span = self.module.source_span
         if _sp is not None:
-            self._error_expr_span = _sp
+            self.module.source_span = _sp
         # Only ordinary, non-suspending leaf statements retire every lexical
         # call operand before their successor. Keep the cursor monotonic
         # through nested evaluation, including both arms of a conditional.
@@ -438,7 +438,7 @@ class L1CodeGenEntrypointMixin:
             raise
         finally:
             self._operand_scratch_cursor = saved_cursor
-            self._error_expr_span = previous_error_span
+            self.module.source_span = previous_error_span
             if lexical_context is not None:
                 lexical_context["lexical_slot_operands"] = previous_lexical
             self._try_err_block = previous_error
@@ -473,17 +473,17 @@ class L1CodeGenEntrypointMixin:
         # The innermost expression being lowered: a raise emitted for it
         # without a span of its own (a zero divisor, a failed conversion)
         # still records its frame at this expression's line.
-        previous_span = self._error_expr_span
+        previous_span = self.module.source_span
         span = getattr(expr, "span", None)
         if span is not None:
-            self._error_expr_span = span
+            self.module.source_span = span
         try:
             return ExprDispatchLoweringMixin._emit_expr_impl(self, expr)
         except BaseException as exc:
             self._codegen_trace_dump(exc)
             raise
         finally:
-            self._error_expr_span = previous_span
+            self.module.source_span = previous_span
 
 
 __all__ = ["L1CodeGenEntrypointMixin"]

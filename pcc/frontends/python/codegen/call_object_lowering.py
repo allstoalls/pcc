@@ -1226,14 +1226,14 @@ class CallObjectLoweringMixin:
 
         Like _emit_expr, it makes ``expr`` the innermost expression being
         lowered, whose span a raise without one of its own records."""
-        previous_span = self._error_expr_span
+        previous_span = self.module.source_span
         span = getattr(expr, "span", None)
         if span is not None:
-            self._error_expr_span = span
+            self.module.source_span = span
         try:
             return self._emit_slot_call_operand_lowered(expr, label, borrow_stable, callee)
         finally:
-            self._error_expr_span = previous_span
+            self.module.source_span = previous_span
 
     def _emit_slot_call_operand_lowered(self, expr: Expr, label: str, borrow_stable=False, callee=False):
         # This opt-in is only for non-consuming input users. A parameter

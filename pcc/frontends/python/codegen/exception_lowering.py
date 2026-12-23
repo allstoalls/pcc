@@ -1243,7 +1243,7 @@ class ExceptionLoweringMixin:
         column range, otherwise the innermost expression, assignment target
         or statement being lowered (a caller that knows only its statement
         passes that statement's line, which has no columns)."""
-        fallback = self._error_expr_span
+        fallback = self.module.source_span
         if span is None:
             return fallback
         if fallback is None:

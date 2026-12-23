@@ -30,6 +30,51 @@ _FRAME_LEAVE_CALLEES = frozenset((
 ))
 CALL_FLAG_STACKMAP_SKIP = CALL_FLAG_FRAME_PROTOCOL | CALL_FLAG_LLVM_INTRINSIC
 
+# Runtime entries that run no Python code, so nothing can ask for the line of
+# the frame that calls them. Those that drop a reference can start a finalizer;
+# its caller's line is then the last one stored. A name left out costs a store.
+_PYTHON_FREE_PREFIXES = (
+    "pcc_gc_", "py_cleanup_", "py_handled_", "py_gen_frame_", "pcc_thread_safepoint",
+    "pcc_slot_call_status_report", "llvm.",
+)
+_PYTHON_FREE_CALLEES = frozenset((
+    "py_err_occurred", "py_current_exception", "py_clear_exception", "py_tls_exc_swap_slot",
+    "py_exc_new", "py_exc_new_with_value", "py_exc_matches", "py_exc_match_handler",
+    "py_exc_builtin_class", "py_exc_set_cause", "py_exc_set_context",
+    "py_exc_set_implicit_context_slots", "py_exc_append_current_frame",
+    "py_exc_append_frame_carets", "py_exc_handled_current", "py_subs_exc_cache_slot",
+    "py_raise", "py_raise_owned", "py_raise_module_not_found",
+    "py_incref", "py_decref", "py_obj_type_tag", "py_type_builtin", "py_builtin_type_for_tag",
+    "py_int_add", "py_int_sub", "py_int_mul", "py_int_neg", "py_int_floordiv", "py_int_mod",
+    "py_int_and", "py_int_or", "py_int_xor", "py_int_shl", "py_int_shr", "py_int_pow",
+    "py_int_cmp", "py_int_compare", "py_int_f64_cmp", "py_int_from_i64", "py_int_from_cstr",
+    "py_int_to_i64", "py_int_to_i64_lane", "py_int_to_i64_checked", "py_int_value_i64",
+    "py_bool_from_bit", "py_float_from_f64", "py_float_value_of",
+    "py_str_new", "py_str_len", "py_str_byte_len", "py_str_eq", "py_str_concat", "py_str_check",
+    "py_str_char_at_byte", "py_str_codepoint_at", "py_str_startswith", "py_str_endswith",
+    "py_tuple_new", "py_tuple_set_item", "py_tuple_get", "py_tuple_get_known", "py_tuple_len",
+    "py_tuple_from_owned_roots", "py_tuple_from_static_items",
+    "py_list_new", "py_list_append", "py_list_append_from_slots",
+    "py_list_append_fresh_native_instance", "py_list_get", "py_list_get_i64",
+    "py_list_get_i64_nonnegative", "py_list_get_for_frame", "py_list_loop_i64",
+    "py_list_loop_item", "py_list_len", "py_list_set", "py_list_set_from_owned_root",
+    "py_list_from_owned_roots", "py_list_from_static_items",
+    "py_dict_new", "py_dict_new_presized", "py_dict_watch_check", "py_dict_entries_used",
+    "py_dict_entry_key_at", "py_dict_entry_value_at", "py_instance_new", "py_instance_set_field",
+    "py_gen_set_state", "py_gen_state", "py_gen_set_done", "py_gen_is_done", "py_gen_take_send",
+))
+
+
+def callee_may_run_python(callee: str) -> bool:
+    """Whether a direct call of ``callee`` can run Python code."""
+    if callee in _PYTHON_FREE_CALLEES:
+        return False
+    for prefix in _PYTHON_FREE_PREFIXES:
+        if callee.startswith(prefix):
+            # A collection the program asks for runs finalizers there.
+            return callee == "pcc_gc_collect"
+    return True
+
 
 def classify_call_flags(
     callee: str,
@@ -78,5 +123,6 @@ __all__ = [
     "CALL_FLAG_LOOP_SAFEPOINT",
     "CALL_FLAG_STACKMAP_SKIP",
     "CALL_FLAG_VARARG",
+    "callee_may_run_python",
     "classify_call_flags",
 ]

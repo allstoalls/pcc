@@ -225,9 +225,10 @@ class CoreHelperMixin:
     def _instrument_python_activation(self, fn, qualname=None, module_frame=False) -> None:
         """Pair an active Python entry with every normal or exceptional return.
 
-        The entry also links a two-word frame record, in this native frame,
-        onto the thread's chain of Python frames that ``sys._getframe``
-        walks; its static descriptor names the code. A module body
+        The entry also links a frame record, in this native frame, onto the
+        thread's chain of Python frames that ``sys._getframe`` walks; its
+        static descriptor names the code, and its first word is the line the
+        body stores before calls (_publish_frame_line). A module body
         (``module_frame``) links its record without counting toward the
         recursion limit, so its entry cannot fail.
         """
@@ -239,11 +240,13 @@ class CoreHelperMixin:
         for block in fn.blocks:
             if not block.is_terminated:
                 return
+        if fn.frame_record is None:
+            fn.open_frame_record()
         original_entry = fn.blocks[0]
         guard = fn.append_basic_block(name=self._fresh("activation.entry"))
         fn.blocks.insert(0, fn.blocks.pop())
         builder = ir.IRBuilder(guard)
-        record_storage = builder.alloca(ir.ArrayType(_CSTR, 2), name="activation.frame")
+        record_storage = builder.define_frame_record(ir.ArrayType(_I64, 3))
         record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
         descriptor_global = self._python_frame_descriptor(fn, qualname, module_frame)
         descriptor = builder.bitcast(descriptor_global, _CSTR, name="activation.frame.code")
@@ -284,6 +287,12 @@ class CoreHelperMixin:
                     builder.call(self.runtime["py_frame_pop"], [record])
                 else:
                     builder.call(self.runtime["py_recursion_leave"], [record, entered])
+
+    def _open_python_activation(self, fn) -> None:
+        """Let the body of ``fn``, about to be lowered, record its lines in
+        the frame record _instrument_python_activation links."""
+        if not (self._freestanding_module or self._runtime_port_module):
+            fn.open_frame_record()
 
     def _python_frame_descriptor(self, fn, qualname, module_frame) -> ir.GlobalVariable:
         """The constant {module, name, qualname, filename, firstlineno,
