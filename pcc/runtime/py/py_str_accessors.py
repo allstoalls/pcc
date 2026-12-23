@@ -33,6 +33,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_MALLOC_ALLOC,
     PY_FLAG_GC_PINNED,
     PY_FLAG_IMMORTAL,
+    PY_FLAG_STR_APPENDED,
     PY_FLAG_STR_INTERNED,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -140,6 +141,10 @@ py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
+malloc_usable_size = extern("malloc_usable_size", (c_ptr,), c_int64)
+py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_obj_inplace_op = extern("py_obj_inplace_op", (c_ptr, c_ptr, c_int64), c_ptr)
 pcc_debug_bad_str_concat = extern(
     "pcc_debug_bad_str_concat",
     (c_ptr, c_ptr, c_int64, c_int64),
@@ -3001,6 +3006,97 @@ def py_str_concat(a, b):
     if cp_len >= 0:
         store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
     return out
+
+
+def _str_append_in_place(left, right, la: int, lb: int, cp_len: int) -> int:
+    """Add right's bytes to ``left`` itself: 1, or 0 when somebody else could
+    see it or the memory has no room for them."""
+    if ptr_eq(left, right) != 0:
+        return 0
+    if (load_i32(left, PYOBJECTHEADER_FLAGS_OFFSET)
+            & (PY_FLAG_IMMORTAL | PY_FLAG_STR_INTERNED | PY_FLAG_GC_PINNED)) != 0:
+        return 0
+    if atomic_load_i64(left, PYOBJECTHEADER_REFCOUNT_OFFSET, "acquire") != 1:
+        return 0
+    if malloc_usable_size(left) <= PYSTROBJECT_DATA_OFFSET + la + lb:
+        return 0
+    data = ptr_add(left, PYSTROBJECT_DATA_OFFSET)
+    memmove(ptr_add(data, la), ptr_add(right, PYSTROBJECT_DATA_OFFSET), lb)
+    store_i8(data, la + lb, 0)
+    store_i64(left, PYSTROBJECT_BYTE_LEN_OFFSET, la + lb)
+    store_i64(left, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
+    store_i64(left, PYSTROBJECT_HASH_OFFSET, -1)
+    return 1
+
+
+@c_abi_export("py_str_append_local")
+def py_str_append_local(right, slot, mode: int) -> int:
+    """``text = text + right`` for the local variable in ``slot``.
+
+    Bit 0 of ``mode`` says that the variable owns its value and does not only
+    borrow it, bit 1 that the source has ``text += right``. When this returns
+    0 the variable has a reference of its own. It returns -1 with the
+    exception set and the variable unchanged.
+
+    As in CPython, the variable's own str grows in place when that is its only
+    reference. A str that grew once before gets an eighth of room to spare, so
+    building a text piece by piece copies a byte about eight times instead of
+    once for each later piece.
+    """
+    owned: int = mode & 1
+    left = load_ptr(slot, 0)
+    if (ptr_is_null(left) != 0 or ptr_is_null(right) != 0
+            or _type_of(left) != PY_TYPE_STR or _type_of(right) != PY_TYPE_STR):
+        # A str annotation also admits a subclass instance, whose class
+        # decides, and the right operand may be anything.
+        if (mode & 2) != 0:
+            result = py_obj_inplace_op(left, right, 0)
+        else:
+            result = py_obj_add(left, right)
+        if ptr_is_null(result) != 0:
+            return -1
+        return _str_append_publish(slot, owned, result)
+    la: int = load_i64(left, PYSTROBJECT_BYTE_LEN_OFFSET)
+    lb: int = load_i64(right, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if lb == 0:
+        if owned == 0:
+            py_incref(left)
+        return 0
+    if la == 0:
+        py_incref(right)
+        return _str_append_publish(slot, owned, right)
+    cp_len: int = load_i64(left, PYSTROBJECT_CP_LEN_OFFSET)
+    if cp_len >= 0:
+        cp_len = cp_len + _str_cp_len(right)
+    if owned != 0 and _str_append_in_place(left, right, la, lb, cp_len) != 0:
+        return 0
+    total: int = la + lb
+    spare: int = 0
+    if (load_i32(left, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_STR_APPENDED) != 0:
+        spare = total >> 3
+    out = _str_alloc(total + spare)
+    if ptr_is_null(out) != 0:
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(19, cstr("")))  # MemoryError
+        return -1
+    store_i32(out, PYOBJECTHEADER_FLAGS_OFFSET,
+              load_i32(out, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_STR_APPENDED)
+    data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
+    memmove(data, ptr_add(left, PYSTROBJECT_DATA_OFFSET), la)
+    memmove(ptr_add(data, la), ptr_add(right, PYSTROBJECT_DATA_OFFSET), lb)
+    store_i8(data, total, 0)
+    store_i64(out, PYSTROBJECT_BYTE_LEN_OFFSET, total)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
+    return _str_append_publish(slot, owned, out)
+
+
+def _str_append_publish(slot, owned: int, value) -> int:
+    """Move the reference ``value`` into the variable."""
+    if owned != 0:
+        pcc_gc_store_root_take(slot, value)
+    else:
+        store_ptr(slot, 0, value)
+    return 0
 
 
 @c_abi_export("py_str_repeat")
