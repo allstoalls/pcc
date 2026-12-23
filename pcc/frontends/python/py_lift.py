@@ -55,6 +55,7 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.private_names import mangle_class_body
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
+from pcc.frontends.python.type_parameter_names import ALIAS, is_type_parameter
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 
@@ -108,7 +109,19 @@ def _parse_float_literal_lift(text: str) -> float:
     return float(text.replace("_", ""))
 
 
+def lower_annotation_scopes(mod: pp._Module) -> None:
+    """Rewrite type parameters and ``type`` statements (type_parameters.py).
+
+    Both lifts of a parsed module, this one and the shallow one of
+    closed-world export discovery, start with it."""
+    if mod.type_parameters:
+        from pcc.frontends.python.type_parameters import lower_type_parameters
+
+        lower_type_parameters(mod, _collect_marker_bindings, LiftError)
+
+
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
+    lower_annotation_scopes(mod)
     L = _Lifter(filename)
     L.enter_marker_scope(mod.body, False, None)
     for s in mod.body:
@@ -595,7 +608,8 @@ class _Lifter:
             default_expr,
             kmap.get(kind, "pos"),
             default is not None,
-            ann is not None and _annotation_is_builtin_contract(ann),
+            ann is not None and _annotation_is_builtin_contract(ann)
+            and not _is_own_form_name(_annotation_head_name(ann), self),
         )
 
     def _s_ClassDef(self, s: pp._ClassDef) -> pa.ClassDef:
@@ -1563,6 +1577,14 @@ def _class_type(name: str) -> pa.ClassType:
 _MACHINE_LANE_NAMES = ("i64", "u64")
 # The marker_binding value of a name bound to the pcc package.
 _PCC_PACKAGE_BINDING = "pcc"
+# The marker_binding value of a name that a ``type`` statement binds. An
+# annotation that names it says nothing about the representation.
+_TYPE_ALIAS_BINDING = "type alias"
+# The marker_binding value of a name imported from a module that defines the
+# typing forms. ``List`` bound to anything else is the program's own name.
+_TYPING_BINDING = "typing"
+_TYPING_MODULES = ("typing", "typing_extensions", "collections", "collections.abc", "types")
+_TYPING_FORM_NAMES = ("List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable", "Any")
 
 
 def _bind_marker_name(bindings: dict, name: str, value: str) -> None:
@@ -1615,8 +1637,12 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
     for s in statements:
         if isinstance(s, pp._Assign):
             if s.has_value:
-                _bind_marker_target(s.target, bindings)
                 value = s.value
+                if (isinstance(value, pp._Call) and isinstance(value.func, pp._Name)
+                        and value.func.ident == ALIAS and isinstance(s.target, pp._Name)):
+                    _bind_marker_name(bindings, _node_ident(s.target), _TYPE_ALIAS_BINDING)
+                    continue
+                _bind_marker_target(s.target, bindings)
                 if isinstance(value, pp._Assign) and value.annotation is None:
                     _bind_marker_chain(value.target, bindings)
         elif isinstance(s, pp._AugAssign):
@@ -1641,6 +1667,8 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
                 value = ""
                 if not s.level and s.module == "pcc" and name in _MACHINE_LANE_NAMES:
                     value = name
+                elif not s.level and s.module in _TYPING_MODULES:
+                    value = _TYPING_BINDING
                 _bind_marker_name(bindings, alias if alias else name, value)
         elif isinstance(s, pp._For):
             _bind_marker_target(s.target, bindings)
@@ -1692,6 +1720,26 @@ def _names_pcc_package(name: str, lifter) -> bool:
     return binding == _PCC_PACKAGE_BINDING
 
 
+def _is_annotation_scope_name(name: str, lifter) -> bool:
+    """A type parameter's variable or a type alias: no representation."""
+    return is_type_parameter(name) or _marker_binding_of(name, lifter) == _TYPE_ALIAS_BINDING
+
+
+def _annotation_head_name(node) -> str:
+    """``List`` of ``List`` and ``List[int]``; "" for another shape."""
+    if isinstance(node, pp._Subscript):
+        node = node.obj
+    return _node_ident(node) if isinstance(node, pp._Name) else ""
+
+
+def _is_own_form_name(name: str, lifter) -> bool:
+    """``List`` or another typing name that the program binds itself."""
+    if name not in _TYPING_FORM_NAMES:
+        return False
+    binding = _marker_binding_of(name, lifter)
+    return binding is not None and binding != _TYPING_BINDING
+
+
 def _lift_type(node) -> pa.Type:
     """Lift an annotation without scope information (see _lift_type_in)."""
     return _lift_type_in(node, None)
@@ -1703,10 +1751,14 @@ def _lift_type_in(node, lifter) -> pa.Type:
         return _DYN
     if isinstance(node, pp._Name):
         node_name = _node_ident(node)
+        if _is_annotation_scope_name(node_name, lifter):
+            return _DYN
         marker = _marker_name_type(node_name, lifter)
         if marker is not None:
             return marker
         if node_name in _MACHINE_LANE_NAMES:
+            return _class_type(node_name)
+        if _is_own_form_name(node_name, lifter):
             return _class_type(node_name)
         ty = _lookup_type_name(node_name)
         if ty is not None:
@@ -1741,6 +1793,8 @@ def _lift_type_in(node, lifter) -> pa.Type:
         base_name = ""
         if isinstance(base, pp._Name):
             base_name = _node_ident(base)
+            if _is_annotation_scope_name(base_name, lifter) or _is_own_form_name(base_name, lifter):
+                return _DYN
         elif isinstance(base, pp._Attr):
             base_name = _node_attr_name(base)
         if base_name:

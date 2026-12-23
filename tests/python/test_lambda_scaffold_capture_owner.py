@@ -67,7 +67,6 @@ def test_provider_export_uses_the_same_owner_as_symbol_emission():
     ("from pcc.ir.compat import ir\ndef probe():\n    return lambda: ir\n", "on"),
     ("from pcc.ir.compat import ir\ndef probe():\n    return lambda: ir.missing\n", "on"),
     ("from pcc.ir import ir\ndef probe():\n    return lambda: ir.Constant\n", "off"),
-    ("def probe():\n    return lambda: ir.Constant\n", "on"),
     ("from pcc.extern import ir\ndef probe():\n    return lambda: ir.Constant\n", "on"),
     ("from pcc.ir.compat import ir as other\ndef probe():\n    return lambda: other.Constant\n", "on"),
 ])
@@ -80,6 +79,13 @@ def test_unowned_namespace_remains_a_preflight_rejection(source, mode):
     assert receipt == ["free-variable"]
     assert str(host.module) == before
     assert host._native_lambda_func_counter == 0
+
+
+def test_only_an_unbound_name_is_looked_up_when_the_lambda_runs():
+    host, _ = host_for("from pcc.ir.compat import ir\ndef probe(a):\n    b = a\n    return lambda: ir\n")
+    assert host._lambda_name_is_global("later")
+    for bound in ("ir", "a", "b"):
+        assert not host._lambda_name_is_global(bound)
 
 
 @pytest.mark.parametrize("binding", ["environment", "lexical-marker", "parameter", "later-local"])

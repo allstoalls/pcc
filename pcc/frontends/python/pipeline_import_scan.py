@@ -221,7 +221,39 @@ def _source_uses_typing_runtime(source: str) -> bool:
     from the owned ``_typing`` module, which the runtime imports on first
     use (py_typing_attr); the module must be in the program.
     """
-    return _mentions_typing_name(source, ("Generic", "Protocol", "TypeVar"))
+    if _mentions_typing_name(source, ("Generic", "Protocol", "TypeVar")):
+        return True
+    return _has_type_parameters(source)
+
+
+def _has_type_parameters(source: str) -> bool:
+    """Whether a line starts like ``type A =``, ``def f[T]`` or ``class C[T]``.
+
+    A string that holds such a line counts too; the module is then included
+    without a use."""
+    for word in ("type ", "def ", "class "):
+        start = source.find(word)
+        while start >= 0:
+            index = start - 1
+            while index >= 0 and source[index] in " \t":
+                index = index - 1
+            if index < 0 or source[index] in "\n;:" or word == "def " and source[start - 6:start] == "async ":
+                end = start + len(word)
+                while end < len(source) and source[end] == " ":
+                    end = end + 1
+                name = end
+                while end < len(source) and (source[end].isalnum() or source[end] == "_"):
+                    end = end + 1
+                if end > name:
+                    if word == "type ":
+                        while end < len(source) and source[end] == " ":
+                            end = end + 1
+                        if source[end:end + 1] == "[" or source[end:end + 1] == "=" and source[end:end + 2] != "==":
+                            return True
+                    elif source[end:end + 1] == "[":
+                        return True
+            start = source.find(word, start + 1)
+    return False
 
 
 def _mentions_typing_name(source: str, names: tuple[str, ...]) -> bool:

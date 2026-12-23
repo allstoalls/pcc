@@ -91,6 +91,9 @@ def _parse_float_literal(text: str) -> float:
 @dataclass
 class _Module:
     body: list
+    # 0: no type parameter and no type statement; 1: some; 2: some, in a
+    # source that can read annotations or __type_params__ (type_parameters.py).
+    type_parameters: int = 0
 
 
 @dataclass
@@ -673,6 +676,8 @@ class Parser:
     def __init__(self, src: str, filename: str = "<input>") -> None:
         self._owned_binary_precedence = False
         self.filename = filename
+        self.source = src
+        self.type_parameters = False
         lexer = Lexer(src, filename)
         self.tokens: list[Token] = Lexer.tokenize(lexer)
         self.token_start_lines: list[int] = lexer.token_start_lines
@@ -810,7 +815,12 @@ class Parser:
             else:
                 stmts.append(stmt)
             stmt_index += 1
-        return _Module(body=stmts)
+        level = 0
+        if self.type_parameters:
+            from pcc.frontends.python.type_parameters import reads_annotations
+
+            level = 2 if reads_annotations(self.source) else 1
+        return _Module(body=stmts, type_parameters=level)
 
     # --------------------------------------------------- statements
 
@@ -1833,6 +1843,7 @@ class Parser:
     def _parse_type_parameters(self) -> list:
         if not self._accept(TK_OP, "["):
             return []
+        self.type_parameters = True
         parameters = []
         names = []
         default_seen = False
@@ -1871,6 +1882,7 @@ class Parser:
 
     def _parse_type_alias(self) -> _TypeAlias:
         keyword = self._expect(TK_NAME, "type")
+        self.type_parameters = True
         name = self._expect(TK_NAME)
         parameters = self._parse_type_parameters()
         self._expect(TK_OP, "=")
@@ -2751,12 +2763,19 @@ class Parser:
                 elems.append(self._parse_subscript_elem())
             line = self._peek().line
             return self._pos(_Tuple(elems=elems, line=line), start)
+        if isinstance(first, _Starred):
+            # ``x[*items]`` subscripts with a tuple (PEP 646).
+            return self._pos(_Tuple(elems=[first], line=first.line), start)
         return first
 
     def _parse_subscript_elem(self):
         """Single subscript: expression or ``start:stop[:step]`` slice."""
         if self._peek().kind == TK_OP and self._peek().text == ":":
             lo = None
+        elif self._peek().kind == TK_OP and self._peek().text == "*":
+            start = self.pos
+            star = self._advance()
+            return self._pos(_Starred(value=self._parse_expr(), is_kw=False, line=star.line), start)
         else:
             lo = self._parse_expr()
         if not (self._peek().kind == TK_OP and self._peek().text == ":"):

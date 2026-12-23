@@ -451,6 +451,8 @@ def test_real_codegen_exhaustion_keeps_native_preflight_receipt(prefer_native):
 
     codegen = L1CodeGen(Module(name="lambda_rejected", body=()), ir_scaffold_mode="on")
     codegen._prefer_native_callable_values = prefer_native
+    # A compiler namespace has no run-time value that the lambda could read.
+    codegen._extern_bindings["missing"] = "missing"
     with pytest.raises(NotImplementedError) as caught:
         codegen._emit_expr_impl(lambda_expr(("a", "b", "c", "d"), body="missing"))
     message = str(caught.value)

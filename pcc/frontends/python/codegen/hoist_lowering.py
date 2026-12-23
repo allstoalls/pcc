@@ -912,6 +912,19 @@ class _HoistLoweringPass:
                         out.append(name)
                 return tuple(out)
 
+            def filter_unbound_capture_names(names):
+                """Drop names that no enclosing scope binds.
+
+                They are module names that the module does not bind yet or
+                never binds. The body looks them up when it runs, and a
+                capture would raise NameError where the function is made.
+                """
+                out = []
+                for name in names:
+                    if name_in(scope_names, name) or name.startswith("__") or name == "self":
+                        out.append(name)
+                return tuple(out)
+
             def filter_renamed_capture_names(names):
                 out = []
                 for name in names:
@@ -1351,7 +1364,7 @@ class _HoistLoweringPass:
                         local_bound,
                     ),
                 )
-                result = tuple(sorted(out))
+                result = filter_unbound_capture_names(sorted(out))
                 sibling_effective_free_names_cache[cache_key] = (result, fd)
                 return result
 
@@ -1676,6 +1689,7 @@ class _HoistLoweringPass:
                         )
                     )
                     free_names = filter_capture_names(free_names)
+                    free_names = filter_unbound_capture_names(free_names)
                     free_names = filter_sibling_capture_names(
                         free_names,
                         sibling_names,
