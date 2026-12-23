@@ -1,11 +1,8 @@
 """pickle.dumps()/loads() results are owned values for any consumer.
 
-Both returned the runtime's NEW object built from unrooted operands and
-without an owner record, so as a call operand
-(``"".join(pickle.loads(pickle.dumps(it, proto)))``, as test_str does) the
-compile failed with "slot-call operand has no authoritative source or owned
-result: Call". They now own their operands and publish the result before
-cleanup, as copy.copy() does.
+A result used directly as a call operand
+(``"".join(pickle.loads(pickle.dumps(it, proto)))``, as test_str does) needs
+an owner while the outer call runs.
 """
 
 from __future__ import annotations

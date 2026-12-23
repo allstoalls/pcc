@@ -513,7 +513,6 @@ class ImportLoweringMixin:
             "weakref",
             "copy",
             "functools",
-            "pickle",
             "threading",
             "pcc.virtual_thread",
             "pcc",

@@ -1,8 +1,4 @@
-"""No-libpython copy/deepcopy and process-local pickle protocol.
-
-This keeps the intentionally narrow ABI of the removed ``src/py_pickle_copy.c``.
-The pickle payload is a process-local registry token, not CPython pickle wire
-compatibility.
+"""No-libpython copy and deepcopy.
 
 An object of a C extension type, and one whose class defines a reduction, is
 rebuilt as ``copyreg`` and ``copy._reconstruct`` rebuild it: from the callable,
@@ -20,28 +16,15 @@ from pcc.unsafe import (
     call_ptr3,
     call_ptr4,
     cstr,
-    define_global_i64,
-    define_global_ptr_null,
-    global_addr,
     global_load_ptr,
-    global_store_ptr,
     is_tagged_int,
-    load_i8,
     load_i32,
-    load_i64,
     load_ptr,
-    malloc,
-    memcpy,
     null,
     ptr_add,
     ptr_eq,
     ptr_is_null,
-    ptr_to_int,
     stack_alloc,
-    store_i8,
-    store_i64,
-    store_ptr,
-    untag_int,
 )
 
 
@@ -108,17 +91,12 @@ py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
 py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
-py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
-py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
-py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 pcc_gc_retain = extern("pcc_gc_retain", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 
 
-define_global_ptr_null("pcc_pickle_entries")
-define_global_i64("pcc_pickle_next_id", 1)
 
 
 def _type_of(obj) -> int:
@@ -1111,122 +1089,3 @@ def py_copy_deepcopy_memo(obj, memo):
         py_raise_owned(py_exc_new(3, cstr("deepcopy memo must be a dict")))
         return null()
     return _copy_object_deep(obj, memo)
-
-
-def _pickle_clone_payload(obj):
-    # pickle asks for the reduction and never for __deepcopy__.
-    if _is_c_object(obj) == 0 and (_is_instance(obj) == 0 or _defines_reduction(obj) == 0):
-        return py_copy_deepcopy(obj)
-    memo = py_dict_new()
-    if ptr_is_null(memo) != 0:
-        return null()
-    out = _copy_by_reduction(obj, memo, 1)
-    py_decref(memo)
-    return out
-
-
-def _pickle_store_payload(payload) -> int:
-    if ptr_is_null(payload) != 0:
-        return 0
-    node = malloc(24)
-    if ptr_is_null(node) != 0:
-        return 0
-    identifier: int = load_i64(global_addr("pcc_pickle_next_id"), 0)
-    store_i64(global_addr("pcc_pickle_next_id"), 0, identifier + 1)
-    store_i64(node, 0, identifier)
-    store_ptr(node, 8, payload)
-    py_incref(payload)
-    store_ptr(node, 16, global_load_ptr("pcc_pickle_entries"))
-    global_store_ptr("pcc_pickle_entries", node)
-    return identifier
-
-
-def _pickle_find_payload(identifier: int):
-    node = global_load_ptr("pcc_pickle_entries")
-    while ptr_is_null(node) == 0:
-        if load_i64(node, 0) == identifier:
-            return node
-        node = load_ptr(node, 16)
-    return null()
-
-
-def _write_decimal(buffer, value: int) -> int:
-    reverse = stack_alloc(32)
-    if value <= 0:
-        store_i8(buffer, 0, 48)
-        return 1
-    n: int = 0
-    while value > 0 and n < 32:
-        digit: int = value % 10
-        store_i8(reverse, n, 48 + digit)
-        n = n + 1
-        value = value // 10
-    i: int = 0
-    while i < n:
-        store_i8(buffer, i, load_i8(reverse, n - 1 - i))
-        i = i + 1
-    return n
-
-
-@c_abi_export("py_pickle_dumps")
-def py_pickle_dumps(obj, protocol):
-    payload = _pickle_clone_payload(obj)
-    if ptr_is_null(payload) != 0:
-        return null()
-    identifier: int = _pickle_store_payload(payload)
-    py_decref(payload)
-    if identifier == 0:
-        py_raise_owned(py_exc_new(7, cstr("pickle registry allocation failed")))
-        return null()
-    buffer = stack_alloc(80)
-    memcpy(buffer, cstr("PCCPICKLE:"), 10)
-    digits: int = _write_decimal(ptr_add(buffer, 10), identifier)
-    return py_bytes_new(buffer, 10 + digits)
-
-
-def _pickle_parse_id(data, id_out) -> int:
-    if ptr_is_null(data) != 0 or ptr_is_null(id_out) != 0 or _is_heap_obj(data) == 0:
-        return -1
-    tag: int = _type_of(data)
-    text = null()
-    length: int = 0
-    if tag == PY_TYPE_BYTES:
-        text = ptr_add(data, 24)
-        length = py_bytes_len(data)
-    elif tag == PY_TYPE_STR:
-        text = py_str_utf8(data)
-        length = py_str_byte_len(data)
-    else:
-        return -1
-    if length <= 10:
-        return -1
-    prefix = cstr("PCCPICKLE:")
-    i: int = 0
-    while i < 10:
-        if (load_i8(text, i) & 255) != (load_i8(prefix, i) & 255):
-            return -1
-        i = i + 1
-    identifier: int = 0
-    i = 10
-    while i < length:
-        ch: int = load_i8(text, i) & 255
-        if ch < 48 or ch > 57:
-            return -1
-        identifier = identifier * 10 + ch - 48
-        i = i + 1
-    store_i64(id_out, 0, identifier)
-    return 0
-
-
-@c_abi_export("py_pickle_loads")
-def py_pickle_loads(data):
-    id_out = stack_alloc(8)
-    store_i64(id_out, 0, 0)
-    if _pickle_parse_id(data, id_out) != 0:
-        py_raise_owned(py_exc_new(2, cstr("unsupported pickle payload")))
-        return null()
-    node = _pickle_find_payload(load_i64(id_out, 0))
-    if ptr_is_null(node) != 0 or ptr_is_null(load_ptr(node, 8)) != 0:
-        py_raise_owned(py_exc_new(2, cstr("unknown pickle payload")))
-        return null()
-    return py_copy_deepcopy(load_ptr(node, 8))

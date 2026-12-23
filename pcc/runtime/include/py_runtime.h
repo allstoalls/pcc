@@ -1173,8 +1173,6 @@ PyObject *py_json_dumps(PyObject *obj);
 PyObject *py_json_dumps_ex(PyObject *obj, int64_t sort_keys);
 PyObject *py_copy_copy(PyObject *o);
 PyObject *py_copy_deepcopy(PyObject *o);
-PyObject *py_pickle_dumps(PyObject *o, PyObject *protocol);
-PyObject *py_pickle_loads(PyObject *data);
 PyObject *py_os_urandom(PyObject *n);
 
 /* ---- List -------------------------------------------------------------- */
