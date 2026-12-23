@@ -7,11 +7,11 @@ as ModuleType / FunctionType without doing CPython-specific introspection.
 """
 from __future__ import annotations
 
-import operator
 import sys
 
-from pcc.extern import c_int64, c_obj, c_str, c_void, extern
+from pcc.extern import c_int64, c_obj, c_ptr, c_str, c_void, extern
 
+_index = extern("py_obj_index", (c_ptr,), c_obj)
 _set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
 _add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
 
@@ -175,7 +175,7 @@ def _code_new(cls, argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize
     for index, field in enumerate(_CODE_FIELDS):
         value = values[index]
         if field[3:] in _CODE_INTEGERS:
-            value = operator.index(value)
+            value = _index(value)
             if value < -2147483648 or value > 2147483647:
                 raise OverflowError("Python int too large to convert to C int")
         elif field in ("co_filename", "co_name", "co_qualname"):
