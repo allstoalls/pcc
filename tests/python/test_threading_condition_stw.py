@@ -719,7 +719,7 @@ def _load_dynamic_condition_functions(memory):
 
     namespace.update({
         "PY_TYPE_THREAD_CONDITION": PY_TYPE_THREAD_CONDITION,
-        "PY_TYPE_THREAD_EVENT": -101, "PY_TYPE_THREAD_SEMAPHORE": -102,
+        "PY_TYPE_THREAD_EVENT": -101, "PY_TYPE_THREAD_SEMAPHORE": -102, "PY_TYPE_THREAD": -103,
         "py_tuple_new": tuple_new,
         "py_tuple_get": lambda value, index: value.items[index],
         "py_tuple_set_item": lambda value, index, item: value.items.__setitem__(index, item),
