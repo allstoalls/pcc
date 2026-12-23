@@ -114,14 +114,10 @@ def test_stdio_unimplemented_capacity_is_not_preprocessor_zero():
         preprocess_cpp('#include <stdio.h>\n#if BUFSIZ\nint x;\n#endif\n')
 
 
-@pytest.mark.parametrize('target', (
-    'aarch64-unknown-linux-gnu',
-    'x86_64-pc-windows-msvc',
-))
-def test_stdio_preserves_explicit_unsupported_varargs_targets(target):
-    # Apple arm64 has its owned char * va_list (test_cpp_darwin_varargs).
-    with pytest.raises(RuntimeError, match=r'owned C\+\+ va_list currently requires the Linux x86_64 or arm64 Darwin ABI'):
-        preprocess_cpp('#include <stdio.h>\n', target_triple=target)
+def test_stdio_preserves_explicit_unsupported_varargs_targets():
+    # The Linux and Apple arm64 lists have their own test files.
+    with pytest.raises(RuntimeError, match=r'owned C\+\+ va_list currently requires a Linux or arm64 Darwin ABI'):
+        preprocess_cpp('#include <stdio.h>\n', target_triple='x86_64-pc-windows-msvc')
 
 
 def test_stdio_admits_the_apple_arm64_va_list():

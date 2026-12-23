@@ -4,7 +4,7 @@ https://timsong-cpp.github.io/cppwp/n4659/class.mfct
 https://timsong-cpp.github.io/cppwp/n4659/expr.call
 https://timsong-cpp.github.io/cppwp/n4659/cstdarg.syn
 Itanium ABI 5.1.5: ellipsis is z; implicit this is not a mangled parameter.
-Only the existing SysV x86_64 definition/va_list owner is used. Templates,
+Only the existing C definition/va_list owner is used. Templates,
 class-value tails, reference signatures and other va_list ABIs stay bounded.
 """
 from pathlib import Path
@@ -197,8 +197,7 @@ def test_variadic_member_cursor_contracts(name, source, code):
     assert caught.value.code == code
 
 
-@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
-def test_variadic_member_definition_does_not_borrow_sysv_on_other_targets(target):
+def test_variadic_member_definition_does_not_borrow_sysv_on_windows():
     with pytest.raises(CppDiagnostic) as caught:
-        CppParser(target_triple=target).parse('struct S{int f(int,...){return 42;}};')
+        CppParser(target_triple='x86_64-pc-windows-msvc').parse('struct S{int f(int,...){return 42;}};')
     assert caught.value.code == 'cpp.unsupported.varargs-target'

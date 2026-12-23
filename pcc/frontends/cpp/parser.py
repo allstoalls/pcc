@@ -1864,8 +1864,8 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.variadic-functions",
                                     "variadic template members/functions require separate ABI/lifetime semantics", name.coord)
         if variadic and definition:
-            from pcc.frontends.cpp.varargs import require_sysv_target
-            require_sysv_target(self, name.coord)
+            from pcc.frontends.cpp.varargs import require_varargs_target
+            require_varargs_target(self, name.coord)
         if member_owner is not None:
             if self.parsing_template and not template_parameters:
                 raise CppDiagnostic("cpp.unsupported.member-templates", "nested member templates require separate deduction/ODR semantics", name.coord)

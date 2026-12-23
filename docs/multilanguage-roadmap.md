@@ -80,8 +80,9 @@ Where things stand (local Mac, host pcc0, 2026-11-30, `ad2c61db7`):
 - C++: the CLI already dispatches `.cc/.cpp/.cxx/.c++` (`_native_source_language`
   in `pcc/driver/cli_bootstrap.py`); a `main` that calls a declared
   `extern "C" int puts(const char *)` compiles, links and prints. `<cstdio>`
-  stops at the owned preprocessor's `#error owned C++ va_list currently
-  requires the Linux x86_64 ABI`.
+  works on Linux and arm64 Darwin. On Windows it stops at the owned
+  preprocessor's `#error owned C++ va_list currently requires a Linux or
+  arm64 Darwin ABI`.
 - Rust, Java and Go: the CLI does not know `.rs`, `.java` or `.go`; such a
   file is parsed as C and fails with a C syntax error. The frontends are
   library entries only (`compile_rust`, `compile_go_packages`,
@@ -117,8 +118,9 @@ recorded separately, and a ledger entry:
    `tests/cpp/test_cpp_darwin_varargs.py` runs the 14 `<cstdarg>` originals
    and a `<cstdio>` printf program through the CLI, each printing its
    expected output. A clang++ reference is unrun on this Mac (its SDK has
-   no libc++ headers); pcc1 lowering waits for the next Stage1. Linux
-   aarch64 (AAPCS64's record va_list) remains.
+   no libc++ headers); pcc1 lowering waits for the next Stage1.
+   arm64 Linux uses AAPCS64's record va_list, checked by
+   `tests/cpp/test_cpp_linux_arm64_varargs.py`.
 3. Go `package main`: process startup that runs package initialization and
    calls `main.main`, exit status 0, and the `print`/`println` builtins
    lowered to an owned write to stderr (Go's builtin destination) for

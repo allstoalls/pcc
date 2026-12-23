@@ -54,10 +54,9 @@ def test_apple_cursor_contracts_fail_before_emission(body, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
-def test_other_va_list_abis_stay_explicit(target):
+def test_the_windows_va_list_abi_stays_explicit():
     with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple=target).parse('int f(int n,...){return n;}')
+        CppParser(target_triple='x86_64-pc-windows-msvc').parse('int f(int n,...){return n;}')
     assert error.value.code == 'cpp.unsupported.varargs-target'
 
 
