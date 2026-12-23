@@ -28,13 +28,15 @@ ORDINARY_SECONDS = {  # validation run 50995554003
     "tests/python/test_bound_find_protocol.py": 158,
     "tests/python/test_dict_method_result_ownership.py": 93,
     "tests/python/test_exact_int_container_bitsets.py": 103,
-    "tests/python/test_fallback_baseline.py": 2177,
+    "tests/python/test_closure_contextual_codegen.py": 1200,  # estimate
+    "tests/python/test_closure_standalone_codegen.py": 1175,
+    "tests/python/test_fallback_baseline.py": 600,
     "tests/python/test_find_runtime_slot_adapters.py": 83,
     "tests/python/test_native_ordering_semantics.py": 78,
     "tests/python/test_owned_windows_exit.py": 127,
     "tests/python/test_runtime_abi_chunking.py": 65,
     "tests/python/test_runtime_oracle_diff.py": 467,
-    "tests/python/test_self_host_oracle_diff.py": 1503,
+    "tests/python/test_self_host_oracle_diff.py": 300,  # estimate without its Stage2 build
     "tests/python/test_slot_call_exception_cleanup.py": 248,
     "tests/python/test_windows_direct_scalar_call_args.py": 90,
     "tests/python/test_windows_tar_attributes.py": 372,

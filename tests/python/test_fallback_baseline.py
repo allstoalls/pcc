@@ -3,16 +3,13 @@
 pcc must compile itself with nothing left to CPython. There is no recorded
 baseline to stay under: every gate here requires exactly zero.
 
-What's tested, in both IR scaffold modes:
-- The whole closure (every module of the stage1 source discovery) compiles
-  as one program, and its IR holds no ``py_cpy_*`` call and no function
-  compiled to its fail-closed no-libpython stub.
-- Every closure module, compiled alone with the whole closure as its
-  closed-world context (as the self-compile sees it), compiles and holds
-  no ``py_cpy_*`` call and no stub.
-- Every closure module also compiles alone without that context. Its
-  fallbacks are not counted: without the other modules' types a dynamic
-  operation is the expected lowering, not a regression.
+This file checks selected modules. Two files check every module of the
+stage1 source discovery in both IR scaffold modes, each in its own CI job:
+- test_closure_contextual_codegen.py compiles each module as the self-compile
+  does, with the whole closure as its context, and allows no ``py_cpy_*`` call
+  and no function compiled to its fail-closed no-libpython stub.
+- test_closure_standalone_codegen.py compiles each module without that context.
+That the modules link into one program is what the Stage2 build proves.
 
 ``tests/fallback_baseline.json`` states the same zero tolerance per mode;
 the gates do not read numbers from it.
@@ -35,19 +32,11 @@ from pathlib import Path
 import pytest
 
 
-# Closure fixtures lazily cache standalone, multi-file and contextual phases.
-# Keep assertions on one xdist worker so each requested phase runs only once.
+# The focused modules compile in one batch, so keep its tests on one xdist worker.
 pytestmark = pytest.mark.xdist_group(name="fallback_baseline")
 
 _REPO_ROOT = Path(__file__).absolute().parents[2]
 _BASELINE_JSON = _REPO_ROOT / "tests" / "fallback_baseline.json"
-
-_BRIDGE_CPY_SYMBOLS = frozenset(
-    {
-        "py_cpy_to_pcc_obj",
-        "py_cpy_to_pcc_str",
-    }
-)
 
 
 def _load_baseline() -> dict:
@@ -62,8 +51,8 @@ def _count_py_cpy_calls(ir_text: str) -> int:
 def _classify_py_cpy_calls(ir_text: str) -> dict[str, int]:
     """Split semantic fallback actions from conversion/refcount plumbing.
 
-    The strict multi-file gate still counts every ``py_cpy_*`` call and must
-    remain zero.  Independent module probes lack cross-module export context;
+    The gates that compile a module in context count every ``py_cpy_*`` call and
+    must remain zero.  Independent module probes lack cross-module export context;
     there, the useful monotone signal is the number of dynamic actions, not
     how thoroughly each action cleans up owned references on error paths.
     """
@@ -79,17 +68,6 @@ def _classify_py_cpy_calls(ir_text: str) -> dict[str, int]:
         else:
             plumbing += 1
     return {"total": len(symbols), "actions": actions, "plumbing": plumbing}
-
-
-def _split_py_cpy_calls(ir_text: str) -> dict[str, int]:
-    symbols = re.findall(r"\bcall [^\n]*@(py_cpy_[a-z0-9_]+)", ir_text)
-    bridge = sum(1 for sym in symbols if sym in _BRIDGE_CPY_SYMBOLS)
-    total = len(symbols)
-    return {
-        "total": total,
-        "bridge": bridge,
-        "non_bridge": total - bridge,
-    }
 
 
 def test_standalone_fallback_metric_counts_actions_not_ownership_plumbing():
@@ -113,45 +91,10 @@ def test_standalone_fallback_metric_rejects_unknown_bridge_symbols():
         _classify_py_cpy_calls("  call void @py_cpy_new_unreviewed_edge()")
 
 
-def _check_contextual_per_module(
-    actual_by_module: dict[str, int],
-    module_names,
-    *,
-    label: str,
-) -> None:
-    """Every closure module compiled in context, with zero fallbacks."""
-    from pcc.frontends.python.pipeline import (
-        PROBE_POLICY_CONTEXTUAL_MIXIN,
-        contextual_host_for_module,
-        per_module_probe_policy,
-    )
-
-    failures: list[str] = []
-    for mod in module_names:
-        if (
-            per_module_probe_policy(mod) == PROBE_POLICY_CONTEXTUAL_MIXIN
-            and not contextual_host_for_module(mod)
-        ):
-            failures.append(f"{mod}: contextual probe has no host contract")
-        actual = actual_by_module.get(mod)
-        if actual is None:
-            failures.append(f"{mod}: missing from contextual run")
-        elif actual == -1:
-            failures.append(f"{mod}: contextual codegen failed")
-        elif actual != 0:
-            failures.append(
-                f"{mod}: {actual} py_cpy calls or no-libpython stubs; expected 0"
-            )
-    assert not failures, (
-        f"{label} contextual per-module compile:\n  " + "\n  ".join(failures)
-    )
-
-
 # The closure is the full Stage1 source discovery (about 770 modules). The
 # standalone and contextual probes compile modules one at a time, so they run
 # in a spawn process pool; one module (or PCC_FALLBACK_PHASE_JOBS=1) stays in
-# this process. The multi-file phase is one compile with the pipeline's own
-# frontend workers. The contextual probe covers every closure module.
+# this process.
 _PHASE_JOBS_ENV = "PCC_FALLBACK_PHASE_JOBS"
 _DEFAULT_PHASE_JOBS = 8
 
@@ -975,63 +918,6 @@ def _load_closure_probe():
     return probe_mod
 
 
-def _multi_file_counts(srcs, mods, *, ir_scaffold_mode: str):
-    """Compile only the complete bundle under the original temporary mode."""
-    probe_mod = _load_closure_probe()
-    live_progress = os.environ.get("PCC_TEST_LIVE_PROGRESS") == "1"
-    module_count = len(srcs)
-    # The multi-file path doesn't take an ir_scaffold_mode kw today;
-    # set the env var the pipeline reads so multi-file inherits the
-    # mode for the duration of the call.
-    saved = os.environ.get("PCC_IR_SCAFFOLD")
-    saved_passes = os.environ.get("PCC_PYTHON_IR_PASSES")
-    if ir_scaffold_mode == "on":
-        os.environ["PCC_IR_SCAFFOLD"] = "on"
-    else:
-        os.environ.pop("PCC_IR_SCAFFOLD", None)
-    # This gate counts frontend-emitted ``py_cpy_*`` calls.  The Python IR
-    # pass subprocess can dominate or hang on very large closure IR and is
-    # covered by separate IR-pass tests, so keep the fallback ratchet focused
-    # on raw codegen output.
-    os.environ["PCC_PYTHON_IR_PASSES"] = "off"
-    try:
-        if live_progress:
-            print(
-                f"[fallback:{ir_scaffold_mode}] multi-file "
-                f"{module_count} modules",
-                flush=True,
-            )
-        multi_ok, ir_text, multi_error = probe_mod._try_full_multi_compile(srcs, mods)
-    finally:
-        if saved is None:
-            os.environ.pop("PCC_IR_SCAFFOLD", None)
-        else:
-            os.environ["PCC_IR_SCAFFOLD"] = saved
-        if saved_passes is None:
-            os.environ.pop("PCC_PYTHON_IR_PASSES", None)
-        else:
-            os.environ["PCC_PYTHON_IR_PASSES"] = saved_passes
-    split = {"total": None, "bridge": None, "non_bridge": None}
-    if multi_ok:
-        from pcc.frontends.python.pipeline_context import count_py_cpy_fallback_calls
-
-        # A function that needed CPython compiles to its fail-closed stub
-        # rather than keeping its py_cpy_* calls: count both.
-        bridge = _split_py_cpy_calls(ir_text)["bridge"]
-        total = count_py_cpy_fallback_calls(ir_text)
-        split = {"total": total, "bridge": bridge, "non_bridge": total - bridge}
-    if live_progress:
-        print(f"[fallback:{ir_scaffold_mode}] multi-file complete", flush=True)
-    return {
-        "multi_ok": multi_ok,
-        "multi_error": multi_error,
-        "total_fallbacks": split["total"],
-        "bridge_calls": split["bridge"],
-        "non_bridge_fallbacks": split["non_bridge"],
-        "ir_lines": ir_text.count("\n") if multi_ok else 0,
-    }
-
-
 class _ClosureCompileResults(dict):
     """Evaluate and cache only the phase requested by an existing assertion."""
 
@@ -1044,8 +930,6 @@ class _ClosureCompileResults(dict):
     def __missing__(self, key):
         if key in ("per_module_ok", "per_module", "per_module_actions", "per_module_plumbing"):
             phase = _per_module_counts(self._srcs, self._mods, ir_scaffold_mode=self._mode)
-        elif key in ("multi_ok", "multi_error", "total_fallbacks", "bridge_calls", "non_bridge_fallbacks", "ir_lines"):
-            phase = _multi_file_counts(self._srcs, self._mods, ir_scaffold_mode=self._mode)
         elif key == "contextual_per_module":
             live_progress = os.environ.get("PCC_TEST_LIVE_PROGRESS") == "1"
             if live_progress:
@@ -1090,53 +974,6 @@ def closure_compile_on():
     """Same as ``closure_compile`` but with ir_scaffold_mode='on'."""
     srcs, mods = _closure_sources()
     return _ClosureCompileResults(srcs, mods, ir_scaffold_mode="on")
-
-
-def _assert_every_module_compiles_standalone(results, label):
-    failed = sorted(mod for mod, count in results["per_module"].items() if count == -1)
-    assert results["per_module_ok"] == results["files"] and not failed, (
-        f"{label} standalone codegen failed for "
-        f"{results['files'] - results['per_module_ok']}/{results['files']} "
-        f"modules:\n  " + "\n  ".join(failed)
-    )
-
-
-def test_closure_per_module_codegen_passes(closure_compile):
-    """Every module in the closure must compile alone, without the other
-    modules as context. Its fallbacks are not counted; a failure here is a
-    frontend gap in the self-compile path -- fix immediately."""
-    _assert_every_module_compiles_standalone(closure_compile, "OFF-mode")
-
-
-def test_on_mode_closure_per_module_codegen_passes(closure_compile_on):
-    _assert_every_module_compiles_standalone(closure_compile_on, "ON-mode")
-
-
-def test_closure_multi_file_compile_succeeds(closure_compile):
-    """The closure must still combine into one IR module."""
-    assert closure_compile[
-        "multi_ok"
-    ], ("multi-file compile regressed; closure no longer assembles\n"
-        + closure_compile["multi_error"])
-
-
-def test_closure_compiles_with_zero_fallbacks(closure_compile):
-    """The self-compile leaves nothing to CPython: no ``py_cpy_*`` call and
-    no function compiled to its no-libpython stub."""
-    actual = closure_compile["total_fallbacks"]
-    assert actual is not None, "no IR produced; cannot count fallbacks"
-    assert actual == 0, (
-        f"the closure compiled with {actual} py_cpy calls or no-libpython "
-        f"stubs; expected 0"
-    )
-
-
-def test_every_module_compiles_in_context_with_zero_fallbacks(closure_compile):
-    _check_contextual_per_module(
-        closure_compile["contextual_per_module"],
-        closure_compile["module_names"],
-        label="OFF-mode",
-    )
 
 
 def test_fallback_gate_file_states_zero_tolerance():
@@ -1219,59 +1056,6 @@ def test_contextual_frontend_type_tag_aliases_remain_native(focused_counts):
 # These mirror the OFF gates above for ir_scaffold_mode='on'.
 
 
-def test_on_mode_closure_compiles_with_zero_fallbacks(closure_compile_on):
-    actual = closure_compile_on["total_fallbacks"]
-    assert actual is not None, "no IR produced; cannot count fallbacks"
-    assert actual == 0, (
-        f"the ON-mode closure compiled with {actual} py_cpy calls or "
-        f"no-libpython stubs; expected 0"
-    )
-
-
-def test_on_mode_bridge_calls_are_zero(closure_compile_on):
-    actual = closure_compile_on["bridge_calls"]
-    assert actual is not None, "no IR produced; cannot count bridge calls"
-    assert actual == 0, (
-        f"ON-mode CPython bridge calls: {actual}. Bridge calls still require "
-        f"libpython, so trading other py_cpy_* calls for them is no progress."
-    )
-
-
-def test_on_mode_non_bridge_fallbacks_are_zero(closure_compile_on):
-    actual = closure_compile_on["non_bridge_fallbacks"]
-    assert actual is not None, "no IR produced; cannot count non-bridge fallbacks"
-    assert actual == 0, (
-        f"ON-mode dynamic CPython operations or stubs: {actual}; expected 0"
-    )
-
-
-def test_on_mode_every_module_compiles_in_context_with_zero_fallbacks(
-    closure_compile_on,
-):
-    _check_contextual_per_module(
-        closure_compile_on["contextual_per_module"],
-        closure_compile_on["module_names"],
-        label="ON-mode",
-    )
-
-
-def test_on_mode_isinstance_helper_contextual_fallback_zero(
-    closure_compile_on,
-):
-    """Regression for extracted layer1 helpers.
-
-    ``isinstance_lowering`` is a contextual-host helper module: raw
-    single-file inference sees a ``host`` parameter, but the real
-    self-host path passes an ``L1CodeGen`` instance. The contextual
-    probe must therefore keep ``host.builder`` scaffold calls and
-    ``host.class_lowering`` dispatch native.
-    """
-    actual = closure_compile_on["contextual_per_module"].get(
-        "pcc.frontends.python.codegen.isinstance_lowering"
-    )
-    assert actual == 0
-
-
 @_focus("pcc.frontends.python.codegen.assignment_statement_lowering")
 def test_on_mode_assignment_statement_contextual_fallback_zero(focused_counts):
     """Keep AST-use walking inside the self-host-safe helper surface.
@@ -1312,17 +1096,3 @@ def test_marshal_raw_per_module_fallbacks_are_zero():
     assert actual == 0, f"{target}: {actual} dynamic actions; expected 0"
 
 
-def test_on_mode_user_function_low_ir_helpers_contextual_fallback_zero(
-    closure_compile_on,
-):
-    """Regression for LowIR helper return types in stage1 codegen.
-
-    ``user_function_lowering`` builds LowIR values recursively.  If those
-    helpers lose the ``LowValue`` result type, reads such as ``operand.ty``
-    become dynamic attribute comparisons and reintroduce ``py_cpy_*`` calls
-    into pcc1's strict no-libpython closure.
-    """
-    actual = closure_compile_on["contextual_per_module"].get(
-        "pcc.frontends.python.codegen.user_function_lowering"
-    )
-    assert actual == 0

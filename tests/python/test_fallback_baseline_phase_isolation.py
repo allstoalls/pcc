@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tests.python import test_closure_contextual_codegen as contextual_codegen
 
 
 @pytest.fixture
@@ -23,11 +24,9 @@ def phase_harness(monkeypatch):
     from pcc.frontends.python.codegen import layer1
 
     events = []
-    controls = {"multi_error": None, "multi_ok": True}
     sources = ["/fixture/owner.py"]
     modules = ["owner"]
     standalone_ir = "call ptr @py_cpy_import(ptr null)\ncall void @py_cpy_decref(ptr null)\n"
-    multi_ir = "call ptr @py_cpy_import(ptr null)\ncall ptr @py_cpy_to_pcc_obj(ptr null)\n"
 
     class FakeCodegen:
         def __init__(self, typed, *, emit_cpy_main_exitcode, ir_scaffold_mode):
@@ -37,14 +36,6 @@ def phase_harness(monkeypatch):
         def generate(self, typed):
             events.append(("standalone", self.mode))
             return standalone_ir
-
-    def multi(srcs, mods):
-        assert list(srcs) == sources and list(mods) == modules
-        events.append(("multi", os.environ.get("PCC_IR_SCAFFOLD")))
-        assert os.environ["PCC_PYTHON_IR_PASSES"] == "off"
-        if controls["multi_error"]:
-            raise controls["multi_error"]
-        return controls["multi_ok"], multi_ir, ""
 
     def contextual(srcs, mods, *, ir_scaffold_mode):
         assert list(srcs) == sources and list(mods) == modules
@@ -63,7 +54,6 @@ def phase_harness(monkeypatch):
         if Path(location).name == "probe_stage1_closure.py":
             def populate(module):
                 module._tightened_closure = closure
-                module._try_full_multi_compile = multi
             result.loader.exec_module = populate
         return result
 
@@ -82,11 +72,11 @@ def phase_harness(monkeypatch):
     monkeypatch.setattr(type_infer, "infer_module", lambda module: module)
     monkeypatch.setattr(layer1, "L1CodeGen", FakeCodegen)
     monkeypatch.setattr(sys, "path", sys.path.copy())
-    return SimpleNamespace(module=baseline, events=events, controls=controls)
+    return SimpleNamespace(module=baseline, events=events)
 
 
 @pytest.mark.parametrize("mode", ("off", "on"))
-@pytest.mark.parametrize("phase", ("standalone", "multi", "contextual"))
+@pytest.mark.parametrize("phase", ("standalone", "contextual"))
 def test_selected_phase_is_lazy_isolated_and_cached(phase_harness, monkeypatch, capsys, mode, phase):
     harness = phase_harness
     monkeypatch.setenv("PCC_TEST_LIVE_PROGRESS", "1")
@@ -103,18 +93,10 @@ def test_selected_phase_is_lazy_isolated_and_cached(phase_harness, monkeypatch, 
         assert result["per_module_actions"] == {"owner": 1}
         assert result["per_module_plumbing"] == {"owner": 1}
         assert result["per_module_ok"] == 1
-    elif phase == "multi":
-        assert result["multi_ok"] is True
-        assert result["total_fallbacks"] == 2
-        assert result["bridge_calls"] == 1
-        assert result["non_bridge_fallbacks"] == 1
-        assert result["ir_lines"] == 2
-        assert result["multi_ok"] is True
     else:
         assert result["contextual_per_module"] == {"owner": 0}
         assert result["contextual_per_module"] == {"owner": 0}
-    expected_mode = None if phase == "multi" and mode == "off" else mode
-    assert harness.events == [("closure", None), (phase, expected_mode)]
+    assert harness.events == [("closure", None), (phase, mode)]
     progress = capsys.readouterr().out
     assert f"[fallback:{mode}]" in progress
     assert "complete" in progress
@@ -126,44 +108,12 @@ def test_contextual_baseline_node_does_not_request_standalone_names(phase_harnes
     fixture = harness.module.closure_compile_on if mode == "on" else harness.module.closure_compile
     result = fixture.__wrapped__()
     test = (
-        harness.module.test_on_mode_every_module_compiles_in_context_with_zero_fallbacks
+        contextual_codegen.test_on_mode_every_module_compiles_in_context_with_zero_fallbacks
         if mode == "on"
-        else harness.module.test_every_module_compiles_in_context_with_zero_fallbacks
+        else contextual_codegen.test_every_module_compiles_in_context_with_zero_fallbacks
     )
     test(result)
     assert harness.events == [("closure", None), ("contextual", mode)]
-
-
-@pytest.mark.parametrize("mode", ("off", "on"))
-@pytest.mark.parametrize("previous", (None, "previous-value"))
-def test_multi_phase_restores_environment_when_it_raises(phase_harness, monkeypatch, mode, previous):
-    harness = phase_harness
-    for name in ("PCC_IR_SCAFFOLD", "PCC_PYTHON_IR_PASSES"):
-        if previous is None:
-            monkeypatch.delenv(name, raising=False)
-        else:
-            monkeypatch.setenv(name, previous)
-    fixture = harness.module.closure_compile_on if mode == "on" else harness.module.closure_compile
-    result = fixture.__wrapped__()
-    harness.controls["multi_error"] = RuntimeError("injected multi failure")
-    with pytest.raises(RuntimeError, match="injected multi failure"):
-        result["multi_ok"]
-    for name in ("PCC_IR_SCAFFOLD", "PCC_PYTHON_IR_PASSES"):
-        assert os.environ.get(name) == previous
-    assert [phase for phase, _mode in harness.events] == ["closure", "multi"]
-
-
-def test_failed_multi_result_is_cached_without_manufacturing_counts(phase_harness):
-    harness = phase_harness
-    result = harness.module.closure_compile.__wrapped__()
-    harness.controls["multi_ok"] = False
-    assert result["multi_ok"] is False
-    assert result["total_fallbacks"] is None
-    assert result["bridge_calls"] is None
-    assert result["non_bridge_fallbacks"] is None
-    assert result["ir_lines"] == 0
-    assert result["multi_ok"] is False
-    assert [phase for phase, _mode in harness.events] == ["closure", "multi"]
 
 
 @pytest.mark.parametrize("emit_ir", [False, True])

@@ -9,9 +9,6 @@ blocked admission instead of returning a partial-success graph.
 
 Example:
     python scripts/probe_stage1_closure.py --json /tmp/stage1-sources.json
-
-Legacy codegen helpers remain callable by the separate fallback diagnostics;
-the discovery-only CLI never invokes them.
 """
 from __future__ import annotations
 
@@ -22,116 +19,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
-import traceback
-
-
-def _try_per_module_lower(srcs: list[str], mods: list[str]):
-    """Compile each module independently to surface codegen failures
-    without aborting on the first error."""
-    from pcc.frontends.python import pipeline as _pipeline
-    from pcc.frontends.python import type_infer as _type_infer
-    from pcc.frontends.python.codegen import layer1 as _layer1
-    from pcc.frontends.python.py_lift import parse_and_lift
-
-    results = []
-    for src, mod in zip(srcs, mods):
-        ok = True
-        stage = "parse"
-        err = None
-        try:
-            with open(src, "r", encoding="utf-8") as f:
-                source = f.read()
-            ast_mod = parse_and_lift(source, src, mod)
-            stage = "type_infer"
-            typed = _type_infer.infer_module(ast_mod)
-            stage = "codegen"
-            cg = _layer1.L1CodeGen(typed, emit_cpy_main_exitcode=False)
-            ir = cg.generate(typed)
-            ir_text = str(ir)
-            stage = "done"
-            cpy_calls = _count_py_cpy_calls(ir_text)
-        except Exception as e:
-            ok = False
-            err = f"{type(e).__name__}: {e}"
-            cpy_calls = 0
-        results.append({
-            "module": mod,
-            "src": src,
-            "ok": ok,
-            "fail_stage": None if ok else stage,
-            "error": err,
-            "py_cpy_calls": cpy_calls,
-        })
-    return results
-
-
-def _count_py_cpy_calls(ir_text: str) -> int:
-    import re
-    return len(re.findall(r"\bcall [^\n]*@py_cpy_", ir_text))
-
-
-def _try_full_multi_compile(srcs: list[str], mods: list[str]) -> tuple[bool, str, str]:
-    """Try the actual compile_python_multi over the closure with
-    strict no-libpython ownership. Return (ok, ir_text_or_empty, error).
-
-    This legacy IR diagnostic is used by fallback tests, not by the
-    discovery-only CLI. It does not emit or execute a native Stage1 compiler.
-    """
-    from pcc.frontends.python.pipeline import compile_python_multi
-    try:
-        # Own a fresh, platform-native directory for each call. A shared /tmp
-        # pathname is neither portable nor evidence that this call emitted IR.
-        with tempfile.TemporaryDirectory(prefix="pcc-stage1-closure-") as directory:
-            out_path = os.path.join(directory, "closure.ll")
-            compile_python_multi(
-                srcs,
-                out_path,
-                verbose=False,
-                emit_llvm_only=True,
-                entry_module=mods[0],
-                module_names=mods,
-                backend="self",
-            )
-            if os.path.exists(out_path):
-                with open(out_path, "r", encoding="utf-8") as f:
-                    ir_text = f.read()
-                return True, ir_text, ""
-            return False, "", "no IR produced"
-    except Exception as e:
-        return False, "", f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
-
-
-def _classify_top_fallbacks(ir_text: str) -> list[tuple[int, str]]:
-    import re
-    counts = {}
-    for m in re.finditer(r"\bcall [^\n]*@(py_cpy_[a-z0-9_]+)", ir_text):
-        name = m.group(1)
-        counts[name] = counts.get(name, 0) + 1
-    return sorted(counts.items(), key=lambda kv: -kv[1])
-
-
-def _categorize_error(err: str) -> str:
-    if not err:
-        return "ok"
-    s = err.lower()
-    if "notimplementederror" in s:
-        if "lambda" in s:
-            return "codegen.lambda"
-        if "kwarg" in s or "keyword" in s:
-            return "codegen.kwargs"
-        if "comprehension" in s or "_list_comp" in s:
-            return "codegen.comprehension"
-        if "decorator" in s:
-            return "codegen.decorator"
-        return "codegen.other"
-    if "typeinferenceerror" in s or "type_infer" in s:
-        return "type_infer"
-    if "pypipelineerror" in s:
-        return "pipeline"
-    if "syntaxerror" in s or "parse" in s:
-        return "parse"
-    return "other"
 
 
 class DiscoveryRequiresCodegen(RuntimeError):

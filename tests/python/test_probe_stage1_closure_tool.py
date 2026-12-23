@@ -208,8 +208,6 @@ def test_main_only_discovers_and_hashes_the_production_nodes(
     def no_codegen(*args, **kwargs):
         pytest.fail("discovery CLI invoked codegen")
 
-    monkeypatch.setattr(tool, "_try_per_module_lower", no_codegen)
-    monkeypatch.setattr(tool, "_try_full_multi_compile", no_codegen)
     monkeypatch.setattr(L1CodeGen, "generate", no_codegen)
     receipt_path = tmp_path / "receipt.json"
     assert tool.main(["--entry", str(package_entry), "--json", str(receipt_path)]) == 0
