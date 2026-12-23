@@ -2596,8 +2596,11 @@ class NativeModuleAliasMixin:
         registers.  The runtime import (py_builtin_import) runs it once and
         returns the module object, as CPython's ``__import__`` does.  The
         compile-time module shortcut skipped the initializer, and as a value
-        it was the module's name, a str.
+        it was the module's name, a str. The running program is in
+        sys.modules from the start, so its import runs there too.
         """
+        if module_name == "__main__":
+            return True
         if self._is_native_builtin_dynamic_module(module_name):
             return False
         program = self._program_module_names

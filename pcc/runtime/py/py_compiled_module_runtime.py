@@ -31,6 +31,7 @@ from pcc.unsafe import (
     memcpy,
     null,
     ptr_add,
+    ptr_eq,
     ptr_is_null,
     store_i8,
     store_i32,
@@ -49,6 +50,7 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
+py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
 py_sys_modules_rollback = extern("py_sys_modules_rollback", (c_ptr,), c_void)
@@ -623,6 +625,101 @@ def _cannot_import_name_message(module_name, name, location):
         index = index + 1
     store_i8(message, at, 0)
     return message
+
+
+@c_abi_export("py_import_error_name")
+def py_import_error_name(name) -> None:
+    """Give the pending ImportError the ``name`` of the module it is about."""
+    if py_err_occurred() == 0:
+        return
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    py_tls_exc_swap_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE))
+    if _import_error_attribute(slots, cstr("name"), name) == 0:
+        py_tls_exc_swap_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE))
+    index: int = 0
+    while index < _MI_COUNT:
+        py_sys_modules_owner_drop(slots, index)
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+
+
+def _dotted_part_end(name, at: int) -> int:
+    """Where the part of a dotted name that starts at ``at`` ends."""
+    while load_i8(name, at) != 0 and load_i8(name, at) != 46:
+        at = at + 1
+    return at
+
+
+def _module_is_package(name) -> int:
+    """Whether ``sys.modules[name]`` can hold submodules; -1 when nothing
+    was imported under that name."""
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    found: int = -1
+    store_ptr(slots, _MI_TEMP * C_POINTER_SIZE, py_sys_modules_find(name))
+    module = load_ptr(slots, _MI_TEMP * C_POINTER_SIZE)
+    if not ptr_is_null(module) and not ptr_eq(module, global_load_ptr("py_None")):
+        store_ptr(slots, _MI_AUX * C_POINTER_SIZE, py_obj_getattr_maybe(module, cstr("__path__")))
+        found = 0 if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) else 1
+    py_clear_exception()
+    py_sys_modules_owner_drop(slots, _MI_AUX)
+    py_sys_modules_owner_drop(slots, _MI_TEMP)
+    pcc_gc_frame_leave(slots)
+    return found
+
+
+@c_abi_export("py_module_not_found")
+def py_module_not_found(name) -> None:
+    """Raise CPython's ModuleNotFoundError for an import of the C string
+    ``name`` that nothing answered. A dotted name is imported part by part,
+    so the error is about the first part that fails: a package that is
+    missing, or a submodule of a module that is not a package."""
+    length: int = strlen(name)
+    failed = malloc(length + 1)
+    parent = malloc(length + 1)
+    message = malloc(2 * length + 64)
+    if ptr_is_null(failed) or ptr_is_null(parent) or ptr_is_null(message):
+        free(failed)
+        free(parent)
+        free(message)
+        py_raise_owned(py_exc_new(21, cstr("module not found")))
+        return
+    memcpy(failed, name, length + 1)
+    memcpy(parent, name, length + 1)
+    package: int = 1
+    end: int = _dotted_part_end(name, 0)
+    while end < length and package == 1:
+        store_i8(parent, end, 0)
+        package = _module_is_package(parent)
+        if package == 1:
+            store_i8(parent, end, 46)
+        elif package == 0:
+            store_i8(failed, _dotted_part_end(name, end + 1), 0)
+        else:
+            store_i8(failed, end, 0)
+        end = _dotted_part_end(name, end + 1)
+    at: int = _append_text(message, 0, cstr("No module named '"))
+    at = _append_text(message, at, failed)
+    at = _append_text(message, at, cstr("'"))
+    if package == 0:
+        at = _append_text(message, at, cstr("; '"))
+        at = _append_text(message, at, parent)
+        at = _append_text(message, at, cstr("' is not a package"))
+    py_raise_owned(py_exc_new(21, message))  # PY_EXC_MODULENOTFOUNDERROR
+    py_import_error_name(failed)
+    free(failed)
+    free(parent)
+    free(message)
+
+
+def _append_text(buffer, at: int, text) -> int:
+    """Copy ``text`` with its NUL to ``buffer + at``; the offset after it."""
+    length: int = strlen(text)
+    memcpy(ptr_add(buffer, at), text, length + 1)
+    return at + length
 
 
 @c_abi_export("py_import_from_error")

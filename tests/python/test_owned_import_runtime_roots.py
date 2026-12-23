@@ -59,6 +59,7 @@ class ImportMemory(_Memory):
             py_err_occurred=lambda: int(self.error is not None),
             py_exc_new=lambda tag, message: (tag, self.text(message)),
             py_raise_owned=self.raise_error, py_clear_exception=self.clear_error,
+            py_module_not_found=lambda name: self.raise_error((21, "No module named '" + self.text(name) + "'")),
             py_runtime_error_if_unset=self.runtime_error,
             py_incref=self.incref, py_decref=self.decref,
             pcc_gc_frame_enter=self.frame_enter, pcc_gc_frame_leave=self.frame_leave,
@@ -88,6 +89,15 @@ class ImportMemory(_Memory):
         # Capsule representation itself is separately owned; this boundary
         # validates that import supplies its current, live leased argument.
         self.ns['pcc_py_capsule_get_pointer'] = self.capsule_pointer
+        # Every module here is a plain one: it has no __path__, so the names of
+        # a from-list are not submodules to import.
+        self.ns['_module_attr'] = self.module_attr
+
+    def module_attr(self, module, name):
+        assert isinstance(module, int) or module.alive, 'stale import module'
+        assert self.text(name) == '__path__'
+        self.gate('attribute')
+        return None
 
     def publish_datetime(self, module):
         raise AssertionError('only datetime.datetime_CAPI asks for this capsule')

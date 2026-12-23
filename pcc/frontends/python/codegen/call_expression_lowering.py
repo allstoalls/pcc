@@ -1450,6 +1450,7 @@ class CallExpressionLoweringMixin:
                     "ModuleNotFoundError",
                     f"No module named {expr.args[0].value!r}",
                     self._expr_span_or_none(expr),
+                    module_name=expr.args[0].value,
                 )
                 return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:

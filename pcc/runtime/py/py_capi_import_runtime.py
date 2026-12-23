@@ -97,22 +97,6 @@ def _not_found_message(name) -> c_ptr:
     return buf
 
 
-def _python_not_found_message(name) -> c_ptr:
-    prefix = cstr("No module named '")
-    suffix = cstr("'")
-    plen = strlen(prefix)
-    nlen = strlen(name)
-    slen = strlen(suffix)
-    buf = malloc(plen + nlen + slen + 1)
-    if ptr_is_null(buf):
-        return null()
-    memcpy(buf, prefix, plen)
-    memcpy(ptr_add(buf, plen), name, nlen)
-    memcpy(ptr_add(buf, plen + nlen), suffix, slen)
-    store_i8(buf, plen + nlen + slen, 0)
-    return buf
-
-
 def _set_module_value(module, name, value) -> int:
     if ptr_is_null(value):
         return -1
@@ -160,6 +144,7 @@ def _cstr_is(text, expected) -> int:
 
 py_sys_modules = extern("py_sys_modules", (), c_ptr)
 py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
+py_module_not_found = extern("py_module_not_found", (c_ptr,), c_void)
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
@@ -547,13 +532,7 @@ def _builtin_import_body(slots) -> int:
         store_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE, py_compiled_module_import_by_name(cname))
     if ptr_is_null(load_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE)):
         if py_err_occurred() == 0:
-            message = _python_not_found_message(cname)
-            if ptr_is_null(message):
-                py_raise_owned(py_exc_new(21, cstr("module not found")))
-            else:
-                exc = py_exc_new(21, message)
-                free(message)
-                py_raise_owned(exc)
+            py_module_not_found(cname)
         return -1
     fromlist = load_ptr(slots, _IMPORT_FROMLIST * C_POINTER_SIZE)
     fromlist_count: int = 0

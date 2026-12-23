@@ -874,6 +874,7 @@ def _runtime_signatures_part_20():
     "py_main_module": (_PYOBJ, [], False),
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
+    "py_import_error_name": (_VOID, [_CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),
     }

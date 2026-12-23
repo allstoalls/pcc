@@ -194,6 +194,7 @@ def _emit_unprovided_import_from_error(host, module_name, names, span) -> None:
                 "ImportError",
                 "cannot import name " + repr(attr_name) + " from " + repr(module_name),
                 span,
+                module_name=module_name,
             )
             return
     host._emit_unprovided_import_error(module_name, span)
@@ -554,6 +555,7 @@ class ImportLoweringMixin:
             "ModuleNotFoundError",
             "No module named " + repr(module_name),
             span,
+            module_name=module_name,
         )
 
     def _emit_unprovided_import_from(self, stmt, module_name, names) -> bool:
