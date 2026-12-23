@@ -17,6 +17,7 @@ from pcc.tools.runtime_archive_provenance import (
 )
 from tests.runtime_build_cache import runtime_source_root
 from tests.owned_c_execution import run_c_build
+from py_class_sources import PY_CLASS_MODULES
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -1375,10 +1376,10 @@ def test_class_attribute_runtime_is_owned_by_pcc_python(
 ) -> None:
     members = _archive_members(pcc_runtime_archive)
     assert "py_class_attrs.o" not in members
-    assert "py_class.o" in members
+    modules = {name + ".o" for name in PY_CLASS_MODULES}
+    assert modules <= set(members)
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
-    expected_owner = {"py_class.o"}
     for symbol in (
         "py_instance_bind_method",
         "py_classmethod_new",
@@ -1393,7 +1394,7 @@ def test_class_attribute_runtime_is_owned_by_pcc_python(
         "py_class_attrs_dispose",
         "py_class_attrs_retarget",
     ):
-        assert owners[symbol] == expected_owner
+        assert len(owners[symbol]) == 1 and owners[symbol] <= modules, symbol
 
 
 def test_format_runtime_is_owned_by_pcc_python(
