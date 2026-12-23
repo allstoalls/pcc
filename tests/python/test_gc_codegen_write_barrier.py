@@ -154,13 +154,13 @@ def test_list_clear_publishes_empty_before_split_decref_tails():
 
 
 def test_list_delete_slice_converts_bounds_before_locked_compaction_and_decref_tails():
-    _order(_body("py_list.py","_native_body_py_list_del_slice"), "step_v = py_obj_index_i64(step)",
+    _order(_body("py_list.py","_native_body_py_list_del_slice"), "step_v = py_method_bound_i64(step, 0)",
            "_list_lock(locked)", "pcc_gc_store_ptr_plan_commit_locked(", "store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, dst)",
            "_list_unlock(locked)", "pcc_gc_store_ptr_plan_finish(")
 
 
 def test_list_set_slice_snapshots_then_publishes_whole_payload_before_decref_tails():
-    _order(_body("py_list_set_slice.py","_set_slice_transaction"), "step_v = py_obj_index_i64(step)",
+    _order(_body("py_list_set_slice.py","_set_slice_transaction"), "step_v = py_method_bound_i64(step, 0)",
            "_snapshot_set_slice_replacement(replacement)", "_list_lock(locked)", "pcc_gc_retain_plan_prepare_locked(",
            "pcc_gc_store_ptr_plan_commit_locked(", "store_ptr(lst, 32, new_items)", "_list_unlock(locked)",
            "pcc_gc_retain_plan_finish(", "pcc_gc_store_ptr_plan_finish(")

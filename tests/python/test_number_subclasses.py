@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python.codegen.unary_call_lowering import (
+    NATIVE_COMPLEX_TYPE_MEMBERS,
     NATIVE_FLOAT_TYPE_MEMBERS,
     NATIVE_INT_TYPE_MEMBERS,
 )
@@ -324,17 +325,18 @@ for k in range(I(2)):
 def _runtime_number_members():
     source = (REPO_ROOT / "pcc/runtime/py/py_class.py").read_text(encoding="utf-8")
     body = source.split("def _number_type_member_names(tag: int):", 1)[1].split("\ndef ", 1)[0]
-    float_names, int_names = re.findall(r"cstr\('([^']*)'\)", body)
-    return set(int_names.split()), set(float_names.split())
+    complex_names, float_names, int_names = re.findall(r"cstr\('([^']*)'\)", body)
+    return set(int_names.split()), set(float_names.split()), set(complex_names.split())
 
 
 def test_codegen_number_member_tables_match_the_runtime_namespaces():
     """``int.__add__(a, b)`` and ``(5).__add__(3)`` compile to the native
     type object only for members its namespace holds; ``__new__`` is lowered
     on its own, so the tables must agree apart from it."""
-    int_names, float_names = _runtime_number_members()
+    int_names, float_names, complex_names = _runtime_number_members()
     assert int_names == NATIVE_INT_TYPE_MEMBERS | {"__new__"}
     assert float_names == NATIVE_FLOAT_TYPE_MEMBERS | {"__new__"}
+    assert complex_names == NATIVE_COMPLEX_TYPE_MEMBERS
 
 
 @pytest.mark.pcc_gate(probe="self_backend")

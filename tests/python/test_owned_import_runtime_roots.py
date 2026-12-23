@@ -19,6 +19,9 @@ IMPORT = ROOT / 'pcc/runtime/py/py_capi_import_runtime.py'
 CAPSULE = IMPORT.with_name('py_capi_capsule_runtime.py')
 
 
+NO_PATH = "module has no attribute '__path__'"
+
+
 class ImportMemory(_Memory):
     def __init__(self, *, phase='', fail='', import_source=IMPORT):
         # Reuse byte/slot operations only, without executing a cache/registry.
@@ -60,6 +63,8 @@ class ImportMemory(_Memory):
             py_exc_new=lambda tag, message: (tag, self.text(message)),
             py_raise_owned=self.raise_error, py_clear_exception=self.clear_error,
             py_runtime_error_if_unset=self.runtime_error,
+            py_current_exception=lambda: self.error, py_exc_builtin_class=lambda tag: tag,
+            py_exc_matches=lambda error, tag: int(tag == 6 and error.text == NO_PATH),
             py_incref=self.incref, py_decref=self.decref,
             pcc_gc_frame_enter=self.frame_enter, pcc_gc_frame_leave=self.frame_leave,
             pcc_gc_root_copy_borrowed_lease=self.copy_borrowed,
@@ -267,8 +272,12 @@ class ImportMemory(_Memory):
         return self.len_result
 
     def getattr(self, module, name):
-        assert module.alive, 'stale getattr module'
+        assert isinstance(module, int) or module.alive, 'stale getattr module'
         self.gate('getattr')
+        if self.text(name) == '__path__':
+            # These modules are no packages, so the fromlist imports nothing.
+            self.raise_error(NO_PATH)
+            return None
         assert self.text(name) == 'api'
         if self.fail == 'getattr':
             self.raise_error('original getattr error')

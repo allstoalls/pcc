@@ -10,9 +10,8 @@ from pcc.frontends.python.pipeline import compile_python
 
 
 def _bound_method_source() -> str:
-    # An instance method value binds through the runtime's descriptor path;
-    # the generated adapter with its cached signature serves a bound
-    # classmethod value.
+    # A method value binds through the runtime's descriptor path, from an
+    # instance and from the class.
     return textwrap.dedent(
         """
         class C:
@@ -52,7 +51,7 @@ def test_bound_method_signature_cache_preserves_call_semantics(tmp_path):
     assert run.stdout == "15 10\n"
 
 
-def test_bound_method_signature_cache_is_emitted_for_default_free_method(tmp_path):
+def test_bound_classmethod_value_is_the_one_the_class_gives(tmp_path):
     src = tmp_path / "bound_method_signature_cache.py"
     src.write_text(_bound_method_source(), encoding="utf-8")
     ll = tmp_path / "bound_method_signature_cache.ll"
@@ -65,10 +64,8 @@ def test_bound_method_signature_cache_is_emitted_for_default_free_method(tmp_pat
         emit_llvm_only=True,
     )
     ir_text = ll.read_text(encoding="utf-8")
-    assert (
-        "@__pcc_native_func_sig_cache_bound_method_signature_cache_C_add_classmethod"
-        in ir_text
-    )
+    assert "add_classmethod_attr_adapter" not in ir_text
+    assert re.search(r'%bound\.add\.classmethod\S* = call ptr \(ptr, ptr\) @py_class_getattr\(', ir_text)
 
 
 def test_valueclass_method_value_is_an_explicit_compile_error(tmp_path):

@@ -108,7 +108,8 @@ class DirMemory(Memory):
         path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class.py"
         tree = ast.parse(path.read_text())
         names = {"_special_open", "_special_error", "_special_copy", "_special_adopt",
-                 "_special_drop", "_special_close", "_special_publish", "py_obj_dir_slots"}
+                 "_special_drop", "_special_close", "_special_publish", "_class_is_module_locked",
+                 "py_obj_dir_slots"}
         nodes = []
         for node in tree.body:
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("_DIR_"):
@@ -590,11 +591,11 @@ def _dir_lock_probe(text, move, missing=False):
         "PYCLASSOBJECT_MRO_OFFSET": mro_offset,
         "C_POINTER_SIZE": 8,
     }
-    node = next(
+    nodes = [
         node for node in ast.parse(text).body
-        if isinstance(node, ast.FunctionDef) and node.name == "_dir_is_module"
-    )
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "actual_dir_body", "exec"), namespace)
+        if isinstance(node, ast.FunctionDef) and node.name in ("_class_is_module_locked", "_dir_is_module")
+    ]
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "actual_dir_body", "exec"), namespace)
     result = namespace["_dir_is_module"](receiver)
     assert not state["locked"]
     return {"result": result, "events": state["events"]}
