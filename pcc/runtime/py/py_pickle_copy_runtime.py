@@ -94,6 +94,7 @@ py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_p
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
+py_value_is_frozendict = extern("py_value_is_frozendict", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 pcc_gc_retain = extern("pcc_gc_retain", (c_ptr,), c_ptr)
@@ -727,6 +728,9 @@ def _copy_object_shallow(obj):
     if tag == PY_TYPE_EXC:
         return _copy_builtin_exception(obj, null(), 0)
     if _is_instance(obj) != 0:
+        if py_value_is_frozendict(obj) != 0:
+            py_incref(obj)
+            return obj
         return _copy_instance(obj, null(), 0)
     if tag == PY_TYPE_BYTEARRAY:
         return py_bytearray_from_obj(obj)

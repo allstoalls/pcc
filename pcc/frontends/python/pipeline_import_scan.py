@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
 from pcc.frontends.python.private_names import mangle_private_name
 
 
@@ -363,6 +364,7 @@ def _iter_source_import_specs_with_scope_state(
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
+    the module of each builtin class written in Python it names,
     ``_pcc_async`` for one that may hold an async generator and
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
@@ -381,6 +383,9 @@ def _iter_source_import_specs_with_scope_state(
         out.append("_pcc_vthread_scope")
     if _source_names_builtin(source, ("exit", "quit")):
         out.append("_sitebuiltins")
+    for name in sorted(PYTHON_BUILTIN_CLASSES):
+        if _source_names_builtin(source, (name,)):
+            out.append(PYTHON_BUILTIN_CLASSES[name])
     if _source_uses_async_generators(source):
         out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:

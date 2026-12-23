@@ -309,6 +309,7 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
 py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -12899,6 +12900,8 @@ def _dir_type_names(type_name):
         return cstr(' __and__ __contains__ __doc__ __eq__ __ge__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __or__ __rand__ __repr__ __reversed__ __ror__ __rsub__ __rxor__ __sub__ __xor__ isdisjoint mapping ')
     if _names_contain(cstr(' dict_values '), type_name) != 0:
         return cstr(' __doc__ __iter__ __len__ __repr__ __reversed__ mapping ')
+    if _names_contain(cstr(' frozendict '), type_name) != 0:
+        return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __getnewargs__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __sizeof__ copy fromkeys get items keys values ')
     if _names_contain(cstr(' mappingproxy '), type_name) != 0:
         return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __ior__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __str__ copy get items keys values ')
     if _names_contain(cstr(' cell '), type_name) != 0:
@@ -16159,6 +16162,30 @@ def py_class_mark_structseq(cls) -> None:
         py_raise_owned(py_exc_new(3, cstr("struct sequence requires an empty slots-only layout")))
         return
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _STRUCTSEQ_CLASS_FLAG, "relaxed")
+
+
+@c_abi_export("py_frozendict_type_init")
+def py_frozendict_type_init(cls) -> int:
+    """Make the class the owned frozendict module defines a builtin type: it
+    takes no attributes, a class pattern matches its instances themselves and
+    a mapping pattern accepts them. Returns 0."""
+    if not _ptr_is_class(cls):
+        return -1
+    py_class_mark_pattern_kind(cls, 2)
+    py_class_mark_pattern_kind(cls, 4)
+    atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
+    return 0
+
+
+@c_abi_export("py_value_is_frozendict")
+def py_value_is_frozendict(value) -> int:
+    """Whether ``value`` is a frozendict and not an instance of a subclass."""
+    if not _ptr_is_instance(value):
+        return 0
+    cls = _object_receiver_class(value)
+    if ptr_is_null(cls) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        return 0
+    return _names_contain(cstr(" frozendict "), load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
 
 
 @c_abi_export("py_structseq_dict_storage")

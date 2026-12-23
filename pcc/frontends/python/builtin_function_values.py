@@ -320,6 +320,12 @@ _SOURCES = {
 # "site" helper.
 SITE_BUILTIN_NAMES = ("exit", "quit")
 
+# The builtin classes that are written in Python and the module of each: a
+# module that names one without binding it imports it from there.
+PYTHON_BUILTIN_CLASSES = {
+    "frozendict": "_pcc_frozendict",
+}
+
 # ``sys.exit`` as a value: a builtin function of module sys that parses
 # its arguments as CPython's sys_exit does.
 SYS_EXIT_VALUE = BUILTIN_VALUE_PREFIX + "sys_exit"
@@ -421,7 +427,8 @@ def _referenced_builtin_values(node, found: set) -> None:
     own callee, ``builtins.<name>`` attributes and ``from builtins import``;
     a call shape only the wrapper parses also needs the wrapper."""
     if isinstance(node, Name):
-        if node.ident in _SOURCES or node.ident in SITE_BUILTIN_NAMES:
+        if (node.ident in _SOURCES or node.ident in SITE_BUILTIN_NAMES
+                or node.ident in PYTHON_BUILTIN_CLASSES):
             found.add(node.ident)
         return
     if isinstance(node, Attr):
@@ -466,7 +473,7 @@ def _referenced_builtin_values(node, found: set) -> None:
                 _referenced_builtin_values(func, found)
         elif builtin_call_needs_wrapper(func.ident, node):
             found.add(func.ident)
-        elif func.ident in SITE_BUILTIN_NAMES:
+        elif func.ident in SITE_BUILTIN_NAMES or func.ident in PYTHON_BUILTIN_CLASSES:
             found.add(func.ident)
         for argument in node.args:
             _referenced_builtin_values(argument, found)
@@ -741,13 +748,20 @@ def inject_builtin_function_values(module: Module) -> Module:
             continue
         if name in _SOURCES or name in SITE_BUILTIN_NAMES:
             found.add(name)
+    imports: list = []
+    for name in sorted(PYTHON_BUILTIN_CLASSES):
+        if name in found:
+            found.discard(name)
+            if name not in module_bound_names(module.body):
+                imports.append(ImportFrom(
+                    module.body[0].span, PYTHON_BUILTIN_CLASSES[name], ((name, None),)))
     if module.name == "_sitebuiltins":
         # It defines the objects the helper reads from it.
         for name in SITE_BUILTIN_NAMES:
             found.discard(name)
     if timing:
         profile_end(None, "lift_builtin_discovery", started, None)
-    if not found:
+    if not found and not imports:
         return module
     if timing:
         started = profile_begin(None)
@@ -768,7 +782,7 @@ def inject_builtin_function_values(module: Module) -> Module:
                 helpers.append(helper)
         wrappers.append(_parse_function(BUILTIN_VALUE_PREFIX + name, source))
     definitions = [_parse_function(BUILTIN_HELPER_PREFIX + helper, _HELPERS[helper]) for helper in helpers]
-    result = _py_ast_node_replace(module, {"body": tuple(definitions) + tuple(wrappers) + tuple(module.body)})
+    result = _py_ast_node_replace(module, {"body": tuple(definitions) + tuple(wrappers) + tuple(imports) + tuple(module.body)})
     if timing:
         profile_end(None, "lift_builtin_injection", started, None)
     return result

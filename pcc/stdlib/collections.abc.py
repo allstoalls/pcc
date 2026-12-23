@@ -967,6 +967,8 @@ Generator.register(_generator)
 Set.register(frozenset)
 MutableSet.register(set)
 Mapping.register(MappingProxyType)
+if "_pcc_frozendict" in sys.modules:
+    Mapping.register(sys.modules["_pcc_frozendict"].frozendict)
 MutableMapping.register(dict)
 KeysView.register(_dict_keys)
 ItemsView.register(_dict_items)

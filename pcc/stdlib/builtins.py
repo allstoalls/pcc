@@ -12,7 +12,7 @@ globals().update({
     "chr": chr, "classmethod": classmethod, "compile": compile, "complex": complex,
     "delattr": delattr, "dict": dict, "divmod": divmod, "enumerate": enumerate,
     "eval": eval, "exec": exec, "filter": filter, "float": float,
-    "format": format, "frozenset": frozenset, "getattr": getattr,
+    "format": format, "frozendict": frozendict, "frozenset": frozenset, "getattr": getattr,
     "hasattr": hasattr, "hash": hash, "hex": hex, "id": id, "input": input,
     "int": int, "isinstance": isinstance, "issubclass": issubclass, "iter": iter,
     "len": len, "list": list, "map": map, "max": max, "memoryview": memoryview,

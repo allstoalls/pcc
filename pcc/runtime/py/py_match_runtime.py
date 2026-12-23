@@ -103,13 +103,15 @@ _EXC_ATTRIBUTE_ERROR = 6
 # What an object is for a pattern. The marks are these numbers times 16.
 _SEQUENCE = 1
 _MAPPING = 2
+_ITSELF = 4
 _KIND_SHIFT = 4
 
 
 @c_abi_export("py_class_mark_pattern_kind")
 def py_class_mark_pattern_kind(cls, kind: int) -> None:
-    """Instances of ``cls`` are sequences (1) or mappings (2) from now on."""
-    if kind == _SEQUENCE or kind == _MAPPING:
+    """Instances of ``cls`` are sequences (1) or mappings (2) from now on, or
+    a positional class pattern stands for the instance itself (4)."""
+    if kind == _SEQUENCE or kind == _MAPPING or kind == _ITSELF:
         atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, kind << _KIND_SHIFT, "relaxed")
 
 
@@ -413,6 +415,9 @@ def _matches_itself(cls) -> int:
     index: int = 0
     while index < count:
         owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        marks: int = atomic_load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET, "relaxed") >> _KIND_SHIFT
+        if (marks & _ITSELF) != 0:
+            return 1
         tag: int = py_builtin_type_class_tag(owner)
         # -6 is frozenset.
         if (tag == PY_TYPE_BOOL or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR
