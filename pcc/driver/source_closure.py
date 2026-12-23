@@ -31,6 +31,7 @@ import os
 _WORD = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 _DOTTED = _WORD + "."
 _QUOTES = "\"'"
+_ASCII_ONLY = bytes(range(128)) + b"?" * 128
 _STDLIB = "pcc.stdlib"
 _RUNTIME = "pcc/runtime"
 _RUNTIME_MODULES = "pcc.runtime.py"
@@ -179,10 +180,23 @@ class SourceTree:
         """What the source of ``module`` loads, scanned once."""
         found = self._imports.get(relative)
         if found is None:
-            text = self.read(relative).decode("utf-8").replace("\r\n", "\n")
+            text = _scan_text(self.read(relative))
             found = _ModuleImports(module, relative, text)
             self._imports[relative] = found
         return found
+
+
+def _scan_text(data: bytes) -> str:
+    """Source text for the scan, with ``?`` for every byte beyond ASCII.
+
+    The scan compares only ASCII characters, so the others have no meaning to
+    it. A native ``str`` is UTF-8: one such character makes every index walk
+    the text from its start, which cost pcc1 nine seconds per compile.
+    """
+    text = data.decode("utf-8")
+    if not data.isascii():
+        text = data.translate(_ASCII_ONLY).decode("ascii")
+    return text.replace("\r\n", "\n")
 
 
 def _word_at(text: str, index: int) -> bool:
