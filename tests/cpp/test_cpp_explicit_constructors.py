@@ -171,7 +171,6 @@ def test_constexpr_constructor_is_inline_and_keeps_explicit():
 @pytest.mark.parametrize("source", (
     "struct S{constexpr S(){} int n;};",
     "int get(); struct S{constexpr S():n(get()){}int n;};",
-    "struct S{constexpr S(int n):v(n){}int v;}; constexpr S s(42);",
 ))
 def test_unproved_constant_construction_is_diagnosed(source):
     with pytest.raises(CppDiagnostic):

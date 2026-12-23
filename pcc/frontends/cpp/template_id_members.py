@@ -33,6 +33,7 @@ def class_expression(parser, owner, coord):
             return temporary(parser, owner, coord)
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "this use of a class name is not a value", coord)
+    parser._accept("template")  # [temp.names]/4: a template-id follows.
     member = parser._identifier()
     require_complete(owner, member.coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
@@ -187,6 +188,8 @@ def _select_member(owner, name, scope, coord):
     if not is_class_type(owner):
         raise SubstitutionFailure('cpp.not-a-class', "'" + name + "' is looked up in a type that is not a class",
                                   coord)
+    if getattr(owner, 'layout_state', None) == 'incomplete' and owner.layout_pattern.members is None:
+        raise SubstitutionFailure('cpp.incomplete-class', 'class template definition is unavailable', coord)
     require_complete(owner, coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
     symbol, declaring = find_member(owner, name)

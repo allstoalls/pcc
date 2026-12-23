@@ -74,6 +74,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'struct S{float a;};constexpr S s={1.5f};',
     'int g(){static double v=1.5;return v;}',
     'struct S{union{int a;float b;};};S s;',
     'constexpr double n=1.5;constexpr double m=n*2+1;static_assert(m==4.0,"");',
@@ -139,7 +140,7 @@ INVALID = (
     ('struct S{S()=delete;int a;};S s;', 'cpp.use-of-deleted-function'),
     ('struct S{private:int a;};S s={1};', 'cpp.unsupported.class-constructors'),
     ('struct S{int a;};constexpr S s;', 'cpp.invalid-constexpr-object'),
-    ('struct S{int a;};int f();constexpr S s={f()};', 'cpp.unsupported.constexpr-objects'),
+    ('struct S{int a;};int f();constexpr S s={f()};', 'cpp.unsupported.dynamic-initialization'),
     ('struct S{int a;};extern S s;S s={1};S s={2};', 'cpp.redefinition'),
     ('struct S{int a;};extern S s;S s;S s;', 'cpp.redefinition'),
     ('struct S{int a;};static S s;static S s;', 'cpp.redefinition'),
@@ -150,9 +151,9 @@ INVALID = (
     ('struct S{int a;};const S s[2];', 'cpp.const-initializer'),
 )
 GAPS = (
-    ('int f();inline int v=f();', 'cpp.unsupported.inline-declarations'),
-    ('int f();inline double v=1.5;', 'cpp.unsupported.inline-declarations'),
-    ('inline double v=1.5;double g(){return v;}', 'cpp.unsupported.inline-declarations'),
+    ('int f();inline int v=f();', 'cpp.unsupported.inline-variables'),
+    ('int f();inline double v=1.5;', 'cpp.unsupported.inline-variables'),
+    ('inline double v=1.5;double g(){return v;}', 'cpp.unsupported.inline-variables'),
     ('constexpr double z=1e308;constexpr double q=z*10;', 'cpp.unsupported.static-initialization-analysis'),
     ('constexpr double d=0.1;float x{d};float y={d};', 'cpp.unsupported.namespace-object-initialization'),
     ('constexpr int n=3;double d{n};float f{n};', 'cpp.unsupported.namespace-object-initialization'),
@@ -163,8 +164,7 @@ GAPS = (
     ('struct S{int a;};S f();S s{f()};', 'cpp.unsupported.class-initialization'),
     ('struct S{int a;};S s={1};S t=s;', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int a=1;};S s={};', 'cpp.unsupported.default-member-initializer-path'),
-    ('struct S{int a;};constexpr S s={1};static_assert(s.a==1,"");', 'cpp.unsupported.constexpr-objects'),
-    ('struct S{float a;};constexpr S s={1.5f};', 'cpp.unsupported.constexpr-objects'),
+    ('struct S{int a;};constexpr S s={1};static_assert(s.a==1,"");', 'cpp.unsupported.static-assert'),
     ('struct A{int a;};struct S:A{int b;};S s={{1},2};', 'cpp.unsupported.class-constructors'),
     ('int f();int g(){static int v=f();return v;}', 'cpp.unsupported.dynamic-initialization'),
     ('int g(int x){static int v=x;return v;}', 'cpp.unsupported.dynamic-initialization'),

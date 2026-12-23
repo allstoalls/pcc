@@ -433,8 +433,8 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
 
     Integral bindings come only from concrete class-specialization arguments.
     A direct ValueParameter inside a TemplateIdPattern or as an array bound is
-    deducible; arithmetic expressions, derived-class matching and dependent
-    qualifiers are deliberately not added here. The caller still owns conversions and the
+    deducible; arithmetic expressions and dependent qualifiers are deliberately
+    not added here, and deduce_parameter tries base classes. The caller still owns conversions and the
     source expression's reference binding/value category. A class argument is
     matched exactly: no conversion can change its const ([temp.deduct.type]/8).
     """
@@ -527,6 +527,35 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
     return same_type(formal, actual)
 
 
+def class_pattern(formal):
+    """The template-id `P` of a parameter `P`, `P &` or `P *`, whether it is behind a pointer, or (None, False)."""
+    formal = unqualified(formal.referent if isinstance(formal, ReferenceType) else formal)
+    pointer = isinstance(formal, PointerType)
+    pattern = unqualified(formal.pointee) if pointer else formal
+    return (pattern if getattr(pattern, 'cpp_template_id_pattern', False) else None), pointer
+
+
+def deduce_parameter(formal, actual, bindings, explicit_count):
+    """[temp.deduct.call]/4.3: the class template-id `P` also takes a class derived from one.
+
+    The nearest base class that matches is the one ([temp.deduct.call]/4.3 with CWG 2303).
+    """
+    from pcc.frontends.cpp.inheritance import converted_chain
+    pattern, pointer = class_pattern(formal)
+    saved = list(bindings)
+    if _deduce_type_pattern(formal, actual, bindings, explicit_count):
+        return True
+    actual = unqualified(actual)
+    if pattern is None or pointer and not isinstance(actual, PointerType):
+        return False
+    actual = unqualified(actual.pointee) if pointer else actual
+    for base in converted_chain(actual) if getattr(actual, 'cpp_class_type', False) else ():
+        bindings[:] = saved
+        if _deduce_type_pattern(pattern, base, bindings, explicit_count):
+            return True
+    return False
+
+
 def bind_explicit(parameters, explicit, types, bind=None):
     """The converted explicit arguments, and None for the parameters after them."""
     bindings = [None] * len(parameters)
@@ -596,13 +625,14 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
                 if not _deduce_type_pattern(pattern, element, bindings, len(explicit)):
                     return None
             continue
-        if position < len(arrays) and arrays[position] is not None and isinstance(parameter, ReferenceType):
-            argument = arrays[position]
+        array = arrays[position] if position < len(arrays) and isinstance(parameter, ReferenceType) else None
+        argument = argument if array is None else array
         # A by-value T discards top-level cv. A T& pattern does not.
         source = argument if isinstance(parameter, ReferenceType) else unqualified(argument)
-        if position < len(lvalues) and lvalues[position] and _forwarded(parameter, len(explicit)):
+        lvalue = position < len(lvalues) and (lvalues[position] or array is not None)
+        if lvalue and _forwarded(parameter, len(explicit)):
             parameter, source = parameter.referent, ReferenceType(source)
-        if not _deduce_type_pattern(parameter, source, bindings, len(explicit)):
+        if not deduce_parameter(parameter, source, bindings, len(explicit)):
             return None
     if function.retained_body is not None:
         from pcc.frontends.cpp.retained_templates import default_argument
@@ -645,7 +675,7 @@ def mangle_instance(function, arguments, substitutions=None):
     from pcc.frontends.cpp.parameter_packs import encoded
     from pcc.frontends.cpp.template_abi import has_private_name, mangle_function_arguments, mangle_template_type
     private, declared = has_private_name(function, arguments), function.template_parameters
-    function, arguments, pack = encoded(function, arguments)
+    function, arguments, packs = encoded(function, arguments)
     path = function.owner.namespace_path() if function.owner is not None else ()
     substitutions = [] if substitutions is None else substitutions
     key = ('function-template-prefix', function)
@@ -656,7 +686,7 @@ def mangle_instance(function, arguments, substitutions=None):
             encoded_operator(function.name, len(function.parameters)) or str(len(function.name)) + function.name)
         substitutions.append(key)
     name = (template + 'I'
-            + mangle_function_arguments(declared, arguments, substitutions, private, pack) + 'E')
+            + mangle_function_arguments(declared, arguments, substitutions, private, packs) + 'E')
     if path not in ((), ('std',)):
         name = 'N' + name + 'E'
     signature = mangle_template_type(function.dtype, substitutions, private)

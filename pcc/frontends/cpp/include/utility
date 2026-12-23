@@ -101,6 +101,130 @@ struct pair {
   constexpr pair(const _T1 &__x, const _T2 &__y) : first(__x), second(__y) {}
 };
 
+// [utility.syn], [pair.astuple]. <tuple> and <array> add their own.
+template <class _Tp>
+struct tuple_size;
+template <class _Tp>
+struct tuple_size<const _Tp> : integral_constant<size_t, tuple_size<_Tp>::value> {};
+template <class _Tp>
+inline constexpr size_t tuple_size_v = tuple_size<_Tp>::value;
+template <size_t _Index, class _Tp>
+struct tuple_element;
+template <size_t _Index, class _Tp>
+struct tuple_element<_Index, const _Tp> {
+  typedef const typename tuple_element<_Index, _Tp>::type type;
+};
+template <size_t _Index, class _Tp>
+using tuple_element_t = typename tuple_element<_Index, _Tp>::type;
+
+template <class _T1, class _T2>
+struct tuple_size<pair<_T1, _T2>> : integral_constant<size_t, 2> {};
+template <class _T1, class _T2>
+struct tuple_element<0, pair<_T1, _T2>> {
+  typedef _T1 type;
+};
+template <class _T1, class _T2>
+struct tuple_element<1, pair<_T1, _T2>> {
+  typedef _T2 type;
+};
+
+template <size_t _Index>
+struct __pcc_pair_member;
+template <>
+struct __pcc_pair_member<0> {
+  template <class _T1, class _T2>
+  static constexpr _T1 &__at(pair<_T1, _T2> &__p) {
+    return __p.first;
+  }
+  template <class _T1, class _T2>
+  static constexpr const _T1 &__at(const pair<_T1, _T2> &__p) {
+    return __p.first;
+  }
+};
+template <>
+struct __pcc_pair_member<1> {
+  template <class _T1, class _T2>
+  static constexpr _T2 &__at(pair<_T1, _T2> &__p) {
+    return __p.second;
+  }
+  template <class _T1, class _T2>
+  static constexpr const _T2 &__at(const pair<_T1, _T2> &__p) {
+    return __p.second;
+  }
+};
+template <size_t _Index, class _T1, class _T2>
+constexpr typename tuple_element<_Index, pair<_T1, _T2>>::type &get(pair<_T1, _T2> &__p) noexcept {
+  return __pcc_pair_member<_Index>::__at(__p);
+}
+template <size_t _Index, class _T1, class _T2>
+constexpr const typename tuple_element<_Index, pair<_T1, _T2>>::type &get(const pair<_T1, _T2> &__p) noexcept {
+  return __pcc_pair_member<_Index>::__at(__p);
+}
+template <size_t _Index, class _T1, class _T2>
+constexpr typename tuple_element<_Index, pair<_T1, _T2>>::type &&get(pair<_T1, _T2> &&__p) noexcept {
+  return static_cast<typename tuple_element<_Index, pair<_T1, _T2>>::type &&>(__pcc_pair_member<_Index>::__at(__p));
+}
+template <size_t _Index, class _T1, class _T2>
+constexpr const typename tuple_element<_Index, pair<_T1, _T2>>::type &&get(const pair<_T1, _T2> &&__p) noexcept {
+  return static_cast<const typename tuple_element<_Index, pair<_T1, _T2>>::type &&>(
+      __pcc_pair_member<_Index>::__at(__p));
+}
+template <class _Tp, class _Up>
+constexpr _Tp &get(pair<_Tp, _Up> &__p) noexcept {
+  return __p.first;
+}
+template <class _Tp, class _Up>
+constexpr const _Tp &get(const pair<_Tp, _Up> &__p) noexcept {
+  return __p.first;
+}
+template <class _Tp, class _Up>
+constexpr _Tp &&get(pair<_Tp, _Up> &&__p) noexcept {
+  return static_cast<_Tp &&>(__p.first);
+}
+template <class _Tp, class _Up>
+constexpr const _Tp &&get(const pair<_Tp, _Up> &&__p) noexcept {
+  return static_cast<const _Tp &&>(__p.first);
+}
+template <class _Tp, class _Up>
+constexpr _Tp &get(pair<_Up, _Tp> &__p) noexcept {
+  return __p.second;
+}
+template <class _Tp, class _Up>
+constexpr const _Tp &get(const pair<_Up, _Tp> &__p) noexcept {
+  return __p.second;
+}
+template <class _Tp, class _Up>
+constexpr _Tp &&get(pair<_Up, _Tp> &&__p) noexcept {
+  return static_cast<_Tp &&>(__p.second);
+}
+template <class _Tp, class _Up>
+constexpr const _Tp &&get(const pair<_Up, _Tp> &&__p) noexcept {
+  return static_cast<const _Tp &&>(__p.second);
+}
+
+// The type that make_tuple gives an element: a reference_wrapper unwraps.
+template <class _Tp>
+struct __pcc_unwrapped {
+  typedef _Tp type;
+};
+
+struct in_place_t {
+  explicit in_place_t() = default;
+};
+inline constexpr in_place_t in_place{};
+template <class _Tp>
+struct in_place_type_t {
+  explicit in_place_type_t() = default;
+};
+template <class _Tp>
+inline constexpr in_place_type_t<_Tp> in_place_type{};
+template <size_t _Index>
+struct in_place_index_t {
+  explicit in_place_index_t() = default;
+};
+template <size_t _Index>
+inline constexpr in_place_index_t<_Index> in_place_index{};
+
 template <class _T1, class _T2>
 constexpr pair<_T1, _T2> make_pair(_T1 __x, _T2 __y) {
   return pair<_T1, _T2>(__x, __y);

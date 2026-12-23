@@ -762,7 +762,7 @@ def specialization(parser, symbol, arguments, coord):
     # integral-argument type identity; it is not a source spelling cache key.
     from pcc.frontends.cpp.types import _mangle_type
     dtype.c_tag = '__pcc_cpp_class_template_' + _mangle_type(dtype, [])
-    dtype.layout_state = 'incomplete'
+    dtype.layout_state, dtype.layout_pattern = 'incomplete', selected
     dtype.layout_failure = None
     dtype.complete_layout = lambda at: complete_layout(parser, dtype, selected, selected_arguments, at)
     parser.instance_registry.request(key, dtype, selected)

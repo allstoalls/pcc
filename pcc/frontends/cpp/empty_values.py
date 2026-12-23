@@ -20,9 +20,9 @@ from pcc.frontends.cpp.types import ReferenceType, unqualified
 
 
 def _only_trivial_default(definition):
-    """Whether the declared constructors of an empty class are at most a public `T() = default;`."""
+    """Whether the declared constructors of an empty class are at most a public `[explicit] T() = default;`."""
     return all(getattr(constructor, "constructor_defaulted", False) and not constructor.parameters
-               and constructor.access == "public" and not constructor.constructor_explicit
+               and constructor.access == "public"
                for constructor in definition.constructors.overloads)
 
 
@@ -183,7 +183,7 @@ def temporary(parser, dtype, coord):
     return empty_object(parser, owner, coord)
 
 
-def listed(parser, dtype, clauses, coord):
+def listed(parser, dtype, clauses, coord, *, copy_initialization=False):
     """The value of a braced list that initializes an empty class, or None for another class."""
     from pcc.frontends.cpp.initializers import ListInitializer
     from pcc.frontends.cpp.references import ordinary_class_result_context
@@ -196,6 +196,10 @@ def listed(parser, dtype, clauses, coord):
             return only
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a temporary of an empty class is implemented only with an empty initializer", coord)
+    if copy_initialization and any(constructor.constructor_explicit
+                                   for constructor in owner.definition.constructors.overloads):
+        # [over.match.list]
+        raise CppDiagnostic("cpp.explicit-copy-list", "copy-list-initialization selected an explicit constructor", coord)
     return empty_object(parser, owner, coord)
 
 
@@ -205,7 +209,16 @@ def empty_object(parser, owner, coord):
     from pcc.frontends.cpp.classes import empty_list_initialize
     from pcc.frontends.cpp.initializers import ListInitializer
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
-    initializer = empty_list_initialize(owner, coord, scope=parser.scope)
+    definition = owner.definition
+    if definition.constructors.overloads and not definition.aggregate:
+        # [dcl.init]/8: a trivial defaulted constructor, which `explicit` keeps from being an aggregate's.
+        from pcc.frontends.cpp.default_constructors import require_usable
+        selected, = definition.constructors.overloads
+        parser.scope.check_member_access(selected, coord)
+        require_usable(selected, coord, object_type=owner)
+        initializer = c_ast.InitList([], coord)
+    else:
+        initializer = empty_list_initialize(owner, coord, scope=parser.scope)
     body = [parser._decl(name, owner, coord, initializer), c_ast.ID(name, coord)]
     result = value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
     result.list_value = ListInitializer((), coord)

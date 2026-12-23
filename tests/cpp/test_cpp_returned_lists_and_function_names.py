@@ -135,6 +135,7 @@ ADMITTED = (
     'void f(const char*);void g(){f(__func__);}',
     'void f(){const char*p=__func__;const char(&r)[2]=__func__;}',
     'template<int N>int f(const char(&)[N]){return N;}int g(){return f(__func__);}',
+    'template<class T>int f(T){return sizeof(T);}int g(){return f(__func__);}',
 )
 INVALID = (
     ('struct A{int a;};\nA f(){return {1,2};}', 'cpp.too-many-initializers'),
@@ -199,7 +200,6 @@ GAPS = (
     ('struct S{operator const char*(){return __func__;}};', 'cpp.unsupported.function-names'),
     ('void f(){static const char*p=__func__;}', 'cpp.unsupported.static-initialization-analysis'),
     ('void f(){static const char*const p[]={__func__,"a"};}', 'cpp.unsupported.static-initialization-analysis'),
-    ('template<class T>T f(T x){return x;}const char*g(){return f(__func__);}', 'cpp.unsupported.array-templates'),
 )
 
 

@@ -1,22 +1,24 @@
-"""Function templates with a template parameter pack.
+"""Function templates with template parameter packs.
 
-N4659 [temp.variadic], [temp.arg.explicit]/3, [temp.deduct.call]/1,
+N4659 [temp.variadic], [temp.arg.explicit]/3, [temp.deduct.call]/1,4,
 [temp.deduct.type]/5,9,10, [temp.func.order]/5. A call gives the number of
-elements that the pack has. pack_expansion.py then writes the declaration with
+elements that each pack has. pack_expansion.py then writes the declaration with
 that many ordinary template parameters, and the lane of retained_templates.py,
 retained_member_templates.py or constructor_templates.py parses it as a template
 of its own. Deduction, conversions, instantiation and constant evaluation
 need no rule for packs. Such a template is called a variant here.
 
-The declaration that lookup finds is `Symbol.pack_template`'s. It has one element,
-whose types say that they are expansions (PackExpansion). It identifies the
+The declaration that lookup finds is `Symbol.pack_template`'s. It has one element
+in each pack, whose types say that they are expansions (PackExpansion). It identifies the
 template ([temp.over.link]) and gives the symbol names of the variants. Overload
 resolution replaces it with the variant for the call.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.pack_expansion import Expansion, Group, read, unsupported
+from pcc.frontends.cpp.pack_expansion import Expansion, Group, clauses, ellipsis, read, unsupported
 from pcc.frontends.cpp.sema import Symbol, retained_serial
-from pcc.frontends.cpp.types import FunctionType, PointerType, ReferenceType, unqualified
+from pcc.frontends.cpp.types import (
+    ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType, unqualified,
+)
 
 _CLOSING = {"(": ")", "[": "]", "{": "}"}
 _OPERANDS = ("decltype", "__attribute__", "alignas", "noexcept", "explicit")
@@ -132,6 +134,8 @@ class Declaration:
         finally:
             self._leave(saved)
         self.keyword, self.header, self.rest = items[0], items[1], items[2:]
+        self.packs = len([clause for clause, _ in clauses(self.header.items)
+                          if ellipsis(clause) and ellipsis(clause)[0] + 2 >= len(clause)])
         self.parameters = next(item for item in self.rest if isinstance(item, Group) and item.opening is opening)
 
     def _enter(self, tokens):
@@ -142,10 +146,10 @@ class Declaration:
         from pcc.frontends.cpp.retained_class_templates import leave
         leave(self.parser, saved)
 
-    def bind(self, count, encoding=False):
-        """Declare the template with `count` elements in its pack."""
-        expansion = Expansion(self.parser, count, encoding)
-        variant = Variant(self, count, expansion, encoding)
+    def bind(self, counts, encoding=False):
+        """Declare the template with these numbers of elements in its packs."""
+        expansion = Expansion(self.parser, counts, encoding)
+        variant = Variant(self, expansion, encoding)
         tokens = [self.keyword, *expansion.write(self.header, self.parameters, self.rest)]
         saved = self._enter(tokens)
         try:
@@ -159,7 +163,7 @@ class Declaration:
 
     def declare(self):
         try:
-            variant = self.bind(1, True)
+            variant = self.bind((1,) * self.packs, True)
         except CppDiagnostic as error:
             if not error.code.startswith("cpp.unsupported.") or not self._declare_gap(error):
                 raise
@@ -200,17 +204,16 @@ class Declaration:
 class Variant:
     """What a declaration is being parsed as. It marks the symbol that the parser makes."""
 
-    def __init__(self, declaration, count, expansion, encoding):
-        self.declaration, self.count, self.encoding = declaration, count, encoding
-        self.expansion = expansion
+    def __init__(self, declaration, expansion, encoding):
+        self.declaration, self.expansion, self.encoding = declaration, expansion, encoding
         self.symbol = None  # The canonical declaration.
 
     def mark(self, symbol):
         position = self.expansion.position
         if self.encoding:
-            symbol.pack_position = self.expansion.fixed
+            symbol.pack_position = tuple(self.expansion.declared)
         if position is not None:
-            symbol.pack_elements = range(position, position + self.count)
+            symbol.pack_elements = range(position, position + self.expansion.length)
             if self.encoding:
                 parameters = list(symbol.parameters)
                 parameters[position] = PackExpansion(parameters[position])
@@ -221,16 +224,16 @@ class PackTemplate:
     """All declarations of one function template, and its variants."""
 
     def __init__(self, symbol, variant):
-        self.symbol, self.fixed = symbol, variant.expansion.fixed
+        self.symbol, self.packs = symbol, tuple(variant.expansion.declared)
         self.position, self.others = variant.expansion.position, variant.expansion.others
         self.declarations, self.variants = [], {}
 
     def add(self, declaration):
         self.declarations.append(declaration)
-        for count, symbol in list(self.variants.items()):
-            self._bind(declaration, count, symbol)
+        for counts, symbol in list(self.variants.items()):
+            self._bind(declaration, counts, symbol)
 
-    def _bind(self, declaration, count, previous):
+    def _bind(self, declaration, counts, previous):
         """Declare the variant apart from the other functions with its name."""
         origin = self.symbol
         owner = getattr(origin, "class_owner", None)
@@ -247,7 +250,7 @@ class PackTemplate:
                 names[origin.name] = _alike(group)
                 names[origin.name].overloads.append(previous)
         try:
-            variant = declaration.bind(count)
+            variant = declaration.bind(counts)
         finally:
             if definition is not None:
                 definition.access = access
@@ -257,61 +260,150 @@ class PackTemplate:
             else:
                 names[origin.name] = group
         symbol = variant.symbol
-        symbol.pack_variant = (self, count)
+        symbol.pack_variant = (self, counts)
         symbol.pack_placeholder = variant.expansion.placeholder
+        symbol.pack_parameters = frozenset(variant.expansion.elements)
         if declaration.defines:
             symbol.definition_serial = origin.definition_serial
         return symbol
 
-    def _count(self, arguments, explicit):
-        """The number of elements for a call with these argument types, or None if there is no such call.
+    def _counts(self, arguments, explicit):
+        """The numbers of elements for a call with these argument types, or None if there is no such call.
 
         Without argument types a template-id gives all of them.
         """
-        named = max(0, len(explicit or ()) - self.fixed)
-        if arguments is None:
-            return named
-        if self.position is None:
-            count = _elements(self.symbol.parameters, arguments)
-            return named if count is None else count if named <= count else None
-        if self.position != self.others:
-            return named  # [temp.deduct.type]/5: a pack that is not the last parameter is not deduced.
-        count = max(0, len(arguments) - self.others)
-        return count if named <= count else None
+        # [temp.arg.explicit]/9: the first pack takes all the explicit arguments after those before it.
+        named = max(0, len(explicit or ()) - self.packs[0])
+        found = {}
+        if arguments is not None:
+            lengths = _Lengths(self, explicit, found)
+            lengths.collect(self.symbol.parameters, arguments)
+            if lengths.mismatch:
+                return None
+            if self.position is not None and self.position == self.others:
+                # [temp.deduct.type]/5: a function parameter pack before another parameter is not deduced.
+                for index in _parameters_in(self.symbol.parameters[self.position].pattern):
+                    found.setdefault(index, set()).add(max(0, len(arguments) - self.others))
+        counts = []
+        for position in self.packs:
+            lengths = found.get(position, {0 if counts else named})
+            if len(lengths) > 1 or not counts and min(lengths) < named:
+                return None
+            counts += lengths
+        return tuple(counts)
 
     def variant(self, arguments, explicit):
-        count = self._count(arguments, explicit)
-        if count is None:
+        counts = self._counts(arguments, explicit)
+        if counts is None:
             return None
-        if count not in self.variants:
+        if counts not in self.variants:
             variant = None
             for declaration in self.declarations:
-                variant = self._bind(declaration, count, variant)
-            self.variants[count] = variant
-        return self.variants[count]
+                variant = self._bind(declaration, counts, variant)
+            self.variants[counts] = variant
+        return self.variants[counts]
 
 
-def _elements(patterns, arguments):
-    """The number of elements that a class template-id or a function type among the parameters gives."""
-    for pattern, argument in zip(patterns, arguments):
-        while isinstance(pattern, (ReferenceType, PointerType)) or unqualified(pattern) is not pattern:
-            if isinstance(pattern, PointerType):
-                argument = unqualified(argument)
-                argument = argument.pointee if isinstance(argument, PointerType) else argument
-            pattern = (pattern.referent if isinstance(pattern, ReferenceType)
-                       else pattern.pointee if isinstance(pattern, PointerType) else unqualified(pattern))
-        argument = unqualified(argument)
-        if isinstance(argument, PointerType) and isinstance(unqualified(argument.pointee), FunctionType):
-            argument = unqualified(argument.pointee)
+def _parts(dtype):
+    """The types that this type is made of."""
+    if isinstance(dtype, (ConstType, VolatileType)):
+        return [dtype.base]
+    if isinstance(dtype, PointerType):
+        return [dtype.pointee]
+    if isinstance(dtype, ReferenceType):
+        return [dtype.referent]
+    if isinstance(dtype, ArrayType):
+        return [dtype.element]
+    if isinstance(dtype, MemberPointerType):
+        return [dtype.owner, dtype.function]
+    if isinstance(dtype, FunctionType):
+        return [dtype.result, *dtype.parameters]
+    if isinstance(dtype, PackExpansion):
+        return [dtype.pattern]
+    return dtype.arguments if getattr(dtype, "cpp_template_id_pattern", False) else ()
+
+
+def _parameters_in(dtype):
+    """The indexes of the template parameters that a type names."""
+    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
+    if isinstance(dtype, (TypeParameter, ValueParameter)):
+        return {dtype.index}
+    return set(getattr(dtype, "named", ())).union(*map(_parameters_in, _parts(dtype)))
+
+
+class _Lengths:
+    """Collects the number of elements that the arguments of a call give to each pack.
+
+    An expansion at the end of the arguments of a template-id or of the parameters of a
+    function type takes the rest of those of the actual type ([temp.deduct.type]/9,10).
+    """
+
+    def __init__(self, template, explicit, found):
+        self.template, self.found = template, found
+        self.explicit = tuple(explicit or ())[:template.packs[0]]
+        self.bindings = None
+        self.mismatch = False  # Whether an argument is no specialization of the class template it has to be.
+
+    def collect(self, patterns, arguments):
+        for pattern, argument in zip(patterns, arguments):
+            if isinstance(pattern, PackExpansion):
+                return
+            self._visit(pattern, argument, True)
+
+    def _visit(self, pattern, argument, top=False):
+        if isinstance(pattern, ReferenceType):
+            pattern = pattern.referent
+            argument = argument.referent if isinstance(argument, ReferenceType) else argument
+        pattern, argument = unqualified(pattern), unqualified(argument)
+        if isinstance(pattern, PointerType) and isinstance(argument, PointerType):
+            pattern, argument = unqualified(pattern.pointee), unqualified(argument.pointee)
+        elif isinstance(argument, PointerType) and isinstance(unqualified(argument.pointee), FunctionType):
+            argument = unqualified(argument.pointee)  # A function that a reference takes.
         if isinstance(pattern, FunctionType) and isinstance(argument, FunctionType):
-            formals, actuals = pattern.parameters, argument.parameters
+            self._visit(pattern.result, argument.result)
+            self._list(pattern.parameters, argument.parameters)
         elif getattr(pattern, "cpp_template_id_pattern", False):
-            formals, actuals = pattern.arguments, getattr(argument, "template_arguments", ()) or ()
-        else:
-            continue
-        if formals and isinstance(formals[-1], PackExpansion):
-            return max(0, len(actuals) - len(formals) + 1)
-    return None
+            for owner in self._classes(argument, top):
+                if getattr(owner, "template_origin", None) is pattern.symbol and self._fits(pattern, owner):
+                    self._list(pattern.arguments, owner.template_arguments)
+                    break
+            else:
+                self.mismatch = self.mismatch or (
+                    top and not getattr(argument, "cpp_braced_list", False) and bool(_parameters_in(pattern)))
+        elif type(pattern) is type(argument) and isinstance(pattern, (ArrayType, MemberPointerType, PointerType)):
+            for part, actual in zip(_parts(pattern), _parts(argument)):
+                self._visit(part, actual)
+
+    def _classes(self, argument, top):
+        """The class of an argument, then those that [temp.deduct.call]/4.3 allows."""
+        from pcc.frontends.cpp.inheritance import converted_chain
+        return [argument, *(converted_chain(argument) if top and getattr(argument, "cpp_class_type", False) else ())]
+
+    def _fits(self, pattern, owner):
+        """Whether the arguments before the pack agree with the explicit ones."""
+        from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, bind_explicit, type_key
+        if self.bindings is None:
+            self.bindings = bind_explicit(self.template.symbol.template_parameters[:len(self.explicit)],
+                                          self.explicit, self.template.declarations[0].parser.types)
+        for parameter, argument in zip(pattern.arguments, owner.template_arguments):
+            if isinstance(parameter, PackExpansion):
+                break
+            if isinstance(parameter, (TypeParameter, ValueParameter)) and parameter.index < len(self.bindings) and (
+                    type_key(self.bindings[parameter.index]) != type_key(argument)):
+                return False
+        return True
+
+    def _list(self, patterns, arguments):
+        for index, pattern in enumerate(patterns):
+            if isinstance(pattern, PackExpansion):
+                if index + 1 == len(patterns):
+                    for position in _parameters_in(pattern.pattern):
+                        self.found.setdefault(position, set()).add(max(0, len(arguments) - index))
+                    for argument in arguments[index:]:
+                        self._visit(pattern.pattern, argument)
+                return
+            if index < len(arguments):
+                self._visit(pattern, arguments[index])
 
 
 def _alike(group):
@@ -352,13 +444,16 @@ def expanded(group, arguments, explicit=None):
 
 
 def encoded(function, arguments):
-    """What a symbol name encodes: the declaration, its arguments, and the pack in them.
+    """What a symbol name encodes: the declaration, its arguments, and the packs in them.
 
-    That is its position, its number of elements and the type of its values.
+    Those are the position, the number of elements and the type of the values of each.
     """
     if function.pack_variant is None:
-        return function, arguments, None
-    template, count = function.pack_variant
-    element = template.symbol.template_parameters[template.fixed]
-    pack = template.fixed, count, getattr(element, "dtype", None)
-    return template.symbol, () if function.pack_placeholder else arguments, pack
+        return function, arguments, ()
+    template, counts = function.pack_variant
+    packs, before = [], 0
+    for position, count in zip(template.packs, counts):
+        element = template.symbol.template_parameters[position]
+        packs.append((position + before, count, getattr(element, "dtype", None)))
+        before += count - 1
+    return template.symbol, () if function.pack_placeholder else arguments, packs

@@ -408,6 +408,8 @@ class _Reader:
     def _names_type(self):
         """Whether a type starts at the cursor. [temp.res]/3: `T::name` without `typename` is a value."""
         parser, token = self.parser, self.parser._peek()
+        if token.value == "typename":
+            return True
         if token.kind != "ID" and token.value not in (":", "::"):
             return parser._is_type(token)
         with parser.cursor.tentative():

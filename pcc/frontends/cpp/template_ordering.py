@@ -21,11 +21,12 @@ from pcc.frontends.cpp.templates import (
 from pcc.frontends.cpp.types import ArrayType, ConstType, PointerType, ReferenceType
 
 
-def _shape(dtype, parameters, top=True):
+def _shape(dtype, parameters, packed=()):
+    """`packed` has the indexes of the parameters that are elements of a pack."""
     if type(dtype) is TypeParameter or type(dtype) is ValueParameter:
         for index, parameter in enumerate(parameters):
             if dtype is parameter:
-                return ('parameter', index)
+                return ('parameter', index, index in packed)
         return None
     if type(dtype) is IntegralArgument:
         return ('value', dtype)
@@ -33,17 +34,17 @@ def _shape(dtype, parameters, top=True):
         # Nothing is deduced from an expression, and it equals only itself.
         return ('expression', type_key(dtype))
     if type(dtype) is ConstType:
-        inner = _shape(dtype.base, parameters, False)
+        inner = _shape(dtype.base, parameters, packed)
         return None if inner is None else ('const', inner)
     if type(dtype) is PointerType:
-        inner = _shape(dtype.pointee, parameters, False)
+        inner = _shape(dtype.pointee, parameters, packed)
         return None if inner is None else ('pointer', inner)
-    if type(dtype) is ReferenceType:
-        inner = _shape(dtype.referent, parameters, False) if top else None
-        return None if inner is None else ('reference', inner)
+    if isinstance(dtype, ReferenceType):
+        inner = _shape(dtype.referent, parameters, packed)
+        return None if inner is None else ('reference', inner, dtype.rvalue)
     if type(dtype) is ArrayType:
-        bound, element = dtype.bound, _shape(dtype.element, parameters, False)
-        bound = (_shape(bound.parameter, parameters) if isinstance(bound, ArrayBoundParameter) else ('bound', bound))
+        bound, element = dtype.bound, _shape(dtype.element, parameters, packed)
+        bound = (_shape(bound.parameter, parameters, packed) if isinstance(bound, ArrayBoundParameter) else ('bound', bound))
         if element is None or bound is None:
             return None
         # [basic.type.qualifier]/5: an array of const elements is a const array.
@@ -51,7 +52,7 @@ def _shape(dtype, parameters, top=True):
         return ('const', shape) if element[0] == 'const' else shape
     template, arguments = template_id(dtype)
     if template is not None:
-        inner = [_shape(argument, parameters, False) for argument in arguments]
+        inner = [_shape(argument, parameters, packed) for argument in arguments]
         return None if None in inner else ('template', template, *inner)
     # A member of a dependent type is not deduced, and functions and packs
     # have their own rules.
@@ -72,28 +73,33 @@ def _unqualified(shape):
 
 
 def _normalized(shape):
-    reference = shape[0] == 'reference'
-    referred = shape[1] if reference else shape
-    return _unqualified(referred), reference, referred[0] == 'const'
+    """The type without a reference and const, the kind of the reference, and whether it was const."""
+    kind = None if shape[0] != 'reference' else '&&' if shape[2] else '&'
+    referred = shape[1] if kind else shape
+    return _unqualified(referred), kind, referred[0] == 'const'
 
 
 def _transform(shape):
     if shape[0] == 'parameter':
         # Distinct declarations become distinct arbitrary types; repeated
         # occurrences retain identity. No size/name/depth estimate is used.
-        return ('unique-type', shape[1])
+        return ('unique-type', *shape[1:])
     if shape[0] in ('type', 'value', 'expression', 'bound'):
         return shape
     if shape[0] == 'array':
         return ('array', *map(_transform, shape[1:]))
     if shape[0] == 'template':
         return ('template', shape[1], *map(_transform, shape[2:]))
+    if shape[0] == 'reference':
+        return ('reference', _transform(shape[1]), shape[2])
     return (shape[0], _transform(shape[1]))
 
 
 def _match(parameter, argument, bindings):
     if parameter[0] == 'parameter':
         index = parameter[1]
+        if not parameter[2] and argument[0] == 'unique-type' and argument[2]:
+            return False  # [temp.deduct.type]/9: an expansion gives no argument for another parameter.
         if index in bindings:
             return _equal(bindings[index], argument)
         bindings[index] = argument
@@ -107,6 +113,8 @@ def _match(parameter, argument, bindings):
     if parameter[0] == 'template':
         return (parameter[1] is argument[1] and len(parameter) == len(argument)
                 and all(_match(p, a, bindings) for p, a in zip(parameter[2:], argument[2:])))
+    if parameter[0] == 'reference' and parameter[2] != argument[2]:
+        return False
     return _match(parameter[1], argument[1], bindings)
 
 
@@ -121,6 +129,8 @@ def _equal(first, second):
         return all(map(_equal, first[1:], second[1:]))
     if first[0] == 'template':
         return first[1] is second[1] and all(map(_equal, first[2:], second[2:]))
+    if first[0] == 'reference' and first[2] != second[2]:
+        return False
     return _equal(first[1], second[1])
 
 
@@ -134,11 +144,11 @@ def _at_least(argument_shapes, parameter_shapes, argument_pack, parameter_pack):
         p, p_ref, p_const = _normalized(parameter)
         if not _match(p, _transform(a), bindings):
             return False
-        # [temp.deduct.partial]/9 applies only if this pair deduces both ways.
-        # Both are lvalue references in the supported vocabulary, so only the
-        # cv condition can remove an otherwise valid direction.
-        if (a_ref and p_ref and p_const and not a_const
-                and _match(a, _transform(p), {})):
+        # [temp.deduct.partial]/9 applies only if this pair deduces both ways:
+        # an lvalue reference is more specialized than an rvalue reference,
+        # and among references of one kind the one to a const type is.
+        loses = (p_const and not a_const) if a_ref == p_ref else a_ref == '&&'
+        if a_ref and p_ref and loses and _match(a, _transform(p), {}):
             return False
     return True
 
@@ -147,14 +157,16 @@ def compare_template_order(first, second, argument_count):
     """-1: first more specialized; +1: second; 0: no winner; None: unsupported.
 
     Pass declaration origins (survey.template_origin), not instantiated method
-    parameter lists. Both functions must have the same ordinary class owner, or
-    none, and identical non-static object qualifiers. Return types do not affect
+    parameter lists. Both functions must have the same class owner, or none, and
+    identical non-static object qualifiers. The member templates of a class
+    template specialization that has its own declarations are such members too.
+    Return types do not affect
     ordering. A 0 result is proved equality/incomparability, never permission to
     pick one.
     """
     owner = getattr(first, 'class_owner', None)
     if (owner is not getattr(second, 'class_owner', None)
-            or getattr(owner, 'template_origin', None) is not None
+            or getattr(owner, 'template_origin', None) is not None and getattr(owner, 'instantiation', None) is None
             or type(argument_count) is not int or argument_count < 0):
         return None
     for item in (first, second):
@@ -168,7 +180,7 @@ def compare_template_order(first, second, argument_count):
         return None
     shapes = []
     for item in (first, second):
-        selected = tuple(_shape(t, item.template_parameters)
+        selected = tuple(_shape(t, item.template_parameters, item.pack_parameters)
                          for t in item.parameters[:argument_count])
         if any(t is None for t in selected):
             return None

@@ -17,7 +17,7 @@ from pcc.backend.self_backend_target_match import (
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.constructors import is_copy_constructor
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import PointerType, array_type, contains_function, unqualified
+from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, contains_function, unqualified
 
 
 def _unsupported(coord, message):
@@ -40,6 +40,10 @@ def classify_result(parser, dtype, coord):
         _unsupported(coord, 'class result ABI needs a complete class definition')
     from pcc.frontends.cpp.class_values import trivially_copied
     from pcc.frontends.cpp.empty_values import empty_value
+    if (is_x86_64_windows_triple(parser.types.target_triple)
+            and any(isinstance(member.dtype, ReferenceType) for member in plain.definition.members)):
+        # Microsoft's ABI returns such a class through memory.
+        _unsupported(coord, 'the result of a class with a reference member is not implemented for Windows')
     if trivial_special_members(plain):
         # Classification only. Preserve the old declaration-only record path
         # without imposing this new physical transport's target requirement.

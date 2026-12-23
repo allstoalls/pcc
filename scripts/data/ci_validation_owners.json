@@ -2763,6 +2763,27 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_inline_variables.py::test_programs_run_natively_with_owned_compile_assemble_and_link[empty-classes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_inline_variables.py::test_programs_run_natively_with_owned_compile_assemble_and_link[forms]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_inline_variables.py::test_programs_run_natively_with_owned_compile_assemble_and_link[units]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_integer_formats.py::test_integer_formats_execute_with_the_owned_toolchain",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5137,6 +5158,55 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_thread_local_scalars.py::test_every_thread_starts_with_the_initial_values",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[concatenation-and-order]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[construction]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_language_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link[assignment]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_language_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deduction]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_language_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link[packs]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_tuple_language_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link[values]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

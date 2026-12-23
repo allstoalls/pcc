@@ -37,7 +37,7 @@ def origin(owner, shapes):
     return SimpleNamespace(class_owner=owner, template_parameters=parameters,
                            parameters=tuple(dtype(s) for s in shapes),
                            method_static=False, method_const=False, variadic=False,
-                           pack_elements=(), pack_variant=None)
+                           pack_parameters=(), pack_elements=(), pack_variant=None)
 
 
 @pytest.mark.parametrize('first,second,count,expected', [

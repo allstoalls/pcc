@@ -141,6 +141,9 @@ ADMITTED = (
     'struct T;struct S{static T t;static const T u;};struct T{int a;};T S::t;const T S::u={3};int g(){return S::t.a+S::u.a;}',
     'struct T{int a;};struct S{static T u;static S s;int k;};S S::s={2};int g(){return S::s.k;}',
     'template<class T>struct L;template<>struct L<int>{static int x;int f(){return x;}};int L<int>::x=5;int g(){L<int> l;return l.f()+l.x;}',
+    'struct S{static constexpr int x=1;static constexpr int y=2;};const int*g(bool b){return &(b?S::x:S::y);}',
+    'struct S{static constexpr int x=1;static constexpr int y=2;};int g(bool b){const int&r=b?S::x:S::y;return r;}',
+    'struct S{static constexpr int x=1;};int z;int g(bool b){const int&r=b?S::x:z;return r;}',
 )
 INVALID = (
     ('template<class T> struct L{static constexpr int x=3;};\nconstexpr int L<int>::x;\nint g(){return L<int>::x;}', 'cpp.unsupported.class-template-static-constant'),
@@ -171,7 +174,7 @@ INVALID = (
     ('template<class T,class U>struct L;template<class T>struct L<T,int>{static int x;};int L<char,int>::x=2;', 'cpp.unsupported.explicit-specializations'),
 )
 GAPS = (
-    ('template<class T> struct L;\ntemplate<> struct L<int>{static const float x;};\nconstexpr float L<int>::x=1;float g(){return L<int>::x;}', 'cpp.unsupported.static-data-members'),
+    ('template<class T> struct L;\ntemplate<> struct L<int>{static const float x;};\nconstexpr float L<int>::x=1;float g(){return L<int>::x;}', 'cpp.unsupported.inline-variables'),
     ('struct S{static constexpr float x=1.5f;};const float*p=&S::x;', 'cpp.unsupported.static-data-members'),
     ('struct S{static constexpr float x=1.5f;};float f(const float&r){return r;}float g(){return f(S::x);}', 'cpp.unsupported.static-data-members'),
     ('struct T{T(){}int a;};struct S{static T u;};T S::u;', 'cpp.unsupported.static-class-lifetime'),

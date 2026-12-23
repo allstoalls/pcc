@@ -121,7 +121,7 @@ class PartialPack:
 
     def _bind(self, lengths):
         """The partial specialization with these numbers of elements."""
-        expansion = Expansion(self.parser, dict(zip(self.packs, lengths)))
+        expansion = Expansion(self.parser, lengths)
         tokens = expansion.write_partial(self.keyword, self.header, [self.key, self.name, self.arguments], self.rest)
         template = self.primary.dtype
         partials, template.partial_patterns = template.partial_patterns, []

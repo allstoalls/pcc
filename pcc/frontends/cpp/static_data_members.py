@@ -64,10 +64,10 @@ def _check_type(parser, dtype, coord, constexpr):
     parser._check_object_type(dtype, coord)
 
 
-def parse_static_data_member(parser, name, dtype, storage, member_definition, owner, constexpr=None):
+def parse_static_data_member(parser, name, dtype, storage, member_definition, owner, constexpr=None, inline=False):
     if member_definition is not None:
         return _declare(parser, name, dtype, storage, member_definition, constexpr)
-    return _define(parser, name, dtype if constexpr is None else qualify_const(dtype), storage, owner, constexpr)
+    return _define(parser, name, dtype if constexpr is None else qualify_const(dtype), storage, owner, constexpr, inline)
 
 
 def constant_value(parser, symbol, coord):
@@ -228,6 +228,8 @@ def require_object(parser, symbol, coord):
     """Emit the definition of an inline constant object for its first use."""
     if symbol.inline_object is None or parser.unevaluated_depth:
         return
+    if not symbol.internal_linkage and not has_inline_definitions(parser):
+        _gap("an inline variable requires a target with coalesced data definitions", coord)
     init, symbol.inline_object = symbol.inline_object, None
     declaration = parser._decl(symbol.c_name, symbol.dtype, coord)
     declaration.storage = ["static" if symbol.internal_linkage else "extern"]
@@ -315,7 +317,7 @@ def _redeclare_constant(parser, symbol, storage, coord):
     parser._expect(";")
 
 
-def _define(parser, name, dtype, storage, owner, constexpr):
+def _define(parser, name, dtype, storage, owner, constexpr, inline=False):
     coord = name.coord
     if storage is not None:
         raise CppDiagnostic("cpp.invalid-member-storage",
@@ -340,15 +342,18 @@ def _define(parser, name, dtype, storage, owner, constexpr):
                             "specializing a template member requires an explicit specialization", coord)
     if getattr(symbol, "constexpr_member", False):
         return _redeclare_constant(parser, symbol, storage, coord)
-    if constexpr is not None:
-        _gap("a constexpr definition of a member that the class declares without constexpr is not implemented", coord)
     if symbol.defined:
         raise CppDiagnostic("cpp.redefinition", "static data member has more than one definition", coord)
+    if inline and constexpr is None:
+        _gap("an inline definition of a static data member must be constexpr here", coord)
     # [basic.lookup.unqual]/13: names after the declarator are looked up, and
     # access-checked, as in a member function of the class.
     previous = parser.scope
     parser.scope = Scope(owner.scope)
     try:
+        if constexpr is not None:
+            from pcc.frontends.cpp.inline_variables import define_member
+            return define_member(parser, symbol, dtype, inline, coord)
         init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in ("=", "{"), False, coord)
     finally:
         parser.scope = previous
