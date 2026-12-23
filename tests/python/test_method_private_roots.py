@@ -269,8 +269,8 @@ def test_method_allocations_keep_legacy_provenance_and_initialization_order():
     from pcc.frontends.python.codegen import class_gen
 
     tree = ast.parse(Path(class_gen.__file__).read_text(encoding="utf-8"))
-    # d6c3dea6a moved the captured-parameter cell binding out of the method
-    # body into _classgen_bind_method_arg; both bind method parameters.
+    # _classgen_bind_method_arg binds a captured parameter to an owned cell
+    # (ownership_lowering.bind_captured_parameter), which borrows nothing.
     methods = [node for node in ast.walk(tree)
                if isinstance(node, ast.FunctionDef)
                and node.name in ("_emit_method_body", "_classgen_bind_method_arg")]
@@ -296,14 +296,12 @@ def test_method_allocations_keep_legacy_provenance_and_initialization_order():
                 store = statements[position + 1]
                 assert isinstance(store, ast.Expr) and isinstance(store.value, ast.Call)
                 assert ast.unparse(store.value.func) == "parent.builder.store"
-                expected = ("cell" if allocated == "_CSTR" else
-                            "recv_arg" if allocated == "recv_ir_ty" else "ir_arg")
+                expected = "recv_arg" if allocated == "recv_ir_ty" else "ir_arg"
                 assert ast.unparse(store.value.args[0]) == expected
                 assert ast.unparse(store.value.args[1]) == slot
                 records.append((allocated, slot))
     assert sorted(records) == sorted([
-        ("_CSTR", "slot"), ("ir_ty", "slot"),
-        ("recv_ir_ty", "self_slot"), ("ir_ty", "slot"),
+        ("ir_ty", "slot"), ("recv_ir_ty", "self_slot"), ("ir_ty", "slot"),
     ])
 
 
@@ -370,14 +368,16 @@ def test_method_borrowed_pointer_cells_keep_paired_legacy_scope(tmp_path, monkey
         "Probe_static": ("value",),
         "Probe_klass": ("cls", "value"),
         "Probe_boxed": ("self", "value"),
-        "Probe_capture": ("value",),
-        "Probe_capture_receiver": ("self",),
         "Probe_exits": ("self", "value", "events"),
     }
     for method, parameters in expected.items():
         roots = _roots(module, method)
         for parameter in parameters:
             _assert_borrowed_pointer(roots, parameter, mapped)
+    for method in ("Probe_capture", "Probe_capture_receiver"):
+        roots = _roots(module, method)
+        assert any(roots.called(ins, "py_list_new") for _, _, ins in roots.rows), "a captured parameter has a cell"
+        roots.assert_frame_exits()
     exits = _roots(module, "Probe_exits")
     assert any(roots_ins.kind == "call" and roots_ins.data[2].startswith("py_exc_new")
                for _, _, roots_ins in exits.rows), "must exercise an exceptional exit"

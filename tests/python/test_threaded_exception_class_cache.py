@@ -420,14 +420,14 @@ def worker(index):
     atomic_rmw_i64("add", control, 0, 1, "acq_rel")
     while atomic_load_i64(control, 8, "acquire") == 0:
         pass
-    first = lookup(8)
-    error = StopIteration()
-    matched[index] = (type(error) is StopIteration and isinstance(error, Exception)
+    first = lookup(62)
+    error = BufferError()
+    matched[index] = (type(error) is BufferError and isinstance(error, Exception)
                       and isinstance(error, BaseException))
     seen[index] = first
 
 def main():
-    assert cached(8) == 0
+    assert cached(62) == 0
     threads = []
     index = 0
     while index < workers:
@@ -437,13 +437,13 @@ def main():
         index = index + 1
     while atomic_load_i64(control, 0, "acquire") < workers:
         pass
-    # Even if the caller is continuation-lifted, preparing the workers must
-    # not exhaust an iterator and warm StopIteration before releasing them.
-    assert cached(8) == 0
+    # BufferError: nothing that starts a program or a thread makes its class,
+    # so the workers are the first to ask for it.
+    assert cached(62) == 0
     atomic_store_i64(control, 8, 1, "release")
     for thread in threads:
         thread.join()
-    canonical = lookup(8)
+    canonical = lookup(62)
     assert canonical != 0
     for observed in seen:
         assert observed == canonical

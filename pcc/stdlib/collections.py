@@ -7,6 +7,7 @@ dict/list primitives pcc already ships natively.
 from __future__ import annotations
 
 import _thread
+import sys as _sys
 from keyword import iskeyword
 
 from pcc.extern import c_int64, c_obj, c_void, extern
@@ -494,7 +495,8 @@ class deque:
         return f"{type(self).__name__}([{shown}]{limit})"
 
 
-_mark_pattern_kind(deque, 1)
+if _sys.implementation.name == "pcc":
+    _mark_pattern_kind(deque, 1)
 
 
 class ChainMap:
@@ -558,7 +560,8 @@ class ChainMap:
         return type(self)(*self.maps[1:])
 
 
-_mark_pattern_kind(ChainMap, 2)
+if _sys.implementation.name == "pcc":
+    _mark_pattern_kind(ChainMap, 2)
 
 
 def _field_getter(index):
