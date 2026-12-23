@@ -17,6 +17,7 @@ from scripts import ci_stage1_function_map as fm
 from scripts import bootstrap_platform
 from pcc.backend import elf_x86_64 as elf
 from pcc.backend import owned_elf_link
+from pcc.backend.owned_elf_inputs import ElfInputStore
 from tests.python.test_elf_x86_64 import _exit_42_object
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,9 +60,9 @@ def setup(directory, root, output, runtime):
 
 
 @pytest.mark.pcc_gate(unavailable=None if capture._host() else "requires host CPython3.15 Linux x64")
-def test_exact_source_anchors_and_owner_pins():
+def test_exact_source_anchors_and_owners():
     files, owners = capture.source_rows(ROOT)
-    assert set(files) == set(capture.SOURCE_BLOBS)
+    assert set(files) == set(capture.SOURCES)
     assert set(owners) == {str(ROOT / p) for p in capture.OWNERS}
     pipeline = owners[str(ROOT/"pcc/frontends/python/pipeline.py")]
     assert (ROOT/"pcc/frontends/python/pipeline.py").read_text().splitlines()[pipeline["line"]-1] == capture.ANCHOR
@@ -70,17 +71,113 @@ def test_exact_source_anchors_and_owner_pins():
 
 
 
-@pytest.mark.parametrize("relative", tuple(capture.SOURCE_BLOBS))
-def test_capture_refuses_any_unreviewed_pinned_source_change(tmp_path, relative):
-    for name in capture.SOURCE_BLOBS:
-        target = tmp_path / name
+def copy_sources(root):
+    for name in capture.SOURCES:
+        target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
-    capture.source_rows(tmp_path)
-    with (tmp_path / relative).open("ab") as stream:
-        stream.write(b"\n# unreviewed source change\n")
-    with pytest.raises(ValueError, match="capture owner source changed"):
+
+
+@pytest.mark.parametrize("relative", capture.SOURCES)
+def test_source_rows_follow_an_unrelated_edit(tmp_path, relative):
+    copy_sources(tmp_path)
+    before, owners = capture.source_rows(tmp_path)
+    path = tmp_path / relative
+    path.write_bytes(b"# An unrelated edit.\n" + path.read_bytes())
+    after, moved = capture.source_rows(tmp_path)
+    assert {name for name in capture.SOURCES if after[name] != before[name]} == {relative}
+    assert after[relative]["sha256"] == capture.file_sha(path)
+    if relative in capture.OWNERS:
+        old, new = owners[str(path)], moved[str(path)]
+        assert new["firstline"] == old["firstline"] + 1
+        assert new["line"] == (old["line"] + 1 if old["line"] else 0)
+
+
+@pytest.mark.parametrize("change", ("reworded", "repeated", "outside"))
+def test_source_rows_refuse_a_moved_anchor(tmp_path, change):
+    copy_sources(tmp_path)
+    path = tmp_path / "pcc/frontends/python/pipeline.py"
+    text = path.read_text(encoding="utf-8")
+    line = capture.ANCHOR + "\n"
+    assert text.count(line) == 1
+    block = "\n\ndef later(input_receipt_link):\n    if True:\n" + line + "            pass\n"
+    if change != "repeated":
+        text = text.replace(line, line.replace(" is not None", ""))
+    if change != "reworded":
+        text += block
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="capture anchor drift"):
         capture.source_rows(tmp_path)
+
+
+def test_staged_inputs_are_exactly_the_manifest(tmp_path):
+    runtime = tmp_path / "runtime.a"
+    runtime.write_bytes(b"!<arch>\n")
+    output = str(tmp_path / "pcc1")
+    paths = [actual_input(tmp_path / name)["path"] for name in ("first.pco", "second.pco", "unlisted.pco")]
+    cfg = {"out": output, "runtime": {"path": str(runtime), "sha256": capture.file_sha(runtime)}}
+
+    def link(read, listed):
+        store = ElfInputStore(TARGET, [str(runtime)])
+        for path in read:
+            store.stage(path, kind="PCO")
+        store.read_archive(0)
+        return {"output": output + ".tmp", "target": TARGET, "entry": "_start", "export_symbols": (),
+                "map_path": "", "function_map_path": output + ".tmp.functions.jsonl",
+                "manifest": "inputs.txt", "manifest_hash": "a" * 64, "assembly": (), "objects": (),
+                "store": store, "archives": [str(runtime)], "ordered": [("PCO", path) for path in listed]}
+
+    listed = paths[:2]
+    assert [row["path"] for row in capture.staged(link(listed, listed), cfg)["rows"]] == listed
+    for read in (paths, [paths[2], *listed], listed[::-1]):
+        with pytest.raises(ValueError, match="capture link inputs differ from the manifest"):
+            capture.staged(link(read, listed), cfg)
+    renamed = link(listed, listed)
+    del renamed["manifest_hash"]
+    with pytest.raises(KeyError):
+        capture.staged(renamed, cfg)
+
+
+@pytest.mark.parametrize("change", ("", "before-publication", "after-cleanup", "changed-image", "added-artifact"))
+def test_publish_needs_the_published_image_and_its_inputs(tmp_path, change):
+    runtime = tmp_path / "runtime.a"
+    runtime.write_bytes(b"!<arch>\n")
+    output = tmp_path / "pcc1"
+    mapping = Path(str(output) + fm.SUFFIX)
+    selected = actual_input(tmp_path / "selected.pco")
+    manifest = tmp_path / "inputs.txt"
+    manifest.write_bytes(capture.manifest_bytes([selected]))
+    owned_elf_link.link_inputs(target=TARGET, output=str(output), manifest=str(manifest),
+                               archives=[str(runtime)], function_map_path=str(mapping))
+    artifacts = [(capture.MODULE, "PCO", selected["path"])]
+    if change == "before-publication":
+        mapping.unlink()
+    elif change == "after-cleanup":
+        Path(selected["path"]).unlink()
+    elif change == "changed-image":
+        with output.open("ab") as stream:
+            stream.write(b"x")
+    elif change == "added-artifact":
+        artifacts.append(("pcc.other", "PCO", actual_input(tmp_path / "other.pco")["path"]))
+    cfg = {"out": str(output), "source": SOURCE, "source_files": {}, "owners": {},
+           "runtime": {"path": str(runtime), "sha256": capture.file_sha(runtime)}}
+    staging = {"rows": [{key: selected[key] for key in ("kind", "path", "bytes", "sha256")}],
+               "manifest_path": str(manifest), "manifest_sha256": capture.file_sha(manifest),
+               "archive_sha256": cfg["runtime"]["sha256"]}
+    loc = {"out_path": str(output), "tmp_out_path": str(output) + ".tmp", "input_manifest": str(manifest),
+           "runtime_archive": str(runtime), "extra_link_inputs": (), "extra_link_args": (),
+           "needs_native_extension_exports": False, "input_receipt_link": None,
+           "artifacts": artifacts, "ordered": [(kind, path) for _module, kind, path in artifacts]}
+    directory = tmp_path / capture.DIRECTORY
+    directory.mkdir()
+    if change:
+        with pytest.raises((ValueError, OSError)):
+            capture.publish(loc, cfg, staging, directory, "b" * 64)
+        assert not (directory / "capture.json").exists()
+    else:
+        capture.publish(loc, cfg, staging, directory, "b" * 64)
+        observed, _ = capture.read_json(directory / "capture.json")
+        assert observed["inputs"] == [selected]
 
 
 def test_scope_strip_and_prepare_conflicts(tmp_path, monkeypatch):
@@ -135,15 +232,33 @@ def test_exact_prepare_and_worker_argv_does_not_import_observer(tmp_path):
     assert not (directory/"capture.json").exists()
 
 
+def edited_checkout(root):
+    """Link to this checkout, with an unrelated edit in each owner source."""
+    sources = {Path(name) for name in capture.SOURCES}
+    parents = {parent for name in sources for parent in name.parents if parent != Path(".")}
+    for parent in sorted(parents):
+        (root / parent).mkdir(parents=True)
+        for entry in (ROOT / parent).iterdir():
+            relative = parent / entry.name
+            if relative not in sources and relative not in parents:
+                (root / relative).symlink_to(entry)
+    (root / "scripts").symlink_to(ROOT / "scripts")
+    for name in sources:
+        (root / name).write_bytes(b"# An unrelated edit.\n" + (ROOT / name).read_bytes())
+    return root
+
+
 @pytest.mark.pcc_gate(unavailable=None if capture._host() else "requires host CPython3.15 Linux x64")
-def test_actual_natural_owner_link_capture_without_early_import(tmp_path):
+@pytest.mark.parametrize("edited", (False, True))
+def test_actual_natural_owner_link_capture_without_early_import(tmp_path, edited):
     # A bounded real original owner path, not a Stage1 compiler build. No
     # monkeypatch, import hook or early PCC import in the observed child.
+    root=edited_checkout(tmp_path/"checkout") if edited else ROOT
     output=tmp_path/"pcc1";runtime=tmp_path/"runtime.a"
     runtime.write_bytes(b"!<arch>\n")
     selected=actual_input(tmp_path/"selected.pco")
     directory=tmp_path/capture.DIRECTORY;directory.mkdir()
-    setup(directory,ROOT,output,{"path":str(runtime),"sha256":capture.file_sha(runtime)})
+    setup(directory,root,output,{"path":str(runtime),"sha256":capture.file_sha(runtime)})
     child = """
 import sys, os
 from pathlib import Path
@@ -165,7 +280,7 @@ _link_with_self_backend_direct_artifacts([(c.MODULE,'PCO',sys.argv[2])],cfg['out
     env["PCC_OWNED_ELF_FUNCTION_MAP_FOR"]=str(output)
     for flag in capture.CONFLICT_FLAGS: env.pop(flag,None)
     result=subprocess.run([sys.executable,"-B","-c",child,str(directory),selected["path"]],
-                          cwd=ROOT,env=env,capture_output=True,timeout=25)
+                          cwd=root,env=env,capture_output=True,timeout=25)
     assert result.returncode==0,result.stderr.decode()
     observed,h=capture.read_json(directory/"capture.json")
     complete,_=capture.read_json(directory/"observer-complete.json")
@@ -185,8 +300,7 @@ def fixture(tmp_path):
     # The synthetic success-binding stub here is not a Stage1 receipt; ordinary
     # map/Stage1 binding transport is exercised by its existing independent tests.
     root=tmp_path/"checkout";root.mkdir()
-    for name in capture.SOURCE_BLOBS:
-        target=root/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,target)
+    copy_sources(root)
     output=root/"build/platform-qualification/shared/pcc1"
     directory=output.parent/capture.DIRECTORY;directory.mkdir(parents=True)
     selected=actual_input(root/"selected.pco")

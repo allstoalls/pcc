@@ -1,11 +1,15 @@
 """Host-only diagnostic of one real Stage1 x64 link, not a compiler pass.
 
 No PCC import or monkeypatch occurs in the startup hook. The observer attaches
-to the two naturally imported, pinned owner functions, and retains only
+to the two naturally imported owner functions, and retains only
 scalar input identities after the linker's normal validation. The coordinator
 anchor is after successful executable/map publication and before temporary
 input cleanup. Only the selected class_gen PCO and its original manifest are
 copied. A separate CI validator must bind them to the successful image.
+
+The observer is not tied to one version of the owner sources. It records their
+hashes and requires them to stay the same through one job. A moved anchor, a
+renamed local or an input the manifest does not list leaves no capture.
 """
 from __future__ import annotations
 
@@ -40,12 +44,12 @@ MAP_FUNCTION_CAP = 500_000
 INPUT_CAP = 2048
 IMAGE_CAP = 2**31
 ANCHOR = "        if input_receipt_link is not None:"
-SOURCE_BLOBS = {
-    "pcc/frontends/python/pipeline.py": "58c45a03f14eb9167f7965df125864cc21e4b03e",
-    "pcc/backend/owned_elf_link.py": "f0ae5b6ecc58ca3c049af64fb2e2bd95f7c28527",
-    "pcc/backend/owned_elf_inputs.py": "7b91d266835474a1a7e6cf3dcf2f864c8f208ee7",
-    "pcc/frontends/python/pipeline_self_backend_link.py": "1828479e5df454e34745c2233f0f06ebe5af399f",
-}
+SOURCES = (
+    "pcc/frontends/python/pipeline.py",
+    "pcc/backend/owned_elf_link.py",
+    "pcc/backend/owned_elf_inputs.py",
+    "pcc/frontends/python/pipeline_self_backend_link.py",
+)
 OWNERS = {
     "pcc/frontends/python/pipeline.py": ("pcc.frontends.python.pipeline",
                                        "_link_with_self_backend_direct_artifacts", ANCHOR),
@@ -153,13 +157,12 @@ def write_json(path, value):
 def source_rows(root):
     source = {}
     owners = {}
-    for relative, blob in SOURCE_BLOBS.items():
+    for relative in SOURCES:
         path = Path(root) / relative
         raw = checked_bytes(path, CAP)
         git_blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
-        need(git_blob == blob, "capture owner source changed: " + relative)
         sha = hashlib.sha256(raw).hexdigest()
-        source[relative] = {"git_blob": blob, "sha256": sha}
+        source[relative] = {"git_blob": git_blob, "sha256": sha}
         if relative not in OWNERS:
             continue
         mod, fn, anchor = OWNERS[relative]
@@ -298,6 +301,9 @@ def staged(loc, cfg):
          "capture runtime archive identity")
     ordered = loc["ordered"]
     need(0 < len(ordered) <= INPUT_CAP and len(store.sources) >= len(ordered), "capture staged source count")
+    # The linker must not have read a file that the manifest does not list.
+    need([source.path for source in store.sources if source.whole_file] == [path for _, path in ordered],
+         "capture link inputs differ from the manifest")
     rows = []
     total = 0
     seen = set()
