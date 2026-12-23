@@ -149,7 +149,8 @@ def test_errors(name):
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 @pytest.mark.parametrize("name", ERRORS)
 def test_reference_rejects(name, tmp_path):
-    assert reference_rejects([(name + ".cpp", COMMON + ERRORS[name][0])], tmp_path)
+    rejected, message = reference_rejects([(name + ".cpp", COMMON + ERRORS[name][0])], tmp_path)
+    assert rejected, message
 
 
 def test_a_condition_is_bound_only_where_it_is_needed():

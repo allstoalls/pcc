@@ -79,4 +79,5 @@ def test_invalid_programs_are_rejected(name, source):
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_rejects_them_too(name, source, tmp_path):
-    assert reference_rejects(units(source), tmp_path)
+    rejected, message = reference_rejects(units(source), tmp_path)
+    assert rejected, message

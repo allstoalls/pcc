@@ -11,6 +11,7 @@ The reference helper compiles the same unchanged units with a development
 `clang++ -std=c++17` (PCC_CPP_REFERENCE, else PATH) and an equivalent observer
 main. It is a labeled reference experiment, never PCC ownership evidence.
 """
+import functools
 import os
 import platform
 import shutil
@@ -50,6 +51,17 @@ int main() {
   return value & 255;
 }
 '''
+
+
+@functools.lru_cache(maxsize=None)
+def reference_clang_major():
+    """__clang_major__ of the reference compiler, or 0 without a Clang."""
+    if not REFERENCE:
+        return 0
+    macros = subprocess.run([REFERENCE, '-dM', '-E', '-x', 'c++', os.devnull],
+                            capture_output=True, text=True, timeout=60).stdout
+    return next((int(line.split()[2]) for line in macros.splitlines()
+                 if line.startswith('#define __clang_major__ ')), 0)
 
 
 def allocation_support(ir):

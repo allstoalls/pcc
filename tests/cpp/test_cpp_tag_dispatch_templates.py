@@ -65,6 +65,18 @@ int cpp_test_entry() {
     return total * 100 + clip<int_tag>(1, 5) * 10 + clip<double_tag>(1, 6);       // 56
 }
 '''),
+    ('deduced-tags-and-const-parameters', 34541, '''
+struct E {}; struct F {};
+int kind(E) { return 1; }
+int kind(F) { return 2; }
+template <class T> int second(T, int a) { return a; }
+template <class T> int read(T const a) { return a; }
+template <class T> T product(T const a, T b) { T const c = a * b; b = c; return b; }
+template <class T> int tagged(T const tag, int a) { return kind(tag) * 10 + second(tag, a); }
+int cpp_test_entry() {
+    return second(E{}, 3) * 10000 + read(4) * 1000 + int(product(2.5, 2.0)) * 100 + tagged(E{}, 5) + tagged(F{}, 6);
+}
+'''),
 )
 ADMITTED = (
     "struct D{using type=int;};template<class G,class T=typename G::type>int f(T const&a){return sizeof(T);}int run(){return f<D>(3)*10+f<D,char>('a');}",
@@ -106,12 +118,12 @@ ADMITTED = (
     'struct D{using type=int;};template<class G,class T=typename G::type*>int f(T const&a){return *a;}int run(){int x=4;return f<D>(&x);}',
 )
 INVALID = (
+    ('template<class T>int g(T const a){a=1;return a;}int run(){return g(4);}', 'cpp.const-assignment'),
+    ('struct E{};struct F{};template<class T>int f(T,T){return 1;}int run(){return f(E{},F{});}', 'cpp.no-viable-overload'),
     ('struct D{using type=int;};template<class T=typename G::type,class G=int>int f(T const&a){return 1;}int run(){return 1;}', 'cpp.not-a-namespace'),
     ('template<class T>int g(T const&a){return h<T>(a);}template<class T>int h(T const&a){return a+2;}int run(){return g(3);}', 'cpp.undeclared'),
 )
 GAPS = (
-    ('struct E{};template<class T>int f(T,int a){return a;}int run(){return f(E{},3);}', 'cpp.unsupported.syntax'),
-    ('template<class T>int g(T const a){return a;}int run(){return g(4);}', 'cpp.unsupported.pointer-templates'),
     ('template<class T>constexpr int g(T a,const int&c){return a+c;}int run(){int b[g(3,4)];return sizeof b;}', 'cpp.unsupported.array-bound-analysis'),
 )
 

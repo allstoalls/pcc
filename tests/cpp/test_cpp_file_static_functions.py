@@ -111,17 +111,20 @@ def test_static_functions_are_local_and_never_coalesced(name, suffix):
 
 
 def test_static_prototype_and_definition_share_canonical_identity():
-    parser = CppParser()
-    tree = parser.parse('namespace N{static int answer(int);}'
-                        'int N::answer(int x){return x;}')
-    symbol, = parser.scope.names['N'].namespace_scope.names['answer'].overloads
-    assert symbol.internal_linkage and symbol.defined
-    assert symbol.c_name == '_ZN1NL6answerEi'
     from pcc.frontends.c.ast import c_ast
-    decls = [node.decl if isinstance(node, c_ast.FuncDef) else node for node in tree.ext]
-    assert [(decl.name, decl.storage) for decl in decls] == [
-        (symbol.c_name, ['static']), (symbol.c_name, ['static']),
-    ]
+    source = 'namespace N{static int answer(int);}int N::answer(int x){return x;}'
+    # An unused static definition is not emitted. Its prototype stays.
+    for text, kinds in ((source, [c_ast.Decl]),
+                        (source + 'int use(){return N::answer(1);}', [c_ast.Decl, c_ast.FuncDef])):
+        parser = CppParser()
+        tree = parser.parse(text)
+        symbol, = parser.scope.names['N'].namespace_scope.names['answer'].overloads
+        assert symbol.internal_linkage and symbol.defined
+        assert symbol.c_name == '_ZN1NL6answerEi'
+        found = [(type(node), decl.storage) for node in tree.ext
+                 for decl in (node.decl if isinstance(node, c_ast.FuncDef) else node,)
+                 if decl.name == symbol.c_name]
+        assert found == [(kind, ['static']) for kind in kinds]
 
 
 @pytest.mark.parametrize('source,code', (

@@ -43,6 +43,16 @@ TRAPPING_LIBRARY = '.intel_syntax noprefix\n.text\n' + ''.join('.globl %s\n%s:\n
     'pthread_rwlock_tryrdlock', 'pthread_rwlock_trywrlock', 'pthread_rwlock_unlock', 'pthread_rwlock_wrlock',
 ))
 
+# What _start does first when tests.cpp.static_runtime supplies the thread storage.
+THREAD_POINTER = (
+    "  mov rdi, rsp\n"
+    "  call cpp_test_thread_pointer\n"
+    "  mov rsi, rax\n"
+    "  mov edi, 4098\n"  # ARCH_SET_FS
+    "  mov eax, 158\n"  # arch_prctl
+    "  syscall\n"
+)
+
 
 def unit_ir(source, target=TARGET):
     """The IR of one translation unit, which needs no entry."""
@@ -169,12 +179,7 @@ def compile_host_cpp(
     # source result survives write's use of rax/rcx/r11 in the local stack slot.
     startup = assemble_file(
         ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
-        + ("  mov rdi, rsp\n"
-           "  call cpp_test_thread_pointer\n"
-           "  mov rsi, rax\n"
-           "  mov edi, 4098\n"  # ARCH_SET_FS
-           "  mov eax, 158\n"  # arch_prctl
-           "  syscall\n" if support else "")
+        + (THREAD_POINTER if support else "")
         + "  sub rsp, 16\n"
         + ("  lea rbx, __init_array_start[rip]\n"
            "  lea r12, __init_array_end[rip]\n"

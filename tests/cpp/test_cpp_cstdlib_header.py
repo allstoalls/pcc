@@ -41,8 +41,10 @@ def test_cstdlib_does_not_strip_unsupported_declaration_semantics():
 
 
 def test_cstdlib_has_complete_typed_declarations_not_runtime_implementations():
-    source = preprocess_cpp('#include <cstdlib>\n', target_triple='x86_64-unknown-linux-gnu')
-    parser = CppParser()
+    # The header and the parser must agree on the format of long double.
+    target = 'x86_64-unknown-linux-gnu'
+    source = preprocess_cpp('#include <cstdlib>\n', target_triple=target)
+    parser = CppParser(target)
     parser.parse(source, 'cstdlib-declarations.cpp')
     assert parser.scope.names['strtold'].overloads[0].dtype == 'long double'
     assert parser.scope.names['div'].overloads[0].dtype is parser.scope.names['div_t'].dtype

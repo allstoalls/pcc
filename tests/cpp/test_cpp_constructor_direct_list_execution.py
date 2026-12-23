@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from tests.cpp.sizeof_execution import execute_row_pair
-from tests.cpp.test_cpp_constructor_direct_lists import DEFERRED, INVALID, PROGRAMS
+from tests.cpp.test_cpp_constructor_direct_lists import INVALID, PROGRAMS
 
 
 @pytest.mark.integration
@@ -33,10 +33,3 @@ def syntax_reference(tmp_path, name, source, *, extra_options=()):
 @pytest.mark.parametrize("name,source,code", INVALID, ids=[row[0] for row in INVALID])
 def test_invalid_direct_list_constructor_original_is_rejected_by_reference(name, source, code, tmp_path):
     assert syntax_reference(tmp_path, name, source).returncode != 0
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("name,source,code", DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_deferred_direct_list_constructor_original_is_valid_reference_only(name, source, code, tmp_path):
-    result = syntax_reference(tmp_path, name, source)
-    assert result.returncode == 0, result.stderr

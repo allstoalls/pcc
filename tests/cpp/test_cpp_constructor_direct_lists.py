@@ -104,9 +104,6 @@ INVALID = (
      "int f(){switch(1){case 1:S s{};case 2:return 0;}return 0;}", "cpp.switch-jump-initialization"),
 )
 
-DEFERRED = (
-)
-
 
 @pytest.mark.parametrize("name,units", PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_direct_list_constructor_originals_compile_deterministically(owned_only, name, units):
@@ -144,11 +141,4 @@ def test_invalid_direct_list_constructor_stops_before_emission(name, source, cod
     monkeypatch.setattr(owned_object_emit, "emit_owned_object", forbidden)
     with pytest.raises(CppDiagnostic) as error:
         compile_host_cpp(((name + ".cpp", source),))
-    assert error.value.code == code
-
-
-@pytest.mark.parametrize("name,source,code", DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_deferred_direct_list_constructor_domains_remain_explicit(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
     assert error.value.code == code

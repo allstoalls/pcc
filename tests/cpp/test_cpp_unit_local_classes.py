@@ -9,6 +9,7 @@ must be rejected by both compilers.
 """
 import pytest
 
+from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
@@ -98,6 +99,14 @@ struct Bits {
 struct Mixed { Cell c; int n = 42; Mixed() : c(1) {} };
 int cpp_test_entry() { Bits x; Bits y(10); Cell z{2}; Mixed m; return x.sum() * 2 + y.sum() - 1 + z.v - 2 + (m.n - 42) + (m.c.v - 1); }
 '''),
+    ('objects-of-class-constants', 777, '''
+namespace { struct A { static constexpr int n = 7; static constexpr long m = 5; }; }
+static int read(const int &x) { return x; }
+int cpp_test_entry() {
+    const int *p = &A::n; const long &r = A::m;
+    return *p * 100 + read(A::n) * 10 + int(r) + (p == &A::n) + (&r == &A::m);
+}
+'''),
     ('the-lvalue-of-an-assignment', 42, '''
 int calls; int data[4];
 int *at(int i) { ++calls; return &data[i]; }
@@ -120,13 +129,13 @@ int cpp_test_entry() {
 '''),
 )
 INVALID = (
+    ('namespace{struct A{static constexpr int n=7;};}int main(){int*p=&A::n;return *p;}', 'cpp.invalid-conversion'),
     ('struct T{T(int){}};struct S{T t{1.5};S(){}};', 'cpp.narrowing-conversion'),
     ('struct At{long v;explicit At(long d):v(d){}At(const At&o):v(o.v+1){}};int main(){At b={5};return b.v;}', 'cpp.explicit-copy-list'),
     ('struct At{long v;At(const At&o):v(o.v+1){}At(int,int):v(1){}};int main(){At b{5};return b.v;}', 'cpp.no-viable-overload'),
     ('int main(){const int a=1;int b;(b=2)=a;(a=b);return 0;}', 'cpp.const-assignment'),
 )
 GAPS = (
-    ('namespace{struct A{static constexpr int n=7;};}int main(){const int*p=&A::n;return *p;}', 'cpp.unsupported.static-data-members'),
     ('namespace{struct A{static int n;};int A::n=4;}int main(){return A::n;}', 'cpp.unsupported.static-data-members'),
     ('int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}', 'cpp.unsupported.class-linkage'),
     ('inline int f(){static int n=0;return ++n;}int main(){return f();}', 'cpp.unsupported.static-initialization-analysis'),
@@ -181,3 +190,12 @@ def test_shared_block_constants_have_their_itanium_names():
     tree = CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     shared = [item.name for item in tree.ext if getattr(item, 'definition_linkage', None) == 'external_odr_data']
     assert sorted(shared) == ['_ZZ5tableIiEPKhT_E4zero', '_ZZ7seventhvE1k', '_ZZN5Table2atEiE1t']
+
+
+def test_class_constants_of_an_unnamed_namespace_are_internal():
+    """[basic.link]/4: another unit can define its own object of the same name."""
+    source = dict((name, text) for name, _, text in PROGRAMS)['objects-of-class-constants']
+    tree = CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
+    objects = [item for item in tree.ext if isinstance(item, c_ast.Decl) and item.name
+               and item.name.endswith(('1A1nE', '1A1mE'))]
+    assert objects and all(item.storage == ['static'] for item in objects)

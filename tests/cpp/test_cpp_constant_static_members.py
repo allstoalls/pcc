@@ -3,8 +3,8 @@ explicit specializations.
 
 N4659 [class.static.data], [temp.expl.spec]/5, [dcl.constexpr]/9. NumPy's
 umath_linalg.cpp keeps the constants of each element type in an explicitly
-specialized `numeric_limits`. A constexpr member whose object no definition
-emits can be read but not referred to. GAPS are valid C++17 that stays diagnosed; INVALID must be
+specialized `numeric_limits`. A constexpr member of floating type can be read
+but not referred to. GAPS are valid C++17 that stays diagnosed; INVALID must be
 rejected by both compilers.
 """
 import pytest
@@ -18,6 +18,27 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('conditional-lvalues-of-constants', 111212, r'''
+struct S { static constexpr int x = 1; static constexpr int y = 2; };
+const int *address(bool b) { return &(b ? S::x : S::y); }
+int read(bool b) { const int &r = b ? S::x : S::y; return r; }
+bool same(bool b) { const int &r = b ? S::x : S::y; return &r == (b ? &S::x : &S::y); }
+int cpp_test_entry() {
+    return (address(false) == &S::y) * 20000 + (address(true) == &S::x) * 10000 + same(true) * 40000 + same(false) * 40000
+         + *address(true) * 1000 + *address(false) * 100 + read(true) * 10 + read(false);
+}
+'''),
+    # The conditional is an lvalue, so the reference sees the later store to z.
+    ('conditional-lvalue-of-a-constant-and-an-object', 172, r'''
+struct S { static constexpr int x = 1; };
+int z = 5;
+int read(bool b) { const int &r = b ? S::x : z; z = 7; return r; }
+const int *address(bool b) { return &(b ? S::x : z); }
+int cpp_test_entry() {
+    int constant = read(true); z = 5; int object = read(false);
+    return constant * 100 + object * 10 + (address(false) == &z) + (address(true) == &S::x);
+}
+'''),
     ('integral-template-default', 42, r'''
 #include <cstddef>
 template<typename T> struct Width {
@@ -153,9 +174,6 @@ GAPS = (
     ('template<class T> struct L;\ntemplate<> struct L<int>{static const float x;};\nconstexpr float L<int>::x=1;float g(){return L<int>::x;}', 'cpp.unsupported.static-data-members'),
     ('struct S{static constexpr float x=1.5f;};const float*p=&S::x;', 'cpp.unsupported.static-data-members'),
     ('struct S{static constexpr float x=1.5f;};float f(const float&r){return r;}float g(){return f(S::x);}', 'cpp.unsupported.static-data-members'),
-    ('struct S{static constexpr int x=1;static constexpr int y=2;};const int*g(bool b){return &(b?S::x:S::y);}', 'cpp.unsupported.static-data-members'),
-    ('struct S{static constexpr int x=1;static constexpr int y=2;};int g(bool b){const int&r=b?S::x:S::y;return r;}', 'cpp.unsupported.static-data-members'),
-    ('struct S{static constexpr int x=1;};int z;int g(bool b){const int&r=b?S::x:z;return r;}', 'cpp.unsupported.static-data-members'),
     ('struct T{T(){}int a;};struct S{static T u;};T S::u;', 'cpp.unsupported.static-class-lifetime'),
     ('template<class T>struct L{static int x;};template<>int L<int>::x=2;int g(){return L<int>::x;}', 'cpp.unsupported.class-templates'),
     ('template<class T>struct L{static int x;};template<class T>int L<T>::x=2;int g(){return L<int>::x;}', 'cpp.unsupported.class-templates'),

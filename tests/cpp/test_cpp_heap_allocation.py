@@ -142,7 +142,7 @@ def test_cpp_executables_link_weak_default_allocation_functions():
 
 @pytest.mark.parametrize('source,name', (
     ('void f();void operator delete(void*p)noexcept{f();}', '_ZdlPv'),
-    ('void f();void operator delete[](void*p){if(0)f();}', '_ZdaPv'),
+    ('void f();void operator delete[](void*p){if(p)f();}', '_ZdaPv'),
     ('void f();void operator delete(void*p,unsigned long n)noexcept{f();}', '_ZdlPvm'),
     ('void f();void operator delete[](void*p,unsigned long n)noexcept{f();}', '_ZdaPvm'),
     ('void f();void g()noexcept{f();}', '_Z1gv'),
@@ -151,6 +151,12 @@ def test_exception_from_a_call_in_a_nonthrowing_function_terminates(source, name
     # [basic.stc.dynamic.deallocation]/3: a deallocation function never throws.
     body = _function(unit_ir(source), name)
     assert body.index('@llvm.pcc.unwind.site(i32 -1)') < body.index('@_Z1fv')
+
+
+def test_a_call_in_a_branch_never_taken_needs_no_termination():
+    text = unit_ir('void f();void operator delete[](void*p){if(0)f();}')
+    body = _function(text, '_ZdaPv')
+    assert '@_Z1fv' not in body and '@llvm.pcc.unwind.site' not in body
 
 
 def test_deallocation_function_cannot_be_declared_potentially_throwing():

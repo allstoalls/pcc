@@ -59,8 +59,13 @@ def test_other_dialects_fail_explicitly(argument):
 
 
 def test_cpp_attribute_is_not_silently_erased_by_c_cleanup():
-    with pytest.raises(CppDiagnostic):
-        compile_cpp("[[nodiscard]] int f(){return 1;} int main(){return f();}")
+    # The C++ frontend reads each attribute: it accepts a hint and diagnoses
+    # one that changes the linkage.
+    units = compile_cpp("[[nodiscard]] int f(){return 1;} int main(){return f();}")
+    assert "@_Z1fv(" in units[0][1]
+    with pytest.raises(CppDiagnostic) as error:
+        compile_cpp("[[gnu::weak]] int f(){return 1;} int main(){return f();}")
+    assert error.value.code == "cpp.unsupported.attributes"
 
 
 def test_system_preprocessor_request_is_rejected():

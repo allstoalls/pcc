@@ -130,8 +130,11 @@ EFFECTS = (
     ('default-argument-of-a-later-trivial-member', 'int effect();' + CLOSED_MEMBER +
      'struct T{T(int n=effect()){}};struct O{M first;T last;O(){}~O(){}};', True),
     ('call-in-the-body', 'void effect(){}' + CLOSED_MEMBER + 'struct O{M member;O(){effect();}~O(){}};', True),
+    ('conditional-call-in-the-body', 'void effect();int flag;' + CLOSED_MEMBER +
+     'struct O{M member;O(){if(flag)effect();}~O(){}};', True),
+    # The branch is never taken and not emitted, so nothing in the body throws.
     ('unreachable-call-in-the-body', 'void effect();' + CLOSED_MEMBER +
-     'struct O{M member;O(){if(false)effect();}~O(){}};', True),
+     'struct O{M member;O(){if(false)effect();}~O(){}};', False),
     ('constructor-of-a-local', 'struct Local{Local(){}};' + CLOSED_MEMBER +
      'struct O{M member;O(){Local local;}~O(){}};', True),
     ('destructor-of-a-local-is-noexcept', 'struct Local{~Local(){}};' + CLOSED_MEMBER +

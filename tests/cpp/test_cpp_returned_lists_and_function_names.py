@@ -77,6 +77,15 @@ int cpp_test_entry() {
     return (int)hash;
 }
 '''),
+    ('names-as-template-arguments', 817, r'''
+template <class T> int pointer(T) { return sizeof(T); }
+template <class T> int array(const T &) { return sizeof(T); }
+template <class T> const char *kept(T const name) { return name; }
+int cpp_test_entry() {
+    const char *name = kept(__func__);
+    return pointer(__func__) * 100 + array(__func__) + (name == __func__) + (name[4] == 't');
+}
+'''),
 )
 ADMITTED = (
     'struct E{};\nE f(){return {};}',
@@ -190,7 +199,7 @@ GAPS = (
     ('struct S{operator const char*(){return __func__;}};', 'cpp.unsupported.function-names'),
     ('void f(){static const char*p=__func__;}', 'cpp.unsupported.static-initialization-analysis'),
     ('void f(){static const char*const p[]={__func__,"a"};}', 'cpp.unsupported.static-initialization-analysis'),
-    ('template<class T>int f(T){return sizeof(T);}int g(){return f(__func__);}', 'cpp.unsupported.syntax'),
+    ('template<class T>T f(T x){return x;}const char*g(){return f(__func__);}', 'cpp.unsupported.array-templates'),
 )
 
 

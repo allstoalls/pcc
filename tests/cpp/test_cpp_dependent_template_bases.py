@@ -81,7 +81,7 @@ ADMITTED = (
     'template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{};template<class T>struct Y:X<T>{};int run(){return Y<D>::v;}',
 )
 INVALID = (
-    ('int run(){return __is_base_of(int);}', 'cpp.unsupported.syntax'),
+    ('int run(){return __is_base_of(int);}', 'cpp.template-argument-count'),
     ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D;template<class T>struct X:I<bool,__is_base_of(B,T)>{};int run(){return X<D>::v;}', 'cpp.incomplete-class'),
     ('template<class T>struct A;template<class T>struct B:A<T>{};int run(){B<int> b;return 3;}', 'cpp.incomplete-class'),
     ('template<class T>struct A{private:enum{K=3};};template<class T>struct B:A<T>{};int run(){return B<int>::K;}', 'cpp.member-access'),

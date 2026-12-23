@@ -97,12 +97,16 @@ class ScalarControlFlowTests(unittest.TestCase):
         self.diagnostic("int run(){int not=0;return 0;}", "cpp.unsupported.syntax")
 
     def test_if_else_condition_is_contextually_converted_to_bool(self):
-        ast = self.parse("int run(){if(0.5)return 11;else return 22;}")
-        statement = ast.ext[0].body.block_items[0]
-        self.assertIsInstance(statement, c_ast.If)
-        self.assertEqual(statement.cond.to_type.type.type.names, ["_Bool"])
-        self.assertEqual(statement.iftrue.expr.value, "11")
-        self.assertEqual(statement.iffalse.expr.value, "22")
+        # A constant condition also converts; its dead branch is not emitted.
+        for source, alternative in (
+                ("int run(double x){if(x)return 11;else return 22;}", "22"),
+                ("int run(){if(0.5)return 11;else return 22;}", None)):
+            with self.subTest(source=source):
+                statement = self.parse(source).ext[0].body.block_items[0]
+                self.assertIsInstance(statement, c_ast.If)
+                self.assertEqual(statement.cond.to_type.type.type.names, ["_Bool"])
+                self.assertEqual(statement.iftrue.expr.value, "11")
+                self.assertEqual(statement.iffalse and statement.iffalse.expr.value, alternative)
 
     def test_dangling_else_binds_to_nearest_if(self):
         ast = self.parse("int run(){if(1)if(0)return 11;else return 22;return 33;}")

@@ -103,7 +103,7 @@ int cpp_test_entry() {
         + (s[0] == 'x') + (t[0] == 'q') + (int)wide + (int)table + scale(10) - 5;
 }
 '''),
-    ('noexcept-definitions', 1126, '''
+    ('noexcept-definitions', 1133, '''
 int odd(int n); int calls;
 int even(int n) { return n == 0 ? 1 : odd(n - 1); }
 int guarded(int x) noexcept { ++calls; return even(4) + x; }
@@ -116,9 +116,10 @@ int unknown() noexcept;
 int unknown() noexcept { return guarded(6); }
 int free_to_throw() noexcept(false) { return unknown(); }
 template <int (*F)(int)> int apply(int x) { return F(x); }
+template <class T> T shifted(T x) noexcept { return even(4) + x; }
 int cpp_test_entry() {
     return (Pair{1, 2} < Pair{1, 3}) * 1000 + (swapped(1) == 0x01000000u) * 100 + free_to_throw()
-        + apply<guarded>(10) + calls * 4 + (Pair{2, 0} < Pair{1, 3});
+        + apply<guarded>(10) + calls * 4 + (Pair{2, 0} < Pair{1, 3}) + int(shifted(6.5));
 }
 '''),
 )
@@ -137,7 +138,6 @@ INVALID = (
     ('int f() noexcept;int f(){return 1;}', 'cpp.conflicting-exception-specification'),
 )
 GAPS = (
-    ('int f(int);template<class T>void g(T)noexcept{f(1);}void h(){g(1);}', 'cpp.unsupported.exceptions'),
     ('int f(){constexpr int a[2]={1,2};return a[0];}', 'cpp.unsupported.constexpr-objects'),
     ('int f(){constexpr int a{1};return a;}', 'cpp.unsupported.constexpr-objects'),
     ('struct T{int a;T():a(3){}};int f(){static T t;return t.a;}', 'cpp.unsupported.static-initialization-analysis'),
@@ -191,6 +191,8 @@ def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     ('void(*p)(int);void f()noexcept{p(1);}', True),
     ('int f(int);int g()noexcept{int(*f)(int)=0;return f(1);}int f(int x){return x;}', True),
     ('struct S{int f()noexcept{return 1;}};int g(){S s;return s.f();}', False),
+    ('int f(int);template<class T>void g(T)noexcept{f(1);}void h(){g(1);}', True),
+    ('template<class T>int g(T x)noexcept{return x;}int h(){return g(1);}', False),
 ))
 def test_noexcept_definition_terminates_when_a_callee_throws(source, terminates):
     assert ('@llvm.pcc.unwind.site(i32 -1)' in unit_ir(source)) == terminates

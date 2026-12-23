@@ -157,7 +157,7 @@ class VoidSemaTests(unittest.TestCase):
         generator = CCodeGenerator(pass_ctx=PassContext(target_triple=TARGET))
         generator.generate_code(ast)
         ir = str(generator.module)
-        self.assertIn("define void @_Z1fIiEvT_", ir)
+        self.assertIn("define weak_odr void @_Z1fIiEvT_", ir)
         self.assertIn("call void (i32) @_Z4emiti", ir)
         self.assertIn("ret void", ir)
         self.assertEqual(type(generator.module).__module__, "pcc.ir.ir")

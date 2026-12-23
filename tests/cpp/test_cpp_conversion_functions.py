@@ -214,10 +214,13 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
 
 @pytest.mark.parametrize('source,code', INVALID)
 def test_invalid_conversions_are_rejected(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser().parse(source)
-    if code is not None:
-        assert caught.value.code == code
+    # An empty class can be a parameter only on these two targets, so the host
+    # must not choose the target.
+    for target in ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'):
+        with pytest.raises(CppDiagnostic) as caught:
+            CppParser(target).parse(source)
+        if code is not None:
+            assert caught.value.code == code
 
 
 @pytest.mark.parametrize('source', [row[0] for row in INVALID])

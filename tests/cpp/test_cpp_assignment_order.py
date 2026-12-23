@@ -1,7 +1,8 @@
 """The right operand of an assignment to a class object comes first.
 
 N4659 [expr.ass]/1, [over.match.oper]/2. This also holds for `=` and `+=` that
-call an operator function, whatever the operands do.
+call an operator function, whatever the operands do. INVALID selects no usable
+assignment operator, or misuses the result of one; both compilers reject it.
 """
 import pytest
 
@@ -57,8 +58,16 @@ int cpp_test_entry() { return 42 + check(); }
 '''),
 ]
 INVALID = [
-]
-GAPS = [
+    ('struct S{int v;S&operator=(const S&o){v=o.v;return *this;}};struct T{int v;};void f(S&s,T&t){s=t;}', 'cpp.no-viable-overload'),
+    ('struct S{int v;S&operator+=(const S&o){v+=o.v;return *this;}};struct T{int v;};void f(S&s,T&t){s+=t;}', 'cpp.no-viable-overload'),
+    ('struct S{int v;S&operator=(const S&o){v=o.v;return *this;}};void f(const S&a,S&b){a=b;}', 'cpp.no-viable-overload'),
+    ('struct S{int v;};void f(const S&a,S&b){a=b;}', 'cpp.const-assignment'),
+    ('struct S{const int v;};void f(S&a,S&b){a=b;}', 'cpp.use-of-deleted-function'),
+    ('struct S{int v;S&operator=(S&&o){v=o.v;return *this;}};void f(S&a,S&b){a=b;}', 'cpp.use-of-deleted-function'),
+    ('class S{int v;S&operator=(const S&o){v=o.v;return *this;}};void f(S&a,S&b){a=b;}', 'cpp.member-access'),
+    ('struct S{int v;S&operator+=(long){return *this;}S&operator+=(double){return *this;}};void f(S&s){s+=1;}', 'cpp.ambiguous-overload'),
+    ('struct S{int v;S operator+=(int x){v+=x;return *this;}};void f(S&s){S&r=(s+=1);}', 'cpp.invalid-reference-binding'),
+    ('struct S{int v;void operator+=(int x){v+=x;}};void f(S&s){(s+=1)+=2;}', 'cpp.not-lvalue'),
 ]
 
 
@@ -88,16 +97,16 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source', [source for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
+def test_reference_compiler_rejects_them_too(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
-    assert rejected is not valid, message
+    assert rejected, message

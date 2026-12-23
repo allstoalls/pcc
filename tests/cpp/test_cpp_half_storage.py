@@ -1,9 +1,10 @@
 """`__fp16`, the binary16 storage type of the Arm C Language Extensions.
 
 Every operation promotes it to float. It is a distinct type, mangled `Dh`, and
-takes a floating register as an argument and a result. Reference compilers for
-other targets have no such type, so pcc rejects it there. INVALID must be
-rejected by both compilers.
+takes a floating register as an argument and a result. Other targets have no
+such parameters and results, so pcc rejects the type there and only an arm64
+Darwin host runs the reference programs. INVALID must be rejected by both
+compilers. It uses neither, so every host rejects each program for its own error.
 """
 import pytest
 
@@ -63,8 +64,8 @@ INVALID = (
     ('int f(){__fp16 h{2049};return h;}', 'cpp.narrowing-conversion'),
     ('int f(){__fp16 h{65536};return h;}', 'cpp.narrowing-conversion'),
     ('int f(float a){__fp16 h{a};return h;}', 'cpp.narrowing-conversion'),
-    ('int f(__fp16 h){return h%2;}', 'cpp.invalid-operands'),
-    ('int f(__fp16 h){int a{h};return a;}', 'cpp.narrowing-conversion'),
+    ('int f(){__fp16 h=2;return h%2;}', 'cpp.invalid-operands'),
+    ('int f(){__fp16 h=2;int a{h};return a;}', 'cpp.narrowing-conversion'),
 )
 
 
@@ -82,7 +83,8 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
-@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 

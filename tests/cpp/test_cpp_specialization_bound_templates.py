@@ -95,9 +95,6 @@ INVALID = (
     ('too-many-arguments',
      'template<bool B=true,class T> inline int f(T x){return B;}int g(){return f<false,int,int>(1);}'),
 )
-# Valid C++17 that must stay diagnosed, never miscompiled.
-GAPS = (
-)
 
 
 def units(source):
@@ -134,11 +131,5 @@ def test_invalid_programs_are_rejected(name, source):
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_rejects_them_too(name, source, tmp_path):
-    assert reference_rejects(units(source), tmp_path)
-
-
-@pytest.mark.parametrize('name,source,code', GAPS, ids=[row[0] for row in GAPS])
-def test_unimplemented_forms_stay_diagnosed(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code
+    rejected, message = reference_rejects(units(source), tmp_path)
+    assert rejected, message

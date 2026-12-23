@@ -89,7 +89,8 @@ def test_reference_arithmetic_optional(name, tmp_path):
     ("std::optional<void> p;", "cpp.static-assertion-failed"),
     ("std::optional<int> p; p.value();", "cpp.no-member"),
     ("const std::optional<int> p(8); *p = 1;", "cpp.const-assignment"),
-    ("std::optional<int> p; bool x = p;", "cpp.unsupported.class-values"),
+    # [over.match.conv]/1: the conversion to bool is explicit.
+    ("std::optional<int> p; bool x = p;", "cpp.invalid-conversion"),
 ])
 def test_unsupported_optional_domains_are_diagnosed(body, code):
     source = HEADER + "struct Payload { ~Payload() {} }; void test() {" + body + "}"

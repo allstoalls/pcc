@@ -153,10 +153,12 @@ class CppParserTests(unittest.TestCase):
         self.diagnostic("#include <vector>\nint main(){}", "cpp.unsupported.preprocessor")
         ast = self.parse("int main(){return 0;} namespace n{struct Guard{~Guard();};}")
         self.assertEqual(ast.ext[-1].name, "_ZN1n5GuardD1Ev")
-        ast = self.parse("int main(){return 0;} namespace n{struct Guard{~Guard(){}};}")
-        destructor, = (item for item in ast.ext if isinstance(item, c_ast.FuncDef)
-                       and item.decl.name == "_ZN1n5GuardD1Ev")
-        self.assertEqual(destructor.decl.definition_linkage, "external_odr")
+        unused = "int main(){return 0;} namespace n{struct Guard{~Guard(){}};}"
+        definitions = [[item for item in self.parse(source).ext if isinstance(item, c_ast.FuncDef)
+                        and item.decl.name == "_ZN1n5GuardD1Ev"]
+                       for source in (unused, unused + "void use(){n::Guard guard;}")]
+        self.assertEqual([len(found) for found in definitions], [0, 1])
+        self.assertEqual(definitions[1][0].decl.definition_linkage, "external_odr")
 
     def test_reusing_parser_does_not_retain_prior_names(self):
         parser = CppParser()

@@ -250,7 +250,7 @@ def owned_executable(source, monkeypatch):
         assert first == compile_original()
         obj = emit_owned_object(first[0][1], target)
         assert obj == emit_owned_object(first[0][1], target)
-        return link_main_object(obj, target)
+        return link_main_object(obj, target, (first[0][1],))
 
 
 @pytest.mark.integration

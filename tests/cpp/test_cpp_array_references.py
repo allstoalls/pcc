@@ -10,7 +10,7 @@ import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from tests.cpp.darwin_execution import (
-    REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+    REFERENCE, REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
 
 PROGRAMS = {
@@ -141,9 +141,10 @@ def test_reference_result(name, tmp_path):
 def test_symbol_names_are_those_of_the_reference_compiler(tmp_path):
     source = tmp_path / "names.cpp"
     source.write_text(SIGNATURES)
-    subprocess.run(["clang++", "-std=c++17", "-c", str(source), "-o", str(tmp_path / "names.o")], check=True)
+    subprocess.run([REFERENCE, "-std=c++17", "-c", str(source), "-o", str(tmp_path / "names.o")], check=True)
     listed = subprocess.run(["nm", str(tmp_path / "names.o")], check=True, capture_output=True, text=True).stdout
-    expected = {name for name in re.findall(r"\b_(_Z\w+)", listed)}
+    # Mach-O puts one more underscore in front of every C name than ELF does.
+    expected = {name for name in re.findall(r"\b_?(_Z\w+)", listed)}
     parser = CppParser(TARGET)
     tree = parser.parse(SIGNATURES)
     names = {node.decl.name for node in tree.ext if hasattr(node, "decl")}

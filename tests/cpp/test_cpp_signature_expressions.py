@@ -12,7 +12,8 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
-    REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+    REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_clang_major, reference_rejects, run_owned_cpp,
+    run_reference_cpp,
 )
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -180,7 +181,14 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
-    assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
+    if name == 'partial-ordering-with-a-dependent-default' and reference_clang_major() < 20:
+        # [temp.deduct.type]/1, /4: `Vec<T>` cannot be deduced from `Vec<U, M>`,
+        # because the default 16 / sizeof(U) is not M. Clang before 20 and GCC 13
+        # omit that check, so they find neither template more specialized.
+        rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
+        assert rejected and 'ambiguous' in message, message
+    else:
+        assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
 @pytest.mark.parametrize('source,code', INVALID + GAPS)

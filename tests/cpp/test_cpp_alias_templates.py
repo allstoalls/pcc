@@ -1,8 +1,8 @@
 """Alias templates and classes passed by value through function pointers.
 
 N4659 [temp.alias], [dcl.type.simple]. NumPy's string_ufuncs.cpp declares its
-loop signatures as `template <ENCODING enc> using buffer_method = ...`. GAPS are
-valid C++17 that stays diagnosed; INVALID must be rejected by both compilers.
+loop signatures as `template <ENCODING enc> using buffer_method = ...`.
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -107,8 +107,6 @@ INVALID = (
     ('template <typename T> using P = T *; int main() { P<int> p; p = 5; return 0; }', 'cpp.invalid-conversion'),
     ('enum class E { A }; template <E e> using P = int *; int main() { P<0> p = 0; return p != 0; }', 'cpp.invalid-template-argument'),
 )
-GAPS = (
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -149,15 +147,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

@@ -239,6 +239,7 @@ CLASS_NEGATIVE_CASES = (
     ("class S{int value;};int f(){S s;return s.value;}", "cpp.member-access"),
     ("struct S{protected:int value;};int f(S *p){return p->value;}", "cpp.member-access"),
     ("struct S{};int value();int f(S *p){return p->value;}", "cpp.no-member"),
+    ("struct S{};int f(){S a;bool b=a;return 0;}", "cpp.invalid-conversion"),
     ("struct S{using T=int;};int f(S *p){return p->T;}", "cpp.member-not-value"),
     ("struct S{int value;};int f(){const S s{};s.value=1;return 0;}", "cpp.const-assignment"),
     ("struct S{int value;};int f(const S *p){p->value=1;return 0;}", "cpp.const-assignment"),
@@ -277,7 +278,6 @@ CLASS_UNIMPLEMENTED_CASES = (
     "namespace n{struct S;}using n::S;struct S{int value;};",
     "struct S{~S(){}};int f(S s);",
     "struct S{};int f(){S a;+a;return 0;}",
-    "struct S{};int f(){S a;bool b=a;return 0;}",
     "struct S{};template<class T>T id(T p){return p;}int f(){S a;id(a);return 0;}",
     # Nonempty aggregate case moved unchanged to test_cpp_aggregate_initialization.
     # Results and copies of an empty class are in test_cpp_empty_class_values.

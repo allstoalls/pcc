@@ -40,6 +40,13 @@ def test_redeclarations_preserve_the_canonical_contract():
     assert parser.scope.names['g'].overloads[0] is parser.scope.names['n'].namespace_scope.names['g'].overloads[0]
 
 
+def test_nodiscard_is_accepted_and_is_no_contract():
+    parser = CppParser()
+    parser.parse('[[nodiscard]] int f();')
+    declared = parser.scope.names['f'].overloads[0]
+    assert not declared.noreturn and not declared.nonthrowing
+
+
 @pytest.mark.parametrize('source,code', [
     ('int f() noexcept; int f();', 'cpp.conflicting-exception-specification'),
     ('extern "C" int f() noexcept; namespace n{extern "C" int f();}', 'cpp.conflicting-exception-specification'),
@@ -52,7 +59,6 @@ def test_redeclarations_preserve_the_canonical_contract():
     ('int side(); int f() noexcept(side());', 'cpp.unsupported.exceptions'),
     ('int f() noexcept(1/0);', 'cpp.unsupported.exceptions'),
     ('int f() throw();', 'cpp.unsupported.exceptions'),
-    ('[[nodiscard]] int f();', 'cpp.unsupported.attributes'),
 ])
 def test_contract_conflicts_or_unimplemented_enforcement_are_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

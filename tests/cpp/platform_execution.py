@@ -131,27 +131,35 @@ def linux_arm_executable(objects, entry, *, observe, thread_storage=False):
     )
 
 
-def linux_x86_main_object(data):
+def linux_x86_main_object(data, support=()):
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     from pcc.backend.x86_64_asm_driver import assemble_file
+    from tests.cpp.owned_execution import THREAD_POINTER
 
     startup = assemble_file(
         ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
-        "  call main\n  mov edi,eax\n  mov rax,60\n  syscall\n"
+        + (THREAD_POINTER if support else "")
+        + "  call main\n  mov edi,eax\n  mov rax,60\n  syscall\n"
     )
-    return link_static_executable([startup, parse_relocatable(data)], entry="_start")
+    return link_static_executable(
+        [startup, *(parse_relocatable(obj) for obj in (data, *support))], entry="_start")
 
 
-def link_main_object(data, target):
-    """Link a program defining main, with no extra writes to stdout."""
+def link_main_object(data, target, ir_texts=()):
+    """Link a program defining main, with no extra writes to stdout.
+
+    ``ir_texts`` is its IR, which tells whether it needs the C++ runtime.
+    """
     if target == DARWIN_TARGET:
         from pcc.backend.macho_exec import link_executable
 
-        return link_executable([data])
+        return link_executable([data, *exception_support(ir_texts)])
+    from tests.cpp.static_runtime import runtime_objects
+    support = runtime_objects(target, ir_texts)
     if target == LINUX_ARM_TARGET:
-        return linux_arm_executable((data,), "main", observe=False)
+        return linux_arm_executable((data, *support), "main", observe=False, thread_storage=bool(support))
     if target == LINUX_TARGET:
-        return linux_x86_main_object(data)
+        return linux_x86_main_object(data, support)
     raise ValueError("unsupported C++ test target: " + target)
 
 

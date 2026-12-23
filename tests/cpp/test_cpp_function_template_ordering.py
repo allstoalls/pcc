@@ -3,8 +3,7 @@
 N4659 [temp.deduct.partial], [temp.func.order], [temp.deduct.type]/4,8. NumPy's
 umath_linalg.cpp overloads its helpers by pointer, class template and tag
 arguments. Candidates whose order is not modeled are refused, never guessed.
-GAPS are valid C++17 that stays diagnosed; INVALID must be
-rejected by both compilers.
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -97,8 +96,6 @@ INVALID = (
     ('template<class T> struct B{T v;};\ntemplate<class T> static int f(B<B<T>> *x){return 22;}\nint g(B<const B<int>>*p){return f(p);}', 'cpp.no-viable-overload'),
     ('template<class T> struct B{T v;};\ntemplate<class T> static int f(B<T*const> *x){return 22;}\nint g(B<int*>*p){return f(p);}', 'cpp.no-viable-overload'),
 )
-GAPS = (
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -139,15 +136,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
