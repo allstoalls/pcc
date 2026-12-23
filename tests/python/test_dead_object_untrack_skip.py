@@ -109,7 +109,9 @@ def test_a_leaf_is_freed_in_one_step_unless_that_declines(tag):
     assert finish(0, tag, leaf=0) == ["forget", "weakrefs", "leaf", "note", "dealloc"]
 
 
-@pytest.mark.parametrize("flag", (abi.PY_FLAG_STR_INTERNED, abi.PY_FLAG_GC_TRACKED, 65536))
+@pytest.mark.parametrize("flag", (
+    abi.PY_FLAG_STR_INTERNED, abi.PY_FLAG_STR_OFFSETS, abi.PY_FLAG_GC_TRACKED, 65536,
+))
 def test_a_leaf_with_a_record_elsewhere_is_disposed_as_before(flag):
     assert "leaf" not in finish(flag, abi.PY_TYPE_STR, leaf=1)
     assert finish(flag, abi.PY_TYPE_STR, leaf=1)[-1] == "dealloc"

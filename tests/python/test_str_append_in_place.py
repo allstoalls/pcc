@@ -23,7 +23,8 @@ from tests.python.test_slot_call_lexical_roots import _emit
 
 SOURCE = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_str_accessors.py"
 DATA = abi.PYSTROBJECT_DATA_OFFSET
-OTHER = object()
+# The address of the character offsets of a four-character str.
+OFFSETS = 4096
 
 
 class Str:
@@ -62,7 +63,7 @@ class At:
 
 def runtime(round_up=16, no_memory=False):
     """The functions of py_str_accessors.py over Str objects."""
-    made, raised, generic = [], [], []
+    made, raised, generic, freed = [], [], [], []
 
     def locate(pointer, offset):
         while isinstance(pointer, At):
@@ -88,6 +89,12 @@ def runtime(round_up=16, no_memory=False):
     def retain(value):
         value.fields[abi.PYOBJECTHEADER_REFCOUNT_OFFSET] += 1
 
+    def load(pointer, offset):
+        if pointer == OFFSETS:
+            assert offset == 0
+            return 4
+        return pointer.fields[offset]
+
     def store(pointer, offset, value):
         pointer.fields[offset] = value
 
@@ -106,6 +113,7 @@ def runtime(round_up=16, no_memory=False):
 
     names = {
         "_str_alloc", "_type_of", "_str_append_in_place", "py_str_append_local", "_str_append_publish",
+        "_str_known_cp_len",
     }
     tree = ast.parse(SOURCE.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -122,7 +130,7 @@ def runtime(round_up=16, no_memory=False):
         "load_ptr": lambda slot, offset: slot[0],
         "store_ptr": store_ptr,
         "load_i32": lambda value, offset: value.fields[offset],
-        "load_i64": lambda value, offset: value.fields[offset],
+        "load_i64": load,
         "atomic_load_i64": lambda value, offset, order: value.fields[offset],
         "store_i32": store,
         "store_i64": store,
@@ -140,9 +148,11 @@ def runtime(round_up=16, no_memory=False):
         "py_raise_owned": raised.append,
         "cstr": str,
         "_str_cp_len": lambda value: len(value.text.decode()),
+        "int_to_ptr": lambda address: address,
+        "free": freed.append,
     })
     exec(compile(ast.Module(nodes, type_ignores=[]), str(SOURCE), "exec"), namespace)
-    namespace["made"], namespace["raised"], namespace["generic"] = made, raised, generic
+    namespace.update(made=made, raised=raised, generic=generic, freed=freed)
     return namespace
 
 
@@ -171,6 +181,18 @@ def test_an_unknown_length_stays_unknown():
     status, value, _ = append(left, Str("é".encode(), 64))
     assert status == 0 and value is left
     assert value.fields[abi.PYSTROBJECT_CP_LEN_OFFSET] == -1
+
+
+def test_growth_drops_the_character_offsets_of_the_shorter_text():
+    left = Str(b"left", 256, flags=abi.PY_FLAG_STR_OFFSETS, cp_len=-OFFSETS)
+    status, value, space = append(left, Str(b"right", 64))
+    assert status == 0 and value is left and value.text == b"leftright"
+    assert space["freed"] == [OFFSETS] and value.fields[abi.PYSTROBJECT_CP_LEN_OFFSET] == 9
+    left = Str(b"left", 256, flags=abi.PY_FLAG_STR_OFFSETS, cp_len=-OFFSETS, count=2)
+    status, value, space = append(left, Str(b"right", 64))
+    assert status == 0 and value is not left and not space["freed"]
+    assert value.fields[abi.PYSTROBJECT_CP_LEN_OFFSET] == 9
+    assert left.fields[abi.PYSTROBJECT_CP_LEN_OFFSET] == -OFFSETS
 
 
 @pytest.mark.parametrize("shared", [
