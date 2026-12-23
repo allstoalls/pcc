@@ -128,6 +128,7 @@ CORE_PORT_ABI_USES: dict[str, tuple[str, ...]] = {
         "PYPROPERTYOBJECT_FGET_OFFSET",
         "PYPROPERTYOBJECT_FSET_OFFSET",
         "PYPROPERTYOBJECT_FDEL_OFFSET",
+        "PYPROPERTYOBJECT_DOC_OFFSET",
         "PYPROPERTYOBJECT_SIZE",
         "PYSTATICMETHODOBJECT_FUNC_OFFSET",
     ),
@@ -982,6 +983,7 @@ def test_freestanding_descriptor_slot_visitors_use_generated_layouts():
         "object.property.fget_offset",
         "object.property.fset_offset",
         "object.property.fdel_offset",
+        "object.property.doc_offset",
         "object.classmethod.func_offset",
         "object.staticmethod.func_offset",
     ):

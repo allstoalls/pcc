@@ -73,7 +73,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     ),
     "PyClassMethod": ("name", "func", "name_hash", "name_length"),
     "PyInstanceObject": ("cls", "fields"),
-    "PyPropertyObject": ("fget", "fset", "fdel"),
+    "PyPropertyObject": ("fget", "fset", "fdel", "doc"),
     "PyClassMethodObject": ("func",),
     "PyStaticMethodObject": ("func",),
     "PyVThreadChannelEndpointObject": ("kind", "core", "closed"),
@@ -137,6 +137,7 @@ FLAGS: tuple[str, ...] = (
     "PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS",
     "PY_FLAG_ITER_DICT", "PY_FLAG_ITER_SET", "PY_FLAG_SET_FROZEN",
     "PY_FLAG_EXC_ARGS_TUPLE", "PY_FLAG_STR_INTERNED",
+    "PY_FLAG_PROPERTY_GETTER_DOC",
 )
 
 RUNTIME_ABI_CONSTANTS: tuple[str, ...] = (

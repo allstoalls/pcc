@@ -102,6 +102,7 @@ EXPECTED_OFFSETS = {
     ("PyPropertyObject", "fget"): 16,
     ("PyPropertyObject", "fset"): 24,
     ("PyPropertyObject", "fdel"): 32,
+    ("PyPropertyObject", "doc"): 40,
     ("PyClassMethodObject", "func"): 16,
     ("PyStaticMethodObject", "func"): 16,
 }
@@ -112,7 +113,7 @@ EXPECTED_SIZES = {
     "PyClassObject": 120,
     "PyClassMethod": PYCLASSMETHOD_SIZE,
     "PyInstanceObject": 24,
-    "PyPropertyObject": 40,
+    "PyPropertyObject": 48,
     "PyClassMethodObject": 24,
     "PyStaticMethodObject": 24,
 }

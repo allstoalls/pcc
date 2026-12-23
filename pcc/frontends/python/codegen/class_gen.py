@@ -8035,7 +8035,8 @@ class ClassLowering:
         property's exact callable fields. Earlier aliases retain that earlier
         descriptor; later body expressions observe the replacement.
 
-        ``namespace_methods`` has the root of that property by its name.
+        ``namespace_methods`` has the root of that property by its name; one
+        that an assignment bound is read from the class body.
         Without a ``class_root`` the caller publishes the descriptor.
         """
         parent = self.parent
@@ -8051,16 +8052,22 @@ class ClassLowering:
                 named_roots[role] = root
                 parent._try_err_block = parent._slot_call_cleanup_block(tuple(roots), target)
                 parent._cpy_operand_cleanup_block = parent._try_err_block
+            source_root = None
             if accessor_kind != "getter":
-                source_name = prop_name
+                source = None
                 for decorator in accessor_def.decorators:
                     if (_is_ast_node(decorator, Attr) and decorator.name == accessor_kind
                             and _is_ast_node(decorator.obj, Name)):
-                        source_name = decorator.obj.ident
+                        source = decorator.obj
                         break
-                source_root = namespace_methods.get(source_name)
+                if source is None:
+                    raise L1CodegenError("property accessor replacement requires a property's name")
+                source_root = namespace_methods.get(source.ident)
                 if source_root is None:
-                    raise L1CodegenError("property accessor replacement requires a lexical property owner")
+                    source_root = parent._emit_slot_call_operand(source, "class.property.source")
+                    roots.append(source_root)
+                    parent._try_err_block = parent._slot_call_cleanup_block(tuple(roots), target)
+                    parent._cpy_operand_cleanup_block = parent._try_err_block
                 for role, field in (("getter", "fget"), ("setter", "fset"), ("deleter", "fdel")):
                     if role != accessor_kind:
                         parent._slot_call_runtime_call(
@@ -8087,6 +8094,10 @@ class ClassLowering:
                 result_slot=named_roots["descriptor"], span=accessor_def.span,
             )
             parent._guard_cpy_value_not_null(parent.builder.load(named_roots["descriptor"]))
+            if source_root is not None:
+                parent._slot_call_runtime_call(
+                    "py_property_keep_doc", (named_roots["descriptor"], source_root), span=accessor_def.span,
+                )
             if class_root is not None:
                 status = parent._slot_call_runtime_call(
                     "py_class_setattr_raw", (class_root, named_roots["descriptor"]),

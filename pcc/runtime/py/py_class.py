@@ -79,6 +79,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_MALLOC_ALLOC,
     PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_IMMORTAL,
+    PY_FLAG_PROPERTY_GETTER_DOC,
+    PYPROPERTYOBJECT_DOC_OFFSET,
     PYPROPERTYOBJECT_FDEL_OFFSET,
     PYPROPERTYOBJECT_FGET_OFFSET,
     PYPROPERTYOBJECT_FSET_OFFSET,
@@ -879,12 +881,25 @@ def py_staticmethod_new(func):
 
 @c_abi_export("py_property_new")
 def py_property_new(fget, fset, fdel):
+    return py_property_new_doc(fget, fset, fdel, null())
+
+
+@c_abi_export("py_property_new_doc")
+def py_property_new_doc(fget, fset, fdel, doc):
+    """``property(fget, fset, fdel, doc)``, NEW; NULL and None both leave an
+    argument out.
+
+    Without a doc the property takes its getter's ``__doc__`` here, once,
+    and PY_FLAG_PROPERTY_GETTER_DOC records that it did, as CPython's
+    getter_doc does.
+    """
     descriptor = pcc_gc_alloc(PYPROPERTYOBJECT_SIZE, PY_TYPE_PROPERTY, 0)
     if ptr_is_null(descriptor) != 0:
         return null()
     store_ptr(descriptor, PYPROPERTYOBJECT_FGET_OFFSET, null())
     store_ptr(descriptor, PYPROPERTYOBJECT_FSET_OFFSET, null())
     store_ptr(descriptor, PYPROPERTYOBJECT_FDEL_OFFSET, null())
+    store_ptr(descriptor, PYPROPERTYOBJECT_DOC_OFFSET, null())
     none_obj = global_load_ptr("py_None")
     if ptr_is_null(fget) == 0 and ptr_eq(fget, none_obj) == 0:
         pcc_gc_store_ptr(
@@ -898,8 +913,96 @@ def py_property_new(fget, fset, fdel):
         pcc_gc_store_ptr(
             descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FDEL_OFFSET), fdel
         )
+    doc_slot = ptr_add(descriptor, PYPROPERTYOBJECT_DOC_OFFSET)
+    if ptr_is_null(doc) == 0 and ptr_eq(doc, none_obj) == 0:
+        pcc_gc_store_ptr(descriptor, doc_slot, doc)
     py_gc_track(descriptor)
+    if ptr_is_null(load_ptr(doc_slot, 0)) != 0 and ptr_is_null(fget) == 0 and ptr_eq(fget, none_obj) == 0:
+        found = py_obj_getattr(fget, cstr("__doc__"))
+        if ptr_is_null(found) != 0:
+            # A getter without the attribute has no doc; any other error
+            # fails the call.
+            if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
+                py_decref(descriptor)
+                return null()
+            py_clear_exception()
+        else:
+            if ptr_eq(found, none_obj) == 0:
+                pcc_gc_store_ptr(descriptor, doc_slot, found)
+                atomic_rmw_i32(
+                    "or", descriptor, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_PROPERTY_GETTER_DOC, "relaxed"
+                )
+            py_decref(found)
     return descriptor
+
+
+@c_abi_export("py_property_doc")
+def py_property_doc(descriptor):
+    """``descriptor.__doc__`` of a property, NEW: None when it has none."""
+    out = stack_alloc(C_POINTER_SIZE)
+    if _instance_field_load(descriptor, PYPROPERTYOBJECT_DOC_OFFSET, out) != 0:
+        return null()
+    doc = load_ptr(out, 0)
+    if ptr_is_null(doc) != 0:
+        doc = _object_new_ref(global_load_ptr("py_None"))
+    return doc
+
+
+@c_abi_export("py_property_set_doc")
+def py_property_set_doc(descriptor, value) -> None:
+    """``descriptor.__doc__ = value`` on a property; NULL deletes it, which
+    leaves None, as CPython's object member does."""
+    pcc_gc_store_field_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_DOC_OFFSET), value)
+
+
+@c_abi_export("py_property_keep_doc")
+def py_property_keep_doc(descriptor, source) -> None:
+    """Finish ``descriptor``, which a class body just made from the accessors
+    of ``source`` and one new accessor: it keeps the doc that ``source`` has,
+    unless that was its getter's."""
+    if _member_tag(source) != PY_TYPE_PROPERTY:
+        return
+    if (load_i32(source, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_PROPERTY_GETTER_DOC) != 0:
+        return
+    doc = py_property_doc(source)
+    if ptr_is_null(doc) != 0:
+        return
+    if ptr_eq(doc, global_load_ptr("py_None")) == 0:
+        py_property_set_doc(descriptor, doc)
+        atomic_rmw_i32(
+            "and", descriptor, PYOBJECTHEADER_FLAGS_OFFSET, ~PY_FLAG_PROPERTY_GETTER_DOC, "relaxed"
+        )
+    py_decref(doc)
+
+
+def _property_copy_accessor(old, offset: int, accessor, replaced: int):
+    """The accessor a copy of ``old`` has at ``offset`` (borrowed): the new
+    ``accessor`` at the ``replaced`` offset unless it is None, else the one
+    ``old`` has, which is written once, before the property is shared."""
+    if offset == replaced and ptr_is_null(accessor) == 0 and ptr_eq(accessor, global_load_ptr("py_None")) == 0:
+        return accessor
+    return pcc_gc_load_ptr(old, ptr_add(old, offset))
+
+
+def _property_copy(old, accessor, replaced: int):
+    """``old.getter(accessor)``, ``.setter`` or ``.deleter``, NEW: a property
+    with the accessor at offset ``replaced`` exchanged.
+
+    The copy of a property that took its getter's doc takes the doc of its
+    own getter; any other keeps the doc ``old`` has now.
+    """
+    fget = _property_copy_accessor(old, PYPROPERTYOBJECT_FGET_OFFSET, accessor, replaced)
+    fset = _property_copy_accessor(old, PYPROPERTYOBJECT_FSET_OFFSET, accessor, replaced)
+    fdel = _property_copy_accessor(old, PYPROPERTYOBJECT_FDEL_OFFSET, accessor, replaced)
+    doc = null()
+    if (load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_PROPERTY_GETTER_DOC) == 0 or ptr_is_null(fget) != 0:
+        doc = py_property_doc(old)
+        if ptr_is_null(doc) != 0:
+            return null()
+    copied = py_property_new_doc(fget, fset, fdel, doc)
+    if ptr_is_null(doc) == 0:
+        py_decref(doc)
+    return copied
 
 
 # Each signature component keeps its own counted address lease while the
@@ -3404,15 +3507,28 @@ def _is_builtin_exception_class(cls) -> int:
     return 0
 
 
-def _exception_has_other_new(cls, owner) -> int:
-    """Whether ``cls`` needs the allocator of OSError or MemoryError, which
-    have their own, and ``owner`` is neither."""
+def _exception_other_new(cls, owner):
+    """The class (borrowed) whose ``__new__`` must make a ``cls`` because
+    ``owner``'s cannot, or NULL when it can. OSError and MemoryError have
+    their own allocator, which the classes below them need: the answer is the
+    first one in the MRO that has it from there, and no ``__new__`` of the
+    program's."""
     special = py_exc_builtin_class(14)  # PY_EXC_OSERROR
     if _super_mro_index(cls, special) < 0:
         special = py_exc_builtin_class(19)  # PY_EXC_MEMORYERROR
         if _super_mro_index(cls, special) < 0:
-            return 0
-    return 1 if _super_mro_index(owner, special) < 0 else 0
+            return null()
+    if _super_mro_index(owner, special) >= 0:
+        return null()
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        candidate = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if _super_mro_index(candidate, special) >= 0 and _object_overrides(candidate, cstr("__new__")) == 0:
+            return candidate
+        index = index + 1
+    return special
 
 
 def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -3428,14 +3544,16 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 0)
         elif _super_mro_index(cls, owner) < 0:
             _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 1)
-        elif _exception_has_other_new(cls, owner) != 0:
-            _new_receiver_error(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), cls, 2)
-        elif _is_builtin_exception_class(cls) != 0:
-            result = py_obj_call(cls, positional, null())
         else:
-            result = py_instance_new(cls)
-            if ptr_is_null(result) == 0:
-                result = py_exception_new_args(result, positional)
+            other = _exception_other_new(cls, owner)
+            if ptr_is_null(other) == 0:
+                _new_unsafe_error(owner, cls, other)
+            elif _is_builtin_exception_class(cls) != 0:
+                result = py_obj_call(cls, positional, null())
+            else:
+                result = py_instance_new(cls)
+                if ptr_is_null(result) == 0:
+                    result = py_exception_new_args(result, positional)
     py_decref(positional)
     py_decref(cls)
     py_decref(owner)
@@ -7274,15 +7392,44 @@ def _property_delete_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _property_store_entry(args, cstr("__delete__"), 1)
 
 
+def _property_copy_entry(args: c_ptr, operation, replaced: int) -> c_ptr:
+    # property.getter(fget), property.setter(fset) and property.deleter(fdel).
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _member_call_check(slots, cstr("property"), operation, 1, 1) == 0:
+        accessor = _object_call_arg(slots, 0)
+        result = _property_copy(load_ptr(slots, 0), accessor, replaced)
+        py_decref(accessor)
+    _object_call_release(slots)
+    return result
+
+
+def _property_getter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _property_copy_entry(args, cstr("getter"), PYPROPERTYOBJECT_FGET_OFFSET)
+
+
+def _property_setter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _property_copy_entry(args, cstr("setter"), PYPROPERTYOBJECT_FSET_OFFSET)
+
+
+def _property_deleter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _property_copy_entry(args, cstr("deleter"), PYPROPERTYOBJECT_FDEL_OFFSET)
+
+
 @c_abi_export("py_descriptor_protocol_method")
 def py_descriptor_protocol_method(descriptor, name):
     """``__get__`` of a property, classmethod or staticmethod object, or a
-    property's ``__set__`` and ``__delete__``, bound to ``descriptor``: a new
-    reference, or NULL for any other name."""
+    property's ``__set__``, ``__delete__``, ``getter``, ``setter`` and
+    ``deleter``, bound to ``descriptor``: a new reference, or NULL for any
+    other name."""
     is_get: int = _strs_eq(name, cstr("__get__"))
     is_set: int = _strs_eq(name, cstr("__set__"))
     is_delete: int = _strs_eq(name, cstr("__delete__"))
-    if is_get + is_set + is_delete == 0:
+    is_getter: int = _strs_eq(name, cstr("getter"))
+    is_setter: int = _strs_eq(name, cstr("setter"))
+    is_deleter: int = _strs_eq(name, cstr("deleter"))
+    if is_get + is_set + is_delete + is_getter + is_setter + is_deleter == 0:
         return null()
     if is_get == 0 and load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:
         return null()
@@ -7294,8 +7441,14 @@ def py_descriptor_protocol_method(descriptor, name):
         function = py_func_new_bound(_descriptor_get_entry, captures, cstr("__get__"), null())
     elif is_set != 0:
         function = py_func_new_bound(_property_set_entry, captures, cstr("__set__"), null())
-    else:
+    elif is_delete != 0:
         function = py_func_new_bound(_property_delete_entry, captures, cstr("__delete__"), null())
+    elif is_getter != 0:
+        function = py_func_new_bound(_property_getter_entry, captures, cstr("getter"), null())
+    elif is_setter != 0:
+        function = py_func_new_bound(_property_setter_entry, captures, cstr("setter"), null())
+    else:
+        function = py_func_new_bound(_property_deleter_entry, captures, cstr("deleter"), null())
     py_decref(captures)
     if ptr_is_null(function) != 0:
         return null()
@@ -10339,6 +10492,7 @@ def py_descriptor_dealloc(o) -> None:
         _descriptor_release_slot(o, PYPROPERTYOBJECT_FGET_OFFSET)
         _descriptor_release_slot(o, PYPROPERTYOBJECT_FSET_OFFSET)
         _descriptor_release_slot(o, PYPROPERTYOBJECT_FDEL_OFFSET)
+        _descriptor_release_slot(o, PYPROPERTYOBJECT_DOC_OFFSET)
     elif tag == PY_TYPE_CLASSMETHOD:
         _descriptor_release_slot(o, PYCLASSMETHODOBJECT_FUNC_OFFSET)
     elif tag == PY_TYPE_STATICMETHOD:
@@ -17367,9 +17521,22 @@ def _number_new_type_error(tag: int, cls: c_ptr, subtype: int) -> c_ptr:
     return _new_receiver_error(_number_type_name(tag), cls, subtype)
 
 
+def _new_unsafe_error(owner, cls, other) -> c_ptr:
+    """CPython's error for ``owner.__new__(cls)`` when only the allocator of
+    ``other`` can make a ``cls``."""
+    parts = stack_alloc(6 * C_POINTER_SIZE)
+    store_ptr(parts, 0, load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, C_POINTER_SIZE, cstr(".__new__("))
+    store_ptr(parts, 2 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, 3 * C_POINTER_SIZE, cstr(") is not safe, use "))
+    store_ptr(parts, 4 * C_POINTER_SIZE, load_ptr(other, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, 5 * C_POINTER_SIZE, cstr(".__new__()"))
+    return _super_raise_message(3, parts, 6)
+
+
 def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
     """CPython's errors for the first argument of ``owner.__new__``: 0 is
-    not a type, 1 no subtype of ``owner``, 2 a type with another allocator."""
+    not a type, 1 no subtype of ``owner``."""
     parts = stack_alloc(7 * C_POINTER_SIZE)
     store_ptr(parts, 0, owner)
     if subtype == 0:
@@ -17385,11 +17552,6 @@ def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
     name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
     store_ptr(parts, C_POINTER_SIZE, cstr(".__new__("))
     store_ptr(parts, 2 * C_POINTER_SIZE, name)
-    if subtype == 2:
-        store_ptr(parts, 3 * C_POINTER_SIZE, cstr(") is not safe, use "))
-        store_ptr(parts, 4 * C_POINTER_SIZE, name)
-        store_ptr(parts, 5 * C_POINTER_SIZE, cstr(".__new__()"))
-        return _super_raise_message(3, parts, 6)
     store_ptr(parts, 3 * C_POINTER_SIZE, cstr("): "))
     store_ptr(parts, 4 * C_POINTER_SIZE, name)
     store_ptr(parts, 5 * C_POINTER_SIZE, cstr(" is not a subtype of "))

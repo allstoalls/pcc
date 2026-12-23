@@ -136,6 +136,10 @@ int64_t pcc_platform_socket_peer_text(
  * slot is NULL and with one it holds that argument, as py_exc_new leaves
  * them, so the bit is never set beside a structured payload. */
 #define PY_FLAG_EXC_ARGS_TUPLE 0x200000
+/* Bit 21 on a property object (PY_TYPE_PROPERTY): it was made without a doc
+ * and took its getter's __doc__, so a copy made by getter(), setter() or
+ * deleter() takes the doc of its own getter again. */
+#define PY_FLAG_PROPERTY_GETTER_DOC 0x200000
 /* A class deriving from the builtin list or set: that type object is in its
  * MRO and answers from its native namespace (py_class.py). Bit 25 is a
  * generator role (PY_FLAG_GEN_SOURCE) and free on classes. */
@@ -1232,6 +1236,7 @@ typedef struct {
     PyObject *fget;         /* function or NULL */
     PyObject *fset;         /* function or NULL */
     PyObject *fdel;         /* function or NULL */
+    PyObject *doc;          /* __doc__, or NULL for None */
 } PyPropertyObject;
 
 typedef struct {
