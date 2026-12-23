@@ -11,6 +11,7 @@ exactly (no Mach-O '_'), so a label that spells a C object's symbol reaches
 that object, as with clang; labels anywhere else are explicit gaps.
 """
 import os
+import re
 import shutil
 import subprocess
 
@@ -65,6 +66,18 @@ GAPS = {
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_empty_template_asm_keeps_its_operand_semantics(name):
     assert CEvaluator().evaluate(PROGRAMS[name]) == 42
+
+
+@pytest.mark.parametrize("target", [
+    "arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+])
+def test_asm_label_names_the_same_symbol_in_every_reference(target):
+    source = 'extern int alias __asm("other"); int main(void) { alias += 2; return alias; }'
+    evaluator = CEvaluator(target_triple=target)
+    units = evaluator.compile_translation_units(
+        [TranslationUnit("label.c", "label.c", source)], base_dir=".", jobs=1)
+    text = evaluator._self_backend_asm_text(units)
+    assert re.search(r"\bother\b", text) and "raw_symbol" not in text
 
 
 def test_empty_file_scope_asm_has_no_effect():

@@ -79,6 +79,7 @@ from .self_backend_target_match import is_x86_64_linux_triple
 from .self_backend_terminator_dispatch import emit_terminator_dispatch
 from .self_backend_value_arena import CompilerInt2
 from .self_backend_x86_64_linux_data import (
+    asm_symbol,
     emit_globals,
     validate_x86_tls_global,
     validate_x86_tls_globals,
@@ -89,7 +90,7 @@ from .x86_64_frame_registers import (
     keep_frame_slots_in_registers,
 )
 from .x86_64_register_copies import retarget_and_forward_register_copies
-from .x86_64_symbol_names import assembly_symbol_name, object_symbol_name
+from .x86_64_symbol_names import object_symbol_name
 
 _WINDOWS_ABI = False
 _PIC_OBJECT = False
@@ -504,9 +505,7 @@ def _thread_x86_jumps(lines: list[str]) -> list[str]:
 
 
 def _asm_symbol(name: str) -> str:
-    if name in _MODULE_SYMBOLS.internal_symbols:
-        return f"{_MODULE_SYMBOLS.internal_prefix}{name}"
-    return assembly_symbol_name(name)
+    return asm_symbol(name, _MODULE_SYMBOLS)
 
 
 def _stack_map_identity(name: str) -> str:

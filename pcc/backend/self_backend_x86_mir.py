@@ -279,8 +279,9 @@ def _instruction_hints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, fi
             if register >= 0 and argument.second >= 0:
                 hints.append((argument.second, register))
     elif metadata.first == SYSCALL6:
+        block: CompilerInt4 = kernel.block_fact(block_id)
         _name, arguments = _interned_operands(
-            kernel.instruction_data_by_id(kernel.block_fact(block_id).first + position, block_id, position))
+            kernel.instruction_data_by_id(block.first + position, block_id, position))
         for name, register in zip(arguments, fixed, strict=True):
             value = kernel.value_id(name)
             if value >= 0:
