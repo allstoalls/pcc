@@ -12,8 +12,34 @@ from pcc.extern import c_int64, c_obj, c_str, extern
 _frozen_instance_error_class = extern("py_frozen_instance_error_class", (), c_obj)
 _freeze_fields = extern("py_class_freeze_fields", (c_obj, c_str), c_int64)
 
-# The class the runtime raises for a store to a frozen dataclass.
-FrozenInstanceError = _frozen_instance_error_class()
+try:
+    # The class the runtime raises for a store to a frozen dataclass.
+    FrozenInstanceError = _frozen_instance_error_class()
+    _HAS_RUNTIME = True
+except NotImplementedError:
+    # CPython runs this file as the source-level reference, without a runtime.
+    FrozenInstanceError = type("FrozenInstanceError", (AttributeError,), {})
+    _HAS_RUNTIME = False
+
+
+def _freeze(cls, names):
+    """Refuse stores and deletes of the fields ``names`` on instances of cls."""
+    if _HAS_RUNTIME:
+        _freeze_fields(cls, " " + "".join([name + " " for name in names]))
+        return
+
+    def __setattr__(self, name, value):
+        if type(self) is cls or name in names:
+            raise FrozenInstanceError("cannot assign to field " + repr(name))
+        super(cls, self).__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if type(self) is cls or name in names:
+            raise FrozenInstanceError("cannot delete field " + repr(name))
+        super(cls, self).__delattr__(name)
+
+    cls.__setattr__ = __setattr__
+    cls.__delattr__ = __delattr__
 
 
 class _MissingType:
@@ -269,7 +295,7 @@ def dataclass(
         setattr(cls, "__hash__", __hash__)
 
     if frozen:
-        _freeze_fields(cls, " " + "".join([item.name + " " for item in field_items if not item._init_var]))
+        _freeze(cls, [item.name for item in field_items if not item._init_var])
 
     return cls
 

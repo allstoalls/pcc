@@ -29,6 +29,35 @@ def test_dataclasses_no_exec_defaults_asdict_replace_make():
     assert c.a == 1 and c.b == 3
 
 
+def test_a_frozen_dataclass_refuses_stores_without_the_runtime():
+    import dataclasses as reference
+
+    def outcomes(module):
+        @module.dataclass(frozen=True)
+        class Point:
+            x: int = 1
+
+        class Open(Point):
+            pass
+
+        results = []
+        for action in (
+            lambda: Point().x,
+            lambda: setattr(Point(), "x", 2),
+            lambda: delattr(Point(), "x"),
+            lambda: setattr(Point(), "y", 2),
+            lambda: setattr(Open(), "x", 2),
+            lambda: setattr(Open(), "y", 2),
+        ):
+            try:
+                results.append(action())
+            except module.FrozenInstanceError as error:
+                results.append((type(error).__name__, str(error)))
+        return results
+
+    assert outcomes(dataclasses) == outcomes(reference)
+
+
 def test_functools_wraps_lru_cache_cached_property_total_ordering_cmp_to_key():
     def original(x):
         "doc"
