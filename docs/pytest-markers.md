@@ -11,30 +11,38 @@ checks, and **both complete pytest marker groups on all four native platforms**:
 | Windows x86-64 | `windows-2022` | PE32+ AMD64 |
 
 On push and pull request, each platform runs `-m 'not integration' tests` in
-six jobs and `-m integration tests` in one, so `pytest-markers` has 28 jobs.
-All are actual pytest execution, using the unchanged `pyproject.toml` default
-`-n 6 --dist=loadgroup`. There is no separate `workflow_run` consumer, no
-second dispatch, and no latest-master condition that discards an older run
-when a peer advances the branch. Changes anywhere under `tests/` also trigger
-this unified workflow.
+six jobs, `-m integration tests` in eight, and the GC pressure tests in one, so
+`pytest-markers` has 60 jobs. All are actual pytest execution, using the
+unchanged `pyproject.toml` default `-n 6 --dist=loadgroup`. There is no separate
+`workflow_run` consumer, no second dispatch, and no latest-master condition that
+discards an older run when a peer advances the branch. Changes anywhere under
+`tests/` also trigger this unified workflow.
 
-## Six jobs for the ordinary tests
+## How the tests are divided
 
-The whole tree has about 84,000 ordinary tests. Collecting it takes about
-800 MiB in each of the six workers, which alone exceeds the 4 GiB macOS limit,
-and one 2,400 s job finished about 3,100 of them. `scripts/ci_pytest_shards.py`
-therefore gives every test file to one of six jobs. The division depends only
-on the checkout. Measured times of the slowest files balance the jobs; a stale
-time cannot drop a test. A job collects only its own files, keeps running after
-a failure, and has the 2,400 s limit to itself.
+The whole tree has about 84,000 ordinary and 13,800 integration tests.
+Collecting it takes about 800 MiB in each of the six workers, which alone
+exceeds the 4 GiB macOS limit, and neither group fits one job's time limit.
+`scripts/ci_pytest_shards.py` therefore gives every test file to one job of each
+group. The division depends only on the checkout. Measured times of the slowest
+files balance the jobs; a stale time cannot drop a test. A job collects only its
+own files, keeps running after a failure, and has its time limit to itself.
+
+`scripts/ci_bootstrap_partition.py` names two sets of integration tests that
+have a job of their own on every platform:
+
+* The bootstrap owner builds Stage2 and Stage3 in the producer job. The two
+  stages share the whole 3,600 s limit.
+* The pressure owner builds a runtime archive that collects at every third
+  allocation, and runs six programs with it, one per collector configuration.
 
 No host can run every test. A job passes when all tests that its host can run
 pass, and it records the others. The `pytest-coverage` job then reads the raw
-reports of all 24 jobs and of the source lanes. It requires every ordinary test
-to pass on at least one platform or in one source lane. A test that passed
-nowhere fails the check unless `NOT_RUN_IN_CI` in `scripts/ci_pytest_coverage.py`
-names it with a reason, such as a physical Metal GPU. Skips and expected
-failures do not count as passes.
+reports of all these jobs and of the source lanes. It requires every test to
+pass on at least one platform or in one source lane, and both owners to pass on
+every platform. A test that passed nowhere fails the check unless
+`NOT_RUN_IN_CI` in `scripts/ci_pytest_coverage.py` names it with a reason, such
+as a physical Metal GPU. Skips and expected failures do not count as passes.
 
 ## One Stage1 build, source-bound artifacts
 
@@ -73,24 +81,24 @@ The default is `full_chain=false`, `pytest_selection=both`. In this mode:
 
 * Producer jobs build Stage1 once. Linux/Windows retain their five-GC native
   canaries; macOS retains its original native publish barrier.
-* Each platform's **integration pytest job** executes the selected
-  `test_pcc_bootstrap_full_gc0.py` through `gc4.py` bodies. Those bodies own the
-  real Stage2/Stage3 builds, native checks and raw-byte fixed-point assertions.
+* Each producer job then runs the bootstrap owner,
+  `test_pcc_bootstrap_full_gc0.py`. It owns the real Stage2/Stage3 builds,
+  native checks and raw-byte fixed-point assertions.
   Reusing Stage1 is not fixed-point evidence. An interrupted or timed-out chain
   is not a pass.
 
 The existing manual producer-owned full-chain route remains available, but
-requires the explicit combination `full_chain=true`,
-`pytest_selection=not integration`. That mode runs the existing Linux/Windows
-producer `--full-chain` five-GC Stage2/Stage3 validation, all four non-integration
-pytest jobs, and **one mandatory macOS integration pytest job**. The latter is
-macOS's sole real Stage2/Stage3/fixed-point owner; its producer still builds only
-Stage1. The configuration log and input descriptions explicitly identify this
-exception to the non-integration subset, so no platform silently loses its
-fixed-point owner. This mode does not claim complete Linux/Windows integration
-pytest coverage. Combining `full_chain=true` with `both` or `integration` fails
-the configuration job before any heavy job starts, rather than executing the
-Linux/Windows Stage2/Stage3 chains twice or silently dropping tests.
+requires the explicit combination `full_chain=true`, `pytest_selection=not
+integration`. That mode runs the existing Linux/Windows producer `--full-chain`
+five-GC Stage2/Stage3 validation, the non-integration pytest jobs of all
+platforms, and the macOS integration jobs. The macOS producer builds only Stage1
+and then runs macOS's sole Stage2/Stage3 fixed-point owner. The configuration
+log and input descriptions explicitly identify this exception to the
+non-integration subset, so no platform silently loses its fixed-point owner.
+This mode does not claim complete Linux/Windows integration pytest coverage.
+Combining `full_chain=true` with `both` or `integration` fails the configuration
+job before any heavy job starts, rather than executing the Linux/Windows
+Stage2/Stage3 chains twice or silently dropping tests.
 
 A normal manual unified run can choose `both` (default), `integration`, or
 `not integration` while leaving `full_chain=false`. For example, the explicit
@@ -106,7 +114,7 @@ active CI run.
 
 ## Limits and honest results
 
-The integration remainder also runs the unchanged WeakSet regression programs
+The integration group also runs the unchanged WeakSet regression programs
 with explicit host pcc0 and admitted native pcc1 owners. A fresh CPython process
 owns pcc0 so pytest's native API routing cannot relabel it. Both owners use the
 admitted threaded runtime, default Python IR passes, all five collectors and
@@ -117,8 +125,8 @@ logs and host implementation identity are retained under `weakset-owners/`.
 This supplemental coverage is execution-pending until CI runs it; source
 review and harness unit tests are not native semantic acceptance.
 
-Each job has its own watchdog allowance: 2400 seconds for each of the six
-ordinary jobs and 3600 seconds for integration. Linux/Windows retain the
+Each job has its own watchdog allowance: 2400 seconds for an ordinary job and
+3600 seconds for an integration job. Linux/Windows retain the
 16 GiB tree ceiling. macOS uses the existing observed-memory admission with a
 4 GiB ceiling, 2 GiB floor and 512 MiB reserve, never rounding a low observation
 up. Windows uses the real Job Object watchdog; POSIX uses the existing sampled
@@ -135,8 +143,8 @@ as explicit inventory gaps, not universal coverage.
 All six workers record their full matching inventory and actual selection.
 Live phase reports, JUnit, guard logs and terminal receipts distinguish actual
 passes, failures, unexecuted fail-fast tails, deselections, skips and xfails.
-`PASS_WITH_GAPS` is not a whole-suite or all-hardware pass; for the ordinary
-tests `pytest-coverage` decides whether the gaps are covered. A local contract test
+`PASS_WITH_GAPS` is not a whole-suite or all-hardware pass; `pytest-coverage`
+decides whether the gaps are covered. A local contract test
 or miniature six-worker test is not native four-platform qualification.
 
 The frozen `85b0e08c` research comparison source remains checked out separately

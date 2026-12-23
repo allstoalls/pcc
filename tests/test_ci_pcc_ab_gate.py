@@ -177,7 +177,7 @@ def test_limits_are_not_widened_and_partial_evidence_is_retained():
     assert 'PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES: "2147483648"' in original
     assert 'PCC_BOOTSTRAP_HOST_MEMORY_RESERVE_BYTES: "536870912"' in original
     assert "--partition bootstrap --in-place" in original
-    assert "--partition remainder --owner-report" in workflow_job("pytest-markers")
+    assert "--partition ${{ matrix.partition }}" in workflow_job("pytest-markers")
 
 
 def arm():
@@ -318,7 +318,8 @@ def test_whole_source_plan_cannot_be_a_scope_label_only():
     plan = dict(legacy=True, full_chain=False, domains=sorted(gate.DOMAINS),
                 matrix=dict(include=[dict(domain=d, lane=l) for d in sorted(gate.DOMAINS) for l in sorted(gate.LANES)]),
                 matrix_platform=dict(include=[]))
-    assert "Complete pytest / macos-arm64 / integration" in gate.expected_jobs(plan)
+    assert {"Complete pytest / macos-arm64 / integration / 8/8", "Complete pytest / macos-arm64 / integration / pressure",
+            "Complete pytest / windows-x86_64 / not integration / 6/6"} <= gate.expected_jobs(plan)
     assert "Linux x86_64 owned ELF and Clang++ reference" in gate.expected_jobs(plan)
     assert "Linux x86_64 owned ELF and G++ reference" not in gate.expected_jobs(plan)
     plan["matrix"]["include"].pop()
@@ -395,6 +396,8 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert 'TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}' in markers
     from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
+    from scripts.ci_pytest_shards import SHARD_COUNTS
+    assert gate.SHARD_COUNTS == SHARD_COUNTS
     assert 'len(inventories) == 6' in markers
 
 

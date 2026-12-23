@@ -135,7 +135,7 @@ def run_case(tmp_path, runtime, owner, program_name, program, cases):
                    "PCC_TEST_NO_NATIVE_PROVISIONING", "PCC_RUNTIME_CC", "PCC_HOST_PYTHON",
                    "PCC_HOST_PCC", "PCC_TEST_COMPILER", "PCC_CURRENT_PCC1", "PCC_PYTHON_IR_PASSES")},
                "runs": [], "compile_timeout_s": 400,
-               "guard": "existing complete-marker process-tree guard and remaining integration budget"}
+               "guard": "existing complete-marker process-tree guard and integration limit"}
     save(directory / "receipt.json", receipt)
     compile_finished = False
     try:

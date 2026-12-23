@@ -1940,6 +1940,7 @@ def assert_workflow_marker_permissions(text):
         "source-platform-coverage": "      contents: read\n      actions: read\n",
         "numpy-private-config-frontier": "      contents: read\n      actions: read\n",
         "pytest-markers": "      contents: read\n      actions: read\n",
+        "pytest-coverage": "      contents: read\n      actions: read\n",
         "pcc-ab-qualification": "      contents: read\n",
         "pcc-compile-ab": "      contents: read\n      actions: read\n",
     }
@@ -1987,6 +1988,7 @@ def assert_workflow_job_budgets(text):
         "other-platform-native-wheel": 360,
         "pcc1-package-parity": 200,
         "pytest-markers": 80,
+        "pytest-coverage": 15,
         "cpp17": 15,
         "pcc-ab-qualification": 5,
         "pcc-compile-ab": 200,
@@ -2197,38 +2199,42 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         # Only aggregate evidence downloads may fail before reconciliation.
         # Test execution and the final coverage verdict must still fail closed.
         assert "max-parallel:" not in workflow
-        before, coverage = workflow.split("\n  source-platform-coverage:\n", 1)
-        coverage, after = coverage.split("\n  numpy-source-frontier:\n", 1)
-        assert "continue-on-error:" not in before + after
-        allowed = {
-            "Download authoritative exact-source plan",
-            "Download every source producer without merging directories",
+        owners = {
+            "source-platform-coverage": (
+                {"Download authoritative exact-source plan", "Download every source producer without merging directories"},
+                "Fail closed on unresolved source-platform coverage\n"
+                "        if: always()\n"
+                "        run: python scripts/ci_validation_coverage.py "
+                '--plan "$RUNNER_TEMP/source-coverage-plan/validation-plan.json" '
+                '--artifacts "$RUNNER_TEMP/source-coverage-artifacts" '
+                '--out "$RUNNER_TEMP/source-coverage.json"\n'),
+            "pytest-coverage": (
+                {"Download the pytest reports", "Download the Stage2 and Stage3 owner reports",
+                 "Download the source lane reports"},
+                "Require a real pass for every test\n"
+                "        env:\n"
+                "          PYTEST_MARKERS: ${{ needs.ci-plan.outputs.markers }}\n"
+                '        run: python scripts/ci_pytest_coverage.py --markers "$PYTEST_MARKERS" '
+                '--artifacts "$RUNNER_TEMP/pytest-coverage" --out "$RUNNER_TEMP/pytest-coverage.json"\n'),
         }
-        steps = re.split(r"(?m)^      - name: ", coverage)
-        assert "continue-on-error:" not in steps[0]
-        downloads = set()
-        verdict = None
-        for step in steps[1:]:
-            name = step.splitlines()[0]
-            if "continue-on-error:" in step:
-                assert name in allowed and name not in downloads
-                assert step.count("continue-on-error:") == 1
-                assert "\n        continue-on-error: true\n" in step
-                assert "\n        uses: actions/download-artifact@v7\n" in step
-                assert not re.search(r"(?m)^        run:", step)
-                downloads.add(name)
-            if name == "Fail closed on unresolved source-platform coverage":
-                assert verdict is None
-                verdict = step
-        assert downloads == allowed
-        assert verdict == (
-            "Fail closed on unresolved source-platform coverage\n"
-            "        if: always()\n"
-            "        run: python scripts/ci_validation_coverage.py "
-            '--plan "$RUNNER_TEMP/source-coverage-plan/validation-plan.json" '
-            '--artifacts "$RUNNER_TEMP/source-coverage-artifacts" '
-            '--out "$RUNNER_TEMP/source-coverage.json"\n'
-        )
+        for owner, (allowed, verdict) in owners.items():
+            body = workflow_job(workflow, owner)
+            workflow = workflow.replace(body, "")
+            steps = re.split(r"(?m)^      - (?:name: )?", body)
+            assert "continue-on-error:" not in steps[0]
+            downloads = set()
+            for step in steps[1:]:
+                name = step.splitlines()[0]
+                if "continue-on-error:" in step:
+                    assert name in allowed and name not in downloads
+                    assert step.count("continue-on-error:") == 1
+                    assert "\n        continue-on-error: true\n" in step
+                    assert "\n        uses: actions/download-artifact@v7\n" in step
+                    assert not re.search(r"(?m)^        run:", step)
+                    downloads.add(name)
+            assert downloads == allowed
+            assert steps.count(verdict) == 1
+        assert "continue-on-error:" not in workflow
 
     require_fail_closed_error_policy(text)
     # Keep negative controls in this existing node: no host-census drift.

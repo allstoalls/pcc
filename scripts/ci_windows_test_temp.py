@@ -19,8 +19,7 @@ from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMP_ENV = "PCC_CI_WINDOWS_TEST_TEMP_ROOT"
-SCOPES = {"prior": ("single",), "marker": ("single",),
-          "remainder": ("pressure", "ordinary")}
+SCOPES = {"prior": ("single",), "marker": ("single",), "pressure": ("pressure",)}
 MARKER_REPORTS = {"receipt.json", "command.json", "result.json", "samples.tsv",
                   "target.stdout", "target.stderr", "live.jsonl", "pcc1-routing.jsonl",
                   "junit.xml", "configuration.json"}
@@ -48,7 +47,7 @@ def _json(path, value):
 
 
 def _fixture_path(owner, scope):
-    if scope not in ("single", "pressure", "ordinary"):
+    if scope not in ("single", "pressure"):
         raise ValueError("unknown Windows fixture scope")
     return owner / scope / "tmp"
 
@@ -107,18 +106,18 @@ def _replace_basetemp(command, path):
     return command
 
 
-def phase_command(command, phase):
-    """Only a guarded remainder owner may supply a phase fixture root."""
+def pressure_command(command):
+    """Only the guarded pressure owner may supply this fixture root."""
     if TEMP_ENV not in os.environ:
         return command
-    if sys.platform != "win32" or phase not in ("pressure", "ordinary"):
+    if sys.platform != "win32":
         raise ValueError("unexpected Windows fixture owner environment")
     owner = Path(os.environ[TEMP_ENV])
     if not owner.is_absolute():
         raise ValueError("Windows fixture owner must be absolute")
     _plain(owner, directory=True)
-    _plain(owner / phase, directory=True)
-    return _replace_basetemp(command, _fixture_path(owner, phase))
+    _plain(owner / "pressure", directory=True)
+    return _replace_basetemp(command, _fixture_path(owner, "pressure"))
 
 
 def _retained(relative, policy):
@@ -190,7 +189,7 @@ def owner(directory, policy, command):
         root = Path(temporary.name).resolve(strict=True)
         _plain(root, directory=True)
         actual = (_replace_basetemp(command, _fixture_path(root, "single"))
-                  if policy != "remainder" else list(command))
+                  if policy != "pressure" else list(command))
         wrapped = [sys.executable, str(ROOT / "scripts/ci_windows_test_temp.py"),
                    policy, str(root), str(evidence / "receipt.json"), "--", *actual]
         primary = None
@@ -257,7 +256,7 @@ def main(argv=None):
             error.add_note("Windows capability failure receipt write failed: " + str(receipt_error))
         raise
     env = dict(os.environ)
-    if policy == "remainder":
+    if policy == "pressure":
         env[TEMP_ENV] = str(root)
     else:
         command = argv[4:]

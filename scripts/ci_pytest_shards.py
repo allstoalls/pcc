@@ -1,7 +1,7 @@
-"""Divide the complete ordinary pytest selection between parallel CI jobs.
+"""Divide each complete pytest marker group between parallel CI jobs.
 
 Collecting the whole tests tree takes about 800 MiB in each of the six
-workers, and the tests need far more than one job's time limit. Each job
+workers, and each group needs far more than one job's time limit. Each job
 therefore collects and runs its own files. The division depends only on the
 checkout, so every job computes the same one, and no file can belong to none.
 """
@@ -12,13 +12,12 @@ import os
 from pathlib import Path
 import re
 
-SHARD_COUNT = 6
+SHARD_COUNTS = {"not integration": 6, "integration": 8}
 FILE_PATTERNS = ("test_*.py", "*_test.py")  # pytest's python_files default
-DEFAULT_SECONDS = 3
 
-# Seconds of setup, call and teardown per file, from validation run 50995554003.
-# They only balance the jobs. A missing or stale number cannot drop a test.
-MEASURED_SECONDS = {
+# Seconds of setup, call and teardown per file. They only balance the jobs. A
+# missing or stale number cannot drop a test.
+ORDINARY_SECONDS = {  # validation run 50995554003
     "tests/c/test_errno_link_ownership.py": 147,
     "tests/c/test_self_backend.py": 1726,
     "tests/c/test_zlib.py": 2244,
@@ -43,6 +42,25 @@ MEASURED_SECONDS = {
     "tests/test_ci_worker_size_prior_gate.py": 101,
     "tests/test_xdist_cpu_budget.py": 100,
 }
+INTEGRATION_SECONDS = {  # validation run 51160011679; the two torture files are estimates
+    "tests/c/test_gcc_torture_execute.py": 1500,
+    "tests/c/test_gcc_torture_self.py": 1500,
+    "tests/integration/test_nginx.py": 68,
+    "tests/integration/test_sqlite.py": 98,
+    "tests/python/test_bound_find_protocol.py": 79,
+    "tests/python/test_boxed_int_return_owners.py": 2045,
+    "tests/python/test_ci_weakset_owners.py": 100,
+    "tests/python/test_dict_method_result_ownership.py": 79,
+    "tests/python/test_direct_boxed_int_accessor_owner_audit.py": 1009,
+    "tests/python/test_exact_int_container_bitsets.py": 74,
+    "tests/python/test_linux_aarch64_worker_transport.py": 79,
+    "tests/python/test_native_object_fastpath.py": 283,
+    "tests/python/test_runtime_abi_chunking.py": 52,
+    "tests/python/test_slot_call_exception_cleanup.py": 422,
+    "tests/python/test_threading_mixed_waiters.py": 1802,
+    "tests/python/test_worker_size_prior_processes.py": 448,
+}
+MEASURED = {"not integration": (ORDINARY_SECONDS, 3), "integration": (INTEGRATION_SECONDS, 15)}
 
 
 def require(condition, message):
@@ -50,13 +68,12 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def parse_shard(text):
+def parse_shard(text, marker):
     """``2/6`` is the second of six jobs."""
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text or "")
-    require(match is not None, "invalid pytest shard")
-    index, count = int(match[1]), int(match[2])
-    require(index <= count, "invalid pytest shard")
-    return index, count
+    require(match is not None and int(match[2]) == SHARD_COUNTS[marker]
+            and int(match[1]) <= SHARD_COUNTS[marker], "invalid pytest shard")
+    return int(match[1])
 
 
 def is_test_file(name):
@@ -74,31 +91,30 @@ def test_files(root):
     return sorted(rows)
 
 
-def assign(files, count):
+def assign(files, marker):
     """Give the longest remaining file to the least loaded job."""
-    require(count > 0 and len(set(files)) == len(files), "invalid pytest shard input")
-    loads = [0] * count
-    shards = [[] for _ in range(count)]
-    for path in sorted(files, key=lambda path: (-MEASURED_SECONDS.get(path, DEFAULT_SECONDS), path)):
-        target = min(range(count), key=lambda index: (loads[index], index))
-        loads[target] += MEASURED_SECONDS.get(path, DEFAULT_SECONDS)
+    require(len(set(files)) == len(files), "invalid pytest shard input")
+    measured, default = MEASURED[marker]
+    loads = [0] * SHARD_COUNTS[marker]
+    shards = [[] for _ in loads]
+    for path in sorted(files, key=lambda path: (-measured.get(path, default), path)):
+        target = min(range(len(loads)), key=lambda index: (loads[index], index))
+        loads[target] += measured.get(path, default)
         shards[target].append(path)
     return [sorted(paths) for paths in shards]
 
 
-def shard_files(root, shard):
-    index, count = parse_shard(shard)
-    return assign(test_files(root), count)[index - 1]
+def shard_files(root, shard, marker):
+    return assign(test_files(root), marker)[parse_shard(shard, marker) - 1]
 
 
 class ShardCollection:
     """Skip the files of other jobs before pytest imports them."""
 
-    def __init__(self, root, shard):
+    def __init__(self, root, shard, marker):
         self.root = Path(root).resolve()
-        self.shard = shard
         self.known = set(test_files(self.root))
-        self.owned = set(shard_files(self.root, shard))
+        self.owned = set(shard_files(self.root, shard, marker))
 
     def pytest_ignore_collect(self, collection_path):
         path = Path(collection_path)

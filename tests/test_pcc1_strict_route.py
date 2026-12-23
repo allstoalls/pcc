@@ -446,7 +446,7 @@ def test_actual_marker_run_binds_admitted_paths_and_refuses_gaps(tmp_path, monke
         assert env["PCC_RUNTIME_ARCHIVE"] == str(runtime)
         assert env["PCC_CI_STAGE1_MANIFEST_SHA256"] == gate.digest(manifest_path)
         assert env["PCC_TEST_COMPILER_LOG"] == str(directory / "pcc1-routing.jsonl")
-        assert options["timeout"] == 3600 and options["partition"] == "bootstrap"
+        assert options == {"partition": "bootstrap"}
         (directory / "result.json").write_text("{}")
     monkeypatch.setattr(gate, "ROOT", root)
     monkeypatch.setattr(gate, "host_platform", lambda: "macos-arm64")
@@ -460,7 +460,7 @@ def test_actual_marker_run_binds_admitted_paths_and_refuses_gaps(tmp_path, monke
     monkeypatch.setattr(os, "environ", dict(os.environ))
     os.environ.pop("PCC_TEST_COMPILER", None)
     args = SimpleNamespace(partition="bootstrap", marker="integration", in_place=True,
-                           owner_report=None, platform="macos-arm64", bundle=bundle,
+                           platform="macos-arm64", bundle=bundle,
                            research_source=None, out=tmp_path / "out")
     if gaps:
         with pytest.raises(ValueError, match="missing, gated, skipped or xfailed"):

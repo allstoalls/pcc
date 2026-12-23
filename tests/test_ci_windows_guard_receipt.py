@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from scripts import ci_bootstrap_partition as partition
 from scripts import ci_pytest_markers as gate
 from scripts import platform_process_watchdog as watchdog
 
@@ -65,38 +64,12 @@ class WindowsGuardReceiptTests(unittest.TestCase):
         self.assertEqual(owner_elapsed, record["seconds"] + 0.25)
         return record, owner_elapsed
 
-    def remaining(self, guard, elapsed):
-        identity = {
-            "source": {"commit": "a" * 40, "source_sha256": "b" * 64, "clean_commit": True},
-            "producer": {"run_id": 123, "run_attempt": 2, "sha": "a" * 40},
-            "platform": "windows-x86_64",
-            "manifest_sha256": "c" * 64,
-        }
-        owner = dict(identity, partition="bootstrap", marker="integration", status="FAIL",
-                     timeout_s=3600, guard_elapsed_s=elapsed)
-        return partition.remaining_seconds(owner, guard=guard, **identity)
-
-    def test_timeout_records_cleanup_and_still_exhausts_original_budget(self):
-        guard, elapsed = self.failed_guard(TimeoutError("stage deadline exceeded"), 3600, 0.25)
-        self.assertGreater(guard["seconds"], guard["requested_timeout"])
-        with self.assertRaisesRegex(ValueError, "BUDGET_EXHAUSTED: integration remainder UNRUN"):
-            self.remaining(guard, elapsed)
-
-    def test_other_guard_errors_preserve_elapsed_and_original_exception(self):
-        for error in (OSError("launch failed"), RuntimeError("process-tree RSS cap exceeded"),
-                      KeyboardInterrupt("interrupted")):
+    def test_guard_errors_record_cleanup_and_the_original_exception(self):
+        for error, active in ((TimeoutError("stage deadline exceeded"), 3600), (OSError("launch failed"), 2.0),
+                              (RuntimeError("process-tree RSS cap exceeded"), 2.0),
+                              (KeyboardInterrupt("interrupted"), 2.0)):
             with self.subTest(error=type(error).__name__):
-                guard, elapsed = self.failed_guard(error, 2.0, 0.25)
-                self.assertEqual(self.remaining(guard, elapsed), 3597)
-
-    def test_missing_or_undercounted_guard_time_still_fails_closed(self):
-        guard, elapsed = self.failed_guard(RuntimeError("guard failed"), 2.0, 0.25)
-        missing = dict(guard)
-        del missing["seconds"]
-        with self.assertRaisesRegex(ValueError, "undercounts or lacks guard elapsed"):
-            self.remaining(missing, elapsed)
-        with self.assertRaisesRegex(ValueError, "undercounts or lacks guard elapsed"):
-            self.remaining(guard, guard["seconds"] - 0.125)
+                self.failed_guard(error, active, 0.25)
 
     def test_success_keeps_watchdog_elapsed_and_return_contract(self):
         with TemporaryDirectory() as temporary:

@@ -399,22 +399,12 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         'GIT_CONFIG_VALUE_1': 'lf',
     }
     assert 'contents: read' in job and 'actions: read' in job
-    assert 'matrix.tests.marker' in job and 'fromJSON(needs.ci-plan.outputs.tests)' in job
-    include = re.search(r"include: \$\{\{ inputs.full_chain && fromJSON\('(.+?)'\)", job)
-    assert include is not None
-    extra = json.loads(include.group(1))
-    assert extra == [{'platform': {'id': 'macos-arm64', 'runner': 'macos-15'},
-                      'tests': {'marker': 'integration', 'shard': '', 'id': 'all'}}]
-    assert "|| fromJSON('[]')" in include.string.splitlines()[include.string[:include.start()].count('\n')]
-    for platform_id, runner in (
-        ('macos-arm64', 'macos-15'), ('linux-x86_64', 'ubuntu-24.04'),
-        ('linux-aarch64', 'ubuntu-24.04-arm'), ('windows-x86_64', 'windows-2022'),
-    ):
-        assert '{ id: ' + platform_id + ', runner: ' + runner + ' }' in job
+    assert 'include: ${{ fromJSON(needs.ci-plan.outputs.jobs) }}' in job
+    assert 'runs-on: ${{ matrix.runner }}' in job
     assert '--no-install-project' in job and '--collect-only' not in job
     assert job.count('            build/pytest-markers/**/pcc1-routing.jsonl\n') == 1
-    assert '--platform ${{ matrix.platform.id }}' in job
-    assert 'stage1-native-${{ matrix.platform.id }}-${{ github.sha }}-${{ github.run_attempt }}' in job
+    assert '--platform ${{ matrix.platform }}' in job
+    assert 'stage1-native-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}' in job
     assert 'cancel-in-progress: false' in workflow and 'queue: max' in workflow
     assert gate.TIMEOUTS == {'not integration': 2400, 'integration': 3600}
     assert "--phase stage1${{ inputs.full_chain && ' --full-chain' || '' }}" in workflow
@@ -431,12 +421,11 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         'windows-rss-publication', 'other-platform-native-wheel', 'pcc1-package-parity',
     }
     original_jobs = expected_jobs | {
-        'ci-plan', 'pytest-markers', 'validation-plan', 'source-validation',
+        'ci-plan', 'pytest-markers', 'pytest-coverage', 'validation-plan', 'source-validation',
         'shared-source-validation', 'numpy-source-frontier', 'orjson-source-frontier', 'cpp17',
         'source-platform-validation', 'source-platform-native-validation', 'source-platform-coverage',
     }
-    # The coverage job reads finished reports, so no A/B job waits for it.
-    report_jobs = {'numpy-private-config-frontier', 'pytest-coverage'}
+    report_jobs = {'numpy-private-config-frontier'}
 
     def assert_job_inventory(text):
         job_ids = re.findall(r'^  ([a-z][a-z0-9-]*):$', text.split('jobs:\n', 1)[1], re.M)
@@ -530,26 +519,16 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         monkeypatch.setenv('FULL_CHAIN', full_chain)
         monkeypatch.setenv('PYTEST_SELECTION', selection)
         exec(compile(plan, '<workflow plan>', 'exec'), {})
-        rows = json.loads(output.read_text().split('=', 1)[1])
-        assert list(dict.fromkeys(row['marker'] for row in rows)) == expected
-        platforms = re.findall(r'- \{ id: ([a-z0-9_-]+), runner: ([a-z0-9.-]+) \}', job)
-        assert len(platforms) == 4
-        expanded = [(platform_id, marker) for platform_id, _ in platforms for marker in expected]
-        if full_chain == 'true':
-            expanded += [(row['platform']['id'], row['tests']['marker']) for row in extra]
-            assert len(expanded) == len(set(expanded)) == 5
-            assert [platform_id for platform_id, marker in expanded if marker == 'integration'] == ['macos-arm64']
-        elif selection == 'both':
-            assert len(expanded) == len(set(expanded)) == 8
-        if full_chain == 'true' or selection == 'both':
-            for platform_id, _ in platforms:
-                owners = []
-                if full_chain == 'true' and platform_id != 'macos-arm64':
-                    owners.append('producer --full-chain')
-                if (platform_id, 'integration') in expanded:
-                    assert '--partition remainder --owner-report build/pytest-bootstrap-owner' in job
-                    owners.append('platform-local bootstrap pytest')
-                assert len(owners) == 1, (platform_id, owners)
+        values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        assert json.loads(values['markers']) == expected
+        rows = json.loads(values['jobs'])
+        assert {(row['platform'], row['runner']) for row in rows} == {
+            ('macos-arm64', 'macos-15'), ('linux-x86_64', 'ubuntu-24.04'),
+            ('linux-aarch64', 'ubuntu-24.04-arm'), ('windows-x86_64', 'windows-2022')}
+        groups = {(row['platform'], row['marker']) for row in rows}
+        wanted = {(row['platform'], marker) for row in rows for marker in expected}
+        # The macOS producer never owns the full chain.
+        assert groups == wanted | ({('macos-arm64', 'integration')} if full_chain == 'true' else set())
     for selection in ('both', 'integration'):
         output.unlink(missing_ok=True)
         monkeypatch.setenv('FULL_CHAIN', 'true')
@@ -900,7 +879,7 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
         assert len(admitted) == len(executions) == 1
 
 
-@pytest.mark.parametrize("policy", ("marker", "remainder", "prior"))
+@pytest.mark.parametrize("policy", ("marker", "pressure", "prior"))
 def test_windows_fixture_owner_wraps_original_command_and_retains_exact_reports(tmp_path, monkeypatch, policy):
     from scripts import ci_windows_test_temp as owner
     import tempfile
@@ -911,21 +890,21 @@ def test_windows_fixture_owner_wraps_original_command_and_retains_exact_reports(
     real = tempfile.TemporaryDirectory
     monkeypatch.setattr(owner.tempfile, "TemporaryDirectory", lambda **kwargs: real(dir=system, **kwargs))
     command = [sys.executable, "-m", "pytest", "--basetemp", str(work / "tmp"), "-m", "not integration"]
-    if policy == "remainder":
-        command = [sys.executable, "marker-controller.py", "--runtime-phases", str(work)]
+    if policy == "pressure":
+        command = [sys.executable, "marker-controller.py", "--pressure-owner", str(work / "pressure")]
     with owner.owner(work, policy, command) as actual:
         assert actual[0] == sys.executable and actual[2] == policy and actual[5] == "--"
         root = Path(actual[3]); assert root.parent == system
         report = Path(actual[4]); report.parent.mkdir()
         report.write_text(json.dumps({"status": "PASS", "policy": policy, "scopes": list(owner.SCOPES[policy])}))
         for scope in owner.SCOPES[policy]:
-            if policy == "remainder":
+            if policy == "pressure":
                 (work / scope).mkdir()
             base = root / scope / "tmp" / "sub"
             base.mkdir(parents=True)
             (base / "result.json").write_text("retained proof")
             (base / "program.exe").write_bytes(b"not retained")
-        if policy != "remainder":
+        if policy != "pressure":
             assert actual[6:][actual[6:].index("--basetemp") + 1] == str(root / "single/tmp")
         else:
             assert actual[6:] == command

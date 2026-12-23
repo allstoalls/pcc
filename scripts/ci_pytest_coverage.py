@@ -1,10 +1,11 @@
-"""Check that every ordinary test passed somewhere in one validation run.
+"""Check that every test passed somewhere in one validation run.
 
 One host cannot run every test: Linux has no Metal and Windows no Mach-O
 linker. Each pytest job runs what its host can and records the rest. This
 job reads the raw reports of all platforms, and of the source lanes that own
 the reference compilers. It fails when a test passed nowhere, unless
-NOT_RUN_IN_CI names it with a reason. It runs no test.
+NOT_RUN_IN_CI names it with a reason. The Stage2/Stage3 and GC pressure tests
+have jobs of their own, which must pass on every platform. It runs no test.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.ci_pytest_shards import SHARD_COUNT, test_files
+from scripts.ci_bootstrap_partition import OWNERS
+from scripts.ci_pytest_shards import SHARD_COUNTS, test_files
 
 PLATFORMS = ("macos-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64")
 METAL = "needs a physical Metal GPU, which no hosted runner has"
@@ -84,69 +86,96 @@ def passed_nodes(paths):
     return {node for node, rows in phases.items() if rows == complete}
 
 
-def read_platform(directories, platform, commit, files):
+def read_receipt(directory, platform, marker, partition, commit):
+    receipt = json.loads((directory / "receipt.json").read_text())
+    require((receipt.get("platform"), receipt.get("marker"), receipt.get("partition"))
+            == (platform, marker, partition), "pytest receipt belongs to another job")
+    require(receipt.get("source", {}).get("commit") == commit, "pytest receipt has another commit")
+    return receipt
+
+
+def read_shards(directories, platform, marker, commit, files):
     """Return the tests of one platform, after checking that no job is missing."""
-    expected, owned, shards, unfinished = set(), [], [], []
+    expected, transferred, owned, shards, unfinished = set(), [], [], [], []
+    partition = "remainder" if marker == "integration" else "all"
     for directory in directories:
-        receipt = json.loads((directory / "receipt.json").read_text())
-        require(receipt.get("platform") == platform and receipt.get("marker") == "not integration",
-                "pytest receipt belongs to another job")
-        require(receipt.get("source", {}).get("commit") == commit, "pytest receipt has another commit")
+        receipt = read_receipt(directory, platform, marker, partition, commit)
         shards.append(receipt.get("shard"))
         if receipt.get("status") not in ("PASS", "PASS_WITH_GAPS"):
             unfinished.append(receipt.get("shard"))
         inventory = json.loads((directory / "pytest/inventory-gw0.json").read_text())
         require(inventory["shard"] == receipt["shard"], "inventory belongs to another shard")
         expected.update(canonical_node(node) for node in inventory["expected"])
+        transferred.extend(canonical_node(node) for node in inventory.get("transferred", []))
         owned.extend(inventory["files"])
-    require(sorted(shards) == [f"{index}/{SHARD_COUNT}" for index in range(1, SHARD_COUNT + 1)],
+    count = SHARD_COUNTS[marker]
+    require(sorted(map(str, shards)) == [f"{index}/{count}" for index in range(1, count + 1)],
             f"{platform}: pytest jobs are missing or repeated: {sorted(map(str, shards))}")
     require(sorted(owned) == files, f"{platform}: the jobs do not own every test file exactly once")
+    owners = sorted(node for nodes in OWNERS.values() for node in nodes) if marker == "integration" else []
+    require(sorted(transferred) == owners, f"{platform}: the jobs left out a test that has no owner")
     return expected, sorted(unfinished)
 
 
-def coverage(artifacts, commit, files):
-    markers = collections.defaultdict(list)
-    for receipt in sorted(artifacts.glob("pytest-marker-*/not integration/receipt.json")):
-        markers[json.loads(receipt.read_text()).get("platform")].append(receipt.parent)
-    require(set(markers) == set(PLATFORMS), f"platforms with pytest reports: {sorted(map(str, markers))}")
-    expected, ran, result = set(), set(), {"commit": commit, "platforms": {}}
+def coverage(artifacts, commit, files, marker):
+    directories = collections.defaultdict(list)
+    for path in sorted(artifacts.glob(f"pytest-marker-*/{marker}/receipt.json")):
+        receipt = json.loads(path.read_text())
+        directories[receipt.get("platform"), receipt.get("partition")].append(path.parent)
+    for path in sorted(artifacts.glob("bootstrap-owner-*/receipt.json")):
+        directories[json.loads(path.read_text()).get("platform"), "bootstrap"].append(path.parent)
+    expected, ran, failed, platforms = set(), set(), [], {}
     for platform in PLATFORMS:
-        nodes, unfinished = read_platform(markers[platform], platform, commit, files)
-        passed = passed_nodes([directory / "pytest/live.jsonl" for directory in markers[platform]])
-        result["platforms"][platform] = {
+        shards = directories[platform, "remainder" if marker == "integration" else "all"]
+        nodes, unfinished = read_shards(shards, platform, marker, commit, files)
+        passed = passed_nodes([directory / "pytest/live.jsonl" for directory in shards])
+        for owner in OWNERS if marker == "integration" else ():
+            rows = directories[platform, owner]
+            require(len(rows) == 1, f"{platform}: the {owner} job is missing or repeated")
+            if read_receipt(rows[0], platform, marker, owner, commit).get("status") != "PASS":
+                unfinished.append(owner)
+        platforms[platform] = {
             "tests": len(nodes), "passed": len(nodes & passed),
             "not_run_here": len(nodes - passed), "failed_jobs": unfinished}
+        failed += [f"{platform} {name}" for name in unfinished]
         expected |= nodes
         ran |= passed
     lanes = passed_nodes(sorted(artifacts.glob("coverage-*/**/live.jsonl")))
     missing = sorted(expected - ran - lanes)
     unexplained = [node for node in missing if explanation(node) is None]
-    failed = [f"{name} {shard}" for name, row in result["platforms"].items() for shard in row["failed_jobs"]]
-    result.update(tests=len(expected), passed_on_a_platform=len(expected & ran),
-                  passed_only_in_source_lanes=len((expected & lanes) - ran),
-                  not_run_in_ci={node: explanation(node) for node in missing if explanation(node)},
-                  unexplained=unexplained, failed_jobs=failed,
-                  status="FAIL" if unexplained or failed else "PASS")
-    return result
+    return {"commit": commit, "platforms": platforms, "tests": len(expected),
+            "passed_on_a_platform": len(expected & ran),
+            "passed_only_in_source_lanes": len((expected & lanes) - ran),
+            "not_run_in_ci": {node: explanation(node) for node in missing if explanation(node)},
+            "unexplained": unexplained, "failed_jobs": failed,
+            "status": "FAIL" if unexplained or failed else "PASS"}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--markers", type=json.loads, required=True, help="JSON list of the marker groups that ran")
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
-    result = {"status": "FAIL"}
+    require(args.markers and set(args.markers) <= set(SHARD_COUNTS), "unknown marker group")
+    result = {"status": "FAIL", "markers": {}}
     try:
-        result = coverage(args.artifacts, os.environ["GITHUB_SHA"], test_files(ROOT))
-    except BaseException as error:
-        result["error"] = type(error).__name__ + ": " + str(error)
-        raise
+        for marker in args.markers:
+            result["markers"][marker] = {"status": "FAIL"}
+            try:
+                result["markers"][marker] = coverage(
+                    args.artifacts, os.environ["GITHUB_SHA"], test_files(ROOT), marker)
+            except (OSError, ValueError, KeyError) as error:
+                result["markers"][marker]["error"] = type(error).__name__ + ": " + str(error)
+        if all(row["status"] == "PASS" for row in result["markers"].values()):
+            result["status"] = "PASS"
     finally:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(json.dumps({key: value for key, value in result.items() if key != "not_run_in_ci"}, indent=2)[:20000])
-    require(result["status"] == "PASS", "ordinary tests failed or passed nowhere")
+        for marker, row in result["markers"].items():
+            print(marker, json.dumps({key: value for key, value in row.items() if key != "not_run_in_ci"},
+                                     indent=2)[:20000])
+    require(result["status"] == "PASS", "a test failed or passed nowhere")
 
 
 if __name__ == "__main__":

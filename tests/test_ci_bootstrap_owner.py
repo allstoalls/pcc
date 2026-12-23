@@ -14,73 +14,29 @@ from scripts import ci_bootstrap_partition as partition
 from scripts import ci_pytest_markers as gate
 
 
-def _owner():
-    return {
-        "partition": "bootstrap", "marker": "integration", "status": "PASS",
-        "source": {"commit": "a" * 40, "source_sha256": "b" * 64, "clean_commit": True},
-        "producer": {"run_id": 123, "run_attempt": 2, "sha": "a" * 40},
-        "platform": "macos-arm64", "manifest_sha256": "c" * 64,
-        "timeout_s": 3600, "guard_elapsed_s": 3.25,
-    }
-
-
-def _budget(row, guard=None):
-    identity = _owner()
-    if guard is None:
-        guard = {"status": "COMPLETE", "timeout_s": 3600, "elapsed_s": 3.0, "returncode": 0}
-    return partition.remaining_seconds(row, guard=guard, **{key: identity[key] for key in
-        ("source", "producer", "platform", "manifest_sha256")})
-
-
-@pytest.mark.parametrize("status", ["PASS", "FAIL"])
-def test_owner_failure_does_not_reset_or_hide_consumed_budget(status):
-    row = _owner()
-    row["status"] = status
-    assert _budget(row) == 3596
-    # Positive finite tampering must not reset the budget either. Bind the
-    # wrapper's charged interval to the independent guard's own elapsed time.
-    undercount = dict(row, guard_elapsed_s=2.0)
-    with pytest.raises(ValueError, match="undercounts"):
-        _budget(undercount)
-    guard = {"status": "COMPLETE", "timeout_s": 3600, "elapsed_s": 3.0, "returncode": 0}
-    for changed in ({"timeout_s": 3599}, {"status": "RUNNING"}, {"elapsed_s": None}):
-        with pytest.raises(ValueError):
-            _budget(row, dict(guard, **changed))
-
-
-@pytest.mark.parametrize("field", ["source", "producer", "platform", "manifest_sha256", "partition", "marker", "timeout_s", "status"])
-def test_owner_identity_or_budget_tamper_fails_closed(field):
-    row = _owner()
-    row[field] = "tampered"
-    with pytest.raises(ValueError):
-        _budget(row)
-
-
-@pytest.mark.parametrize("elapsed", [-1, float("nan"), float("inf"), True, "2", None])
-def test_invalid_owner_elapsed_cannot_grant_a_remainder(elapsed):
-    row = _owner()
-    row["guard_elapsed_s"] = elapsed
-    with pytest.raises(ValueError, match="elapsed"):
-        _budget(row)
-
-
-@pytest.mark.parametrize("elapsed", [3599.1, 3600, 3700])
-def test_exhausted_budget_is_explicit_failure_not_fresh_timeout(elapsed):
-    row = _owner()
-    row["guard_elapsed_s"] = elapsed
-    with pytest.raises(ValueError, match="BUDGET_EXHAUSTED"):
-        _budget(row)
+OWNED = [node for nodes in partition.OWNERS.values() for node in nodes]
 
 
 @pytest.mark.parametrize("suffix", ["", "@bootstrap_group"])
-def test_disjoint_partition_retains_exact_original_inventory(suffix):
-    owned = [node + suffix for node in partition.BOOTSTRAP_NODES]
+def test_remainder_leaves_out_exactly_the_owned_tests(suffix):
+    owned = [node + suffix for node in OWNED]
     original = owned + ["tests/test_other.py::test_integration@other"]
     rest, selected, moved = partition.partition_inventory(original, original, "remainder")
     assert rest == selected == original[-1:] and moved == owned
-    partition.verify_union({"partition": "bootstrap", "selected": owned},
-                           {"partition": "remainder", "selected": selected,
-                            "transferred": moved, "original_expected": original})
+    # A gate may already have removed an owned test from the selection.
+    assert partition.partition_inventory(original, original[-1:], "remainder") == (rest, selected, owned)
+
+
+def test_shard_must_contain_the_owned_tests_of_its_files():
+    other = ["tests/test_other.py::test_integration"]
+    pressure = list(partition.PRESSURE_NODES)
+    files = [partition.PRESSURE_MODULE, "tests/test_other.py"]
+    assert partition.partition_inventory(other, other, "remainder", files[1:]) == (other, other, [])
+    assert partition.partition_inventory(pressure + other, other, "remainder", files) == (other, other, pressure)
+    # A renamed owned test would otherwise run in neither job.
+    for nodes in (other, pressure[1:] + other):
+        with pytest.raises(ValueError, match="exactly once"):
+            partition.partition_inventory(nodes, nodes, "remainder", files)
 
 
 @pytest.mark.parametrize("bad", ["missing", "duplicate", "extra-owner", "retired-owner"])
@@ -98,34 +54,13 @@ def test_single_bootstrap_owner_inventory_is_exact(bad):
         partition.partition_inventory(nodes, nodes, "bootstrap")
 
 
-@pytest.mark.parametrize("bad", ["overlap", "missing", "unknown", "transfer", "duplicate-owner"])
-def test_union_rejects_gap_duplicate_unknown_or_wrong_transfer(bad):
-    nodes = list(partition.BOOTSTRAP_NODES)
-    owner = {"partition": "bootstrap", "selected": nodes}
-    remainder = {"partition": "remainder", "selected": ["other"],
-                 "transferred": nodes, "original_expected": nodes + ["other"]}
-    if bad == "overlap": remainder["selected"].append(nodes[0])
-    if bad == "missing": remainder["selected"] = []
-    if bad == "unknown": remainder["selected"].append("unknown")
-    if bad == "transfer": remainder["transferred"] = nodes[:-1]
-    if bad == "duplicate-owner": owner["selected"] = nodes + nodes
-    with pytest.raises(ValueError):
-        partition.verify_union(owner, remainder)
-
-
 @pytest.mark.parametrize("platform", ["macos-arm64", "linux-aarch64", "linux-x86_64"])
-def test_owner_and_remainder_preserve_original_watchdog_caps(tmp_path, platform):
-    owner = gate.watchdog_command(tmp_path, "integration", platform, partition="bootstrap")
-    remainder = gate.watchdog_command(tmp_path, "integration", platform, partition="remainder", timeout=123)
-    assert owner[owner.index("--timeout") + 1] == "3600"
-    assert remainder[remainder.index("--timeout") + 1] == "123"
-    assert owner[owner.index("--") + 1:] == gate.marker_command(tmp_path, "integration", "bootstrap")
-    assert owner[-len(partition.BOOTSTRAP_NODES):] == list(partition.BOOTSTRAP_NODES)
-    assert remainder[remainder.index("--") + 1:] == gate.execution_command(tmp_path, "integration", "remainder")
-    assert remainder[-2:] == ["--runtime-phases", str(tmp_path)]
-    ordinary = gate.marker_command(tmp_path / "ordinary", "integration", "remainder", "ordinary")
-    assert ordinary[-1] == "tests" and "-x" in ordinary
-    for cmd in (owner, remainder):
+def test_every_integration_job_has_the_same_watchdog_caps(tmp_path, platform):
+    commands = {name: gate.watchdog_command(tmp_path, "integration", platform, partition=name)
+                for name in ("bootstrap", "pressure", "remainder")}
+    for name, cmd in commands.items():
+        assert cmd[cmd.index("--timeout") + 1] == "3600"
+        assert cmd[cmd.index("--") + 1:] == gate.execution_command(tmp_path, "integration", name)
         assert "-n" not in cmd and "--collect-only" not in cmd and "--no-performance-lock" in cmd
         if platform == "macos-arm64":
             assert cmd[cmd.index("--auto-tree-rss-ceiling-bytes") + 1] == "4294967296"
@@ -133,6 +68,9 @@ def test_owner_and_remainder_preserve_original_watchdog_caps(tmp_path, platform)
             assert cmd[cmd.index("--darwin-preflight-reserve-bytes") + 1] == "536870912"
         else:
             assert cmd[cmd.index("--max-tree-rss-bytes") + 1] == "17179869184"
+    assert commands["bootstrap"][-len(partition.BOOTSTRAP_NODES):] == list(partition.BOOTSTRAP_NODES)
+    assert commands["pressure"][-2:] == ["--pressure-owner", str(tmp_path / "pressure")]
+    assert commands["remainder"][-1] == "tests" and "-x" not in commands["remainder"]
 
 
 # A second six-worker pytest tree must not overlap the real allocation probes.
@@ -151,6 +89,13 @@ def test_actual_six_worker_partition_runs_single_owner_once_then_remainder(tmp_p
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('from pathlib import Path\nimport pytest\npytestmark=pytest.mark.integration\n'
                         + 'def ' + name + '():\n    with Path("owner-' + str(i) + '").open("x") as stream: stream.write("body")\n')
+    # The shard that owns this file leaves its tests to the pressure job.
+    pressure = corpus / partition.PRESSURE_MODULE
+    pressure.write_text(
+        'import pytest\n@pytest.mark.integration\n'
+        '@pytest.mark.parametrize("backend,tracing", [(0,0),(1,0),(2,0),(3,0),(4,0),(4,1)])\n'
+        'def test_pressure_executes_at_legal_gates_on_every_collector(backend, tracing):\n'
+        '    raise AssertionError("the pressure job owns this test")\n')
     (corpus / "tests/test_other.py").write_text(
         'from pathlib import Path\nimport pytest\n@pytest.mark.integration\n'
         'def test_other(): Path("remainder-ran").write_text("actual body")\n')
@@ -169,7 +114,10 @@ def test_actual_six_worker_partition_runs_single_owner_once_then_remainder(tmp_p
         assert "created: 6/6 workers" in result.stdout and "LoadGroupScheduling" in result.stdout
         assert gate.summarize(out, "integration", scope)["status"] == "PASS"
         inventories.append(json.loads((out / "inventory-gw0.json").read_text()))
-    partition.verify_union(*inventories)
+    owner, remainder = inventories
+    assert sorted(owner["selected"] + remainder["selected"] + list(partition.PRESSURE_NODES)) == sorted(
+        remainder["original_expected"])
+    assert sorted(remainder["transferred"]) == sorted(OWNED)
     assert len(list(corpus.glob("owner-*"))) == 1
     assert (corpus / "remainder-ran").read_text() == "actual body"
 
@@ -206,7 +154,6 @@ def test_workflow_keeps_local_owner_exclusive_and_old_postcheck_prerequisites():
         assert "steps.qualification_evidence.outcome == 'success'" in wheel
     assert "!inputs.full_chain && inputs.pytest_selection != 'not integration'" in nonmac
     assert "(inputs.full_chain || inputs.pytest_selection != 'not integration')" in mac
-    assert "--partition remainder --owner-report build/pytest-bootstrap-owner" in workflow
     assert "cancel-in-progress: false" in workflow and "queue: max" in workflow
     assert "timeout-minutes: 360" in nonmac and "timeout-minutes: 200" in mac
 
@@ -297,7 +244,7 @@ def test_large_remainder_filter_uses_one_set_and_keeps_exact_item_order(tmp_path
     class Item:
         def __init__(self, nodeid): self.nodeid = nodeid
         def get_closest_marker(self, marker): return object() if marker == "integration" else None
-    owned = [Item(node) for node in partition.BOOTSTRAP_NODES]
+    owned = [Item(node) for node in OWNED]
     remaining = [Item(f"tests/test_large.py::test_{i}") for i in range(10000)]
     items = remaining[:4321] + owned + remaining[4321:]
     gate.pytest_configure(config)
@@ -307,5 +254,5 @@ def test_large_remainder_filter_uses_one_set_and_keeps_exact_item_order(tmp_path
     assert items == remaining and deselected == owned
     inventory = json.loads((tmp_path / "inventory-gw0.json").read_text())
     assert inventory["selected"] == [item.nodeid for item in remaining]
-    assert inventory["transferred"] == list(partition.BOOTSTRAP_NODES)
+    assert inventory["transferred"] == OWNED
     assert sorted(path.name for path in tmp_path.iterdir()) == ["inventory-gw0.json"]

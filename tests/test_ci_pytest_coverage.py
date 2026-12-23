@@ -1,4 +1,4 @@
-"""The ordinary pytest jobs together own every test, and each test must pass somewhere."""
+"""The pytest jobs together own every test, and each test must pass somewhere."""
 import json
 import os
 import re
@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from scripts import ci_bootstrap_partition as partition
 from scripts import ci_pytest_coverage as coverage
 from scripts import ci_pytest_markers as markers
 from scripts import ci_pytest_shards as shards
@@ -15,57 +16,72 @@ COMMIT = "a" * 40
 PHASES = ("setup", "call", "teardown")
 
 
-def test_shards_own_every_test_file_exactly_once():
+MARKERS = tuple(shards.SHARD_COUNTS)
+
+
+@pytest.mark.parametrize("marker", MARKERS)
+def test_shards_own_every_test_file_exactly_once(marker):
     files = shards.test_files(markers.ROOT)
-    parts = [shards.shard_files(markers.ROOT, f"{index}/{shards.SHARD_COUNT}")
-             for index in range(1, shards.SHARD_COUNT + 1)]
+    count = shards.SHARD_COUNTS[marker]
+    parts = [shards.shard_files(markers.ROOT, f"{index}/{count}", marker) for index in range(1, count + 1)]
     assert sorted(path for part in parts for path in part) == files
     assert "tests/test_ci_pytest_coverage.py" in files and len(files) > 4000
+    measured, default = shards.MEASURED[marker]
     # The weights name real files; a renamed file would lose its weight silently.
-    assert set(shards.MEASURED_SECONDS) <= set(files)
-    loads = [sum(shards.MEASURED_SECONDS.get(path, shards.DEFAULT_SECONDS) for path in part) for part in parts]
-    assert max(loads) - min(loads) <= shards.DEFAULT_SECONDS
+    assert set(measured) <= set(files)
+    loads = [sum(measured.get(path, default) for path in part) for part in parts]
+    assert max(loads) - min(loads) <= default
 
 
-@pytest.mark.parametrize("text", ["", None, "0/6", "7/6", "1", "1/0", "a/6", "1/6 ", "-1/6"])
+@pytest.mark.parametrize("text", ["", None, "0/6", "7/6", "1", "1/0", "a/6", "1/6 ", "-1/6", "1/8"])
 def test_invalid_shard_is_refused(text):
     with pytest.raises(ValueError, match="invalid pytest shard"):
-        shards.parse_shard(text)
+        shards.parse_shard(text, "not integration")
 
 
 def test_heaviest_files_go_to_different_jobs():
-    names = ["light%02d" % index for index in range(30)] + list(shards.MEASURED_SECONDS)
-    parts = shards.assign(names, 3)
+    measured, _ = shards.MEASURED["not integration"]
+    names = ["light%02d" % index for index in range(30)] + list(measured)
+    parts = shards.assign(names, "not integration")
     assert sorted(sum(parts, [])) == sorted(names)
-    heaviest = sorted(shards.MEASURED_SECONDS, key=shards.MEASURED_SECONDS.get)[-3:]
+    heaviest = sorted(measured, key=measured.get)[-len(parts):]
     assert all(len(set(part) & set(heaviest)) == 1 for part in parts)
     with pytest.raises(ValueError, match="shard input"):
-        shards.assign(["same", "same"], 2)
+        shards.assign(["same", "same"], "integration")
 
 
-def test_workflow_runs_each_shard_once_per_platform():
+def planned_jobs(tmp_path, selection, full_chain="false"):
     workflow = (markers.ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
     plan = workflow.split("\n  ci-plan:\n", 1)[1].split("\n  macos-pcc0-regressions:\n", 1)[0]
     script = plan.split("        run: |\n", 1)[1]
     script = "\n".join(line[10:] for line in script.splitlines() if line.startswith(" " * 10) or not line)
+    output = tmp_path / "output"
+    output.unlink(missing_ok=True)
+    environment = dict(os.environ, FULL_CHAIN=full_chain, PYTEST_SELECTION=selection, GITHUB_OUTPUT=str(output))
+    subprocess.run([sys.executable, "-c", script], env=environment, check=True, timeout=30)
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    return json.loads(values["jobs"]), json.loads(values["markers"])
 
-    def tests(tmp, selection):
-        output = tmp / selection.replace(" ", "-")
-        environment = dict(os.environ, FULL_CHAIN="false", PYTEST_SELECTION=selection, GITHUB_OUTPUT=str(output))
-        subprocess.run([sys.executable, "-c", script], env=environment, check=True, timeout=30)
-        return json.loads(re.fullmatch(r"tests=(.*)\n", output.read_text())[1])
 
-    import tempfile
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as directory:
-        both = tests(Path(directory), "both")
-        ordinary = tests(Path(directory), "not integration")
-        integration = tests(Path(directory), "integration")
-    assert [row["shard"] for row in ordinary] == [
-        f"{index}/{shards.SHARD_COUNT}" for index in range(1, shards.SHARD_COUNT + 1)]
-    assert integration == [{"marker": "integration", "shard": "", "id": "all"}]
-    assert both == ordinary + integration
-    assert len({row["id"] for row in both}) == len(both)
+def test_workflow_runs_each_shard_once_per_platform(tmp_path):
+    jobs, chosen = planned_jobs(tmp_path, "both")
+    assert chosen == list(MARKERS)
+    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 4 * (6 + 8 + 1)
+    for platform in coverage.PLATFORMS:
+        for marker, count in shards.SHARD_COUNTS.items():
+            rows = [row for row in jobs if (row["platform"], row["marker"]) == (platform, marker)]
+            assert [row["shard"] for row in rows if row["shard"]] == [
+                f"{index}/{count}" for index in range(1, count + 1)]
+            assert {row["partition"] for row in rows if row["shard"]} == {
+                "remainder" if marker == "integration" else "all"}
+            assert [row["partition"] for row in rows if not row["shard"]] == ["pressure"] * (marker == "integration")
+    for marker in MARKERS:
+        rows, chosen = planned_jobs(tmp_path, marker)
+        assert chosen == [marker] and rows == [row for row in jobs if row["marker"] == marker]
+    # The full chain owns Stage2 and Stage3 except on macOS.
+    rows, chosen = planned_jobs(tmp_path, "not integration", "true")
+    assert chosen == ["not integration"]
+    assert {row["platform"] for row in rows if row["marker"] == "integration"} == {"macos-arm64"}
 
 
 def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
@@ -74,7 +90,7 @@ def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     (corpus / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\naddopts = "-n 6 --dist=loadgroup -m \'not integration\'"\n'
         'markers = ["integration: native group"]\n')
-    names = ["test_%s.py" % letter for letter in "abcdef"]
+    names = ["test_%s.py" % letter for letter in "abcdefghijkl"]
     for name in names:
         (corpus / "tests" / name).write_text(
             "import os\nfrom pathlib import Path\n"
@@ -84,20 +100,20 @@ def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     out = corpus / "report"
     out.mkdir()
     environment = dict(os.environ, PYTHONPATH=str(markers.ROOT), PCC_MARKER_REPORT_DIR=str(out),
-                       PCC_MARKER_SHARD="2/3")
-    for name in ("PYTEST_ADDOPTS", "PCC_MARKER_PARTITION", "PCC_MARKER_RUNTIME_PHASE"):
+                       PCC_MARKER_SHARD="2/6")
+    for name in ("PYTEST_ADDOPTS", "PCC_MARKER_PARTITION"):
         environment.pop(name, None)
     command = markers.marker_command(out, "not integration")
     assert "-x" not in command and command[-1] == "tests"
     result = subprocess.run(command, cwd=corpus, env=environment, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
-    owned = shards.shard_files(corpus, "2/3")
+    owned = shards.shard_files(corpus, "2/6", "not integration")
     assert len(owned) == 2
     assert sorted("tests/" + path.name for path in corpus.glob("test_*.py")) == owned
-    summary = markers.summarize(out, "not integration", shard="2/3")
+    summary = markers.summarize(out, "not integration", shard="2/6")
     assert summary["status"] == "PASS" and summary["selected_count"] == 2
     assert json.loads((out / "inventory-gw0.json").read_text())["files"] == owned
-    for wrong in ("", "1/3"):
+    for wrong in ("", "1/6"):
         with pytest.raises(ValueError, match="scheduling changed"):
             markers.summarize(out, "not integration", shard=wrong)
 
@@ -118,28 +134,39 @@ def report(root, name, rows):
         stream.write('{"event": "rep')  # a killed run
 
 
-def artifacts(root, files, ran, status=None):
+def artifacts(root, files, ran, status=None, marker="not integration"):
     """Write the reports of every job; ran: platform -> node -> outcome."""
     nodes = sorted(set().union(*ran.values()) | {path + "::test_host" for path in files})
+    count, group = shards.SHARD_COUNTS[marker], "remainder" if marker == "integration" else "all"
+    owners = [node for owned in partition.OWNERS.values() for node in owned] if marker == "integration" else []
+
+    def receipt(directory, platform, name, owner, **extra):
+        (directory / "pytest").mkdir(parents=True)
+        (directory / "receipt.json").write_text(json.dumps({
+            "platform": platform, "marker": marker, "partition": owner, "source": {"commit": COMMIT},
+            "status": (status or {}).get((platform, name), "PASS"), **extra}))
+
     for platform in coverage.PLATFORMS:
-        for index in range(1, shards.SHARD_COUNT + 1):
-            shard = f"{index}/{shards.SHARD_COUNT}"
-            job = root / f"pytest-marker-{platform}-not integration-{index}-of-6-1-1" / "not integration"
-            owned = shards.assign(files, shards.SHARD_COUNT)[index - 1]
+        for index in range(1, count + 1):
+            shard = f"{index}/{count}"
+            job = root / f"pytest-marker-{platform}-{marker}-{index}-of-{count}-1-1" / marker
+            owned = shards.assign(files, marker)[index - 1]
             expected = [node for node in nodes if node.split("::")[0] in owned]
-            (job / "pytest").mkdir(parents=True)
-            (job / "receipt.json").write_text(json.dumps({
-                "platform": platform, "marker": "not integration", "shard": shard,
-                "source": {"commit": COMMIT}, "status": (status or {}).get((platform, shard), "PASS_WITH_GAPS")}))
+            receipt(job, platform, shard, group, shard=shard)
             (job / "pytest/inventory-gw0.json").write_text(json.dumps(
-                {"shard": shard, "files": owned, "expected": [node + "@group" for node in expected]}))
+                {"shard": shard, "files": owned, "expected": [node + "@group" for node in expected],
+                 "transferred": [node for node in owners if node.split("::")[0] in owned]}))
             rows = {node: outcome for node, outcome in ran.get(platform, {}).items() if node in expected}
             report(job, "pytest/live.jsonl", rows)
+        if owners:
+            receipt(root / f"pytest-marker-{platform}-{marker}-pressure-1-1" / marker, platform, "pressure", "pressure")
+            receipt(root / f"bootstrap-owner-{platform}-x-1", platform, "bootstrap", "bootstrap")
     return root
 
 
 FILES = sorted("tests/test_%d.py" % index for index in range(8))
 HOST = {path + "::test_host": "passed" for path in FILES}
+OWNED = sorted({node.split("::")[0] for nodes in partition.OWNERS.values() for node in nodes})
 
 
 def test_a_test_may_pass_on_another_platform_or_in_a_source_lane(tmp_path):
@@ -148,7 +175,7 @@ def test_a_test_may_pass_on_another_platform_or_in_a_source_lane(tmp_path):
         "macos-arm64": {"tests/test_1.py::test_mac": "passed"}})
     report(root, "coverage-rust-reference-linux-x86_64-x-1/batch-000/live.jsonl",
            {"tests/test_2.py::test_rustc@rust-native-reference": "passed"})
-    result = coverage.coverage(root, COMMIT, FILES)
+    result = coverage.coverage(root, COMMIT, FILES, "not integration")
     assert result["status"] == "PASS" and result["unexplained"] == []
     assert result["tests"] == 10 and result["passed_only_in_source_lanes"] == 1
     assert result["platforms"]["windows-x86_64"]["not_run_here"] == 10
@@ -158,35 +185,66 @@ def test_a_test_may_pass_on_another_platform_or_in_a_source_lane(tmp_path):
 def test_a_test_that_passed_nowhere_fails_the_release_check(tmp_path, monkeypatch, outcome):
     ran = {name: {**HOST, "tests/test_3.py::test_gap": outcome} for name in coverage.PLATFORMS}
     root = artifacts(tmp_path / "in", FILES, ran)
-    result = coverage.coverage(root, COMMIT, FILES)
+    result = coverage.coverage(root, COMMIT, FILES, "not integration")
     assert result["status"] == "FAIL" and result["unexplained"] == ["tests/test_3.py::test_gap"]
     monkeypatch.setenv("GITHUB_SHA", COMMIT)
     monkeypatch.setattr(coverage, "test_files", lambda root: FILES)
     with pytest.raises(ValueError, match="passed nowhere"):
-        coverage.main(["--artifacts", str(root), "--out", str(tmp_path / "out.json")])
+        coverage.main(["--markers", '["not integration"]', "--artifacts", str(root), "--out", str(tmp_path / "out.json")])
     assert json.loads((tmp_path / "out.json").read_text())["status"] == "FAIL"
     monkeypatch.setitem(coverage.NOT_RUN_IN_CI, "tests/test_3.py::test_other", "a reason")
-    assert coverage.coverage(root, COMMIT, FILES)["status"] == "FAIL"
+    assert coverage.coverage(root, COMMIT, FILES, "not integration")["status"] == "FAIL"
     monkeypatch.setitem(coverage.NOT_RUN_IN_CI, "tests/test_3.py::test_gap", "a reason")
-    result = coverage.coverage(root, COMMIT, FILES)
+    result = coverage.coverage(root, COMMIT, FILES, "not integration")
     assert result["status"] == "PASS" and result["not_run_in_ci"] == {"tests/test_3.py::test_gap": "a reason"}
 
 
-def test_failed_missing_or_foreign_jobs_are_not_hidden(tmp_path):
-    ran = {name: HOST for name in coverage.PLATFORMS}
-    failed = artifacts(tmp_path / "failed", FILES, ran, {("windows-x86_64", "2/6"): "FAIL"})
-    result = coverage.coverage(failed, COMMIT, FILES)
-    assert result["status"] == "FAIL" and result["failed_jobs"] == ["windows-x86_64 2/6"]
+@pytest.mark.parametrize("marker", MARKERS)
+def test_failed_missing_or_foreign_jobs_are_not_hidden(tmp_path, marker):
+    files = sorted(FILES + OWNED * (marker == "integration"))
+    count = shards.SHARD_COUNTS[marker]
+    ran = {name: {path + "::test_host": "passed" for path in files} for name in coverage.PLATFORMS}
+
+    def check(root, commit=COMMIT, names=files):
+        return coverage.coverage(root, commit, names, marker)
+
+    failed = artifacts(tmp_path / "failed", files, ran, {("windows-x86_64", f"2/{count}"): "FAIL"}, marker)
+    result = check(failed)
+    assert result["status"] == "FAIL" and result["failed_jobs"] == [f"windows-x86_64 2/{count}"]
     with pytest.raises(ValueError, match="another commit"):
-        coverage.coverage(failed, "b" * 40, FILES)
+        check(failed, commit="b" * 40)
     with pytest.raises(ValueError, match="every test file"):
-        coverage.coverage(failed, COMMIT, FILES + ["tests/test_new.py"])
-    lost = artifacts(tmp_path / "lost", FILES, ran)
-    (lost / "pytest-marker-linux-aarch64-not integration-3-of-6-1-1/not integration/receipt.json").unlink()
+        check(failed, names=files + ["tests/test_new.py"])
+    lost = artifacts(tmp_path / "lost", files, ran, marker=marker)
+    assert check(lost)["status"] == "PASS"
+    (lost / f"pytest-marker-linux-aarch64-{marker}-3-of-{count}-1-1/{marker}/receipt.json").unlink()
     with pytest.raises(ValueError, match="missing or repeated"):
-        coverage.coverage(lost, COMMIT, FILES)
-    with pytest.raises(ValueError, match="platforms with pytest reports"):
-        coverage.coverage(tmp_path / "empty", COMMIT, FILES)
+        check(lost)
+    with pytest.raises(ValueError, match="missing or repeated"):
+        check(tmp_path / "empty")
+
+
+@pytest.mark.parametrize("owner", partition.OWNERS)
+def test_every_platform_needs_its_owner_jobs(tmp_path, owner):
+    files = sorted(FILES + OWNED)
+    ran = {name: {path + "::test_host": "passed" for path in files} for name in coverage.PLATFORMS}
+    root = artifacts(tmp_path / "failed", files, ran, {("linux-aarch64", owner): "FAIL"}, "integration")
+    result = coverage.coverage(root, COMMIT, files, "integration")
+    assert result["status"] == "FAIL" and result["failed_jobs"] == ["linux-aarch64 " + owner]
+    root = artifacts(tmp_path / "lost", files, ran, marker="integration")
+    for path in root.glob(f"*windows-x86_64*/**/receipt.json"):
+        if json.loads(path.read_text())["partition"] == owner:
+            path.unlink()
+    with pytest.raises(ValueError, match=f"the {owner} job is missing"):
+        coverage.coverage(root, COMMIT, files, "integration")
+    # A shard may leave out only the tests that have an owner.
+    root = artifacts(tmp_path / "dropped", files, ran, marker="integration")
+    path = next(root.glob("pytest-marker-macos-arm64-integration-1-of-8*/**/inventory-gw0.json"))
+    inventory = json.loads(path.read_text())
+    inventory["transferred"].append("tests/test_1.py::test_dropped")
+    path.write_text(json.dumps(inventory))
+    with pytest.raises(ValueError, match="has no owner"):
+        coverage.coverage(root, COMMIT, files, "integration")
 
 
 def test_node_names_keep_an_at_sign_inside_parameters():

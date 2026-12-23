@@ -29,9 +29,10 @@ import zipfile
 REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
-# This controller runs without the scripts package; a test keeps this equal to
-# ci_bootstrap_partition.INTEGRATION_SECONDS.
+# This controller runs without the scripts package; a test keeps these equal to
+# ci_bootstrap_partition.INTEGRATION_SECONDS and ci_pytest_shards.SHARD_COUNTS.
 INTEGRATION_SECONDS = 3600
+SHARD_COUNTS = {"not integration": 6, "integration": 8}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
 DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH
@@ -53,7 +54,7 @@ ORIGINAL_JOBS = (
     "orjson-source-frontier", "ci-plan", "macos-pcc0-regressions",
     "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split",
     "worker-prior-preflight", "windows-rss-publication", "other-platform-native-wheel",
-    "pcc1-package-parity", "pytest-markers", "cpp17",
+    "pcc1-package-parity", "pytest-markers", "pytest-coverage", "cpp17",
 )
 BOOTSTRAP_NODES = {
     "tests/python/gc/test_pcc_bootstrap_full_gc0.py::test_full_three_stage_bootstrap_self_gc0",
@@ -359,8 +360,11 @@ def expected_jobs(plan):
                 for row in plan["matrix_platform"]["include"])
     jobs.update("Worker prior and changed-module gate / " + platform for platform in PLATFORMS)
     jobs.update("Native wheel / " + platform for platform in PLATFORMS if platform != "macos-arm64")
-    jobs.update(f"Complete pytest / {platform} / {marker}"
-                for platform in PLATFORMS for marker in ("integration", "not integration"))
+    jobs.update(f"Complete pytest / {platform} / {marker} / {index}/{count}"
+                for platform in PLATFORMS for marker, count in SHARD_COUNTS.items()
+                for index in range(1, count + 1))
+    jobs.update(f"Complete pytest / {platform} / integration / pressure" for platform in PLATFORMS)
+    jobs.add("Every test passed on some platform")
     return jobs
 
 
@@ -439,7 +443,7 @@ def validate_marker(archive, arm, platform, marker, partition, source_hash):
     timeout = receipt.get("timeout_s")
     limit = 2400 if marker == "not integration" else INTEGRATION_SECONDS
     require(type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= limit
-            and (partition == "remainder" or timeout == limit), "original marker time envelope changed")
+            and timeout == limit, "original marker time envelope changed")
     timeout_key = "requested_timeout" if platform == "windows-x86_64" else "timeout_s"
     require(guard.get(timeout_key) == timeout, "marker guard timeout differs")
     if platform == "windows-x86_64":
@@ -493,25 +497,16 @@ def verify_arm(api, arm, files, root, *, candidate, context):
     require(coverage.get("status") == "PASS" and coverage.get("errors") == []
             and coverage.get("unresolved") == [], "affected whole-source coverage not proven")
     source_hash = source_snapshot(files)
+    # This job read the reports of every pytest job of the run.
+    pytest_coverage = artifact(f"pytest-coverage-{arm['sha']}-{arm['run_attempt']}").json("pytest-coverage.json")
+    require(pytest_coverage.get("status") == "PASS"
+            and {name: row.get("commit") for name, row in pytest_coverage.get("markers", {}).items()}
+            == dict.fromkeys(SHARD_COUNTS, arm["sha"]), "complete pytest coverage not proven")
     runtime_manifest = None
     runtime_archive = None
     for platform in PLATFORMS:
         owner_artifact = artifact(f"bootstrap-owner-{platform}-{arm['sha']}-{arm['run_attempt']}")
-        owner, owner_inventory = validate_marker(owner_artifact, arm, platform, "integration", "bootstrap", source_hash)
-        ordinary_artifact = artifact(f"pytest-marker-{platform}-not integration-{arm['run_id']}-{arm['run_attempt']}")
-        validate_marker(ordinary_artifact, arm, platform, "not integration", "all", source_hash)
-        remainder_artifact = artifact(f"pytest-marker-{platform}-integration-{arm['run_id']}-{arm['run_attempt']}")
-        remainder, rest_inventory = validate_marker(remainder_artifact, arm, platform, "integration", "remainder", source_hash)
-        owned, rest, original = map(set, (owner_inventory["selected"], rest_inventory["selected"], rest_inventory["original_expected"]))
-        require(owned == set(rest_inventory["transferred"]) and not owned & rest and owned | rest == original
-                and remainder.get("combined_integration_status") == "PASS"
-                and remainder.get("manifest_sha256") == owner.get("manifest_sha256")
-                and remainder.get("owner_status") == "PASS"
-                and remainder.get("owner_guard_elapsed_s") == owner.get("guard_elapsed_s")
-                and type(owner.get("guard_elapsed_s")) in (int, float)
-                and math.isfinite(owner["guard_elapsed_s"]) and owner["guard_elapsed_s"] >= 0
-                and 0 < remainder["timeout_s"] <= math.floor(INTEGRATION_SECONDS - owner["guard_elapsed_s"]),
-                "owner/remainder reset the original integration budget or omitted nodes")
+        owner, _ = validate_marker(owner_artifact, arm, platform, "integration", "bootstrap", source_hash)
         if platform == "macos-arm64":
             runtime_archive = artifact(f"stage1-native-{platform}-{arm['sha']}-{arm['run_attempt']}")
             runtime_manifest = runtime_archive.json("manifest.json")

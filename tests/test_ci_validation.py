@@ -1716,7 +1716,7 @@ def test_cpp_ordinary_binds_the_cwg96_reference_before_tool_capture():
         'echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"'
     ) < source.index("scripts/ci_validation_tools.py")
     markers = workflow.split("\n  pytest-markers:\n", 1)[1].split("\n  cpp17:", 1)[0]
-    assert "runner.os == 'Linux' && matrix.tests.marker == 'not integration'" in markers
+    assert "runner.os == 'Linux' && matrix.partition != 'pressure'" in markers
     assert markers.index("PCC_CPP_REFERENCE=/usr/bin/clang++-19") < markers.index("scripts/ci_pytest_markers.py")
 
 
