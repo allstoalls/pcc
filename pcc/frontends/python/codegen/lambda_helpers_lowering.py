@@ -680,7 +680,10 @@ class LambdaHelperLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
 
             try:
-                body_val = self._emit_expr(expr.body)
+                if self._int_expr_needs_exact_object_boundary(expr.body):
+                    body_val = self._emit_exact_int_operand_object(expr.body)
+                else:
+                    body_val = self._emit_expr(expr.body)
                 if isinstance(getattr(body_val, "type", None), ir.VoidType):
                     result_obj = self._emit_none_literal()
                 elif isinstance(getattr(body_val, "type", None), ir.PointerType):

@@ -548,7 +548,7 @@ class ControlFlowLoweringMixin:
             selected_val = (
                 _emit_scalar_valueclass_conditional_branch(self, selected, expr.ty)
                 if scalar_payload_join
-                else self._emit_expr(selected)
+                else self._emit_expr_for_type(selected, expr.ty)
             )
             if raw_manual_join and isinstance(selected_val.type, ir.PointerType):
                 coerced = selected_val
@@ -588,7 +588,7 @@ class ControlFlowLoweringMixin:
         then_val = (
             _emit_scalar_valueclass_conditional_branch(self, expr.then_e, result_ty)
             if scalar_payload_join
-            else self._emit_expr(expr.then_e)
+            else self._emit_expr_for_type(expr.then_e, result_ty)
         )
         if not ((raw_freestanding_join and isinstance(then_val.type, ir.IntType))
                 or (raw_manual_join and isinstance(then_val.type, ir.PointerType))):
@@ -601,7 +601,7 @@ class ControlFlowLoweringMixin:
         else_val = (
             _emit_scalar_valueclass_conditional_branch(self, expr.else_e, result_ty)
             if scalar_payload_join
-            else self._emit_expr(expr.else_e)
+            else self._emit_expr_for_type(expr.else_e, result_ty)
         )
         if not ((raw_freestanding_join and isinstance(else_val.type, ir.IntType))
                 or (raw_manual_join and isinstance(else_val.type, ir.PointerType))):

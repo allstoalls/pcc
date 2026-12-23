@@ -110,10 +110,6 @@ def test_machine_conversion_boundaries_native_all_gc(
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(
-    strict=True,
-    reason="cbb95dc0a baseline accepts non-integer __int__ results; separate runtime defect",
-)
 def test_machine_conversion_rejects_non_integer_protocol_result(
     tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
 ):

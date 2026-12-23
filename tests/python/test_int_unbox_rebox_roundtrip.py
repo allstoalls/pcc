@@ -1,39 +1,20 @@
-"""`py_int_from_i64(py_int_to_i64(x))` truncating a bignum to 0 -- KNOWN GAP.
+"""An integer above 2**63-1 keeps its value where an object is expected.
 
-These are `xfail(strict=True)`: the behaviour is wrong today and the fix was
-attempted and reverted, so they must stay red-as-expected and will FAIL LOUDLY
-the moment someone fixes it, prompting removal of the markers.
+``int(text, 0)`` has the static type int, and the integer lane holds 64 bits.
+An operand that is read as an object therefore keeps the parsed object: a call
+argument, a branch of a conditional or of ``and``/``or``, a lambda body, an
+operand of ``pow``. Going through the lane first raised OverflowError, and
+before that gave 0.
 
-Attempt and measured outcome (2026-08-19), recorded so it is not retried the
-same way: recovering the source object at the box site works for the shapes it
-covers, but is unsound at `marshal_to_object` in both directions -- with a
-retain it leaks one reference per call (20k iters 17 MB, 200k iters 162 MB,
-against a flat 1 MB baseline) because the release side dedups by value identity
-and releases once; without the retain the value is freed early. The correct
-design REGISTERS the recovered value with the ownership lowering as that call's
-owned result instead of increfing it. Tracked as M5-SELFHOST-BIG-INT-LITERAL.
-
-
-`marshal_from_object` unboxes an int-typed object to i64 and the overflow slot
-it passes was documented "caller can ignore". For a value above 2**63-1
-`py_int_to_i64` yields 0, so an immediate re-box produced 0 instead of the
-original bignum. Because the parser lifts literals with `int(e.text, 0)`
-(`pcc/frontends/python/py_lift.py:583`), that also made every over-i64 *literal* in
-compiled source become 0 -- which is what left pcc2 unable to print any integer
-(a mask spelled `& 0xFFFFFFFFFFFFFFFF` became `& 0`).
-
-The box direction now hands back the object that was unboxed, retained to match
-`py_int_from_i64`'s new-owned-reference contract.
-
-Still open, tracked as INT-P0-PROJ / M5-SELFHOST-BIG-INT-LITERAL: a value that
-passes through a local inferred as exact-int is stored in an i64 slot, so it is
-lost there regardless of this elision. Only the adjacent unbox/re-box pair is
-recovered here.
+Each shape runs the same source under CPython and expects the same output. The
+loop checks that the kept object is released once per pass: too many releases
+end in ``BAD_INCREF`` or a wrong length.
 """
 
 from __future__ import annotations
 
 import subprocess
+import sys
 
 import pytest
 
@@ -75,9 +56,8 @@ def _compile_and_run(tmp_path, name: str, source: str) -> str:
     return run_proc.stdout
 
 
-@pytest.mark.xfail(strict=True, reason="M5-SELFHOST-BIG-INT-LITERAL: box(unbox(x)) truncates above 2**63-1; fix attempted and reverted as unsound")
 @pytest.mark.integration
-def test_over_i64_int_survives_an_adjacent_unbox_rebox(tmp_path):
+def test_over_i64_int_survives_as_a_call_argument(tmp_path):
     out = _compile_and_run(
         tmp_path,
         "roundtrip",
@@ -89,7 +69,6 @@ def test_over_i64_int_survives_an_adjacent_unbox_rebox(tmp_path):
     assert out.strip() == _OVER_I64, out
 
 
-@pytest.mark.xfail(strict=True, reason="M5-SELFHOST-BIG-INT-LITERAL: depends on the reverted recovery")
 @pytest.mark.integration
 def test_recovered_object_is_retained_not_borrowed(tmp_path):
     """Returning the borrowed original would over-release under repetition."""
@@ -107,3 +86,45 @@ def test_recovered_object_is_retained_not_borrowed(tmp_path):
         "print(total)\n",
     )
     assert out.strip() == str(len(_OVER_I64) * 20000), out
+
+
+SHAPES = '''
+BIG = "9223372036854775808"
+
+
+def take(value) -> str:
+    return repr(value)
+
+
+def choose(flag, text):
+    return int(text, 0) if flag else None
+
+
+def fold(text):
+    return {int(text, 0): -int(text, 0), "k": int(text, 0) or 5}
+
+
+def main():
+    print(take(int(BIG, 0)), take(int(BIG, 0) or 5), take(0 or int(BIG, 0)), take(int(BIG, 0) and 7))
+    print(choose(True, BIG), choose(False, BIG), fold(BIG))
+    print(pow(int(BIG, 0), 2), hash(int(BIG, 0)), int(BIG, 0).bit_length(), take(int(1e20)))
+    shapes = [
+        lambda: int(BIG, 0), lambda: -int(BIG, 0), lambda: take(int(BIG, 0)),
+        lambda flag=True: int(BIG, 0) if flag else 0, lambda: int(BIG, 0) or 1,
+        lambda: hash(int(BIG, 0)), lambda: int(1e20),
+    ]
+    print([shape() for shape in shapes])
+    pair = lambda left, right: (left, right)
+    print(pair(kept := 2 ** 70, "s"), kept, pair(small := 5, small + 1), small)
+
+
+main()
+'''
+
+
+@pytest.mark.integration
+def test_an_over_i64_int_keeps_its_value_in_every_object_position(tmp_path):
+    reference = subprocess.run(
+        [sys.executable, "-c", SHAPES], text=True, capture_output=True, timeout=60, check=True,
+    )
+    assert _compile_and_run(tmp_path, "shapes", SHAPES) == reference.stdout

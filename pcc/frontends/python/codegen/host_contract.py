@@ -610,6 +610,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_unpack_target_value_is_owned",
     "_unbox_scalar_attr_result",
     "_unbox_expected_scalar",
+    "_emit_expr_for_type",
     "_emit_expr_keeping_object",
     "_expected_scalar_type",
     "_selects_expected_scalar",

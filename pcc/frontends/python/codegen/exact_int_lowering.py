@@ -664,6 +664,8 @@ class ExactIntLoweringMixin:
                     return value
         if isinstance(expr, IfExpr):
             return self._emit_if_expr_as_pcc_object(expr)
+        if isinstance(expr, BoolExpr) and self._int_expr_needs_exact_object_boundary(expr):
+            return self._emit_boolexpr_as_pcc_object(expr)
         if isinstance(expr, BinOp):
             if (
                 expr.op == "**"
@@ -1145,6 +1147,10 @@ class ExactIntLoweringMixin:
                 folded = -literal if expr.op == "-" else ~literal
                 return folded < -(1 << 63) or folded > (1 << 63) - 1
             return self._int_expr_needs_exact_object_boundary(expr.operand)
+        if isinstance(expr, BoolExpr):
+            return self._int_expr_needs_exact_object_boundary(
+                expr.left
+            ) or self._int_expr_needs_exact_object_boundary(expr.right)
         if isinstance(expr, IfExpr):
             return self._int_expr_needs_exact_object_boundary(
                 expr.then_e
@@ -1577,6 +1583,13 @@ class ExactIntLoweringMixin:
             [i64],
             name=self._fresh("exact.int.box"),
         )
+
+    def _emit_expr_for_type(self, expr: Expr, target_ty: Type) -> ir.Value:
+        """_emit_expr for a consumer of type ``target_ty``: an object keeps an
+        integer of any size."""
+        if self._is_object(target_ty) and self._int_expr_needs_exact_object_boundary(expr):
+            return self._emit_exact_int_operand_object(expr)
+        return self._emit_expr(expr)
 
     def _emit_expr_keeping_object(self, expr: Expr) -> ir.Value:
         """_emit_expr for a consumer that takes any object.

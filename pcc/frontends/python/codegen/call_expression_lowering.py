@@ -1641,6 +1641,13 @@ class CallExpressionLoweringMixin:
                        or isinstance(exponent_ty, DynType))
             if not isinstance(expr.ty, FloatType):
                 self._guard_integer_power_operand_provenance(expr.args[0], expr.args[1])
+            if (not dynamic and not isinstance(expr.ty, FloatType)
+                    and (self._int_expr_needs_exact_object_boundary(expr.args[0])
+                         or self._int_expr_needs_exact_object_boundary(expr.args[1]))):
+                # The ``**`` operator evaluates such operands as objects.
+                return self._emit_exact_int_operand_object(BinOp(
+                    span=expr.span, ty=expr.ty, op="**", lhs=expr.args[0], rhs=expr.args[1],
+                ))
             lhs = self._emit_expr(expr.args[0])
             rhs = self._emit_expr(expr.args[1])
             if dynamic:

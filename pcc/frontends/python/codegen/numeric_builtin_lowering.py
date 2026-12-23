@@ -370,10 +370,17 @@ class NumericBuiltinLoweringMixin:
         - str argument → ``py_int_from_cstr(utf8, base)`` then unbox.
         - class instance → ``py_obj_as_int_object_args``: ``__int__``, then
           ``__index__``, then CPython's TypeError.
+        An untyped expression returns the integer object instead.
         Returns None for unsupported shapes so the caller errors.
         """
         arg = expr.args[0]
         arg_ty = arg.ty
+        if isinstance(expr.ty, DynType) and not self._freestanding_module:
+            # The body of a lambda or a nested function is not typed. Its
+            # consumers take an object, so the integer keeps its size.
+            exact = self.emit_int_builtin_as_object(expr)
+            if exact is not None:
+                return exact
         if (
             len(expr.args) == 2
             or isinstance(arg_ty, (DynType, BytesType, ByteArrayType, MemoryViewType))

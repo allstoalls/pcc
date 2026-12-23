@@ -773,7 +773,10 @@ class UnaryCallLoweringMixin:
         ):
             v = self._emit_expr_with_native_callable_values(ast_arg)
             return self._coerce(v, ast_arg.ty, target_ty, ast_arg)
-        v = self._emit_expr(ast_arg)
+        if isinstance(param_ir_ty, ir.PointerType):
+            v = self._emit_expr_for_type(ast_arg, target_ty)
+        else:
+            v = self._emit_expr(ast_arg)
         if isinstance(param_ir_ty, ir.PointerType) and self._is_object(target_ty):
             source_ty = ast_arg.ty
             if isinstance(ast_arg, Name):

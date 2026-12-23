@@ -301,14 +301,38 @@ class StmtMiscLoweringMixin:
             value_expr,
         )
         exact_value = None
+        rhs_published = False
+        result_root = self._slot_call_result_sink(expr)
         if (
             value_payload is None
-            and self._walrus_target_needs_exact_int(target)
             and isinstance(value_expr.ty, (IntType, BoolType))
+            and (self._walrus_target_needs_exact_int(target)
+                 or result_root is not None
+                 and self._int_expr_needs_exact_object_boundary(value_expr))
         ):
-            exact_value = self._emit_exact_int_operand_object(value_expr)
-        result_root = self._slot_call_result_sink(expr)
-        rhs_published = False
+            if result_root is None:
+                exact_value = self._emit_exact_int_operand_object(value_expr)
+            else:
+                # The operand protocol keeps the integer rooted until the
+                # surrounding operand's root owns it.
+                operand = self._emit_slot_call_operand(value_expr, "walrus.integer")
+                previous = self._current_try_err_block()
+                saved_cpy = self._cpy_operand_cleanup_block
+                self._try_err_block = self._slot_call_cleanup_block(
+                    (operand,), previous if previous is not None else self._ensure_fn_err_exit(),
+                )
+                self._cpy_operand_cleanup_block = self._try_err_block
+                try:
+                    moved = self._emit_root_slot_move(result_root, operand, label="walrus.integer.move")
+                    self._slot_call_check_status(moved, "walrus integer owner move", value_expr.span)
+                finally:
+                    self._try_err_block = previous
+                    self._cpy_operand_cleanup_block = saved_cpy
+                self._release_slot_call_roots((operand,))
+                self._slot_call_note_published(result_root)
+                exact_value = self.builder.load(result_root, name=self._fresh("walrus.rhs"))
+                self._note_owned_object_value(exact_value)
+                rhs_published = True
         if value_payload is not None:
             value = value_payload
         elif exact_value is not None:
