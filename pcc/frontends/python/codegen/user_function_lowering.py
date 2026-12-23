@@ -68,6 +68,7 @@ from pcc.frontends.python.codegen.class_body_scope import (
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_function_auto_park_role,
     function_auto_park_role,
+    function_header_flags,
 )
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.literal_lowering import emit_static_aggregate_descriptor
@@ -3392,7 +3393,7 @@ class UserFunctionLoweringMixin:
                         (self._pooled_cstr_ptr(qualname, ".pyfunc.qualname")
                          if qualname else ir.Constant(_CSTR, None)),
                         doc if doc is not None else ir.Constant(_CSTR, None),
-                        ir.Constant(_I64, function_auto_park_role(self, fd)),
+                        ir.Constant(_I64, function_header_flags(self, fd)),
                         cache, self._as_gc_ptr(output),
                     ],
                     name=self._fresh(label + ".construction.status"),

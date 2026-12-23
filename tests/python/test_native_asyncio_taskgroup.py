@@ -4,6 +4,8 @@ from __future__ import annotations
 import importlib
 import inspect
 import contextvars
+import time
+
 import pytest
 
 
@@ -20,6 +22,7 @@ def model(monkeypatch):
     def resume(iterator, value, error):
         return iterator.throw(error) if error is not None else iterator.send(value)
     monkeypatch.setattr(module, "_py_await_step", resume)
+    monkeypatch.setattr(module, "_idle_wait", lambda delay_ns: time.sleep(delay_ns / 1000000000))
     yield module
     assert module._TASKS == {}
 

@@ -9,6 +9,7 @@ from pcc.unsafe import (
     cstr,
     define_global_i64,
     define_global_i64_array,
+    frame_address,
     free,
     global_addr,
     global_load_ptr,
@@ -126,6 +127,12 @@ pcc_io_waitset_add = extern(
     "pcc_io_waitset_add", (c_ptr, c_int64, c_int64, c_int64, c_int64), c_int64
 )
 pcc_io_waitset_remove = extern("pcc_io_waitset_remove", (c_ptr, c_int64), c_int64)
+pcc_platform_sleep_interruptible_ns = extern(
+    "pcc_platform_sleep_interruptible_ns", (c_int64,), c_int64
+)
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
+py_signal_on_main_thread = extern("py_signal_on_main_thread", (), c_int64)
 py_signal_poll = extern("py_signal_poll", (), c_int64)
 pcc_io_waitset_wait_until = extern(
     "pcc_io_waitset_wait_until", (c_ptr, c_int64, c_int64, c_ptr), c_int64
@@ -828,6 +835,28 @@ def py_asyncio_io_disarm(fd_object) -> int:
     return pcc_io_waitset_remove(waitset, fd)
 
 
+def _signal_handler_due() -> int:
+    """1 when a signal's Python handler waits for this thread, the main one."""
+    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") == 0:
+        return 0
+    return py_signal_on_main_thread()
+
+
+@c_abi_export("py_asyncio_idle_wait")
+def py_asyncio_idle_wait(delay_ns: int) -> int:
+    """Sleep for ``delay_ns`` while the event loop has no fd to wait for.
+
+    Unlike ``time.sleep``, a signal ends the wait once its Python handler has
+    run: the handler may have queued a loop callback. Returns 0, or -1 when a
+    handler raised.
+    """
+    if _signal_handler_due() == 0:
+        entered: int = pcc_thread_blocking_enter(frame_address())
+        pcc_platform_sleep_interruptible_ns(delay_ns)
+        pcc_thread_blocking_leave(entered)
+    return py_signal_poll()
+
+
 @c_abi_export("py_asyncio_io_wait")
 def py_asyncio_io_wait(timeout_ms: int) -> int:
     """Block until an armed fd is ready or ``timeout_ms`` passes (<0: no limit).
@@ -840,7 +869,7 @@ def py_asyncio_io_wait(timeout_ms: int) -> int:
         _raise_oserror(cstr("asyncio has no live readiness waitset"))
         return -1
     result = global_addr("pcc_asyncio_wait_result_py")
-    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
+    if _signal_handler_due() != 0:
         # A handler may queue a loop callback, so report no event instead of
         # waiting. A signal that arrives after this ends the wait itself.
         if py_signal_poll() != 0:

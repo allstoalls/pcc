@@ -213,8 +213,7 @@ def test_exception_constructor_keeps_raise_cause_route(tmp_path, monkeypatch):
     _, text = _emit(tmp_path, monkeypatch,
                     "def make_value(original):\n    error = ValueError('replacement')\n    raise error from original\n")
     body = _body(text)
-    assert "@py_exc_set_cause(" in body
-    assert "@py_raise(" in body or "@py_raise_owned(" in body
+    assert "@py_raise_from(" in body
     assert re.search(r"@py_exc_new\(i64 2,", body)
 
 

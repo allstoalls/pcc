@@ -20,9 +20,11 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
+    PY_FLAG_FUNC_ASYNC,
     PY_FLAG_FUNC_AUTO_PARK,
     PY_FLAG_FUNC_CONTINUATION_FACTORY,
     PY_FLAG_FUNC_TRANSPARENT_CALL,
+    PY_FLAG_FUNC_YIELDS,
     PY_TYPE_DICT,
     PY_TYPE_FUNC,
     PY_TYPE_INT,
@@ -414,7 +416,8 @@ def py_func_new_static_def(
     the compiler role flag and the definition cache under one publication
     lease. ``doc`` is null or an immortal static str; ``role`` is 0,
     PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY or
-    PY_FLAG_FUNC_TRANSPARENT_CALL; ``cache`` is
+    PY_FLAG_FUNC_TRANSPARENT_CALL, with PY_FLAG_FUNC_ASYNC and
+    PY_FLAG_FUNC_YIELDS added for the kind of function; ``cache`` is
     null or the definition-cache global. output_slot follows
     ``py_func_new_signature_slots``: a distinct, registered EMPTY owning
     root; on failure it may own a result the caller must clean up.
@@ -424,7 +427,8 @@ def py_func_new_static_def(
     if ptr_is_null(signature_desc) != 0 or ptr_is_null(output_slot) != 0 or ptr_is_null(load_ptr(output_slot, 0)) == 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("invalid static definition"))
         return -1
-    if role != 0 and role != 8388608 and role != 67108864 and role != 16777216:
+    entry_role: int = role - (role & (PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS))
+    if entry_role != 0 and entry_role != 8388608 and entry_role != 67108864 and entry_role != 16777216:
         py_runtime_error_if_unset(cstr("function construction"), cstr("invalid static definition"))
         return -1
     slots = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
@@ -479,14 +483,9 @@ def py_func_new_static_def(
         py_runtime_error_if_unset(cstr("function construction"), cstr("callable publication lease failed"))
         return -1
     current = load_ptr(output_slot, 0)
-    # The role write inserts no safepoint; literal flags as at every other
-    # atomic flag update in this port.
-    if role == 8388608:
-        atomic_rmw_i32("or", current, 12, 8388608, "relaxed")
-    if role == 67108864:
-        atomic_rmw_i32("or", current, 12, 67108864, "relaxed")
-    if role == 16777216:
-        atomic_rmw_i32("or", current, 12, 16777216, "relaxed")
+    # The role write inserts no safepoint.
+    if role != 0:
+        atomic_rmw_i32("or", current, PYOBJECTHEADER_FLAGS_OFFSET, role, "relaxed")
     if ptr_is_null(cache) == 0:
         py_incref(current)
         store_ptr(cache, 0, current)
@@ -754,6 +753,15 @@ def _code_set_location(code, func, name) -> int:
     return _code_set_owned_attr(code, cstr("co_qualname"), py_str_new(qualname, strlen(qualname)))
 
 
+def _code_kind_flags(func) -> int:
+    """What calling the function makes: CO_GENERATOR (0x20), CO_COROUTINE
+    (0x80), CO_ASYNC_GENERATOR (0x200), or 0 for the result itself."""
+    header: int = load_i32(func, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (header & PY_FLAG_FUNC_YIELDS) != 0:
+        return 512 if (header & PY_FLAG_FUNC_ASYNC) != 0 else 32
+    return 128 if (header & PY_FLAG_FUNC_ASYNC) != 0 else 0
+
+
 @c_abi_export("py_func_attach_code_metadata")
 def py_func_attach_code_metadata(func, signature, name) -> int:
     if ptr_is_null(func) or is_tagged_int(func):
@@ -778,7 +786,7 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
     argcount: int = 0
     posonlyargcount: int = 0
     kwonlyargcount: int = 0
-    flags: int = 0
+    flags: int = _code_kind_flags(func)
     i: int = 0
     while i < count:
         kind_obj = py_tuple_get(kinds, i)
@@ -1183,7 +1191,8 @@ def py_func_redefine(func, defaults):
         return null()
     store_ptr(made, _FUNC_VECTOR_DESCRIPTOR_OFFSET, load_ptr(func, _FUNC_VECTOR_DESCRIPTOR_OFFSET))
     roles: int = load_i32(func, PYOBJECTHEADER_FLAGS_OFFSET) & (
-        PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)
+        PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY
+        | PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS)
     atomic_rmw_i32("or", made, PYOBJECTHEADER_FLAGS_OFFSET, roles, "relaxed")
     if (_func_copy_metadata(made, func, cstr("__module__")) != 0
             or _func_copy_metadata(made, func, cstr("__qualname__")) != 0

@@ -479,6 +479,9 @@ def test_callable_roles_in_actual_threaded_ir(tmp_path, monkeypatch, case):
     records = _callable_role_records(text, suffix)
     assert records, (case, 'no matching callable constructor')
     expected_role = 67108864 if case == 'factory' else (8388608 if auto else 0)
+    # The kind of function is written with the role: PY_FLAG_FUNC_YIELDS for
+    # the source generator, PY_FLAG_FUNC_ASYNC for the coroutine function.
+    expected_role |= {'source': 4194304, 'async': 2097152}.get(case, 0)
     assert all(row[3] == expected_role for row in records), (case, expected_role, records)
     target_name = 'user_factory_Gate_choose' if case == 'factory' else 'user_' + case + '_target'
     target = re.search(r'^define[^\n]*@' + target_name + r'\([^\n]*\)[^\n]*\{\n(.*?)^\}', text, re.M | re.S)

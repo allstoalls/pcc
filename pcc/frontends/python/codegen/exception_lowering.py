@@ -876,14 +876,15 @@ class ExceptionLoweringMixin:
             if stmt.cause is not None:
                 cause_val = self._emit_expr(stmt.cause)
                 self.builder.call(
-                    self.runtime["py_exc_set_cause"], [exc_val, cause_val]
+                    self.runtime["py_raise_from"], [exc_val, cause_val]
                 )
                 if (self._value_is_owned_object(cause_val)
                         or self._raise_value_expr_returns_owned_object(stmt.cause)):
                     self._gc_release(
                         cause_val, self._release_expr_label("owned", stmt.cause)
                     )
-            self.builder.call(self.runtime["py_raise"], [exc_val])
+            else:
+                self.builder.call(self.runtime["py_raise"], [exc_val])
             if (self._value_is_owned_object(exc_val)
                     or self._raise_value_expr_returns_owned_object(stmt.exc)):
                 self._gc_release(exc_val, self._release_expr_label("owned", stmt.exc))
