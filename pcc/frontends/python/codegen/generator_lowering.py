@@ -1129,6 +1129,17 @@ def emit_function_auto_park_role(host, fd: FuncDef, function_object: ir.Value) -
     host.builder.position_at_end(done)
 
 
+def generator_body_kind(host, fd: FuncDef) -> int:
+    """What ``fd`` is in Python: 1 a generator, 2 a coroutine, 3 an async
+    generator, and 0 a function that only parks."""
+    if fd is None or host._funcdef_is_continuation_factory(fd):
+        return 0
+    yields = funcdef_has_source_yield(fd)
+    if fd.is_async:
+        return 3 if yields else 2
+    return 1 if yields else 0
+
+
 def funcdef_has_source_yield(fd: FuncDef) -> bool:
     """True when ``fd`` contains a source ``yield`` / ``yield from``.
 
@@ -3416,6 +3427,7 @@ class GeneratorLoweringMixin:
         self._generator_ctx_stack.append(
             {
                 "gen_root": gen_root,
+                "body_kind": generator_body_kind(self, fd),
                 "resume_function": fn,
                 "frame_root": frame_root,
                 "frame_slots": frame_slots,

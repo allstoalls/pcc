@@ -1728,6 +1728,9 @@ PyObject *py_gen_take_send(PyObject *gen);
 int64_t   py_gen_state(PyObject *gen);
 void      py_gen_set_state(PyObject *gen, int64_t state);
 void      py_gen_set_done(PyObject *gen);
+/* A pending StopIteration that leaves the body of a generator (kind 1), a
+   coroutine (2) or an async generator (3) becomes a RuntimeError. */
+void      py_gen_stop_iteration_error(int64_t kind);
 int64_t   py_gen_is_done(PyObject *gen);
 PyObject *py_gen_finish(PyObject *gen, PyObject *value);
 

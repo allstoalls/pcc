@@ -21,6 +21,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_prepare_owned_object_target,
     _for_store_owned_target,
 )
+from pcc.frontends.python.codegen.generator_expressions import is_generator_expression
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_CELL_PREFIX
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.local_bound_lowering import mark_bound_target
@@ -428,6 +429,7 @@ class ComprehensionLoweringMixin:
             stopped = self._alloca_in_entry(_I1, name=self._fresh("comp.stopped"))
             self.builder.store(ir.Constant(_I1, 0), stopped)
         self._comprehension_stops.append(stopped)
+        self._comprehension_generators.append(is_generator_expression(expr))
         if output_slot is not None:
             self._try_err_block = self._slot_call_cleanup_block(
                 (), scope_error, ((output_slot, output_lease),),
@@ -468,6 +470,7 @@ class ComprehensionLoweringMixin:
                 self.builder.position_at_end(finished)
         finally:
             self._comprehension_stops.pop()
+            self._comprehension_generators.pop()
             self._try_err_block = outer_error
             self._cpy_operand_cleanup_block = outer_cpy_error
             self._current_param_names = saved_param_names
@@ -670,6 +673,40 @@ class ComprehensionLoweringMixin:
         return self._comp_hoist_iter_temp(iter_e)
 
     def _emit_comprehension_after_bind(
+        self,
+        kind: str,
+        container: ir.Value,
+        generators: list,
+        tuple_unpacks: list,
+        idx: int,
+        elt_expr,
+        key_expr,
+        val_expr,
+    ) -> None:
+        previous = self._current_try_err_block()
+        previous_cpy = self._cpy_operand_cleanup_block
+        if idx == 0 and self._comprehension_generators[-1]:
+            # From here on the generator runs; its first iterable does not
+            # belong to it. A StopIteration leaves it as RuntimeError.
+            leave = self.current_function.append_basic_block(self._fresh("comp.generator.error"))
+            entered = self.builder._block
+            self.builder.position_at_end(leave)
+            self.builder.call(
+                self.runtime["py_gen_stop_iteration_error"], [ir.Constant(_I64, 1)],
+            )
+            self.builder.branch(previous if previous is not None else self._ensure_fn_err_exit())
+            self.builder.position_at_end(entered)
+            self._try_err_block = leave
+            self._cpy_operand_cleanup_block = leave
+        try:
+            self._emit_comprehension_item(
+                kind, container, generators, tuple_unpacks, idx, elt_expr, key_expr, val_expr,
+            )
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = previous_cpy
+
+    def _emit_comprehension_item(
         self,
         kind: str,
         container: ir.Value,

@@ -2308,6 +2308,11 @@ class ExceptionLoweringMixin:
                 self.runtime["py_gen_set_done"],
                 [self._generator_current_object(self._generator_ctx_stack[-1])],
             )
+            body_kind = self._generator_ctx_stack[-1].get("body_kind", 0)
+            if body_kind:
+                self.builder.call(
+                    self.runtime["py_gen_stop_iteration_error"], [ir.Constant(_I64, body_kind)],
+                )
             # Escaping throw() and close() take err.exit, bypassing both
             # normal resume exits. Restore the caller before retiring slots.
             emit_generator_context_leaves(self, self._generator_ctx_stack[-1])

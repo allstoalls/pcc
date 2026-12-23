@@ -163,6 +163,8 @@ class Layer1InitMixin:
         # The stop flag of each open comprehension, None where it runs to its
         # end (comprehension_lowering._emit_comprehension_stop).
         self._comprehension_stops: list = []
+        # Whether each open comprehension is a generator expression.
+        self._comprehension_generators: list = []
         self._slot_call_payload_sinks: list = []
         self._raw_runtime_unpack_sinks: list = []
         # The value of the return statement being lowered: the one place

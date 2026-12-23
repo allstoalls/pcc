@@ -94,6 +94,7 @@ pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
+py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -722,6 +723,42 @@ def py_gen_set_done(gen) -> None:
         return
     # The running bit stays until the resume entry leaves the frame.
     atomic_rmw_i64("or", gen, 40, 1, "release")
+
+
+@c_abi_export("py_gen_stop_iteration_error")
+def py_gen_stop_iteration_error(kind: int) -> None:
+    """Replace a pending StopIteration that leaves a body (PEP 479).
+
+    ``kind`` names the body: 1 a generator, 2 a coroutine, 3 an async
+    generator. Its caller sees RuntimeError, so that an iteration never ends
+    because something inside the body did. The StopIteration is the cause.
+    """
+    error = py_current_exception()
+    if ptr_is_null(error):
+        return
+    message = cstr("generator raised StopIteration")
+    if kind == 2:
+        message = cstr("coroutine raised StopIteration")
+    elif kind == 3:
+        message = cstr("async generator raised StopIteration")
+    if py_exc_matches(error, py_exc_builtin_class(8)) == 0:
+        if kind != 3 or py_exc_matches(error, py_exc_builtin_class(17)) == 0:
+            return
+        message = cstr("async generator raised StopAsyncIteration")
+    # stop0, replacement8
+    slots = stack_alloc(40)
+    memset(slots, 0, 40)
+    pcc_gc_frame_enter(global_addr("pcc_gen_sync_frame_map"), slots)
+    pcc_gc_store_root(slots, error)
+    py_clear_exception()
+    store_ptr(slots, 8, py_exc_new(7, message))
+    if ptr_is_null(load_ptr(slots, 8)) == 0:
+        py_raise(load_ptr(slots, 8))
+        py_exc_set_cause(load_ptr(slots, 8), load_ptr(slots, 0))
+        py_exc_set_context(load_ptr(slots, 8), load_ptr(slots, 0))
+    _gen_sync_clear(slots, 8)
+    _gen_sync_clear(slots, 0)
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_export("py_gen_is_done")

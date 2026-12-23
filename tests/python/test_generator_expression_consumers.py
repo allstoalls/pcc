@@ -1,7 +1,8 @@
 """Generator expressions that a builtin reads, compared with CPython.
 
 ``any``, ``all`` and ``next`` read a generator only as far as they need, and
-the rest of it never runs.
+the rest of it never runs. A StopIteration raised inside a generator leaves it
+as RuntimeError (PEP 479), so nothing around it takes it for the end.
 """
 
 from __future__ import annotations
@@ -121,6 +122,16 @@ def locals_kept(v, w):
     return r, v, w, s
 
 
+def stop_in_body():
+    def g():
+        raise StopIteration(4)
+
+    try:
+        return next(g() for _ in "a")
+    except (RuntimeError, StopIteration) as e:
+        return type(e).__name__
+
+
 def loops(vs):
     n = 0
     for i in range(2000):
@@ -140,7 +151,7 @@ class C:
 consumers([1, 2, 3])
 consumers((1, 2, 3))
 errors([1, 2, 3])
-print(default_first([1]), locals_kept(7, [1, 2, 3]), loops([1, 2, 3]))
+print(default_first([1]), locals_kept(7, [1, 2, 3]), stop_in_body(), loops([1, 2, 3]))
 print(C.has, C.first, next(n for n in count(1) if n % 7 == 0))
 print(any(note(v) == 1 for v in (0, 1, 2)), took(), next(note(v) for v in "ab"), took())
 x = [any(note(v) == k for v in range(5)) for k in range(3)]
@@ -165,6 +176,58 @@ def order():
 
 
 order()
+''',
+    "stop_iteration": r'''
+def g(n):
+    for i in range(n):
+        yield i
+    raise StopIteration("early")
+
+
+def h():
+    it = iter([1, 2])
+    while True:
+        yield next(it)
+
+
+def d():
+    yield from h()
+
+
+def f():
+    try:
+        yield 1
+    finally:
+        next(iter(()))
+
+
+class It:
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise StopIteration
+
+
+for make in (lambda: g(2), h, d, f, lambda: (next(iter(())) for _ in "ab")):
+    try:
+        print(list(make()))
+    except RuntimeError as e:
+        print("RuntimeError", e, repr(e.__cause__), repr(e.__context__), e.__suppress_context__)
+print(list(It()), list(iter(It())))
+gen = f()
+next(gen)
+try:
+    gen.throw(StopIteration("thrown"))
+except RuntimeError as e:
+    print("throw", e, repr(e.__cause__))
+gen = h()
+gen.send(None)
+try:
+    gen.close()
+    print("closed")
+except RuntimeError as e:
+    print("close", e)
 ''',
 }
 
