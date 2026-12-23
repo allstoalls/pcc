@@ -262,10 +262,13 @@ py_threading_event_clear = extern("py_threading_event_clear", (c_ptr,), c_int64)
 py_threading_event_is_set = extern("py_threading_event_is_set", (c_ptr,), c_int64)
 py_threading_event_wait = extern("py_threading_event_wait", (c_ptr,), c_int64)
 py_threading_condition_acquire = extern("py_threading_condition_acquire", (c_ptr,), c_int64)
+py_threading_condition_acquire_args = extern("py_threading_condition_acquire_args", (c_ptr, c_ptr, c_ptr), c_int64)
 py_threading_condition_release = extern("py_threading_condition_release", (c_ptr,), c_int64)
+py_threading_condition_locked = extern("py_threading_condition_locked", (c_ptr,), c_int64)
+py_threading_condition_wait_for = extern("py_threading_condition_wait_for", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_threading_condition_wait = extern("py_threading_condition_wait", (c_ptr,), c_int64)
 py_threading_condition_wait_timeout = extern("py_threading_condition_wait_timeout", (c_ptr, c_ptr), c_int64)
-py_threading_condition_notify = extern("py_threading_condition_notify", (c_ptr,), c_int64)
+py_threading_condition_notify_args = extern("py_threading_condition_notify_args", (c_ptr, c_ptr), c_int64)
 py_threading_condition_notify_all = extern("py_threading_condition_notify_all", (c_ptr,), c_int64)
 py_threading_lock_acquire_args = extern(
     "py_threading_lock_acquire_args", (c_ptr, c_ptr, c_ptr), c_int64
@@ -4025,6 +4028,8 @@ _SYNC_IS_SET = 6
 _SYNC_WAIT = 7
 _SYNC_NOTIFY = 8
 _SYNC_NOTIFY_ALL = 9
+_SYNC_LOCKED = 10
+_SYNC_WAIT_FOR = 11
 
 
 def _py_sync_rc_bool(rc: int):
@@ -4062,23 +4067,23 @@ def _py_sync_invoke(o, op: int):
                 return global_load_ptr("py_True")
             return global_load_ptr("py_False")
         return _py_sync_rc_bool(py_threading_event_wait(o))
-    if op == _SYNC_ACQUIRE:
-        return _py_sync_rc_bool(py_threading_condition_acquire(o))
     if op == _SYNC_ENTER:
         if ptr_is_null(_py_sync_rc_bool(py_threading_condition_acquire(o))):
             return null()
         return o
     if op == _SYNC_WAIT:
         return _py_sync_rc_bool(py_threading_condition_wait(o))
-    if op == _SYNC_NOTIFY:
-        if ptr_is_null(_py_sync_rc_bool(py_threading_condition_notify(o))):
-            return null()
-        return none
+    if op == _SYNC_LOCKED:
+        held: int = py_threading_condition_locked(o)
+        if held < 0:
+            return _py_sync_rc_bool(-1)
+        return global_load_ptr("py_True") if held != 0 else global_load_ptr("py_False")
     if op == _SYNC_NOTIFY_ALL:
         if ptr_is_null(_py_sync_rc_bool(py_threading_condition_notify_all(o))):
             return null()
         return none
-    py_threading_condition_release(o)
+    if py_threading_condition_release(o) != 0:
+        return _py_sync_rc_bool(-1)
     return none
 
 
@@ -4127,13 +4132,19 @@ def _py_sync_is_set_entry(captures, args):
 
 
 def _py_semaphore_acquire_entry(captures, args):
-    # acquire(blocking=True, timeout=None): the signature binder supplies both.
+    # Semaphore.acquire(blocking=True, timeout=None) and
+    # Condition.acquire(blocking=True, timeout=-1): the signature binder
+    # supplies both.
     o = _py_sync_captured(captures)
     if ptr_is_null(o):
         return null()
     blocking = py_tuple_get(args, 0)
     timeout = py_tuple_get(args, 1)
-    rc: int = py_threading_semaphore_acquire_args(o, blocking, timeout)
+    rc: int = 0
+    if load_i32(o, 8) == PY_TYPE_THREAD_CONDITION:
+        rc = py_threading_condition_acquire_args(o, blocking, timeout)
+    else:
+        rc = py_threading_semaphore_acquire_args(o, blocking, timeout)
     py_decref(timeout)
     py_decref(blocking)
     py_decref(o)
@@ -4168,8 +4179,38 @@ def _py_sync_wait_entry(captures, args):
     return result
 
 
+def _py_sync_wait_for_entry(captures, args):
+    # Condition.wait_for(predicate, timeout=None)
+    o = _py_sync_captured(captures)
+    if ptr_is_null(o):
+        return null()
+    predicate = py_tuple_get(args, 0)
+    timeout = py_tuple_get(args, 1)
+    result = py_threading_condition_wait_for(o, predicate, timeout)
+    py_decref(timeout)
+    py_decref(predicate)
+    py_decref(o)
+    if ptr_is_null(result):
+        return _py_sync_rc_bool(-1)
+    return result
+
+
 def _py_sync_notify_entry(captures, args):
-    return _py_sync_call_captured(captures, _SYNC_NOTIFY)
+    # Condition.notify(n=1)
+    o = _py_sync_captured(captures)
+    if ptr_is_null(o):
+        return null()
+    count = py_tuple_get(args, 0)
+    rc: int = py_threading_condition_notify_args(o, count)
+    py_decref(count)
+    py_decref(o)
+    if rc != 0:
+        return _py_sync_rc_bool(-1)
+    return global_load_ptr("py_None")
+
+
+def _py_sync_locked_entry(captures, args):
+    return _py_sync_call_captured(captures, _SYNC_LOCKED)
 
 
 def _py_sync_notify_all_entry(captures, args):
@@ -4182,15 +4223,19 @@ def _py_sync_signature_parameter(names, kinds, has_defaults, defaults, index: in
         return 0
     py_tuple_set_item(names, index, formal)
     py_tuple_set_item(kinds, index, py_int_from_i64(0))
-    py_tuple_set_item(has_defaults, index, global_load_ptr("py_True"))
-    py_tuple_set_item(defaults, index, default)
+    if ptr_is_null(default):
+        py_tuple_set_item(has_defaults, index, global_load_ptr("py_False"))
+        py_tuple_set_item(defaults, index, global_load_ptr("py_None"))
+    else:
+        py_tuple_set_item(has_defaults, index, global_load_ptr("py_True"))
+        py_tuple_set_item(defaults, index, default)
     py_decref(formal)
     return 1
 
 
 def _py_sync_signature_captures(captures, count: int, first, first_len: int, first_default, second, second_len: int, second_default):
     """``(captures, signature)`` for a bound sync method with ``count`` (1 or
-    2) optional positional-or-keyword parameters.
+    2) positional-or-keyword parameters; a NULL default is a required one.
 
     The ordinary native function signature binder then accepts keywords and
     passes the entry every parameter, defaults filled in; there is no
@@ -4265,6 +4310,10 @@ def _py_sync_method_op(tag: int, name) -> int:
             return _SYNC_NOTIFY
         if strcmp(name, cstr("notify_all")) == 0:
             return _SYNC_NOTIFY_ALL
+        if strcmp(name, cstr("wait_for")) == 0:
+            return _SYNC_WAIT_FOR
+        if strcmp(name, cstr("locked")) == 0:
+            return _SYNC_LOCKED
     return -1
 
 
@@ -4282,15 +4331,31 @@ def _py_sync_method_bound(o, tag: int, name):
     semaphore_call: int = 0
     if tag == PY_TYPE_THREAD_SEMAPHORE and (op == _SYNC_ACQUIRE or op == _SYNC_RELEASE):
         semaphore_call = 1
+    if tag == PY_TYPE_THREAD_CONDITION and op == _SYNC_ACQUIRE:
+        semaphore_call = 1
     wrapped = null()
     wrap: int = 0
     if (tag == PY_TYPE_THREAD_CONDITION or tag == PY_TYPE_THREAD_EVENT) and op == _SYNC_WAIT:
         wrapped = _py_condition_wait_captures(captures)
         wrap = 1
     elif semaphore_call != 0 and op == _SYNC_ACQUIRE:
+        no_timeout = global_load_ptr("py_None")
+        if tag == PY_TYPE_THREAD_CONDITION:
+            no_timeout = py_int_from_i64(-1)
         wrapped = _py_sync_signature_captures(
             captures, 2, cstr("blocking"), 8, global_load_ptr("py_True"),
+            cstr("timeout"), 7, no_timeout,
+        )
+        wrap = 1
+    elif op == _SYNC_WAIT_FOR:
+        wrapped = _py_sync_signature_captures(
+            captures, 2, cstr("predicate"), 9, null(),
             cstr("timeout"), 7, global_load_ptr("py_None"),
+        )
+        wrap = 1
+    elif op == _SYNC_NOTIFY:
+        wrapped = _py_sync_signature_captures(
+            captures, 1, cstr("n"), 1, py_int_from_i64(1), null(), 0, null()
         )
         wrap = 1
     elif semaphore_call != 0:
@@ -4327,6 +4392,10 @@ def _py_sync_method_bound(o, tag: int, name):
         fn = py_func_new_bound(_py_sync_wait_entry, captures, cstr("wait"), o)
     elif op == _SYNC_NOTIFY_ALL:
         fn = py_func_new_bound(_py_sync_notify_all_entry, captures, cstr("notify_all"), o)
+    elif op == _SYNC_WAIT_FOR:
+        fn = py_func_new_bound(_py_sync_wait_for_entry, captures, cstr("wait_for"), o)
+    elif op == _SYNC_LOCKED:
+        fn = py_func_new_bound(_py_sync_locked_entry, captures, cstr("locked"), o)
     else:
         fn = py_func_new_bound(_py_sync_notify_entry, captures, cstr("notify"), o)
     py_decref(captures)

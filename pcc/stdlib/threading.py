@@ -112,7 +112,8 @@ def Event():
 
 
 def Condition(lock=None):
-    """A condition variable over ``lock``, or over a new RLock."""
+    """A condition variable over ``lock``, a Lock or an RLock, or over a new
+    RLock."""
     condition = _condition_new(lock)
     if _error_pending():
         raise
@@ -133,24 +134,6 @@ def BoundedSemaphore(value=1):
     if _error_pending():
         raise
     return semaphore
-
-
-def _wait_for(condition, predicate, timeout):
-    """CPython's Condition.wait_for()."""
-    endtime = None
-    waittime = timeout
-    result = predicate()
-    while not result:
-        if waittime is not None:
-            if endtime is None:
-                endtime = _time() + waittime
-            else:
-                waittime = endtime - _time()
-                if waittime <= 0:
-                    break
-        condition.wait(waittime)
-        result = predicate()
-    return result
 
 
 # A barrier class.  Inspired in part by the pthread_barrier_* api and
@@ -254,7 +237,7 @@ class Barrier:
     # Wait in the barrier until we are released.  Raise an exception
     # if the barrier is reset or broken.
     def _wait(self, timeout):
-        if not _wait_for(self._cond, lambda : self._state != 0, timeout):
+        if not self._cond.wait_for(lambda : self._state != 0, timeout):
             #timed out.  Break the barrier
             self._break()
             raise BrokenBarrierError

@@ -218,7 +218,11 @@ class NativeThreadingLoweringMixin:
                 if lock_expr is None
                 else self._emit_as_object(lock_expr)
             )
-            return self._native_threading_new("py_threading_condition_new", [lock_obj], "threading.Condition")
+            result = self._native_threading_new("py_threading_condition_new", [lock_obj], "threading.Condition")
+            if lock_expr is not None:
+                self._gc_release_if_owned(lock_obj, lock_expr)
+                self._threading_check_new(result, "threading.Condition")
+            return result
         if kind in ("threading.Semaphore", "threading.BoundedSemaphore"):
             values = self._threading_arg_map(args, kwargs, ("value",))
             if values is None:
@@ -237,19 +241,23 @@ class NativeThreadingLoweringMixin:
             )
             if value_expr is not None:
                 self._gc_release_if_owned(value_obj, value_expr)
-            failed = self.builder.icmp_unsigned(
-                "==", self.builder.ptrtoint(result, _I64), ir.Constant(_I64, 0),
-                name=self._fresh(label + ".failed"),
-            )
-            fail_bb = self.current_function.append_basic_block(name=self._fresh(label + ".fail"))
-            ok_bb = self.current_function.append_basic_block(name=self._fresh(label + ".ok"))
-            self.builder.cbranch(failed, fail_bb, ok_bb)
-            self.builder.position_at_end(fail_bb)
-            self._threading_raise_unless_pending(label + " failed")
-            self.builder.position_at_end(ok_bb)
+            self._threading_check_new(result, label)
             self._note_owned_object_value(result)
             return result
         return None
+
+    def _threading_check_new(self, result: ir.Value, label: str) -> None:
+        """Raise when a constructor with an argument returned NULL."""
+        failed = self.builder.icmp_unsigned(
+            "==", self.builder.ptrtoint(result, _I64), ir.Constant(_I64, 0),
+            name=self._fresh(label + ".failed"),
+        )
+        fail_bb = self.current_function.append_basic_block(name=self._fresh(label + ".fail"))
+        ok_bb = self.current_function.append_basic_block(name=self._fresh(label + ".ok"))
+        self.builder.cbranch(failed, fail_bb, ok_bb)
+        self.builder.position_at_end(fail_bb)
+        self._threading_raise_unless_pending(label + " failed")
+        self.builder.position_at_end(ok_bb)
 
     def _emit_native_threading_call(self, expr: Call) -> Optional[ir.Value]:
         attr = expr.func
@@ -304,6 +312,13 @@ class NativeThreadingLoweringMixin:
         method = attr.name
         parameters = self._threading_method_parameters(kind, method)
         arg_map: Optional[dict[str, Expr]] = None
+        if kind == "Condition" and (
+            method in ("wait_for", "locked")
+            or (method not in ("wait", "__exit__") and (expr.args or expr.kwargs))
+        ):
+            # The dynamic bound method binds these as CPython does. The calls
+            # below pass the receiver alone.
+            return None
         if parameters is not None and (expr.args or expr.kwargs):
             # An invalid shape (too many arguments, an unknown keyword) is
             # left to the dynamic bound method, whose signature binder raises

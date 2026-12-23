@@ -126,14 +126,15 @@ single-thread cost and serializes all threads.
 
 8. Synchronization primitives (OS and virtual threads). Lock, RLock,
    Condition, Event, Semaphore, BoundedSemaphore and Thread.join follow
-   CPython 3.15 (arguments, timeouts, errors); blocking waits run exited
+   CPython 3.15 (arguments, timeouts, errors); a Condition holds the Lock or
+   RLock it is given, which several conditions may share; blocking waits run exited
    (no polling, no spinning joins); a virtual thread that blocks parks on
    the primitive and an RLock names the virtual thread as owner. Tests:
    `tests/python/test_native_threading_lock_semantics.py`,
-   `tests/python/test_virtual_thread_lock_mechanisms.py`. Remaining:
-   `with` parking in resumable frames, Condition over a real lock
-   (`Condition(lock)`, reentrant default, ownership errors, `notify(n)`,
-   `wait_for`), Barrier/Timer.
+   `tests/python/test_virtual_thread_lock_mechanisms.py`,
+   `tests/python/test_threading_condition_stw.py`. Remaining: `with` parking
+   in resumable frames, and parking in `Condition.wait_for` and in an
+   `Event.wait` with a timeout.
 
 9. Per-object container synchronization (maintainer-directed 2026-10-30).
    Every GC0 container transaction takes the one lock word

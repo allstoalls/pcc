@@ -55,6 +55,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "stop_iteration_in_context_managers",
     "stop_iteration_in_generators",
     "subscripted_class_bases",
+    "thread_conditions",
     "thread_local_objects",
     "thread_objects",
     "unhashable_classes",

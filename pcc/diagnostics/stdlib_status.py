@@ -96,7 +96,7 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
         ("tests/python/test_threading_provider.py",
          "tests/python/test_threading_module_native.py"),
         ("Lock, Event, Condition and semaphores have no class to subclass",
-         "Condition.notify(n) wakes one waiter and Condition.wait_for is missing",
+         "Condition takes only a Lock or an RLock as its lock",
          "trace and profile hooks"),
     ),
     "dataclasses": StdlibModuleStatus(

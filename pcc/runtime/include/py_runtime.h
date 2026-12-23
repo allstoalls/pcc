@@ -916,7 +916,10 @@ int64_t   py_threading_event_wait(PyObject *event);
 int64_t   py_threading_event_wait_vthread(PyObject *event);
 PyObject *py_threading_condition_new(PyObject *lock);
 int64_t   py_threading_condition_acquire(PyObject *cond);
+int64_t   py_threading_condition_acquire_args(PyObject *cond, PyObject *blocking, PyObject *timeout);
 int64_t   py_threading_condition_release(PyObject *cond);
+int64_t   py_threading_condition_locked(PyObject *cond);
+PyObject *py_threading_condition_wait_for(PyObject *cond, PyObject *predicate, PyObject *timeout);
 int64_t   py_threading_condition_wait(PyObject *cond);
 int64_t   py_threading_condition_wait_vthread(PyObject *cond);
 /* wait status: 0 notified, 1 vthread parked, 2 timeout, -1 error.
@@ -926,6 +929,7 @@ int64_t   py_threading_condition_wait_vthread_timeout(PyObject *cond, PyObject *
 int64_t   py_threading_condition_wait_resume(PyObject *cond);
 int64_t   py_threading_condition_wait_cancel(PyObject *cond);
 int64_t   py_threading_condition_notify(PyObject *cond);
+int64_t   py_threading_condition_notify_args(PyObject *cond, PyObject *n);
 int64_t   py_threading_condition_notify_all(PyObject *cond);
 PyObject *py_threading_semaphore_new(int64_t initial);
 int64_t   py_threading_semaphore_acquire(PyObject *sem);
