@@ -1530,6 +1530,15 @@ def _runtime_signatures_part_34():
     "py_obj_pow": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # Canonical immortal classes for both abc import spellings.
     "py_abc_class": (_PYOBJ, [], False),
+    # Match patterns (py_match_runtime.py): tests answer 1 or 0, the others a
+    # NEW object. All of them may raise.
+    "py_match_sequence": (_I64, [_PYOBJ, _I64, _I64], False),
+    "py_match_mapping": (_I64, [_PYOBJ, _I64], False),
+    "py_match_type": (_I64, [_PYOBJ], False),
+    "py_match_unpack": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
+    "py_match_keys": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_match_rest": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_match_class": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_abc_metaclass": (_PYOBJ, [], False),
     "py_abc_module": (_PYOBJ, [], False),
     # py_class_init_abc(cls, names, n_names, metaclass_is_abcmeta): marks

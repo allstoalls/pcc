@@ -1497,6 +1497,8 @@ class CallExpressionLoweringMixin:
             # Two f-string parts, each a str or a str subclass: concatenate
             # by value into an exact str, as CPython's BUILD_STRING does.
             return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        if expr.builtin_callee and name.startswith("__pcc_match_"):
+            return self._emit_match_call(expr, name)
         if name == "__pcc_format_spec":
             result = self._emit_format_spec_builtin(expr)
             if result is not None:

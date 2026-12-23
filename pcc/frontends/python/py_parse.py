@@ -559,10 +559,24 @@ class _Assert:
 
 
 @dataclass
-class _MatchAs:
-    pattern: "object | None"
-    name: str
+class _Pattern:
+    """A pattern of a ``case``. ``kind`` tells which fields it uses:
+
+    - "wildcard"; "capture": ``name``; "star": ``name``, "_" for ``*_``
+    - "value" (compared with ==) and "singleton" (with ``is``): ``value``
+    - "or": ``items``; "as": ``items[0]`` and ``name``
+    - "sequence": ``items``, one of which can be a "star"
+    - "mapping": ``keys``, ``items`` and ``name``, "" without ``**rest``
+    - "class": ``value``, and ``items``: the positional patterns, then one
+      for each attribute name in ``keys``
+    """
+
+    kind: str
     line: int
+    value: "object | None" = None
+    name: str = ""
+    keys: "list | None" = None
+    items: "list | None" = None
 
 
 @dataclass
@@ -595,6 +609,30 @@ class _FStringExprParts:
     expr: str
     conversion: "str | None"
     spec: "str | None"
+
+
+# The builtin types whose class pattern takes one positional pattern, for the
+# subject itself. Their subclasses do so too, which the runtime decides.
+_SELF_MATCHING_TYPES = (
+    "bool", "bytearray", "bytes", "dict", "float", "frozendict", "frozenset",
+    "int", "list", "set", "str", "tuple",
+)
+
+
+def _pattern_key_text(key: object) -> str:
+    """The text of a literal mapping key, equal for equal keys, or "" when
+    only the run time can compare it."""
+    if isinstance(key, _Bool):
+        return "1" if key.value else "0"
+    if isinstance(key, _None):
+        return "None"
+    if isinstance(key, _Num) and key.is_int:
+        return str(int(key.text, 0)) if key.text[:1] != "0" or len(key.text) > 1 else "0"
+    if isinstance(key, _Str):
+        return "'" + "".join([part[0] for part in key.parts]) + "'"
+    if isinstance(key, _Bytes):
+        return "b'" + "".join([part[0] for part in key.parts]) + "'"
+    return ""
 
 
 def _mark_parameter_kinds(params: list, filename: str, line: int) -> None:
@@ -669,6 +707,8 @@ class Parser:
         self._track_positions = True
         self.pos = 0
         self._match_counter = 0
+        # The names in _SELF_MATCHING_TYPES that a parameter has taken.
+        self._builtin_parameters: list = []
         self._with_counter = 0
         # Entered while parsing single-line suites produced by
         # ``_parse_block`` (for example ``if x: a(); b()``). In this
@@ -897,7 +937,8 @@ class Parser:
                     if tok.text in assignment_ops or tok.text == ";":
                         return False
                     if tok.text == ":":
-                        return saw_subject_token
+                        # ``match[x]: int = 3`` goes on after the colon.
+                        return saw_subject_token and self._peek(i + 1).kind == TK_NEWLINE
             saw_subject_token = True
             i += 1
 
@@ -1019,48 +1060,77 @@ class Parser:
         self._expect(TK_NEWLINE)
         return _Assert(test=test, msg=msg, line=kw.line)
 
+    # ------------------------------------------------ match statement
+
     def _parse_match(self) -> list:
+        """``match`` as an assignment of its subject and a chain of ``if``.
+
+        A case's condition is one expression, so a pattern or a guard that
+        fails falls through to the next case. It asks the runtime
+        (py_match_runtime.py) through calls of ``__pcc_match_...__`` names,
+        which the program cannot rebind.
+        """
         kw = self._expect(TK_NAME, "match")
-        subject = self._parse_expr()
+        subject = self._parse_list_item()
+        if self._peek().kind == TK_OP and self._peek().text == ",":
+            elems = [subject]
+            while self._accept(TK_OP, ","):
+                if self._peek().kind == TK_OP and self._peek().text == ":":
+                    break
+                elems.append(self._parse_list_item())
+            subject = _Tuple(elems, kw.line)
+        elif isinstance(subject, _Starred):
+            raise ParseError(f"{self.filename}:{kw.line}: invalid syntax")
         self._expect(TK_OP, ":")
         self._expect(TK_NEWLINE)
         self._skip_newlines()
         self._expect(TK_INDENT)
 
-        temp = f"__pcc_match_{self._match_counter}"
-        self._match_counter += 1
-        subject_name = _Name(temp, kw.line)
+        subject_name = self._match_temporary(kw.line)
         cases: list = []
+        always = ""
         while self._peek().kind != TK_DEDENT:
             self._skip_newlines()
             if self._peek().kind == TK_DEDENT:
                 break
             case_tok = self._expect(TK_NAME, "case")
-            pattern = self._parse_expr()
-            if self._accept(TK_KEYWORD, "as"):
-                as_tok = self._expect(TK_NAME)
-                pattern = _MatchAs(
-                    pattern=pattern, name=as_tok.text, line=case_tok.line
-                )
+            if always:
+                self._refuse_unreachable_patterns(always, case_tok.line)
+            pattern = self._parse_patterns()
+            self._check_pattern_names(pattern, [])
+            guard = None
+            if self._accept(TK_KEYWORD, "if"):
+                guard = self._parse_expr()
+            else:
+                always = self._pattern_that_always_matches(pattern)
             self._expect(TK_OP, ":")
             body = self._parse_block()
-            cases.append((pattern, body, case_tok.line))
+            cases.append((pattern, guard, body, case_tok.line))
         self._expect(TK_DEDENT)
+        if not cases:
+            raise ParseError(f"{self.filename}:{kw.line}: expected at least one case")
 
         chain: list = []
         i = len(cases) - 1
         while i >= 0:
-            pattern, body, line = cases[i]
-            cond, bindings = self._match_pattern_condition_bindings(
-                subject_name,
-                pattern,
-                line,
-            )
-            case_body = bindings + body
-            if cond is None:
-                chain = case_body
+            pattern, guard, body, line = cases[i]
+            conds: list = []
+            captures: list = []
+            self._lower_pattern(subject_name, pattern, conds, captures)
+            if guard is None:
+                body = [
+                    _Assign(target=_Name(name, line), value=value, annotation=None, line=line)
+                    for name, value in captures
+                ] + body
             else:
-                chain = [_If(cond=cond, body=case_body, else_body=chain, line=line)]
+                # The guard sees the names, which stay bound when it fails.
+                for name, value in captures:
+                    conds.append(self._match_bind(name, value, line))
+                conds.append(guard)
+            if conds:
+                chain = [_If(cond=self._match_all(conds, line), body=body, else_body=chain, line=line)]
+            else:
+                chain = body
             i -= 1
         return [
             _Assign(
@@ -1071,167 +1141,469 @@ class Parser:
             )
         ] + chain
 
-    def _match_pattern_condition_bindings(
-        self,
-        subject: _Name,
-        pattern: object,
-        line: int,
-    ) -> tuple[object | None, list]:
-        if isinstance(pattern, _MatchAs):
-            cond = None
-            bindings: list = []
-            if pattern.pattern is not None:
-                cond, bindings = self._match_pattern_condition_bindings(
-                    subject,
-                    pattern.pattern,
-                    line,
-                )
-            if pattern.name != "_":
-                bindings.append(
-                    _Assign(
-                        target=_Name(pattern.name, line),
-                        value=subject,
-                        annotation=None,
-                        line=line,
-                    )
-                )
-            return cond, bindings
-        if isinstance(pattern, _Name):
-            if pattern.ident == "_":
-                return None, []
-            return None, [
-                _Assign(
-                    target=_Name(pattern.ident, line),
-                    value=subject,
-                    annotation=None,
-                    line=line,
-                )
-            ]
-        if isinstance(pattern, _Call) and self._is_match_class_pattern(pattern):
-            return self._match_class_condition_bindings(subject, pattern, line)
-        if isinstance(pattern, (_Tuple, _List)):
-            conds: list = [
-                _Compare(
-                    op="==",
-                    lhs=_Call(func=_Name("len", line), args=[subject], line=line),
-                    rhs=_Num(str(len(pattern.elems)), line, True),
-                    line=line,
-                )
-            ]
-            bindings: list = []
-            for idx, elem in enumerate(pattern.elems):
-                item = _Subscript(
-                    obj=subject,
-                    idx=_Num(str(idx), line, True),
-                    line=line,
-                )
-                elem_cond, elem_bindings = self._match_pattern_condition_bindings(
-                    item,
-                    elem,
-                    line,
-                )
-                if elem_cond is not None:
-                    conds.append(elem_cond)
-                bindings.extend(elem_bindings)
-            if len(conds) == 1:
-                cond = conds[0]
-            else:
-                cond = _BoolOp(op="and", values=conds, line=line)
-            return cond, bindings
-        if isinstance(pattern, (_Str, _Bytes, _Num, _ComplexNum, _Bool, _None)):
-            return _Compare(op="==", lhs=subject, rhs=pattern, line=line), []
-        return _Compare(op="==", lhs=subject, rhs=pattern, line=line), []
+    def _match_temporary(self, line: int) -> _Name:
+        temp = f"__pcc_match_{self._match_counter}"
+        self._match_counter += 1
+        return _Name(temp, line)
 
-    def _is_match_class_pattern(self, pattern: _Call) -> bool:
-        return isinstance(pattern.func, (_Name, _Attr))
+    def _refuse_unreachable_patterns(self, name: str, line: int) -> None:
+        what = "wildcard" if name == "_" else f"name capture '{name}'"
+        raise ParseError(f"{self.filename}:{line}: {what} makes remaining patterns unreachable")
 
-    def _match_class_condition_bindings(
-        self,
-        subject,
-        pattern: _Call,
-        line: int,
-    ) -> tuple[object | None, list]:
-        """Lower ``case C(p0, ..., k=q)`` (Python reference 8.6.4.9).
+    def _pattern_that_always_matches(self, pattern: _Pattern) -> str:
+        """The name whose pattern matches every subject ("_" for the
+        wildcard), or ""."""
+        while pattern.kind == "as":
+            pattern = pattern.items[0]
+        if pattern.kind == "wildcard":
+            return "_"
+        if pattern.kind == "capture":
+            return pattern.name
+        if pattern.kind == "or":
+            return self._pattern_that_always_matches(pattern.items[len(pattern.items) - 1])
+        return ""
 
-        The subject must be an instance of ``C``.  Positional sub-pattern
-        ``i`` reads ``getattr(subject, C.__match_args__[i])``; keyword
-        sub-pattern ``k`` reads ``subject.k`` and fails the match when the
-        attribute is missing.  The built-in types that match themselves take
-        one positional sub-pattern matched against the subject itself.  A
-        class without ``__match_args__`` does the same for a single
-        positional sub-pattern, which is what subclasses of those built-ins
-        do; for any other class CPython rejects that pattern with TypeError.
-        """
-        positional: list = []
-        keywords: list = []
-        for arg in pattern.args:
-            if isinstance(arg, tuple) and len(arg) == 4 and arg[0] == "__pcc_kwarg__":
-                keywords.append((arg[1], arg[2]))
-            else:
-                positional.append(arg)
-        cls = pattern.func
-        conds: list = [_Call(func=_Name("isinstance", line), args=[subject, cls], line=line)]
+    def _check_pattern_names(self, pattern: _Pattern, names: list) -> None:
+        """Add the names ``pattern`` binds to ``names``."""
+        kind = pattern.kind
+        if kind == "or":
+            first: list = []
+            count = len(pattern.items)
+            for index in range(count):
+                item = pattern.items[index]
+                if index + 1 < count:
+                    always = self._pattern_that_always_matches(item)
+                    if always:
+                        self._refuse_unreachable_patterns(always, item.line)
+                bound: list = []
+                self._check_pattern_names(item, bound)
+                if index == 0:
+                    first = bound
+                elif sorted(bound) != sorted(first):
+                    raise ParseError(
+                        f"{self.filename}:{item.line}: alternative patterns bind different names")
+            for name in first:
+                self._bind_pattern_name(name, names, pattern.line)
+            return
+        if pattern.items:
+            for item in pattern.items:
+                self._check_pattern_names(item, names)
+        if pattern.name and pattern.name != "_":
+            self._bind_pattern_name(pattern.name, names, pattern.line)
+
+    def _bind_pattern_name(self, name: str, names: list, line: int) -> None:
+        if name in names:
+            raise ParseError(
+                f"{self.filename}:{line}: multiple assignments to name '{name}' in pattern")
+        names.append(name)
+
+    # patterns       -> star_pattern ',' ... | pattern
+    # star_pattern   -> '*' NAME | pattern
+    # pattern        -> closed ('|' closed)* ['as' NAME]
+    # closed         -> literal | NAME | NAME ('.' NAME)+ | class '(' ... ')'
+    #                   | '(' ... ')' | '[' ... ']' | '{' ... '}'
+
+    def _at_op(self, text: str) -> bool:
+        token = self._peek()
+        return token.kind == TK_OP and token.text == text
+
+    def _pattern_error(self, message: str = "invalid syntax") -> ParseError:
+        return ParseError(f"{self.filename}:{self._peek().line}: {message}")
+
+    def _parse_patterns(self) -> _Pattern:
+        line = self._peek().line
+        first = self._parse_star_pattern()
+        if not self._at_op(","):
+            if first.kind == "star":
+                raise self._pattern_error()
+            return first
+        items = [first]
+        while self._accept(TK_OP, ","):
+            token = self._peek()
+            if self._at_op(":") or (token.kind == TK_KEYWORD and token.text == "if"):
+                break
+            items.append(self._parse_star_pattern())
+        return self._sequence_pattern(items, line)
+
+    def _sequence_pattern(self, items: list, line: int) -> _Pattern:
+        stars = 0
+        for item in items:
+            if item.kind == "star":
+                stars += 1
+        if stars > 1:
+            raise ParseError(
+                f"{self.filename}:{line}: multiple starred names in sequence pattern")
+        return _Pattern("sequence", line, items=items)
+
+    def _parse_star_pattern(self) -> _Pattern:
+        line = self._peek().line
+        if self._accept(TK_OP, "*"):
+            return _Pattern("star", line, name=self._expect(TK_NAME).text)
+        return self._parse_pattern()
+
+    def _parse_pattern(self) -> _Pattern:
+        line = self._peek().line
+        pattern = self._parse_closed_pattern()
+        if self._at_op("|"):
+            items = [pattern]
+            while self._accept(TK_OP, "|"):
+                items.append(self._parse_closed_pattern())
+            pattern = _Pattern("or", line, items=items)
+        if self._accept(TK_KEYWORD, "as"):
+            target = self._peek()
+            if target.kind != TK_NAME:
+                raise self._pattern_error("invalid pattern target")
+            if target.text == "_":
+                raise self._pattern_error("cannot use '_' as a target")
+            self._advance()
+            if self._at_op("."):
+                raise self._pattern_error("cannot use attribute as pattern target")
+            pattern = _Pattern("as", line, name=target.text, items=[pattern])
+        return pattern
+
+    def _parse_closed_pattern(self) -> _Pattern:
+        token = self._peek()
+        line = token.line
+        if token.kind == TK_OP:
+            if token.text == "(":
+                return self._parse_group_pattern()
+            if token.text == "[":
+                self._advance()
+                return self._sequence_pattern(self._parse_pattern_items("]"), line)
+            if token.text == "{":
+                return self._parse_mapping_pattern()
+        if token.kind != TK_NAME:
+            return self._parse_literal_pattern()
+        after = self._peek(1)
+        if not (after.kind == TK_OP and after.text in (".", "(")):
+            self._advance()
+            if token.text == "_":
+                return _Pattern("wildcard", line)
+            return _Pattern("capture", line, name=token.text)
+        value = self._parse_pattern_name()
+        if self._at_op("("):
+            return self._parse_class_pattern(value, line)
+        return _Pattern("value", line, value=value)
+
+    def _parse_pattern_name(self):
+        """``NAME ('.' NAME)*``."""
+        start = self.pos
+        token = self._expect(TK_NAME)
+        value = self._pos(_Name(token.text, token.line), start)
+        while self._accept(TK_OP, "."):
+            name = self._expect(TK_NAME)
+            value = self._pos(_Attr(obj=value, name=name.text, line=name.line), start)
+        return value
+
+    def _parse_literal_pattern(self) -> _Pattern:
+        token = self._peek()
+        line = token.line
+        if token.kind == TK_KEYWORD and token.text in ("None", "True", "False"):
+            return _Pattern("singleton", line, value=self._parse_atom())
+        if token.kind == TK_STRING:
+            value = self._parse_atom()
+            if not isinstance(value, (_Str, _Bytes)):
+                raise ParseError(
+                    f"{self.filename}:{line}: patterns may only match literals and attribute lookups")
+            return _Pattern("value", line, value=value)
+        start = self.pos
+        value = self._parse_signed_number()
+        if self._at_op("+") or self._at_op("-"):
+            operator = self._advance()
+            if isinstance(value, _ComplexNum):
+                raise self._pattern_error("real number required in complex literal")
+            if self._peek().kind != TK_NUMBER:
+                raise self._pattern_error()
+            imaginary = self._parse_atom()
+            if not isinstance(imaginary, _ComplexNum):
+                raise self._pattern_error("imaginary number required in complex literal")
+            value = self._pos(
+                _BinOp(op=operator.text, lhs=value, rhs=imaginary, line=line), start)
+        return _Pattern("value", line, value=value)
+
+    def _parse_signed_number(self):
+        start = self.pos
+        sign = ""
+        if self._at_op("-") or self._at_op("+"):
+            sign = self._advance().text
+        token = self._peek()
+        if token.kind != TK_NUMBER:
+            raise self._pattern_error()
+        number = self._parse_atom()
+        if not sign:
+            return number
+        return self._pos(_UnaryOp(op=sign, operand=number, line=token.line), start)
+
+    def _parse_pattern_items(self, closing: str) -> list:
+        """The patterns up to ``closing``, which is consumed."""
         items: list = []
-        self_matching = (
-            isinstance(cls, _Name)
-            and cls.ident in (
-                "bool", "bytearray", "bytes", "dict", "float", "frozenset",
-                "int", "list", "set", "str", "tuple",
-            )
-            and len(positional) == 1
-        )
-        for index in range(len(positional)):
-            if self_matching:
-                items.append(subject)
-                continue
-            name = _Subscript(
-                obj=_Attr(obj=cls, name="__match_args__", line=line),
-                idx=_Num(str(index), line, True),
-                line=line,
-            )
-            attribute = _Call(func=_Name("getattr", line), args=[subject, name], line=line)
-            conds.append(_Call(func=_Name("hasattr", line), args=[subject, name], line=line))
-            if len(positional) == 1:
-                has_match_args = _Call(
-                    func=_Name("hasattr", line),
-                    args=[cls, _Str(parts=(("__match_args__", False),), line=line)],
-                    line=line,
-                )
-                conds[-1] = _BoolOp(
-                    op="or",
-                    values=[_UnaryOp(op="not", operand=has_match_args, line=line), conds[-1]],
-                    line=line,
-                )
-                attribute = _Ternary(
-                    then_expr=attribute,
-                    cond=has_match_args,
-                    else_expr=subject,
-                    line=line,
-                )
-            items.append(attribute)
-        for name, _ in keywords:
-            conds.append(
-                _Call(
-                    func=_Name("hasattr", line),
-                    args=[subject, _Str(parts=((name, False),), line=line)],
-                    line=line,
-                )
-            )
-            items.append(_Attr(obj=subject, name=name, line=line))
-        bindings: list = []
-        sub_patterns = positional + [value for _, value in keywords]
-        for index in range(len(sub_patterns)):
-            elem_cond, elem_bindings = self._match_pattern_condition_bindings(
-                items[index],
-                sub_patterns[index],
-                line,
-            )
-            if elem_cond is not None:
-                conds.append(elem_cond)
-            bindings.extend(elem_bindings)
+        while not self._at_op(closing):
+            items.append(self._parse_star_pattern())
+            if not self._accept(TK_OP, ","):
+                break
+        self._expect(TK_OP, closing)
+        return items
+
+    def _parse_group_pattern(self) -> _Pattern:
+        line = self._expect(TK_OP, "(").line
+        if self._accept(TK_OP, ")"):
+            return _Pattern("sequence", line, items=[])
+        first = self._parse_star_pattern()
+        if self._accept(TK_OP, ","):
+            return self._sequence_pattern([first] + self._parse_pattern_items(")"), line)
+        if first.kind == "star":
+            raise self._pattern_error()
+        self._expect(TK_OP, ")")
+        return first
+
+    def _parse_mapping_pattern(self) -> _Pattern:
+        line = self._expect(TK_OP, "{").line
+        keys: list = []
+        items: list = []
+        rest = ""
+        while not self._at_op("}"):
+            if rest:
+                raise self._pattern_error(
+                    "double star pattern must be the last (right-most) subpattern in the mapping pattern")
+            if self._accept(TK_OP, "**"):
+                rest = self._expect(TK_NAME).text
+                if rest == "_":
+                    raise self._pattern_error()
+            else:
+                token = self._peek()
+                if token.kind == TK_NAME:
+                    key = self._parse_pattern_name()
+                    if isinstance(key, _Name):
+                        raise self._pattern_error()
+                else:
+                    key = self._parse_literal_pattern().value
+                    self._refuse_repeated_key(keys, key, token.line)
+                self._expect(TK_OP, ":")
+                keys.append(key)
+                items.append(self._parse_pattern())
+            if not self._accept(TK_OP, ","):
+                break
+        self._expect(TK_OP, "}")
+        return _Pattern("mapping", line, name=rest, keys=keys, items=items)
+
+    def _refuse_repeated_key(self, keys: list, key: object, line: int) -> None:
+        text = _pattern_key_text(key)
+        if not text:
+            return
+        for known in keys:
+            if _pattern_key_text(known) == text:
+                shown = text
+                if isinstance(key, _Bool):
+                    shown = str(key.value)
+                raise ParseError(
+                    f"{self.filename}:{line}: mapping pattern checks duplicate key ({shown})")
+
+    def _parse_class_pattern(self, cls: object, line: int) -> _Pattern:
+        self._expect(TK_OP, "(")
+        names: list = []
+        items: list = []
+        while not self._at_op(")"):
+            token = self._peek()
+            after = self._peek(1)
+            if token.kind == TK_NAME and after.kind == TK_OP and after.text == "=":
+                if token.text in names:
+                    raise self._pattern_error(
+                        f"attribute name repeated in class pattern: {token.text}")
+                names.append(token.text)
+                self._advance()
+                self._advance()
+            elif names:
+                raise self._pattern_error("positional patterns follow keyword patterns")
+            items.append(self._parse_pattern())
+            if not self._accept(TK_OP, ","):
+                break
+        self._expect(TK_OP, ")")
+        return _Pattern("class", line, value=cls, keys=names, items=items)
+
+    def _match_call(self, name: str, args: list, line: int) -> _Call:
+        return _Call(func=_Name(f"__pcc_match_{name}__", line), args=args, line=line)
+
+    def _match_all(self, conds: list, line: int):
         if len(conds) == 1:
-            return conds[0], bindings
-        return _BoolOp(op="and", values=conds, line=line), bindings
+            return conds[0]
+        return _BoolOp(op="and", values=conds, line=line)
+
+    def _match_store(self, name: str, value: object, line: int) -> _Assign:
+        """``name := value``."""
+        return _Assign(target=_Name(name, line), value=value, annotation="walrus", line=line)
+
+    def _match_bind(self, name: str, value: object, line: int) -> _BoolOp:
+        """A condition that binds ``name`` and holds."""
+        stored = _Compare(op="is", lhs=self._match_store(name, value, line), rhs=_None(line), line=line)
+        return _BoolOp(op="or", values=[stored, _Bool(True, line)], line=line)
+
+    def _match_parts(self, call: _Call, conds: list, line: int) -> _Name:
+        """Keep the tuple that ``call`` returns, or fail when it is None."""
+        parts = self._match_temporary(line)
+        conds.append(_Compare(
+            op="is not", lhs=self._match_store(parts.ident, call, line), rhs=_None(line), line=line))
+        return parts
+
+    def _lower_pattern_item(self, value: object, pattern: _Pattern, conds: list, captures: list) -> None:
+        """Match ``pattern`` against ``value``, an expression that gives the
+        same object each time but is kept when it is used more than once."""
+        if pattern.kind not in ("wildcard", "capture", "value", "singleton"):
+            kept = self._match_temporary(pattern.line)
+            conds.append(self._match_bind(kept.ident, value, pattern.line))
+            value = kept
+        self._lower_pattern(value, pattern, conds, captures)
+
+    def _lower_pattern(self, subject: object, pattern: _Pattern, conds: list, captures: list) -> None:
+        """Add to ``conds`` what must hold for ``pattern`` to match
+        ``subject``, and to ``captures`` the names it then binds."""
+        kind = pattern.kind
+        line = pattern.line
+        if kind == "wildcard":
+            return
+        if kind == "capture":
+            captures.append((pattern.name, subject))
+        elif kind == "value":
+            conds.append(_Compare(op="==", lhs=subject, rhs=pattern.value, line=line))
+        elif kind == "singleton":
+            conds.append(_Compare(op="is", lhs=subject, rhs=pattern.value, line=line))
+        elif kind == "as":
+            self._lower_pattern(subject, pattern.items[0], conds, captures)
+            captures.append((pattern.name, subject))
+        elif kind == "or":
+            self._lower_or_pattern(subject, pattern, conds, captures)
+        elif kind == "sequence":
+            self._lower_sequence_pattern(subject, pattern, conds, captures)
+        elif kind == "mapping":
+            self._lower_mapping_pattern(subject, pattern, conds, captures)
+        else:
+            self._lower_class_pattern(subject, pattern, conds, captures)
+
+    def _lower_or_pattern(self, subject: object, pattern: _Pattern, conds: list, captures: list) -> None:
+        line = pattern.line
+        names: list = []
+        kept: list = []
+        choices: list = []
+        for item in pattern.items:
+            item_conds: list = []
+            item_captures: list = []
+            self._lower_pattern(subject, item, item_conds, item_captures)
+            for name, value in item_captures:
+                if name not in names:
+                    names.append(name)
+                    kept.append(self._match_temporary(line))
+                item_conds.append(self._match_bind(kept[names.index(name)].ident, value, line))
+            choices.append(self._match_all(item_conds, line) if item_conds else _Bool(True, line))
+        conds.append(_BoolOp(op="or", values=choices, line=line))
+        for index in range(len(names)):
+            captures.append((names[index], kept[index]))
+
+    def _lower_sequence_pattern(self, subject: object, pattern: _Pattern, conds: list, captures: list) -> None:
+        """Reference 8.6.4.7: a sequence of the right length, whose items
+        match. str, bytes and bytearray are no sequences here."""
+        line = pattern.line
+        items = pattern.items
+        star = -1
+        for index in range(len(items)):
+            if items[index].kind == "star":
+                star = index
+        count = len(items) if star < 0 else len(items) - 1
+        conds.append(self._match_call(
+            "sequence", [subject, _Num(str(count), line, True), _Bool(star >= 0, line)], line))
+        parts = subject
+        if star >= 0:
+            needed = items[star].name != "_"
+            for index in range(star + 1, len(items)):
+                if items[index].kind != "wildcard":
+                    needed = True
+            if needed:
+                parts = self._match_parts(self._match_call(
+                    "unpack",
+                    [subject, _Num(str(star), line, True), _Num(str(count - star), line, True)],
+                    line), conds, line)
+        for index in range(len(items)):
+            item = items[index]
+            if item.kind == "star" and item.name == "_":
+                continue
+            value = _Subscript(obj=parts, idx=_Num(str(index), line, True), line=line)
+            if item.kind == "star":
+                captures.append((item.name, value))
+            elif item.kind != "wildcard":
+                self._lower_pattern_item(value, item, conds, captures)
+
+    def _lower_mapping_pattern(self, subject: object, pattern: _Pattern, conds: list, captures: list) -> None:
+        line = pattern.line
+        conds.append(self._match_call(
+            "mapping", [subject, _Num(str(len(pattern.keys)), line, True)], line))
+        keys = _Tuple(pattern.keys, line)
+        if pattern.keys:
+            parts = self._match_parts(self._match_call("keys", [subject, keys], line), conds, line)
+            for index in range(len(pattern.items)):
+                self._lower_pattern_item(
+                    _Subscript(obj=parts, idx=_Num(str(index), line, True), line=line),
+                    pattern.items[index], conds, captures)
+        if pattern.name:
+            captures.append((pattern.name, self._match_call("rest", [subject, keys], line)))
+
+    def _lower_class_pattern(self, subject: object, pattern: _Pattern, conds: list, captures: list) -> None:
+        """Reference 8.6.4.9. The runtime reads ``__match_args__`` and the
+        attributes. int, str and the other builtin types that match
+        themselves take one positional pattern, for the subject."""
+        line = pattern.line
+        cls = pattern.value
+        items = pattern.items
+        names = pattern.keys
+        itself = (
+            isinstance(cls, _Name)
+            and cls.ident in _SELF_MATCHING_TYPES
+            and len(items) - len(names) <= 1
+            and not self._module_rebinds(cls.ident)
+        )
+        if not itself:
+            conds.append(self._match_call("type", [cls], line))
+        conds.append(self._match_call("isinstance", [subject, cls], line))
+        if itself and len(items) == 1 and not names:
+            self._lower_pattern(subject, items[0], conds, captures)
+            return
+        if not items:
+            return
+        wanted: list = [_Num(str(len(items) - len(names)), line, True)]
+        for name in names:
+            wanted.append(_Str(parts=((name, False),), line=line))
+        parts = self._match_parts(
+            self._match_call("class", [subject, cls, _Tuple(wanted, line)], line), conds, line)
+        for index in range(len(items)):
+            self._lower_pattern_item(
+                _Subscript(obj=parts, idx=_Num(str(index), line, True), line=line),
+                items[index], conds, captures)
+
+    def _note_builtin_parameters(self, params: list) -> None:
+        for param in params:
+            if param[1] in _SELF_MATCHING_TYPES:
+                self._builtin_parameters.append(param[1])
+
+    def _module_rebinds(self, ident: str) -> bool:
+        """Whether the module may bind ``ident`` itself: ``class set``,
+        ``def f(set)``, ``import x as set``, ``set = ...``."""
+        if ident in self._builtin_parameters:
+            return True
+        count = len(self.tokens)
+        for index in range(1, count - 1):
+            token = self.tokens[index]
+            if token.kind == TK_OP and token.text == "*" and self.tokens[index - 1].text == "import":
+                return True
+            if token.kind != TK_NAME or token.text != ident:
+                continue
+            before = self.tokens[index - 1]
+            after = self.tokens[index + 1]
+            if before.kind == TK_KEYWORD and before.text in ("class", "def", "import", "as", "for", "global"):
+                return True
+            if after.kind != TK_OP:
+                continue
+            if after.text in ("=", ":=", ":"):
+                return True
+            if after.text == "," and before.kind in (TK_NEWLINE, TK_INDENT, TK_DEDENT):
+                return True
+        return False
 
     def _parse_simple_stmt(self):
         """Expression statement OR ``name (: ann)? = value`` assign OR
@@ -1744,6 +2116,7 @@ class Parser:
                         break
                     params.append(self._parse_funcdef_param())
             _mark_parameter_kinds(params, self.filename, kw.line)
+            self._note_builtin_parameters(params)
             phase = "close_paren"
             self._expect(TK_OP, ")")
             # Optional ``-> type`` return annotation.
@@ -2083,6 +2456,7 @@ class Parser:
                     break
                 params.append(self._parse_funcdef_param(in_lambda=True))
         _mark_parameter_kinds(params, self.filename, kw.line)
+        self._note_builtin_parameters(params)
         self._expect(TK_OP, ":")
         body = self._parse_expr()
         return _Lambda(params=params, body=body, line=kw.line)

@@ -56,6 +56,7 @@ from pcc.unsafe import (
     ptr_is_null,
     ptr_to_int,
     stack_alloc,
+    untag_int,
 )
 
 C_POINTER_SIZE = 8
@@ -79,6 +80,8 @@ py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_voi
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_delattr = extern("py_class_delattr", (c_ptr, c_ptr), c_int64)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
+py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
+py_class_pattern_kind = extern("py_class_pattern_kind", (c_ptr,), c_int64)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
@@ -240,6 +243,21 @@ def _tell_bases(cls) -> int:
     return 0
 
 
+def _take_pattern_kind(cls) -> int:
+    """``__abc_tpflags__`` in the namespace of an ABC says what its instances
+    are for a pattern. As in CPython it does not stay there."""
+    boxed = _own_attribute(cls, cstr("__abc_tpflags__"), 15)
+    if ptr_is_null(boxed) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    # Py_TPFLAGS_SEQUENCE is bit 5 and Py_TPFLAGS_MAPPING bit 6.
+    kind: int = 0
+    if is_tagged_int(boxed) != 0:
+        kind = (untag_int(boxed) >> 5) & 3
+    py_decref(boxed)
+    py_class_mark_pattern_kind(cls, kind)
+    return -1 if py_class_delattr(cls, cstr("__abc_tpflags__")) != 0 else 0
+
+
 @c_abi_export("py_abc_class_created")
 def py_abc_class_created(cls) -> int:
     """py_class_init_abc's step for virtual subclasses, on a class that
@@ -251,6 +269,8 @@ def py_abc_class_created(cls) -> int:
         py_decref(copied)
         if py_class_delattr(cls, cstr("_abc_impl")) != 0:
             return -1
+    if _take_pattern_kind(cls) != 0:
+        return -1
     hook = _own_attribute(cls, cstr("__subclasshook__"), 16)
     if ptr_is_null(hook) != 0:
         return -1 if py_err_occurred() != 0 else 0
@@ -432,6 +452,11 @@ def _register(cls, subclass) -> int:
         return -1
     if _state_add(cls, _REGISTERED, subclass) != 0 or _tell_bases(cls) != 0:
         return -1
+    if load_i32(subclass, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
+        # What is registered with Sequence or Mapping is one for a pattern.
+        kind: int = py_class_pattern_kind(cls)
+        if kind != 0 and kind != py_class_pattern_kind(subclass):
+            py_class_mark_pattern_kind(subclass, kind)
     _forget_answers()
     return 0
 

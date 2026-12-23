@@ -13,6 +13,7 @@ from pcc.extern import c_int64, c_obj, c_str, c_void, extern
 
 _set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
 _add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
+_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
 
 
 class SimpleNamespace:
@@ -106,6 +107,11 @@ class MappingProxyType:
 
     def copy(self):
         return self._mapping.copy()
+
+
+if sys.implementation.name == "pcc":
+    # A match pattern takes the instances for mappings.
+    _mark_pattern_kind(MappingProxyType, 2)
 
 
 def new_class(name, bases=(), kwds=None, exec_body=None):

@@ -8,6 +8,12 @@ from __future__ import annotations
 
 from keyword import iskeyword
 
+from pcc.extern import c_int64, c_obj, c_void, extern
+
+# 1 when a match pattern takes the instances of a class for sequences, 2 for
+# mappings (py_match_runtime.py).
+_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
+
 
 def _count_of(item):
     return item[1]
@@ -193,6 +199,14 @@ class deque:
     def popleft(self):
         return self._data.pop(0)
 
+    def __getitem__(self, index):
+        if not hasattr(type(index), "__index__"):
+            raise TypeError("sequence index must be integer, not '" + type(index).__name__ + "'")
+        try:
+            return self._data[index]
+        except IndexError:
+            raise IndexError("deque index out of range") from None
+
     def __iter__(self):
         return iter(self._data)
 
@@ -209,6 +223,9 @@ class deque:
         n = n % length
         if n:
             self._data[:] = self._data[-n:] + self._data[:-n]
+
+
+_mark_pattern_kind(deque, 1)
 
 
 class ChainMap:
@@ -270,6 +287,9 @@ class ChainMap:
     @property
     def parents(self):
         return type(self)(*self.maps[1:])
+
+
+_mark_pattern_kind(ChainMap, 2)
 
 
 def _field_getter(index):

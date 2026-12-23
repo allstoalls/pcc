@@ -2289,6 +2289,15 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=TYPE_STR,
                 )
+            if bname in ("__pcc_match_sequence__", "__pcc_match_mapping__", "__pcc_match_type__"):
+                # The tests of a match pattern (call_object_lowering.py, _emit_match_call).
+                return replace(
+                    expr,
+                    func=callee,
+                    args=new_args,
+                    kwargs=new_kwargs,
+                    ty=TYPE_BOOL,
+                )
             if bname in ("setattr", "delattr"):
                 return replace(
                     expr,

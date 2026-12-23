@@ -1193,6 +1193,15 @@ class _Lifter:
                 else:
                     args.append(self.lift_expr(a))
                 operand_order.append(("arg", len(args) - 1))
+        ident = _node_ident(e.func) if isinstance(e.func, pp._Name) else ""
+        if ident.startswith("__pcc_match_"):
+            # The parser's own call for a pattern (py_parse, _parse_match).
+            if ident == "__pcc_match_isinstance__":
+                ident = "isinstance"
+            span = self._espan(e)
+            return pa.Call(
+                span, _DYN, pa.Name(span, _DYN, ident), tuple(args), (), builtin_callee=True,
+            )
         return pa.Call(
             self._espan(e),
             _DYN,

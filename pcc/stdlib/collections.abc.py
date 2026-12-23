@@ -670,6 +670,9 @@ class Mapping(Collection):
 
     __slots__ = ()
 
+    # A match pattern takes the instances for mappings.
+    __abc_tpflags__ = 1 << 6
+
     @abstractmethod
     def __getitem__(self, key):
         raise KeyError
@@ -848,6 +851,9 @@ class Sequence(Reversible, Collection):
     """Items by position: ``__getitem__`` and ``__len__`` give the rest."""
 
     __slots__ = ()
+
+    # A match pattern takes the instances for sequences.
+    __abc_tpflags__ = 1 << 5
 
     @abstractmethod
     def __getitem__(self, index):

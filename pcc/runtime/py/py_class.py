@@ -415,7 +415,8 @@ def _note_class_defines_del() -> None:
 # ``__setattr__`` or ``__delattr__``. _FIELD_MAY_BE_DESCRIPTOR: one of them
 # holds a data descriptor, such as a property, under the name of a field.
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
-# the names of its new fields. _HAS_SUBCLASS: the class is a base.
+# the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
+# from 16 up belong to py_match_runtime.py.
 #
 # A subclass takes the other bits from its bases when it is made. Both writers
 # update one word, so one of them sees the other. A bit only says that the
