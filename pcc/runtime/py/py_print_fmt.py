@@ -480,7 +480,9 @@ def py_print(o) -> None:
     state = stack_alloc(24)
     outer = _print_buffer_begin(state, data)
     _format(o)
-    _write_lit(cstr("\n"), 1)
+    # An error in __str__ leaves the line unfinished.
+    if py_err_occurred() == 0:
+        _write_lit(cstr("\n"), 1)
     _print_buffer_end(outer)
 
 
@@ -514,12 +516,15 @@ def py_print_many(args_tuple, sep, end) -> None:
     if ptr_is_null(args_tuple) == 0:
         length = load_i64(args_tuple, 16)
     i: int = 0
-    while i < length:
+    failed: int = 0
+    while i < length and failed == 0:
         if i > 0:
             _write_lit(sep_data, sep_len)
         _format(pcc_gc_load_ptr(args_tuple, ptr_add(args_tuple, 24 + i * 8)))
+        failed = py_err_occurred()
         i = i + 1
-    _write_lit(end_data, end_len)
+    if failed == 0:
+        _write_lit(end_data, end_len)
     _print_buffer_end(outer)
 
 
