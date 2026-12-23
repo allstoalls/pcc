@@ -232,12 +232,21 @@ def _thread_trace(event: int, value0: int, value1: int, pointer) -> None:
     pcc_diagnostics_runtime_log_event_code(9, event, value0, value1, pointer)
 
 
+def _in_blocking_region() -> int:
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(record) or load_i64(record, 16) != 2:
+        return 0
+    return 1
+
+
 def _suspend_permitted(lock) -> int:
     # Recheck at the actual suspension boundary, before publishing parked.
     # A full logger here could deadlock. Release the world lock and fail-stop;
     # never clear a lease/ownership marker to make an unsafe suspension pass.
     # Scheduler lock held (bit 48) or any no-park depth (bits 0-23).
-    if (load_i64(global_addr("pcc_tls_thread_state_py"), 0) & 281474993487871) != 0:
+    # A thread in a blocking region is counted there already: counted as
+    # parked or as the owner too, it would stand for a thread that still runs.
+    if (load_i64(global_addr("pcc_tls_thread_state_py"), 0) & 281474993487871) != 0 or _in_blocking_region() != 0:
         pthread_mutex_unlock(lock)
         pcc_platform_abort()
         return 0
@@ -960,6 +969,22 @@ def pcc_thread_blocking_leave(entered: int) -> None:
     _leave_exited(entered)
 
 
+@c_abi_export("pcc_thread_blocking_interrupt")
+def pcc_thread_blocking_interrupt():
+    """Run again inside a blocking region, for a callback that uses objects.
+
+    Returns the frame that the region published, or null when this thread is
+    in none. The callback gives the frame back to pcc_thread_blocking_enter
+    when it ends, so the region's own leave finds the state it expects.
+    """
+    record = global_load_ptr("pcc_tls_thread_record_py")
+    if ptr_is_null(record) or load_i64(record, 16) != 2:
+        return null()
+    frame = load_ptr(record, 24)
+    _leave_exited(1)
+    return frame
+
+
 @c_abi_export("pcc_thread_scheduler_lock_acquired")
 def pcc_thread_scheduler_lock_acquired() -> None:
     # Independent ownership evidence: a missing no-park lease must not turn
@@ -1624,6 +1649,10 @@ def pcc_stop_the_world() -> int:
     if _world_init() != 0:
         return -1
     self_id = pcc_current_thread_id()
+    # A thread in a blocking region has said that it touches no object.
+    if _in_blocking_region() != 0:
+        pcc_platform_abort()
+        return -1
     lock = global_load_ptr("pcc_world_lock_py")
     cond = global_load_ptr("pcc_world_cond_py")
     trace_records = null()

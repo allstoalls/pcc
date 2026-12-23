@@ -81,6 +81,7 @@ from pcc.unsafe import (
     define_global_cstr,
     define_global_i32,
     define_thread_local_i32,
+    define_thread_local_ptr_null,
     define_global_null_ptr_array,
     define_global_ptr_null,
     define_global_ptr_to_global,
@@ -92,6 +93,7 @@ from pcc.unsafe import (
     function_addr,
     global_addr,
     global_load_ptr,
+    global_store_ptr,
     int_to_ptr,
     is_tagged_int,
     load_f64,
@@ -1242,10 +1244,9 @@ def PyComplex_AsCComplex(obj) -> complex:
     return f64_pair_make(-1.0, 0.0)
 
 
-# --- PyMutex_* / PyGILState_* / PyOS_* trivial bridge ----------------
-# Free-threading mutex and GIL detach/reattach: the no-libpython shim is
-# single-interpreter, so lock/unlock and GIL save/restore are no-ops
-# (mirrors the C shim).  The integer and floating scanners are owned by the
+# --- PyMutex_* / PyGILState_* / PyOS_* -------------------------------
+# There is no GIL. The GIL calls tell a stop of the world which threads may
+# touch objects.  The integer and floating scanners are owned by the
 # pcc-Python freestanding libc layer, so Linux acquires no host scanner.
 
 pcc_strtod = extern("strtod", (c_ptr, c_ptr), c_double)
@@ -1280,10 +1281,20 @@ def PyMutex_Unlock(m) -> None:
     atomic_clear(m, 0, "release")
 
 
-# PyGILState nesting on this thread, and whether its first Ensure attached it.
+# PyGILState nesting on this thread, whether its first Ensure attached it, and
+# the blocking regions that an Ensure interrupted, innermost first. Each entry
+# is (the next entry, the region's frame, the nesting depth of that Ensure).
 define_thread_local_i32("pcc_tls_gilstate_depth", 0)
 define_thread_local_i32("pcc_tls_gilstate_attached", 0)
+define_thread_local_ptr_null("pcc_tls_gilstate_interrupted")
+_INTERRUPTED_FRAME: int = 8
+_INTERRUPTED_DEPTH: int = 16
+_INTERRUPTED_BYTES: int = 24
+malloc_c = extern("malloc", (c_int64,), c_ptr)
+free_c = extern("free", (c_ptr,), c_void)
 pcc_thread_registered = extern("pcc_thread_registered", (), c_int64)
+pcc_thread_is_running = extern("pcc_thread_is_running", (), c_int64)
+pcc_thread_blocking_interrupt = extern("pcc_thread_blocking_interrupt", (), c_ptr)
 pcc_current_thread_id = extern("pcc_current_thread_id", (), c_int64)
 pcc_thread_unregister_current = extern(
     "pcc_thread_unregister_current", (), c_void
@@ -1295,23 +1306,49 @@ def PyGILState_Ensure() -> int:
     """Attach the calling thread before it touches an object.
 
     A thread the runtime has not seen joins the live set here; nested calls
-    count."""
-    depth: int = load_i32(global_addr("pcc_tls_gilstate_depth"), 0)
-    if depth == 0 and pcc_thread_registered() == 0:
+    count. A thread inside Py_BEGIN_ALLOW_THREADS, as in a callback from a
+    library, runs again until the matching Release: a collector takes a
+    detached thread for one that touches no object. Returns
+    PyGILState_UNLOCKED (1) when the thread was detached before."""
+    detached: int = 0
+    depth: int = load_i32(global_addr("pcc_tls_gilstate_depth"), 0) + 1
+    if depth == 1 and pcc_thread_registered() == 0:
         store_i32(global_addr("pcc_tls_gilstate_attached"), 0, 1)
         pcc_current_thread_id()
-    store_i32(global_addr("pcc_tls_gilstate_depth"), 0, depth + 1)
-    return 0
+        detached = 1
+    frame = pcc_thread_blocking_interrupt()
+    if not ptr_is_null(frame):
+        entry = malloc_c(_INTERRUPTED_BYTES)
+        if ptr_is_null(entry):
+            pcc_platform_abort()
+            return 0
+        store_ptr(entry, 0, global_load_ptr("pcc_tls_gilstate_interrupted"))
+        store_ptr(entry, _INTERRUPTED_FRAME, frame)
+        store_i64(entry, _INTERRUPTED_DEPTH, depth)
+        global_store_ptr("pcc_tls_gilstate_interrupted", entry)
+        detached = 1
+    store_i32(global_addr("pcc_tls_gilstate_depth"), 0, depth)
+    return detached
 
 
 @c_abi_typed_export("PyGILState_Release", "void", ("i64",))
 def PyGILState_Release(state: int) -> None:
-    """The outermost release of a thread Ensure attached leaves the live set,
+    """Put the thread back as the matching Ensure found it.
+
+    The outermost release of a thread Ensure attached leaves the live set,
     as CPython deletes the thread state that Ensure created."""
     depth: int = load_i32(global_addr("pcc_tls_gilstate_depth"), 0)
     if depth <= 0:
         return
     store_i32(global_addr("pcc_tls_gilstate_depth"), 0, depth - 1)
+    entry = global_load_ptr("pcc_tls_gilstate_interrupted")
+    if not ptr_is_null(entry) and load_i64(entry, _INTERRUPTED_DEPTH) == depth:
+        frame = load_ptr(entry, _INTERRUPTED_FRAME)
+        global_store_ptr("pcc_tls_gilstate_interrupted", load_ptr(entry, 0))
+        free_c(entry)
+        if pcc_thread_blocking_enter(frame) != 1:
+            pcc_platform_abort()
+        return
     if depth == 1 and load_i32(global_addr("pcc_tls_gilstate_attached"), 0) != 0:
         store_i32(global_addr("pcc_tls_gilstate_attached"), 0, 0)
         pcc_thread_unregister_current()
@@ -1319,6 +1356,9 @@ def PyGILState_Release(state: int) -> None:
 
 @c_abi_typed_export("PyGILState_Check", "i32", ())
 def PyGILState_Check() -> int:
+    """0 inside Py_BEGIN_ALLOW_THREADS. A thread that no call has counted yet may be the only one."""
+    if pcc_thread_registered() != 0 and pcc_thread_is_running() == 0:
+        return 0
     return 1
 
 
@@ -1347,7 +1387,6 @@ def PyOS_string_to_double(text, endptr, overflow_exc) -> float:
 
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 calloc_c = extern("calloc", (c_int64, c_int64), c_ptr)
-free_c = extern("free", (c_ptr,), c_void)
 PyObject_Free = extern("PyObject_Free", (c_ptr,), c_void)
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
 
@@ -1847,7 +1886,6 @@ def pcc_capi_type_native_base_issubclass(type_obj, cls) -> int:
 # extension base.  pcc classes among the bases stay in tp_bases, where
 # attribute lookup and isinstance/issubclass find them.
 
-malloc_c = extern("malloc", (c_int64,), c_ptr)
 
 
 def _strdup(text) -> c_ptr:

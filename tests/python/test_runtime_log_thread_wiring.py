@@ -587,8 +587,11 @@ class WorldTraceModel:
                           pcc_parked_thread_count_py=0, pcc_live_thread_count_py=3, pcc_gc_mark_active=0,
                           # A stop counts exited threads (blocked in kernel
                           # waits) as stopped, with the parked ones.
-                          pcc_exited_thread_count_py=0)
+                          pcc_exited_thread_count_py=0,
+                          pcc_tls_thread_record_py="thread-record")
         self.memory = {}
+        # The record says that the thread runs; 2 is a blocking region.
+        self.record_state = 0
         self.locked = False
         self.actions = []
         self.wait_callbacks = []
@@ -617,6 +620,8 @@ class WorldTraceModel:
         )
 
     def load(self, pointer, offset):
+        if pointer == "thread-record" and offset == 16:
+            return self.record_state
         return self.state[pointer] if isinstance(pointer, str) else self.memory[pointer, offset]
 
     def store(self, pointer, offset, value):

@@ -474,9 +474,33 @@ def _make_runtime_staging_writable(runtime: Path) -> None:
             path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IRUSR | stat.S_IWUSR)
 
 
+_ADMITTED_VIEWS: dict[str, tempfile.TemporaryDirectory] = {}
+
+
+def _admitted_runtime_view(explicit: str) -> Path:
+    """A runtime tree around the archive that the caller selected, laid out like a cached build."""
+    if explicit not in _ADMITTED_VIEWS:
+        from tests.runtime_fixture_provenance import _verified_test_runtime_archive
+
+        archive, _manifest = _verified_test_runtime_archive(explicit, threads=True)
+        view = tempfile.TemporaryDirectory(prefix="pcc-admitted-runtime-")
+        root = Path(view.name)
+        source = _REPO_ROOT / "pcc" / "runtime"
+        links = {name: source / name for name in ("include", "py", "src")}
+        links.update((path.name, path) for path in archive.parent.glob(archive.name + "*"))
+        links["build_py"] = archive.with_name(archive.name + ".objects")
+        for name, target in links.items():
+            (root / name).symlink_to(target)
+        _ADMITTED_VIEWS[explicit] = view
+    return Path(_ADMITTED_VIEWS[explicit].name)
+
+
 def _cached_pcc_python_runtime(
     *, threaded: bool, runtime_source: Path | None = None,
 ) -> Path:
+    explicit = os.environ.get("PCC_THREADED_RUNTIME_ARCHIVE")
+    if explicit and threaded and runtime_source is None:
+        return _admitted_runtime_view(explicit)
     selected_runtime = _selected_runtime_source(runtime_source)
     pcc_bin = _REPO_ROOT / ".venv" / "bin" / "pcc"
     # Every runtime is threaded: both public helpers share one build.

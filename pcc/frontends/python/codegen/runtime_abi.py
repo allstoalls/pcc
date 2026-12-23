@@ -2203,6 +2203,7 @@ def _cross_object_signatures_part_2():
     "pcc_gc_collect": (("c_int32",), "c_int64"),
     "pcc_thread_blocking_enter": (("c_ptr",), "c_int64"),
     "pcc_thread_blocking_leave": (("c_int64",), "c_void"),
+    "pcc_thread_blocking_interrupt": ((), "c_ptr"),
     "pcc_dealloc_trash_pending": ((), "c_int64"),
     "pcc_gc_forwarding_target_index_find": (("c_ptr",), "c_ptr"),
     }

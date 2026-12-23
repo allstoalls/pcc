@@ -8,6 +8,12 @@ pthread_join between PyEval_SaveThread and PyEval_RestoreThread still
 counted as running, so another thread's collection, which stops the world,
 waited for it forever. CPython attaches a thread state in Ensure, deletes the
 one Ensure created at the outermost Release, and detaches it in SaveThread.
+
+A library that runs between SaveThread and RestoreThread may call back, and
+the callback calls Ensure before it uses objects. The thread stayed detached
+then, so a collection could run beside the callback. The proof of the stop
+protocol (pcc/proof/world_runs.py) lets a detached thread write only after it
+has come back, which is how this was found.
 """
 from pathlib import Path
 import os
@@ -110,3 +116,94 @@ def test_gilstate_attaches_and_save_thread_detaches_on_five_collectors(
                              text=True, timeout=60)
         assert run.returncode == 0, f"GC{backend}: {run.returncode} {run.stderr[-2000:]}"
         assert run.stdout == "attach-ok\n"
+
+
+CALLBACK_PROBE = r'''
+#include "py_internal.h"
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+
+typedef int PyGILState_STATE;
+extern PyGILState_STATE PyGILState_Ensure(void);
+extern void PyGILState_Release(PyGILState_STATE state);
+extern int PyGILState_Check(void);
+extern void *PyEval_SaveThread(void);
+extern void PyEval_RestoreThread(void *state);
+extern int64_t pcc_thread_is_running(void);
+
+static atomic_int detached, stopped, resumed, in_callback;
+
+static void *stopper(void *unused) {
+    (void)unused;
+    if (pcc_current_thread_id() <= 0) return (void *)1;
+    while (atomic_load(&detached) == 0) sched_yield();
+    /* The detached thread does not hold this stop up. */
+    if (pcc_stop_the_world() != 0) return (void *)2;
+    atomic_store(&stopped, 1);
+    usleep(100000);
+    /* Its callback may not start while the world is stopped. */
+    if (atomic_load(&in_callback) != 0) return (void *)3;
+    atomic_store(&resumed, 1);
+    if (pcc_resume_world() != 0) return (void *)4;
+    pcc_thread_unregister_current();
+    return 0;
+}
+
+static int inner(int depth) {
+    PyGILState_STATE state = PyGILState_Ensure();
+    if (state != 1 || pcc_thread_is_running() != 1 || PyGILState_Check() != 1) return 20;
+    atomic_store(&in_callback, 1);
+    if (atomic_load(&resumed) == 0) return 21;
+    PyGILState_STATE same = PyGILState_Ensure();
+    if (same != 0) return 22;
+    PyObject *list = py_list_new(0);
+    for (int64_t i = 0; i < 1000; i++) py_list_append(list, py_int_from_i64(i));
+    py_decref(list);
+    if (py_gc_collect() < 0) return 23;
+    PyGILState_Release(same);
+    if (pcc_thread_is_running() != 1) return 24;
+    if (depth > 0) {
+        void *saved = PyEval_SaveThread();
+        if (pcc_thread_is_running() != 0 || PyGILState_Check() != 0) return 25;
+        int bad = inner(depth - 1);
+        if (bad != 0) return bad;
+        if (pcc_thread_is_running() != 0) return 26;
+        PyEval_RestoreThread(saved);
+        if (pcc_thread_is_running() != 1) return 27;
+    }
+    PyGILState_Release(state);
+    return 0;
+}
+
+int main(void) {
+    if (pcc_current_thread_id() <= 0) return 2;
+    py_gc_init();
+    pthread_t thread;
+    if (pthread_create(&thread, 0, stopper, 0) != 0) return 3;
+    void *saved = PyEval_SaveThread();
+    if (PyGILState_Check() != 0) return 4;
+    atomic_store(&detached, 1);
+    while (atomic_load(&stopped) == 0) sched_yield();
+    int bad = inner(3);
+    if (bad != 0) return bad;
+    if (pcc_thread_is_running() != 0) return 5;
+    void *result = 0;
+    int joined = pthread_join(thread, &result);
+    PyEval_RestoreThread(saved);
+    if (joined != 0 || pcc_thread_is_running() != 1) return 6;
+    if (result != 0) return 10 + (int)(intptr_t)result;
+    printf("callback-ok\n");
+    return 0;
+}
+'''
+
+
+def test_a_callback_in_a_detached_region_runs_attached(tmp_path: Path):
+    executable = _compile_runtime_probe(
+        tmp_path, kind="pcc_python", threaded=True, stem="capi_callback_attach", source_text=CALLBACK_PROBE,
+    )
+    run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
+    assert (run.returncode, run.stdout) == (0, "callback-ok\n"), run.stderr[-2000:]

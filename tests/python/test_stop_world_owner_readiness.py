@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.python.test_runtime_log_thread_wiring import WorldTraceModel
+from tests.python.test_runtime_log_thread_wiring import SuspendTripwire, WorldTraceModel
 
 
 def _model(live, exited, stopped, active):
@@ -89,3 +89,15 @@ def test_a_parking_peer_signals_only_the_owner_and_only_when_last(parked_before,
     assert record["wait"] == ["world-cond"]
     assert record["signal"] == signals
     assert record["broadcast"] == []
+
+
+@pytest.mark.parametrize("entry", ("pcc_stop_the_world", "pcc_thread_safepoint"))
+def test_a_thread_in_a_blocking_region_neither_stops_nor_parks(entry):
+    # It is counted as gone already: counted once more, it would stand for a
+    # thread that still runs.
+    model, _ = _model(8, 1, stopped=entry == "pcc_thread_safepoint", active="ready-cond")
+    model.record_state = 2
+    before = model.state["pcc_parked_thread_count_py"], model.state["pcc_stop_epoch_py"]
+    with pytest.raises(SuspendTripwire):
+        model.namespace[entry]()
+    assert before == (model.state["pcc_parked_thread_count_py"], model.state["pcc_stop_epoch_py"])

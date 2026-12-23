@@ -822,6 +822,7 @@ int64_t pcc_thread_stack_high(void);
 /* Exited state around a blocking platform call (frame = caller's frame address). */
 int64_t pcc_thread_blocking_enter(void *frame);
 void    pcc_thread_blocking_leave(int64_t entered);
+void   *pcc_thread_blocking_interrupt(void);
 int64_t pcc_thread_collect_stopped_frames(void *frames, int64_t capacity);
 void pcc_thread_enable_conservative_roots(void);
 int64_t pcc_current_thread_id(void);

@@ -54,15 +54,17 @@ def test_set_contains_uses_rooted_restartable_hash_equality_lookup():
     # The legacy ABI now enters the same leased lookup as variadic methods.
     assert "return _set_scalar_rooted(s, item, mode, hash_val, hash_known)" in py_read
     scalar = py_source.split("def _set_scalar_rooted(", 1)[1].split("def _set_pop_owned(", 1)[0]
-    guard = scalar.index("if hash_known == 0:")
+    # Before it, a tagged int or an exact str has one transaction without a callback.
+    held = scalar.index("_set_hold_binary_operands(")
+    guard = scalar.index("if hash_known == 0:", held)
     hashed = scalar.index("hash_value = py_obj_hash(_set_call_load(slots, 7))", guard)
     lookup = scalar.index("_set_call_lookup(slots, tokens, 0, hash_value, mode)", hashed)
-    assert scalar.index("_set_hold_binary_operands(") < guard < hashed < lookup
+    assert held < guard < hashed < lookup
     core = py_source.split("def _set_call_lookup(", 1)[1].split("def _set_call_bulk_register", 1)[0]
     candidate = core.index("_set_call_copy_prepare(")
-    unlock = core.index("pcc_py_gc_minor_graph_unlock()", candidate)
+    unlock = core.index("_set_graph_table_unlock(", candidate)
     eq = core.index("py_obj_eq(_set_call_load(slots, 9), _set_call_load(slots, 7))", unlock)
-    lock = core.index("pcc_py_gc_minor_graph_lock()", eq)
+    lock = core.index("_set_graph_table_lock(", eq)
     stable = core.index("load_i64(entries, capacity * 16) != version", lock)
     assert candidate < unlock < eq < lock < stable
 
@@ -74,10 +76,10 @@ def test_set_remove_commits_tombstone_and_size_before_decref_finish():
         "def _set_lookup_rooted", 1
     )[0]
     plan = py_remove.index("pcc_gc_store_ptr_plan_init")
-    lock = py_remove.index("pcc_py_gc_minor_graph_lock()", plan)
+    lock = py_remove.index("_set_graph_table_lock(", plan)
     commit = py_remove.index("pcc_gc_store_ptr_plan_commit_sentinel_aware_locked", lock)
     size = py_remove.index('atomic_store_i64(s, 16, size - 1, "release")', commit)
-    unlock = py_remove.index("pcc_py_gc_minor_graph_unlock()", size)
+    unlock = py_remove.index("_set_graph_table_unlock(", size)
     finish = py_remove.index("pcc_gc_store_ptr_plan_finish", unlock)
     assert plan < lock < commit < size < unlock < finish
 
@@ -86,9 +88,9 @@ def test_set_add_commits_key_hash_and_counters_under_graph_lock():
 
     py_source = (RUNTIME_DIR / "py" / "py_set.py").read_text(encoding="utf-8")
     lookup = py_source.split("def _set_call_lookup(", 1)[1].split("def _set_call_bulk_register(", 1)[0]
-    lock = lookup.index("pcc_py_gc_minor_graph_lock()")
+    lock = lookup.index("_set_graph_table_lock(")
     prepare = lookup.index("_set_call_insert_prepare(", lock)
-    unlock = lookup.index("pcc_py_gc_minor_graph_unlock()", prepare)
+    unlock = lookup.index("_set_graph_table_unlock(", prepare)
     finish = lookup.index("_set_call_insert_finish(", unlock)
     assert lock < prepare < unlock < finish
     insert = py_source.split("def _set_call_insert_prepare(", 1)[1].split("def _set_call_insert_finish(", 1)[0]
@@ -98,13 +100,12 @@ def test_set_add_commits_key_hash_and_counters_under_graph_lock():
     size = insert.index('atomic_store_i64(s, 16, load_i64(s, 16) + 1, "release")', entry_hash)
     fill = insert.index("store_i64(s, 32, load_i64(s, 32) + 1)", size)
     assert plan < commit < entry_hash < size < fill
-    assert "pcc_py_gc_minor_graph_unlock()" not in insert[:fill]
+    assert "_set_graph_table_unlock(" not in insert[:fill]
 
 
 
 def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
     sources = [
-        RUNTIME_DIR / "py" / "py_capi_cext_runtime.py",
         RUNTIME_DIR / "py" / "py_capi_contextvar_runtime.py",
         RUNTIME_DIR / "py" / "py_capi_seqiter_runtime.py",
         RUNTIME_DIR / "py" / "py_capi_slice_runtime.py",
