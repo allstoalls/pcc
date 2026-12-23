@@ -85,10 +85,16 @@ def parse_object(data: bytes) -> CoffObject:
     while index < nsyms:
         name, value, section, kind, storage, aux = struct.unpack_from("<8sIhHBB", data, symoff + index * 18)
         name = string(struct.unpack_from("<I", name, 4)[0]) if name[:4] == b"\0" * 4 else name.rstrip(b"\0").decode()
-        if storage not in (2, 3) or section < 0 or section > count:
-            raise CoffError("unsupported COFF symbol linkage: " + name)
         if index + aux >= nsyms:
             raise CoffError("truncated auxiliary symbol")
+        if storage == 103 or (storage == 3 and section < 0):
+            # Source file names and static absolute or debug symbols, such as
+            # the compiler's @feat.00 flags, address nothing in the image. A
+            # relocation against one fails below: it has no mapped symbol.
+            index += 1 + aux
+            continue
+        if storage not in (2, 3) or section < 0 or section > count:
+            raise CoffError("unsupported COFF symbol linkage: " + name)
         symbol_map[index] = len(symbols)
         symbols.append(CoffSymbol(name, section, value, storage == 2, bool(kind & 0x20)))
         index += 1 + aux

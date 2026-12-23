@@ -7,6 +7,7 @@ import pytest
 
 from pcc.backend.elf_x86_64 import EM_AARCH64, SHN_UNDEF, parse_relocatable
 from pcc.backend import BackendUnavailable
+from pcc.backend.coff_x86_64_layout import parse_object
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 import pcc.frontends.c.evaluator.c_evaluator as c_evaluator
 
@@ -59,7 +60,7 @@ def _observe_process_boundary(monkeypatch, evaluator, *, link_returncode=0):
             payloads.append(Path(argv[1]).read_bytes())
             return subprocess.CompletedProcess(argv, link_returncode, "", "sentinel link failure")
         assert len(calls) == 2, "unexpected external process"
-        assert Path(argv[0]).name == "a.out"
+        assert Path(argv[0]).name in ("a.out", "a.exe")
         return subprocess.CompletedProcess(argv, 0, "host boundary only", "")
 
     monkeypatch.setattr(c_evaluator.subprocess, "run", observe)
@@ -117,9 +118,17 @@ def test_object_handoff_does_not_repeat_optimization(monkeypatch, optimize):
     assert prepared == ([optimize] if evaluator._normalize_opt_level(optimize) > 0 else [])
 
 
-@pytest.mark.parametrize("target", [
-    "x86_64-unknown-linux-gnu", "arm64-apple-darwin", "x86_64-pc-windows-msvc",
-])
+def test_windows_system_link_receives_owned_coff_and_the_stack_probe(monkeypatch):
+    monkeypatch.delenv("PCC_SELF_OBJ", raising=False)
+    evaluator = _evaluator("x86_64-pc-windows-msvc")
+    calls, payloads = _observe_process_boundary(monkeypatch, evaluator)
+    _run(evaluator, _units(2, target="x86_64-pc-windows-msvc"))
+    assert [Path(argument).name for argument in calls[0][0][1:3]] == ["self_backend.o", "stack_probe.o"]
+    symbols = {symbol.name: symbol for symbol in parse_object(payloads[0]).symbols}
+    assert symbols["main"].section and symbols["read_value"].section
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "arm64-apple-darwin"])
 def test_other_target_system_link_routes_keep_assembly(monkeypatch, target):
     evaluator = _evaluator(target)
     calls, payloads = _observe_process_boundary(monkeypatch, evaluator)
@@ -131,7 +140,7 @@ def test_other_target_system_link_routes_keep_assembly(monkeypatch, target):
     monkeypatch.setattr(evaluator, "_emit_compiled_units_self_backend", reject)
     _run(evaluator, _units(target=target))
     assert Path(calls[0][0][1]).name == "self_backend.s"
-    assert payloads == [b"original transport\n"]
+    assert [payload.splitlines() for payload in payloads] == [[b"original transport"]]
 
     # The added target inspection must not replace the established assembly
     # failure or reach system-cc when the input target itself is invalid.

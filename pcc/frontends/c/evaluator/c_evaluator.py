@@ -2119,14 +2119,24 @@ class CEvaluator(object):
                                       timeout=timeout, cwd=base_dir or os.getcwd())
             # The external toolchain is reachable only through an explicitly
             # requested system-cc oracle entrypoint.
-            if self._self_link_target_identity(prepared_units) == "self-aarch64-linux-v0":
-                # AArch64's internal section/@PAGE transport is not GNU as syntax.
-                # Reuse owned per-TU ELF emission and semantic stackmap merging;
-                # the explicitly requested system-cc oracle still performs the link.
+            target_id = self._self_link_target_identity(prepared_units)
+            support_inputs = []
+            if target_id in ("self-aarch64-linux-v0", "self-x86_64-windows-v0"):
+                # Neither target's assembly text is GNU as syntax. Reuse the
+                # owned object emission and semantic stackmap merging; the
+                # explicitly requested system-cc oracle still performs the link.
                 link_input = os.path.join(tmpdir, "self_backend.o")
                 self._emit_compiled_units_self_backend(
                     prepared_units, emit_obj=link_input, optimize=False,
                 )
+                if target_id == "self-x86_64-windows-v0":
+                    # Large frames call pcc's own stack probe.
+                    from pcc.backend.coff_x86_64 import emit_object
+                    from pcc.backend.coff_x86_64_layout import assemble_text, stack_probe_assembly
+
+                    support_inputs = [os.path.join(tmpdir, "stack_probe.o")]
+                    with open(support_inputs[0], "wb") as f:
+                        f.write(emit_object(assemble_text(stack_probe_assembly())))
                 cc = self._system_cc()
             else:
                 asm_text = self._self_backend_asm_text(prepared_units)
@@ -2141,9 +2151,10 @@ class CEvaluator(object):
                     timeout=timeout,
                 )
             )
-            bin_path = os.path.join(tmpdir, "a.out")
+            bin_path = os.path.join(tmpdir, "a.exe" if target_id == "self-x86_64-windows-v0" else "a.out")
             link_cmd = (
                 [cc, link_input]
+                + support_inputs
                 + startup_inputs
                 + ["-o", bin_path]
                 + platform_link_flags

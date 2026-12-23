@@ -117,7 +117,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
     if target_os_name(target) == "win32":
         names = [name for name in names if name != "freestanding_platform_rss"]
         names.append("freestanding_windows_rss")
-        names.extend(("freestanding_windows", "freestanding_windows_process", "freestanding_windows_start", "freestanding_windows_socket", "freestanding_windows_system", "freestanding_windows_file_lock", "freestanding_windows_time", "freestanding_time_format", "freestanding_windows_directory", "freestanding_windows_signal", "freestanding_signal_set"))
+        names.extend(("freestanding_windows", "freestanding_windows_process", "freestanding_windows_start", "freestanding_windows_socket", "freestanding_windows_system", "freestanding_windows_file_lock", "freestanding_windows_time", "freestanding_time_format", "freestanding_windows_directory", "freestanding_windows_signal", "freestanding_windows_libc", "freestanding_signal_set"))
         if threads:
             names.append("freestanding_windows_threads")
     elif target_os_name(target) == "linux":

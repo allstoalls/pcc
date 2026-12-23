@@ -170,7 +170,8 @@
 
 /* Use the platform ABI: hosted Linux resolves this in libc, while the owned
  * Linux provider forwards it to the runtime's native TLS errno cell. Darwin
- * keeps its system accessor. This does not define a Windows CRT ABI. */
+ * keeps its system accessor. The owned Windows library exports the accessor
+ * under its usual name there. */
 #ifndef errno
 #if defined(__linux__)
 int *__errno_location(void);
@@ -178,5 +179,8 @@ int *__errno_location(void);
 #elif defined(__APPLE__) || defined(__PCC_HOST_DARWIN__)
 int *__error(void);
 #define errno (*__error())
+#elif defined(_WIN32)
+int *_errno(void);
+#define errno (*_errno())
 #endif
 #endif
