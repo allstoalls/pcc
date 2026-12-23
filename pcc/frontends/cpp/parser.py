@@ -47,7 +47,7 @@ from pcc.frontends.cpp.placeholder_types import (
     ahead as placeholder_ahead, class_template_ahead, deduced_class_type, deduced_type,
 )
 from pcc.frontends.cpp.types import (
-    FLOAT_RANKS, ArithmeticTypes, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
+    FLOAT_RANKS, ArithmeticTypes, ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
     composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
     pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
 )
@@ -184,6 +184,8 @@ class Expression:
         # Names the temporary object of a prvalue argument, to which an rvalue
         # reference parameter binds ([dcl.init.ref]/5.2).
         self.materialized = False
+        # The array lvalue that this pointer decayed from (array_references.py).
+        self.array_object = None
         # The object that an xvalue denotes, as an lvalue. The expression
         # itself is the value of that object, so it is no lvalue.
         self.xvalue_object = None
@@ -664,7 +666,8 @@ class CppParser:
                 and not (getattr(self, "free_scalar_reference_parameters", False)
                          and isinstance(dtype.referent, TypeParameter))):
             raise CppDiagnostic("cpp.unsupported.references", "reference template deduction/replay is not implemented", token.coord)
-        if self.parsing_template and contains_array(dtype):
+        if self.parsing_template and contains_array(dtype) and not (
+                member_signature and isinstance(dtype, ReferenceType) and array_type(dtype.referent)):
             raise CppDiagnostic("cpp.unsupported.array-templates", "array template typing/deduction is not implemented", token.coord)
         if self.parsing_template and is_enum_type(nominal) and not self.dependent_member_types:
             raise CppDiagnostic("cpp.unsupported.enum-templates",
@@ -932,7 +935,7 @@ class CppParser:
     def _apply_declarator(self, declaration, dtype, function=False, member=False, allow_class_element=False,
                           namespace_function=False):
         name = declaration.name
-        if not member and not namespace_function and (name.global_scope or len(name.parts) != 1):
+        if name is not None and not member and not namespace_function and (name.global_scope or len(name.parts) != 1):
             raise CppDiagnostic("cpp.unsupported.qualified-names",
                                 "out-of-namespace member declarations are not implemented", name.coord)
         chunks = list(declaration.chunks)
@@ -951,6 +954,11 @@ class CppParser:
             if chunk.kind == "array":
                 if self.parsing_template and not self.retained_signature:
                     raise CppDiagnostic("cpp.unsupported.array-templates", "dependent array bounds/types are not implemented", chunk.coord)
+                if self.retained_signature and chunk.bound is not None and value_dependent(chunk.bound):
+                    from pcc.frontends.cpp.arrays import bound_parameter, check_array_element
+                    check_array_element(dtype, chunk.coord, allow_class_element)
+                    dtype = ArrayType(dtype, bound_parameter(chunk.bound, self.types))
+                    continue
                 dtype = make_array_type(dtype, chunk.bound, self.types, chunk.coord,
                                         allow_class_element=allow_class_element or getattr(self, "class_array_alias", False))
                 continue
@@ -962,7 +970,7 @@ class CppParser:
                     "arrays-or-lambdas" if chunk.kind == "array" else "function-pointers")
                 raise CppDiagnostic("cpp.unsupported." + feature, "declarator semantics are not implemented", chunk.coord)
             dtype = self._pointer(dtype, chunk.token, chunk.qualifiers)
-        return name.identifier, dtype
+        return None if name is None else name.identifier, dtype
 
     def _array_bound(self):
         if not self.parsing_template:
@@ -971,7 +979,8 @@ class CppParser:
             return constant_operand(self, self._expression(), coord)
         coord = self._peek().coord
         bound = self._expression() if self.retained_signature else None
-        if bound is None or value_dependent(bound):
+        from pcc.frontends.cpp.arrays import bound_parameter
+        if bound is None or value_dependent(bound) and bound_parameter(bound, self.types) is None:
             raise CppDiagnostic("cpp.unsupported.array-templates", "dependent array bound analysis is not implemented", coord)
         return bound
 
@@ -1154,9 +1163,11 @@ class CppParser:
         if isinstance(address, c_ast.UnaryOp) and address.op == "*":
             address = address.expr
         named = expression.symbol if isinstance(address, c_ast.ID) else None
-        return Expression(c_ast.Cast(target, address, coord), dtype,
-                          static_address=named if getattr(named, "namespace_object", False) else None,
-                          constant_fact=unmodeled(dtype, "array address constant proof is not implemented", coord))
+        result = Expression(c_ast.Cast(target, address, coord), dtype,
+                            static_address=named if getattr(named, "namespace_object", False) else None,
+                            constant_fact=unmodeled(dtype, "array address constant proof is not implemented", coord))
+        result.array_object = expression if expression.lvalue else None
+        return result
 
     def _nullptr_rvalue(self, expression):
         # N4659 [conv.lval]/3.1: reading a nullptr_t glvalue produces nullptr,
@@ -1422,8 +1433,11 @@ class CppParser:
             unnamed = self._peek().value in (",", ")", "...", "=")
             abstract_group = False
             from pcc.frontends.cpp.member_pointers import OwnerReader, ahead as member_pointer_ahead
-            if self._accept("(") and self._peek().value == "*":
-                self._abstract_pointer_type(dtype)
+            if self._accept("(") and self._peek().value in ("*", "&", "&&"):
+                if self._peek().value == "*":
+                    self._abstract_pointer_type(dtype)
+                else:
+                    self.cursor.take()
                 abstract_group = self._peek().value == ")"
             elif member_pointer_ahead(self):
                 OwnerReader(self).take()
@@ -1438,7 +1452,8 @@ class CppParser:
                 raise CppDiagnostic("cpp.invalid-parameter", "qualified callback parameter", name.coord)
             return (name.identifier if name is not None else None,
                     self._alias_declarator_type(declaration, dtype))
-        if abstract_group:
+        if abstract_group and not (len(declaration.chunks) > 1 and declaration.chunks[0].kind != "pointer"
+                                   and all(chunk.kind == "array" for chunk in declaration.chunks[1:])):
             self._unsupported(declaration.chunks[0].token, "expected a callback declarator")
         # [dcl.fct]/5: an array parameter is a pointer, so its elements have no lifetime here.
         from pcc.frontends.cpp.arrays import PARAMETER
@@ -3943,9 +3958,10 @@ class CppParser:
         """`callee` declares the pointer that the single candidate names."""
         if (self.template_function is not None or self.instantiating_template) and any(
                 isinstance(t, ReferenceType) for candidate in group.overloads for t in candidate.parameters):
-            single = group.overloads[0] if len(group.overloads) == 1 else None
-            if single is None or not (single.scalar_reference_template or single.bind_signature_type and all(
-                    isinstance(t.referent, TypeParameter) for t in single.parameters if isinstance(t, ReferenceType))):
+            alone = len(group.overloads) == 1
+            if not all(alone and candidate.scalar_reference_template or candidate.bind_signature_type and all(
+                    isinstance(t.referent, TypeParameter) or not alone and array_type(t.referent)
+                    for t in candidate.parameters if isinstance(t, ReferenceType)) for candidate in group.overloads):
                 raise CppDiagnostic("cpp.unsupported.references", "reference calls in template replay require value-category deduction", coord)
         templates = [candidate for candidate in group.overloads if candidate.template_parameters]
         retained_only = (bool(templates) and self.template_function is None and not self.instantiating_template
@@ -3955,12 +3971,7 @@ class CppParser:
             # array arguments ([conv.array]); no deduction is involved.
             member_context = (getattr(self, 'class_template_method', None) is not None
                               or getattr(self, 'class_template_instance', None) is not None)
-            # [temp.deduct.call]/2: only a reference parameter sees the array.
-            decays = retained_only and not any(
-                contains_array(argument.dtype) and index < len(candidate.parameters)
-                and isinstance(candidate.parameters[index], ReferenceType)
-                for candidate in group.overloads for index, argument in enumerate(arguments))
-            if (templates and not decays
+            if (templates and not retained_only
                     or (self.template_function is not None or self.instantiating_template) and not member_context):
                 raise CppDiagnostic("cpp.unsupported.array-templates", "array-related template deduction is not implemented", coord)
         arguments = [self._decay_array(argument) for argument in arguments]
@@ -3982,7 +3993,8 @@ class CppParser:
             # dependent template association/deduction remains a separate gate.
             if templates and not retained_only:
                 raise CppDiagnostic("cpp.unsupported.class-templates", "class-related template deduction/ADL is not implemented", coord)
-        argument_types = [arg.dtype for arg in arguments]
+        from pcc.frontends.cpp.array_references import argument_types as types_of
+        argument_types = types_of(arguments)
         null_constants = [arg.null_pointer for arg in arguments]
         if self.template_function is not None:
             # A later overload declaration must not mutate the definition-point
@@ -4137,7 +4149,11 @@ class CppParser:
             if position < len(class_parameters) and not function_type_allowed:
                 from pcc.frontends.cpp.retained_types import argument_here
                 kept = argument_here(self)
-            if kept is None and self._is_type(self._peek()):
+            nondeduced = None
+            if partial_pattern and function_type_allowed:
+                from pcc.frontends.cpp.retained_types import partial_argument_here
+                nondeduced = partial_argument_here(self)
+            if kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:
                     with self.cursor.tentative():
                         self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
@@ -4163,7 +4179,9 @@ class CppParser:
                     if error.code != 'cpp.template-member-not-type':
                         raise
                     is_type_argument = False
-            if is_type_argument:
+            if nondeduced is not None:
+                argument = TemplateArgument("type", nondeduced, coord)
+            elif is_type_argument:
                 dtype = self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
                                                      function_type_allowed=function_type_allowed)
                 if (not allow_class_types and (
@@ -4322,9 +4340,13 @@ class CppParser:
             node = self._convert(self._literal("int", value, "int", token.coord, int(value)),
                                  "bool", token.coord)
             return Expression(node, "bool", constant_fact=known("bool", int(value), token.coord))
-        symbol = None
+        symbol = written_type = None
         from pcc.frontends.cpp.operators import global_function_ahead, named_function
-        if token.value == "operator" or global_function_ahead(self, token):
+        if token.value == "typename" and self.template_function is None:
+            # [expr.type.conv]/1: a typename-specifier names the type of a conversion.
+            self.cursor.position -= 1
+            written_type = self._type(check_lowering=False)
+        elif token.value == "operator" or global_function_ahead(self, token):
             token, name, symbol = named_function(self, token)
         elif token.kind == "ID" and token.value not in _KEYWORDS or token.value in (":", "::"):
             self.cursor.position -= 1
@@ -4355,8 +4377,10 @@ class CppParser:
                 return parse_member(self, symbol, token.coord)
             from pcc.frontends.cpp.template_id_members import member_expression
             return member_expression(self, symbol, token.coord)
-        if token.value in TYPE_WORDS or symbol is not None and symbol.kind in ("type", "template-type", "class-template"):
-            dtype = canonical_type([token.value]) if token.value in TYPE_WORDS else symbol.dtype
+        if written_type is not None or token.value in TYPE_WORDS or symbol is not None and symbol.kind in (
+                "type", "template-type", "class-template"):
+            dtype = (written_type if written_type is not None else
+                     canonical_type([token.value]) if token.value in TYPE_WORDS else symbol.dtype)
             if isinstance(dtype, ReferenceType):
                 raise CppDiagnostic("cpp.unsupported.references", "reference casts require value-category/lifetime semantics", token.coord)
             if contains_function(dtype):

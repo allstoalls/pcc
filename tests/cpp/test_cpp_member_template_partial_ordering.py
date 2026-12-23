@@ -16,7 +16,7 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.template_ordering import compare_template_order
 from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
-from pcc.frontends.cpp.types import ArrayType, ConstType, PointerType, ReferenceType
+from pcc.frontends.cpp.types import ArrayType, ConstType, FunctionType, PointerType, ReferenceType
 from tests.cpp.owned_execution import (
     Execution, assert_exact, compile_host_cpp, compile_reference_cpp,
     run_executable, write_host_executable,
@@ -78,8 +78,10 @@ def test_unsupported_is_not_proved_ambiguity_or_winner():
     b.template_parameters = (ValueParameter(0, 'N', 'int', None),)
     assert compare_template_order(a, b, 1) is None
     b = origin(owner, ('T',))
-    b.parameters = (ArrayType(b.template_parameters[0], 2),)
+    b.parameters = (FunctionType('void', (b.template_parameters[0],)),)
     assert compare_template_order(a, b, 1) is None
+    b.parameters = (ArrayType(b.template_parameters[0], 2),)
+    assert compare_template_order(a, b, 1) == 1
 
 
 CASES = (

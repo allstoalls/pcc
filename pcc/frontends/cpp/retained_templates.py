@@ -255,6 +255,8 @@ def _signature_ahead(parser, parameters):
         elif value == "&&" or value == "&" and (
                 tokens[index - 1].value not in names or tokens[index - 2].value == "const"):
             specifiers.add("reference")
+            if tokens[index - 1].value == "(" and depth > 1:
+                specifiers.add("array reference")
         elif value == "*":
             specifiers.add("pointer")
         elif value == "const" and depth == 1 and tokens[index + 1].value in names:

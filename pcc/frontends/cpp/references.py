@@ -17,6 +17,7 @@ Other temporary materialization remains a gap and
 class-reference results in template patterns/replay remain separate.
 """
 
+from pcc.frontends.cpp.array_references import referenced
 from pcc.frontends.cpp.class_result_guards import reject_pending
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -54,8 +55,8 @@ def lvalue_reference(referent, coord):
         raise CppDiagnostic('cpp.unsupported.references', 'reference collapsing requires declaration provenance', coord)
     if unqualified(referent) == 'void':
         raise CppDiagnostic('cpp.invalid-reference-type', 'a reference cannot refer to void', coord)
-    if array_type(referent) or function_type(referent):
-        raise CppDiagnostic('cpp.unsupported.references', 'array/function reference binding is not implemented', coord)
+    if function_type(referent):
+        raise CppDiagnostic('cpp.unsupported.references', 'function reference binding is not implemented', coord)
     return ReferenceType(referent)
 
 
@@ -132,6 +133,7 @@ def direct_binding(expression, destination):
 
 def referred_object(expression, destination):
     """[dcl.init.ref]/5.2.1: an xvalue gives its own object to a `const T &` or a `T &&`."""
+    expression = referenced(expression, destination)
     denoted = expression.xvalue_object
     if denoted is None or not (destination.rvalue or binds_temporary(destination.referent)) or not direct_binding(
             denoted, ReferenceType(destination.referent)):

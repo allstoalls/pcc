@@ -66,7 +66,9 @@ def mangle_template_type(dtype, substitutions, private=False):
     no other unit can refer to. Without a list of substitutions the result is the
     encoding that is written out in full, which identifies the type.
     """
-    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, VALUE_ARGUMENTS, mangle_argument, type_key
+    from pcc.frontends.cpp.templates import (
+        ArrayBoundParameter, TypeParameter, ValueParameter, VALUE_ARGUMENTS, mangle_argument, type_key,
+    )
     if isinstance(dtype, VALUE_ARGUMENTS):
         return mangle_argument(dtype, [] if substitutions is None else substitutions)
     if isinstance(dtype, ValueParameter):
@@ -109,6 +111,10 @@ def mangle_template_type(dtype, substitutions, private=False):
                    + (''.join(encode(p) for p in dtype.parameters) or 'v') + 'E')
     elif isinstance(dtype, PointerType):
         encoded = 'P' + encode(dtype.pointee)
+    elif isinstance(dtype, ArrayType) and isinstance(dtype.bound, ArrayBoundParameter):
+        # The dimension is an expression, which is no substitution candidate.
+        index = dtype.bound.parameter.index
+        encoded = 'A' + ('T_' if index == 0 else 'T' + str(index - 1) + '_') + '_' + encode(dtype.element)
     elif isinstance(dtype, ArrayType) and (dtype.bound is None or isinstance(dtype.bound, int)):
         encoded = 'A' + ('' if dtype.bound is None else str(dtype.bound)) + '_' + encode(dtype.element)
     elif getattr(dtype, 'cpp_template_member_type_pattern', False):

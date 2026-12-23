@@ -333,7 +333,6 @@ GAPS = (
     ('template<class T>struct B{static int n;explicit B(T){}};template<class T>int B<T>::n=3;int f(){return B<int>::n;}', 'cpp.unsupported.template-id-declarators'),
     ('const auto x=3;int f(){return x;}', 'cpp.unsupported.placeholder-types'),
     ('auto f(){return 1;}int g(){return f();}', 'cpp.unsupported.syntax'),
-    ('struct S{static constexpr int x=3;};constexpr int S::x;const int*p=&S::x;', 'cpp.unsupported.static-data-members'),
     ('struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.class-value-abi'),
     ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.unsupported.base-classes'),
     ('struct B{int g(int){return 1;}};struct D:B{using B::g;int g(long){return 2;}};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),

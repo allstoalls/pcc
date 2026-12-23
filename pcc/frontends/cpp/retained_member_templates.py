@@ -30,7 +30,7 @@ def ahead(parser, definition, parameters):
     if specifiers is None or parser.cursor.tokens[index].value != "{":
         return False
     return (getattr(definition.dtype, "instantiation", None) is not None
-            or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&"})
+            or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 

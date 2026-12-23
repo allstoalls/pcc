@@ -9,6 +9,7 @@ linkage contract before emission. Constructors that the class does not define
 belong to implicit_members.py and default_constructors.py.
 """
 
+from pcc.frontends.cpp.array_references import argument_types
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.declarators import DeclaratorParser, QualifiedName, parse_qualified_name
@@ -746,7 +747,7 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
         selected, arguments = select(dtype, group, arguments, parser.types, coord)
     else:
         selected = resolve_overload(group,
-                                    [arg.dtype for arg in arguments], parser.types, coord,
+                                    argument_types(arguments), parser.types, coord,
                                     [arg.null_pointer for arg in arguments],
                                     [arg.lvalue or arg.assignment_result for arg in arguments],
                                     user_conversions=direct_list or not copy_initialization)

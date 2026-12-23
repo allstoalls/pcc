@@ -1,8 +1,8 @@
 /* PCC-owned C++17 vector ([vector]) of trivially copyable elements.
  *
  * The elements must be trivially copyable and not bool. There is no
- * allocator parameter. The constructor from a range, insert, erase, emplace,
- * at and reverse iterators are not provided, so a use of them is diagnosed.
+ * allocator parameter. insert, erase, emplace, at and reverse iterators are
+ * not provided, so a use of them is diagnosed.
  */
 #ifndef PCC_OWNED_CPP_VECTOR
 #define PCC_OWNED_CPP_VECTOR
@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
 #include <new>
 #include <type_traits>
 
@@ -35,6 +36,12 @@ class vector {
   vector() : __begin(nullptr), __end(nullptr), __limit(nullptr) {}
   explicit vector(size_type __n) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n); }
   vector(size_type __n, const _Tp &__value) : __begin(nullptr), __end(nullptr), __limit(nullptr) { resize(__n, __value); }
+  // [sequence.reqmts]/13: only for a type that has the category of an iterator.
+  template<class _It, class = typename iterator_traits<_It>::iterator_category>
+  vector(_It __first, _It __last) : __begin(nullptr), __end(nullptr), __limit(nullptr) {
+    for (; __first != __last; ++__first)
+      push_back(*__first);
+  }
   ~vector() { ::operator delete(__begin); }
   vector(initializer_list<_Tp> __list) : __begin(nullptr), __end(nullptr), __limit(nullptr) {
     reserve(__list.size());

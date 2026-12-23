@@ -11,12 +11,14 @@ arguments, not default arguments or the implicit object.
 
 It orders function templates of a namespace and non-static member templates
 whose parameters are template parameters, types without one, and pointers,
-const and class template-ids of them. A template-id may have expressions as
+const, arrays and class template-ids of them. A template-id may have expressions as
 arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
-from pcc.frontends.cpp.templates import IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key
-from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType
+from pcc.frontends.cpp.templates import (
+    ArrayBoundParameter, IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key,
+)
+from pcc.frontends.cpp.types import ArrayType, ConstType, PointerType, ReferenceType
 
 
 def _shape(dtype, parameters, top=True):
@@ -39,12 +41,20 @@ def _shape(dtype, parameters, top=True):
     if type(dtype) is ReferenceType:
         inner = _shape(dtype.referent, parameters, False) if top else None
         return None if inner is None else ('reference', inner)
+    if type(dtype) is ArrayType:
+        bound, element = dtype.bound, _shape(dtype.element, parameters, False)
+        bound = (_shape(bound.parameter, parameters) if isinstance(bound, ArrayBoundParameter) else ('bound', bound))
+        if element is None or bound is None:
+            return None
+        # [basic.type.qualifier]/5: an array of const elements is a const array.
+        shape = ('array', bound, _unqualified(element))
+        return ('const', shape) if element[0] == 'const' else shape
     template, arguments = template_id(dtype)
     if template is not None:
         inner = [_shape(argument, parameters, False) for argument in arguments]
         return None if None in inner else ('template', template, *inner)
-    # A member of a dependent type is not deduced, and arrays, functions and
-    # packs have their own rules.
+    # A member of a dependent type is not deduced, and functions and packs
+    # have their own rules.
     return None if dependent(dtype) else ('type', dtype)
 
 
@@ -72,8 +82,10 @@ def _transform(shape):
         # Distinct declarations become distinct arbitrary types; repeated
         # occurrences retain identity. No size/name/depth estimate is used.
         return ('unique-type', shape[1])
-    if shape[0] in ('type', 'value', 'expression'):
+    if shape[0] in ('type', 'value', 'expression', 'bound'):
         return shape
+    if shape[0] == 'array':
+        return ('array', *map(_transform, shape[1:]))
     if shape[0] == 'template':
         return ('template', shape[1], *map(_transform, shape[2:]))
     return (shape[0], _transform(shape[1]))
@@ -88,8 +100,10 @@ def _match(parameter, argument, bindings):
         return True
     if parameter[0] != argument[0]:
         return False
-    if parameter[0] in ('type', 'value', 'expression'):
+    if parameter[0] in ('type', 'value', 'expression', 'bound'):
         return _equal(parameter, argument)
+    if parameter[0] == 'array':
+        return all(_match(p, a, bindings) for p, a in zip(parameter[1:], argument[1:]))
     if parameter[0] == 'template':
         return (parameter[1] is argument[1] and len(parameter) == len(argument)
                 and all(_match(p, a, bindings) for p, a in zip(parameter[2:], argument[2:])))
@@ -101,8 +115,10 @@ def _equal(first, second):
         return False
     if first[0] == 'type':
         return same_type(first[1], second[1])
-    if first[0] in ('value', 'unique-type', 'expression'):
+    if first[0] in ('value', 'unique-type', 'expression', 'bound'):
         return first[1] == second[1]
+    if first[0] == 'array':
+        return all(map(_equal, first[1:], second[1:]))
     if first[0] == 'template':
         return first[1] is second[1] and all(map(_equal, first[2:], second[2:]))
     return _equal(first[1], second[1])

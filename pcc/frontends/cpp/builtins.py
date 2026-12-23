@@ -20,6 +20,7 @@ bits, and have a value in a constant expression. `__builtin_clz(0)` and the
 other counts of a zero bit pattern are undefined, so they have none.
 `__builtin_prefetch` evaluates its address and requires constant options.
 `__builtin_trap` and `__builtin_unreachable` take nothing and do not return.
+`__builtin_addressof(x)` is the address of the object x, never a call of an `operator&`.
 
 `__builtin_huge_val`, `__builtin_inf` and `__builtin_nan`, with `f` for float
 and `l` for long double, are constants. The payload of a NaN must be empty.
@@ -72,7 +73,7 @@ SPECIALS = {
 }
 FUNCTIONS = (ENDS | frozenset(SPECIALS) | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
              | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
-             | {"__builtin_expect", "__builtin_prefetch"})
+             | {"__builtin_expect", "__builtin_prefetch", "__builtin_addressof"})
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
 
 
@@ -89,6 +90,11 @@ def parse(parser, token):
         return _atomic(parser, token, arguments, ATOMIC[name])
     if name == "__builtin_prefetch":
         return _prefetch(parser, token, arguments)
+    if name == "__builtin_addressof":
+        _require_count(token, arguments, 1)
+        if not arguments[0].lvalue:
+            raise CppDiagnostic("cpp.not-lvalue", "'__builtin_addressof' requires an lvalue", token.coord)
+        return parser._unary_expression("&", arguments[0], token.coord)
     if name in ENDS:
         _require_count(token, arguments, 0)
         return _call(parser, name, [], "void", token.coord)

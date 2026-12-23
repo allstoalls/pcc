@@ -261,8 +261,15 @@ specialization uses it, in the scope of its declaration. The parameters that
 it covers take no part in deduction ([definition tests](../tests/cpp/test_cpp_function_template_definitions.py)).
 
 A one-dimensional array parameter of such a template may have a bound, as in
-`int a[2]` or `T a[2]`. A bound that depends on a template parameter is
-diagnosed. Local arrays may have a dependent or a deduced bound.
+`int a[2]`, `T a[2]` or `T a[N]`. Another bound that depends on a template
+parameter is diagnosed. Local arrays may have a dependent or a deduced bound.
+
+A reference to an array, as in `T (&a)[N]`, binds the array itself
+(`array_references.py`). The call deduces the element type and the bound, also for
+constructor and member templates and from string literals. Partial ordering
+prefers `T (&)[N]` to `T &`. In a template of the `Pattern` lane, array
+arguments are still diagnosed
+([array reference tests](../tests/cpp/test_cpp_array_references.py)).
 
 A template with such a signature may be declared and not defined. The
 specializations that the unit names then refer to another unit, which must
@@ -309,6 +316,14 @@ diagnoses incomparable matches. A pattern may name a class template-id, as in
 not one with a pack or an omitted default argument. Ordering overlapping
 parameter packs or dependent value patterns remains unimplemented.
 
+Nothing is deduced from an argument with `typename`, `decltype` or an alias
+template, as in `struct D<T, std::void_t<typename T::type>>` or
+`struct D<T, std::enable_if_t<sizeof(T) == 1>>`. It keeps its tokens, and the
+other arguments give the parameters. The specialization matches if the tokens
+then form the actual argument, and does not match if they form no type
+([tests](../tests/cpp/test_cpp_nondeduced_specializations.py)). When two
+specializations match and one has such an argument, their order is diagnosed.
+
 A class template keeps its body tokens, and each specialization is parsed as an
 ordinary class (`retained_class_templates.py`), when it uses one of these forms:
 operators other than `[]` and `=`, member templates, `typedef`, `explicit` or
@@ -337,8 +352,7 @@ A trailing parameter pack of a class or namespace alias template may hold
 types or integral and enumeration
 constants. Expansions work in template argument lists, and `sizeof...` counts a
 pack. Unnamed packs such as the one in C++17 `std::void_t` still check
-each supplied argument. Substitution failure in dependent detection idioms
-remains open. Function templates have no packs of constants yet. A function
+each supplied argument. Function templates have no packs of constants yet. A function
 template with a pack in its signature can be declared; a call of it is
 diagnosed. Alias templates work in namespaces and in classes
 (`alias_templates.py`). One in a namespace may be declared again if it names
@@ -629,8 +643,7 @@ subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)
 Range-based `for` works for arrays, lists and classes with `begin` and `end`
 as members or as associated functions (`range_loops.py`). `auto` declares block
 objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
-(`placeholder_types.py`). References to arrays, deduced return types and
-`decltype(auto)` are diagnosed
+(`placeholder_types.py`). Deduced return types and `decltype(auto)` are diagnosed
 ([loop tests](../tests/cpp/test_cpp_range_loops.py)).
 
 Each lambda-expression in a function body defines a closure class
@@ -740,8 +753,14 @@ constructors. pcc's own Linux C library has no reader-writer locks, so a program
 through `operator new`, which throws `std::bad_alloc` when that fails. It has the default,
 size and size-and-value constructors, iterators as pointers, element access,
 `reserve`, `resize`, `push_back`, `pop_back`, `clear`, copies and construction
-from a `std::initializer_list`, moves, `swap` and comparisons. The constructor
-from a range, insertion, erasure and allocators are diagnosed.
+from a `std::initializer_list` or from two iterators, moves, `swap` and
+comparisons. Insertion, erasure and allocators are diagnosed.
+
+`<iterator>` has the tags, `iterator_traits`, `advance`, `distance`, `next`, `prev`,
+the reverse, move and back-insert iterators, and `begin`, `end`, `size`, `empty` and
+`data` for arrays and containers. `iterator_traits` of a type that is no iterator is
+empty. Stream iterators are not provided
+([iterator tests](../tests/cpp/test_cpp_iterator_header.py)).
 
 `std::unique_ptr` owns single objects with the default deleter and moves.
 `std::shared_ptr` counts its owners with atomic operations. Its layout is not

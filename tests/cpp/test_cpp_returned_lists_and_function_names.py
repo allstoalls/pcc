@@ -124,6 +124,8 @@ ADMITTED = (
     'inline const char*f(){return __func__;}const char*g(){return f();}',
     'void f(){const char*p=__func__;p=__func__+1;bool b=__func__==p;b=!__func__;}',
     'void f(const char*);void g(){f(__func__);}',
+    'void f(){const char*p=__func__;const char(&r)[2]=__func__;}',
+    'template<int N>int f(const char(&)[N]){return N;}int g(){return f(__func__);}',
 )
 INVALID = (
     ('struct A{int a;};\nA f(){return {1,2};}', 'cpp.too-many-initializers'),
@@ -181,7 +183,6 @@ GAPS = (
     ('int&f(int&x){return {x};}', 'cpp.unsupported.returned-lists'),
     ('const int&f(){return {1};}', 'cpp.unsupported.returned-lists'),
     ('struct C{int a;};template<class T>int f(T a[]){return a[0].a;}int g(C*c){return f(c);}', 'cpp.unsupported.array-templates'),
-    ('void f(){const char*p=__func__;const char(&r)[2]=__func__;}', 'cpp.unsupported.references'),
     ('void f(){static_assert(__func__[0]==\'f\',"");}', 'cpp.unsupported.static-assert'),
     ('struct S{const char*p=__func__;};', 'cpp.unsupported.function-names'),
     ('void f(const char*p=__func__){}', 'cpp.unsupported.function-names'),
@@ -189,7 +190,6 @@ GAPS = (
     ('struct S{operator const char*(){return __func__;}};', 'cpp.unsupported.function-names'),
     ('void f(){static const char*p=__func__;}', 'cpp.unsupported.static-initialization-analysis'),
     ('void f(){static const char*const p[]={__func__,"a"};}', 'cpp.unsupported.static-initialization-analysis'),
-    ('template<int N>int f(const char(&)[N]){return N;}int g(){return f(__func__);}', 'cpp.unsupported.syntax'),
     ('template<class T>int f(T){return sizeof(T);}int g(){return f(__func__);}', 'cpp.unsupported.syntax'),
 )
 

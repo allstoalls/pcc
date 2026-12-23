@@ -1,8 +1,10 @@
 """Structural deduction for class partial specializations.
 
 Direct and nested parameters use the same bindings. Compare matching
-type patterns by deduction in both directions. Incomparable matches and
-overlapping pack patterns remain explicit diagnostics.
+type patterns by deduction in both directions. An argument from which nothing
+can be deduced is formed from the other bindings (retained_types.py).
+Incomparable matches, overlapping pack patterns and overlapping patterns with
+such an argument remain explicit diagnostics.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.template_ordering import template_id
@@ -27,12 +29,12 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
     from pcc.frontends.cpp.template_defaults import has_default
     if any(map(has_default, parameters)):
         unsupported(name.coord, 'partial class template defaults are not implemented')
-    parser.partial_template_patterns = True
+    parser.partial_template_patterns = (parameters, parent, pack)
     try:
         args = bind_arguments(parser, primary, allow_dependent=True, allow_function_patterns=True,
                               partial_pattern=True)
     finally:
-        parser.partial_template_patterns = False
+        parser.partial_template_patterns = None
     expansion = bool(args) and args[-1] is pack and pack is not None
     if pack is not None and not expansion:
         # [temp.class.spec]/8.3 and [temp.deduct.type]/5: nothing would deduce it.
@@ -67,6 +69,8 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, pack=None
         elif getattr(arg, 'cpp_template_id_pattern', False):
             constrained = True
             pending.extend(arg.arguments)
+        elif getattr(arg, 'cpp_nondeduced_argument', False):
+            constrained = True
         elif isinstance(arg, (TypeParameter, ValueParameter)):
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
                 unsupported(name.coord, 'partial class template argument has foreign parameter identity')
@@ -100,7 +104,9 @@ def match(partial, arguments):
     if len(arguments) < count or len(arguments) > count and not partial.argument_expansion:
         return None
     bindings = [None] * len(partial.parameters)
-    pending = list(zip(partial.partial_arguments, arguments))
+    pending, formed = [], []
+    for pattern, actual in zip(partial.partial_arguments, arguments):
+        (formed if getattr(pattern, 'cpp_nondeduced_argument', False) else pending).append((pattern, actual))
     while pending:
         pattern, actual = pending.pop()
         while isinstance(pattern, (ConstType, VolatileType, PointerType, ReferenceType)):
@@ -149,12 +155,18 @@ def match(partial, arguments):
             bindings[pattern.index] = actual
         elif not same_type(pattern, actual):
             return None
+    for pattern, actual in formed:
+        dtype = pattern.bind(bindings)
+        if dtype is None or not same_type(dtype, actual):
+            return None
     return tuple(bindings) + tuple(arguments[count:])
 
 
 def _more_specialized(candidate, other):
     """[temp.class.order] A narrower type pattern deduces only one way."""
     if (candidate.argument_expansion or other.argument_expansion
+            or any(getattr(argument, 'cpp_nondeduced_argument', False)
+                   for argument in (*candidate.partial_arguments, *other.partial_arguments))
             or any(isinstance(param, ValueParameter)
                    for param in (*candidate.parameters, *other.parameters))):
         return False

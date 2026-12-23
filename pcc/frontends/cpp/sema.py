@@ -799,8 +799,9 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
     admitted by the parser. Without `user_conversions` the arguments are those
     of a converting constructor ([over.best.ics]/4).
     """
-    source_arguments = list(arguments)
-    arguments = [unqualified(argument) for argument in arguments]
+    from pcc.frontends.cpp import array_references
+    source_arguments, arrays = array_references.separate(arguments)
+    arguments = [unqualified(argument) for argument in source_arguments]
     if lvalues is None and any(isinstance(t, ReferenceType)
                                for candidate in group.overloads for t in candidate.parameters):
         raise CppDiagnostic("cpp.unsupported.references",
@@ -852,7 +853,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
                 bindings = deduce(candidate, source_arguments if cv_sources else arguments,
                                   explicit_arguments, types, lvalues=lvalues,
-                                  omitted_arguments=len(arguments) < count)
+                                  omitted_arguments=len(arguments) < count, arrays=arrays)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
                         if isinstance(formal, ReferenceType):
@@ -880,7 +881,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 continue
             if isinstance(destination, ReferenceType):
                 from pcc.frontends.cpp.references import conversion_rank
-                rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null,
+                source = array_references.source_type(source_arguments[index], arrays[index], destination)
+                rank = conversion_rank(source, destination, lvalues[index] or source is arrays[index], types, null,
                                        user_conversions=user_conversions)
             else:
                 from pcc.frontends.cpp.references import value_conversion_rank
@@ -919,7 +921,11 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                     comparisons.append(0)
                 else:
                     first, second = candidate.parameters[index], other.parameters[index]
-                    if (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
+                    order = (None if arrays[index] is None else
+                             array_references.compare(source, arrays[index], first, second, types))
+                    if order is not None:
+                        comparisons.append(order)
+                    elif (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
                             or getattr(source, "cpp_braced_list", False)
                             or any(getattr(dtype, "cpp_class_type", False)
                                    for dtype in (source, unqualified(first), unqualified(second)))):

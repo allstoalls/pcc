@@ -1019,11 +1019,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4015eebda829371e26915d8964ca4e485814cd02073997fa5a6ce7212d49f70c",
+        "source_revision": "sha256:6ecec053a18c4075194d466f6279073bfb8b512accb6ee6e84c1554e4a901aea",
         "sources": [
           {
             "path": "pcc/frontends/cpp/builtins.py",
-            "sha256": "4ec8256e35046c19d7de33a2afe8037b58caa9978dbf241b49ed069d1ba28f3a"
+            "sha256": "896a83338f66988252944423eaeb77a17abbadc5dca0a65f93adb78b9a8f7f04"
           },
           {
             "path": "pcc/frontends/cpp/floating_constants.py",
@@ -1040,6 +1040,140 @@
           {
             "path": "pcc/frontends/cpp/include/limits",
             "sha256": "0da27f6955b7e5066d6093a7186627a69824e9b5412d3512ffc656a9bf0ab585"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.templates.nondeduced-partial-arguments",
+      "title": "Non-deduced arguments of partial specializations",
+      "chapter_ids": [
+        "temp"
+      ],
+      "scope": "A type argument of a class partial specialization that has `typename`, `decltype` or an alias template and names a parameter. The other arguments give the parameters. The specialization matches if the substituted type-id equals the actual argument, and does not if it is ill-formed ([temp.deduct]/8). Not a pack in such an argument, deduction through an alias template, or the ordering of two matching specializations of which one has such an argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_nondeduced_specializations.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3c40e01ae5792d735a6d268c0587979f8bbce418a5604f5e8b3567ba16792b5f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "c680a93abdf94a3e890b521aae23f8de1103b94e5d83528c2c8257ff186c8832"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "61f4b021568fe2f35c67bf286aa9415ddc5c1a1da3a33a890c6eb200e2c85b4d"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_types.py",
+            "sha256": "8da5d038445f422b77c2f2ff962ebcec1f15c84c6cee9002ccecb4801cc604f0"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_id_members.py",
+            "sha256": "b2afbf174663ce874b4e6ad9f9a6d3aa768b7d34f1cf0e10a58f664c6c5eef63"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.array-references",
+      "title": "References to arrays",
+      "chapter_ids": [
+        "dcl.array",
+        "dcl.init.ref",
+        "over.ics.rank",
+        "temp"
+      ],
+      "scope": "Lvalue references to arrays as parameters and local objects, with array arguments and string literals. Function, constructor and member templates deduce the element type and an integral bound from `T (&)[N]`, and partial ordering compares such parameters. Not references to functions, results that are references to arrays, array members of an xvalue, or arrays in a template of the older lane. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_array_references.py",
+        "tests/cpp/test_cpp_utility_swap.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:08c85c4a1fd527e6410742387728fb79685fe469acb6623507e5a2493f294d63",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/array_references.py",
+            "sha256": "496e2a80059a948e18c2e03d5ec1943167b318d58730a847f615ae1b372a6cf0"
+          },
+          {
+            "path": "pcc/frontends/cpp/arrays.py",
+            "sha256": "fbb4ae8c22b65caefca0afbbb8fa394a5d736b954a92e892a622572c9c9a16d7"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "61f4b021568fe2f35c67bf286aa9415ddc5c1a1da3a33a890c6eb200e2c85b4d"
+          },
+          {
+            "path": "pcc/frontends/cpp/references.py",
+            "sha256": "62c865a4a2091c89da9b0d0f90a2afe15a094aa5e58b0408b8f60a80ca547e50"
+          },
+          {
+            "path": "pcc/frontends/cpp/sema.py",
+            "sha256": "3d452537c81a0faf1fa34529cb24bbd1c452d58b24b7109f62b1a62342585305"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "04fc6bc051319b3dd28e66e0fc31ff48e096e49c869e11d9bfbe9e9801133ddf"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "b89a823e9c55a1494fa8ad7f5e64c54bd4652ce7e927a112c3477f37a0759630"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "7b8c00bbe51c7293d137769417166e47fe45572b7314019a0d7a48afcc59f6ef"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.iterators",
+      "title": "Iterators and std::addressof",
+      "chapter_ids": [
+        "expr.call",
+        "temp"
+      ],
+      "scope": "The owned <iterator>: tags, iterator_traits, advance, distance, next, prev, reverse, move and back-insert iterators, range and container access. std::addressof, the constructor of std::vector from a range, and the conversion `typename X<T>::type(value)`. Not stream iterators, front_insert_iterator, insert_iterator or an overloaded unary &. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_iterator_header.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:54f36bcaf9a020d5fe67677ef83a7f002cb72ee911c953a4909c38038739f547",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "896a83338f66988252944423eaeb77a17abbadc5dca0a65f93adb78b9a8f7f04"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_addressof.h",
+            "sha256": "2184d7e6d3e762c86ae27ca5fb8d87a0f0449befa7d86c0958232f2bae0e828c"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/iterator",
+            "sha256": "304cca8a1766085e4fe9a0c721830009509b9b5e729f7c8e080bbe3f4c24b8a2"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/vector",
+            "sha256": "84af6668834556530f1b151484b069a8a3254bee052e0a578bdc560a72827843"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "61f4b021568fe2f35c67bf286aa9415ddc5c1a1da3a33a890c6eb200e2c85b4d"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_defaults.py",
+            "sha256": "79e92c69a640f80dacaa74df25066ef507522e7375ebcb8b12b594fc8516b426"
           }
         ]
       }
