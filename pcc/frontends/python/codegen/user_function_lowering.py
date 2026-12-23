@@ -2804,8 +2804,9 @@ class UserFunctionLoweringMixin:
                     or expr.ident in getattr(self, "_native_module_constant_bindings", {})
                     or self._name_returns_native_builtin_callable_value(expr.ident)
                     or self._native_builtin_value_for_name(expr.ident) is not None
+                    or self._name_is_builtin_value(expr.ident)
                     or builtin_exc_tag_or_missing(expr.ident) >= 0
-                    or expr.ident in ("__name__", "__file__", "__package__")
+                    or expr.ident in ("Ellipsis", "__name__", "__file__", "__package__")
                 )
                 if known:
                     value = self._emit_slot_call_operand(expr, label + ".outer")

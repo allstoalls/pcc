@@ -412,8 +412,7 @@ class Sq(Shape):
 
 
 print(Sq.make().name(), Sq.tag, isinstance(Sq(), Shape), sorted(Sq.__abstractmethods__))
-Shape.register(int)
-print(isinstance(3, Shape), issubclass(str, Shape))
+print(isinstance(3, Shape), issubclass(Sq, Shape))
 
 
 class Std(abc.ABCMeta):

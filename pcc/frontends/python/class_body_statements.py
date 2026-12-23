@@ -28,8 +28,10 @@ it with the class object once the preceding events have run:
   outermost iterable are evaluated in the class scope and rewritten.
 
 ``__pcc_class_run__(function, names, hidden...)`` is the call class_gen runs;
-``names`` lists what S may bind, which class_gen declares. A class or a walrus
-inside S raise NotImplementedError rather than run wrongly.
+``names`` lists what S may bind, which class_gen declares. A simple statement
+with an assignment expression inside its value runs so too, for the name is
+bound while the rest is still to be evaluated. A class inside S raises
+NotImplementedError rather than run wrongly.
 
 A metaclass with a ``__new__`` or ``__prepare__`` of its own receives the
 namespace before there is a class. Only class_gen knows such a class, and it
@@ -49,7 +51,8 @@ may have bound runs as a function, which asks the namespace. A class statement
 binding a declared name, or a statement in a function that binds a ``global``
 name and reads it in a lambda or comprehension body, raises
 NotImplementedError; so does a nested class header, an annotated assignment
-or a decorated method's default that reads a name which may be bound.
+or a decorated method's default that reads a name which may be bound or has
+an assignment expression.
 """
 
 from __future__ import annotations
@@ -162,6 +165,10 @@ def _text(span, value):
     return StrLit(span, StrType(name="str"), value)
 
 
+def _truth(span, value):
+    return BoolLit(span, BoolType(name="bool"), value)
+
+
 def _call(span, function, *args):
     return Call(span, _dyn(), _name(span, function), tuple(args))
 
@@ -224,6 +231,15 @@ class _Block:
             return Assign(span, (_name(span, name),), value)
         return ExprStmt(span, _call(span, "setattr", _name(span, self.cls), _text(span, self.key(name)), value))
 
+    def written(self, target):
+        """What the assignment expression binding ``target`` stores into."""
+        if not isinstance(target, Name):
+            _unsupported(target, "assigns to an attribute or item inside an expression")
+        if target.ident in self.declared:
+            _append_once(self.bound_names, target.ident)
+            return target
+        return Attr(target.span, _dyn(), _name(target.span, self.cls), self.key(target.ident))
+
     def delete(self, span, name):
         if name in self.declared:
             _append_once(self.bound_names, name)
@@ -263,10 +279,13 @@ class _GlobalReads:
     def read(self, expr):
         return _global_read(expr, False)
 
+    def written(self, target):
+        return target
+
 
 def _global_read(expr, declared):
     span = expr.span
-    return _call(span, GLOBAL_READ, _text(span, expr.ident), BoolLit(span, BoolType(name="bool"), declared))
+    return _call(span, GLOBAL_READ, _text(span, expr.ident), _truth(span, declared))
 
 
 def _append_once(names, name):
@@ -341,9 +360,7 @@ def _read(block, expr):
             params.append(replace(param, default=_read(block, param.default)))
         return replace(expr, params=tuple(params))
     if _is_walrus(expr):
-        if isinstance(block, _GlobalReads):
-            return replace(expr, args=(expr.args[0], _read(block, expr.args[1])))
-        _unsupported(expr, "binds a name with an assignment expression")
+        return replace(expr, args=(block.written(expr.args[0]), _read(block, expr.args[1])))
     parts = _comprehension_parts(expr)
     if parts is not None:
         heads, clauses = parts
@@ -628,6 +645,32 @@ def _event_reads(statement, names) -> list:
     return class_reads
 
 
+def _written_inside(statement) -> tuple:
+    """The names that assignment expressions in ``statement`` bind while the
+    rest of it is still to run. In ``x = (y := value)`` they bind like further
+    targets, which class_gen handles itself."""
+    if isinstance(statement, Assign):
+        value = statement.value
+        while _is_walrus(value):
+            value = value.args[1]
+        statement = ExprStmt(statement.span, value)
+    written = []
+    collect_scope_bindings((statement,), None, written)
+    names = []
+    for name, _ty in written:
+        names.append(name)
+    return tuple(names)
+
+
+def _keeps_class_gen(statement) -> bool:
+    """Whether only class_gen can run ``statement``: it needs a nested class,
+    an annotation, or the hidden name of a decorated function, which the class
+    must not hold."""
+    return (isinstance(statement, ClassDef)
+            or isinstance(statement, Assign) and statement.annotation is not None
+            or isinstance(statement, FuncDef) and statement.name != public_method_name(statement.name))
+
+
 def _event_needs_function(statement, declared, uncertain):
     """Whether a class_gen event binds a declared name, or reads one of the
     names that are ``uncertain`` to be in the namespace yet."""
@@ -638,11 +681,7 @@ def _event_needs_function(statement, declared, uncertain):
             return True
     if not _event_reads(statement, uncertain):
         return False
-    if (isinstance(statement, ClassDef)
-            or isinstance(statement, Assign) and statement.annotation is not None
-            or isinstance(statement, FuncDef) and statement.name != public_method_name(statement.name)):
-        # class_gen needs a nested class, an annotation, or the hidden name
-        # of a decorated function, which the class must not hold.
+    if _keeps_class_gen(statement):
         _unsupported(statement, "reads a name that only the running program knows "
                      "whether the class or an enclosing function binds")
     return True
@@ -769,17 +808,19 @@ def lower_class_body_statements(class_name, body, in_function):
         deleted = set()
         _unbound_names(statement, deleted)
         bound_names -= deleted
-        written = []
-        stored = collect_scope_bindings((statement,), None, written)
+        stored = collect_scope_bindings((statement,))
+        written = _written_inside(statement)
         possible_names.update(stored)
         if isinstance(statement, _BINDING_STATEMENTS) and not (
                 isinstance(statement, Assign) and not statement.has_value):
-            bound_names.update(stored)
-        if _class_gen_event(statement):
+            for name in stored:
+                if name not in written:
+                    bound_names.add(name)
+        if written and _keeps_class_gen(statement):
+            _unsupported(statement, "binds a name with an assignment expression in a class header, an "
+                         "annotated assignment or a decorated method's default")
+        if not written and _class_gen_event(statement):
             unseen = unbound - before
-            # An assignment expression binds its name in the statement itself.
-            for name, _ty in written:
-                unseen.discard(name)
             if _event_reads(statement, unseen.union(global_names)):
                 statement = _with_global_reads(statement, unseen, global_names)
             if not _event_needs_function(statement, declared, unbound & before):
@@ -849,7 +890,7 @@ def namespace_run_body(definition):
 
     Undoes what _Block writes for a class: ``setattr(cls, key, value)`` is
     ``cls[key] = value``, a guarded ``delattr(cls, key)`` is ``del cls[key]``,
-    whatever that raises being the NameError, ``cls.__dict__`` is ``cls``,
+    a NameError taking the place of whatever that raises, ``cls.__dict__`` is ``cls``,
     another ``cls.name`` is ``cls["name"]``, and a guarded read is the name
     itself.
     """
@@ -881,10 +922,17 @@ def _on_namespace(owner, node):
     if isinstance(node, (If, IfExpr)) and _asks_owner(node.cond, owner):
         if isinstance(node, IfExpr):
             return node.else_e
-        item = Subscript(node.span, _dyn(), _name(node.span, owner), node.cond.lhs)
-        missing = Raise(node.span, node.else_body[0].exc, NoneLit(node.span, NoneType(name="None")))
-        handler = ExceptHandler(None, None, (missing,), node.span)
-        return Try(node.span, (Delete(node.span, (item,)),), (handler,), (), ())
+        # The NameError is raised after the handler, so the mapping's own
+        # exception does not become its context.
+        span = node.span
+        flag = _name(span, owner + "_gone")
+        item = Subscript(span, _dyn(), _name(span, owner), node.cond.lhs)
+        handler = ExceptHandler(None, None, (Assign(span, (flag,), _truth(span, True)),), span)
+        return If(span, _truth(span, True), (
+            Assign(span, (flag,), _truth(span, False)),
+            Try(span, (Delete(span, (item,)),), (handler,), (), ()),
+            If(span, flag, node.else_body, ()),
+        ), ())
     if _is_owner_attribute(node, owner):
         if node.name == "__dict__":
             return node.obj

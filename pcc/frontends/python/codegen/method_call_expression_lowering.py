@@ -1404,6 +1404,16 @@ class MethodCallExpressionLoweringMixin:
                 )
             return self._emit_none_literal()
         if (
+            attr.name == "__new__"
+            and len(expr.args) == 4
+            and not expr.kwargs
+            and self.class_lowering._abc_marker(attr.obj) == "abc.ABCMeta"
+        ):
+            # The runtime's type.__new__ does ABCMeta's own work.
+            return self._emit_owned_dynamic_type_constructor(
+                expr, expr.args, "py_type_new_from_objects",
+            )
+        if (
             attr.name == "__getattribute__"
             and _method_is_name(attr.obj)
             and _method_ident(attr.obj) == "object"

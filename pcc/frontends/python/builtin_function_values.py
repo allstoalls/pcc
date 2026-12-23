@@ -26,6 +26,9 @@ from pcc.frontends.python.py_ast import (
 BUILTIN_VALUE_PREFIX = "__pcc_builtin_value_"
 BUILTIN_HELPER_PREFIX = "__pcc_builtin_"
 BUILTIN_SOURCE_FILE = "<pcc-builtins>"
+# Among the names a module references: a class of it may have a metaclass
+# whose __prepare__ supplies the namespace.
+_PREPARED_CLASSES = "<prepared classes>"
 
 _HELPERS = {
     "exactly_one": \
@@ -455,10 +458,41 @@ def _referenced_builtin_values(node, found: set) -> None:
     # class name matches the ``NoneType`` type node's closed-world kind.)
     if node is None or isinstance(node, (str, int, float, bool)):
         return
+    if isinstance(node, ClassDef):
+        for keyword, value in node.keywords:
+            if keyword == "**" or keyword == "metaclass" and not (
+                    isinstance(value, Name) and value.ident == "ABCMeta"
+                    or isinstance(value, Attr) and value.name == "ABCMeta"):
+                found.add(_PREPARED_CLASSES)
     for field in _py_ast_field_names(node):
         if field in ("span", "ty"):
             continue
         _referenced_builtin_values(_py_ast_field_value(node, field, None), found)
+
+
+def _class_scope_builtins(node, found: set) -> None:
+    """Collect every builtin the class bodies in ``node`` read, a call's
+    callee too: a mapping from ``__prepare__`` is asked for the name first,
+    so the call goes through the value that the lookup finds."""
+    from pcc.frontends.python.class_body_statements import class_scope_reads, is_run_function
+
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _class_scope_builtins(item, found)
+        return
+    if node is None or isinstance(node, (str, int, float, bool)):
+        return
+    if isinstance(node, ClassDef):
+        names = list(class_scope_reads(node.body))
+        for statement in node.body:
+            if isinstance(statement, FuncDef) and is_run_function(statement):
+                names.extend(class_scope_reads(statement.body))
+        for name in names:
+            if name in _SOURCES and name not in _WRAPPER_ONLY:
+                found.add(name)
+    for field in _py_ast_field_names(node):
+        if field not in ("span", "ty"):
+            _class_scope_builtins(_py_ast_field_value(node, field, None), found)
 
 
 def _target_names(target, names: set) -> None:
@@ -693,6 +727,9 @@ def inject_builtin_function_values(module: Module) -> Module:
     if timing:
         started = profile_begin(None)
     _referenced_builtin_values(module.body, found)
+    if _PREPARED_CLASSES in found:
+        found.discard(_PREPARED_CLASSES)
+        _class_scope_builtins(module.body, found)
     if SYS_EXIT_VALUE not in found and _reads_aliased_sys_exit(module.body):
         found.add(SYS_EXIT_VALUE)
     # A builtin whose name the module binds is the fallback of every read

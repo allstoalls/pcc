@@ -799,8 +799,10 @@ class NameLoweringMixin:
 
     def _name_is_builtin_value(self, name: str) -> bool:
         """``_emit_builtin_name_value`` gives ``name`` its builtin meaning."""
-        return (name in ("NotImplemented", "super") or name in _BUILTIN_EXC_TAG
-                or name in _CPY_BUILTIN_TYPE_NAMES)
+        return (name in ("NotImplemented", "super", "slice") or name in BUILTIN_CLASS_KINDS
+                or name in _BUILTIN_EXC_TAG or name in _CPY_BUILTIN_TYPE_NAMES
+                or name in SITE_BUILTIN_NAMES
+                and self.functions.get(BUILTIN_HELPER_PREFIX + "site") is not None)
 
     def _emit_builtin_name_value(self, expr: Name) -> Optional[ir.Value]:
         """The builtin object a name means when no binding shadows it."""

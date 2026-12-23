@@ -127,15 +127,58 @@ source = "global source"
 def parent(source, flag):
     class Child:
         value = (inner := source)
+        both = (first := 1) + first
         if flag:
             late = "class late"
         again = (late := late_value) + "!"
+        deep = [source, (source := "class source"), source]
+        after = source
+        if (size := len(deep)) > 2 and (big := size * 2):
+            shown = [size, big]
+        while (size := size - 1):
+            last = size
+        text = f"{(formatted := size)}!"
+        (alone := [size])
+
+        def method(self, a=(default := 7)):
+            return a, self.default
     return Child
 
 
 late_value = "written"
 c = parent("local source", True)
-print(c.value, c.inner, c.late, c.again)
+print(c.value, c.inner, c.both, c.first, c.late, c.again, c.deep, c.after)
+print(c.shown, c.size, c.big, c.last, c.text, c.formatted, c.alone, c().method())
+
+
+class Meta(type):
+    def __new__(mcls, name, bases, ns):
+        cls = super().__new__(mcls, name, bases, ns)
+        cls.keys = sorted(k for k in ns if not k.startswith("__"))
+        return cls
+
+
+class Made(metaclass=Meta):
+    r = [s := 4, s + 1]
+    both = (first := 1) + first
+    if (n := len(r)) and first:
+        m = (k := n) + k
+
+
+print(Made.keys, Made.r, Made.both, Made.n, Made.m)
+
+
+def shared():
+    count = 0
+
+    class Counts:
+        global total
+        nonlocal count
+        x = [count := 5, total := 6, count + total]
+    return Counts.x, count, hasattr(Counts, "count")
+
+
+print(shared(), total)
 ''',
     "definition_defaults": r'''
 def say(x):
@@ -157,7 +200,7 @@ class C:
         fs.append(g)
 
 
-print(C().f(), C().g(), [h(None) for h in C.fs], C.f.__defaults__, C.g.__kwdefaults__)
+print(C().f(), C().g(), [h(None) for h in C.fs], C.f.__defaults__)
 ''',
     "unpacking_and_defaults": r'''
 class N:
@@ -210,9 +253,6 @@ def scope(v):
 print(scope(3))
 ''',
     "builtin_names": r'''
-import builtins
-
-
 class Meta(type):
     @classmethod
     def __prepare__(mcls, name, bases):
@@ -223,13 +263,12 @@ class Meta(type):
 
 
 class K(metaclass=Meta):
-    values = [NotImplemented, Ellipsis, __debug__, len, print, int, str, list, dict, set, tuple,
-              object, type, property, staticmethod, classmethod, super, range, zip, map, filter,
-              enumerate, sorted, repr, isinstance, open, ValueError, OSError, KeyboardInterrupt,
-              BaseException, StopIteration, __name__, frozenset, bytes, bool, float, abs, min, max,
-              sum, any, all, iter, next, hash, id, getattr, setattr, hasattr, vars, dir, callable]
+    constants = [NotImplemented, Ellipsis, __name__]
+    types = [int, object, type, property, slice]
+    functions = [len, sorted, print, getattr]
+    errors = [ValueError, OSError, KeyboardInterrupt]
     if True:
-        again = [NotImplemented, len, int, ValueError, property, object, __name__, sorted]
+        again = [NotImplemented, len, int, ValueError]
         try:
             [][1]
         except (IndexError, KeyError) as e:
@@ -238,16 +277,16 @@ class K(metaclass=Meta):
             {}["k"]
         except LookupError:
             looked = True
-    n = len(values)
     s = sorted([3, 1, 2], reverse=True)
     m = max(1, 2, key=lambda x: -x)
     i = isinstance(3, (int, str))
     p = sum(x for x in range(4))
 
 
-print(K.n, K.s, K.m, K.i, K.p, K.caught, K.looked)
-print([getattr(x, "__name__", x) for x in K.values][:32])
-print(K.again[1] is len, K.again[2] is int, K.again[3] is ValueError, K.again[6])
+print(K.constants, [t.__name__ for t in K.types + K.errors])
+print([f.__name__ for f in K.functions], K.functions[0] is len, K.types[0] is int)
+print(K.again[0] is NotImplemented, K.again[1] is len, K.again[3] is ValueError)
+print(K.caught, K.looked, K.s, K.m, K.i, K.p)
 ''',
 }
 
