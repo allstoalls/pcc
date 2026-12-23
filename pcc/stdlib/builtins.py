@@ -4,9 +4,21 @@ Bare references reuse the compiler's ordinary builtin function wrappers,
 exception classes and type caches. Updating the live module dictionary also
 publishes names which cannot be assignment targets in Python.
 """
+from pcc.extern import c_int32, c_obj, extern
+
+_import_level: "extern" = extern(
+    "PyImport_ImportModuleLevelObject", (c_obj, c_obj, c_obj, c_obj, c_int32), c_obj)
+
+
+def _import(name, globals=None, locals=None, fromlist=(), level=0):
+    return _import_level(name, globals, locals, fromlist, level)
+
+
+_import.__name__ = _import.__qualname__ = "__import__"
 
 globals().update({
     "False": False, "True": True, "None": None, "NotImplemented": NotImplemented,
+    "Ellipsis": Ellipsis, "__debug__": True,
     "abs": abs, "all": all, "any": any, "ascii": ascii, "bin": bin,
     "bool": bool, "bytearray": bytearray, "bytes": bytes, "callable": callable,
     "chr": chr, "classmethod": classmethod, "compile": compile, "complex": complex,
@@ -22,4 +34,35 @@ globals().update({
     "set": set, "setattr": setattr, "slice": slice, "sorted": sorted,
     "staticmethod": staticmethod, "str": str, "sum": sum, "super": super,
     "tuple": tuple, "type": type, "zip": zip,
+    "ArithmeticError": ArithmeticError, "AssertionError": AssertionError,
+    "AttributeError": AttributeError, "BaseException": BaseException,
+    "BlockingIOError": BlockingIOError, "BrokenPipeError": BrokenPipeError,
+    "BufferError": BufferError, "BytesWarning": BytesWarning,
+    "ChildProcessError": ChildProcessError, "ConnectionAbortedError": ConnectionAbortedError,
+    "ConnectionError": ConnectionError, "ConnectionRefusedError": ConnectionRefusedError,
+    "ConnectionResetError": ConnectionResetError, "DeprecationWarning": DeprecationWarning,
+    "EOFError": EOFError, "EncodingWarning": EncodingWarning, "Exception": Exception,
+    "FileExistsError": FileExistsError, "FileNotFoundError": FileNotFoundError,
+    "FloatingPointError": FloatingPointError,
+    "FutureWarning": FutureWarning, "GeneratorExit": GeneratorExit, "ImportError": ImportError,
+    "ImportWarning": ImportWarning, "IndentationError": IndentationError, "IndexError": IndexError,
+    "InterruptedError": InterruptedError, "IsADirectoryError": IsADirectoryError,
+    "KeyError": KeyError, "KeyboardInterrupt": KeyboardInterrupt, "LookupError": LookupError,
+    "MemoryError": MemoryError, "ModuleNotFoundError": ModuleNotFoundError, "NameError": NameError,
+    "NotADirectoryError": NotADirectoryError, "NotImplementedError": NotImplementedError,
+    "OSError": OSError, "OverflowError": OverflowError,
+    "PendingDeprecationWarning": PendingDeprecationWarning, "PermissionError": PermissionError,
+    "ProcessLookupError": ProcessLookupError, "RecursionError": RecursionError,
+    "ReferenceError": ReferenceError,
+    "ResourceWarning": ResourceWarning, "RuntimeError": RuntimeError,
+    "RuntimeWarning": RuntimeWarning, "StopAsyncIteration": StopAsyncIteration,
+    "StopIteration": StopIteration, "SyntaxError": SyntaxError, "SyntaxWarning": SyntaxWarning,
+    "SystemError": SystemError, "SystemExit": SystemExit, "TabError": TabError,
+    "TimeoutError": TimeoutError, "TypeError": TypeError, "UnboundLocalError": UnboundLocalError,
+    "UnicodeDecodeError": UnicodeDecodeError, "UnicodeEncodeError": UnicodeEncodeError,
+    "UnicodeError": UnicodeError, "UnicodeTranslateError": UnicodeTranslateError,
+    "UnicodeWarning": UnicodeWarning, "UserWarning": UserWarning, "ValueError": ValueError,
+    "Warning": Warning, "ZeroDivisionError": ZeroDivisionError, "EnvironmentError": OSError,
+    "IOError": OSError, "__import__": _import,
 })
+del _import

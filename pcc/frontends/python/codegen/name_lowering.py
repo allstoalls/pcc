@@ -1000,6 +1000,14 @@ class NameLoweringMixin:
                 if "." in module_name:
                     return self._emit_str_literal(module_name.rsplit(".", 1)[0])
                 return self._emit_str_literal("")
+            if (expr.ident == "__path__" and self._skip_program_main and self.ast_module.name
+                    and os.path.basename(getattr(self, "_module_source_path", "") or "") == "__init__.py"):
+                return self._emit_owned_namespace_runtime_value(
+                    "py_module_attr_get",
+                    (self._pooled_cstr_ptr(self.ast_module.name, ".package.path.module"),
+                     self._attr_name_ptr("__path__")),
+                    expr,
+                )
             if expr.ident == "__doc__":
                 module_global = self._module_globals.get("__doc__")
                 if module_global is not None:

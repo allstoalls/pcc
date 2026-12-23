@@ -3170,7 +3170,7 @@ def test_relative_extension_import_publishes_wrapper_module_binding(tmp_path):
     run = _run_main(site, exe, {"PCC_PACKAGE_SITE": ""})
 
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "True\n_native\n"
+    assert run.stdout == "True\npkg._native\n"
 
 
 def test_extension_package_importing_sys_initializes_the_sys_port(tmp_path):
@@ -3236,7 +3236,7 @@ def test_extension_package_importing_sys_initializes_the_sys_port(tmp_path):
     run = _run_main(site, exe, {"PCC_PACKAGE_SITE": ""})
 
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "1 _native 1 1\n"
+    assert run.stdout == "1 pkg._native 1 1\n"
 
 
 def test_extension_package_importing_threading_initializes_its_port(tmp_path):
@@ -3292,7 +3292,7 @@ def test_extension_package_importing_threading_initializes_its_port(tmp_path):
     run = _run_main(site, exe, {"PCC_PACKAGE_SITE": ""})
 
     assert run.returncode == 0, run.stderr
-    assert run.stdout == "[3] _native\n"
+    assert run.stdout == "[3] pkg._native\n"
 
 
 def test_extension_sequence_without_tp_iter_iterates_by_index(tmp_path):

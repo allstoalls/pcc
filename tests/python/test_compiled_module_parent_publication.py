@@ -281,12 +281,12 @@ class _Memory:
         obj.fields[offset] = value
         self.decref(old)
 
-    def string(self, text, _size):
+    def string(self, text, size):
         self.gate("string")
         if self.fail == "string":
             return None
         value = self.object("str")
-        value.text = self.text(text)
+        value.text = self.text(text)[:size]
         return value
 
     def setdict(self, attrs, key, value):

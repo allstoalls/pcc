@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import zlib
 from typing import Optional
 
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
@@ -1855,8 +1856,12 @@ def _source_absolute_import_discovery_pair(source):
     return eager, lazy
 
 
-def _source_pcc_native_extension_paths(src_path: str) -> list[str]:
-    """Installed pcc-native extension artifacts named by one source file."""
+def _source_pcc_native_extension_paths(src_path: str, own_name: str = "") -> list[str]:
+    """Installed pcc-native extension artifacts named by one source file.
+
+    ``own_name`` is the module the file defines; without it the file's
+    relative imports are left out.
+    """
     try:
         with open(src_path, "r", encoding="utf-8") as f:
             source = f.read()
@@ -1878,12 +1883,22 @@ def _source_pcc_native_extension_paths(src_path: str) -> list[str]:
         top_level_only=False,
     ):
         add_module(module_name)
+    package = own_name.split(".") if own_name else []
+    if package and os.path.basename(src_path) != "__init__.py":
+        package.pop()
     for module_name, imported_names in _iter_source_import_from_specs(
         source,
         top_level_only=False,
     ):
         if module_name.startswith("."):
-            continue
+            below = module_name.lstrip(".")
+            above = len(module_name) - len(below) - 1
+            if above >= len(package):
+                continue
+            parts = package[:len(package) - above]
+            if below:
+                parts.append(below)
+            module_name = ".".join(parts)
         add_module(module_name)
         for imported_name in imported_names:
             add_module(module_name + "." + imported_name)
@@ -1914,6 +1929,70 @@ def _is_ascii_module_candidate(text: str) -> bool:
             ):
                 return False
     return True
+
+
+def _packed_string_table_names(data: bytes) -> list[str]:
+    """Identifier strings of the packed string tables in a native artifact.
+
+    Cython 3.2 keeps a module's strings, the names of its imports among them,
+    as one zlib stream without separators, and their lengths in an array of
+    32-bit words. An array fits a stream when its words add up to the size of
+    the text and split it into strings with ``__name__`` among them, which
+    every Cython module has.
+    """
+    out: list[str] = []
+    at = data.find(b"x\xda")
+    while at >= 0:
+        text = b""
+        try:
+            stream = zlib.decompressobj()
+            text = stream.decompress(data[at:at + 4096])
+            if not stream.eof:
+                text += stream.decompress(data[at + 4096:at + 4194304])
+            if not stream.eof:
+                text = b""
+        except zlib.error:
+            text = b""
+        if b"__name__" in text:
+            for entry in _split_by_length_words(data, text):
+                name = entry.decode("latin-1")
+                if _is_ascii_module_candidate(name):
+                    out.append(name)
+        at = data.find(b"x\xda", at + 2)
+    return out
+
+
+def _split_by_length_words(data: bytes, text: bytes) -> list[bytes]:
+    """``text`` cut by the run of 32-bit lengths in ``data`` that fits it, or
+    nothing without such a run."""
+    total = len(text)
+    lengths: list[int] = []
+    first = 0
+    covered = 0
+    at = 0
+    end = len(data) - 3
+    while at < end:
+        length = data[at] | data[at + 1] << 8 | data[at + 2] << 16 | data[at + 3] << 24
+        at += 4
+        if length > total:
+            lengths = []
+            first = 0
+            covered = 0
+            continue
+        lengths.append(length)
+        covered += length
+        while covered > total:
+            covered -= lengths[first]
+            first += 1
+        if covered == total:
+            entries: list[bytes] = []
+            start = 0
+            for size in lengths[first:]:
+                entries.append(text[start:start + size])
+                start += size
+            if b"__name__" in entries:
+                return entries
+    return []
 
 
 def _native_extension_literal_module_candidates(path: str) -> list[str]:
@@ -1959,14 +2038,18 @@ def _native_extension_literal_module_candidates(path: str) -> list[str]:
         token_chars = []
         token_too_long = False
         i += 1
+    for candidate in _packed_string_table_names(data):
+        if candidate not in seen:
+            seen.add(candidate)
+            out.append(candidate)
     return out
 
 
 def _native_extension_c_string_names(path: str) -> set[str]:
     """Return identifier strings that make up a whole NUL-terminated C
     string in a native artifact, such as the ``"collections"`` a C extension
-    passes to ``PyImport_ImportModule``.  A word inside a message
-    (``"expected string"``) is not one."""
+    passes to ``PyImport_ImportModule``, or a whole entry of a packed string
+    table.  A word inside a message (``"expected string"``) is not one."""
     try:
         with open(path, "rb") as f:
             data = f.read()
@@ -1996,6 +2079,7 @@ def _native_extension_c_string_names(path: str) -> set[str]:
                         out.add(text)
             start = i + 1
         i += 1
+    out.update(_packed_string_table_names(data))
     return out
 
 
@@ -2065,8 +2149,9 @@ def _expand_native_extension_module_object_ports(
     """
     extension_paths: list[str] = []
     seen_extension_paths: set[str] = set()
-    for src in ordered_srcs:
-        for path in _source_pcc_native_extension_paths(src):
+    for index, src in enumerate(ordered_srcs):
+        own_name = ordered_mods[index] if index < len(ordered_mods) else ""
+        for path in _source_pcc_native_extension_paths(src, own_name):
             if path in seen_extension_paths:
                 continue
             seen_extension_paths.add(path)
@@ -2075,7 +2160,10 @@ def _expand_native_extension_module_object_ports(
         return
 
     package_queue: list[tuple[str, str]] = []
-    for extension_path in extension_paths:
+    scanned = 0
+    while scanned < len(extension_paths):
+        extension_path = extension_paths[scanned]
+        scanned += 1
         c_string_names: Optional[set[str]] = None
         for module_name in _native_extension_literal_module_candidates(extension_path):
             # These C API entry points call the same compiled warnings
@@ -2083,6 +2171,23 @@ def _expand_native_extension_module_object_ports(
             if module_name in ("PyErr_WarnEx", "_PyErr_WarnEx", "PyErr_WarnFormat", "_PyErr_WarnFormat"):
                 if "warnings" not in seen:
                     _admit_native_extension_stdlib_port("warnings", ordered_srcs, ordered_mods, seen)
+                continue
+            # PyEval_GetBuiltins and PyImport_AddModule("builtins") give the
+            # compiled builtins module, which the compiler otherwise lowers
+            # by name.
+            if module_name in ("PyEval_GetBuiltins", "_PyEval_GetBuiltins", "builtins"):
+                if "builtins" not in seen:
+                    if module_name == "builtins":
+                        if c_string_names is None:
+                            c_string_names = _native_extension_c_string_names(extension_path)
+                        if module_name not in c_string_names:
+                            continue
+                    provider = _locate_native_stdlib_module_source("builtins")
+                    if provider is not None:
+                        provider = str(os.path.abspath(provider))
+                        seen["builtins"] = provider
+                        ordered_srcs.append(provider)
+                        ordered_mods.append("builtins")
                 continue
             # An extension can compile source without a Python eval/exec
             # expression in its importer. Include the same owned parser.
@@ -2103,7 +2208,8 @@ def _expand_native_extension_module_object_ports(
             # A pcc stdlib port qualifies the same way (``collections.abc``),
             # and so does an undotted port name that is a whole C string
             # (``PyImport_ImportModule("collections")``).
-            if module_name in seen:
+            # The runtime itself provides abc.
+            if module_name in seen or module_name == "abc":
                 continue
             if "." not in module_name:
                 if c_string_names is None:
@@ -2119,6 +2225,13 @@ def _expand_native_extension_module_object_ports(
                 if provider is not None:
                     break
             if provider is None:
+                # An extension that only another extension imports.
+                imported = _resolve_pcc_native_extension_path(module_name)
+                if imported is not None:
+                    if imported not in seen_extension_paths:
+                        seen_extension_paths.add(imported)
+                        extension_paths.append(imported)
+                    continue
                 _admit_native_extension_stdlib_port(
                     module_name, ordered_srcs, ordered_mods, seen
                 )
