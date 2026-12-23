@@ -77,38 +77,67 @@ _LABEL_REF_TOKEN = r'%(?:"[^"]+"|(?:[A-Za-z_.$][\w.$-]*|\d+))'
 # folding left in dead code (valid IR, undefined only if executed; a plain
 # load of null was always accepted).
 _ATOMIC_POINTER_TOKEN = rf"(?:{_VALUE_REF_TOKEN}|null)"
-_TARGET_TRIPLE_RE = re.compile(r'^target triple = "([^"]+)"$', re.MULTILINE)
-_NAMED_TYPEDEF_RE = re.compile(
+
+class _TextPattern:
+    """A regular expression compiled at its first use.
+
+    Only the textual IR route matches these. A codegen worker that hands the
+    backend an indexed module starts without compiling about fifty patterns.
+    """
+
+    __slots__ = ("pattern", "flags", "_compiled")
+
+    def __init__(self, pattern: str, flags=0):
+        self.pattern = pattern
+        self.flags = flags
+        self._compiled = None
+
+    def _regex(self):
+        compiled = self._compiled
+        if compiled is None:
+            compiled = re.compile(self.pattern, self.flags)
+            self._compiled = compiled
+        return compiled
+
+    def match(self, text: str):
+        return self._regex().match(text)
+
+    def search(self, text: str, start: int = 0):
+        return self._regex().search(text, start)
+
+
+_TARGET_TRIPLE_RE = _TextPattern(r'^target triple = "([^"]+)"$', re.MULTILINE)
+_NAMED_TYPEDEF_RE = _TextPattern(
     r'^(?P<name>%(?:"[^"]+"|[A-Za-z_.$][\w.$-]*)) = type (?P<body>.+)$',
     re.MULTILINE,
 )
-_GLOBAL_PTR_GEP_RE = re.compile(
+_GLOBAL_PTR_GEP_RE = _TextPattern(
     rf'^(?P<name>@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*)) = '
     rf"(?P<linkage>(?:internal|private)\s+)?global (?P<type>{_TYPE_TOKEN}) "
     r"getelementptr(?:\s+inbounds)?(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+\((?P<base_type>.+?),\s+(?P<ptr_type>.+?)\s+"
     r'(?P<base>@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*)),\s+i64\s+0,\s+i64\s+0\)$',
     re.MULTILINE,
 )
-_GEP_INIT_RE = re.compile(
+_GEP_INIT_RE = _TextPattern(
     r"^getelementptr(?:\s+inbounds)?(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+\((?P<base_type>.+?),\s+(?P<ptr_type>.+?)\s+"
     r'(?P<base>@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*)),\s+i64\s+0,\s+i64\s+0\)$'
 )
-_CONST_GEP_RE = re.compile(
+_CONST_GEP_RE = _TextPattern(
     r"^getelementptr(?:\s+inbounds)?(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+\((?P<body>.*)\)$"
 )
-_GLOBAL_HEADER_RE = re.compile(
+_GLOBAL_HEADER_RE = _TextPattern(
     rf'^(?P<name>@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*)) = '
     rf"(?P<prefix>.*?)(?P<kind>global|constant)\s+(?P<body>.+)$"
 )
-_SSA_NAME_RE = re.compile(r'^%(?:"([^"]+)"|((?:[A-Za-z_.$][\w.$-]*|\d+)))$')
-_GLOBAL_NAME_RE = re.compile(r'^@(?:"([^"]+)"|([A-Za-z_.$][\w.$-]*))$')
-_FUNCTION_NAME_RE = re.compile(r'(@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))\(')
-_FUNCTION_DEF_RE = re.compile(r"^define\s+", re.MULTILINE)
-_FUNCTION_CLOSE_RE = re.compile(r"^\}", re.MULTILINE)
-_LABEL_REF_RE = re.compile(
+_SSA_NAME_RE = _TextPattern(r'^%(?:"([^"]+)"|((?:[A-Za-z_.$][\w.$-]*|\d+)))$')
+_GLOBAL_NAME_RE = _TextPattern(r'^@(?:"([^"]+)"|([A-Za-z_.$][\w.$-]*))$')
+_FUNCTION_NAME_RE = _TextPattern(r'(@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))\(')
+_FUNCTION_DEF_RE = _TextPattern(r"^define\s+", re.MULTILINE)
+_FUNCTION_CLOSE_RE = _TextPattern(r"^\}", re.MULTILINE)
+_LABEL_REF_RE = _TextPattern(
     r'^(?:label\s+)?%(?:"([^"]+)"|((?:[A-Za-z_.$][\w.$-]*|\d+)))$'
 )
-_PLAIN_LABEL_RE = re.compile(
+_PLAIN_LABEL_RE = _TextPattern(
     r'^(?:"(?P<quoted>[^"]+)"|(?P<plain>[A-Za-z_.$][\w.$-]*|\.[0-9A-Za-z_.$-]+|\d+)):(?:\s*;.*)?$'
 )
 # Token classifiers, not regexes: these three ran 7.8M of the 11.0M regex
@@ -128,38 +157,38 @@ _PLAIN_LABEL_RE = re.compile(
 
 
 _U64_MASK = (1 << 64) - 1  # computed, NOT a literal: see M5-SELFHOST-BIG-INT-LITERAL
-_ARG_RE = re.compile(
+_ARG_RE = _TextPattern(
     rf"^(?P<type>{_TYPE_TOKEN})(?:\s+[A-Za-z_][A-Za-z0-9_.$-]*)*\s+"
     r'(?P<name>%(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))$'
 )
-_ALLOCA_RE = re.compile(
+_ALLOCA_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*alloca\s+(?P<type>{_TYPE_TOKEN})(?P<tail>\s*,.*)?$"
 )
-_STORE_RE = re.compile(
+_STORE_RE = _TextPattern(
     rf"^store\s+(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?),\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN})(?:,\s+align\s+\d+)?$"
 )
-_LOAD_RE = re.compile(
+_LOAD_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*load\s+(?P<val_type>{_TYPE_TOKEN}),\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN})(?:,\s+align\s+\d+)?$"
 )
-_LOAD_ATOMIC_RE = re.compile(
+_LOAD_ATOMIC_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*load\s+atomic\s+(?P<val_type>{_TYPE_TOKEN}),\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN})\s+"
     r"(?P<ordering>unordered|monotonic|acquire|seq_cst)(?:,\s+align\s+(?P<align>\d+))?$"
 )
-_STORE_ATOMIC_RE = re.compile(
+_STORE_ATOMIC_RE = _TextPattern(
     rf"^store\s+atomic\s+(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?),\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN})\s+"
     r"(?P<ordering>unordered|monotonic|release|seq_cst)(?:,\s+align\s+(?P<align>\d+))?$"
 )
-_ATOMICRMW_RE = re.compile(
+_ATOMICRMW_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*atomicrmw\s+(?P<op>add|sub|and|or|xor|xchg)\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN}),\s+"
     rf"(?P<val_type>{_TYPE_TOKEN})\s+(?P<value>.+?)\s+"
     r"(?P<ordering>monotonic|acquire|release|acq_rel|seq_cst)(?:,\s+align\s+\d+)?$"
 )
-_CMPXCHG_RE = re.compile(
+_CMPXCHG_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*cmpxchg\s+(?:weak\s+)?"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_ATOMIC_POINTER_TOKEN}),\s+"
     rf"(?P<expected_type>{_TYPE_TOKEN})\s+(?P<expected>.+?),\s+"
@@ -167,102 +196,102 @@ _CMPXCHG_RE = re.compile(
     r"(?P<success>monotonic|acquire|release|acq_rel|seq_cst)\s+"
     r"(?P<failure>monotonic|acquire|seq_cst)(?:,\s+align\s+\d+)?$"
 )
-_FENCE_RE = re.compile(
+_FENCE_RE = _TextPattern(
     r"^fence\s+(?P<ordering>acquire|release|acq_rel|seq_cst)$"
 )
 # The one inline-asm shape pcc emits (pcc.unsafe.syscall6, musl x86_64 ABI).
 # Anything else containing " asm " stays fail-closed in the call parser.
-_SYSCALL6_ASM_RE = re.compile(
+_SYSCALL6_ASM_RE = _TextPattern(
     r"^(?P<dest>%.*)\s*=\s*call\s+i64\s+asm\s+sideeffect\s+"
     r'"syscall",\s*"=\{rax\},\{rax\},\{rdi\},\{rsi\},\{rdx\},\{r10\},\{r8\},\{r9\},'
     r'~\{rcx\},~\{r11\},~\{memory\}"\s*'
     r"\((?P<args>[^)]*)\)(?:\s+#\d+)?(?:,\s*!.*)?$"
 )
-_AARCH64_SYSCALL6_ASM_RE = re.compile(
+_AARCH64_SYSCALL6_ASM_RE = _TextPattern(
     r"^(?P<dest>%.*)\s*=\s*call\s+i64\s+asm\s+sideeffect\s+"
     r'"svc #0",\s*"=\{x0\},\{x8\},\{x0\},\{x1\},\{x2\},\{x3\},\{x4\},\{x5\},'
     r'~\{memory\},~\{cc\}"\s*'
     r"\((?P<args>[^)]*)\)(?:\s+#\d+)?(?:,\s*!.*)?$"
 )
-_BINOP_RE = re.compile(
+_BINOP_RE = _TextPattern(
     r"^(?P<dest>%.*)\s*=\s*"
     r"(?P<op>add|sub|mul|sdiv|udiv|srem|urem|and|or|xor|shl|lshr|ashr)(?:\s+[A-Za-z_][A-Za-z0-9_()]*)*\s+"
     rf"(?P<type>{_TYPE_TOKEN})\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
 )
-_FBINOP_RE = re.compile(
+_FBINOP_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*"
     r"(?P<op>fadd|fsub|fmul|fdiv)(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+"
     r"(?P<type>float|double|x86_fp80)\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
 )
-_FNEG_RE = re.compile(
+_FNEG_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*fneg(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+"
     r"(?P<type>float|double|x86_fp80)\s+(?P<value>.+)$"
 )
-_ICMP_RE = re.compile(
+_ICMP_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*icmp(?:\s+samesign)?\s+"
     r"(?P<cond>eq|ne|slt|sle|sgt|sge|ult|ule|ugt|uge)\s+"
     rf"(?P<type>{_TYPE_TOKEN})\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
 )
-_FCMP_RE = re.compile(
+_FCMP_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*fcmp\s+"
     r"(?P<cond>oeq|one|ogt|oge|olt|ole|ord|ueq|une|ugt|uge|ult|ule|uno)\s+"
     r"(?P<type>float|double)\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
 )
-_SWITCH_RE = re.compile(
+_SWITCH_RE = _TextPattern(
     rf"^switch\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+?),\s+label\s+"
     rf"(?P<default>{_LABEL_REF_TOKEN})\s+\[(?P<cases>.*)\]$"
 )
-_SWITCH_CASE_RE = re.compile(
+_SWITCH_CASE_RE = _TextPattern(
     rf"(?P<type>{_TYPE_TOKEN})\s+(?P<value>-?\d+),\s+label\s+"
     rf"(?P<label>{_LABEL_REF_TOKEN})"
 )
-_CAST_RE = re.compile(
+_CAST_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*"
     r"(?P<op>zext|sext|trunc|bitcast|ptrtoint|inttoptr|sitofp|uitofp|fptosi|fptoui|fpext|fptrunc)(?:\s+[A-Za-z_][A-Za-z0-9_()]*)*\s+"
     rf"(?P<src_type>{_TYPE_TOKEN})\s+(?P<value>.+?)\s+to\s+(?P<dst_type>{_TYPE_TOKEN})$"
 )
-_SELECT_RE = re.compile(
+_SELECT_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*select(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+i1\s+"
     rf"(?P<cond>.+?),\s+(?P<true_type>{_TYPE_TOKEN})\s+(?P<true_value>.+?),\s+"
     rf"(?P<false_type>{_TYPE_TOKEN})\s+(?P<false_value>.+)$"
 )
-_EXTRACTVALUE_RE = re.compile(
+_EXTRACTVALUE_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*extractvalue\s+(?P<agg_type>{_TYPE_TOKEN})\s+"
     r"(?P<value>.+?)(?P<indices>(?:,\s+\d+)+)$"
 )
-_INSERTVALUE_RE = re.compile(
+_INSERTVALUE_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*insertvalue\s+(?P<agg_type>{_TYPE_TOKEN})\s+"
     rf"(?P<agg_value>.+?),\s+(?P<elem_type>{_TYPE_TOKEN})\s+"
     r"(?P<elem_value>.+?)(?P<indices>(?:,\s+\d+)+)$"
 )
-_EXTRACTELEMENT_RE = re.compile(r"^(?P<dest>%.*)\s*=\s*extractelement\s+(?P<body>.+)$")
-_FREEZE_RE = re.compile(
+_EXTRACTELEMENT_RE = _TextPattern(r"^(?P<dest>%.*)\s*=\s*extractelement\s+(?P<body>.+)$")
+_FREEZE_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*freeze\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+)$"
 )
-_INSERTELEMENT_RE = re.compile(r"^(?P<dest>%.*)\s*=\s*insertelement\s+(?P<body>.+)$")
-_SHUFFLEVECTOR_RE = re.compile(r"^(?P<dest>%.*)\s*=\s*shufflevector\s+(?P<body>.+)$")
-_CALL_RE = re.compile(
+_INSERTELEMENT_RE = _TextPattern(r"^(?P<dest>%.*)\s*=\s*insertelement\s+(?P<body>.+)$")
+_SHUFFLEVECTOR_RE = _TextPattern(r"^(?P<dest>%.*)\s*=\s*shufflevector\s+(?P<body>.+)$")
+_CALL_RE = _TextPattern(
     rf"^(?:(?P<dest>%.*)\s*=\s*)?(?:tail\s+)?call(?:\s+[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)*?\s+"
     rf"(?P<ret>{_TYPE_TOKEN})(?P<sig>\s*\([^)]*\))?\s+"
     rf"(?P<callee>{_VALUE_REF_TOKEN})\((?P<args>.*)\)(?:\s+#\d+)?(?:,\s*!.*)?$"
 )
-_VAARG_RE = re.compile(
+_VAARG_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*va_arg\s+(?P<ap_type>{_TYPE_TOKEN})\s+(?P<ap>.+?),\s+(?P<value_type>{_TYPE_TOKEN})$"
 )
-_GEP_RE = re.compile(
+_GEP_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*getelementptr(?:\s+inbounds)?(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+(?P<base_type>.+?),\s+"
     rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN})(?P<indices>(?:,\s+i\d+\s+.+)+)$"
 )
-_PHI_RE = re.compile(r"^(?P<dest>%.*)\s*=\s*phi\s+(?P<body>.+)$")
-_BR_COND_RE = re.compile(
+_PHI_RE = _TextPattern(r"^(?P<dest>%.*)\s*=\s*phi\s+(?P<body>.+)$")
+_BR_COND_RE = _TextPattern(
     r"^br\s+i1\s+(?P<cond>(?:%.*?|[01]|true|false|undef|poison)),\s+label\s+(?P<true>.*?),\s+label\s+(?P<false>.+)$"
 )
-_BR_RE = re.compile(r"^br\s+label\s+(?P<target>.+)$")
-_RET_VOID_RE = re.compile(r"^ret\s+void$")
-_RET_RE = re.compile(rf"^ret\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+)$")
-_UNREACHABLE_RE = re.compile(r"^unreachable$")
-_INDEX_RE = re.compile(r"^(?P<type>i\d+)\s+(?P<value>.+)$")
-_FUNCTION_DECL_RE = re.compile(r"^declare\s+", re.MULTILINE)
+_BR_RE = _TextPattern(r"^br\s+label\s+(?P<target>.+)$")
+_RET_VOID_RE = _TextPattern(r"^ret\s+void$")
+_RET_RE = _TextPattern(rf"^ret\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+)$")
+_UNREACHABLE_RE = _TextPattern(r"^unreachable$")
+_INDEX_RE = _TextPattern(r"^(?P<type>i\d+)\s+(?P<value>.+)$")
+_FUNCTION_DECL_RE = _TextPattern(r"^declare\s+", re.MULTILINE)
 _DECLARATION_ONLY_SCALAR_TYPES = (
     "half", "bfloat", "x86_fp80", "fp128", "ppc_fp128", "x86_amx",
 )
@@ -2492,7 +2521,7 @@ def _parse_globals(ir_text: str, *, type_context=None) -> list[GlobalDef]:
     return globals_
 
 
-_GLOBAL_TRAILING_ATTR_RE = re.compile(
+_GLOBAL_TRAILING_ATTR_RE = _TextPattern(
     r",\s*(?:align\s+\d+|section\s+\"[^\"]*\"|comdat(?:\s*\([^)]*\))?)\s*$"
 )
 

@@ -1577,6 +1577,29 @@ def _absolute_import_scan_source(masked_source, include_function_bodies, canonic
     return "".join(scan_parts)
 
 
+# Several closures ask this about the same source, and each answer costs a
+# complete parse. compile_python_multi drops the dict before codegen.
+_FIELD_RUNTIME_USE: dict[str, bool] = {}
+
+
+def _dataclass_field_has_runtime_use(source) -> bool:
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.pipeline_import_policy import dataclasses_field_runtime_names
+
+    original = _field_discovery_readers_are_original(source, [])
+    if original and source in _FIELD_RUNTIME_USE:
+        return _FIELD_RUNTIME_USE[source]
+    field_module = parse_and_lift(source, "<field-import-scan>", "<scan>")
+    used = bool(dataclasses_field_runtime_names(field_module))
+    if original:
+        _FIELD_RUNTIME_USE[source] = used
+    return used
+
+
+def release_field_discovery_cache() -> None:
+    _FIELD_RUNTIME_USE.clear()
+
+
 def _source_absolute_imports_for_discovery_with_field_state(
     source: str,
     *,
@@ -1631,20 +1654,16 @@ def _source_absolute_imports_for_discovery_with_field_state(
                     compile_only_only = False
                     break
             if compile_only_only and mod_name == "dataclasses" and "field" in imported_names:
-                from pcc.frontends.python.py_lift import parse_and_lift
-                from pcc.frontends.python.pipeline_import_policy import dataclasses_field_runtime_names
                 try:
                     if field_state is None:
-                        field_module = parse_and_lift(source, "<field-import-scan>", "<scan>")
-                        if dataclasses_field_runtime_names(field_module):
+                        if _dataclass_field_has_runtime_use(source):
                             compile_only_only = False
                     else:
                         reusable = _field_discovery_readers_are_original(source, field_state)
                         if reusable and len(field_state) == 2 and field_state[0] == source:
                             has_runtime_use = field_state[1]
                         else:
-                            field_module = parse_and_lift(source, "<field-import-scan>", "<scan>")
-                            has_runtime_use = bool(dataclasses_field_runtime_names(field_module))
+                            has_runtime_use = _dataclass_field_has_runtime_use(source)
                             if reusable:
                                 field_state.clear()
                                 field_state.append(source)

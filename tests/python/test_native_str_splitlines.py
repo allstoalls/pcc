@@ -28,6 +28,13 @@ _CASES = (
             _NEAR_MISSES + sep + _NEAR_MISSES,
         )
     ),
+    # Every offset of a boundary inside the eight bytes one step inspects,
+    # with the bytes at both ends of the range a step may skip.
+    *(
+        ("0 ~\x7f56789abcdefg"[:offset] + sep + "0 ~\x7f56789abcdefg"[offset:])
+        for sep in _SEPARATORS
+        for offset in range(0, 17, 1 if sep in ("\n", "\x1c", "\u2028") else 5)
+    ),
 )
 
 # Print numeric code points rather than repr/terminal Unicode. List shape,

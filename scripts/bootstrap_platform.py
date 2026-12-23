@@ -393,6 +393,8 @@ def _stage_environment(gc_backend, jobs=1, rss_limit=17179869184):
         "PCC_DEFER_FRONTEND_CODEGEN_PLAN": "", "PCC_DEFER_FRONTEND_OUTPUT": "",
         "PCC_DEFER_SELF_LINK_PLAN": "",
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1", "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
+        # An explicit route turns off the default selection, which includes this.
+        "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1",
         # pcc0 discovers the closure pcc1 discovers, so pcc1 reproduces itself.
         "PCC_OWNED_STDLIB_ONLY": "1",
     })

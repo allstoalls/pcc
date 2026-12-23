@@ -4091,6 +4091,7 @@ def _release_selfhost_coordinator_lexical_caches(
         return False
     if entry_path != owned_entry:
         return False
+    _pipeline_dependency_closure.release_field_discovery_cache()
     return _pipeline_import_scan.release_owned_coordinator_lexical_caches()
 
 

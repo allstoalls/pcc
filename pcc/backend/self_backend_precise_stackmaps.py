@@ -6870,20 +6870,25 @@ def build_aarch64_stack_map_section(
             0,
         )
         location_index = 0
+        # A module names few distinct cells and repeats them in most groups.
+        packed_cells: dict[int, bytes] = {}
         while location_index < location_count:
             location: CompilerInt2 = global_locations.get2_unchecked(location_index)
-            flags = LOCATION_MANAGED | (
-                LOCATION_OWNED if location.second != 0 else 0
-            )
-            chunks.append(_STACK_MAP_LOCATION_CODEC.pack(
-                LOCATION_STACK_INDIRECT,
-                flags,
-                POINTER_SIZE,
-                29,
-                NO_BASE,
-                location.first,
-                POINTER_SIZE,
-            ))
+            owned = 1 if location.second != 0 else 0
+            cell = location.first * 2 + owned
+            packed_cell = packed_cells.get(cell)
+            if packed_cell is None:
+                packed_cell = _STACK_MAP_LOCATION_CODEC.pack(
+                    LOCATION_STACK_INDIRECT,
+                    LOCATION_MANAGED | (LOCATION_OWNED if owned else 0),
+                    POINTER_SIZE,
+                    29,
+                    NO_BASE,
+                    location.first,
+                    POINTER_SIZE,
+                )
+                packed_cells[cell] = packed_cell
+            chunks.append(packed_cell)
             location_index += 1
         close_global_locations = False
         global_locations.close()

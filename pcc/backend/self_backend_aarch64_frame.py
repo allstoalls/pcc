@@ -106,34 +106,52 @@ def compact_aarch64_frame(func, plan, *, _capture_remaps: bool = False) -> Physi
     if kernel.hidden_sret_slot_id >= 0:
         keep(old_slots[kernel.hidden_sret_slot_id], 8, 8)
 
+    # Safepoints repeat the same few root cells; one span each is enough.
+    cells: set[int] = set()
+
+    def keep_cell(offset: int) -> None:
+        if offset not in cells:
+            cells.add(offset)
+            keep(offset, 8, 8)
+
     packed = plan.packed_records
     if packed is not None:
         for index in range(len(packed.location_scalars) // 2):
             location = packed.location_scalars.get2_unchecked(index)
-            keep(-location.first, 8, 8)
+            keep_cell(-location.first)
         for index in range(len(packed.reload_scalars) // 3):
             reload = packed.reload_scalars.get3_unchecked(index)
-            keep(-reload.first, 8, 8)
-            keep(-reload.second, 8, 8)
+            keep_cell(-reload.first)
+            keep_cell(-reload.second)
     else:
         for record in plan.records:
             for location in record.locations:
-                keep(-location.offset, 8, 8)
+                keep_cell(-location.offset)
             for reload in record.reloads:
-                keep(-reload.source_offset, 8, 8)
-                keep(-reload.destination_offset, 8, 8)
+                keep_cell(-reload.source_offset)
+                keep_cell(-reload.destination_offset)
 
     # Positive distances from FP: [low, high) is one physical storage span.
     # Merge overlaps, not adjacency, so independent objects can be repacked.
     spans.sort()
     groups: list[tuple[int, int, int]] = []
+    group_low = 0
+    group_high = 0
+    group_alignment = 0
     for low, high, alignment in spans:
-        if groups and low < groups[-1][1]:
-            previous = groups[-1]
-            groups[-1] = (previous[0], max(high, previous[1]),
-                          max(alignment, previous[2]))
-        else:
-            groups.append((low, high, alignment))
+        if group_alignment and low < group_high:
+            if high > group_high:
+                group_high = high
+            if alignment > group_alignment:
+                group_alignment = alignment
+            continue
+        if group_alignment:
+            groups.append((group_low, group_high, group_alignment))
+        group_low = low
+        group_high = high
+        group_alignment = alignment
+    if group_alignment:
+        groups.append((group_low, group_high, group_alignment))
     remaps: list[tuple[int, int, int]] = []
     padding: list[tuple[int, int]] = []
     cursor = 0

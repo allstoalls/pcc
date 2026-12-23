@@ -6,6 +6,11 @@ from pcc.frontends.python import pipeline_import_policy as policy
 from pcc.frontends.python import py_lift
 
 
+@pytest.fixture(autouse=True)
+def empty_field_discovery_cache():
+    closure.release_field_discovery_cache()
+
+
 SOURCES = (
     "value = 1\n",
     "from dataclasses import dataclass, field\n@dataclass\nclass Box:\n    rows: list = field(default_factory=list)\n",
@@ -49,6 +54,7 @@ def test_private_state_retains_only_source_and_success_boolean(monkeypatch, inde
         return real_parse(*args, **kwargs)
 
     monkeypatch.setattr(py_lift.pp, "parse", counted_parse)
+    closure.release_field_discovery_cache()
     first = closure._source_absolute_imports_for_discovery_with_field_state(
         source, include_function_bodies=False, field_state=state,
     )
@@ -60,12 +66,11 @@ def test_private_state_retains_only_source_and_success_boolean(monkeypatch, inde
     assert second == expected_pair[1]
     assert parse_calls == [source]
     assert len(state) == 2
-    parse_calls.clear()
-    assert closure._source_absolute_import_discovery_pair(source) == expected_pair
-    assert parse_calls == [source]
-    parse_calls.clear()
-    assert _uncached_pair(source) == expected_pair
-    assert parse_calls == [source, source]
+    for read in (closure._source_absolute_import_discovery_pair, _uncached_pair):
+        parse_calls.clear()
+        closure.release_field_discovery_cache()
+        assert read(source) == expected_pair
+        assert parse_calls == [source]
 
 
 @pytest.mark.parametrize("second_raises", [False, True], ids=["returns", "raises"])
@@ -236,3 +241,21 @@ def test_custom_source_preserves_first_error_before_second_mode(monkeypatch):
         for mode in (False, True)
     )
     assert actual == expected
+
+
+def test_repeated_discovery_parses_a_source_once(monkeypatch):
+    from pcc.frontends.python import py_lift
+
+    source = SOURCES[1] + "# parsed once\n"
+    closure.release_field_discovery_cache()
+    expected = closure._source_absolute_imports_for_discovery(source)
+    assert closure._FIELD_RUNTIME_USE.keys() == {source}
+    original = closure._field_discovery_readers_are_original
+    with monkeypatch.context() as patch:
+        patch.setattr(py_lift, "parse_and_lift", lambda *args: pytest.fail("parsed again"))
+        patch.setattr(closure, "_field_discovery_readers_are_original", lambda *args: True)
+        assert closure._source_absolute_imports_for_discovery(source) == expected
+        assert closure._source_absolute_import_discovery_pair(source)[1] == expected
+    assert original(source, [])
+    closure.release_field_discovery_cache()
+    assert not closure._FIELD_RUNTIME_USE

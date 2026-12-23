@@ -3176,7 +3176,16 @@ def _str_splitlines_impl(s, keepends: int):
     byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     start: int = 0
     i: int = 0
+    word_limit: int = byte_len - 8
     while i < byte_len:
+        if i <= word_limit:
+            # Every line boundary holds a byte outside 0x20..0x7F, so eight
+            # bytes inside it hold none. The subtraction borrows only past a
+            # byte below 0x20, whose own high bit it sets.
+            word: int = load_i64(data, i)
+            if ((word | (word - 2314885530818453536)) & -9187201950435737472) == 0:
+                i = i + 8
+                continue
         c: int = load_i8(data, i) & 0xFF
         width: int = 0
         if c == 13:
