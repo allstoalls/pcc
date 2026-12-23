@@ -8,6 +8,11 @@
 #define MAXPATHLEN 1024
 #elif defined(__linux__)
 #define MAXPATHLEN 4096
+#define MAXHOSTNAMELEN 64
+#define MAXSYMLINKS 20
+#define NOFILE 256
+#define NGROUPS NGROUPS_MAX
+#define DEV_BSIZE 512
 #endif
 
 #ifndef MIN

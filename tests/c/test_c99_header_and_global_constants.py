@@ -57,12 +57,22 @@ STDINT_SOURCE += r"""
     if (INT_FAST8_MIN != (-127 - 1)) return 1;
     if (INT_FAST8_MAX != 127) return 2;
     if (UINT_FAST8_MAX != 255) return 3;
+#if defined(__linux__)
+    /* glibc's 16- and 32-bit fast types are long. */
+    if (INT_FAST16_MIN != (-9223372036854775807LL - 1)) return 1;
+    if (INT_FAST16_MAX != 9223372036854775807LL) return 2;
+    if (UINT_FAST16_MAX != 18446744073709551615ULL) return 3;
+    if (INT_FAST32_MIN != (-9223372036854775807LL - 1)) return 1;
+    if (INT_FAST32_MAX != 9223372036854775807LL) return 2;
+    if (UINT_FAST32_MAX != 18446744073709551615ULL) return 3;
+#else
     if (INT_FAST16_MIN != (-32767 - 1)) return 1;
     if (INT_FAST16_MAX != 32767) return 2;
     if (UINT_FAST16_MAX != 65535) return 3;
     if (INT_FAST32_MIN != (-2147483647 - 1)) return 1;
     if (INT_FAST32_MAX != 2147483647) return 2;
     if (UINT_FAST32_MAX != 4294967295U) return 3;
+#endif
     if (INT_FAST64_MIN != (-9223372036854775807LL - 1)) return 1;
     if (INT_FAST64_MAX != 9223372036854775807LL) return 2;
     if (UINT_FAST64_MAX != 18446744073709551615ULL) return 3;

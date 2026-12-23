@@ -4,6 +4,54 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
+#if defined(__linux__)
+/* The asm-generic numbers. AArch64 exchanges the bits of O_DIRECT,
+ * O_DIRECTORY and O_NOFOLLOW. */
+#define O_ACCMODE 3
+#define O_APPEND 0x400
+#define O_NONBLOCK 0x800
+#define O_NOCTTY 0x100
+#define O_DSYNC 0x1000
+#define O_ASYNC 0x2000
+#define O_NOATIME 0x40000
+#define O_PATH 0x200000
+#define O_SYNC 0x101000
+#define O_RSYNC O_SYNC
+#if defined(__aarch64__)
+#define O_DIRECT 0x10000
+#define O_DIRECTORY 0x4000
+#define O_NOFOLLOW 0x8000
+#else
+#define O_DIRECT 0x4000
+#define O_DIRECTORY 0x10000
+#define O_NOFOLLOW 0x20000
+#endif
+#define O_TMPFILE (0x400000 | O_DIRECTORY)
+#define F_GETLK 5
+#define F_SETLK 6
+#define F_SETLKW 7
+#define F_SETOWN 8
+#define F_GETOWN 9
+#define F_SETSIG 10
+#define F_GETSIG 11
+#define F_SETLEASE 1024
+#define F_GETLEASE 1025
+#define F_NOTIFY 1026
+#define F_DUPFD_CLOEXEC 1030
+#define F_SETPIPE_SZ 1031
+#define F_GETPIPE_SZ 1032
+#define F_ADD_SEALS 1033
+#define F_GET_SEALS 1034
+#define F_RDLCK 0
+#define F_WRLCK 1
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_EACCESS 0x200
+#define AT_REMOVEDIR 0x200
+#define AT_SYMLINK_FOLLOW 0x400
+#define AT_EMPTY_PATH 0x1000
+#endif
+
 #ifndef O_RDONLY
 #define O_RDONLY 0
 #endif
@@ -52,16 +100,12 @@
 #endif
 #endif
 
-#ifndef O_BINARY
+#if !defined(O_BINARY) && !defined(__linux__)
 #define O_BINARY 0
 #endif
 
 #ifndef O_NONBLOCK
-#if defined(__linux__)
-#define O_NONBLOCK 2048
-#else
 #define O_NONBLOCK 4
-#endif
 #endif
 
 #ifndef O_NDELAY
@@ -108,7 +152,7 @@
 #define F_SETLKW 9
 #endif
 
-#ifndef F_FULLFSYNC
+#if !defined(F_FULLFSYNC) && !defined(__linux__)
 #define F_FULLFSYNC 51
 #endif
 
@@ -128,6 +172,15 @@
 #define F_WRLCK 3
 #endif
 
+#if defined(__linux__)
+struct flock {
+    short l_type;
+    short l_whence;
+    off_t l_start;
+    off_t l_len;
+    pid_t l_pid;
+};
+#else
 struct flock {
     off_t l_start;
     off_t l_len;
@@ -135,6 +188,7 @@ struct flock {
     short l_type;
     short l_whence;
 };
+#endif
 
 int open(const char *path, int oflag, ...);
 int fcntl(int fd, int cmd, ...);

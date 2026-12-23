@@ -4,10 +4,17 @@
 #define NULL ((void *)0)
 #define EOF (-1)
 
+#if defined(__linux__)
+#define BUFSIZ 8192
+#define FOPEN_MAX 16
+#define FILENAME_MAX 4096
+#define L_tmpnam 20
+#else
 #define BUFSIZ 1024
 #define FOPEN_MAX 20
 #define FILENAME_MAX 1024
 #define L_tmpnam 1024
+#endif
 #define TMP_MAX 238328
 
 #ifndef SEEK_SET

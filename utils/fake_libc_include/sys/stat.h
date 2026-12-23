@@ -9,6 +9,46 @@ struct timespec {
 };
 #endif
 
+#if defined(__linux__)
+/* The kernels' own records: the C library copies nothing. */
+struct stat {
+    dev_t st_dev;
+    ino_t st_ino;
+#if defined(__x86_64__)
+    nlink_t st_nlink;
+    mode_t st_mode;
+    uid_t st_uid;
+    gid_t st_gid;
+    int __pad0;
+    dev_t st_rdev;
+#else
+    mode_t st_mode;
+    nlink_t st_nlink;
+    uid_t st_uid;
+    gid_t st_gid;
+    dev_t st_rdev;
+    dev_t __pad1;
+#endif
+    off_t st_size;
+    blksize_t st_blksize;
+    blkcnt_t st_blocks;
+    struct timespec st_atim;
+    struct timespec st_mtim;
+    struct timespec st_ctim;
+#if defined(__x86_64__)
+    long __reserved[3];
+#else
+    int __reserved[2];
+#endif
+};
+
+#define st_atime st_atim.tv_sec
+#define st_mtime st_mtim.tv_sec
+#define st_ctime st_ctim.tv_sec
+#define UTIME_NOW 0x3fffffff
+#define UTIME_OMIT 0x3ffffffe
+#define ACCESSPERMS 0777
+#else
 struct stat {
     dev_t st_dev;
     mode_t st_mode;
@@ -34,6 +74,7 @@ struct stat {
 #define st_mtime st_mtimespec.tv_sec
 #define st_ctime st_ctimespec.tv_sec
 #define st_birthtime st_birthtimespec.tv_sec
+#endif
 
 #ifndef S_IFMT
 #define S_IFMT 0170000
@@ -44,7 +85,9 @@ struct stat {
 #define S_IFREG 0100000
 #define S_IFLNK 0120000
 #define S_IFSOCK 0140000
+#if !defined(__linux__)
 #define S_IFWHT 0160000
+#endif
 #define S_IRWXU 0000700
 #define S_IRUSR 0000400
 #define S_IWUSR 0000200

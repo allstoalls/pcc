@@ -4,6 +4,10 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
+#if defined(__linux__)
+#define WEOF (0xffffffffu)
+#endif
+
 int iswalnum(wint_t);
 int iswalpha(wint_t);
 int iswcntrl(wint_t);

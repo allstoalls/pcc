@@ -4,6 +4,18 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
+#if defined(__linux__)
+#define WEOF (0xffffffffu)
+#ifndef WCHAR_MAX
+#define WCHAR_MAX __WCHAR_MAX__
+#if __WCHAR_MAX__ == __UINT32_MAX__
+#define WCHAR_MIN (WCHAR_MAX - WCHAR_MAX)
+#else
+#define WCHAR_MIN (-WCHAR_MAX - 1)
+#endif
+#endif
+#endif
+
 int mbtowc(wchar_t *, const char *, size_t);
 int wctomb(char *, wchar_t);
 size_t mbrlen(const char *, size_t, mbstate_t *);

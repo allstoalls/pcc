@@ -22,13 +22,35 @@
 #define DBL_MAX 1.79769313486231570815e+308
 #define DBL_EPSILON 2.22044604925031308085e-16
 
+#if defined(__linux__)
+/* x87 extended precision on x86-64, IEEE binary128 on AArch64. */
+#define LDBL_MANT_DIG __LDBL_MANT_DIG__
+#define LDBL_DIG __LDBL_DIG__
+#define LDBL_MIN_EXP __LDBL_MIN_EXP__
+#define LDBL_MAX_EXP __LDBL_MAX_EXP__
+#define LDBL_MIN_10_EXP __LDBL_MIN_10_EXP__
+#define LDBL_MAX_10_EXP __LDBL_MAX_10_EXP__
+#define LDBL_DECIMAL_DIG __LDBL_DECIMAL_DIG__
+#define DECIMAL_DIG __LDBL_DECIMAL_DIG__
+#else
 #define LDBL_MANT_DIG DBL_MANT_DIG
 #define LDBL_DIG DBL_DIG
 #define LDBL_MIN_EXP DBL_MIN_EXP
 #define LDBL_MAX_EXP DBL_MAX_EXP
+#endif
+
+#if defined(__linux__) && !defined(__aarch64__)
+#define LDBL_MIN __LDBL_MIN__
+#define LDBL_MAX __LDBL_MAX__
+#define LDBL_EPSILON __LDBL_EPSILON__
+#define LDBL_TRUE_MIN __LDBL_DENORM_MIN__
+#else
+/* AArch64 Linux keeps these double values for now: its backend cannot emit a
+ * binary128 value, so a program that names __LDBL_MAX__ does not compile. */
 #define LDBL_MIN DBL_MIN
 #define LDBL_MAX DBL_MAX
 #define LDBL_EPSILON DBL_EPSILON
+#endif
 
 /* Remaining C11 5.2.4.2.2 characteristics, from the owned IEEE predefines. */
 #ifndef FLT_EVAL_METHOD

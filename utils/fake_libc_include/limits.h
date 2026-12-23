@@ -86,6 +86,18 @@
 #define ULLONG_MAX 18446744073709551615ULL
 #endif
 
+#if defined(__linux__)
+/* The kernel's fixed limits, and the C library's for names and lines. */
+#define NGROUPS_MAX 65536
+#define NAME_MAX 255
+#define PATH_MAX 4096
+#define PIPE_BUF 4096
+#define IOV_MAX 1024
+#define HOST_NAME_MAX 64
+#define LOGIN_NAME_MAX 256
+#define LINE_MAX 2048
+#endif
+
 /* POSIX: the maximum of ssize_t, which is a ptrdiff_t here. */
 #ifndef SSIZE_MAX
 #define SSIZE_MAX __PTRDIFF_MAX__

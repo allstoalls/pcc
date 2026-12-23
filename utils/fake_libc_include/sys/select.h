@@ -6,6 +6,27 @@
 #include <sys/time.h>
 #include <time.h>
 
+#if defined(__linux__)
+#define FD_SETSIZE 1024
+#define NFDBITS 64
+
+typedef struct {
+    fd_mask fds_bits[FD_SETSIZE / NFDBITS];
+} fd_set;
+
+#define __PCC_FD_WORD(fd, set) ((set)->fds_bits[(fd) / NFDBITS])
+#define __PCC_FD_BIT(fd) ((fd_mask)(1UL << ((fd) % NFDBITS)))
+#define FD_ZERO(set) \
+    do { \
+        fd_set *__pcc_set = (set); \
+        int __pcc_word; \
+        for (__pcc_word = 0; __pcc_word < FD_SETSIZE / NFDBITS; __pcc_word++) \
+            __pcc_set->fds_bits[__pcc_word] = 0; \
+    } while (0)
+#define FD_SET(fd, set) ((void)(__PCC_FD_WORD(fd, set) |= __PCC_FD_BIT(fd)))
+#define FD_CLR(fd, set) ((void)(__PCC_FD_WORD(fd, set) &= ~__PCC_FD_BIT(fd)))
+#define FD_ISSET(fd, set) ((__PCC_FD_WORD(fd, set) & __PCC_FD_BIT(fd)) != 0)
+#else
 #ifndef FD_SETSIZE
 #define FD_SETSIZE 32
 #endif
@@ -18,6 +39,7 @@ typedef struct fd_set {
 #define FD_SET(fd, fdsetp) ((void)((fdsetp)->fds_bits[0] |= (1 << (fd))))
 #define FD_CLR(fd, fdsetp) ((void)((fdsetp)->fds_bits[0] &= ~(1 << (fd))))
 #define FD_ISSET(fd, fdsetp) (((fdsetp)->fds_bits[0] & (1 << (fd))) != 0)
+#endif
 
 int select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, struct timeval *timeout);
 int pselect(

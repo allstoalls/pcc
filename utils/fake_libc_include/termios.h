@@ -61,14 +61,50 @@ struct termios {
 #define ECHOCTL 0x0200
 #define FLUSHO 0x1000
 
-#ifndef _POSIX_VDISABLE
-#define _POSIX_VDISABLE 0
-#endif
+#define IGNBRK 0x0001
+#define BRKINT 0x0002
+#define IGNPAR 0x0004
+#define PARMRK 0x0008
+#define IGNCR 0x0080
+#define IXOFF 0x1000
+#define IMAXBEL 0x2000
+#define IUTF8 0x4000
+#define OLCUC 0x0002
+#define OCRNL 0x0008
+#define ONOCR 0x0010
+#define ONLRET 0x0020
+#define CS5 0x0000
+#define CS6 0x0010
+#define CS7 0x0020
+#define CSTOPB 0x0040
+#define CREAD 0x0080
+#define PARENB 0x0100
+#define PARODD 0x0200
+#define HUPCL 0x0400
+#define CLOCAL 0x0800
+#define ECHOE 0x0010
+#define ECHOK 0x0020
+#define ECHONL 0x0040
+#define NOFLSH 0x0080
+#define TOSTOP 0x0100
+#define ECHOPRT 0x0400
+#define ECHOKE 0x0800
+#define PENDIN 0x4000
+#define IEXTEN 0x8000
+#define B9600 13
+#define B38400 15
+#define B115200 0x1002
 
 #define TCSANOW 0
 #define TCSADRAIN 1
+#define TCSAFLUSH 2
+#define TCIFLUSH 0
+#define TCOFLUSH 1
+#define TCIOFLUSH 2
 #define TCOOFF 0
 #define TCOON 1
+#define TCIOFF 2
+#define TCION 3
 
 #else
 typedef unsigned int tcflag_t;

@@ -34,6 +34,29 @@
 #define MAP_ANON MAP_ANONYMOUS
 #endif
 
+#if defined(__linux__)
+#define MAP_FIXED 0x10
+#define MAP_GROWSDOWN 0x0100
+#define MAP_LOCKED 0x2000
+#define MAP_NORESERVE 0x4000
+#define MAP_POPULATE 0x8000
+#define MAP_STACK 0x20000
+#define MAP_HUGETLB 0x40000
+#define MS_ASYNC 1
+#define MS_INVALIDATE 2
+#define MS_SYNC 4
+#define MADV_RANDOM 1
+#define MADV_SEQUENTIAL 2
+#define MADV_WILLNEED 3
+#define MADV_DONTNEED 4
+#define MADV_FREE 8
+#define MADV_NOHUGEPAGE 15
+#define MREMAP_MAYMOVE 1
+#define MREMAP_FIXED 2
+#define MCL_CURRENT 1
+#define MCL_FUTURE 2
+#endif
+
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
 int munmap(void *addr, size_t len);
 int mlock(const void *addr, size_t len);

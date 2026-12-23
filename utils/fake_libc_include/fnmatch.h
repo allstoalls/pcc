@@ -12,6 +12,11 @@
 #endif
 #define FNM_PERIOD 4
 #define FNM_NOMATCH 1
+#if defined(__linux__)
+#define FNM_FILE_NAME FNM_PATHNAME
+#define FNM_LEADING_DIR 8
+#define FNM_CASEFOLD 16
+#endif
 
 int fnmatch(const char *, const char *, int);
 

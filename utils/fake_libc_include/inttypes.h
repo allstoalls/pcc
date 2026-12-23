@@ -1,6 +1,11 @@
 /* C99 7.8 includes <stdint.h>. */
 #include "stdint.h"
 
+#if defined(__linux__) && !defined(__PCC_IMAXDIV_T_DEFINED)
+#define __PCC_IMAXDIV_T_DEFINED
+typedef struct { intmax_t quot; intmax_t rem; } imaxdiv_t;
+#endif
+
 /* C99 7.8.1 fprintf/fscanf macros. The types follow the owned target
  * predefines. int64_t is long on LP64 targets, long long on Apple and Win64.
  * intmax_t and intptr_t are long on LP64 targets, long long on Win64. */
@@ -13,6 +18,14 @@
 #define __PCC_PRIMAX "ll"
 #else
 #define __PCC_PRIMAX "l"
+#endif
+/* Linux's 16- and 32-bit fast types are long, elsewhere short and int. */
+#ifdef __linux__
+#define __PCC_PRIFAST "l"
+#define __PCC_SCNFAST16 "l"
+#else
+#define __PCC_PRIFAST ""
+#define __PCC_SCNFAST16 "h"
 #endif
 #ifndef PRId8
 #define PRId8 "" "d"
@@ -39,7 +52,7 @@
 #define PRIdLEAST16 "" "d"
 #endif
 #ifndef PRIdFAST16
-#define PRIdFAST16 "" "d"
+#define PRIdFAST16 __PCC_PRIFAST "d"
 #endif
 #ifndef SCNd16
 #define SCNd16 "h" "d"
@@ -48,7 +61,7 @@
 #define SCNdLEAST16 "h" "d"
 #endif
 #ifndef SCNdFAST16
-#define SCNdFAST16 "h" "d"
+#define SCNdFAST16 __PCC_SCNFAST16 "d"
 #endif
 #ifndef PRId32
 #define PRId32 "" "d"
@@ -57,7 +70,7 @@
 #define PRIdLEAST32 "" "d"
 #endif
 #ifndef PRIdFAST32
-#define PRIdFAST32 "" "d"
+#define PRIdFAST32 __PCC_PRIFAST "d"
 #endif
 #ifndef SCNd32
 #define SCNd32 "" "d"
@@ -66,7 +79,7 @@
 #define SCNdLEAST32 "" "d"
 #endif
 #ifndef SCNdFAST32
-#define SCNdFAST32 "" "d"
+#define SCNdFAST32 __PCC_PRIFAST "d"
 #endif
 #ifndef PRId64
 #define PRId64 __PCC_PRI64 "d"
@@ -123,7 +136,7 @@
 #define PRIiLEAST16 "" "i"
 #endif
 #ifndef PRIiFAST16
-#define PRIiFAST16 "" "i"
+#define PRIiFAST16 __PCC_PRIFAST "i"
 #endif
 #ifndef SCNi16
 #define SCNi16 "h" "i"
@@ -132,7 +145,7 @@
 #define SCNiLEAST16 "h" "i"
 #endif
 #ifndef SCNiFAST16
-#define SCNiFAST16 "h" "i"
+#define SCNiFAST16 __PCC_SCNFAST16 "i"
 #endif
 #ifndef PRIi32
 #define PRIi32 "" "i"
@@ -141,7 +154,7 @@
 #define PRIiLEAST32 "" "i"
 #endif
 #ifndef PRIiFAST32
-#define PRIiFAST32 "" "i"
+#define PRIiFAST32 __PCC_PRIFAST "i"
 #endif
 #ifndef SCNi32
 #define SCNi32 "" "i"
@@ -150,7 +163,7 @@
 #define SCNiLEAST32 "" "i"
 #endif
 #ifndef SCNiFAST32
-#define SCNiFAST32 "" "i"
+#define SCNiFAST32 __PCC_PRIFAST "i"
 #endif
 #ifndef PRIi64
 #define PRIi64 __PCC_PRI64 "i"
@@ -207,7 +220,7 @@
 #define PRIoLEAST16 "" "o"
 #endif
 #ifndef PRIoFAST16
-#define PRIoFAST16 "" "o"
+#define PRIoFAST16 __PCC_PRIFAST "o"
 #endif
 #ifndef SCNo16
 #define SCNo16 "h" "o"
@@ -216,7 +229,7 @@
 #define SCNoLEAST16 "h" "o"
 #endif
 #ifndef SCNoFAST16
-#define SCNoFAST16 "h" "o"
+#define SCNoFAST16 __PCC_SCNFAST16 "o"
 #endif
 #ifndef PRIo32
 #define PRIo32 "" "o"
@@ -225,7 +238,7 @@
 #define PRIoLEAST32 "" "o"
 #endif
 #ifndef PRIoFAST32
-#define PRIoFAST32 "" "o"
+#define PRIoFAST32 __PCC_PRIFAST "o"
 #endif
 #ifndef SCNo32
 #define SCNo32 "" "o"
@@ -234,7 +247,7 @@
 #define SCNoLEAST32 "" "o"
 #endif
 #ifndef SCNoFAST32
-#define SCNoFAST32 "" "o"
+#define SCNoFAST32 __PCC_PRIFAST "o"
 #endif
 #ifndef PRIo64
 #define PRIo64 __PCC_PRI64 "o"
@@ -291,7 +304,7 @@
 #define PRIuLEAST16 "" "u"
 #endif
 #ifndef PRIuFAST16
-#define PRIuFAST16 "" "u"
+#define PRIuFAST16 __PCC_PRIFAST "u"
 #endif
 #ifndef SCNu16
 #define SCNu16 "h" "u"
@@ -300,7 +313,7 @@
 #define SCNuLEAST16 "h" "u"
 #endif
 #ifndef SCNuFAST16
-#define SCNuFAST16 "h" "u"
+#define SCNuFAST16 __PCC_SCNFAST16 "u"
 #endif
 #ifndef PRIu32
 #define PRIu32 "" "u"
@@ -309,7 +322,7 @@
 #define PRIuLEAST32 "" "u"
 #endif
 #ifndef PRIuFAST32
-#define PRIuFAST32 "" "u"
+#define PRIuFAST32 __PCC_PRIFAST "u"
 #endif
 #ifndef SCNu32
 #define SCNu32 "" "u"
@@ -318,7 +331,7 @@
 #define SCNuLEAST32 "" "u"
 #endif
 #ifndef SCNuFAST32
-#define SCNuFAST32 "" "u"
+#define SCNuFAST32 __PCC_PRIFAST "u"
 #endif
 #ifndef PRIu64
 #define PRIu64 __PCC_PRI64 "u"
@@ -375,7 +388,7 @@
 #define PRIxLEAST16 "" "x"
 #endif
 #ifndef PRIxFAST16
-#define PRIxFAST16 "" "x"
+#define PRIxFAST16 __PCC_PRIFAST "x"
 #endif
 #ifndef SCNx16
 #define SCNx16 "h" "x"
@@ -384,7 +397,7 @@
 #define SCNxLEAST16 "h" "x"
 #endif
 #ifndef SCNxFAST16
-#define SCNxFAST16 "h" "x"
+#define SCNxFAST16 __PCC_SCNFAST16 "x"
 #endif
 #ifndef PRIx32
 #define PRIx32 "" "x"
@@ -393,7 +406,7 @@
 #define PRIxLEAST32 "" "x"
 #endif
 #ifndef PRIxFAST32
-#define PRIxFAST32 "" "x"
+#define PRIxFAST32 __PCC_PRIFAST "x"
 #endif
 #ifndef SCNx32
 #define SCNx32 "" "x"
@@ -402,7 +415,7 @@
 #define SCNxLEAST32 "" "x"
 #endif
 #ifndef SCNxFAST32
-#define SCNxFAST32 "" "x"
+#define SCNxFAST32 __PCC_PRIFAST "x"
 #endif
 #ifndef PRIx64
 #define PRIx64 __PCC_PRI64 "x"
@@ -450,7 +463,7 @@
 #define PRIXLEAST16 "" "X"
 #endif
 #ifndef PRIXFAST16
-#define PRIXFAST16 "" "X"
+#define PRIXFAST16 __PCC_PRIFAST "X"
 #endif
 #ifndef PRIX32
 #define PRIX32 "" "X"
@@ -459,7 +472,7 @@
 #define PRIXLEAST32 "" "X"
 #endif
 #ifndef PRIXFAST32
-#define PRIXFAST32 "" "X"
+#define PRIXFAST32 __PCC_PRIFAST "X"
 #endif
 #ifndef PRIX64
 #define PRIX64 __PCC_PRI64 "X"

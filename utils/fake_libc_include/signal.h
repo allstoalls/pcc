@@ -144,6 +144,41 @@
 #define SIGWINCH 28
 #endif
 
+#if defined(__linux__)
+#define SIGSTKFLT 16
+#define SIGCONT 18
+#define SIGSTOP 19
+#define SIGURG 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGIO 29
+#define SIGPOLL SIGIO
+#define SIGPWR 30
+#define SIGSYS 31
+#define _NSIG 65
+#define NSIG _NSIG
+#define SA_NOCLDSTOP 1
+#define SA_NOCLDWAIT 2
+#define SA_SIGINFO 4
+#define SA_ONSTACK 0x08000000
+#define SA_RESTART 0x10000000
+#define SA_NODEFER 0x40000000
+#define SA_RESETHAND 0x80000000
+#define si_pid __fields.__child.__pid
+#define si_uid __fields.__child.__uid
+#define si_status __fields.__child.__status
+#define si_utime __fields.__child.__utime
+#define si_stime __fields.__child.__stime
+#define si_value __fields.__queued.__value
+#define si_int __fields.__queued.__value.sival_int
+#define si_ptr __fields.__queued.__value.sival_ptr
+#define si_addr __fields.__fault.__address
+#define si_band __fields.__poll.__band
+#define si_fd __fields.__poll.__descriptor
+#endif
+
 #ifndef SIG_DFL
 #define SIG_DFL ((void (*)(int))0)
 #endif
@@ -157,7 +192,16 @@
 #endif
 
 struct sigaction {
+#if defined(__linux__)
+    union {
+        void (*__handler)(int);
+        void (*__action)(int, siginfo_t *, void *);
+    } __function;
+#define sa_handler __function.__handler
+#define sa_sigaction __function.__action
+#else
     void (*sa_handler)(int);
+#endif
     sigset_t sa_mask;
     int sa_flags;
 #if defined(__linux__) || defined(_WIN32)

@@ -18,7 +18,8 @@
 #define INT64_MIN (-INT64_MAX - 1)
 #define UINT64_MAX __UINT64_MAX__
 
-/* The bundled least/fast typedefs use the corresponding exact-width types. */
+/* The bundled least/fast typedefs use the corresponding exact-width types,
+ * except that Linux's 16- and 32-bit fast types are the machine word. */
 #define INT_LEAST8_MAX INT8_MAX
 #define INT_LEAST8_MIN INT8_MIN
 #define UINT_LEAST8_MAX UINT8_MAX
@@ -34,12 +35,21 @@
 #define INT_FAST8_MAX INT8_MAX
 #define INT_FAST8_MIN INT8_MIN
 #define UINT_FAST8_MAX UINT8_MAX
+#if defined(__linux__)
+#define INT_FAST16_MAX INT64_MAX
+#define INT_FAST16_MIN INT64_MIN
+#define UINT_FAST16_MAX UINT64_MAX
+#define INT_FAST32_MAX INT64_MAX
+#define INT_FAST32_MIN INT64_MIN
+#define UINT_FAST32_MAX UINT64_MAX
+#else
 #define INT_FAST16_MAX INT16_MAX
 #define INT_FAST16_MIN INT16_MIN
 #define UINT_FAST16_MAX UINT16_MAX
 #define INT_FAST32_MAX INT32_MAX
 #define INT_FAST32_MIN INT32_MIN
 #define UINT_FAST32_MAX UINT32_MAX
+#endif
 #define INT_FAST64_MAX INT64_MAX
 #define INT_FAST64_MIN INT64_MIN
 #define UINT_FAST64_MAX UINT64_MAX
@@ -57,11 +67,13 @@
 #define SIZE_MAX __SIZE_MAX__
 #define SIG_ATOMIC_MAX __SIG_ATOMIC_MAX__
 #define SIG_ATOMIC_MIN (-SIG_ATOMIC_MAX - 1)
+#ifndef WCHAR_MAX
 #define WCHAR_MAX __WCHAR_MAX__
 #if __WCHAR_MAX__ == __UINT16_MAX__ || __WCHAR_MAX__ == __UINT32_MAX__
 #define WCHAR_MIN (WCHAR_MAX - WCHAR_MAX)
 #else
 #define WCHAR_MIN (-WCHAR_MAX - 1)
+#endif
 #endif
 #define WINT_MAX __WINT_MAX__
 #if __WINT_MAX__ == __UINT16_MAX__ || __WINT_MAX__ == __UINT32_MAX__
