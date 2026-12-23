@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pcc.ir.compat import ir
-from pcc.ir.optimization.inline import SAFEPOINT_POLL_LOAD_ORDERING
+from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global

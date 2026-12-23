@@ -1,5 +1,13 @@
 """Exact operand tokens shared by owned IR transformations."""
 
+# Ordering of the two request-flag loads in every emitted thread poll. The
+# fast path only decides whether to enter pcc_thread_safepoint; that slow path
+# re-reads the stop request with acquire (or takes the world lock) and
+# publishes gray batches with a release CAS. Reading 0 performs no action, so
+# it needs no acquire edge. On AArch64 a monotonic load is LDR; LDAR would wait
+# for every earlier STLR/CASL (refcount and unlock releases) on each poll.
+SAFEPOINT_POLL_LOAD_ORDERING = "monotonic"
+
 _NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$-"
 
 
