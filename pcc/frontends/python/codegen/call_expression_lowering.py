@@ -69,6 +69,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
     snapshot_local_bindings,
 )
 from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
+from pcc.frontends.python.assignment_expressions import written_name
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
     boxed_int_formal_conversion_has_owner,
@@ -641,7 +642,7 @@ class CallExpressionLoweringMixin:
                 resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
                 flag = local_bound_flag(self, name)
                 if flag is None:
-                    # A lambda binds its parameters and captures on entry.
+                    # A lambda has its parameters and captures on entry.
                     self.builder.branch(include)
                 else:
                     self.builder.cbranch(self.builder.load(flag), include, resume)
@@ -668,7 +669,7 @@ class CallExpressionLoweringMixin:
                     done = self.current_function.append_basic_block(self._fresh("locals.cell.done"))
                     self.builder.cbranch(present, publish, done)
                     self.builder.position_at_end(publish)
-                key = self._emit_str_literal(name)
+                key = self._emit_str_literal(written_name(name))
                 self.builder.call(self.runtime["py_dict_set"], [
                     self.builder.load(output), key, self.builder.load(payload if boxed else value),
                 ])
@@ -703,6 +704,9 @@ class CallExpressionLoweringMixin:
 
         for global_name, (gv, declared_ty) in self._module_globals.items():
             if live_import_global_slot(self, global_name) is not None:
+                continue
+            if global_name.startswith("__pcc_"):
+                # The compiler's own, such as a generator expression's function.
                 continue
             if getattr(self, "_cpy_module_flags", {}).get(global_name, False):
                 continue

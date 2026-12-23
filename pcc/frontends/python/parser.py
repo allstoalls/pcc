@@ -22,6 +22,7 @@ from typing import Optional
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.class_body_statements import with_static_attributes
+from pcc.frontends.python.assignment_expressions import spell_lambda_locals
 from pcc.frontends.python.private_names import mangle_class_body
 
 
@@ -760,7 +761,7 @@ class _Lifter:
 
     def _expr_Lambda(self, node: _py_ast.Lambda) -> pa.Lambda:
         args = self._lift_arguments(node.args)
-        body = self.lift_expr(node.body)
+        body = spell_lambda_locals(args, self.lift_expr(node.body))
         return pa.Lambda(
             span=self._span(node),
             ty=_DYN,

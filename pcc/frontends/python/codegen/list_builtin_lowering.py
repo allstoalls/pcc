@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     StrType,
     TupleType,
 )
+from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_TUPLE
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, builtin_name_is_rebound
@@ -258,6 +259,8 @@ class ListBuiltinLoweringMixin:
             and isinstance(call.args[0], Lambda)
             and len(call.args[0].params) == 1
             and call.args[0].params[0].kind in ("pos", "pos_only")
+            # The names its body binds are the lambda's, not this scope's.
+            and not walrus_target_names(call.args[0].body)
         ):
             lam = call.args[0]
         if not filter_none and lam is None:

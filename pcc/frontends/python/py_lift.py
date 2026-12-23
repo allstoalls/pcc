@@ -34,8 +34,16 @@ from pcc.frontends.python.dataclass_bodies import (
     annotation_texts,
 )
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
-from pcc.frontends.python.builtin_function_values import inject_builtin_function_values
+from pcc.frontends.python.builtin_function_values import (
+    inject_builtin_function_values,
+    walrus_target_names,
+)
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
+from pcc.frontends.python.assignment_expressions import (
+    bind_generator_walruses,
+    spell_lambda_locals,
+    walrus_declarations,
+)
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
@@ -252,14 +260,18 @@ class _Lifter:
         self.dataclass_imports = DataclassImports()
         self.module_classes: set[str] = set()
         self.dataclass_scopes: list[int] = []
-        # Generator functions made for the generator expressions of the
+        # Functions made for the generator expressions and lambdas of the
         # statement being lifted, to be placed in front of it. None where no
-        # definition can be placed: a lambda or comprehension body and the
-        # class scope.
+        # definition can be placed: a comprehension body and the class scope.
         self.generator_functions = None
         self.generator_count = 0
-        # Walruses and awaits lifted so far (_generator_call).
-        self.scope_escapes = 0
+        # Awaits lifted so far (_e_Comp).
+        self.await_count = 0
+        # The names that ``:=`` binds in the generator expression being
+        # lifted, and those that generator expressions bind in the function
+        # being lifted (_generator_call).
+        self.walrus_names: list[str] = []
+        self.generator_walruses: list[str] = []
 
     def enter_marker_scope(self, statements, is_class: bool, params) -> None:
         """Record the names that one scope binds before lifting its body.
@@ -275,10 +287,14 @@ class _Lifter:
                 if param[1]:
                     _bind_marker_name(bindings, param[1], "")
         _collect_marker_bindings(statements, bindings, declared)
-        for name in declared:
+        # The names it declares global; None for the module, whose own are.
+        global_names = None if params is None and not is_class else set()
+        for name, is_global in declared:
             if name in bindings:
                 bindings.pop(name)
-        self.marker_scopes.append((is_class, bindings))
+            if is_global and global_names is not None:
+                global_names.add(name)
+        self.marker_scopes.append((is_class, bindings, global_names))
 
     def exit_marker_scope(self) -> None:
         self.marker_scopes.pop()
@@ -559,7 +575,12 @@ class _Lifter:
         ret_ty = self._lift_annotation(s.returns) if s.returns is not None else None
         self.function_depth += 1
         self.enter_marker_scope(s.body, False, s.params)
+        enclosing_walruses = self.generator_walruses
+        self.generator_walruses = []
         body = self._lift_stmt_list(s.body)
+        if self.generator_walruses:
+            body = bind_generator_walruses(args, body, self.generator_walruses)
+        self.generator_walruses = enclosing_walruses
         self.exit_marker_scope()
         self.function_depth -= 1
         return pa.FuncDef(
@@ -1178,7 +1199,7 @@ class _Lifter:
         args: list[pa.Expr] = []
         kwargs: list[tuple[str, pa.Expr]] = []
         operand_order: list[tuple[str, int]] = []
-        consumed = _consumes_its_iterable(e.func)
+        consumed = _consumes_its_iterable(e.func, self)
         for a in e.args:
             if isinstance(a, tuple) and len(a) == 4 and a[0] == "__pcc_kwarg__":
                 kwargs.append((a[1], self.lift_expr(a[2])))
@@ -1303,11 +1324,39 @@ class _Lifter:
         for p in e.params:
             arg_list.append(self._lift_arg(p))
         args = tuple(arg_list)
+        span = self._espan(e)
         enclosing_functions = self.generator_functions
-        self.generator_functions = None
-        body = self.lift_expr(e.body)
+        enclosing_walruses = self.generator_walruses
+        enclosing_names = self.walrus_names
+        # A definition in front of the statement would evaluate defaults there.
+        as_function = enclosing_functions is not None
+        for arg in args:
+            if arg.has_default:
+                as_function = False
+        self.generator_functions = [] if as_function else None
+        self.generator_walruses = []
+        self.walrus_names = []
+        self.marker_scopes.append((False, {}, set()))
+        value = self.lift_expr(e.body)
+        self.exit_marker_scope()
+        functions = self.generator_functions
+        walruses = self.generator_walruses
         self.generator_functions = enclosing_functions
-        return pa.Lambda(self._espan(e), _DYN, args, body)
+        self.generator_walruses = enclosing_walruses
+        self.walrus_names = enclosing_names
+        if as_function and (functions or walrus_target_names(value)):
+            # The body needs what only a function has: generator functions,
+            # or a local that a lambda nested in it can share.
+            body = tuple(functions) + (pa.Return(span, value),)
+            if walruses:
+                body = bind_generator_walruses(args, body, walruses)
+            self.generator_count += 1
+            name = "__pcc_lambda" + str(self.generator_count) + "__"
+            enclosing_functions.append(
+                pa.FuncDef(span, name, args, None, body, source_name="<lambda>")
+            )
+            return pa.Name(span, _DYN, name)
+        return pa.Lambda(span, _DYN, args, spell_lambda_locals(args, value))
 
     def _e_Comp(self, e: pp._Comp, consumed: bool = False) -> pa.Call:
         # No first-class comprehension node — lower to a sentinel Call
@@ -1315,10 +1364,10 @@ class _Lifter:
         # ``consumed`` says that the code around a generator expression reads
         # all of its values at once and never sees the generator.
         if e.kind == "gen" and not consumed and self.generator_functions is not None:
-            escapes = self.scope_escapes
+            awaits = self.await_count
             functions = list(self.generator_functions)
             generator = self._generator_call(e)
-            if self.scope_escapes == escapes:
+            if self.await_count == awaits:
                 return generator
             self.generator_functions = functions
         enclosing_functions = self.generator_functions
@@ -1339,8 +1388,9 @@ class _Lifter:
 
         placed in front of the statement. As in Python the first iterable is
         evaluated at once and everything else while the generator runs. A
-        walrus binds in the enclosing function and an await makes the
-        generator asynchronous: _e_Comp keeps the loop for those.
+        walrus binds in the enclosing scope (PEP 572), so the function
+        declares its name nonlocal or global. An await makes the generator
+        asynchronous: _e_Comp keeps the loop for it.
         """
         span = self._espan(e)
         self.generator_count += 1
@@ -1350,8 +1400,16 @@ class _Lifter:
             builtin_callee=True,
         )
         enclosing_functions = self.generator_functions
+        enclosing_names = self.walrus_names
+        self.walrus_names = []
         body = self._generator_clauses(e, 0, name + "iterator")
         self.generator_functions = enclosing_functions
+        if self.walrus_names:
+            global_names = self.marker_scopes[len(self.marker_scopes) - 1][2]
+            body = walrus_declarations(span, self.walrus_names, global_names) + body
+            if global_names is not None:
+                self.generator_walruses.extend(self.walrus_names)
+        self.walrus_names = enclosing_names + self.walrus_names
         self.generator_functions.append(
             pa.FuncDef(
                 span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
@@ -1455,7 +1513,7 @@ class _Lifter:
 
     def _e_Await(self, e: pp._Await) -> pa.Call:
         span = self._espan(e)
-        self.scope_escapes += 1
+        self.await_count += 1
         return pa.Call(
             span, _DYN, pa.Name(span, _DYN, "__await__"), (self.lift_expr(e.value),), ()
         )
@@ -1473,7 +1531,8 @@ class _Lifter:
     def _e_Assign(self, e: pp._Assign) -> pa.Expr:
         # Walrus / inline assignment in expression position.
         span = self._espan(e)
-        self.scope_escapes += 1
+        if isinstance(e.target, pp._Name):
+            self.walrus_names.append(_node_ident(e.target))
         return pa.Call(
             span,
             _DYN,
@@ -1483,8 +1542,9 @@ class _Lifter:
         )
 
 
-# Callables that read an iterable argument to its end, or for all, any and next
-# as far as they need, and never let the program see it.
+# Callables that read an iterable argument to its end and never let the program
+# see it. all, any and next run a generator expression in place too, up to the
+# value they need.
 _CONSUMING_BUILTINS = frozenset((
     "all", "any", "bytearray", "bytes", "dict", "frozenset", "list", "max", "min", "next", "set",
     "sorted", "sum", "tuple",
@@ -1492,9 +1552,10 @@ _CONSUMING_BUILTINS = frozenset((
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
 
 
-def _consumes_its_iterable(func) -> bool:
+def _consumes_its_iterable(func, lifter) -> bool:
     if isinstance(func, pp._Name):
-        return _node_ident(func) in _CONSUMING_BUILTINS
+        name = _node_ident(func)
+        return name in _CONSUMING_BUILTINS and lifter.marker_binding(name) is None
     if isinstance(func, pp._Attr):
         return _node_attr_name(func) in _CONSUMING_METHODS
     return False
@@ -1617,7 +1678,8 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
     """Add the names that ``statements`` bind in their own scope.
 
     Nested function and class bodies are separate scopes and are not read.
-    ``global`` and ``nonlocal`` names go to ``declared``.
+    ``global`` and ``nonlocal`` names go to ``declared``, each with whether
+    it is global.
     """
     for s in statements:
         if isinstance(s, pp._Assign):
@@ -1671,7 +1733,7 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
             _collect_marker_bindings(s.body, bindings, declared)
         elif isinstance(s, pp._Global) or isinstance(s, pp._Nonlocal):
             for name in s.names:
-                declared.append(name)
+                declared.append((name, isinstance(s, pp._Global)))
 
 
 def _marker_binding_of(name: str, lifter):

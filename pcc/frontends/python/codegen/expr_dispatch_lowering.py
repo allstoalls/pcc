@@ -303,7 +303,7 @@ def _lambda_rejection_detail(expr: Expr, rejection: list) -> str:
     reason = "unknown"
     exception = "unknown"
     adapter_ir = "unknown"
-    if code == "free-variable":
+    if code in ("free-variable", "rebound-capture", "assignment-expression"):
         stage = "preflight"
         reason = code
         exception = "none"

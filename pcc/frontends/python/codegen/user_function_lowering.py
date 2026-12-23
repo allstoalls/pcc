@@ -9,6 +9,7 @@ from typing import Optional
 from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 from pcc.frontends.python.class_body_statements import BLOCK_NAME_PREFIX
+from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_call_effects import (
     ENTRY_POLL_RUNTIME_FUNCTIONS as _ENTRY_POLL_RUNTIME_FUNCTIONS,
@@ -3583,7 +3584,7 @@ class UserFunctionLoweringMixin:
         qualname = hoisted_qualnames.get(resolved_name) or hoisted_qualnames.get(
             orig_name
         )
-        display_name = orig_name
+        display_name = _source_name(fd) if orig_name == fd.name else orig_name
         if qualname:
             display_name = qualname.rsplit(".", 1)[-1]
         if display_name.isidentifier():

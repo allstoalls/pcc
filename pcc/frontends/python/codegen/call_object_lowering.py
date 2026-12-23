@@ -53,7 +53,7 @@ from pcc.frontends.python.codegen.static_object_operands import (
     emit_nonmoving_literal_operand,
 )
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
-from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
+from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, is_unpublished_def
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_slot,
 )
@@ -529,7 +529,7 @@ class CallObjectLoweringMixin:
                     if fn.name == symbol:
                         return owner, target
             raise L1CodegenError("imported callable has no authoritative published owner: " + name)
-        if name in getattr(self, "_hoisted_capture_params", {}):
+        if name in getattr(self, "_hoisted_capture_params", {}) or is_unpublished_def(self, name):
             return None
         fd = self._find_user_funcdef(name)
         for statement in self.ast_module.body:

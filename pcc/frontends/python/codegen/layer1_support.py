@@ -908,6 +908,25 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.assignment_expressions"] = {
+        "bind_generator_walruses": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("args", ("dyn",)), _export_arg("body", ("dyn",)),
+             _export_arg("names", ("dyn",))),
+        ),
+        "walrus_declarations": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("span", ("dyn",)), _export_arg("names", ("dyn",)),
+             _export_arg("global_names", ("dyn",))),
+        ),
+        "spell_lambda_locals": _function_export(
+            ("dyn",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("params", ("dyn",)), _export_arg("body", ("dyn",))),
+        ),
+    }
     out["pcc.frontends.python.private_names"] = {
         "mangle_class_body": _function_export(
             ("dyn",),

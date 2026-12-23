@@ -35,6 +35,7 @@ from pcc.frontends.python.codegen.attr_store_lowering import (
     emit_rooted_attribute_store,
     rooted_attribute_store,
 )
+from pcc.frontends.python.function_annotations import CACHE_PREFIX as ANNOTATIONS_CACHE_PREFIX
 
 _I8 = ir.IntType(8)
 _I1 = ir.IntType(1)
@@ -61,6 +62,11 @@ class AssignmentStoreLoweringMixin:
         the publication call without leaking its original reference.
         """
         if is_cpy_value or self._is_valueclass_payload_type(declared_ty):
+            return
+        if name.startswith(ANNOTATIONS_CACHE_PREFIX):
+            # The compiler's own: the module binds no such name.
+            if value_is_owned and isinstance(value.type, ir.PointerType):
+                self._gc_release(value, self._release_context_label("module_store_tmp"))
             return
         published = marshal.marshal_to_object(
             self.builder,

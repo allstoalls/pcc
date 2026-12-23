@@ -35,6 +35,7 @@ from pcc.frontends.python.codegen.definite_assignment import definitely_bound_lo
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.hoist_boxing import CELL_READ, CELL_UNBOUND, function_local_bindings
+from pcc.frontends.python.assignment_expressions import written_name
 
 _I1 = ir.IntType(1)
 
@@ -171,6 +172,13 @@ def snapshot_local_bindings(host):
             return None
         bindings.append((name, name in cells))
     return bindings
+
+
+def is_unpublished_def(host, name: str) -> bool:
+    """Whether ``name`` is a function that the compiler put in the module,
+    such as a generator expression's. The module's namespace has no such
+    name, so a read of it is always the function itself."""
+    return name.startswith("__pcc_") and name not in host._module_globals
 
 
 def mark_local_bound(host, name, bound=True) -> None:
@@ -339,6 +347,6 @@ def check_local_bound(host, expr) -> None:
     host.builder.cbranch(ready, ok, missing)
     host.builder.position_at_end(missing)
     host._emit_builtin_exception_and_branch(
-        "UnboundLocalError", "cannot access local variable '" + expr.ident + "' where it is not associated with a value", expr.span,
+        "UnboundLocalError", "cannot access local variable '" + written_name(expr.ident) + "' where it is not associated with a value", expr.span,
     )
     host.builder.position_at_end(ok)
