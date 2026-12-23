@@ -22,6 +22,7 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.class.n_mro_offset': 40,
     'object.class.name_offset': 16,
     'object.class.size': 120,
+    'object.class.store_hooks_offset': 44,
     'object.class.type_tag_alloc_offset': 92,
     'object.class_method.func_offset': 8,
     'object.class_method.name_hash_offset': 16,
