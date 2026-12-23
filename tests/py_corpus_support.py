@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,7 +28,9 @@ def collect_python_corpus_cases() -> tuple[PythonCorpusCase, ...]:
             continue
         for case_dir in sorted(phase.iterdir()):
             source = case_dir / "source.py"
-            stdout = case_dir / "expected.stdout"
+            stdout = case_dir / f"expected.{sys.platform}.stdout"
+            if not stdout.is_file():
+                stdout = case_dir / "expected.stdout"
             status = case_dir / "expected.status"
             if not (
                 case_dir.is_dir()
@@ -50,3 +53,14 @@ def collect_python_corpus_cases() -> tuple[PythonCorpusCase, ...]:
 
 
 PYTHON_CORPUS_CASES = collect_python_corpus_cases()
+
+# extern() names a C library function. A Linux program is static and a Windows
+# program links named system DLLs, so only macOS supplies these two.
+HOST_C_LIBRARY_CASES = ("phase6c__extern_abs", "phase6c__extern_getpid")
+
+
+def corpus_marks(name: str) -> list:
+    """The pytest marks of the corpus program ``name``."""
+    import pytest
+
+    return [pytest.mark.pcc_gate(platforms=("darwin",))] if name in HOST_C_LIBRARY_CASES else []

@@ -24,7 +24,7 @@ from tests.host_pcc_pcc1_parity import (
     write_parity_failure_report,
     write_pcc1_receipt,
 )
-from tests.py_corpus_support import PYTHON_CORPUS_CASES, PythonCorpusCase
+from tests.py_corpus_support import PYTHON_CORPUS_CASES, PythonCorpusCase, corpus_marks
 from tests.python import test_intent_constraints as intent_constraints
 from tests.runtime_build_cache import (
     cached_self_host_oracle_dir,
@@ -5094,16 +5094,21 @@ def test_pcc1_matches_stage0_for_python_idioms(
 
 @pytest.mark.parametrize(
     "name, source",
-    APPLICABLE_CORPUS_PARITY_CASES,
-    ids=[name.replace("__", "/") for name, _source in APPLICABLE_CORPUS_PARITY_CASES],
+    [
+        pytest.param(name, source, id=name.replace("__", "/"), marks=corpus_marks(name))
+        for name, source in APPLICABLE_CORPUS_PARITY_CASES
+    ],
 )
 def test_pcc1_matches_host_pcc_for_checked_python_corpus(
     pcc1_self_host_binary,
     tmp_path,
+    monkeypatch,
     request,
     name,
     source,
 ):
+    # Windows runners define USERPROFILE instead.
+    monkeypatch.setenv("HOME", os.environ.get("HOME", str(tmp_path)))
     case = CORPUS_CASE_BY_NAME[name]
     src = tmp_path / f"{name}.py"
     src.write_text(source, encoding="utf-8")

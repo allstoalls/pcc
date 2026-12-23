@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -7,17 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from tests.py_corpus_support import PYTHON_CORPUS_CASES, PythonCorpusCase
+from tests.py_corpus_support import PYTHON_CORPUS_CASES, PythonCorpusCase, corpus_marks
 
 OVERRIDE_TARGET_TRIPLE_WARNING = re.compile(
     r"warning: overriding the module target triple with "
 )
 
-
 @pytest.mark.parametrize(
     "case",
-    PYTHON_CORPUS_CASES,
-    ids=[case.name.replace("__", "/") for case in PYTHON_CORPUS_CASES],
+    [
+        pytest.param(case, id=case.name.replace("__", "/"), marks=corpus_marks(case.name))
+        for case in PYTHON_CORPUS_CASES
+    ],
 )
 def test_py_corpus_cases(tmp_path: Path, case: PythonCorpusCase) -> None:
     exe = tmp_path / "program"
@@ -46,6 +48,8 @@ def test_py_corpus_cases(tmp_path: Path, case: PythonCorpusCase) -> None:
         [str(exe)],
         capture_output=True,
         timeout=30,
+        # Windows runners define USERPROFILE instead.
+        env={"HOME": str(tmp_path), **os.environ},
     )
     assert run_result.returncode == case.expected_status, (
         f"status mismatch in {case.name}: expected={case.expected_status} "
