@@ -132,7 +132,9 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # assignment expression binds.
     # +14: the rename of hoisted names also reaches loop and with targets,
     # the caught class of a handler and the operands of raise.
-    assert combined_lines <= 5968
+    # -90: the statements that define a module's functions and classes, also
+    # in its blocks, are found by module_block_definitions.py.
+    assert combined_lines <= 5878
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():
@@ -143,6 +145,7 @@ def test_hoist_exception_handlers_use_stage_safe_field_access():
         "hoist_free_names.py",
         "hoist_lowering.py",
         "hoist_predicates.py",
+        "module_block_definitions.py",
     ):
         tree = _tree(name)
         for loop in (node for node in ast.walk(tree) if isinstance(node, ast.For)):

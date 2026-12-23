@@ -61,6 +61,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names as _ast_field_names
+from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import (
     generator_bound_frame_names,
     generator_expression_binding_names,
@@ -1584,8 +1585,7 @@ def _spill_plain_local(host, fd, ident) -> bool:
     """A local only this activation can rebind while it is parked."""
     if ident not in host.env or ident in getattr(host, "_current_global_names", set()):
         return False
-    boxed = getattr(host, "_closure_boxed_params", {}).get(fd.name, ())
-    return ident not in boxed
+    return ident not in closure_boxed_parameters(host, fd)
 
 
 def _spill_function(host):

@@ -60,6 +60,7 @@ from pcc.frontends.python.codegen.static_object_operands import (
     emit_nonmoving_literal_operand,
 )
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
+from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_slot,
@@ -354,7 +355,7 @@ def frame_operand_sources(host, operands):
         return None
     definition = getattr(host, "current_func_def", None)
     if definition is not None:
-        boxed = getattr(host, "_closure_boxed_params", {}).get(definition.name, ())
+        boxed = closure_boxed_parameters(host, definition)
         if any(operand.ident in boxed for operand in operands):
             return None
     roots = tuple(host._frame_root_slot_for_operand(operand) for operand in operands)
@@ -396,8 +397,7 @@ def stable_parameter_operand_source(host, expr):
             and expr.ident in getattr(host, "_current_param_names", ())
             and not getattr(host, "_generator_ctx_stack", ())
             and getattr(host, "current_func_def", None) is not None
-            and expr.ident not in getattr(host, "_closure_boxed_params", {}).get(
-                host.current_func_def.name, ())):
+            and expr.ident not in closure_boxed_parameters(host, host.current_func_def)):
         source = host._slot_call_name_source(expr)
         if source is not None and source[1]:
             if not hasattr(host, "_slot_call_borrowed_operands"):
@@ -2566,9 +2566,8 @@ class CallObjectLoweringMixin:
                 if self._frame_root_slot_for_operand(arg) is None:
                     return None
                 definition = getattr(self, "current_func_def", None)
-                if definition is not None and arg.ident in getattr(
-                    self, "_closure_boxed_params", {},
-                ).get(definition.name, ()):
+                if (definition is not None
+                        and arg.ident in closure_boxed_parameters(self, definition)):
                     return None
         mixed_sources = []
         for arg in operands:

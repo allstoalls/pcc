@@ -50,6 +50,7 @@ and module.
 from __future__ import annotations
 
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
+from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.private_names import mangle_private_name as _mangle_private_name
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python import pipeline_memory
@@ -2455,12 +2456,17 @@ class ClassLowering:
 
     def module_value_names(self) -> set:
         """Module-scope names bound by statements that compute a value
-        (pipeline_exports.module_value_binding_names), computed once."""
-        from pcc.frontends.python.pipeline_exports import module_value_binding_names
+        (pipeline_exports.module_value_binding_names) or only by a function
+        that declares them ``global``, computed once."""
+        from pcc.frontends.python.pipeline_exports import (
+            function_bound_module_names,
+            module_value_binding_names,
+        )
 
         names = self._module_value_names
         if names is None:
-            names = module_value_binding_names(self.parent.ast_module.body)
+            body = self.parent.ast_module.body
+            names = module_value_binding_names(body) | function_bound_module_names(body)
             self._module_value_names = names
         return names
 
@@ -5664,12 +5670,7 @@ class ClassLowering:
             parent.current_method_kind = kind  # type: ignore[attr-defined]
             # Filter the bare ``*`` kw-only separator — it has no IR slot.
             runtime_args = [a for a in fd.args if a.name != ""]
-            boxed_param_names = set(
-                getattr(parent, "_closure_boxed_params", {}).get(
-                    f"{cd.name}.{fd.name}",
-                    getattr(parent, "_closure_boxed_params", {}).get(fd.name, ()),
-                )
-            )
+            boxed_param_names = set(closure_boxed_parameters(parent, fd))
             auto_root_borrowed_params = not getattr(
                 parent,
                 "_suppress_implicit_gc_roots",

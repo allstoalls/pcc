@@ -35,7 +35,9 @@ from pcc.frontends.python.codegen.definite_assignment import bound_load_facts, d
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
-from pcc.frontends.python.codegen.hoist_boxing import CELL_READ, CELL_UNBOUND, function_local_bindings
+from pcc.frontends.python.codegen.hoist_boxing import (
+    CELL_READ, CELL_UNBOUND, closure_boxed_parameters, function_local_bindings,
+)
 
 _I1 = ir.IntType(1)
 
@@ -193,10 +195,7 @@ def snapshot_local_bindings(host):
             or host._module_has_c_abi_export or host._generator_ctx_stack
             or getattr(host, "_class_namespace_context", None) is not None):
         return None
-    owner = fd.name
-    if host.current_class is not None:
-        owner = host.current_class.name + "." + fd.name
-    cells = set(host._closure_boxed_params.get(owner, host._closure_boxed_params.get(fd.name, ())))
+    cells = set(closure_boxed_parameters(host, fd))
     for statement in fd.body:
         # hoist_boxing initializes local cells with a single internal NULL.
         if (isinstance(statement, Assign) and len(statement.targets) == 1
