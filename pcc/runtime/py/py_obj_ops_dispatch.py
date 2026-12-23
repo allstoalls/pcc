@@ -7837,8 +7837,8 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         init_method = py_class_lookup(callable, cstr("__init__"))
         if (ptr_is_null(init_method) != 0
                 and (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
-            # dict is not an MRO entry of its subclasses: with no __init__ of
-            # their own, dict.__init__ fills the new instance's items.
+            # A search that ends at dict finds no __init__: dict's own fills
+            # the new instance's items.
             if _dict_subclass_default_init(inst, args, kwargs) != 0:
                 py_decref(inst)
                 return null()
@@ -8400,10 +8400,6 @@ def _obj_issubclass(derived, cls, hooks: int) -> int:
     derived = derived
     cls = cls
     if ptr_eq(derived, cls) != 0:
-        return 1
-    # dict is not an MRO entry of its subclasses; their classes carry the flag.
-    if (ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0
-            and (load_i32(derived, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
         return 1
     n_mro: int = load_i32(derived, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(derived, PYCLASSOBJECT_MRO_OFFSET)

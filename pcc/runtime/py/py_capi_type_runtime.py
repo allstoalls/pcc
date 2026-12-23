@@ -831,7 +831,7 @@ def _class_type_make(cls, made) -> c_ptr:
         found_base = _class_type(load_ptr(load_ptr(cls, 32), 0))  # bases[0]
         if not ptr_is_null(found_base):
             base_type = found_base
-    # A dict subclass carries a class flag instead of dict among its bases.
+    # A dict subclass may name dict after another base.
     dict_type = global_addr("PyDict_Type")
     if ((load_i32(cls, 12) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0
             and _tp_base_is(base_type, dict_type) == 0):

@@ -117,17 +117,9 @@ def _builtin_methods():
 _BUILTIN_METHODS = _builtin_methods()
 
 
-def _resolution_order(cls):
-    """``cls.__mro__``. pcc leaves dict out of that of a dict subclass."""
-    order = cls.__mro__
-    if dict not in order and issubclass(cls, dict):
-        return order[:-1] + (dict, object)
-    return order
-
-
 def _check_methods(cls, *names):
     """True when every name is defined for ``cls`` and none is None there."""
-    order = _resolution_order(cls)
+    order = cls.__mro__
     for name in names:
         for base in order:
             namespace = base.__dict__

@@ -251,6 +251,7 @@ py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_storage_slots = extern("py_dict_storage_slots", (c_ptr, c_ptr), c_int64)
 py_dict_get_default_slots = extern("py_dict_get_default_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
+py_dict_update_object = extern("py_dict_update_object", (c_ptr, c_ptr), c_int64)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int32)
 py_subs_alloc_user_tag = extern("py_subs_alloc_user_tag", (), c_int32)
@@ -675,6 +676,20 @@ def _cstr_is_dunder_dict(s) -> int:
     return 1
 
 
+def _class_dict_base(cls):
+    """The builtin dict type of a dict subclass, NULL for any other class."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) == 0:
+        return null()
+    return global_load_ptr("pcc_type_cls_dict")
+
+
+def _dict_defines(name) -> int:
+    """Whether dict's native namespace has ``name``. No class after dict in an
+    MRO answers such a name: a search that finds none before dict ends there
+    empty, and its caller goes on to dict's own member."""
+    return _names_contain(_builtin_namespace_names(2), name)
+
+
 def _class_lookup_in_mro(cls, name):
     signature = stack_alloc(8)
     _method_name_signature(name, signature)
@@ -685,9 +700,12 @@ def _class_lookup_in_mro(cls, name):
     # A list or set subclass: that builtin's MRO entry answers from its
     # native namespace, after every class before it.
     container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
+    dict_base = _class_dict_base(cls)
     i: int = 0
     while i < n_mro_i32:
         m = pcc_gc_load_ptr(cls, ptr_add(mro, i * 8))
+        if ptr_is_null(dict_base) == 0 and ptr_eq(m, dict_base) != 0 and _dict_defines(name) != 0:
+            return null()
         if ptr_is_null(m) == 0 and container != 0 and _container_namespace_index(m) >= 0:
             member = _builtin_namespace_get(_container_namespace_index(m), name)
             if ptr_is_null(member) == 0:
@@ -2440,11 +2458,14 @@ def _class_attr_lookup_in_mro(cls, name):
         owned = 1
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    dict_base = _class_dict_base(cls)
     found = null()
     i: int = 0
     while ptr_is_null(found) != 0 and i < n_mro:
         m = pcc_gc_load_ptr(cls, ptr_add(mro, i * 8))
-        if ptr_is_null(m) == 0:
+        if ptr_is_null(dict_base) == 0 and ptr_eq(m, dict_base) != 0 and _dict_defines(name) != 0:
+            i = n_mro
+        elif ptr_is_null(m) == 0:
             attrs = py_class_attrs_dict(m, 0)
             if ptr_is_null(attrs) == 0:
                 found = py_dict_get(attrs, key)
@@ -5457,10 +5478,6 @@ def py_isinstance(obj, cls) -> int:
         if ptr_eq(m, cls) != 0:
             return 1
         i = i + 1
-    # dict is not an MRO entry of its subclasses; their classes carry the flag.
-    if (ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0
-            and (load_i32(obj_cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
-        return 1
     return 0
 
 
@@ -6652,12 +6669,9 @@ def _builtin_base_names(m):
 
 
 def _mro_builtin_defines(cls, name) -> int:
-    """Whether a builtin base of ``cls`` (dict included) defines ``name`` in CPython."""
+    """Whether a builtin base of ``cls`` defines ``name`` in CPython."""
     if not _ptr_is_class(cls):
         return 0
-    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
-        if _names_contain(_builtin_type_names(PY_TYPE_DICT), name) != 0:
-            return 1
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     defined: int = 0
@@ -7101,74 +7115,15 @@ def _dict_like_storage(value):
 
 
 def _dict_update_from(storage, source, name) -> int:
-    """dict_update_arg: a mapping's items or an iterable of key/value pairs."""
+    """dict_update_arg: the items of a mapping (a dict or an object with
+    keys()) or an iterable of key/value pairs."""
     other = _dict_like_storage(source)
     if ptr_is_null(other) == 0:
         py_dict_update(storage, _dict_merge_source(source, other))
         return 0 if py_err_occurred() == 0 else -1
     if py_err_occurred() != 0:
         return -1
-    iterator = py_obj_iter(source)
-    if ptr_is_null(iterator) != 0:
-        return -1
-    status: int = 0
-    done: int = 0
-    index: int = 0
-    while done == 0:
-        item = py_obj_next(iterator)
-        if ptr_is_null(item) != 0:
-            if py_err_occurred() != 0:
-                stop = py_exc_builtin_class(8)  # PY_EXC_STOPITERATION
-                if py_exc_matches(py_current_exception(), stop) != 0:
-                    py_clear_exception()
-                else:
-                    status = -1
-            done = 1
-        else:
-            if _member_tag(item) != PY_TYPE_TUPLE and _member_tag(item) != PY_TYPE_LIST:
-                text = stack_alloc(24)
-                parts = stack_alloc(3 * C_POINTER_SIZE)
-                store_ptr(parts, 0, cstr("cannot convert dictionary update sequence element #"))
-                store_ptr(parts, C_POINTER_SIZE, _member_decimal(text, index))
-                store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" to a sequence"))
-                _super_raise_message(3, parts, 3)
-                status = -1
-                done = 1
-            else:
-                length: int = py_obj_len(item)
-                if length != 2:
-                    if py_err_occurred() == 0:
-                        number = stack_alloc(24)
-                        size = stack_alloc(24)
-                        parts2 = stack_alloc(5 * C_POINTER_SIZE)
-                        store_ptr(parts2, 0, cstr("dictionary update sequence element #"))
-                        store_ptr(parts2, C_POINTER_SIZE, _member_decimal(number, index))
-                        store_ptr(parts2, 2 * C_POINTER_SIZE, cstr(" has length "))
-                        store_ptr(parts2, 3 * C_POINTER_SIZE, _member_decimal(size, length))
-                        store_ptr(parts2, 4 * C_POINTER_SIZE, cstr("; 2 is required"))
-                        _super_raise_message(10, parts2, 5)
-                    status = -1
-                    done = 1
-                else:
-                    key = py_obj_getitem(item, py_int_from_i64(0))
-                    value = null()
-                    if ptr_is_null(key) == 0:
-                        value = py_obj_getitem(item, py_int_from_i64(1))
-                    if ptr_is_null(key) != 0 or ptr_is_null(value) != 0:
-                        status = -1
-                        done = 1
-                    else:
-                        py_dict_set(storage, key, value)
-                        if py_err_occurred() != 0:
-                            status = -1
-                            done = 1
-                        py_decref(value)
-                    if ptr_is_null(key) == 0:
-                        py_decref(key)
-            py_decref(item)
-            index = index + 1
-    py_decref(iterator)
-    return status
+    return py_dict_update_object(storage, source)
 
 
 def _dict_update_call(slots, name, maximum_error_name) -> int:
@@ -7710,9 +7665,9 @@ def _builtin_namespace_get(index: int, name):
 
 def _builtin_mro_member(cls, name, include_type: int):
     """A NEW member of the first builtin base along ``cls``'s MRO whose native
-    namespace has ``name``, or NULL. dict, which is not an MRO entry, answers
-    just before the root. ``include_type`` also looks at ``cls`` itself being
-    a builtin type (class attribute access such as ``dict.get``)."""
+    namespace has ``name``, or NULL. ``include_type`` also looks at ``cls``
+    itself being a builtin type (class attribute access such as
+    ``dict.get``)."""
     if not _ptr_is_class(cls):
         return null()
     if include_type != 0:
@@ -8519,7 +8474,6 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
     blocked = null()
     blocked_name = null()
     root = global_load_ptr("py_object_root_cache")
-    dict_base: int = load_i32(start_cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS
     j: int = start + 1
     while ptr_is_null(found) != 0 and ptr_is_null(blocked) != 0 and j < n_mro:
         m = pcc_gc_load_ptr(start_cls, ptr_add(mro, j * C_POINTER_SIZE))
@@ -8528,8 +8482,7 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
             if ptr_is_null(attrs) == 0:
                 found = py_dict_get(attrs, key)
             if ptr_is_null(found) != 0 and py_err_occurred() == 0:
-                # Builtin bases answer from CPython's namespace; dict is not
-                # an MRO entry but sits just before the root.
+                # Builtin bases answer from CPython's namespace.
                 table = _builtin_base_names(m)
                 if ptr_is_null(table) == 0 and _names_contain(table, name) != 0:
                     namespace_index: int = _builtin_namespace_index(m)
@@ -8539,13 +8492,7 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
                         blocked = m
                         blocked_name = _super_class_name(m)
                 elif ptr_eq(m, root) != 0:
-                    if dict_base != 0 and _names_contain(_builtin_type_names(PY_TYPE_DICT), name) != 0:
-                        found = _builtin_namespace_get(2, name)
-                        if ptr_is_null(found) != 0 and py_err_occurred() == 0:
-                            blocked = m
-                            blocked_name = cstr("dict")
-                    else:
-                        found = _object_namespace_get(name)
+                    found = _object_namespace_get(name)
                 elif py_builtin_type_class_tag(m) == PY_TYPE_CLASS:
                     # A metaclass's super() reaches builtin type.
                     found = _type_namespace_get(name)
@@ -11313,18 +11260,15 @@ def _special_lookup_locked(cls, name, record, start_index: int = 0):
     length: int = strlen(name)
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
-    # dict is not an MRO entry of its subclasses: its native namespace
-    # answers just before the root, as _builtin_mro_member does.
-    dict_pending: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS
-    # list and set are MRO entries of their subclasses; their native
-    # namespaces answer at that position.
+    # The native namespaces of dict, list and set answer at their positions in
+    # the MROs of their subclasses.
+    dict_base = _class_dict_base(cls)
     container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
     index: int = start_index
     while index < count:
         owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
-        if dict_pending != 0 and ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
-            dict_pending = 0
-            dict_slot = _dict_namespace_slot_locked(name, length)
+        if ptr_is_null(dict_base) == 0 and ptr_eq(owner, dict_base) != 0:
+            dict_slot = _namespace_slot_locked(2, name, length)
             if ptr_is_null(dict_slot) == 0:
                 store_i64(record, 0, 1)
                 return dict_slot
@@ -11369,17 +11313,7 @@ def _special_lookup_locked(cls, name, record, start_index: int = 0):
                         return null()
                 entry = entry + 1
         index = index + 1
-    if dict_pending != 0:
-        dict_slot = _dict_namespace_slot_locked(name, length)
-        if ptr_is_null(dict_slot) == 0:
-            store_i64(record, 0, 1)
-            return dict_slot
     return null()
-
-
-def _dict_namespace_slot_locked(name, length: int):
-    """The entry slot of dict's native member ``name``, or NULL."""
-    return _namespace_slot_locked(2, name, length)
 
 
 def _namespace_slot_locked(index: int, name, length: int):

@@ -6,6 +6,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
+    PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_TYPE_BOOL,
     PY_TYPE_CLASS,
     PY_TYPE_FUNC,
@@ -579,6 +580,12 @@ def py_user_hash_dispatch(o, handled) -> int:
     cls = _load_instance_cls(o)
     if ptr_is_null(cls) != 0:
         return 0
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
+        # dict sets __hash__ to None for the classes below it.
+        if ptr_is_null(handled) == 0:
+            store_i64(handled, 0, 1)
+        _raise_unhashable(o)
+        return -1
     # Legacy identity fallback only observes presence; it never classifies or
     # invokes a borrowed mutable descriptor. Tuple inherits a real __hash__.
     if ptr_is_null(py_class_lookup(cls, cstr("__eq__"))) == 0:

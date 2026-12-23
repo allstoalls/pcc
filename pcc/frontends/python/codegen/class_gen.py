@@ -66,6 +66,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
+    PY_TYPE_DICT,
     PY_TYPE_LIST,
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_SET,
@@ -6875,14 +6876,15 @@ class ClassLowering:
                 raise ClassLoweringError(
                     "native class base 'tuple' is rebound and is not a resolved class"
                 )
-            if (b.ident in ("list", "set")
+            if (b.ident in ("dict", "list", "set")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # The builtin joins native C3 like str and tuple; the class is
-                # marked below so that MRO entry answers from list's or set's
+                # marked below so that MRO entry answers from the builtin's
                 # native namespace and instances keep their own container.
+                container_tag = {"dict": PY_TYPE_DICT, "list": PY_TYPE_LIST, "set": PY_TYPE_SET}[b.ident]
                 base_values.append(builder.call(
                     runtime["py_builtin_type_for_tag"],
-                    [ir.Constant(_I64, PY_TYPE_LIST if b.ident == "list" else PY_TYPE_SET)],
+                    [ir.Constant(_I64, container_tag)],
                     name=self._fresh(f".base.{b.ident}"),
                 ))
                 continue
@@ -10087,13 +10089,11 @@ class ClassLowering:
     def _class_subclasses_dict(self, info) -> bool:
         """True if ``info`` (transitively) subclasses the builtin ``dict``.
 
-        The frontend drops the ``dict`` base from the native MRO (dict is not a
-        user PyClassObject), so a class such as collections.Counter/OrderedDict/
-        defaultdict is created as a plain instance with no dict item storage or
-        methods. We mark such classes with ``py_class_mark_dict_subclass`` so
-        the runtime routes dict-inherited operations (__setitem__/__getitem__/
-        get/__missing__/__len__/__contains__) to a backing dict. Detection is
-        transitive over user bases: a user class whose base is another
+        Its instances are plain ones with their items in a backing dict.
+        ``py_class_mark_dict_subclass`` marks the class so that the runtime
+        routes dict-inherited operations (__setitem__/__getitem__/get/
+        __missing__/__len__/__contains__) to it. Detection is transitive over
+        user bases: a user class whose base is another
         dict-subclass user class is also a dict-subclass. Works for both local
         classes (AST bases) and extern/cross-module classes (exports registry
         ``base_names``) via :meth:`_class_declared_base_names`."""
