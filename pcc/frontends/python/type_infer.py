@@ -6443,7 +6443,7 @@ def _llvm_ir_static_fields_for_export(
     value_fields = (
         ("type", ty),
         ("_ref", TYPE_STR),
-        ("_instr", TYPE_STR),
+        ("_instr", TYPE_DYN),
         ("_flags", _make_list_type(TYPE_STR)),
         ("_is_unsigned", TYPE_BOOL),
         ("_pcc_unsigned_pointee", TYPE_BOOL),
@@ -6493,8 +6493,8 @@ def _llvm_ir_static_fields_for_export(
             ("initializer", TYPE_DYN),
             ("addrspace", TYPE_INT),
             ("section", TYPE_STR),
-            ("align", TYPE_INT),
-            ("unnamed_addr", TYPE_STR),
+            ("align", TYPE_DYN),
+            ("unnamed_addr", TYPE_BOOL),
         )
     if class_name == "Module":
         return (
