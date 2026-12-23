@@ -7077,6 +7077,7 @@ class ClassLowering:
         # CPython's class body namespace starts with ``__module__`` and
         # ``__qualname__``; ``repr(cls)``, ``object.__repr__`` and pickling
         # read them.  The entry module is ``__main__`` as for ``__name__``.
+        # The class keeps a qualified name that differs from its name.
         if "__module__" not in info.class_attr_values:
             module_name = "__main__"
             if self.parent._skip_program_main and self.parent.ast_module.name:
@@ -7089,7 +7090,8 @@ class ClassLowering:
                     self.parent._emit_str_literal(module_name),
                 ],
             )
-        if "__qualname__" not in info.class_attr_values:
+        if ("__qualname__" not in info.class_attr_values
+                and self._class_source_qualname(cd) != self._class_source_name(cd)):
             builder.call(
                 runtime["py_class_setattr_raw"],
                 [

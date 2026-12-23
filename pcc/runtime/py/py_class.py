@@ -2532,6 +2532,11 @@ def _class_attr_lookup_in_mro(cls, name):
         i = i + 1
     if owned != 0:
         py_decref(key)
+    if ptr_is_null(found) == 0 and _strs_eq(name, cstr("__qualname__")) != 0:
+        # type.__new__ takes it out of the namespace: _class_qualname reads it
+        # for the class itself, and neither a subclass nor an instance has it.
+        py_decref(found)
+        return null()
     if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
         return _generated_doc(pcc_gc_load_ptr(cls, ptr_add(mro, (i - 1) * 8)), found)
     return found
@@ -3376,6 +3381,21 @@ def _class_bases_tuple(cls):
     return result
 
 
+def _class_qualname(cls):
+    """NEW str ``cls.__qualname__``: what the class statement or an assignment
+    gave the class, else its name."""
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) == 0:
+        key = py_str_new(cstr("__qualname__"), 12)
+        if ptr_is_null(key) != 0:
+            return null()
+        found = py_dict_get(attrs, key)
+        py_decref(key)
+        if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+            return found
+    return py_class_lookup(cls, cstr("__name__"))
+
+
 @c_abi_export("py_class_getattr")
 def py_class_getattr(cls, name):
     if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
@@ -3398,10 +3418,14 @@ def py_class_getattr(cls, name):
                     return out
             else:
                 py_decref(meta_attr)
+    # type.__bases__, type.__name__ and type.__qualname__ are data descriptors
+    # of the metaclass, so a class namespace entry does not shadow them.
     if _strs_eq(name, cstr("__bases__")) != 0:
-        # type.__bases__ is a data descriptor of the metaclass, so a class
-        # namespace entry of that name does not shadow it.
         return _class_bases_tuple(cls)
+    if _cstr_is_dunder_name(name) != 0:
+        return py_class_lookup(cls, name)
+    if _strs_eq(name, cstr("__qualname__")) != 0:
+        return _class_qualname(cls)
     if _strs_eq(name, cstr("__new__")) != 0:
         value = _class_new_lookup(cls)
     else:
@@ -3452,12 +3476,10 @@ def py_class_getattr(cls, name):
         if ptr_is_null(member) == 0:
             return _object_member_value(member, null(), cls, name)
     if py_err_occurred() == 0 and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
-        # type.__module__ and type.__qualname__ of a builtin type, whose
-        # namespace holds neither (CPython keeps neither in int.__dict__).
+        # type.__module__ of a builtin type, whose namespace does not hold it
+        # (CPython keeps none in int.__dict__).
         if _strs_eq(name, cstr("__module__")) != 0:
             return _builtin_type_name_part(cls, 1)
-        if _strs_eq(name, cstr("__qualname__")) != 0:
-            return _builtin_type_name_part(cls, 0)
     if py_err_occurred() == 0 and _type_check_member_name(name) != 0:
         # Any other class binds them (its metaclass is type), as no class or
         # metaclass before type defines them.
@@ -3570,6 +3592,77 @@ def py_class_bind_body_attr(cls, name, value) -> int:
     return _class_attr_bind(cls, name, value)
 
 
+def _class_is_immutable(cls) -> int:
+    """1 for a class CPython builds in C, whose attributes no program changes.
+
+    abc.ABC and abc.ABCMeta live as long as those but are Python classes."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        return 0
+    address: int = ptr_to_int(cls)
+    if (atomic_load_i64(global_addr("pcc_abc_metaclass_bits"), 0, "acquire") == address
+            or atomic_load_i64(global_addr("pcc_abc_class_bits"), 0, "acquire") == address):
+        return 0
+    return 1
+
+
+def _class_store_refused(cls, name, delete: int) -> int:
+    """1, with TypeError set, when type refuses to bind ``name`` in ``cls`` or
+    to delete it whatever the value is; 0 otherwise."""
+    parts = stack_alloc(5 * C_POINTER_SIZE)
+    if _class_is_immutable(cls) != 0:
+        store_ptr(parts, 0, cstr("cannot set '"))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' attribute of immutable type '"))
+    elif delete != 0 and (_cstr_is_dunder_name(name) != 0 or _strs_eq(name, cstr("__qualname__")) != 0):
+        store_ptr(parts, 0, cstr("cannot delete '"))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("' attribute of type '"))
+    else:
+        return 0
+    store_ptr(parts, C_POINTER_SIZE, name)
+    store_ptr(parts, 3 * C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, 4 * C_POINTER_SIZE, cstr("'"))
+    _super_raise_message(3, parts, 5)
+    return 1
+
+
+def _class_set_own_name(cls, name, value) -> int:
+    """Set type.__name__ or type.__qualname__ of ``cls``: 0, or -1 with an
+    exception."""
+    text = py_str_payload(value)
+    if ptr_is_null(text) != 0:
+        shown = py_obj_type_name(value)
+        parts = stack_alloc(7 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("can only assign string to "))
+        store_ptr(parts, C_POINTER_SIZE, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("."))
+        store_ptr(parts, 3 * C_POINTER_SIZE, name)
+        store_ptr(parts, 4 * C_POINTER_SIZE, cstr(", not '"))
+        store_ptr(parts, 5 * C_POINTER_SIZE, py_str_utf8(shown))
+        store_ptr(parts, 6 * C_POINTER_SIZE, cstr("'"))
+        _super_raise_message(3, parts, 7)
+        py_decref(shown)
+        return -1
+    if _cstr_is_dunder_name(name) == 0:
+        return _class_attr_bind(cls, name, value)
+    size: int = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if strlen(py_str_utf8(text)) != size:
+        py_raise_owned(py_exc_new(2, cstr("type name must not contain null characters")))
+        return -1
+    # The qualified name stays what it was, also where it was the name.
+    qualname = _class_qualname(cls)
+    if ptr_is_null(qualname) != 0:
+        return -1
+    status: int = py_class_setattr_raw(cls, cstr("__qualname__"), qualname)
+    py_decref(qualname)
+    own_name = malloc(size + 1)
+    if status != 0 or ptr_is_null(own_name) != 0:
+        return -1
+    memcpy(own_name, py_str_utf8(text), size + 1)
+    # Another thread may be reading the previous name, so it is not freed.
+    store_ptr(cls, PYCLASSOBJECT_NAME_OFFSET, own_name)
+    _bump_class_attr_cache_epoch()
+    return 0
+
+
 @c_abi_export("py_class_setattr")
 def py_class_setattr(cls, name, value) -> int:
     if not _ptr_is_class(cls):
@@ -3586,6 +3679,10 @@ def py_class_setattr(cls, name, value) -> int:
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
+    if _class_store_refused(cls, name, 0) != 0:
+        return -1
+    if _cstr_is_dunder_name(name) != 0 or _strs_eq(name, cstr("__qualname__")) != 0:
+        return _class_set_own_name(cls, name, value)
     # ``type.__abstractmethods__``'s setter also decides whether
     # object.__new__ refuses the class.
     abstract: int = -1
@@ -3613,6 +3710,8 @@ def py_class_delattr(cls, name) -> int:
                 py_decref(meta_attr)
                 return rc
             py_decref(meta_attr)
+    if _class_store_refused(cls, name, 1) != 0:
+        return -1
     displaced = stack_alloc(C_POINTER_SIZE)
     rc: int = _class_attr_exchange(cls, name, null(), displaced)
     if rc == 0:
@@ -5699,9 +5798,6 @@ def py_frozen_instance_error_class():
         module = py_str_new(cstr("dataclasses"), 11)
         py_class_setattr_raw(made, cstr("__module__"), module)
         py_decref(module)
-        qualname = py_str_new(cstr("FrozenInstanceError"), 19)
-        py_class_setattr_raw(made, cstr("__qualname__"), qualname)
-        py_decref(qualname)
         mutex = _object_namespace_mutex()
         if ptr_is_null(mutex) != 0 or pcc_mutex_lock(mutex) != 0:
             py_decref(made)
@@ -10369,8 +10465,54 @@ def _class_declared_slots(slots: c_ptr, tokens: c_ptr) -> int:
     if _special_adopt(slots, tokens, _CLASS_OBJECTS_MODULE) != 0 or py_err_occurred() != 0:
         return -1
     _special_drop(slots, tokens, _CLASS_OBJECTS_KEY)
+    status: int = _class_check_declared_qualname(load_ptr(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE))
     _special_drop(slots, tokens, _CLASS_OBJECTS_ATTRS)
-    return 0
+    return status
+
+
+def _class_drop_plain_qualname(cls) -> None:
+    """type.__new__ takes ``__qualname__`` out of the namespace. The class
+    keeps it there only when it differs from the name."""
+    attrs = py_class_attrs_dict(cls, 0)
+    key = py_str_new(cstr("__qualname__"), 12)
+    if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
+        return
+    declared = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(declared) != 0:
+        return
+    text = py_str_payload(declared)
+    plain: int = 0
+    if ptr_is_null(text) == 0:
+        plain = _strs_eq(py_str_utf8(text), load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    py_decref(declared)
+    if plain != 0:
+        displaced = stack_alloc(C_POINTER_SIZE)
+        _class_attr_exchange(cls, cstr("__qualname__"), null(), displaced)
+        _class_attr_drop_displaced(load_ptr(displaced, 0))
+
+
+def _class_check_declared_qualname(namespace) -> int:
+    """-1, with TypeError set, when ``namespace`` binds ``__qualname__`` to
+    something else than a str; 0 otherwise."""
+    key = py_str_new(cstr("__qualname__"), 12)
+    if ptr_is_null(key) != 0:
+        return -1
+    declared = py_dict_get(namespace, key)
+    py_decref(key)
+    if ptr_is_null(declared) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    if ptr_is_null(py_str_payload(declared)) == 0:
+        py_decref(declared)
+        return 0
+    shown = py_obj_type_name(declared)
+    py_decref(declared)
+    parts = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("type __qualname__ must be a str, not "))
+    store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
+    _super_raise_message(3, parts, 2)
+    py_decref(shown)
+    return -1
 
 
 def _class_slot_field(class_name, slot):
@@ -10533,6 +10675,7 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         status = _class_new_default_module(slots, tokens)
     if status == 0:
         made = load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)
+        _class_drop_plain_qualname(made)
         if _class_own_member(made, cstr("__eq__")) != 0 and _class_own_member(made, cstr("__hash__")) == 0:
             # Instances of a class that defines equality alone are unhashable.
             py_class_add_method(made, cstr("__hash__"), global_load_ptr("py_None"))
@@ -11057,7 +11200,6 @@ def py_abc_metaclass():
     if ptr_is_null(cls) != 0:
         return null()
     if (_abc_set_text_attr(cls, cstr("__module__"), cstr("abc")) != 0
-            or _abc_set_text_attr(cls, cstr("__qualname__"), cstr("ABCMeta")) != 0
             or _abc_add_methods(cls) != 0):
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("abc.ABCMeta: out of memory")))
@@ -11088,8 +11230,6 @@ def py_abc_class():
         return null()
     py_class_set_metaclass(cls, metaclass)
     status: int = _abc_set_text_attr(cls, cstr("__module__"), cstr("abc"))
-    if status == 0:
-        status = _abc_set_text_attr(cls, cstr("__qualname__"), cstr("ABC"))
     if status == 0:
         status = _abc_set_text_attr(cls, cstr("__doc__"), cstr(
             "Helper class that provides a standard way to create an ABC using\ninheritance."
