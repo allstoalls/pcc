@@ -973,14 +973,14 @@ def _runtime_signatures_part_22():
     "py_continuation_is_mounted": (_I64, [_PYOBJ], False),
     "py_continuation_resume_pc": (_PTR, [_PYOBJ], False),
     "py_continuation_resume_abi": (_I64, [_PYOBJ], False),
-    "py_continuation_slot_count": (_I64, [_PYOBJ], False),
-    "py_continuation_get_slot": (_PYOBJ, [_PYOBJ, _I64], False),
-    "py_continuation_set_slot": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_23():
     return {
+    "py_continuation_slot_count": (_I64, [_PYOBJ], False),
+    "py_continuation_get_slot": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_continuation_set_slot": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
     "py_virtual_thread_current": (_PYOBJ, [], False),
     "py_gen_frame_take": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_gen_frame_move": (_VOID, [_PYOBJ, _I64, _PYOBJ, _I64], False),
@@ -1382,12 +1382,12 @@ def _runtime_signatures_part_31():
     "py_dict_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_exception_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_set_slots": (_I64, [_PTR, _PTR, _PTR], False),
-    "py_dict_update_slots": (_I64, [_PTR, _PTR], False),
     }
 
 
 def _runtime_signatures_part_32():
     return {
+    "py_dict_update_slots": (_I64, [_PTR, _PTR], False),
     "py_dict_merge_mapping_slots": (_I64, [_PTR, _PTR], False),
     "py_dict_setdefault_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_get_default_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
