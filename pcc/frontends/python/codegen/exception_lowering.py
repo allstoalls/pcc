@@ -1901,34 +1901,11 @@ class ExceptionLoweringMixin:
         index_value = self.builder.load(
             slot, name=self._fresh("err.frame.index.value")
         )
-        exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("err.frame.exc"),
-        )
-        func_ptr = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
-        file_ptr = self._pooled_cstr_ptr(span.file or "<unknown>", ".tb.file")
+        site = self._traceback_site_global(span.file or "<unknown>")
         self.builder.call(
-            self.runtime["py_exc_append_frame_indexed"],
+            self.runtime["py_exc_append_current_frame"],
             [
-                exc,
-                func_ptr,
-                file_ptr,
-                self.builder.bitcast(
-                    self._tb_lines_global,
-                    _CSTR,
-                    name=self._fresh("err.frame.lines"),
-                ),
-                self.builder.bitcast(
-                    self._tb_sources_global,
-                    _CSTR,
-                    name=self._fresh("err.frame.sources"),
-                ),
-                self.builder.bitcast(
-                    self._tb_carets_global,
-                    _CSTR,
-                    name=self._fresh("err.frame.carets"),
-                ),
+                self.builder.bitcast(site, _CSTR, name=self._fresh("err.frame.site")),
                 index_value,
             ],
         )
@@ -1937,6 +1914,30 @@ class ExceptionLoweringMixin:
         self.builder._pos = save_pos
         IRBuilder_declare_inline_error_landing(self.builder, landing_bb, slot)
         return (landing_bb, slot, payload)
+
+    def _traceback_site_global(self, filename: str) -> ir.GlobalVariable:
+        """The constant {function, file, lines, sources, carets} record the
+        landings of one function share (py_exc_append_current_frame)."""
+        func_name = self._traceback_func_name()
+        key = (func_name, filename)
+        existing = self._tb_site_globals.get(key)
+        if existing is not None:
+            return existing
+        site_type = ir.LiteralStructType([_CSTR, _CSTR, _CSTR, _CSTR, _CSTR])
+        site = ir.GlobalVariable(
+            self.module, site_type, name=".pcc.tb.site." + str(len(self._tb_site_globals)),
+        )
+        site.linkage = "internal"
+        site.global_constant = True
+        site.initializer = ir.Constant(site_type, [
+            ir.Constant(_CSTR, self._pooled_cstr_global(func_name, ".tb.func")),
+            ir.Constant(_CSTR, self._pooled_cstr_global(filename, ".tb.file")),
+            ir.Constant(_CSTR, self._tb_lines_global),
+            ir.Constant(_CSTR, self._tb_sources_global),
+            ir.Constant(_CSTR, self._tb_carets_global),
+        ])
+        self._tb_site_globals[key] = site
+        return site
 
     def _finalize_traceback_index_tables(self) -> None:
         """Give the module traceback tables their final size and contents."""

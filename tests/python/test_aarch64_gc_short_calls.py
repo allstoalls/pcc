@@ -39,6 +39,9 @@ from pcc.backend.precise_stackmap import (
     function_id,
 )
 
+# These tests read the table that objects carry on request.
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 TARGET = "arm64-apple-darwin"
 HELPERS = (

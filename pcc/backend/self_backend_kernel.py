@@ -557,6 +557,9 @@ class IndexedFunctionSeed(IndexedCallPlane):
         if value_id >= 0:
             self.alloca_type_ids[value_id] = type_id
 
+    def is_alloca_value(self, value_id: int) -> bool:
+        return self.alloca_type_ids[value_id] >= 0
+
     def append_parsed_call(
         self,
         dest: str | None,

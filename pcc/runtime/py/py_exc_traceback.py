@@ -419,20 +419,18 @@ def _tb_reserve_record(exc) -> int:
     return 1
 
 
-@c_abi_export("py_exc_append_frame_indexed")
-def py_exc_append_frame_indexed(
-    exc, func_name, filename, lines, sources, carets, index: int
-) -> None:
-    # One shared
-    # landing per function/target reads the raise site's (line, source,
-    # carets) entry from the module tables by index.
+@c_abi_export("py_exc_append_current_frame")
+def py_exc_append_current_frame(site: c_ptr, index: int) -> None:
+    """Record where the current exception leaves a function. ``site`` is the
+    function's constant {name, file, lines, sources, carets} record; the last
+    three are module tables that ``index``, the raise site, selects from."""
     py_exc_append_frame_carets(
-        exc,
-        func_name,
-        filename,
-        load_ptr(sources, index * 8),
-        load_i32(lines, index * 4),
-        load_i64(carets, index * 8),
+        py_current_exception(),
+        load_ptr(site, 0),
+        load_ptr(site, 8),
+        load_ptr(load_ptr(site, 24), index * 8),
+        load_i32(load_ptr(site, 16), index * 4),
+        load_i64(load_ptr(site, 32), index * 8),
     )
 
 

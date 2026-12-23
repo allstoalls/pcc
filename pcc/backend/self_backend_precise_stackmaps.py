@@ -5267,6 +5267,37 @@ def _native_plan_reloads(
     reloads.sort()
 
 
+def unpublished_stack_map_plan(
+    func: ParsedFunction, *, target: str, identity_name: str = "",
+) -> FunctionStackMapPlan:
+    """The plan of a function whose module carries no stack-map table.
+
+    It has no safepoint, so emission adds no label, reload or loop separator
+    for one. Values stay in their homes across calls because nothing moves.
+    """
+    fid = function_id(identity_name or func.name)
+    end_prefix = ".Lpcc_smap_end"
+    packed = None
+    if target == "aarch64-darwin":
+        end_prefix = "L_pcc_smap_end"
+        packed = PackedPlannedSafepoints(
+            block_names=get_indexed_function_kernel(func).block_names,
+        )
+        packed.finish_build()
+    return FunctionStackMapPlan(
+        function_name=func.name,
+        function_id=fid,
+        frame_size=func.frame_size,
+        end_label=f"{end_prefix}_{fid:016x}",
+        records=(),
+        block_entry_labels=(),
+        instruction_suffix_labels=(),
+        terminator_prefix_labels=(),
+        target=target,
+        packed_records=packed,
+    )
+
+
 def _build_function_stack_map_plan_native(
     func: ParsedFunction,
     globals_: list[GlobalDef],

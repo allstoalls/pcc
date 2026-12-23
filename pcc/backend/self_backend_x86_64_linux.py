@@ -73,6 +73,7 @@ from .self_backend_precise_stackmaps import (
     FunctionStackMapPlan,
     build_function_stack_map_plan,
     render_x86_64_stack_map_section,
+    unpublished_stack_map_plan,
 )
 from .self_backend_target_passes import run_self_target_memory_pass_pipeline
 from .self_backend_target_match import is_x86_64_linux_triple
@@ -4527,6 +4528,9 @@ def _emit_prepared_x86_64_module(
     # retire before the next plan adds root-state and liveness storage.
     # Retain the final plans for target-final stack-map offsets below.
     stack_map_plans = {}
+    emit_stack_map_tables = bool(functions) and precise_stackmap_tables_enabled(
+        "x86_64-unknown-linux-gnu"
+    )
     if builder is not None and stack_map_plans_out is None:
         raise BackendUnavailable("streamed x86 emission packs its stack maps")
     chunks = [".intel_syntax noprefix"]
@@ -4573,13 +4577,19 @@ def _emit_prepared_x86_64_module(
         for func in functions:
             if phase_timing is not None:
                 phase_start = phase_timing.start()
-            plan = build_function_stack_map_plan(
-                func,
-                prepared.globals_,
-                target="x86_64-linux",
-                identity_name=_stack_map_identity(func.name),
-                _globals_index=globals_index,
-            )
+            if emit_stack_map_tables:
+                plan = build_function_stack_map_plan(
+                    func,
+                    prepared.globals_,
+                    target="x86_64-linux",
+                    identity_name=_stack_map_identity(func.name),
+                    _globals_index=globals_index,
+                )
+            else:
+                plan = unpublished_stack_map_plan(
+                    func, target="x86_64-linux",
+                    identity_name=_stack_map_identity(func.name),
+                )
             if phase_timing is not None:
                 phase_timing.add(5, phase_start)
             stack_map_plans[func.name] = plan
@@ -4658,7 +4668,7 @@ def _emit_prepared_x86_64_module(
                 emit_detail.line_census.report(phase_timing.module_name)
         progress_start = begin_x86_backend_progress(phase_timing, "finalize")
         phase_start = phase_timing.start()
-    if functions and precise_stackmap_tables_enabled("x86_64-unknown-linux-gnu"):
+    if emit_stack_map_tables:
         plans = tuple(stack_map_plans[func.name] for func in functions)
         if stack_map_plans_out is None:
             _append_assembly_chunk(chunks, None, render_x86_64_stack_map_section(

@@ -97,6 +97,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_tb_sources_global",
     "_tb_index_carets",
     "_tb_carets_global",
+    "_tb_site_globals",
     "_tb_display_cache",
     "_except_binding_names",
     "_extern_bindings",

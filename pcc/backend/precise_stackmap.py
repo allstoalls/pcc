@@ -77,18 +77,14 @@ def precise_stackmap_target_publishes_tables(target: str | None = None) -> bool:
 def precise_stackmap_tables_enabled(target: str | None = None) -> bool:
     """Whether emitted objects carry the serialized precise stack-map table.
 
-    The precise stack walk is the GC root source for every stack frame of
-    every mutator thread wherever the executable publishes the table (see
-    ``precise_stackmap_target_publishes_tables``): there tables are on by
-    default, for programs and for the runtime archive alike, and compiled
-    stack frames register through the ``_mapped`` frame entries, which the
-    runtime skips while the walk is active. ``PCC_PRECISE_STACKMAP_TABLES``
-    1/0 forces the choice (0 keeps registered slots everywhere).
+    Off unless ``PCC_PRECISE_STACKMAP_TABLES=1`` asks for it. The one
+    collector counts references: a stack slot keeps its object alive through
+    the object's count, and no object moves, so no pass of the collector
+    reads a frame's slots (docs/architecture/04-runtime-and-gc.md). Without a
+    table the backends also skip planning it (unpublished_stack_map_plan).
     """
     raw = str(os.environ.get(PRECISE_STACKMAP_TABLES_ENV, "") or "").strip()
-    if raw == "":
-        return precise_stackmap_target_publishes_tables(target)
-    if raw == "0":
+    if raw == "" or raw == "0":
         return False
     if raw == "1":
         return True

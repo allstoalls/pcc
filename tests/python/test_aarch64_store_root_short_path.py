@@ -26,6 +26,9 @@ from pcc.backend.macho_exec import link_executable
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 
+# These tests read the table that objects carry on request.
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 TARGET = "arm64-apple-darwin"
 OBJECT = "ptrtoint (ptr @object to i64)"
 TAGGED = "17"

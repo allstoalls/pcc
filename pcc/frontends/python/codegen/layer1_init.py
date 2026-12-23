@@ -235,6 +235,7 @@ class Layer1InitMixin:
         self._tb_lines_global = None
         self._tb_sources_global = None
         self._tb_carets_global = None
+        self._tb_site_globals: dict[tuple, ir.GlobalVariable] = {}
         # (source text, carets) per traceback site span.
         self._tb_display_cache: dict[tuple, tuple] = {}
         self.current_class = None
