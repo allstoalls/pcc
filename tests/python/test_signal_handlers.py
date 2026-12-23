@@ -1,5 +1,6 @@
 """Python signal handlers run on the main thread, between two operations."""
 
+import signal
 import subprocess
 import sys
 
@@ -247,6 +248,10 @@ serve()
 '''
 
 
+def _default_interrupt():
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 @pytest.mark.integration
 def test_an_uncaught_interrupt_ends_the_process_with_sigint(
         tmp_path, python_program_compiler, explicit_owned_runtime):
@@ -256,10 +261,17 @@ def test_an_uncaught_interrupt_ends_the_process_with_sigint(
     compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",
              runtime_archive=str(explicit_owned_runtime))
     for command in ([sys.executable, str(source)], [str(binary)]):
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        assert process.stdout.readline() == "serving\n"
-        process.send_signal(2)
-        printed = process.communicate(timeout=20)[1]
+        # A job started in the background ignores SIGINT, and children inherit
+        # that; the program must see the signal wherever the tests run.
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   preexec_fn=_default_interrupt)
+        try:
+            assert process.stdout.readline() == "serving\n"
+            process.send_signal(2)
+            printed = process.communicate(timeout=20)[1]
+        finally:
+            process.kill()
+            process.wait()
         assert process.returncode == -2, printed
         assert printed.rstrip().endswith("KeyboardInterrupt")
         assert "in serve" in printed
