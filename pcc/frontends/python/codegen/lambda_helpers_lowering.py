@@ -37,6 +37,11 @@ from pcc.frontends.python.codegen.class_body_scope import (
     enter_class_nested_scope,
     leave_class_nested_scope,
 )
+from pcc.frontends.python.codegen.user_function_lowering import (
+    NATIVE_VECTOR_ARGS_SLOT,
+    NATIVE_VECTOR_CAPTURES_SLOT,
+    native_vector_arity,
+)
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.generator_lowering import function_qualname
 from pcc.frontends.python.codegen.hoist_predicates import _YIELD_SENTINELS
@@ -552,9 +557,17 @@ class LambdaHelperLoweringMixin:
             f"user_{self._module_symbol_suffix(self.ast_module.name or 'mod')}"
             f"__native_lambda_{idx}"
         )
+        # The body is the lambda's vector entry when its parameters allow one:
+        # a call then needs no argument tuple. ``adapter`` is what a call with
+        # a tuple enters.
+        vectored = not legacy_adapter and native_vector_arity(formals) is not None
         adapter_ty = ir.FunctionType(_CSTR, [_CSTR, _CSTR])
-        adapter = ir.Function(self.module, adapter_ty, name=fn_name)
-        adapter.linkage = "internal"
+        body_ty = ir.FunctionType(_CSTR, [_CSTR]) if vectored else adapter_ty
+        body_fn = ir.Function(self.module, body_ty, name=fn_name)
+        body_fn.linkage = "internal"
+        adapter = body_fn
+        if vectored:
+            adapter = self._emit_vector_body_adapter(body_fn, len(formals))
 
         saved_builder = self.builder
         saved_env = self.env
@@ -582,16 +595,16 @@ class LambdaHelperLoweringMixin:
         saved_adapter_scope = getattr(self, "_lambda_adapter_root_scope", None)
         saved_locals_scope = getattr(self, "_lambda_locals_scope", None)
         self._lambda_locals_scope = (
-            adapter, tuple(param_names + local_names), tuple(free_var_names), expr.body,
+            body_fn, tuple(param_names + local_names), tuple(free_var_names), expr.body,
         )
         saved_enclosing_qualname = self._lambda_enclosing_qualname
 
-        entry = adapter.append_basic_block(name="entry")
+        entry = body_fn.append_basic_block(name="entry")
         self.builder = ir.IRBuilder(entry)
-        self.current_function = adapter
+        self.current_function = body_fn
         self.current_func_def = None
         self._lambda_enclosing_qualname = qualname
-        self._open_python_activation(adapter)
+        self._open_python_activation(body_fn)
         self.env = {}
         # Receiver facts describe the enclosing locals at this point. The
         # body keeps only those of the values it copies now; a parameter or
@@ -627,6 +640,14 @@ class LambdaHelperLoweringMixin:
             bindings = []
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            frame = None
+            captures = body_fn.args[0]
+            if vectored:
+                frame = self.builder.bitcast(body_fn.args[0], _CSTR.as_pointer(), name="vector.frame")
+            if vectored and free_var_names:
+                captures = self._load_vector_frame_slot(
+                    frame, NATIVE_VECTOR_CAPTURES_SLOT, "vector.captures",
+                )
             for index, name in enumerate(free_var_names):
                 slot = self._new_slot_call_root("lambda.capture." + name)
                 roots.append(slot)
@@ -634,7 +655,7 @@ class LambdaHelperLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 value = self.builder.call(
                     self.runtime["py_tuple_get"],
-                    [adapter.args[0], ir.Constant(_I64, index)],
+                    [captures, ir.Constant(_I64, index)],
                     name=self._fresh(name + ".cap"),
                 )
                 self._publish_slot_call_owned(slot, value, label="lambda captured argument")
@@ -647,12 +668,20 @@ class LambdaHelperLoweringMixin:
                 roots.append(slot)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                value = self.builder.call(
-                    self.runtime["py_tuple_get"], [adapter.args[1], ir.Constant(_I64, index)],
-                    name=self._fresh(name + ".arg"),
-                )
+                if vectored:
+                    # The caller owns its frame's arguments until the body
+                    # returns; the parameter is a reference of its own.
+                    value = self._gc_retain(self._load_vector_frame_slot(
+                        frame, NATIVE_VECTOR_ARGS_SLOT + index, name + ".arg",
+                    ))
+                else:
+                    value = self.builder.call(
+                        self.runtime["py_tuple_get"], [body_fn.args[1], ir.Constant(_I64, index)],
+                        name=self._fresh(name + ".arg"),
+                    )
                 self._publish_slot_call_owned(slot, value, label="lambda argument")
-                self._emit_post_call_err_check(expr.span)
+                if not vectored:
+                    self._emit_post_call_err_check(expr.span)
                 self.env[name] = (slot, _CSTR, DynType(name="dyn"))
                 bindings.append((name, slot))
 
@@ -669,7 +698,7 @@ class LambdaHelperLoweringMixin:
                 if name in rebound_names:
                     rebound_slots[name] = slot
 
-            self._lambda_adapter_root_scope = (adapter, tuple(bindings), rebound_slots)
+            self._lambda_adapter_root_scope = (body_fn, tuple(bindings), rebound_slots)
             try:
                 result_root = self._emit_slot_call_operand(expr.body, "lambda.body.result")
                 roots.append(result_root)
@@ -725,7 +754,7 @@ class LambdaHelperLoweringMixin:
             for i, fv in enumerate(free_var_names):
                 cap = self.builder.call(
                     self.runtime["py_tuple_get"],
-                    [adapter.args[0], ir.Constant(_I64, i)],
+                    [body_fn.args[0], ir.Constant(_I64, i)],
                     name=self._fresh(f"{fv}.cap"),
                 )
                 slot = self._enter_container_temp_root(cap, self._fresh(f"{fv}.cap"))
@@ -738,7 +767,7 @@ class LambdaHelperLoweringMixin:
                 # like a named-function adapter.
                 obj = self.builder.call(
                     self.runtime["py_tuple_get"],
-                    [adapter.args[1], ir.Constant(_I64, i)],
+                    [body_fn.args[1], ir.Constant(_I64, i)],
                     name=self._fresh(f"{pname}.arg"),
                 )
                 root = self._enter_container_temp_root(obj, self._fresh(f"{pname}.arg"))
@@ -810,17 +839,17 @@ class LambdaHelperLoweringMixin:
                 _record_native_lambda_rejection(rejection, "legacy-body")
                 return None
 
-        # The adapter is the lambda's function body. A body that needs a
+        # This is the lambda's function body. A body that needs a
         # CPython value becomes the same fail-closed stub as a def's body:
         # calling the lambda raises NotImplementedError.
         fd = FuncDef(
             span=expr.span, name="<lambda>", args=formals,
             return_ty=DynType(name="dyn"), body=(),
         )
-        if not self._strict_stub_function_with_cpy_fallback(adapter, "<lambda>"):
+        if not self._strict_stub_function_with_cpy_fallback(body_fn, "<lambda>"):
             # sys._getframe and warnings see the lambda's own frame.
             self.current_func_def = fd
-            self._instrument_python_activation(adapter, qualname)
+            self._instrument_python_activation(body_fn, qualname)
 
         self.builder = saved_builder
         self.env = saved_env

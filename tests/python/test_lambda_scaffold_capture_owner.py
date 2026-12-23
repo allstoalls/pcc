@@ -174,7 +174,9 @@ def test_lambda_bound_receiver_does_not_inherit_an_enclosing_builder_kind(expres
     text = str(host.generate(module))
     functions = {match[1]: match[0] for match in re.finditer(
         r"^define [^\n]*@(user_capture_owner_[\w.]+)\([^\n]*\).*?^}", text, re.M | re.S)}
-    lambdas = [body for name, body in functions.items() if "__native_lambda_" in name]
+    # A lambda of fixed parameters also has an adapter for calls with a tuple.
+    lambdas = [body for name, body in functions.items()
+               if "__native_lambda_" in name and not name.endswith("_tuple")]
     assert len(lambdas) == 1
     assert "@user_pcc_ir_ir_IRBuilder_add(" in functions["user_capture_owner_probe"]
     assert "@user_pcc_ir_ir_IRBuilder_add(" not in lambdas[0]

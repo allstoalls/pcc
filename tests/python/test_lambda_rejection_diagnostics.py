@@ -268,6 +268,10 @@ class NativeHost(LambdaHelperLoweringMixin, dispatch.ExprDispatchLoweringMixin):
         self.fallback_calls.append("wrap")
         return self.fallback_result if self.winner == "wrap" else None
 
+    def _emit_vector_body_adapter(self, body_fn, arity):
+        ptr = ir.IntType(8).as_pointer()
+        return ir.Function(self.module, ir.FunctionType(ptr, [ptr, ptr]), name=body_fn.name + "_tuple")
+
     def _lambda_free_vars(self, expr, param_names):
         return self.free
 
