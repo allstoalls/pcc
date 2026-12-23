@@ -309,6 +309,8 @@ py_instance_getattr_default = extern(
 )
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_instance_delattr = extern("py_instance_delattr", (c_ptr, c_ptr), c_int64)
+py_module_object_stream = extern("py_module_object_stream", (c_ptr, c_ptr), c_int64)
+py_sys_stream_set = extern("py_sys_stream_set", (c_int64, c_ptr), c_void)
 py_type_refuse_object_store = extern("py_type_refuse_object_store", (c_ptr, c_ptr), c_int64)
 py_obj_run_store_hook = extern(
     "py_obj_run_store_hook", (c_ptr, c_ptr, c_ptr, c_int64), c_int64
@@ -6593,8 +6595,25 @@ def _exc_member_store(o, name, v, family: int) -> int:
     return -1 if py_err_occurred() != 0 else 0
 
 
+def _sys_stream_store(o, name, v) -> int:
+    """Assign (delete for a null ``v``) a stream of the sys module object:
+    0, -1 with an exception, or 1 when ``name`` is not one of its streams."""
+    if load_i8(name, 0) != 115 or load_i8(name, 1) != 116 or load_i8(name, 2) != 100:  # "std"
+        return 1
+    stream: int = py_module_object_stream(o, name)
+    if stream < 0:
+        return 1
+    py_sys_stream_set(stream, v)
+    if py_err_occurred() != 0:
+        return -1
+    return 0
+
+
 def _instance_store(o, name, v) -> int:
     """object.__setattr__ on instance ``o``."""
+    stored: int = _sys_stream_store(o, name, v)
+    if stored <= 0:
+        return stored
     refused: int = _builtin_instance_setattr_error(
         o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
     )
@@ -6608,6 +6627,9 @@ def _instance_store(o, name, v) -> int:
 
 def _instance_remove(o, name) -> int:
     """object.__delattr__ on instance ``o``."""
+    removed: int = _sys_stream_store(o, name, null())
+    if removed <= 0:
+        return removed
     refused: int = _builtin_instance_setattr_error(
         o, pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)), name,
     )

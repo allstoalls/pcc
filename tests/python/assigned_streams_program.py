@@ -105,7 +105,16 @@ def assigned_in_function():
     return same, captured.getvalue()
 
 
+def assigned_on_the_object(module):
+    captured = io.StringIO()
+    module.stdout = captured
+    print("to the object's stream")
+    setattr(module, "stdout", module.__stdout__)
+    return captured.getvalue()
+
+
 print(assigned_in_function(), sys.stdout is sys.__stdout__)
+print(repr(assigned_on_the_object(sys)), repr(assigned_on_the_object(sys.modules["sys"])), sys.stdout is sys.__stdout__)
 sys.stdin = sys.__stdin__
 
 captured = io.StringIO()

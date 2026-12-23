@@ -3,7 +3,7 @@
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    C_POINTER_SIZE, PY_TYPE_STR,
+    C_POINTER_SIZE, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_STR,
     PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
 )
 
@@ -60,6 +60,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_sys_stream_set = extern("py_sys_stream_set", (c_int64, c_ptr), c_void)
+pcc_runtime_module_class = extern("pcc_runtime_module_class", (), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
@@ -709,6 +710,19 @@ def _sys_stream_assign(stream: int, value) -> int:
     if py_err_occurred() != 0:
         return -1
     return 0
+
+
+@c_abi_export("py_module_object_stream")
+def py_module_object_stream(module, attr_name) -> int:
+    """0, 1 or 2 when ``attr_name`` of the instance ``module`` is sys.stdin,
+    sys.stdout or sys.stderr, else -1."""
+    stream: int = _sys_stream_number(cstr("sys"), attr_name)
+    if stream < 0 or not ptr_eq(pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET)), pcc_runtime_module_class()):
+        return -1
+    namespace = py_module_attrs_dict(cstr("sys"), 0)
+    if ptr_is_null(namespace) or not ptr_eq(pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_FIELDS_OFFSET)), namespace):
+        return -1
+    return stream
 
 
 @c_abi_export("py_module_attr_set")
