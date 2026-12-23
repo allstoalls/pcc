@@ -116,7 +116,7 @@ def test_pressure_routing_requires_exact_completed_native_compile(tmp_path):
     def write(value):
         path.write_text("".join(json.dumps(row) + "\n" for row in value))
     write(rows)
-    assert gate.verify_pressure_routing(path, compiler, runtime)["status"] == "PASS"
+    assert gate.verify_pressure_routing(path, compiler, runtime, fixture_root=tmp_path / "tmp")["status"] == "PASS"
     corruptions = [rows[:1], rows + rows, [rows[0], dict(rows[1], outcome="failed")],
                    [rows[0], dict(rows[1], invocation="other")],
                    [rows[0], dict(rows[1], runtime_archive="ordinary.a")],
@@ -124,26 +124,26 @@ def test_pressure_routing_requires_exact_completed_native_compile(tmp_path):
     for bad in corruptions:
         write(bad)
         with pytest.raises(ValueError):
-            gate.verify_pressure_routing(path, compiler, runtime)
+            gate.verify_pressure_routing(path, compiler, runtime, fixture_root=tmp_path / "tmp")
     for key in ("compiler", "runtime", "source"):
         bad = deepcopy(rows)
         bad[1]["inputs_after"][key]["sha256"] = "0" * 64
         write(bad)
         with pytest.raises(ValueError, match="inputs changed"):
-            gate.verify_pressure_routing(path, compiler, runtime)
+            gate.verify_pressure_routing(path, compiler, runtime, fixture_root=tmp_path / "tmp")
     for item in (rows[0]["inputs"]["source"], rows[0]["inputs"]["objects"][0], rows[1]["output"]):
         write(rows)
         file = Path(item["path"])
         before = file.read_bytes()
         file.write_bytes(before + b"changed")
         with pytest.raises(ValueError, match="bytes changed"):
-            gate.verify_pressure_routing(path, compiler, runtime)
+            gate.verify_pressure_routing(path, compiler, runtime, fixture_root=tmp_path / "tmp")
         file.write_bytes(before)
     bad = deepcopy(rows)
     bad[1]["output"]["path"] = str(tmp_path / "outside")
     write(bad)
     with pytest.raises(ValueError, match="output identity"):
-        gate.verify_pressure_routing(path, compiler, runtime)
+        gate.verify_pressure_routing(path, compiler, runtime, fixture_root=tmp_path / "tmp")
 
 
 def test_optional_native_input_identity_does_not_reject_missing_negative_input(tmp_path):
@@ -251,7 +251,7 @@ def test_pressure_owner_keeps_build_and_tests_inside_existing_lock(tmp_path, mon
     def verify_routing(path, admitted_compiler, admitted_runtime, *, fixture_root):
         assert held and path == directory / "pcc1-routing.jsonl"
         assert admitted_compiler == compiler and admitted_runtime == runtime
-        assert fixture_root == directory / "tmp"
+        assert fixture_root == gate.fixture_directory(directory)
         return {"status": "PASS"}
     monkeypatch.setattr(gate, "verify_pressure_routing", verify_routing)
     if failure:

@@ -19,8 +19,10 @@ import tomllib
 
 try:
     from . import ci_validation_owners as owners
+    from .ci_test_temp import fixture_directory
 except ImportError:
     import ci_validation_owners as owners
+    from ci_test_temp import fixture_directory
 
 ROOT = Path(__file__).resolve().parents[1]
 LANES = ("ordinary", "integration", "reference")
@@ -667,7 +669,7 @@ def pytest_command(directory, files, *, collect=False, workers=DEFAULT_WORKERS):
     command = [sys.executable, "-m", "pytest", "-x", "--maxfail=0", "-vv", "--tb=short", "-m", "",
                "-p", "scripts.ci_validation_inventory", "-p", "scripts.pytest_live_report",
                "--pcc-live-report", str(directory / "live.jsonl"), "--pcc-live-subtests",
-               "--basetemp", str(directory / "tmp"), "--junitxml", str(directory / "junit.xml")]
+               "--basetemp", str(fixture_directory(directory)), "--junitxml", str(directory / "junit.xml")]
     if collect:
         # Single-process collection only. Test bodies run with six workers,
         # or the declared compile-worker count in their own batches.

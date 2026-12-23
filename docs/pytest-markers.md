@@ -65,9 +65,14 @@ Import rejects wrong platform/binary ABI, stale source or attempt, non-threaded
 runtime configuration, changed hashes, duplicate/unexpected tar members,
 links, traversal and existing destinations. Runtime provenance is checked
 against the current checkout. No exporter/importer builds or provisions native
-inputs; the consumer installs frozen dev dependencies with
-`--no-install-project`. Original receipt bytes and absolute producer paths are
-preserved; a different checkout path is not silently rebased.
+inputs; the consumer installs the project in editable form, which builds no
+runtime and no compiler, so that `uv run pcc` in a test is the installed
+command. Original receipt bytes and absolute producer paths are preserved; a
+different checkout path is not silently rebased.
+
+The tests' temporary files are outside the checkout (`scripts/ci_test_temp.py`).
+A program inside it has the checkout's `pcc` package beside it, and
+`import pcc` then compiles about 35 modules with every such program.
 
 Linux/Windows integration gets a byte-identical copy of the original shared
 Stage1 receipt, without a symlink or another compiler copy. macOS's
