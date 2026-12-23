@@ -1,9 +1,13 @@
-"""Target-owned truthful C++17 trivially-copyable and base-of queries.
+"""Target-owned truthful C++17 trivially-copyable, standard-layout and base-of queries.
 
 N4659 [basic.types]/9 and [class]/6; scalar/array cases and a proven simple
 record subset, definite nontrivial destructor/virtual cases. A class with
 unmodeled special-member eligibility is explicitly unsupported, NEVER guessed
 false (a user-defined default constructor alone is not a disqualifier).
+
+`__is_standard_layout(T)` applies [class]/7 to the complete class. Classes have
+at most one base here, so no base subobject occurs twice. A class with a base
+of the type of a leading member has no layout yet (inheritance.py).
 
 `__is_base_of(B, D)` is [meta.rel]: the answer ignores cv and access. A union
 is no class's base, and D must be complete when the two classes differ.
@@ -51,10 +55,32 @@ def query(parser, dtype, coord):
     return True
 
 
-def expression(parser, dtype, coord):
+def standard_layout(parser, dtype, coord):
+    plain = unqualified(dtype)
+    if array_type(plain):
+        return standard_layout(parser, plain.element, coord)
+    if reference_type(plain) or function_type(plain) or plain == "void":
+        return False
+    if not isinstance(plain, ClassType):
+        return True
+    require_complete(plain, coord)
+    from pcc.frontends.cpp.inheritance import base_chain
+    definition, bases = plain.definition, base_chain(plain)
+    members = definition.members
+    return (not definition.polymorphic
+            and len({member.access for member in members}) <= 1
+            and sum(bool(owner.definition.members) for owner in [plain, *bases]) <= 1
+            and all(standard_layout(parser, dtype, coord)
+                    for dtype in [*(member.dtype for member in members), *bases[:1]]))
+
+
+QUERIES = {"__is_trivially_copyable": query, "__is_standard_layout": standard_layout}
+
+
+def expression(parser, name, dtype, coord):
     if dependent(dtype):
-        unsupported(coord, "trivially-copyable query type remains dependent")
-    return parser._enum_constant_projection("bool", int(query(parser, dtype, coord)), coord)
+        unsupported(coord, "the type of this query remains dependent")
+    return parser._enum_constant_projection("bool", int(QUERIES[name](parser, dtype, coord)), coord)
 
 
 def _type_operands(parser, count):
@@ -85,14 +111,14 @@ def _definition_value(parser, value, coord):
                       constant_fact=known("bool", value, coord))
 
 
-def parse_trivially_copyable(parser, coord):
+def parse_class_query(parser, name, coord):
     from pcc.frontends.cpp.parser import Expression
     dtype, = _type_operands(parser, 1)
     if parser.template_function is not None:
         if dependent(dtype):
-            return Expression(Pattern("trivially-copyable-query", coord, dtype), "bool")
-        return _definition_value(parser, int(query(parser, dtype, coord)), coord)
-    return expression(parser, dtype, coord)
+            return Expression(Pattern("class-query", coord, (name, dtype)), "bool")
+        return _definition_value(parser, int(QUERIES[name](parser, dtype, coord)), coord)
+    return expression(parser, name, dtype, coord)
 
 
 def base_of(parser, base, derived, coord):
@@ -125,7 +151,8 @@ def replay_base_of(parser, operands, bindings, coord):
     return parser._enum_constant_projection("bool", int(base_of(parser, base, derived, coord)), coord)
 
 
-def replay_trivially_copyable(parser, dtype, bindings, coord):
+def replay_class_query(parser, value, bindings, coord):
     from pcc.frontends.cpp.dependent_template_values import substitute_arguments
+    name, dtype = value
     concrete, = substitute_arguments(parser, (dtype,), bindings)
-    return expression(parser, concrete, coord)
+    return expression(parser, name, concrete, coord)

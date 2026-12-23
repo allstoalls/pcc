@@ -7,11 +7,11 @@ specialization parses them as an ordinary class whose template parameters are
 declared as the argument types and constants. It owns the forms that the
 Pattern lane has no rules for: operators other than `[]` and `=`, member
 templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
-deleted members, template-ids with an expression over the parameters,
-members with reference parameters, bodies with `try` or `throw`, subobjects
-whose type is a class template-id, uses of alias templates, non-type
-parameters of enumeration type, and partial or explicit specializations with
-storage or member functions.
+deleted members, defaulted destructors, template-ids with an expression over
+the parameters, members with reference parameters, bodies with `try` or
+`throw`, subobjects whose type is a class template-id, uses of alias
+templates, non-type parameters of enumeration type, and partial or explicit
+specializations with storage or member functions.
 
 [temp.inst]/2: completing a class instantiates its member declarations. A
 member function body is bound when a use requests it, as for the Pattern lane.
@@ -167,14 +167,20 @@ def _reference_parameter_ahead(tokens, index, name):
     return parameters[:2] != [name, "&"] or "," in parameters or tokens[end + 1].value != ";"
 
 
-def _deleted_ahead(tokens, index):
+def _deleted_ahead(tokens, index, defaulted=False):
     clause = _parameters_ahead(tokens, index)
     if clause is None:
         return False
     index = clause[1]
     while tokens[index].value not in (";", "{", "=") and tokens[index].kind != "EOF":
         index += 1
-    return tokens[index].value == "=" and tokens[index + 1].value == "delete"
+    return tokens[index].value == "=" and tokens[index + 1].value == ("default" if defaulted else "delete")
+
+
+def _defaulted_destructor_ahead(tokens, index):
+    while tokens[index].value in ("virtual", "inline"):
+        index += 1
+    return tokens[index].value == "~" and _deleted_ahead(tokens, index, defaulted=True)
 
 
 def _function_ahead(tokens, index):
@@ -233,7 +239,8 @@ def belongs(parser, pattern, partial):
             return True
         if _class_result_ahead(parser, tokens, start):
             return True
-        if _deleted_ahead(tokens, start) or _reference_parameter_ahead(tokens, start, pattern.name):
+        if (_deleted_ahead(tokens, start) or _defaulted_destructor_ahead(tokens, start)
+                or _reference_parameter_ahead(tokens, start, pattern.name)):
             return True
         if partial and value not in ("using", "enum"):
             return True

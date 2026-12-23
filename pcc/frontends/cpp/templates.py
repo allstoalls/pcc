@@ -118,8 +118,8 @@ def value_dependent(expression):
         return False
     if pattern.kind == "variable-template-value":
         return any(dependent(argument) for argument in pattern.value[1])
-    if pattern.kind == "trivially-copyable-query":
-        return dependent(pattern.value)
+    if pattern.kind == "class-query":
+        return dependent(pattern.value[1])
     if pattern.kind == "base-of-query":
         return any(map(dependent, pattern.value))
     return (pattern.kind in ("template-value", "dependent-qualified-value")

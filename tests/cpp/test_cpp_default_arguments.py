@@ -96,7 +96,7 @@ PROGRAMS = tuple((name, ((name+'.cpp', source),)) for name,source in CASES) + (
 
 def test_exact_former_inline_negative_has_default_record_and_definition():
     parser=CppParser()
-    tree=parser.parse(ORIGINAL_INLINE_DECLARATION)
+    tree=parser.parse(ORIGINAL_INLINE_DECLARATION+'int use(S*p){return p->f();}')
     definition=parser.scope.names['S'].dtype.definition
     method=definition.scope.names['f'].overloads[0]
     assert method.default_arguments[0].tokens[0].value == '42'

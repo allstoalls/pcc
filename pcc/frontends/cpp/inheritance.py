@@ -306,13 +306,30 @@ def _reuses_tail_padding(base, member, types, coord):
     return ((end + alignment - 1) & ~(alignment - 1)) < size
 
 
+def _leading_classes(dtype):
+    """The classes of the subobjects at offset 0 of an object, itself included."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.types import array_type
+    dtype = unqualified(dtype)
+    while array_type(dtype):
+        dtype = unqualified(dtype.element)
+    if not is_class_type(dtype):
+        return []
+    found, owners = [dtype, *base_chain(dtype)], [dtype, *base_chain(dtype)]
+    if dtype.definition.polymorphic:
+        return found  # Its table pointer is there.
+    members = next((owner.definition.members for owner in reversed(owners) if owner.definition.members), [])
+    for member in members if dtype.is_union else members[:1]:
+        found += _leading_classes(member.dtype)
+    return found
+
+
 def check_derived_definition(definition):
     """Reject derived shapes whose semantics or layout are not modeled."""
     specifier = base_specifier(definition)
     if specifier is None:
         return
     coord = specifier.coord
-    from pcc.frontends.cpp.classes import is_class_type
     base = specifier.dtype
     if definition.polymorphic and not base.definition.polymorphic and not is_empty_class(base):
         # Itanium 2.4: the new table pointer takes offset 0 and moves a
@@ -325,11 +342,11 @@ def check_derived_definition(definition):
             base.requested_alignment, base.empty_base_alignment,
         )
         # [intro.object]/8: two distinct objects of the same type cannot share
-        # an address, which Itanium resolves by moving the empty base.
-        if definition.members and is_class_type(definition.members[0].dtype):
-            first = unqualified(definition.members[0].dtype)
-            if first is base or is_proper_base(base, first):
-                unsupported("an empty base at the address of a same-typed member is not implemented", coord)
+        # an address, which Itanium resolves by moving the member.
+        bases = [base, *base_chain(base)]
+        if definition.members and any(leading is empty for leading in _leading_classes(definition.members[0].dtype)
+                                      for empty in bases):
+            unsupported("an empty base at the address of a same-typed member is not implemented", coord)
         return
     # Itanium 2.4: derived members may occupy a non-POD base's tail padding.
     # A leading base field works when the member's alignment skips that padding.

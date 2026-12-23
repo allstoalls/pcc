@@ -169,7 +169,7 @@ def test_original_constructor_and_destructor_declarations_remain_positive():
 
 def test_original_inline_destructor_definition_preserves_D1_and_odr():
     # Exact formerly rejected valid input; execution lives in the inline corpus.
-    ast = CppParser().parse('struct S{~S(){}};')
+    ast = CppParser().parse('struct S{~S(){}};void use(){S s;}')
     assert ast.ext[1].name == '_ZN1SD1Ev'
     assert ast.ext[1].definition_linkage == 'external'
     assert ast.ext[2].decl.name == '_ZN1SD1Ev'

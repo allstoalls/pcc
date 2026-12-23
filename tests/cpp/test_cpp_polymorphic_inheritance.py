@@ -173,7 +173,7 @@ def test_derived_table_extends_the_primary_base_table_in_place():
 
 
 def test_construction_and_destruction_store_the_class_table():
-    ir = lower(TABLES)
+    ir = lower(TABLES + "void use(){D d;}")
     base_table = "@__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1B"
     derived_table = "@__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1D"
     constructor = function_body(ir, "_ZN1DC1Ev")

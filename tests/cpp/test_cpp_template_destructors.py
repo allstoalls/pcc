@@ -241,7 +241,6 @@ BOUNDARIES = (
      'int f(){Box<A>b;return 0;}', 'cpp.unsupported.member-templates'),
     ('dependent-reference-local', 'using R=int&;template<class T>struct Box{~Box(){T local;}};'
      'int f(){Box<R>b;return 0;}', 'cpp.unsupported.member-templates'),
-    ('defaulted-d1', 'template<class T>struct Box{~Box()=default;};', 'cpp.unsupported.member-templates'),
 )
 
 

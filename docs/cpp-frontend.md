@@ -327,8 +327,8 @@ specializations match and one has such an argument, their order is diagnosed.
 A class template keeps its body tokens, and each specialization is parsed as an
 ordinary class (`retained_class_templates.py`), when it uses one of these forms:
 operators other than `[]` and `=`, member templates, `typedef`, `explicit` or
-`constexpr` members, deleted members, member functions with reference
-parameters, a member whose type is a class template-id, a parameter of
+`constexpr` members, deleted members, a defaulted destructor, member functions with
+reference parameters, a member whose type is a class template-id, a parameter of
 enumeration type, a `static_assert`, a template-id with an expression as its
 argument, or a partial or explicit specialization with members. A member body is
 bound when something uses it, so an error in an unused member is not reported.
@@ -630,6 +630,11 @@ both directions, `void *` to an object pointer, and a class value to `void`
 (`static_casts.py`). `static_cast<T &&>` of an lvalue is an xvalue. References
 and parameters bind to its object, and `decltype` gives `T &&`
 ([cast tests](../tests/cpp/test_cpp_static_cast_objects.py)).
+
+`static_cast<T>(x)` and `(T)x` for a class `T` construct the value of `T(x)`.
+Conversions to empty classes are diagnosed. A using-declaration can name an
+operator, as in `using a::operator<<`. `std::is_standard_layout` follows
+[class]/7 ([class query tests](../tests/cpp/test_cpp_class_casts_and_queries.py)).
 
 A braced list can be an argument, a returned value or the initializer of a
 scalar or a class (`braced_lists.py`). The type of the selected parameter

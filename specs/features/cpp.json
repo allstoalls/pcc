@@ -1058,7 +1058,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:3c40e01ae5792d735a6d268c0587979f8bbce418a5604f5e8b3567ba16792b5f",
+        "source_revision": "sha256:d142683c7c37db0995b3a624af1b3ea03ef28502a203d4d1ca278542ea3b8219",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_partials.py",
@@ -1066,7 +1066,7 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "61f4b021568fe2f35c67bf286aa9415ddc5c1a1da3a33a890c6eb200e2c85b4d"
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
           },
           {
             "path": "pcc/frontends/cpp/retained_types.py",
@@ -1097,7 +1097,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:08c85c4a1fd527e6410742387728fb79685fe469acb6623507e5a2493f294d63",
+        "source_revision": "sha256:0616901f7084decb1c2388a79b03658455e4bed4622f7cda8ff89b44aa2a2f79",
         "sources": [
           {
             "path": "pcc/frontends/cpp/array_references.py",
@@ -1109,7 +1109,7 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "61f4b021568fe2f35c67bf286aa9415ddc5c1a1da3a33a890c6eb200e2c85b4d"
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
           },
           {
             "path": "pcc/frontends/cpp/references.py",
@@ -1129,7 +1129,7 @@
           },
           {
             "path": "pcc/frontends/cpp/templates.py",
-            "sha256": "7b8c00bbe51c7293d137769417166e47fe45572b7314019a0d7a48afcc59f6ef"
+            "sha256": "4399aca08347a5b17aa53361e111791311c33316d6b76f37cd3de77c0167f8cb"
           }
         ]
       }
@@ -1149,7 +1149,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:54f36bcaf9a020d5fe67677ef83a7f002cb72ee911c953a4909c38038739f547",
+        "source_revision": "sha256:81ebc55d69b034f066d5e3a9c68bcc6c2e45adb0a809f908ec704b5468c290c1",
         "sources": [
           {
             "path": "pcc/frontends/cpp/builtins.py",
@@ -1169,11 +1169,64 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "61f4b021568fe2f35c67bf286aa9415ddc5c1a1da3a33a890c6eb200e2c85b4d"
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
           },
           {
             "path": "pcc/frontends/cpp/template_defaults.py",
             "sha256": "79e92c69a640f80dacaa74df25066ef507522e7375ebcb8b12b594fc8516b426"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.class-casts-and-queries",
+      "title": "Conversions to classes, using-declarations of operators and class queries",
+      "chapter_ids": [
+        "expr.static.cast",
+        "over.match.oper",
+        "temp.inst"
+      ],
+      "scope": "static_cast<T>(x) and (T)x for a class T as T(x). Using-declarations that name operator functions. `~T() = default` in class templates, also virtual. __is_standard_layout and std::is_standard_layout. An empty base that would share its address with a leading subobject of its own type is diagnosed at every depth. Not conversions to empty classes or classes without constructors, delete through a base class pointer, or array types as arguments of variable templates. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_casts_and_queries.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bba3e48ab65db7576dba8e9ca477e1259e8927cae1f6d321d44e327dc17c20ea",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_result_prvalues.py",
+            "sha256": "c4a4ad7da58a5458b586447415e44fbaf09e24c90c4f6b32eacd65cea19f3aa1"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "75cccabd3148279f2c12851bf8d52b7f6652bc32f3b07ca077b12403735221f3"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/type_traits",
+            "sha256": "ffc903173da4439fe703e483611f3cf7bba9b37116603da64feac14c91600154"
+          },
+          {
+            "path": "pcc/frontends/cpp/inheritance.py",
+            "sha256": "9a1ed8a6a2fea20a9d0e2f0356a93056a25d27ff696c60babcdaa9536641ddc4"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "f80139bd5f0b62a09d34cc0a91749056e37e0629a62c44b867a160cdcfb28d5a"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "d62c24c842fced57a32dd0abc791d652868fd719a8ca486088123bbfaa87c5ea"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_traits_queries.py",
+            "sha256": "1aa6b0fa464c314bfcd2baa288488146bfb45c0b8648ef492888f3d801114b03"
           }
         ]
       }

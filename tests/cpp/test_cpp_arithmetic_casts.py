@@ -60,7 +60,7 @@ INVALID = (
 
 DEFERRED = (
     ('int f(){int x=0;return static_cast<int>(&x);}', 'cpp.unsupported.static-cast'),
-    ('struct R{};int f(){R r{};return (int)r;}', 'cpp.unsupported.class-conversions'),
+    ('struct R{};int f(){R r{};return (int)r;}', 'cpp.invalid-conversion'),
     ('template<class T>int f(T x){return (int)x;}', 'cpp.unsupported.c-style-cast'),
 )
 

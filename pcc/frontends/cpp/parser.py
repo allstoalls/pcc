@@ -807,7 +807,8 @@ class CppParser:
                 self._expect(";")
                 self.scope.add_using_directive(target.namespace_scope)
                 return
-            name_path = parse_qualified_name(self.cursor, self._identifier)
+            from pcc.frontends.cpp.operators import declaration_name
+            name_path = parse_qualified_name(self.cursor, lambda: declaration_name(self))
             if self._accept("="):
                 if name_path.global_scope or len(name_path.parts) != 1:
                     raise CppDiagnostic("cpp.invalid-alias", "alias name must be unqualified", name_path.coord)
@@ -825,7 +826,7 @@ class CppParser:
                     self.scope.add_using_declaration(symbol, name_path.coord)
                     if not self._accept(","):
                         break
-                    name_path = parse_qualified_name(self.cursor, self._identifier)
+                    name_path = parse_qualified_name(self.cursor, lambda: declaration_name(self))
                 self._expect(";")
                 return
         else:
@@ -3424,6 +3425,9 @@ class CppParser:
                           c_ast.Constant("int", "0", coord), coord)
 
     def _explicit_arithmetic_cast(self, dtype, expression, coord, style):
+        if is_class_type(unqualified(dtype)) and self.template_function is None:
+            from pcc.frontends.cpp.class_values import explicit_conversion
+            return explicit_conversion(self, dtype, expression, coord)
         reject_pending('explicit cast', coord, expression)
         target, source = unqualified(dtype), unqualified(expression.dtype)
         feature = "static-cast" if style == "static_cast" else "c-style-cast"
@@ -4266,9 +4270,9 @@ class CppParser:
 
     def _primary(self, address_operand=False):
         token = self.cursor.take()
-        if token.value == "__is_trivially_copyable":
-            from pcc.frontends.cpp.type_traits_queries import parse_trivially_copyable
-            return parse_trivially_copyable(self, token.coord)
+        if token.value in ("__is_trivially_copyable", "__is_standard_layout"):
+            from pcc.frontends.cpp.type_traits_queries import parse_class_query
+            return parse_class_query(self, token.value, token.coord)
         if token.value == "__is_base_of":
             from pcc.frontends.cpp.type_traits_queries import parse_base_of
             return parse_base_of(self, token.coord)
@@ -4684,9 +4688,9 @@ class CppParser:
         if kind == "variable-template-value":
             from pcc.frontends.cpp.variable_templates import replay_use
             return replay_use(self, pattern.value, bindings, coord)
-        if kind == "trivially-copyable-query":
-            from pcc.frontends.cpp.type_traits_queries import replay_trivially_copyable
-            return replay_trivially_copyable(self, pattern.value, bindings, coord)
+        if kind == "class-query":
+            from pcc.frontends.cpp.type_traits_queries import replay_class_query
+            return replay_class_query(self, pattern.value, bindings, coord)
         if kind == "base-of-query":
             from pcc.frontends.cpp.type_traits_queries import replay_base_of
             return replay_base_of(self, pattern.value, bindings, coord)

@@ -130,7 +130,6 @@ INVALID = (
 DEFERRED = (
     ('later-defaulting', 'struct S{~S();};S::~S()=default;', 'cpp.unsupported.inline-member-functions'),
     ('deleted-virtual', 'struct S{virtual ~S()=delete;};', 'cpp.unsupported.inline-member-functions'),
-    ('defaulted-template', 'template<class T>struct S{~S()=default;};', 'cpp.unsupported.member-templates'),
     # The original explicit exception-specification case is now checked
     # positively by test_cpp_destructor_exception_specifications.
     # member-body-unavailable-at-use and member-unknown-effects-at-use moved verbatim to test_cpp_member_destruction's
