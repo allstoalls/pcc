@@ -540,6 +540,59 @@ def _package_import_targets(
     return targets
 
 
+def _program_owns_module(script_dir: str, src_path: str, mod_name: str) -> bool:
+    """Whether a script's program brings this module itself: its file is the
+    one its name finds beside the script, and no installed package holds it.
+
+    The command line lists the script's own directory as a package site, so
+    being below a site says nothing here; a package's manifest does.
+    """
+    if mod_name == "pcc" or mod_name.startswith("pcc."):
+        return False
+    own_src = _resolve_module_src(script_dir, mod_name)
+    if own_src is None:
+        return False
+    return (
+        str(os.path.abspath(own_src)) == str(os.path.abspath(src_path))
+        and _package_site_package_root_for_src(src_path) is None
+    )
+
+
+def _program_function_import_targets(
+    script_dir: str,
+    src_path: str,
+    mod_name: str,
+    source: str,
+) -> list[tuple[str, str]]:
+    """The program's own modules that its module ``mod_name`` names anywhere,
+    function and class bodies included.
+
+    A function-local import runs when the function does, and a module the
+    closure left out raised ``ModuleNotFoundError`` there. Installed packages
+    and the pcc-owned stdlib keep the module-scope boundary on both ends:
+    their functions import optional subtrees the program never reaches.
+    """
+    if not _program_owns_module(script_dir, src_path, mod_name):
+        return []
+    targets = _top_level_import_targets(
+        script_dir,
+        source,
+        top_level_only=False,
+        importer_src=src_path,
+    )
+    targets.extend(
+        _package_import_targets(
+            src_path,
+            mod_name,
+            root_dir=_module_root_from_src(src_path, mod_name),
+        )
+    )
+    return [
+        (target_src, target_mod) for target_src, target_mod in targets
+        if _program_owns_module(script_dir, target_src, target_mod)
+    ]
+
+
 def _collect_relative_module_closure(
     entry_src: str,
     *,
@@ -587,36 +640,35 @@ def _collect_relative_module_closure(
             # imports.  Discovered dependencies use the module-scope scanner:
             # it includes eager imports nested in try/if/else suites while
             # excluding function/class-body lazy imports that are outside the
-            # initialization claim.  Resolution remains bounded to real files
-            # under root_dir / PCC_PACKAGE_SITE.
+            # initialization claim, except those between the program's own
+            # modules.  Resolution remains bounded to real files under
+            # root_dir / PCC_PACKAGE_SITE.
             is_entry = mod_name == entry_mod
-            for target_src, target_mod in _top_level_import_targets(
+            targets = _top_level_import_targets(
                 root_dir,
                 source,
                 top_level_only=not is_entry,
                 consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
                 importer_src=src_path,
                 include_declared=is_entry and recurse_same_package_absolute,
-            ):
-                if target_mod == entry_mod and entry_mod != "__main__":
-                    entry_imported = True
-                if target_mod in seen:
-                    continue
-                target_src = str(os.path.abspath(target_src))
-                seen[target_mod] = target_src
-                ordered_srcs.append(target_src)
-                ordered_mods.append(target_mod)
-                queue.append((target_src, target_mod))
+            )
             local_root = _module_root_from_src(src_path, mod_name)
-            for target_src, target_mod in _package_import_targets(
-                src_path,
-                mod_name,
-                root_dir=local_root,
-                top_level_only=not is_entry,
-                include_relative=True,
-                include_same_package_absolute=True,
-                consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
-            ):
+            targets.extend(
+                _package_import_targets(
+                    src_path,
+                    mod_name,
+                    root_dir=local_root,
+                    top_level_only=not is_entry,
+                    include_relative=True,
+                    include_same_package_absolute=True,
+                    consumed_unsafe_imports=consumed_unsafe_imports and is_entry,
+                )
+            )
+            if not is_entry:
+                targets.extend(
+                    _program_function_import_targets(root_dir, src_path, mod_name, source)
+                )
+            for target_src, target_mod in targets:
                 if target_mod == entry_mod and entry_mod != "__main__":
                     entry_imported = True
                 if target_mod in seen:
@@ -734,9 +786,10 @@ def _collect_multi_source_relative_closure(
     Module-scope absolute imports follow ordinary local/project/package-site
     resolution, including other packages that provide native ABI exports.
     Explicit modules also retain function-local references to their direct
-    siblings. Discovered dependency modules retain their original lazy
-    absolute-import boundary. Ambient stdlib and third-party lookup remains
-    the separate provider-admission path.
+    siblings, and a plain script's own modules retain them to one another.
+    Other discovered modules retain their original lazy absolute-import
+    boundary. Ambient stdlib and third-party lookup remains the separate
+    provider-admission path.
 
     When ``recursive_stdlib=True`` (Issue 11.B.1), also pulls in any
     pure-Python stdlib module that's transitively imported by the seed
@@ -761,6 +814,11 @@ def _collect_multi_source_relative_closure(
     if entry_module in ordered_mods:
         script = ordered_mods.index(entry_module)
     script_dir = _script_search_dir(queue[script][0], queue[script][1]) if queue else None
+    # A plain script's directory holds the modules its program owns; an entry
+    # inside a package keeps the package's own rules below.
+    program_dir = ""
+    if queue and "." not in queue[script][1]:
+        program_dir = str(os.path.dirname(queue[script][0]))
     queue_i = 0
     while queue_i < len(queue):
         src_path, mod_name = queue[queue_i]
@@ -812,6 +870,10 @@ def _collect_multi_source_relative_closure(
                 consumed_unsafe_imports=consumed_unsafe_imports,
             )
         )
+        if program_dir:
+            targets.extend(
+                _program_function_import_targets(program_dir, src_path, mod_name, source)
+            )
         for target_src, target_mod in targets:
             if target_mod in seen:
                 continue
