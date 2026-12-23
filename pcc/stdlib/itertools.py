@@ -1,8 +1,4 @@
-"""pcc.stdlib.itertools — narrow ``itertools`` replacement.
-
-Scope matches pcc's own usage: chain, repeat, islice, product,
-groupby, count.
-"""
+"""pcc.stdlib.itertools: the functions of ``itertools`` as generators."""
 from __future__ import annotations
 
 
@@ -160,9 +156,105 @@ def zip_longest(*iterables, fillvalue=None):
             yield tuple(row)
 
 
+def _tee_branch(iterator, link):
+    while True:
+        if link[1] is None:
+            try:
+                link[0] = next(iterator)
+            except StopIteration:
+                return
+            link[1] = [None, None]
+        value, link = link
+        yield value
+
+
 def tee(iterable, n=2):
-    data = list(iterable)
-    return tuple(iter(data) for _ in range(n))
+    if n < 0:
+        raise ValueError("n cannot be negative")
+    iterator = iter(iterable)
+    # Links of [value, next link]: the branches fill them as they go, and a
+    # link that every branch has passed is released.
+    first = [None, None]
+    return tuple([_tee_branch(iterator, first) for _ in range(n)])
+
+
+def pairwise(iterable):
+    iterator = iter(iterable)
+    try:
+        previous = next(iterator)
+    except StopIteration:
+        return
+    for item in iterator:
+        yield (previous, item)
+        previous = item
+
+
+def batched(iterable, n, *, strict=False):
+    if n < 1:
+        raise ValueError("n must be at least one")
+    return _batches(iter(iterable), n, strict)
+
+
+def _batches(iterator, n, strict):
+    batch = []
+    for item in iterator:
+        batch.append(item)
+        if len(batch) == n:
+            yield tuple(batch)
+            batch = []
+    if batch:
+        if strict:
+            raise ValueError("batched(): incomplete batch")
+        yield tuple(batch)
+
+
+def cycle(iterable):
+    saved = []
+    for item in iterable:
+        yield item
+        saved.append(item)
+    while saved:
+        for item in saved:
+            yield item
+
+
+def filterfalse(function, iterable):
+    for item in iterable:
+        if not (item if function is None else function(item)):
+            yield item
+
+
+def combinations(iterable, r):
+    if r < 0:
+        raise ValueError("r cannot be negative")
+    return _combinations(tuple(iterable), r, 1)
+
+
+def combinations_with_replacement(iterable, r):
+    if r < 0:
+        raise ValueError("r cannot be negative")
+    return _combinations(tuple(iterable), r, 0)
+
+
+def _combinations(pool, r, step):
+    """Index tuples in lexicographic order, each index at least ``step`` past
+    the one before it."""
+    n = len(pool)
+    if r and n < (r if step else 1):
+        return
+    indices = [i * step for i in range(r)]
+    while True:
+        yield tuple([pool[i] for i in indices])
+        i = r - 1
+        while i >= 0 and indices[i] == n - 1 - (r - 1 - i) * step:
+            i -= 1
+        if i < 0:
+            return
+        value = indices[i] + 1
+        while i < r:
+            indices[i] = value
+            value += step
+            i += 1
 
 
 def permutations(iterable, r=None):

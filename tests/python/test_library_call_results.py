@@ -1,5 +1,6 @@
 """Results of library calls and nested powers used directly as operands, against CPython."""
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -90,9 +91,20 @@ def augmented():
 print(augmented())
 '''
 
+PROGRAMS = {
+    "dedent": DEDENT,
+    "reduce": REDUCE,
+    "power": POWER,
+}
+for _name in ("operator_module", "itertools", "generator_expression", "file_classes", "text_conversion",
+              "dict_view_comparison", "locals", "container_mixins", "number_tower", "number_registration",
+              "method_value", "code_type", "builtins_module", "secrets", "abc_module",
+              "inspect_signature", "functools_partial", "zip_writing", "exit_stack", "percent_number", "handled_in_exit"):
+    PROGRAMS[_name] = (Path(__file__).parent / (_name + "_program.py")).read_text()
+
 
 @pytest.mark.integration
-@pytest.mark.parametrize("program", (DEDENT, REDUCE, POWER), ids=("dedent", "reduce", "power"))
+@pytest.mark.parametrize("program", list(PROGRAMS.values()), ids=list(PROGRAMS))
 def test_results_match_cpython(tmp_path, program, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

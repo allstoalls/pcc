@@ -11,12 +11,22 @@ from __future__ import annotations
 import builtins
 import codecs
 
+from pcc.extern import c_int64, c_obj, extern
+
 SEEK_SET = 0
 SEEK_CUR = 1
 SEEK_END = 2
 DEFAULT_BUFFER_SIZE = 131072
 
 open = builtins.open
+
+# The classes of the binary files ``open`` makes, numbered as
+# py_file_type_kind does. An unbuffered file is a BufferedReader or
+# BufferedWriter too.
+_file_class = extern("py_file_type_class", (c_int64,), c_obj)
+BufferedReader = _file_class(1)
+BufferedWriter = _file_class(2)
+BufferedRandom = _file_class(3)
 
 
 class UnsupportedOperation(OSError, ValueError):
@@ -40,6 +50,15 @@ class RawIOBase(IOBase):
 
 class BufferedIOBase(IOBase):
     pass
+
+
+class FileIO(RawIOBase):
+    """``FileIO(name, mode)`` opens an unbuffered binary file."""
+
+    def __new__(cls, file, mode="r", closefd=True, opener=None):
+        if "b" not in mode:
+            mode += "b"
+        return builtins.open(file, mode, 0, None, None, None, closefd, opener)
 
 
 class TextIOBase(IOBase):

@@ -12,9 +12,14 @@ imports under CPython is not support.
 from __future__ import annotations
 
 
-def dedent(text: str) -> str:
+def dedent(text) -> str:
     """Remove the longest common leading whitespace from every non-blank line."""
-    lines = text.split("\n")
+    if not isinstance(text, str):
+        raise TypeError(f"expected str object, not {type(text).__qualname__!r}")
+    return _dedent_lines(text.split("\n"))
+
+
+def _dedent_lines(lines: list[str]) -> str:
     margin = None
     for line in lines:
         stripped = line.lstrip()

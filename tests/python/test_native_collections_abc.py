@@ -20,9 +20,8 @@ def test_collections_abc_mapping_surface_no_libpython(tmp_path):
         "        return len(self.data)\n"
         "values = Values()\n"
         "print(values.get('a'), values.get('z', 9))\n"
-        "print(values.keys())\n"
-        "print(values.items())\n"
-        "print(values.values())\n"
+        "for view in (values.keys(), values.items(), values.values()):\n"
+        "    print(type(view).__name__, len(view), list(view))\n"
         "print(Callable.__name__, Collection.__name__, Iterator.__name__, Sequence.__name__)\n",
         encoding="utf-8",
     )
@@ -53,9 +52,9 @@ def test_collections_abc_mapping_surface_no_libpython(tmp_path):
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == [
         "1 9",
-        "['a', 'b']",
-        "[('a', 1), ('b', 2)]",
-        "[1, 2]",
+        "KeysView 2 ['a', 'b']",
+        "ItemsView 2 [('a', 1), ('b', 2)]",
+        "ValuesView 2 [1, 2]",
         "Callable Collection Iterator Sequence",
     ]
 

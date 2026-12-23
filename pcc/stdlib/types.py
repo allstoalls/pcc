@@ -7,6 +7,7 @@ as ModuleType / FunctionType without doing CPython-specific introspection.
 """
 from __future__ import annotations
 
+import operator
 import sys
 
 from pcc.extern import c_int64, c_obj, c_str, c_void, extern
@@ -141,13 +142,76 @@ ModuleTypeType = ModuleType
 GeneratorType = type((x for x in ()))
 CoroutineType = object
 AsyncGeneratorType = object
-CodeType = object
+CodeType = type((lambda: None).__code__)
 FrameType = object
 TracebackType = object
 CellType = object
 NoneType = type(None)
 NotImplementedType = type(NotImplemented)
 EllipsisType = type(Ellipsis)
+
+
+_CODE_FIELDS = (
+    "co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_nlocals", "co_stacksize", "co_flags", "co_code",
+    "co_consts", "co_names", "co_varnames", "co_filename", "co_name", "co_qualname", "co_firstlineno",
+    "co_linetable", "co_exceptiontable", "co_freevars", "co_cellvars",
+)
+_CODE_INTEGERS = ("argcount", "posonlyargcount", "kwonlyargcount", "nlocals", "stacksize", "flags", "firstlineno")
+
+
+def _code_argument_error(position, expected, value):
+    shown = "None" if value is None else type(value).__name__
+    return TypeError("code() argument " + str(position) + " must be " + expected + ", not " + shown)
+
+
+def _code_new(cls, argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags, codestring, constants,
+              names, varnames, filename, name, qualname, firstlineno, linetable, exceptiontable,
+              freevars=(), cellvars=(), /):
+    """A code object that describes a function compiled elsewhere: extension
+    modules make one for each of their functions. It cannot be executed."""
+    values = (argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags, codestring, constants, names,
+              varnames, filename, name, qualname, firstlineno, linetable, exceptiontable, freevars, cellvars)
+    code = object.__new__(cls)
+    for index, field in enumerate(_CODE_FIELDS):
+        value = values[index]
+        if field[3:] in _CODE_INTEGERS:
+            value = operator.index(value)
+            if value < -2147483648 or value > 2147483647:
+                raise OverflowError("Python int too large to convert to C int")
+        elif field in ("co_filename", "co_name", "co_qualname"):
+            if not isinstance(value, str):
+                raise _code_argument_error(index + 1, "str", value)
+        elif field in ("co_code", "co_linetable", "co_exceptiontable"):
+            if not isinstance(value, bytes):
+                raise _code_argument_error(index + 1, "bytes", value)
+        elif not isinstance(value, tuple):
+            raise _code_argument_error(index + 1, "tuple", value)
+        setattr(code, field, value)
+    for field in ("argcount", "posonlyargcount", "kwonlyargcount", "nlocals"):
+        if getattr(code, "co_" + field) < 0:
+            raise ValueError("code: " + field + " must not be negative")
+    return code
+
+
+def _code_replace(self, /, **changes):
+    """A copy of the code object with new values for the given fields."""
+    for field in changes:
+        if field not in _CODE_FIELDS:
+            raise TypeError("replace() got an unexpected keyword argument '" + field + "'")
+    code = object.__new__(type(self))
+    for field in _CODE_FIELDS:
+        if field in changes:
+            setattr(code, field, changes[field])
+        elif hasattr(self, field):
+            setattr(code, field, getattr(self, field))
+    return code
+
+
+if sys.implementation.name == "pcc":
+    _set_class_attribute(CodeType, "__new__", staticmethod(_code_new))
+    _add_class_method(CodeType, "__new__", _code_new)
+    _set_class_attribute(CodeType, "replace", _code_replace)
+    _add_class_method(CodeType, "replace", _code_replace)
 
 
 def _type_repr(obj):

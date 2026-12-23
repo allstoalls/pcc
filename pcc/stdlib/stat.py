@@ -71,3 +71,19 @@ def S_ISLNK(mode: int) -> bool:
 
 def S_ISSOCK(mode: int) -> bool:
     return S_IFMT(mode) == S_IFSOCK
+
+
+def filemode(mode: int) -> str:
+    """The ``ls -l`` form of a file's type and permissions: -rwxrwxrwx."""
+    kinds = {S_IFLNK: "l", S_IFSOCK: "s", S_IFREG: "-", S_IFBLK: "b",
+             S_IFDIR: "d", S_IFCHR: "c", S_IFIFO: "p"}
+    text = kinds.get(S_IFMT(mode), "?")
+    for shift, special, mark in ((6, S_ISUID, "s"), (3, S_ISGID, "s"), (0, S_ISVTX, "t")):
+        bits = mode >> shift
+        text += "r" if bits & 4 else "-"
+        text += "w" if bits & 2 else "-"
+        if mode & special:
+            text += mark if bits & 1 else mark.upper()
+        else:
+            text += "x" if bits & 1 else "-"
+    return text
