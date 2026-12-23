@@ -46,6 +46,16 @@ async def main(scale):
         print("gen", x)
     gen = (await double(x) for x in range(3))
     print(type(gen).__name__, [x async for x in gen])
+    gen = ([y async for y in ticks(x)] for x in range(3))
+    print(type(gen).__name__, [x async for x in gen])
+    gen = ((x, y) for x in range(2) async for y in ticks(x + 1))
+    print(type(gen).__name__, [pair async for pair in gen])
+    gen = (x + 1 for x in [await double(1), await double(2)])
+    print(type(gen).__name__, list(gen))
+    gen = (x for x in [y async for y in ticks(3)] if x)
+    print(type(gen).__name__, list(gen))
+    gen = ((y async for y in ticks(x)) for x in range(2))
+    print(type(gen).__name__, [[y async for y in inner] for inner in gen])
     functions = [lambda: x async for x in ticks(3)]
     print([f() for f in functions])
     if [x async for x in ticks(2)] == [0, 1] and (last := [x async for x in ticks(1)]):

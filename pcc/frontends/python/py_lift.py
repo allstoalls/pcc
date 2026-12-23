@@ -1324,10 +1324,9 @@ class _Lifter:
         # ``consumed`` says that the code around a generator expression reads
         # all of its values at once and never sees the generator.
         if e.kind == "gen" and not consumed and self.generator_functions is not None:
-            escapes = self.scope_escapes
             functions = list(self.generator_functions)
             generator = self._generator_call(e)
-            if self.scope_escapes == escapes:
+            if generator is not None:
                 return generator
             self.generator_functions = functions
         enclosing_functions = self.generator_functions
@@ -1336,8 +1335,8 @@ class _Lifter:
         self.generator_functions = enclosing_functions
         return result
 
-    def _generator_call(self, e: pp._Comp) -> pa.Call:
-        """A generator expression as the call of a generator function.
+    def _generator_call(self, e: pp._Comp) -> Optional[pa.Call]:
+        """A generator expression as the call of a generator function, or None.
 
         ``(elt for x in xs if cond)`` is ``<genexpr>(iter(xs))`` with
 
@@ -1348,9 +1347,13 @@ class _Lifter:
 
         placed in front of the statement. As in Python the first iterable is
         evaluated at once and everything else while the generator runs. A
-        walrus binds in the enclosing function and an await makes the
-        generator asynchronous: _e_Comp keeps the loop for those.
+        walrus binds in the enclosing function, and an await or ``async for``
+        makes the generator asynchronous: _e_Comp keeps the loop for those,
+        which lower_async_generators turns into a function.
         """
+        for clause in e.generators:
+            if _is_async_iterable(clause[1]):
+                return None
         span = self._espan(e)
         self.generator_count += 1
         name = "__pcc_genexpr" + str(self.generator_count) + "__"
@@ -1359,8 +1362,11 @@ class _Lifter:
             builtin_callee=True,
         )
         enclosing_functions = self.generator_functions
+        escapes = self.scope_escapes
         body = self._generator_clauses(e, 0, name + "iterator")
         self.generator_functions = enclosing_functions
+        if self.scope_escapes != escapes:
+            return None
         self.generator_functions.append(
             pa.FuncDef(
                 span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
@@ -1432,8 +1438,10 @@ class _Lifter:
         for gen in e.generators:
             target = gen[0]
             it = gen[1]
-            if type(it) is pp._Call and type(it.func) is pp._Name and it.func.ident == "__async_iter__":
+            if _is_async_iterable(it):
                 self.uses_async = True
+                if e.kind != "gen":
+                    self.scope_escapes += 1  # it is awaited in this scope
             ifs = gen[2]
             # The first iterable is evaluated in the enclosing scope.
             if not gens:
@@ -1501,6 +1509,11 @@ _CONSUMING_BUILTINS = frozenset((
     "sorted", "sum", "tuple",
 ))
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
+
+
+def _is_async_iterable(node) -> bool:
+    """Whether the parser marked a comprehension's iterable as ``async for``."""
+    return type(node) is pp._Call and type(node.func) is pp._Name and node.func.ident == "__async_iter__"
 
 
 def _consumes_its_iterable(func) -> bool:
