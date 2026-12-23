@@ -295,6 +295,46 @@ def test_cycle_collects_self_referential_list(tmp_path):
     assert result.stdout.strip().split("\n") == ["True", "True"]
 
 
+def test_a_dead_class_gets_back_the_counts_of_cleared_references(tmp_path):
+    """The collection frees no class itself, so a cleared list entry or closure cell must release it."""
+    result = _compile_and_run(tmp_path, """
+        import gc
+        from pcc.extern import extern, c_int32, c_int64
+
+        pcc_gc_get_count = extern('py_gc_get_count', (c_int32,), c_int64)
+
+        def in_a_list():
+            class C:
+                pass
+            box = [C]
+            box.append(box)
+            C.box = box
+
+        def in_its_method():
+            class D:
+                def own(self):
+                    return __class__
+            d = D()
+            d.me = d
+
+        def main() -> None:
+            in_a_list()
+            in_its_method()
+            gc.collect()
+            baseline = pcc_gc_get_count(0)
+            for _ in range(50):
+                in_a_list()
+                in_its_method()
+            gc.collect()
+            print(pcc_gc_get_count(0) - baseline)
+
+        if __name__ == "__main__":
+            main()
+        """)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "0"
+
+
 def test_cycle_collector_keeps_reachable_cycle(tmp_path):
     result = _compile_and_run(tmp_path, """
         import gc

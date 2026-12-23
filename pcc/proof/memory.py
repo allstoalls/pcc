@@ -455,3 +455,25 @@ def visit_slots(action: Fn[Memory, Ptr, Int, Out[Unit]], m: Memory, slots: List[
             return Done(m, Tt())
         case Cons(Field(place, role), rest):
             return bind(action(m)(place)(role), lambda after: lambda _: visit_slots(action, after, rest))
+
+
+def end_owned(m: Memory, slot: Ptr) -> Out[Unit]:
+    return bind(load_ptr(m, slot, 0), lambda m: lambda child: Done(m, Tt()) if is_null(child) or is_tagged(child) else Fault())
+
+
+def end_base(m: Memory, slot: Ptr) -> Out[Unit]:
+    return bind(load_ptr(m, slot, 0), lambda m: lambda child: Done(m, Tt()) if is_null(child) or is_tagged(child) else release(m, child))
+
+
+def end_slot(m: Memory, slot: Ptr, role: Int) -> Out[Unit]:
+    """What a deallocator does with one slot. An owned one must be empty by then."""
+    return end_owned(m, slot) if role == nonneg(1) else (end_base(m, slot) if role == nonneg(2) else Done(m, Tt()))
+
+
+def dispose(w: World, m: Memory, p: Ptr) -> Out[Unit]:
+    """The deallocator of a dead object whose owned slots are clear: its class loses a count and its block ends.
+
+    Other blocks that belong to the object, such as the entries of a list,
+    keep their cells here.
+    """
+    return bind(visit_slots(lambda m: lambda slot: lambda role: end_slot(m, slot, role), m, w.slots_of(p)), lambda m: lambda _: free(m, p))

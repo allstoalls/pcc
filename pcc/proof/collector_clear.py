@@ -14,7 +14,7 @@ from pcc.proof.collector_ground import (
 )
 from pcc.proof.collector_hold import (
     Spread, SpreadBlank, SpreadEnd, SpreadGone, SpreadObject, both_false, left_false, link_now, names_object, over, own_now, state_now,
-    tests_gone, tests_node,
+    tests_gone, tests_node, thing_of,
 )
 from pcc.proof.collector_refinement import (
     Index, Indexed, Layout, branch, covered, chosen, in_collection_result, look, one_if, otherwise, reads_count, reads_flags, reads_ptr,
@@ -34,6 +34,11 @@ from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, li
 def dead(k: Layout, active: Flags, g: Fn[Nat, Flags], v: Nat) -> Bool:
     """The verdict covers the object and left it without a mark."""
     return covered(k, active, g, v) and unmarked(g(v))
+
+
+def frees(k: Layout, active: Flags, g: Fn[Nat, Flags], kind: Fn[Nat, Int], v: Nat) -> Bool:
+    """The collection frees the object itself. A dead class dies by its count instead."""
+    return dead(k, active, g, v) and not (kind(v) == nonneg(10))
 
 
 # -- the test for a dead child -----------------------------------------------
@@ -369,13 +374,45 @@ def can_pay(d: Fn[Nat, Bool], counts: Fn[Nat, Nat], c: Nat, rest: List[Nat], pay
 
 # -- one slot ----------------------------------------------------------------
 
+def inner_verdict(m: Memory, c: Nat, d: Bool, n: Int, tag: Eq[m.heap(c)(8), Count(n)]) -> Eq[
+    bind(load_number(m, At(c, 0), 8), lambda m: lambda tag: Done(m, not (tag == nonneg(10)))) if not (one_if(d) == nonneg(0))
+    else Done(m, False),
+    Done(m, d and not (n == nonneg(10))),
+]:
+    match d:
+        case False:
+            return Refl()
+        case True:
+            return step(reads_count(m, At(c, 0), 8, n, tag), Refl())
+
+
 def let_go(w: World, m: Memory, child: Ptr) -> Out[Unit]:
     """What the source does with the object that a cleared slot named."""
     return Done(m, Tt()) if is_null(child) or is_tagged(child) else bind(
-        pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t: (
-            Done(m, Tt()) if not (t == nonneg(0)) else bind(release(m, child), lambda m: lambda _: Done(m, Tt()))
+        pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t: bind(
+            bind(load_number(m, child, 8), lambda m: lambda tag: Done(m, not (tag == nonneg(10)))) if not (t == nonneg(0))
+            else Done(m, False),
+            lambda m: lambda b: Done(m, Tt()) if b else bind(release(m, child), lambda m: lambda _: Done(m, Tt())),
         )
     )
+
+
+def by_answer(
+    m: Memory, p: Ptr, a: Bool, b: Bool, end: Out[Unit], e: Eq[a, b],
+    rest: Eq[Done(m, Tt()) if b else bind(release(m, p), lambda m: lambda _: Done(m, Tt())), end],
+) -> Eq[Done(m, Tt()) if a else bind(release(m, p), lambda m: lambda _: Done(m, Tt())), end]:
+    match e:
+        case Refl():
+            return rest
+
+
+def then_goes(
+    w: World, m: Memory, c: Nat, d: Bool, n: Int, b: Bool, end: Out[Unit],
+    test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))], tag: Eq[m.heap(c)(8), Count(n)],
+    e: Eq[d and not (n == nonneg(10)), b],
+    rest: Eq[Done(m, Tt()) if b else bind(release(m, At(c, 0)), lambda m: lambda _: Done(m, Tt())), end],
+) -> Eq[let_go(w, m, At(c, 0)), end]:
+    return step(test, step(inner_verdict(m, c, d, n, tag), by_answer(m, At(c, 0), d and not (n == nonneg(10)), b, end, e, rest)))
 
 
 def releases(m: Memory, c: Nat, n: Nat, e: Eq[m.heap(c)(0), Count(nonneg(n))], some: Eq[0 < n, True]) -> Eq[
@@ -389,16 +426,21 @@ def releases(m: Memory, c: Nat, n: Nat, e: Eq[m.heap(c)(0), Count(nonneg(n))], s
 
 
 def lets_live(
-    w: World, m: Memory, c: Nat, n: Nat, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, nonneg(0))],
-    e: Eq[m.heap(c)(0), Count(nonneg(n))], some: Eq[0 < n, True],
+    w: World, m: Memory, c: Nat, n: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
+    kind: Eq[m.heap(c)(8), Count(tag)], stays: Eq[d and not (tag == nonneg(10)), False], e: Eq[m.heap(c)(0), Count(nonneg(n))],
+    some: Eq[0 < n, True],
 ) -> Eq[let_go(w, m, At(c, 0)), Done(put(m, At(c, 0), 0, Count(nonneg(monus(n, 1)))), Tt())]:
-    return step(test, step(releases(m, c, n, e, some), Refl()))
+    return then_goes(
+        w, m, c, d, tag, False, Done(put(m, At(c, 0), 0, Count(nonneg(monus(n, 1)))), Tt()), test, kind, stays,
+        step(releases(m, c, n, e, some), Refl()),
+    )
 
 
-def lets_dead(w: World, m: Memory, c: Nat, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, nonneg(1))]) -> Eq[
-    let_go(w, m, At(c, 0)), Done(m, Tt())
-]:
-    return step(test, Refl())
+def lets_dead(
+    w: World, m: Memory, c: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
+    kind: Eq[m.heap(c)(8), Count(tag)], goes: Eq[d and not (tag == nonneg(10)), True],
+) -> Eq[let_go(w, m, At(c, 0)), Done(m, Tt())]:
+    return then_goes(w, m, c, d, tag, True, Done(m, Tt()), test, kind, goes, Refl())
 
 
 def stores_link(m: Memory, b: Nat, o: Nat, p: Ptr, q: Ptr, e: Eq[m.heap(b)(o), Link(p)]) -> Eq[
@@ -458,6 +500,45 @@ def waits(
     return link_now(cut(s, done), g, counts, m, b, o, Link(q), kept, slot_free(s, done, b, o, apart, here, fresh), word)
 
 
+def cut_free(s: Ground, done: Fn[Nat, Nat, Bool], b: Nat, o: Nat, e: Eq[touched(s, b, o), False]) -> Eq[
+    touched(cut(s, done), b, o), False
+]:
+    return both_false(
+        s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or (s.spot(b)(o) and done(b)(o)),
+        head_false(s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e),
+        both_false(
+            s.thing(b) and o == 0, s.spot(b)(o) and done(b)(o),
+            head_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
+                s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e
+            )),
+            left_false(s.spot(b)(o), done(b)(o), rest_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
+                s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e
+            ))),
+        ),
+    )
+
+
+class Tagged[s: Ground, kind: Fn[Nat, Int]](Data):
+    """The type tag of each object, which the disposal reads and never changes."""
+
+
+@dataclass(frozen=True)
+class Tags[s: Ground, kind: Fn[Nat, Int]](Tagged[s, kind]):
+    word: Pi[Nat, lambda v: Fn[Eq[s.thing(v), True], Eq[s.base.heap(v)(8), Count(kind(v))]]]
+    bare: Pi[Nat, lambda v: Fn[Eq[s.thing(v), True], Eq[touched(s, v, 8), False]]]
+
+
+def tag_now(
+    s: Ground, done: Fn[Nat, Nat, Bool], g: Fn[Nat, Flags], kind: Fn[Nat, Int], counts: Fn[Nat, Nat], m: Memory, c: Nat,
+    kept: Kept[cut(s, done), g, counts, m], tags: Tagged[s, kind], thing: Eq[s.thing(c), True],
+) -> Eq[m.heap(c)(8), Count(kind(c))]:
+    match tags:
+        case Tags(word, bare):
+            return link_now(
+                cut(s, done), g, counts, m, c, 8, Count(kind(c)), kept, cut_free(s, done, c, 8, bare(c)(thing)), word(c)(thing)
+            )
+
+
 def dead_child(
     s: Ground, done: Fn[Nat, Nat, Bool], active: Flags, g: Fn[Nat, Flags], counts: Fn[Nat, Nat], m: Memory, c: Nat,
     apart: Parted[s], kept: Kept[cut(s, done), g, counts, m], subset: Eq[s.base.globals(0), State(active)],
@@ -468,70 +549,73 @@ def dead_child(
 
 
 def clears_slots(
-    s: Ground, done: Fn[Nat, Nat, Bool], end: Fn[Nat, Nat, Bool], active: Flags, g: Fn[Nat, Flags], counts: Fn[Nat, Nat], m: Memory,
+    s: Ground, done: Fn[Nat, Nat, Bool], end: Fn[Nat, Nat, Bool], active: Flags, g: Fn[Nat, Flags], kind: Fn[Nat, Int], counts: Fn[Nat, Nat], m: Memory,
     slots: List[Slot], kids: List[Nat], apart: Parted[s], kept: Kept[cut(s, done), g, counts, m],
-    subset: Eq[s.base.globals(0), State(active)], cuts: Cuts[s, done, slots, kids, end],
-    pays: Pays(lambda v: dead(s.k, active, g, v), counts, kids),
-) -> Cleared[s, end, g, drop(lambda v: dead(s.k, active, g, v), counts, kids), clear_all(s.w, m, slots)]:
+    subset: Eq[s.base.globals(0), State(active)], tags: Tagged[s, kind], cuts: Cuts[s, done, slots, kids, end],
+    pays: Pays(lambda v: frees(s.k, active, g, kind, v), counts, kids),
+) -> Cleared[s, end, g, drop(lambda v: frees(s.k, active, g, kind, v), counts, kids), clear_all(s.w, m, slots)]:
     match slots, cuts:
         case (Nil(), CutEnd()):
             return Clears(m, Refl(), kept)
         case (Cons(Field(place, role), rest), CutOther(other, more)):
             return clears_first(
-                s, end, g, drop(lambda v: dead(s.k, active, g, v), counts, kids),
-                drop(lambda v: dead(s.k, active, g, v), counts, kids), clear_all(s.w, m, Cons(Field(place, role), rest)),
+                s, end, g, drop(lambda v: frees(s.k, active, g, kind, v), counts, kids),
+                drop(lambda v: frees(s.k, active, g, kind, v), counts, kids), clear_all(s.w, m, Cons(Field(place, role), rest)),
                 clear_all(s.w, m, rest), step(slot_stays(s.w, m, place, role, other), Refl()), Refl(),
-                clears_slots(s, done, end, active, g, counts, m, rest, kids, apart, kept, subset, more, pays),
+                clears_slots(s, done, end, active, g, kind, counts, m, rest, kids, apart, kept, subset, tags, more, pays),
             )
         case (Cons(Field(At(b, o), role), rest), CutPlain(q, owned, here, fresh, word, plain, more)):
             return clears_first(
-                s, end, g, drop(lambda v: dead(s.k, active, g, v), counts, kids),
-                drop(lambda v: dead(s.k, active, g, v), counts, kids), clear_all(s.w, m, Cons(Field(At(b, o), role), rest)),
+                s, end, g, drop(lambda v: frees(s.k, active, g, kind, v), counts, kids),
+                drop(lambda v: frees(s.k, active, g, kind, v), counts, kids), clear_all(s.w, m, Cons(Field(At(b, o), role), rest)),
                 clear_all(s.w, put(m, At(b, o), 0, Link(Null())), rest),
                 step(slot_goes(
                     s.w, m, b, o, role, q, put(m, At(b, o), 0, Link(Null())), owned,
                     waits(s, done, g, counts, m, b, o, q, apart, kept, here, fresh, word), branch(plain, Refl()),
                 ), Refl()), Refl(),
                 clears_slots(
-                    s, plus(done, b, o), end, active, g, counts, put(m, At(b, o), 0, Link(Null())), rest, kids, apart,
-                    cleared(s, done, g, counts, m, b, o, apart, kept, here, fresh), subset, more, pays,
+                    s, plus(done, b, o), end, active, g, kind, counts, put(m, At(b, o), 0, Link(Null())), rest, kids, apart,
+                    cleared(s, done, g, counts, m, b, o, apart, kept, here, fresh), subset, tags, more, pays,
                 ),
             )
         case (Cons(Field(At(b, o), role), rest), CutChild(owned, here, fresh, word, thing, more)):
             match kids:
                 case Cons(c, others):
-                    match look(dead(s.k, active, g, c)), cleared(s, done, g, counts, m, b, o, apart, kept, here, fresh):
+                    match look(frees(s.k, active, g, kind, c)), cleared(s, done, g, counts, m, b, o, apart, kept, here, fresh):
                         case (Inl(gone), Keeps(states, counted, same, names, next, empty)):
                             return clears_first(
-                                s, end, g, drop(lambda v: dead(s.k, active, g, v), counts, Cons(c, others)),
-                                drop(lambda v: dead(s.k, active, g, v), counts, others),
+                                s, end, g, drop(lambda v: frees(s.k, active, g, kind, v), counts, Cons(c, others)),
+                                drop(lambda v: frees(s.k, active, g, kind, v), counts, others),
                                 clear_all(s.w, m, Cons(Field(At(b, o), role), rest)),
                                 clear_all(s.w, put(m, At(b, o), 0, Link(Null())), rest),
                                 step(slot_goes(
                                     s.w, m, b, o, role, At(c, 0), put(m, At(b, o), 0, Link(Null())), owned,
                                     waits(s, done, g, counts, m, b, o, At(c, 0), apart, kept, here, fresh, word),
-                                    lets_dead(s.w, put(m, At(b, o), 0, Link(Null())), c, trans(
-                                        dead_child(
+                                    lets_dead(
+                                        s.w, put(m, At(b, o), 0, Link(Null())), c, dead(s.k, active, g, c), kind(c), dead_child(
                                             s, plus(done, b, o), active, g, counts, put(m, At(b, o), 0, Link(Null())), c, apart,
                                             Keeps(states, counted, same, names, next, empty), subset,
                                         ),
-                                        cong(lambda x: Done(put(m, At(b, o), 0, Link(Null())), one_if(x)), gone),
-                                    )),
+                                        tag_now(
+                                            s, plus(done, b, o), g, kind, counts, put(m, At(b, o), 0, Link(Null())), c,
+                                            Keeps(states, counted, same, names, next, empty), tags, thing,
+                                        ), gone,
+                                    ),
                                 ), Refl()),
-                                cong(lambda f: drop(lambda v: dead(s.k, active, g, v), f, others), spends_dead(lambda v: dead(s.k, active, g, v), counts, c, gone)),
+                                cong(lambda f: drop(lambda v: frees(s.k, active, g, kind, v), f, others), spends_dead(lambda v: frees(s.k, active, g, kind, v), counts, c, gone)),
                                 clears_slots(
-                                    s, plus(done, b, o), end, active, g, counts, put(m, At(b, o), 0, Link(Null())), rest,
-                                    others, apart, Keeps(states, counted, same, names, next, empty), subset, more,
+                                    s, plus(done, b, o), end, active, g, kind, counts, put(m, At(b, o), 0, Link(Null())), rest,
+                                    others, apart, Keeps(states, counted, same, names, next, empty), subset, tags, more,
                                     subst(
-                                        lambda f: Pays(lambda v: dead(s.k, active, g, v), f, others), spends_dead(lambda v: dead(s.k, active, g, v), counts, c, gone),
-                                        pays_next(lambda v: dead(s.k, active, g, v), counts, c, others, pays),
+                                        lambda f: Pays(lambda v: frees(s.k, active, g, kind, v), f, others), spends_dead(lambda v: frees(s.k, active, g, kind, v), counts, c, gone),
+                                        pays_next(lambda v: frees(s.k, active, g, kind, v), counts, c, others, pays),
                                     ),
                                 ),
                             )
                         case (Inr(live), Keeps(states, counted, same, names, next, empty)):
                             return clears_first(
-                                s, end, g, drop(lambda v: dead(s.k, active, g, v), counts, Cons(c, others)),
-                                drop(lambda v: dead(s.k, active, g, v), at(c, monus(counts(c), 1), counts), others),
+                                s, end, g, drop(lambda v: frees(s.k, active, g, kind, v), counts, Cons(c, others)),
+                                drop(lambda v: frees(s.k, active, g, kind, v), at(c, monus(counts(c), 1), counts), others),
                                 clear_all(s.w, m, Cons(Field(At(b, o), role), rest)),
                                 clear_all(
                                     s.w,
@@ -542,32 +626,32 @@ def clears_slots(
                                     put(put(m, At(b, o), 0, Link(Null())), At(c, 0), 0, Count(nonneg(monus(counts(c), 1)))), owned,
                                     waits(s, done, g, counts, m, b, o, At(c, 0), apart, kept, here, fresh, word),
                                     lets_live(
-                                        s.w, put(m, At(b, o), 0, Link(Null())), c, counts(c),
-                                        trans(
-                                            dead_child(
-                                                s, plus(done, b, o), active, g, counts, put(m, At(b, o), 0, Link(Null())), c,
-                                                apart, Keeps(states, counted, same, names, next, empty), subset,
-                                            ),
-                                            cong(lambda x: Done(put(m, At(b, o), 0, Link(Null())), one_if(x)), live),
+                                        s.w, put(m, At(b, o), 0, Link(Null())), c, counts(c), dead(s.k, active, g, c), kind(c), dead_child(
+                                            s, plus(done, b, o), active, g, counts, put(m, At(b, o), 0, Link(Null())), c, apart,
+                                            Keeps(states, counted, same, names, next, empty), subset,
                                         ),
+                                        tag_now(
+                                            s, plus(done, b, o), g, kind, counts, put(m, At(b, o), 0, Link(Null())), c,
+                                            Keeps(states, counted, same, names, next, empty), tags, thing,
+                                        ), live,
                                         counted(c)(thing), can_pay(
-                                            lambda v: dead(s.k, active, g, v), counts, c, others, pays, live
+                                            lambda v: frees(s.k, active, g, kind, v), counts, c, others, pays, live
                                         ),
                                     ),
                                 ), Refl()),
-                                cong(lambda f: drop(lambda v: dead(s.k, active, g, v), f, others), spends_live(lambda v: dead(s.k, active, g, v), counts, c, live)),
+                                cong(lambda f: drop(lambda v: frees(s.k, active, g, kind, v), f, others), spends_live(lambda v: frees(s.k, active, g, kind, v), counts, c, live)),
                                 clears_slots(
-                                    s, plus(done, b, o), end, active, g, at(c, monus(counts(c), 1), counts),
+                                    s, plus(done, b, o), end, active, g, kind, at(c, monus(counts(c), 1), counts),
                                     put(put(m, At(b, o), 0, Link(Null())), At(c, 0), 0, Count(nonneg(monus(counts(c), 1)))), rest,
                                     others, apart,
                                     recounted(
                                         cut(s, plus(done, b, o)), g, counts, put(m, At(b, o), 0, Link(Null())), c,
                                         monus(counts(c), 1), cut_apart(s, plus(done, b, o), apart), Keeps(states, counted, same, names, next, empty), thing,
                                     ),
-                                    subset, more,
+                                    subset, tags, more,
                                     subst(
-                                        lambda f: Pays(lambda v: dead(s.k, active, g, v), f, others), spends_live(lambda v: dead(s.k, active, g, v), counts, c, live),
-                                        pays_next(lambda v: dead(s.k, active, g, v), counts, c, others, pays),
+                                        lambda f: Pays(lambda v: frees(s.k, active, g, kind, v), f, others), spends_live(lambda v: frees(s.k, active, g, kind, v), counts, c, live),
+                                        pays_next(lambda v: frees(s.k, active, g, kind, v), counts, c, others, pays),
                                     ),
                                 ),
                             )
@@ -690,9 +774,6 @@ class ListsDead[
 ](Lists[s, refs, d, done, Cons(Just(u), rest), end]):
     gone: Eq[d(u), True]
     middle: Fn[Nat, Nat, Bool]
-    kind: Int
-    tag: Eq[s.base.heap(u)(8), Count(kind)]
-    plain: Eq[touched(s, u, 8), False]
     cuts: Cuts[s, done, s.w.slots_of(At(u, 0)), refs(u), middle]
     more: Lists[s, refs, d, middle, rest, end]
 
@@ -776,24 +857,6 @@ def clears_object(
     return branch(yes, step(owner, step(goes, Refl())))
 
 
-def cut_free(s: Ground, done: Fn[Nat, Nat, Bool], b: Nat, o: Nat, e: Eq[touched(s, b, o), False]) -> Eq[
-    touched(cut(s, done), b, o), False
-]:
-    return both_false(
-        s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or (s.spot(b)(o) and done(b)(o)),
-        head_false(s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e),
-        both_false(
-            s.thing(b) and o == 0, s.spot(b)(o) and done(b)(o),
-            head_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
-                s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e
-            )),
-            left_false(s.spot(b)(o), done(b)(o), rest_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
-                s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e
-            ))),
-        ),
-    )
-
-
 def spends_alike(d: Fn[Nat, Bool], e: Fn[Nat, Bool], counts: Fn[Nat, Nat], c: Nat, same: Eq[d(c), e(c)]) -> Eq[
     spends(d, counts, c), spends(e, counts, c)
 ]:
@@ -841,9 +904,10 @@ def test_washed(g: Fn[Nat, Flags], test: Fn[Nat, Bool], u: Nat, marks: Pi[Nat, l
 
 
 def gone_washed(
-    k: Layout, active: Flags, g: Fn[Nat, Flags], gone: Fn[Nat, Bool], u: Nat, dies: Pi[Nat, lambda v: Eq[dead(k, active, g, v), gone(v)]],
-) -> Pi[Nat, lambda v: Eq[dead(k, active, at(u, washed(g(u)), g), v), gone(v)]]:
-    return lambda v: trans(wash_alike(k, active, g, u)(v), dies(v))
+    k: Layout, active: Flags, g: Fn[Nat, Flags], kind: Fn[Nat, Int], gone: Fn[Nat, Bool], u: Nat,
+    dies: Pi[Nat, lambda v: Eq[frees(k, active, g, kind, v), gone(v)]],
+) -> Pi[Nat, lambda v: Eq[frees(k, active, at(u, washed(g(u)), g), kind, v), gone(v)]]:
+    return lambda v: trans(cong(lambda b: b and not (kind(v) == nonneg(10)), wash_alike(k, active, g, u)(v)), dies(v))
 
 
 def pays_alike(
@@ -866,12 +930,12 @@ def kids_dead(test: Fn[Nat, Bool], refs: Fn[Nat, List[Nat]], u: Nat, rest: List[
 
 
 def clears_batch(
-    s: Ground, done: Fn[Nat, Nat, Bool], end: Fn[Nat, Nat, Bool], active: Flags, g: Fn[Nat, Flags], counts: Fn[Nat, Nat], m: Memory, array: Nat,
+    s: Ground, done: Fn[Nat, Nat, Bool], end: Fn[Nat, Nat, Bool], active: Flags, g: Fn[Nat, Flags], kind: Fn[Nat, Int], counts: Fn[Nat, Nat], m: Memory, array: Nat,
     start: Nat, i: Nat, n: Nat, items: List[Maybe[Nat]], spare: Nat, refs: Fn[Nat, List[Nat]], test: Fn[Nat, Bool], gone: Fn[Nat, Bool],
     apart: Parted[s], desk: Pi[Nat, lambda o: Eq[touched(s, array, o), False]], cells: Spread[s, array, start, i, items],
     kept: Kept[cut(s, done), g, counts, m], lists: Lists[s, refs, test, done, items, end],
-    subset: Eq[s.base.globals(0), State(active)], marks: Pi[Nat, lambda v: Eq[unmarked(g(v)), test(v)]],
-    dies: Pi[Nat, lambda v: Eq[dead(s.k, active, g, v), gone(v)]], pays: Pays(gone, counts, kids_of(test, refs, items)),
+    subset: Eq[s.base.globals(0), State(active)], tags: Tagged[s, kind], marks: Pi[Nat, lambda v: Eq[unmarked(g(v)), test(v)]],
+    dies: Pi[Nat, lambda v: Eq[frees(s.k, active, g, kind, v), gone(v)]], pays: Pays(gone, counts, kids_of(test, refs, items)),
     size: Eq[n, i + length(items)],
 ) -> Cleared[
     s, end, over(lambda f: washed(f), g, items), drop(gone, counts, kids_of(test, refs, items)),
@@ -888,9 +952,9 @@ def clears_batch(
                 collect_clear_loop1(spare + suc(length(rest)), s.w, m, nonneg(n), At(array, start), nonneg(suc(i))),
                 branch(inside_array(i, n, length(rest), size), step(reads_ptr(m, At(array, start + i * 8), 0, Null(), link_now(cut(s, done), g, counts, m, array, start + i * 8, Link(Null()), kept, cut_free(s, done, array, start + i * 8, desk(start + i * 8)), word)), Refl())), Refl(),
                 clears_batch(
-                    s, done, end, active, g, counts,
+                    s, done, end, active, g, kind, counts,
                     m, array, start, suc(i), n, rest, spare, refs, test, gone, apart, desk, more,
-                    kept, later, subset, marks, dies,
+                    kept, later, subset, tags, marks, dies,
                     pays, next_size(i, n, length(rest), size),
                 ),
             )
@@ -904,9 +968,9 @@ def clears_batch(
                     step(names_object(m, b, Null(), reads_ptr(m, At(b, 0), 0, Null(), link_now(cut(s, done), g, counts, m, b, 0, Link(Null()), kept, cut_free(s, done, b, 0, free), empty))), step(tests_gone(m, b, reads_ptr(m, At(b, 0), 0, Null(), link_now(cut(s, done), g, counts, m, b, 0, Link(Null()), kept, cut_free(s, done, b, 0, free), empty))), Refl())),
                 )), Refl(),
                 clears_batch(
-                    s, done, end, active, g, counts,
+                    s, done, end, active, g, kind, counts,
                     m, array, start, suc(i), n, rest, spare, refs, test, gone, apart, desk, more,
-                    kept, later, subset, marks, dies,
+                    kept, later, subset, tags, marks, dies,
                     pays, next_size(i, n, length(rest), size),
                 ),
             )
@@ -931,17 +995,17 @@ def clears_batch(
                 )),
                 cong(lambda x: drop(gone, counts, x), kids_alive(test, refs, u, rest, alive)),
                 clears_batch(
-                    s, done, end, active, at(u, washed(g(u)), g), counts,
+                    s, done, end, active, at(u, washed(g(u)), g), kind, counts,
                     put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), array, start, suc(i), n, rest, spare, refs, test, gone, apart, desk, more,
-                    washed_kept(s, done, g, counts, m, u, apart, kept, known), later, subset, test_washed(g, test, u, marks), gone_washed(s.k, active, g, gone, u, dies),
+                    washed_kept(s, done, g, counts, m, u, apart, kept, known), later, subset, tags, test_washed(g, test, u, marks), gone_washed(s.k, active, g, kind, gone, u, dies),
                     subst(lambda x: Pays(gone, counts, x), kids_alive(test, refs, u, rest, alive), pays), next_size(i, n, length(rest), size),
                 ),
             )
-        case (Cons(Just(u), rest), SpreadObject(known, word, owner, more), ListsDead(yes, middle, kind, tag, plain, cuts, later)):
+        case (Cons(Just(u), rest), SpreadObject(known, word, owner, more), ListsDead(yes, middle, cuts, later)):
             match clears_slots(
-                s, done, middle, active, at(u, washed(g(u)), g), counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), s.w.slots_of(At(u, 0)), refs(u), apart, washed_kept(s, done, g, counts, m, u, apart, kept, known), subset, cuts,
+                s, done, middle, active, at(u, washed(g(u)), g), kind, counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), s.w.slots_of(At(u, 0)), refs(u), apart, washed_kept(s, done, g, counts, m, u, apart, kept, known), subset, tags, cuts,
                 pays_alike(
-                    gone, lambda v: dead(s.k, active, at(u, washed(g(u)), g), v), counts, refs(u), gone_washed(s.k, active, g, gone, u, dies),
+                    gone, lambda v: frees(s.k, active, at(u, washed(g(u)), g), kind, v), counts, refs(u), gone_washed(s.k, active, g, kind, gone, u, dies),
                     pays_first(gone, counts, refs(u), kids_of(test, refs, rest), subst(
                         lambda x: Pays(gone, counts, x), kids_dead(test, refs, u, rest, yes), pays
                     )),
@@ -950,7 +1014,7 @@ def clears_batch(
                 case Clears(after, ended, last):
                     return clears_first(
                         s, end, over(lambda f: washed(f), at(u, washed(g(u)), g), rest), drop(gone, counts, kids_of(test, refs, Cons(Just(u), rest))),
-                        drop(gone, drop(lambda v: dead(s.k, active, at(u, washed(g(u)), g), v), counts, refs(u)), kids_of(test, refs, rest)),
+                        drop(gone, drop(lambda v: frees(s.k, active, at(u, washed(g(u)), g), kind, v), counts, refs(u)), kids_of(test, refs, rest)),
                         collect_clear_loop1(spare + suc(length(Cons(Just(u), rest))), s.w, m, nonneg(n), At(array, start), nonneg(i)),
                         collect_clear_loop1(spare + suc(length(rest)), s.w, after, nonneg(n), At(array, start), nonneg(suc(i))),
                         branch(inside_array(i, n, length(rest), size), step(
@@ -963,7 +1027,7 @@ def clears_batch(
                                 own_now(cut(s, done), at(u, washed(g(u)), g), counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, cut_apart(s, done, apart), washed_kept(s, done, g, counts, m, u, apart, kept, known), known, owner),
                                 washed_state(s, done, g, counts, m, u, apart, kept, known),
                             ),
-                            step(clears_object(s.w, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), s.k.node(u), u, after, unmarked(washed(g(u))), trans(washed_unmarked(g(u)), trans(marks(u), yes)), own_now(cut(s, done), at(u, washed(g(u)), g), counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, cut_apart(s, done, apart), washed_kept(s, done, g, counts, m, u, apart, kept, known), known, owner), referents(s.w, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, kind, after, link_now(cut(s, done), at(u, washed(g(u)), g), counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, 8, Count(kind), washed_kept(s, done, g, counts, m, u, apart, kept, known), cut_free(s, done, u, 8, plain), tag), ended)), Refl()),
+                            step(clears_object(s.w, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), s.k.node(u), u, after, unmarked(washed(g(u))), trans(washed_unmarked(g(u)), trans(marks(u), yes)), own_now(cut(s, done), at(u, washed(g(u)), g), counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, cut_apart(s, done, apart), washed_kept(s, done, g, counts, m, u, apart, kept, known), known, owner), referents(s.w, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, kind(u), after, tag_now(s, done, at(u, washed(g(u)), g), kind, counts, put(m, At(s.k.node(u), 0), 16, State(washed(g(u)))), u, washed_kept(s, done, g, counts, m, u, apart, kept, known), tags, thing_of(s, apart, u, known)), ended)), Refl()),
                         ),
                     )),
                 )),
@@ -972,15 +1036,15 @@ def clears_batch(
                             trans(drop_append(gone, counts, refs(u), kids_of(test, refs, rest)), sym(cong(
                                 lambda c: drop(gone, c, kids_of(test, refs, rest)),
                                 drop_alike(
-                                    lambda v: dead(s.k, active, at(u, washed(g(u)), g), v), gone, counts, refs(u), gone_washed(s.k, active, g, gone, u, dies)
+                                    lambda v: frees(s.k, active, at(u, washed(g(u)), g), kind, v), gone, counts, refs(u), gone_washed(s.k, active, g, kind, gone, u, dies)
                                 ),
                             ))),
                         ),
                         clears_batch(
-                    s, middle, end, active, at(u, washed(g(u)), g), drop(lambda v: dead(s.k, active, at(u, washed(g(u)), g), v), counts, refs(u)),
+                    s, middle, end, active, at(u, washed(g(u)), g), kind, drop(lambda v: frees(s.k, active, at(u, washed(g(u)), g), kind, v), counts, refs(u)),
                     after, array, start, suc(i), n, rest, spare, refs, test, gone, apart, desk, more,
-                    last, later, subset, test_washed(g, test, u, marks), gone_washed(s.k, active, g, gone, u, dies),
-                    subst(lambda c: Pays(gone, c, kids_of(test, refs, rest)), sym(drop_alike(lambda v: dead(s.k, active, at(u, washed(g(u)), g), v), gone, counts, refs(u), gone_washed(s.k, active, g, gone, u, dies))), pays_rest(gone, counts, refs(u), kids_of(test, refs, rest), subst(lambda x: Pays(gone, counts, x), kids_dead(test, refs, u, rest, yes), pays))), next_size(i, n, length(rest), size),
+                    last, later, subset, tags, test_washed(g, test, u, marks), gone_washed(s.k, active, g, kind, gone, u, dies),
+                    subst(lambda c: Pays(gone, c, kids_of(test, refs, rest)), sym(drop_alike(lambda v: frees(s.k, active, at(u, washed(g(u)), g), kind, v), gone, counts, refs(u), gone_washed(s.k, active, g, kind, gone, u, dies))), pays_rest(gone, counts, refs(u), kids_of(test, refs, rest), subst(lambda x: Pays(gone, counts, x), kids_dead(test, refs, u, rest, yes), pays))), next_size(i, n, length(rest), size),
                 ),
                     )
 

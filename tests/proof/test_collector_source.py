@@ -10,13 +10,14 @@ import shutil
 
 import pytest
 
+from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.proof import collector_disposal_source as disposal
 from pcc.proof import collector_source as translated
 from pcc.proof import extract
 from pcc.proof.memory import (
     At, Bits, Count, Done, Fault, Field, Gone, Link, Mem, Null, Raw, State, Tables, Tagged, Unfinished,
 )
-from pcc.proof.prelude import Cons, Nil, Tt
+from pcc.proof.prelude import Both, Cons, Nil, Tt
 from pcc.proof.session import CheckError, Session
 from tests.proof.support import check
 
@@ -359,7 +360,23 @@ class Machine:
             "pcc_capi_cext_finalize_pending": lambda p: int((1, p) in self.pending),
             "py_weakref_invalidate": lambda _: None,
             "pcc_gc_clear_container_metadata": lambda _, tag: None,
+            "abi_constant": ABI_CONSTANTS.__getitem__,
+            "_dealloc_unreachable": self.dispose,
+            **dict.fromkeys(
+                ("pcc_gc_default_unlink_tracked_node", "py_gc_index_remove", "pcc_gc_note_object_freeing"), lambda _: None,
+            ),
         }
+
+    def dispose(self, p):
+        """The deallocator of an object whose owned slots are clear."""
+        for slot in self.slots.get(p, ()):
+            if slot.role in (1, 2):
+                child = self.load_ptr(slot.place, 0)
+                if child != Null() and not isinstance(child, Tagged):
+                    if slot.role == 1:
+                        raise MemoryFault
+                    self.add(child, -1)
+        self.free(p)
 
     def add(self, p, change):
         count = self.load_i64(p, 0)
@@ -422,6 +439,10 @@ class Machine:
         return self.stack_alloc(size) if self.room(self.next) else Null()
 
     def free(self, p):
+        if p == Null():
+            return
+        if not isinstance(p, At) or p.offset or isinstance(self.heap.get((p.block, 0), Gone()), Gone):
+            raise MemoryFault
         for key in [key for key in self.heap if key[0] == p.block]:
             del self.heap[key]
 
@@ -566,7 +587,7 @@ def both_ends(heap, symbols, nodes, slots, frames, room, entry, *arguments, pend
     machine.names.update((theirs, machine.names[ours]) for ours, theirs in EXPORTED.items())
     try:
         result = machine.names[entry if entry.startswith("collect_") else "_" + entry](*arguments)
-        first = {key: machine.heap.get(key) for key in heap} | {"result": result}
+        first = {key: machine.heap.get(key, Gone()) for key in heap} | {"result": result}
     except MemoryFault:
         first = None
     world = Tables(lambda p: nodes.get(p, Null()), lambda p: as_list(slots.get(p, ())), room, as_list(frames), True, lambda n: lambda p: (n, p) in pending)
@@ -576,7 +597,8 @@ def both_ends(heap, symbols, nodes, slots, frames, room, entry, *arguments, pend
     assert not isinstance(out, Unfinished)
     second = None if isinstance(out, Fault) else {key: out.memory.heap(key[0])(key[1]) for key in heap}
     if second is not None:
-        second["result"] = None if out.value == Tt() else out.value
+        value = out.value
+        second["result"] = None if value == Tt() else (value.left, value.right) if isinstance(value, Both) else value
     return first, second
 
 
@@ -612,24 +634,35 @@ def test_translation_agrees_with_the_source(broken, entry):
     assert faults >= 10 if broken else faults == 0, faults
 
 
-@pytest.mark.parametrize("entry", ["select", "flag", "hold", "rearm", "clear"])
+@pytest.mark.parametrize("entry", ["select", "flag", "hold", "rearm", "clear", "free", "drain", "release"])
 @pytest.mark.parametrize("broken", [False, True], ids=["whole", "broken"])
 def test_the_disposal_loops_agree_with_the_source(broken, entry):
     rng = random.Random(f"{entry} {broken}")
     faults, results = 0, set()
     for _ in range(250):
         made = RandomHeap(rng, rng.random() < 0.5)
+        cleared = entry == "free" and rng.random() < 0.8
         for node in made.nodes.values():  # most nodes have few flags, as after a verdict
             if rng.random() < 0.7:
                 made.heap[node.block, 16] = State(flags(rng.choice([0, 0, 1, 4, 5, 32])))
         for u in made.objects:
-            made.heap[u, 8] = Count(rng.randrange(1, 40))
+            made.heap[u, 8] = Count(rng.choice([10, *range(1, 16)]))
+            for slot in made.slots[At(u, 0)] if cleared else ():
+                if slot.role == 1:
+                    made.heap[slot.place.block, slot.place.offset] = Link(Null())
         if broken:
             made.damage()
         arguments = made.batch, At(40, 32)
         if entry == "select":
             made.heap.update(((42, 8 * i), Raw()) for i in range(made.batch))
             arguments = made.symbols["pcc_gc_backend0_subset_count"].count, At(42, 0)
+        elif entry == "free":
+            made.heap.update(((42, 8 * i), Raw()) for i in range(made.batch + 1))
+            arguments = 0, made.batch, At(40, 32), 0, At(42, 0)
+        elif entry == "release":
+            names = [Link(At(rng.choice(made.objects), 0)) for _ in range(rng.randrange(0, 4))]
+            made.heap.update(((42, 8 * i), name) for i, name in enumerate(names))
+            arguments = len(names), At(42, 0)
         pending = {(rng.randrange(2), At(u, 0)) for u in made.objects if rng.random() < 0.2}
         first, second = both_ends(
             made.heap, made.symbols, made.nodes, made.slots, made.frames, lambda _: True, "collect_" + entry, *arguments,
@@ -638,8 +671,8 @@ def test_the_disposal_loops_agree_with_the_source(broken, entry):
         assert first == second
         faults += first is None
         results.add(first and first["result"])
-    assert faults > 0 if broken or entry == "clear" else faults == 0, faults
-    assert len(results) > (1 if entry in ("select", "hold") else 0), results
+    assert faults > 0 if broken or entry in ("clear", "free", "release") else faults == 0, faults
+    assert len(results) > (1 if entry in ("select", "hold", "free") else 0), results
 
 
 @pytest.mark.parametrize("room", [True, False])

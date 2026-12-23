@@ -33,7 +33,9 @@ RAW_FUNCTION_IMPORTS = {
     "free",
     "malloc",
     "memmove",
-    "pcc_gc_load_ptr",
+    # A full mark that spreads over threads starts from the ordinary one. The
+    # one collector moves nothing, so pcc_gc_load_ptr compiles to a load.
+    "pcc_gc_backend0_full_mark",
     "pcc_gc_visit_object_slots",
     "py_gc_index_find",
 }
@@ -114,7 +116,7 @@ def test_backend0_slot_actions_have_exact_raw_object_closure(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active"}
+    assert undefined == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking"}
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

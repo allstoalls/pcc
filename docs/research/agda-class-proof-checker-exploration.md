@@ -803,7 +803,10 @@ without a proof.
 | Selection | [`picks_line`, `picks_pairs`](../../pcc/proof/collector_select.py), [`selected_are_reclaimed`](../../pcc/proof/collector_selection.py) | The array holds exactly the objects that the model reclaims |
 | Weak candidates | [`flags_batch`, `rearms_batch`](../../pcc/proof/collector_hold.py) | One flag, on every member or on the unmarked ones |
 | Hold | [`holds_batch`](../../pcc/proof/collector_hold.py) | One more count and the hold flag on each member, and whether a finalizer has to run |
-| Clearing | [`clears_batch`](../../pcc/proof/collector_clear.py) | The owned slots of dead members are empty, and each live object lost one count for each of them that named it |
+| Clearing | [`clears_batch`](../../pcc/proof/collector_clear.py) | The owned slots of dead members are empty, and each object that the loop below does not free lost one count for each of them that named it |
+| Freeing | [`frees_batch`](../../pcc/proof/collector_free.py) | Each unmarked object that is no class ended once, its class lost a count, the first array names the nodes to drop and the second every object that stays |
+| Draining | [`drains_nodes`](../../pcc/proof/collector_finish.py) | Each of those nodes ended once |
+| Release | [`lets_go`](../../pcc/proof/collector_finish.py) | Each object that stays gave up the collection's hold |
 
 Each ends without a fault and changes no other word. No count goes below zero:
 [`heap_pays`](../../pcc/proof/collector_payment.py) shows that exact counts can
@@ -813,13 +816,20 @@ The selection of a full collection also needs that no node carries the flags of
 an earlier collection. A dead cycle with a live child meets the premises of the
 clearing.
 
-[The disposal tests](../../tests/proof/test_collector_disposal.py) refuse twelve
+[The disposal tests](../../tests/proof/test_collector_disposal.py) refuse twenty
 wrong edits. The loops run beside the source on random heaps as well.
 
-Not proved yet about the source: the loops in `_collect` that free the dead
-members and release the others, the composition of the disposal with the
-verdict, and steps 4 to 6 above. The translation leaves out weak references and
-the lengths and hash words that a container keeps beside its slots. Trusted
+The proof of the freeing loop found a leak. The clearing left a dead child its
+count, because the loop frees such a child whatever its count says. A dead class
+is not freed there but by its last release, so a class that a dead list or
+closure cell named was never freed. A cleared reference to a class now gives its
+count back.
+
+Not proved yet about the source: the composition of the disposal with the
+verdict, and steps 4 to 6 above. The translation leaves out weak references, the
+list and the index of nodes during the disposal, an object's own tracking bits,
+and the lengths and hash words that a container keeps beside its slots. A release
+that reaches zero starts an ordinary deallocation, which is outside these loops. Trusted
 here: the translator, the memory model with its unbounded counts, and the
 compiler.
 

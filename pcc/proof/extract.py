@@ -27,6 +27,8 @@ import os
 import re
 import sys
 
+from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
+
 FLAG_BITS = 7
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
 
@@ -73,16 +75,36 @@ LOOPS_OF = ("freestanding_gc_backend0_collector.py", "_collect", (
     ("collect_hold(count: i64, unreachable) -> i64", "user_code: i64 = 0", 3, "user_code"),
     ("collect_rearm(count: i64, unreachable) -> None", "i = 0", 2, None),
     ("collect_clear(count: i64, unreachable) -> None", "i: i64 = 0", 2, None),
+    ("collect_free(i: i64, count: i64, unreachable, collected: i64, survivors) -> pair", "survivor_count: i64 = 0", 2,
+     "(collected, survivor_count)"),
+    ("collect_drain(collected: i64, unreachable) -> None", "i = 0", 2, None),
+    ("collect_release(survivor_count: i64, survivors) -> None", "i = 0", 2, None),
 ))
-#: Calls that change no word of the model: weak references, and the lengths and
-#: hash words that a container keeps beside its reference slots.
-SILENT = ("py_weakref_invalidate", "pcc_gc_clear_container_metadata")
+#: Statements of these loops that the translation leaves out: the tracking and
+#: deallocation bits in the object's own header, which no loop reads, and a poll
+#: for a stop after the world runs again.
+LEFT_OUT = (
+    "flags: i64 = load_i32(obj, 12) & ~PY_FLAG_GC_TRACKED",
+    "tag: i64 = load_i32(obj, 8)",
+    "if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or (tag == PY_TYPE_SET) or (tag == PY_TYPE_DESCRIBED_LAYOUT):"
+    "\n    flags = flags | PY_FLAG_GC_DEALLOCATING",
+    "store_i32(obj, 12, flags)",
+    "if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:\n    pcc_thread_safepoint()",
+)
+#: Calls that change no word of the model: weak references, the lengths and hash
+#: words that a container keeps beside its reference slots, and the list and the
+#: index of nodes, which these loops no longer read.
+SILENT = (
+    "py_weakref_invalidate", "pcc_gc_clear_container_metadata", "pcc_gc_default_unlink_tracked_node", "py_gc_index_remove",
+    "pcc_gc_note_object_freeing",
+)
 COUNTED = {"py_incref": "retain", "py_decref": "release"}
 PENDING = {"py_user_del_pending": 0, "pcc_capi_cext_finalize_pending": 1}
 
+PAIR = "And[Int, Int]"
 LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
 CELLS = {"store_i64": ("Count", "Int"), "store_i32": ("State", "Flags"), "store_ptr": ("Link", "Ptr")}
-ANNOTATIONS = {"i64": "Int", "c_ptr": "Ptr"}
+ANNOTATIONS = {"i64": "Int", "c_ptr": "Ptr", "pair": PAIR}
 COMPARE = {ast.Eq: "==", ast.Lt: "<", ast.LtE: "<="}
 RESERVED = re.compile(r"m|w|fuel|slot|_|t\d+")  # names that the translation binds itself
 TAKEN = {"item"}  # a name that the generated module imports
@@ -193,11 +215,25 @@ def blocks(body):
             yield from blocks(item.orelse)
 
 
+class Omit(ast.NodeTransformer):
+    """Drop the statements of ``LEFT_OUT``, and remember which were seen."""
+
+    def __init__(self):
+        self.seen = set()
+
+    def generic_visit(self, node):
+        if isinstance(node, ast.stmt) and ast.unparse(node) in LEFT_OUT:
+            self.seen.add(ast.unparse(node))
+            return None
+        return super().generic_visit(node)
+
+
 def cut(function, loops):
     """Take the listed runs of statements out of ``function``, each as a function of its own.
 
     A call takes the place of each run. A run may read only its parameters.
     """
+    omit = Omit()
     places = sorted(
         ((item.lineno, body, item) for body in blocks(function.body) for item in body), key=lambda place: place[0]
     )
@@ -210,14 +246,17 @@ def cut(function, loops):
         start = taken[-1].end_lineno
         (one,) = ast.parse(f"def {header}: pass").body
         parameters = [argument.arg for argument in one.args.args]
-        if live(taken) & names != set(parameters):
-            raise Unsupported(item, f"{one.name} reads {sorted(live(taken) & names)}")
-        one.body = taken + ([ast.parse(f"return {result}").body[0]] if result else [])
+        kept = [omit.visit(statement) for statement in taken]
+        if live(kept) & names != set(parameters):
+            raise Unsupported(item, f"{one.name} reads {sorted(live(kept) & names)}")
+        one.body = kept + ([ast.parse(f"return {result}").body[0]] if result else [])
         call = f"{one.name}({', '.join(parameters)})"
         cuts.append((one, body, taken, ast.parse(f"{result} = {call}" if result else call).body))
     for _, body, taken, call in cuts:
         index = body.index(taken[0])
         body[index:index + len(taken)] = call
+    if omit.seen != set(LEFT_OUT):
+        raise Unsupported(function, "a statement to leave out is not there")
     return [one for one, *_ in cuts]
 
 
@@ -307,6 +346,8 @@ class Function:
         if isinstance(first, ast.Return):
             if first.value is None:
                 return "Done(m, Tt())"
+            if isinstance(first.value, ast.Tuple):
+                raise Unsupported(first, "two results that do not come from one loop")
             return self.value(first.value, env, self.result, lambda text: f"Done(m, {text})")
         if isinstance(first, ast.Assign) and isinstance(first.value, ast.Call) and first.value.func.id == "stack_alloc":
             return self.local_array(first, rest, env, end)
@@ -385,9 +426,13 @@ class Function:
         used = live([node])
         state = {v: t for v, t in env.items() if v in used}
         changed = [v for v in assigned(node.body) if v in env and v in self.wanted(rest, end)]
-        if len(changed) > 1:
+        both = f"({', '.join(sorted(changed))})"
+        if len(changed) == 2 and env[changed[0]] == env[changed[1]] == "Int" and [ast.unparse(s) for s in rest] == [f"return {both}"]:
+            kind, left = PAIR, f"Both({', '.join(sorted(changed))})"
+        elif len(changed) > 1:
             raise Unsupported(node, "a loop that leaves several names")
-        kind = env[changed[0]] if changed else "Unit"
+        else:
+            kind, left = env[changed[0]] if changed else "Unit", changed[0] if changed else "Tt()"
         arguments = "".join(f", {v}" for v in state)
 
         def again(_):
@@ -396,9 +441,12 @@ class Function:
         again.needs = set(state)
         text = self.value(node.test, state, "Bool", lambda test: (
             f"({self.block(node.body, state, again)} if {test}"
-            f" else Done(m, {changed[0] if changed else 'Tt()'}))"
+            f" else Done(m, {left}))"
         ))
         self.define(name, state, kind, self.stepped(text))
+        if kind == PAIR:
+            t = self.temporary()
+            return f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {t}: Done(m, {t}))"
         return (
             f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
             f"{self.block(rest, env, end)})"
@@ -441,6 +489,8 @@ class Function:
             return node.value
         if isinstance(node, ast.Name):
             return self.module.constants.get(node.id)
+        if isinstance(node, ast.Call) and node.func.id == "abi_constant":
+            return ABI_CONSTANTS[node.args[0].value]
         if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.BitOr, ast.Mult)):
             left, right = self.literal(node.left), self.literal(node.right)
             if left is None or right is None:
@@ -511,6 +561,8 @@ class Function:
         operator, left, right = node.ops[0], node.left, node.comparators[0]
         kind = self.kind(left, env)
         zero = self.literal(right) == 0
+        if self.number(left) and not zero and self.literal(right) is not None:
+            kind = "Int"
         if kind in ("Bool", "Flags"):
             if not zero or not isinstance(operator, (ast.Eq, ast.NotEq)):
                 raise Unsupported(node, f"this comparison of {kind}")
@@ -613,6 +665,8 @@ class Function:
                 f"m, w.slots_of({p})), lambda m: lambda _: {then('nonneg(1)')})")))
         if name in SILENT:
             return then("Tt()")
+        if name == "_dealloc_unreachable":
+            return self.value(args[0], env, "Ptr", lambda p: f"bind(dispose(w, m, {p}), lambda m: lambda _: {then('')})")
         if name in COUNTED:
             return self.value(args[0], env, "Ptr", lambda p: (
                 f"bind({COUNTED[name]}(m, {p}), lambda m: lambda _: {then('')})"))
@@ -690,16 +744,20 @@ Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
 These functions are the loops of ``{function}``. This is the rest of it:
 
 {rest}
+
+The loops are translated without these statements:
+
+{omitted}
 """
 from __future__ import annotations
 
 from pcc.proof.collector_source import {uses}
 from pcc.proof.integer import int_add, int_eq, int_lt, int_mul, int_sub
 from pcc.proof.memory import (
-    Bits, Done, Global, Link, Memory, Null, Out, Ptr, State, Unfinished, World, bind, flags_and, flags_not, flags_or,
-    flags_zero, is_null, is_tagged, item, load_i32, load_i64, load_number, load_ptr, release, retain, store, visit_slots,
+    Bits, Count, Done, Global, Link, Memory, Null, Out, Ptr, State, Unfinished, World, bind, dispose, flags_and, flags_not,
+    flags_or, flags_zero, free, is_null, is_tagged, item, load_i32, load_i64, load_number, load_ptr, release, retain, store, visit_slots,
 )
-from pcc.proof.prelude import Tt, Unit
+from pcc.proof.prelude import And, Both, Tt, Unit
 from pcc.proof.runtime import Int, Nat, nonneg
 
 
@@ -723,7 +781,8 @@ def translate_disposal(root=RUNTIME):
     files = " or\n".join(f"``{name}``" for name in dict.fromkeys([*(name for name, _ in DISPOSAL), name]))
     uses = ", ".join(sorted(name for name in verdict if re.search(rf"\b{name}\(", text)))
     rest = "\n".join(f"    {line}".rstrip() for line in ast.unparse(whole).splitlines())
-    return DISPOSAL_HEADER.format(files=files, function=function, rest=rest, uses=uses) + text
+    omitted = "\n".join(f"    {line}" for text in LEFT_OUT for line in text.splitlines())
+    return DISPOSAL_HEADER.format(files=files, function=function, rest=rest, uses=uses, omitted=omitted) + text
 
 
 if __name__ == "__main__":

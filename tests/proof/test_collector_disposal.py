@@ -25,7 +25,8 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_true
 from pcc.proof.collector_clear import (
-    Cleared, Clears, CutChild, CutEnd, Cuts, Lists, ListsDead, ListsEnd, Pays, clears_batch, cut, dead, kids_of, plus,
+    Cleared, Clears, CutChild, CutEnd, Cuts, Lists, ListsDead, ListsEnd, Pays, Tagged, Tags, clears_batch, cut, frees, kids_of,
+    plus,
 )
 from pcc.proof.collector_disposal_source import collect_clear_loop1
 from pcc.proof.collector_ground import Apart, Ground, Keeps, Kept, Parted, Site, first_or, touched
@@ -56,6 +57,8 @@ def words(b: Nat, o: Nat) -> Cell:
             return State(no_flags())
         case (3, 0):
             return Count(nonneg(2))
+        case (3, 8):
+            return Count(nonneg(5))
         case (4, 0):
             return Link(At(2, 0))
         case (_, _):
@@ -167,6 +170,30 @@ def two(v: Nat, e: Eq[v == 1 or v == 3, True]) -> Eq[words(v, 0), Count(nonneg(2
             return impossible(e)
 
 
+def tag_word(v: Nat, e: Eq[v == 1 or v == 3, True]) -> Eq[words(v, 8), Count(nonneg(5))]:
+    match v:
+        case 1:
+            return Refl()
+        case 3:
+            return Refl()
+        case _:
+            return impossible(e)
+
+
+def tag_bare(v: Nat, e: Eq[v == 1 or v == 3, True]) -> Eq[touched(site(), v, 8), False]:
+    match v:
+        case 1:
+            return Refl()
+        case 3:
+            return Refl()
+        case _:
+            return impossible(e)
+
+
+def tags() -> Tagged[site(), lambda _: nonneg(5)]:
+    return Tags(lambda v: lambda e: tag_word(v, e), lambda v: lambda e: tag_bare(v, e))
+
+
 def none(b: Nat, o: Nat) -> Bool:
     return False
 
@@ -209,10 +236,10 @@ def cuts() -> Cuts[site(), lambda b: lambda o: none(b, o), slots(), refs(1), lam
 def lists() -> Lists[
     site(), lambda u: refs(u), lambda _: True, lambda b: lambda o: none(b, o), items(), lambda b: lambda o: last(b, o)
 ]:
-    return ListsDead(Refl(), lambda b: lambda o: last(b, o), nonneg(5), Refl(), Refl(), cuts(), ListsEnd())
+    return ListsDead(Refl(), lambda b: lambda o: last(b, o), cuts(), ListsEnd())
 
 
-def pays(v: Nat, e: Eq[dead(layout(), no_flags(), lambda _: no_flags(), v), False]) -> Eq[
+def pays(v: Nat, e: Eq[frees(layout(), no_flags(), lambda _: no_flags(), lambda _: nonneg(5), v), False]) -> Eq[
     (suc(suc(0) if v == 3 else 0) if v == 1 else (suc(0) if v == 3 else 0)) <= 2, True
 ]:
     match v == 1, v == 3:
@@ -242,9 +269,11 @@ class Leaves[out: Out[Unit]](Left[out]):
 
 def run(spare: Nat) -> Left[collect_clear_loop1(spare + 2, world(), memory(), nonneg(1), At(4, 0), nonneg(0))]:
     match clears_batch(
-        site(), lambda b: lambda o: none(b, o), lambda b: lambda o: last(b, o), no_flags(), lambda _: no_flags(), lambda _: 2, memory(),
-        4, 0, 0, 1, items(), spare, lambda u: refs(u), lambda _: True, lambda v: dead(layout(), no_flags(), lambda _: no_flags(), v),
-        apart(), lambda o: desk(o), SpreadObject(Refl(), Refl(), Refl(), SpreadEnd()), kept(), lists(), Refl(), lambda v: Refl(),
+        site(), lambda b: lambda o: none(b, o), lambda b: lambda o: last(b, o), no_flags(), lambda _: no_flags(), lambda _: nonneg(5), lambda _: 2,
+        memory(),
+        4, 0, 0, 1, items(), spare, lambda u: refs(u), lambda _: True,
+        lambda v: frees(layout(), no_flags(), lambda _: no_flags(), lambda _: nonneg(5), v),
+        apart(), lambda o: desk(o), SpreadObject(Refl(), Refl(), Refl(), SpreadEnd()), kept(), lists(), Refl(), tags(), lambda v: Refl(),
         lambda v: Refl(), lambda v: lambda e: pays(v, e), Refl(),
     ):
         case Clears(after, ended, Keeps(_, counted, _, _, _, empty)):
@@ -263,11 +292,37 @@ def test_the_live_child_does_not_keep_the_count(tmp_path):
 # -- a wrong source has no proof ---------------------------------------------
 
 CLEARED = "        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:\n            # Revalidation"
+FREED_CHILD = '''    if (
+        pcc_gc_backend0_is_unreachable(child) != 0
+        and load_i32(child, 8) != abi_constant("object.type.class")
+    ):
+        return
+    py_decref(child)'''
+FREE = "            store_ptr(unreachable, collected * 8, node)\n"
 MUTANTS = {
+    "a class is freed": (
+        COLLECTOR, '            and load_i32(load_ptr(node, 0), 8) != abi_constant("object.type.class")\n        ):\n            obj = load_ptr(node, 0)\n'
+        "            pcc_gc_default_unlink", "        ):\n            obj = load_ptr(node, 0)\n            pcc_gc_default_unlink", "collector_free",
+    ),
+    "an object is freed twice": (
+        COLLECTOR, "            _dealloc_unreachable(obj)\n", "            _dealloc_unreachable(obj)\n            _dealloc_unreachable(obj)\n",
+        "collector_free",
+    ),
+    "a freed node is not kept for the drain": (COLLECTOR, FREE, "", "collector_free"),
+    "a freed node is written over an unread entry": (
+        COLLECTOR, FREE, "            store_ptr(unreachable, i * 8 + 8, node)\n", "collector_free",
+    ),
+    "a kept object is forgotten": (COLLECTOR, "            survivor_count = survivor_count + 1\n", "            survivor_count = survivor_count + 0\n", "collector_free"),
+    "the hold is not released": (COLLECTOR, "        py_decref(load_ptr(survivors, i * 8))\n", "        py_incref(load_ptr(survivors, i * 8))\n", "collector_finish"),
+    "a node is not freed": (COLLECTOR, "        free(load_ptr(unreachable, i * 8))\n", "        load_ptr(unreachable, i * 8)\n", "collector_finish"),
+
     "a class reference is cleared": (SWEEP, "if role != 1:  # only", "if role != 2:  # only", "collector_clear"),
     "the slot keeps its reference": (SWEEP, "    store_ptr(slot, 0, null())\n    if", "    store_ptr(slot, 0, child)\n    if", "collector_clear"),
     "a dead child is released": (
-        SWEEP, "    if pcc_gc_backend0_is_unreachable(child) != 0:\n        return\n    py_decref(child)", "    py_decref(child)", "collector_clear",
+        SWEEP, FREED_CHILD, "    py_decref(child)", "collector_clear",
+    ),
+    "a dead class keeps the count of a cleared reference": (
+        SWEEP, FREED_CHILD, "    if pcc_gc_backend0_is_unreachable(child) != 0:\n        return\n    py_decref(child)", "collector_clear",
     ),
     "a live child is not released": (SWEEP, "        return\n    py_decref(child)", "        return\n    py_incref(child)", "collector_clear"),
     "a marked child counts as dead": (
@@ -298,7 +353,7 @@ MUTANTS = {
 }
 
 
-THEOREMS = ("collector_select", "collector_hold", "collector_clear")
+THEOREMS = ("collector_select", "collector_hold", "collector_clear", "collector_yard", "collector_free", "collector_finish")
 
 
 _BASE = []

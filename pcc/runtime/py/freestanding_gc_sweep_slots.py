@@ -38,7 +38,13 @@ def pcc_gc_backend0_clear_slot(slot, role: i64, context) -> None:
     store_ptr(slot, 0, null())
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
-    if pcc_gc_backend0_is_unreachable(child) != 0:
+    # The collection frees an unreachable child whatever its count says. Not a
+    # class: that one dies by its count, so every cleared reference must give
+    # its own back. The collection's hold keeps the count above zero here.
+    if (
+        pcc_gc_backend0_is_unreachable(child) != 0
+        and load_i32(child, 8) != abi_constant("object.type.class")
+    ):
         return
     py_decref(child)
 
