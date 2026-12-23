@@ -122,6 +122,7 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_platform_socket",
     "freestanding_stdio",
     "freestanding_linux_libc",
+    "freestanding_libc_common",
     "freestanding_errno",
     "freestanding_gc_state",
     "freestanding_runtime_traps",

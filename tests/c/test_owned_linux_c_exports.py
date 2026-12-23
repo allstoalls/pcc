@@ -84,7 +84,7 @@ def test_linux_export_exact_abi_object(tmp_path, target, deny_external_compilers
     undefined = {s.name for s in obj.symbols if s.section_index == 0 and s.name}
     assert undefined <= {"pcc_errno_set", "pcc_platform_abort", "malloc", "free", "fflush",
                          "__fini_array_start", "__fini_array_end",
-                         "pcc_errno_linux_c_locale_message", "pcc_errno_location",
+                         "pcc_errno_linux_c_locale_message", "strtol", "pcc_errno_location",
                          "pcc_platform_getenv"}
     assert not re.search(r"call[^\n]*@(py_box_|py_int_)", text)
 
@@ -215,7 +215,7 @@ def test_fcntl_integer_pointer_and_error_contract():
 
 def test_puts_appends_exactly_one_newline_and_stops_on_write_error():
     writes = []
-    ns = _model("freestanding_stdio", ("puts",),
+    ns = _model("freestanding_stdio", ("_standard_output", "fputs", "puts"),
                 load_ptr=lambda *args: "stdout", global_addr=lambda symbol: symbol,
                 target_sys_platform=lambda: b"linux", load_i8=lambda text, offset: text[offset],
                 cstr=lambda text: text.encode(),

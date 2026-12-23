@@ -6,6 +6,7 @@ from pcc.extern import (
     c_abi_typed_export,
     c_abi_variadic_export,
     c_int32,
+    c_int64,
     c_ptr,
     c_void,
     extern,
@@ -20,6 +21,7 @@ from pcc.unsafe import (
     define_global_i32, define_global_i64, define_global_ptr_null,
     define_global_null_ptr_array, free, global_addr, load_ptr, malloc,
     ptr_diff, store_ptr, open_file_flags, seek_file, cstr,
+    unsigned_div_i64,
 )
 
 __pcc_freestanding__ = True
@@ -29,6 +31,7 @@ pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 pcc_errno_location = extern("pcc_errno_location", (), c_ptr)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 c_fflush = extern("fflush", (c_ptr,), c_int32)
+strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
 errno_c_locale_message = extern("pcc_errno_linux_c_locale_message", (c_int32,), c_ptr)
 
 # atexit node: next@0, callback@8, dynamically_allocated@16; 24-byte LP64.
@@ -53,6 +56,27 @@ def errno_location_c() -> c_ptr:
 def getenv_c(name: c_ptr) -> c_ptr:
     # Share the process environment with the Python runtime and its mutations.
     return pcc_platform_getenv(name)
+
+
+@c_abi_typed_export("atol", "i64", ("ptr",))
+def atol_c(text: c_ptr) -> i64:
+    return strtol(text, null(), 10)
+
+
+@c_abi_typed_export("labs", "i64", ("i64",))
+def labs_c(value: i64) -> i64:
+    return -value if value < 0 else value
+
+
+@c_abi_typed_export("clock", "i64", ())
+def clock_c() -> i64:
+    # The CPU time of the process in CLOCKS_PER_SEC, one million, a second.
+    value = stack_alloc(16)
+    machine = target_platform_machine()
+    number: i64 = 113 if load_i8(machine, 0) == 97 else 228
+    if syscall6(number, 2, value, 0, 0, 0, 0) != 0:
+        return -1
+    return load_i64(value, 0) * 1000000 + unsigned_div_i64(load_i64(value, 8), 1000)
 
 
 @c_abi_export("mkdir")

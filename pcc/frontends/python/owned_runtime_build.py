@@ -117,7 +117,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
     if target_os_name(target) == "win32":
         names = [name for name in names if name != "freestanding_platform_rss"]
         names.append("freestanding_windows_rss")
-        names.extend(("freestanding_windows", "freestanding_windows_process", "freestanding_windows_start", "freestanding_windows_socket", "freestanding_windows_system", "freestanding_windows_file_lock", "freestanding_windows_time", "freestanding_time_format", "freestanding_windows_directory", "freestanding_windows_signal", "freestanding_windows_libc", "freestanding_signal_set"))
+        names.extend(("freestanding_windows", "freestanding_windows_process", "freestanding_windows_start", "freestanding_windows_socket", "freestanding_windows_system", "freestanding_windows_file_lock", "freestanding_windows_time", "freestanding_time_format", "freestanding_windows_directory", "freestanding_windows_signal", "freestanding_windows_libc", "freestanding_libc_common", "freestanding_signal_set"))
         if threads:
             names.append("freestanding_windows_threads")
     elif target_os_name(target) == "linux":
@@ -126,7 +126,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
         if threads:
             names.append("freestanding_linux_threads")
         names.append("freestanding_c_linux_start")
-        names.extend(("freestanding_linux_libc", "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone", "freestanding_linux_directory", "freestanding_linux_signal", "freestanding_linux_static_loader", "freestanding_signal_set"))
+        names.extend(("freestanding_linux_libc", "freestanding_libc_common", "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone", "freestanding_linux_directory", "freestanding_linux_signal", "freestanding_linux_static_loader", "freestanding_signal_set"))
         if target.startswith(("arm64-", "aarch64-")):
             names.append("freestanding_linux_aarch64")
         if is_x86_64_linux_triple(target):

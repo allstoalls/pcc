@@ -167,7 +167,6 @@ def test_c_cli_freestanding_libc_link_map_selects_only_pcc_python_libc(
         link_map_arg = "--link-arg=-Wl,-map," + str(link_map)
     else:
         assert sys.platform.startswith("linux")
-        assert platform.machine().lower() in {"x86_64", "amd64"}
         link_map_arg = "--link-arg=-Wl,-Map," + str(link_map)
 
     result = cli_main(
@@ -246,6 +245,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_platform_socket",
         "freestanding_stdio",
         "freestanding_linux_libc",
+        "freestanding_libc_common",
         "freestanding_errno",
         "freestanding_gc_state",
         "freestanding_runtime_traps",

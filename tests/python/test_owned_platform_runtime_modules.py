@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
     ("freestanding_windows_system", "x86_64-pc-windows-msvc"),
     ("freestanding_windows_time", "x86_64-pc-windows-msvc"),
     ("freestanding_windows_libc", "x86_64-pc-windows-msvc"),
+    ("freestanding_libc_common", "x86_64-pc-windows-msvc"),
+    ("freestanding_libc_common", "x86_64-unknown-linux-gnu"),
     ("freestanding_windows_socket", "x86_64-pc-windows-msvc"),
     ("freestanding_windows_process", "x86_64-pc-windows-msvc"),
 ])
