@@ -14,6 +14,8 @@ from tests.cpp.darwin_execution import (
 PROGRAMS = {
     "casts-to-classes": """struct H { short x; H() = default; H(float v) : x((short)v) {} operator float() const { return x; } };
 struct W { int v; explicit W(int n) : v(n) {} W(const W &o) : v(o.v + 1) {} ~W() {} };
+struct E {};
+int take(E, int a) { return a; }
 H add(H a, int b) { return static_cast<H>(b); }
 int cpp_test_entry() {
     H h = static_cast<H>(40);
@@ -23,6 +25,7 @@ int cpp_test_entry() {
     const W w(5);
     if (static_cast<W>(w).v != 6) return 2;
     if ((float)add(h, 7) != 7) return 3;
+    if (take(static_cast<E>(E{}), 4) != 4) return 4;
     return (int)f;
 }
 """,

@@ -179,7 +179,8 @@ def explicit_conversion(parser, dtype, expression, coord):
     arguments = [parser._decay_array(expression)]
     if available(parser, owner):
         return _from_arguments(parser, owner, arguments, coord)
-    if empty_value(owner) and unqualified(expression.dtype) is not owner:
+    if empty_value(owner) and (unqualified(expression.dtype) is not owner or expression.lvalue
+                               or expression.xvalue_object is not None):
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a conversion to an empty class is not implemented", coord)
     return construct(parser, owner, arguments, coord)

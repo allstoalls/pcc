@@ -1194,7 +1194,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:bba3e48ab65db7576dba8e9ca477e1259e8927cae1f6d321d44e327dc17c20ea",
+        "source_revision": "sha256:335344d7dbffc88ea04af2ad757883bfcbb3b41157cad7e6fad65e3cec902b19",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_prvalues.py",
@@ -1202,7 +1202,7 @@
           },
           {
             "path": "pcc/frontends/cpp/class_values.py",
-            "sha256": "75cccabd3148279f2c12851bf8d52b7f6652bc32f3b07ca077b12403735221f3"
+            "sha256": "99eed3ef375dc586c70fd99d38eba32db037df3b3cc1f89ea8e28fad8f39d50a"
           },
           {
             "path": "pcc/frontends/cpp/include/type_traits",
