@@ -2303,8 +2303,6 @@ class ClassInfo:
         # lowering. Keep this as a declared pcc field; dynamic post-init
         # attributes are not reliable in the native object layout.
         self.extern_method_defs: dict[str, FuncDef] = {}
-        self.enum_members: dict[str, int] = {}
-        self.enum_string_members: dict[str, str] = {}
         self.protocol_members: list[str] = []
         self.runtime_decorators: tuple[Expr, ...] = ()
         self.metaclass_name: Optional[str] = None
@@ -4402,9 +4400,7 @@ class ClassLowering:
         self, cd: ClassDef, info: ClassInfo
     ) -> None:
         """Scan the class body to find declared fields and methods."""
-        enum_like = self._is_enum_like_class(cd)
         protocol_like = self._is_protocol_like_class(cd)
-        next_enum_value = 1
         abstract_methods: list[str] = []
         rebound = _rebound_class_names(cd.body)
         info.attribute_names = frozenset(class_attribute_names(info.name, cd.body))
@@ -4515,21 +4511,6 @@ class ClassLowering:
                             continue
                         if t.ident == "__slots__":
                             self._declare_slots(info, stmt.value)
-                        if enum_like and not t.ident.startswith("_"):
-                            enum_value = self._enum_member_value(
-                                stmt.value,
-                                next_enum_value,
-                            )
-                            if enum_value is not None:
-                                info.enum_members[t.ident] = enum_value
-                                next_enum_value = max(
-                                    next_enum_value,
-                                    enum_value + 1,
-                                )
-                            elif _is_ast_node(stmt.value, StrLit):
-                                info.enum_string_members[t.ident] = str(
-                                    stmt.value.value
-                                )
                         if (
                             protocol_like
                             and _classgen_annotation_or_none(stmt) is not None
@@ -4615,49 +4596,11 @@ class ClassLowering:
             if _is_ast_node(stmt, AugAssign):
                 add_target(stmt.target, stmt.value)
 
-    def _is_enum_like_class(self, cd: ClassDef) -> bool:
-        for base in cd.bases:
-            if _is_ast_node(base, Name) and base.ident in ("Enum", "IntEnum"):
-                return True
-            if (
-                _is_ast_node(base, Attr)
-                and base.name in ("Enum", "IntEnum")
-                and _is_ast_node(base.obj, Name)
-                and self.parent._native_builtin_module_for_name(base.obj.ident)
-                == "enum"
-            ):
-                return True
-        return False
-
     def _is_protocol_like_class(self, cd: ClassDef) -> bool:
         for base in cd.bases:
             if _is_ast_node(base, Name) and base.ident == "Protocol":
                 return True
         return False
-
-    def _enum_member_value(self, value_expr: Expr, next_auto: int) -> Optional[int]:
-        if _is_ast_node(value_expr, BoolLit):
-            return 1 if value_expr.value else 0
-        if _is_ast_node(value_expr, IntLit):
-            return int(value_expr.value)
-        if (
-            _is_ast_node(value_expr, Call)
-            and not value_expr.args
-            and not value_expr.kwargs
-        ):
-            if _is_ast_node(value_expr.func, Name) and value_expr.func.ident == "auto":
-                return next_auto
-            if (
-                _is_ast_node(value_expr.func, Attr)
-                and value_expr.func.name == "auto"
-                and _is_ast_node(value_expr.func.obj, Name)
-                and self.parent._native_builtin_module_for_name(
-                    value_expr.func.obj.ident
-                )
-                == "enum"
-            ):
-                return next_auto
-        return None
 
     def _func_is_abstract(self, fd: FuncDef) -> bool:
         for dec in fd.decorators:
@@ -6220,8 +6163,7 @@ class ClassLowering:
             or info.metaclass_name is not None or info.expanded_cd is not None
             or info.owning_module is not None or info.valueclass
             or info.dataclass_generated_init or info.dataclass_init_args is not None
-            or info.struct_sequence or info.enum_members or info.enum_string_members
-            or info.protocol_members
+            or info.struct_sequence or info.protocol_members
         ):
             return False
         # An ordinary base may itself have a dynamic default, so it need not
@@ -6259,8 +6201,7 @@ class ClassLowering:
                 or base_info.valueclass or base_info.expanded_cd is not None
                 or base_info.dataclass_generated_init
                 or base_info.dataclass_init_args is not None
-                or base_info.struct_sequence or base_info.enum_members
-                or base_info.enum_string_members or base_info.protocol_members
+                or base_info.struct_sequence or base_info.protocol_members
                 or base_info.runtime_decorators
             ):
                 return False
@@ -7860,8 +7801,6 @@ class ClassLowering:
         if (info.expanded_cd is not None and self._class_metaclass_expr(info.expanded_cd) is not None
                 and not self._metaclass_hooks_stores(info)):
             return False
-        if attr_name in info.enum_members or attr_name in info.enum_string_members:
-            return False
         found = self.lookup_class_attr(info, attr_name)
         declared_ty = found[1] if found is not None else None
         for candidate_ty in (value_ty, declared_ty):
@@ -8004,22 +7943,7 @@ class ClassLowering:
         builder = self.parent.builder
         runtime = self.parent.runtime
         gv, _attr_ty = info.class_attrs[attr_name]
-        if attr_name in info.enum_members:
-            # Enum members load as their int value so identity /
-            # equality (``x == E.A``) behaves; a None placeholder
-            # made every member compare equal. ``E.A.name`` /
-            # ``E.A.value`` stay statically lowered in
-            # _maybe_emit_enum_member_attr.
-            obj = builder.call(
-                runtime["py_int_from_i64"],
-                [ir.Constant(_I64, int(info.enum_members[attr_name]))],
-                name=self._fresh("enum." + attr_name),
-            )
-        elif attr_name in info.enum_string_members:
-            obj = self.parent._emit_str_literal(
-                info.enum_string_members[attr_name]
-            )
-        elif attr_name in prepared_attr_objects:
+        if attr_name in prepared_attr_objects:
             obj = prepared_attr_objects[attr_name]
         else:
             raw = self.parent._emit_expr(value_expr)

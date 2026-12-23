@@ -1573,8 +1573,6 @@ class CallExpressionLoweringMixin:
             )
             if result is not None:
                 return result
-        if builtin_value == "enum.auto" and not expr.args and not expr.kwargs:
-            return self._emit_none_literal()
         if name == "len":
             return self._emit_len_call(expr)
         if name == "str":

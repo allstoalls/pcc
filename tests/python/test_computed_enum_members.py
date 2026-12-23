@@ -1,11 +1,10 @@
 """Enums whose members are not all literals.
 
 ``A = 1 << 0``, ``A = (3.0, 4.0)`` with an ``__init__``, ``auto()`` with a
-``_generate_next_value_``: such a class statement used to compile as an
-ordinary class, whose ``A`` was a plain int. computed_enum_classes derives it
-from the classes of ``_pcc_enum`` instead, which build the members when the
-class statement runs. Enums of literals keep their expansion
-(intenum_classes).
+``_generate_next_value_``: enum_class_bodies makes such a class statement
+report what it binds, and pcc/stdlib/enum.py builds the members when the
+statement runs. A module that has only enums of literals expands them itself
+(intenum_classes) and needs no ``enum`` at run time.
 """
 from __future__ import annotations
 
@@ -15,7 +14,10 @@ import subprocess
 import pytest
 
 from pcc.frontends.python import py_ast as pa
-from pcc.frontends.python.pipeline_import_scan import _source_builds_enum_members
+from pcc.frontends.python.pipeline_import_scan import (
+    _source_expands_every_enum,
+    _source_import_discovery_text,
+)
 from pcc.frontends.python.py_lift import parse_and_lift
 from tests.python.test_unproven_receiver_field_access import _run_both, _write
 
@@ -531,7 +533,11 @@ def _class(source):
 
 
 def _builds_members(statement):
-    return [value.ident for key, value in statement.keywords if key == "metaclass"] == ["__pcc_enum$EnumType"]
+    for item in statement.body:
+        if isinstance(item, pa.Assign) and isinstance(item.targets[0], pa.Name):
+            if item.targets[0].ident == "_pcc_members_":
+                return True
+    return False
 
 
 @pytest.mark.parametrize("source", (
@@ -550,7 +556,7 @@ def _builds_members(statement):
 ))
 def test_a_computed_enum_builds_its_members_at_run_time(source):
     assert _builds_members(_class(source))
-    assert _source_builds_enum_members(source + "\n")
+    assert not _source_expands_every_enum(source + "\n")
 
 
 @pytest.mark.parametrize("source", (
@@ -558,12 +564,41 @@ def test_a_computed_enum_builds_its_members_at_run_time(source):
     "from enum import IntEnum as Enum\nfrom enum import Enum\nclass P(Enum): x = compute()",
     "class Enum: pass\nclass P(Enum): x = compute()",
     "from kinds import Enum\nclass P(Enum): x = compute()",
+))
+def test_other_bases_do_not(source):
+    assert not _builds_members(_class(source))
+    assert not _source_expands_every_enum(source + "\n")
+
+
+@pytest.mark.parametrize("source", (
     "from enum import Enum\nclass P(Enum): x = 1",
     "from enum import Enum, auto\nclass P(Enum):\n    x = auto()\n    y = auto()",
+    "import os, enum as e\nclass P(e.IntEnum): x = 1",
+    "from enum import (\n    Enum,\n    auto,\n)\nclass P(Enum): x = 1",
 ))
-def test_other_bases_and_literal_enums_do_not(source):
+def test_a_module_of_literal_enums_does_not_import_enum(source):
+    source += "\n"
     assert not _builds_members(_class(source))
-    assert not _source_builds_enum_members(source + "\n")
+    assert _source_expands_every_enum(source)
+    text = _source_import_discovery_text(source)
+    assert "enum" not in text
+    assert len(text.splitlines()) == len(source.splitlines())
+    assert ("import os" in text) == ("import os" in source)
+
+
+@pytest.mark.parametrize("rest", (
+    "class Q(Enum): x = compute()",
+    "print(isinstance(P.x, Enum))",
+    "def f(kind=Enum): return kind",
+    "__all__ = ['P', 'Enum']",
+    "from enum import unique",
+    "class Q(str, Enum): x = 3",
+))
+def test_one_other_use_gives_every_enum_of_the_module_the_real_class(rest):
+    source = "from enum import Enum\nclass P(Enum): x = 1\n" + rest + "\n"
+    assert _builds_members(_class(source))
+    assert not _source_expands_every_enum(source)
+    assert "from enum import Enum" in _source_import_discovery_text(source)
 
 
 def test_a_function_reads_the_enum_names_of_its_scope():
@@ -579,13 +614,18 @@ def test_a_function_reads_the_enum_names_of_its_scope():
     assert made == [True, False]
 
 
-def test_the_compiler_does_not_depend_on_the_member_builder():
+def test_the_compiler_does_not_depend_on_enum():
     root = Path(__file__).resolve().parents[2]
     listed = subprocess.run(["git", "ls-files", "pcc"], cwd=root, capture_output=True, text=True, check=True)
     named = [root / name for name in listed.stdout.splitlines() if name.endswith(".py")]
     assert len(named) > 1000
-    users = [str(path) for path in named
-             if path.exists() and _source_builds_enum_members(path.read_text(encoding="utf-8"))]
+    users = []
+    for path in named:
+        if path.exists():
+            text = path.read_text(encoding="utf-8")
+            if "enum" in text and any(line.split()[:2] in (["import", "enum"], ["from", "enum"])
+                                      for line in _source_import_discovery_text(text).splitlines()):
+                users.append(str(path))
     assert users == []
 
 
@@ -593,10 +633,10 @@ def test_the_compiler_does_not_depend_on_the_member_builder():
 @pytest.mark.parametrize("program", (_FORMS, _RULES), ids=("forms", "rules"))
 def test_members_match_cpython(tmp_path, threaded_pcc_runtime_archive, program):
     _run_both(tmp_path, _write(tmp_path, "same", program, ""), threaded_pcc_runtime_archive,
-              ("_pcc_enum", "enum"))
+              ("enum",))
 
 
 @pytest.mark.integration
 def test_members_of_an_imported_enum_match_cpython(tmp_path, threaded_pcc_runtime_archive):
     names = _write(tmp_path, "imported", _USES, _DEFINITIONS, "Mode, Level, Plain, DEFAULT, TABLE")
-    _run_both(tmp_path, names, threaded_pcc_runtime_archive, ("_pcc_enum", "enum"))
+    _run_both(tmp_path, names, threaded_pcc_runtime_archive, ("enum",))

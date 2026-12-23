@@ -7,6 +7,7 @@ ordinary payload and use metaclass dispatch for iteration over the class.
 from __future__ import annotations
 
 from pcc.frontends.python import py_ast as pa
+from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
 
 _DYN = pa.DynType("dyn")
 _STR = pa.StrType("str")
@@ -96,10 +97,16 @@ def _enum_type(span, meta_name):
     lookup = pa.Subscript(span, _DYN, names, key)
     contains = pa.BoolExpr(span, _DYN, "or", pa.Compare(span, _DYN, "in", key, ordered),
                            pa.Compare(span, _DYN, "in", key, values))
+    backwards = pa.Call(span, _DYN, pa.Name(span, _DYN, "reversed"), (ordered,))
+    shown = pa.BinOp(span, _DYN, "+", pa.StrLit(span, _STR, "<enum "),
+                     _repr(span, pa.Attr(span, _DYN, owner, "__name__")))
+    shown = pa.BinOp(span, _DYN, "+", shown, pa.StrLit(span, _STR, ">"))
     stored = pa.Name(span, _DYN, "stored")
     ternary = binary + (pa.Arg("stored", None, None, "pos"),)
     methods = (
         pa.FuncDef(span, "__iter__", unary, None, (pa.Return(span, iteration),)),
+        pa.FuncDef(span, "__reversed__", unary, None, (pa.Return(span, backwards),)),
+        pa.FuncDef(span, "__repr__", unary, None, (pa.Return(span, shown),)),
         pa.FuncDef(span, "__len__", unary, None, (pa.Return(span, length),)),
         pa.FuncDef(span, "__getitem__", binary, None, (pa.Return(span, lookup),)),
         pa.FuncDef(span, "__contains__", binary, None, (pa.Return(span, contains),)),
@@ -223,8 +230,48 @@ def _expand(cls, payload, meta_name, auto_names, modules, counts):
     return result
 
 
+def _reads(node, names) -> bool:
+    """Whether ``node`` uses one of ``names``, or exports it by ``__all__``."""
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            if _reads(item, names):
+                return True
+        return False
+    if isinstance(node, pa.Name):
+        return node.ident in names
+    if isinstance(node, pa.Assign) and node.has_value:
+        for target in node.targets:
+            if isinstance(target, pa.Name) and target.ident == "__all__":
+                if not isinstance(node.value, (pa.ListExpr, pa.TupleExpr)):
+                    return True
+                for item in node.value.elems:
+                    if not isinstance(item, pa.StrLit) or item.value in names:
+                        return True
+    if isinstance(node, (pa.Stmt, pa.Expr, pa.ExceptHandler, pa.Arg)):
+        for field in _py_ast_field_names(node):
+            if field != "span" and field != "ty" and _reads(_py_ast_field_value(node, field), names):
+                return True
+    return False
+
+
+def _without_enum_import(stmt):
+    """``stmt`` when it is no import of ``enum``, else the rest of it or None."""
+    if isinstance(stmt, pa.ImportFrom) and not stmt.level and stmt.module == "enum":
+        return None
+    if isinstance(stmt, pa.Import):
+        kept = tuple([item for item in stmt.names if item[0] != "enum"])
+        if len(kept) != len(stmt.names):
+            return pa.Import(stmt.span, kept) if kept else None
+    return stmt
+
+
 def lower_intenum_classes(module):
-    """Only expand module classes after the unique binding of their base."""
+    """Expand the enums of a module that uses ``enum`` for nothing else.
+
+    The module then needs no ``enum`` at run time and the import goes away. If
+    a single enum is not one of literals, or the module names something else
+    of ``enum``, the module gets its classes from pcc/stdlib/enum.py.
+    """
     aliases = {}
     auto_names = set()
     modules = set()
@@ -238,6 +285,8 @@ def lower_intenum_classes(module):
                     aliases[alias or name] = name
                 elif name == "auto":
                     auto_names.add(alias or name)
+                else:
+                    return module
         elif isinstance(stmt, pa.Import):
             for name, alias in stmt.names:
                 if name == "enum":
@@ -253,32 +302,35 @@ def lower_intenum_classes(module):
                   and isinstance(base.obj, pa.Name) and base.obj.ident in modules):
                 binding = base.obj.ident
                 family = base.name
-            payload = "int" if family == "IntEnum" else "object"
-            if len(stmt.bases) == 2:
-                mixin = stmt.bases[0]
-                if family != "Enum" or not isinstance(mixin, pa.Name) or mixin.ident != "str":
-                    result.append(stmt)
-                    continue
-                payload = "str"
             if binding:
+                payload = "int" if family == "IntEnum" else "object"
+                if len(stmt.bases) == 2:
+                    mixin = stmt.bases[0]
+                    if family != "Enum" or not isinstance(mixin, pa.Name) or mixin.ident != "str":
+                        return module
+                    payload = "str"
                 if counts is None:
                     from pcc.frontends.python.pipeline_exports import scope_binding_counts
                     counts = scope_binding_counts(module.body)
-                if counts.get(binding) == 1 and not any(
+                if counts.get(binding) != 1 or any(
                     key in counts for key in ("int", "property", "repr", "str", "ValueError", "AttributeError",
-                                              "object", "type", "iter", "len", "hash")
+                                              "object", "type", "iter", "len", "hash", "reversed")
                 ):
-                    candidate = meta_name or "_pcc_literal_enum_type"
-                    while candidate in counts:
-                        candidate += "_"
-                    expanded = _expand(stmt, payload, candidate, auto_names, modules, counts)
-                    if expanded is not None:
-                        if not meta_name:
-                            meta_name = candidate
-                            result.append(_enum_type(stmt.span, meta_name))
-                        result.extend(expanded)
-                        continue
-        result.append(stmt)
-    if len(result) == len(module.body):
+                    return module
+                candidate = meta_name or "_pcc_literal_enum_type"
+                while candidate in counts:
+                    candidate += "_"
+                expanded = _expand(stmt, payload, candidate, auto_names, modules, counts)
+                if expanded is None:
+                    return module
+                if not meta_name:
+                    meta_name = candidate
+                    result.append(_enum_type(stmt.span, meta_name))
+                result.extend(expanded)
+                continue
+        kept = _without_enum_import(stmt)
+        if kept is not None:
+            result.append(kept)
+    if not meta_name or _reads(result, tuple(aliases) + tuple(auto_names) + tuple(modules)):
         return module
     return pa.Module(module.name, tuple(result), module.docstring)

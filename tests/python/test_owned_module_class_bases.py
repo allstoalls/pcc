@@ -38,8 +38,6 @@ def _generate(source):
     ("import threading as th\n", "th.Thread", "threading.Thread"),
     ("from typing import NamedTuple\n", "NamedTuple", "typing.NamedTuple"),
     ("import typing\n", "typing.NamedTuple", "typing.NamedTuple"),
-    ("from enum import Flag\n", "Flag", "enum.Flag"),
-    ("import enum\n", "enum.IntFlag", "enum.IntFlag"),
     # typing's collections.abc aliases need the module's own import of
     # collections.abc to reach the class.
     ("from typing import Sequence\n", "Sequence", "typing.Sequence"),

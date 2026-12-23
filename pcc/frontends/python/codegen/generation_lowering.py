@@ -802,7 +802,6 @@ class GenerationLoweringMixin:
                         "inspect",
                         "contextlib",
                         "contextvars",
-                        "enum",
                         "warnings",
                         "textwrap",
                         "traceback",
@@ -843,7 +842,6 @@ class GenerationLoweringMixin:
                             "inspect",
                             "contextlib",
                             "contextvars",
-                            "enum",
                             "warnings",
                             "textwrap",
                         ):

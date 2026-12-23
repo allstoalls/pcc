@@ -1,4 +1,4 @@
-"""Enum and dynamic type helper lowering for L1CodeGen."""
+"""Dynamic type helper lowering for L1CodeGen."""
 
 from __future__ import annotations
 
@@ -6,32 +6,10 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, Call, Name
-
-_I64 = ir.IntType(64)
+from pcc.frontends.python.py_ast import Call
 
 
 class DynamicTypeLoweringMixin:
-    def _maybe_emit_enum_member_attr(self, expr: Attr) -> Optional[ir.Value]:
-        if expr.name not in ("name", "value"):
-            return None
-        if not (isinstance(expr.obj, Attr) and isinstance(expr.obj.obj, Name)):
-            return None
-        class_name = expr.obj.obj.ident
-        member_name = expr.obj.name
-        info = self.class_lowering.classes.get(class_name)
-        if info is None:
-            return None
-        enum_members = getattr(info, "enum_members", {})
-        enum_string_members = getattr(info, "enum_string_members", {})
-        if member_name not in enum_members and member_name not in enum_string_members:
-            return None
-        if expr.name == "name":
-            return self._emit_str_literal(member_name)
-        if member_name in enum_string_members:
-            return self._emit_str_literal(enum_string_members[member_name])
-        return ir.Constant(_I64, int(enum_members[member_name]))
-
     def _emit_owned_dynamic_type_constructor(
         self, expr: Call, operands, runtime_name: str = "py_class_new_from_objects",
     ) -> ir.Value:

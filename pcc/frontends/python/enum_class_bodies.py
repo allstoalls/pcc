@@ -1,28 +1,32 @@
-"""Enum declarations whose members exist only once their class body has run.
+"""Class statements over an enum class report the values they bind.
 
-intenum_classes expands a module's enum of literal values and leaves every
-other one: a computed value, ``__init__``, ``_missing_``, a decorator, an enum
-base with methods or a class statement in a function. Such a declaration::
+Python runs an enum's class body in a namespace that sees each binding: it
+chooses the value of ``auto()``, which later statements read, and refuses to
+bind a member name twice. A native class body stores into the class itself, so
+this pass adds the reports to the statement::
 
-    class Planet(Enum):
-        EARTH = (mass, radius)
-        def __init__(self, mass, radius): ...
+    class Perm(Flag, boundary=KEEP):
+        R = auto()
+        W = auto()
+        RW = R | W
 
-becomes a class over the owned ``_pcc_enum`` module, whose body reports each
-value it binds::
+becomes::
 
-    class Planet(Enum, metaclass=EnumType):
-        _pcc_members_ = Members(Enum)
-        EARTH = _pcc_members_.bind("EARTH", (mass, radius))
-        def __init__(self, mass, radius): ...
+    class Perm(Flag):
+        _pcc_members_ = _Members(Flag, KEEP)
+        R = _pcc_members_.bind("R", auto())
+        W = _pcc_members_.bind("W", auto())
+        RW = _pcc_members_.bind("RW", R | W)
 
-``bind`` chooses the value of an ``auto()`` and returns what later statements
-of the body read; ``Enum.__init_subclass__`` creates the members. The module's
-names stay out of the source's: ``$`` is in no source name.
+``bind`` returns what the body binds. The record makes the members once the
+body has run (pcc/stdlib/enum.py). ``_Members`` comes in under a name with
+``$``, which no source name has.
 
-A base counts as an enum only through a name bound by nothing but imports of
-one name of ``enum``, or by nothing but the statement of an enum class
-rewritten here.
+A base is an enum class when its name is bound by nothing but imports of one
+class of ``enum``, or by nothing but the statement of an enum class. A class
+over any other base is one too when its body binds an ``auto()`` of ``enum``.
+An enum base from another module is not visible here; ``enum`` then takes the
+members from the finished namespace.
 """
 
 from dataclasses import replace
@@ -32,21 +36,21 @@ from pcc.frontends.python.class_body_statements import run_call_parts
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.vthread_scope_lowering import _after_preamble, _map_children
 
-ENUM_MODULE = "_pcc_enum"
 _RECORD = "_pcc_members_"
-_HIDDEN = "__pcc_enum$"
-_BASES = ("Enum", "IntEnum")
-_USED = ("Enum", "IntEnum", "EnumType", "Members", "auto")
+_RECORD_CLASS = "_Members"
+_HIDDEN = "__pcc_enum$" + _RECORD_CLASS
+_BASES = ("Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum")
 
 # What a name of a scope denotes, when that is known.
 _MODULE = "module"
 _CLASS = "class"
 
 
-def _imports_enum(node) -> bool:
+def imports_enum(node) -> bool:
+    """Whether ``node``, a statement or some, imports ``enum``."""
     if isinstance(node, tuple):
         for item in node:
-            if _imports_enum(item):
+            if imports_enum(item):
                 return True
         return False
     if isinstance(node, pa.ImportFrom):
@@ -57,15 +61,15 @@ def _imports_enum(node) -> bool:
                 return True
         return False
     if isinstance(node, (pa.FuncDef, pa.ClassDef, pa.With)):
-        return _imports_enum(node.body)
+        return imports_enum(node.body)
     if isinstance(node, (pa.If, pa.While, pa.For)):
-        return _imports_enum(node.body) or _imports_enum(node.else_body)
+        return imports_enum(node.body) or imports_enum(node.else_body)
     if isinstance(node, pa.Try):
         for handler in node.handlers:
-            if _imports_enum(handler.body):
+            if imports_enum(handler.body):
                 return True
-        return (_imports_enum(node.body) or _imports_enum(node.else_body)
-                or _imports_enum(node.finally_body))
+        return (imports_enum(node.body) or imports_enum(node.else_body)
+                or imports_enum(node.finally_body))
     return False
 
 
@@ -106,29 +110,34 @@ def _enum_imports(statements):
     return found
 
 
-def _enum_base(stmt, names):
-    """The enum class the last base of ``stmt`` denotes, or None."""
-    if not stmt.bases or stmt.keywords:
-        return None
+def _is_auto(expr, names) -> bool:
+    if not isinstance(expr, pa.Call):
+        return False
+    func = expr.func
+    if isinstance(func, pa.Name):
+        return names.get(func.ident) == "auto"
+    return (isinstance(func, pa.Attr) and func.name == "auto" and isinstance(func.obj, pa.Name)
+            and names.get(func.obj.ident) == _MODULE)
+
+
+def _is_enum_class(stmt, names) -> bool:
+    if not stmt.bases:
+        return False
     base = stmt.bases[-1]
     if isinstance(base, pa.Name):
-        meaning = names.get(base.ident)
-        if meaning in _BASES:
-            return _hidden(base.span, meaning)
-        if meaning == _CLASS:
-            return base
+        if names.get(base.ident) in _BASES or names.get(base.ident) == _CLASS:
+            return True
     elif (isinstance(base, pa.Attr) and base.name in _BASES
           and isinstance(base.obj, pa.Name) and names.get(base.obj.ident) == _MODULE):
-        return _hidden(base.span, base.name)
-    return None
+        return True
+    for item in stmt.body:
+        if isinstance(item, pa.Assign) and item.has_value and _is_auto(item.value, names):
+            return True
+    return False
 
 
 def _dyn():
     return pa.DynType("dyn")
-
-
-def _hidden(span, name):
-    return pa.Name(span, _dyn(), _HIDDEN + name)
 
 
 def _record_call(span, method, *args):
@@ -169,7 +178,7 @@ def _scope_names(body, params, outer, module_scope):
             names[binding[0]] = binding[1]
     for stmt in statements:
         if (isinstance(stmt, pa.ClassDef) and counts.get(stmt.name) == 1
-                and _enum_base(stmt, names) is not None):
+                and _is_enum_class(stmt, names)):
             names[stmt.name] = _CLASS
     return names
 
@@ -196,7 +205,6 @@ class _EnumClasses:
         return self.block(function.body, _scope_names(function.body, params, names, False))
 
     def class_statement(self, stmt, names):
-        base = _enum_base(stmt, names)
         # Functions of the body skip the class scope; a class statement of
         # the body reads it.
         inner = _scope_names(stmt.body, (), names, False)
@@ -210,19 +218,26 @@ class _EnumClasses:
                 item = self.block(item, inner)
             body.append(item)
         body = tuple(body)
-        if base is None:
+        if not _is_enum_class(stmt, names):
             for index in range(len(body)):
                 if body[index] is not stmt.body[index]:
                     return _py_ast_node_replace(stmt, {"body": body})
             return stmt
         self.changed = True
+        base = stmt.bases[-1]
+        arguments = (base,)
+        keywords = []
+        for key, value in stmt.keywords:
+            if key == "boundary":
+                arguments = (base, value)
+            else:
+                keywords.append((key, value))
         return _py_ast_node_replace(stmt, {
-            "bases": stmt.bases[:-1] + (base,),
-            "keywords": (("metaclass", _hidden(stmt.span, "EnumType")),),
-            "body": self.enum_body(stmt, base, body, inner),
+            "keywords": tuple(keywords),
+            "body": self.enum_body(stmt, arguments, body),
         })
 
-    def enum_body(self, stmt, base, body, names):
+    def enum_body(self, stmt, arguments, body):
         span = stmt.span
         out = []
         start = 0
@@ -230,7 +245,7 @@ class _EnumClasses:
             out.append(body[0])
             start = 1
         out.append(pa.Assign(span, (pa.Name(span, _dyn(), _RECORD),),
-                             pa.Call(span, _dyn(), _hidden(span, "Members"), (base,))))
+                             pa.Call(span, _dyn(), pa.Name(span, _dyn(), _HIDDEN), arguments)))
         private = "_" + stmt.name.lstrip("_") + "__"
         runs = []
         for item in body:
@@ -241,7 +256,7 @@ class _EnumClasses:
         values = []
         for item in body[start:]:
             if isinstance(item, pa.FuncDef) and item.name in runs:
-                out.append(self.run_function(item, private, names))
+                out.append(self.run_function(item, private))
             elif isinstance(item, pa.FuncDef):
                 if item.name in values:
                     out.append(pa.ExprStmt(item.span, _record_call(
@@ -254,7 +269,7 @@ class _EnumClasses:
                 else:
                     out.append(item)
             elif isinstance(item, pa.Assign) and item.has_value:
-                self.assignment(item, private, names, functions, out)
+                self.assignment(item, private, functions, out)
                 for target in item.targets:
                     values.extend(_target_names(target))
             else:
@@ -268,13 +283,13 @@ class _EnumClasses:
         return _py_ast_node_replace(function, {
             "decorators": (pa.Name(function.span, _dyn(), "staticmethod"),)})
 
-    def assignment(self, stmt, private, names, functions, out):
+    def assignment(self, stmt, private, functions, out):
         """One assignment of the body, with every value it binds recorded.
 
         class_body_statements leaves several targets here only for a name or
         a literal, and a tuple target only for a tuple of its own shape.
         """
-        value = self.automatic(stmt.value, names)
+        value = stmt.value
         target = stmt.targets[0]
         if isinstance(target, pa.Name) and target.ident in ("_ignore_", "_order_"):
             out.append(pa.ExprStmt(stmt.span, _record_call(
@@ -304,18 +319,7 @@ class _EnumClasses:
     def is_member(self, name, private):
         return not _is_dunder(name) and not name.startswith(private)
 
-    def automatic(self, node, names):
-        """``node`` with each ``enum.auto()`` made by the owned module."""
-        if isinstance(node, pa.Call) and not node.args and not node.kwargs:
-            func = node.func
-            if (isinstance(func, pa.Name) and names.get(func.ident) == "auto"
-                    or isinstance(func, pa.Attr) and func.name == "auto"
-                    and isinstance(func.obj, pa.Name)
-                    and names.get(func.obj.ident) == _MODULE):
-                return _py_ast_node_replace(node, {"func": _hidden(node.span, "auto")})
-        return _map_children(node, lambda item: self.automatic(item, names))
-
-    def run_function(self, function, private, names):
+    def run_function(self, function, private):
         """A compound statement of the body, which binds names with
         ``setattr(cls, name, value)`` (class_body_statements)."""
         owner = function.args[0].name
@@ -334,17 +338,16 @@ class _EnumClasses:
             return _map_children(node, visit)
 
         return _py_ast_node_replace(function, {
-            "body": visit(self.automatic(function.body, names))})
+            "body": visit(function.body)})
 
 
-def lower_computed_enum_classes(module):
-    if not _imports_enum(module.body):
+def report_enum_members(module):
+    if not imports_enum(module.body):
         return module
     classes = _EnumClasses()
     body = classes.block(module.body, _scope_names(module.body, (), {}, True))
     if not classes.changed:
         return module
     index = _after_preamble(body)
-    names = tuple([(name, _HIDDEN + name) for name in _USED])
-    hidden = pa.ImportFrom(body[index].span, ENUM_MODULE, names, 0)
+    hidden = pa.ImportFrom(body[index].span, "enum", ((_RECORD_CLASS, _HIDDEN),), 0)
     return replace(module, body=body[:index] + (hidden,) + body[index:])

@@ -1429,11 +1429,6 @@ class NativeModuleAliasMixin:
             )
         if import_module == "contextvars":
             return all(attr_name == "ContextVar" for attr_name, _as_name in stmt.names)
-        if import_module == "enum":
-            return all(
-                attr_name in ("Enum", "IntEnum", "auto")
-                for attr_name, _as_name in stmt.names
-            )
         if import_module == "abc":
             return all(attr_name in _ABC_OWNED_NAMES for attr_name, _as_name in stmt.names)
         if import_module == "typing":
@@ -1762,12 +1757,6 @@ class NativeModuleAliasMixin:
                 # consumed by class lowering. Binding the provider's export
                 # instead read a class global its module never initialized.
                 self._register_native_builtin_value_alias(local_name, "abc." + attr_name)
-                continue
-            if attr_name in ("Enum", "IntEnum", "auto") and import_module == "enum":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "enum." + attr_name,
-                )
                 continue
             if (
                 attr_name

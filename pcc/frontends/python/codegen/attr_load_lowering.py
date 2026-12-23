@@ -1184,9 +1184,6 @@ class AttrLoadLoweringMixin:
         typing_alias_name = self._maybe_emit_typing_alias_name_attr(expr)
         if typing_alias_name is not None:
             return typing_alias_name
-        enum_member_attr = self._maybe_emit_enum_member_attr(expr)
-        if enum_member_attr is not None:
-            return enum_member_attr
         if (
             isinstance(expr.obj, Attr)
             and isinstance(expr.obj.obj, Name)
