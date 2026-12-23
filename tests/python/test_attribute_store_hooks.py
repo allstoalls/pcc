@@ -1,8 +1,11 @@
 """``__setattr__`` and ``__delattr__`` of the receiver's class, and frozen dataclasses."""
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
+from pcc.frontends.python.pipeline import compile_python
 from tests.python.test_unproven_receiver_field_access import _functions, _run_both, _write
 
 
@@ -825,3 +828,41 @@ def test_hooks_follow_class_changes_and_own_their_values(tmp_path, threaded_pcc_
 def test_hooks_of_library_classes(tmp_path, threaded_pcc_runtime_archive, program, module):
     names = _write(tmp_path, "same", program, "")
     _run_both(tmp_path, names, threaded_pcc_runtime_archive, (module,))
+
+
+_NATIVE_ENTRIES = '''
+from pcc import i64
+from pcc.extern import c_obj, c_ptr, c_str, c_void, extern
+from pcc.unsafe import calloc, store_i32
+
+add_method = extern("py_class_add_method", (c_obj, c_str, c_ptr), c_void)
+
+
+class Plain:
+    pass
+
+
+def register(tag: i64) -> None:
+    code = calloc(i64(1), i64(64))
+    store_i32(code, 8, tag)
+    add_method(Plain, "entry", code)
+
+
+for tag in (0x48000004, 0x7FFFFFFF, 0x10000):
+    register(i64(tag))
+print("registered")
+'''
+
+
+@pytest.mark.integration
+def test_a_native_entry_is_not_read_as_an_object(tmp_path, threaded_pcc_runtime_archive):
+    # A static method enters the method table as the address of its code. The
+    # bytes at an object's type tag are instructions there: 0x48000004 is part
+    # of "sub rsp, 0x400" and of the x86-64 instruction after it.
+    source, output = tmp_path / "entries.py", tmp_path / "entries.out"
+    source.write_text(_NATIVE_ENTRIES, encoding="utf-8")
+    compile_python(
+        str(source), str(output), backend="self", runtime_archive=str(threaded_pcc_runtime_archive),
+    )
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "registered\n", "")

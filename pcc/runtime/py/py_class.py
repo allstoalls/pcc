@@ -2644,7 +2644,10 @@ def _is_extension_value(value) -> bool:
     extension type: its descriptor methods are type slots."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return False
-    return load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) >= PY_TYPE_CEXT_TAG_BASE
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag < PY_TYPE_CEXT_TAG_BASE:
+        return False
+    return pcc_capi_is_cext_type_tag(tag) != 0
 
 
 def _extension_descriptor_get(descriptor, obj, owner):
@@ -3672,7 +3675,9 @@ def py_class_add_method(cls, name, func) -> None:
         _note_class_defines_del()
         store_ptr(cls, PYCLASSOBJECT_DEL_METHOD_OFFSET, func)
         _class_note_borrowed_metadata_slot_store(cls, ptr_add(cls, PYCLASSOBJECT_DEL_METHOD_OFFSET), func)
-    _note_class_store_hook(cls, name, 1 if _descriptor_is_data(func) else 0)
+    # The table holds functions, None and raw native entries. None of them is a
+    # data descriptor, and a raw entry has no object header to ask.
+    _note_class_store_hook(cls, name, 0)
     # A newly installed data descriptor can shadow an already-cached instance
     # field. Release-publish only after the whole method-table/GC metadata
     # transaction is complete, matching the C oracle.
