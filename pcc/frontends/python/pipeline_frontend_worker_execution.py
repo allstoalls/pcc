@@ -12,6 +12,7 @@ from pcc.frontends.python.compiled_module_imports import (
     missing_compiled_module_imports_message,
 )
 from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions
+from pcc.frontends.python.pipeline_frontend_workers import small_program
 from pcc.frontends.python.worker_resource_plan import publish_worker_resource
 from pcc.frontends.python.pipeline_frontend_metadata_worker import (
     run_export_worker, run_summary_worker, _publish_worker_failure,
@@ -39,8 +40,11 @@ def _concrete_direct_indexed_target(module, host_target: str):
 def _direct_owned_pass_names(module_name: str) -> list[str]:
     """Select the same owned tier as ordinary self compilation."""
     from pcc.frontends.python.codegen.debug_info_lowering import debug_info_requested
-    from pcc.frontends.python.compiled_owned_passes import owns_passes
-    from pcc.frontends.python.pipeline_pass_config import python_ir_pass_should_skip_module, resolve_python_ir_pass_names
+    from pcc.frontends.python.pipeline_pass_config import (
+        owns_passes,
+        python_ir_pass_should_skip_module,
+        resolve_python_ir_pass_names,
+    )
 
     if debug_info_requested() or python_ir_pass_should_skip_module(module_name):
         return []
@@ -850,7 +854,9 @@ def run_codegen_worker(
                                 from pcc.frontends.python.codegen.marshal import reset_boxed_i64_constants
 
                                 reset_boxed_i64_constants()
-                            _release_direct_frontend_state(codegen)
+                            _release_direct_frontend_state(
+                                codegen, collect=host_batch or not small_program(src_paths),
+                            )
                             if phase_timing is not None:
                                 phase_timing.add(1, phase_started)
                         direct_emit_started = (
@@ -1008,9 +1014,10 @@ def run_codegen_worker(
                             del generated_module
                             del codegen
                             del direct_module
-                            import gc
+                            if host_batch or not small_program(src_paths):
+                                import gc
 
-                            gc.collect()
+                                gc.collect()
                             if lazy_ast_dir and not host_batch:
                                 _freeze_worker_survivors()
                             if phase_timing is not None:

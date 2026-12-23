@@ -15,11 +15,8 @@ import pytest
 
 from pcc.backend.macho_exec import link_executable
 from pcc.backend.owned_object_emit import emit_owned_object
-from pcc.frontends.python.compiled_owned_passes import (
-    OWNED_PASS_NAMES,
-    WIDE_DEFINITION_LIMIT,
-    run_owned_passes,
-)
+from pcc.frontends.python.compiled_owned_passes import WIDE_DEFINITION_LIMIT, run_owned_passes
+from pcc.frontends.python.pipeline_pass_config import OWNED_PASS_NAMES
 from pcc.ir.optimization.inline import DEFINITION_LIMIT, inline_module
 
 

@@ -29,6 +29,7 @@ import struct
 from dataclasses import dataclass
 
 from . import macho_spec as spec
+from .macho_parallel import cpu_bound_link_jobs, ordered_parallel_map
 
 CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
 CSMAGIC_CODEDIRECTORY = 0xFADE0C02
@@ -40,6 +41,8 @@ CS_LINKER_SIGNED = 0x20000
 CS_HASHTYPE_SHA256 = 2
 _PAGE_LOG2 = 12
 _PAGE = 1 << _PAGE_LOG2
+# A page range one signing worker hashes before it returns to its share.
+_HASH_SPAN = 256 * _PAGE
 _SIGNATURE_ALIGN = 16
 _CODEDIRECTORY_VERSION = 0x20400
 _CODEDIRECTORY_FLAGS = CS_ADHOC | CS_LINKER_SIGNED
@@ -331,6 +334,29 @@ def _build_signature_prefix(
     )
 
 
+def _page_hashes(region: bytes | memoryview, code_limit: int, bounded: bool) -> bytes:
+    """The SHA-256 of every page of ``region`` up to ``code_limit``, in order.
+
+    Pages are independent, and a program carries a 19 MB image whatever its
+    size, so a native linker hashes ranges of them on several threads. A
+    bounded region goes on past ``code_limit``, so its last page is cut there.
+    """
+
+    def hash_span(start: int) -> bytes:
+        end = min(start + _HASH_SPAN, code_limit)
+        return b"".join(
+            hashlib.sha256(region[
+                offset:min(offset + _PAGE, code_limit) if bounded else offset + _PAGE
+            ]).digest()
+            for offset in range(start, end, _PAGE)
+        )
+
+    return b"".join(ordered_parallel_map(
+        list(range(0, code_limit, _HASH_SPAN)), hash_span,
+        total_bytes=code_limit, jobs=cpu_bound_link_jobs(),
+    ))
+
+
 def _build_signature_region(
     hashed_region: bytes | bytearray | memoryview,
     code_limit: int,
@@ -396,12 +422,7 @@ def _build_signature_region(
         0, 0, 0, 0,
         exec_seg_base, exec_seg_limit, exec_seg_flags,
     )
-    hashes = b"".join(
-        hashlib.sha256(hashed_region[
-            i:min(i + _PAGE, code_limit) if bounded_prefix else i + _PAGE
-        ]).digest()
-        for i in range(0, code_limit, _PAGE)
-    )
+    hashes = _page_hashes(hashed_region, code_limit, bounded_prefix)
     cd_blob = cd + ident_z + hashes
     if len(cd_blob) != cd_len:
         raise CodesignError("internal CodeDirectory length mismatch")

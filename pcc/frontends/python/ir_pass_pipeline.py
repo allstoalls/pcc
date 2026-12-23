@@ -8,11 +8,8 @@ from __future__ import annotations
 import os
 import sys
 
-from pcc.frontends.python.compiled_owned_passes import (
-    OWNED_PASS_NAMES,
-    owns_passes,
-    run_module_passes,
-)
+from pcc.frontends.python.compiled_owned_passes import run_module_passes
+from pcc.frontends.python.pipeline_pass_config import OWNED_PASS_NAMES, owns_passes
 
 
 class PythonIRPassError(RuntimeError):

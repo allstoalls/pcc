@@ -41,6 +41,24 @@ PYTHON_IR_PASS_PRESETS = {
     "full": ("all",),
 }
 
+# The names ``compiled_owned_passes`` runs. They live here because checking a
+# selection must not load the optimizer, which compiles about ninety regular
+# expressions: 76 ms of a 260 ms native worker that then ran no text pass.
+OWNED_PASS_NAMES = (
+    "mem2reg", "sroa", "instsimplify", "simplifycfg", "fold-two-entry-phi",
+    "instcombine", "dce", "inline", "inline-defined", "inline-defined-wide",
+    "jump-thread", "outline-slow-paths",
+)
+
+
+def owns_passes(names: list[str]) -> bool:
+    if not names:
+        return False
+    for name in names:
+        if name not in OWNED_PASS_NAMES:
+            return False
+    return True
+
 
 def indexed_slot_passes(names: list[str]) -> bool:
     """The direct builder combines field splitting and scalar promotion."""
