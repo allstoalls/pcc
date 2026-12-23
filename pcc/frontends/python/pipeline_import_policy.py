@@ -260,7 +260,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "shutil",
         "shlex",
         "math",
-        "json",
         "gc",
         "weakref",
         "copy",
@@ -289,16 +288,6 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # died at runtime with "No module named 'contextlib'".
     # functools also exposes real factories and metadata-bearing callable
     # values; recognizing decorator syntax alone cannot own its imports.
-    # ``json``: builtin dispatch owns ``loads``/``dumps``, but
-    # ``JSONDecodeError`` is a class value.  ``except json.JSONDecodeError``
-    # left ``py_cpy_ensure_init`` in the IR, so the native pipeline
-    # replaced the whole enclosing function with a fail-closed stub, and
-    # ``from json import JSONDecodeError`` raised "No module named 'json'".
-    # ``pcc/tools/runtime_archive_provenance._load_json_object`` catches that
-    # class, so pcc1 could not verify a runtime archive it had just built:
-    # ``provenance_valid`` swallows the NotImplementedError and answers False,
-    # and every compile then failed with "runtime archive has invalid
-    # provenance" -- including the stage1 function smoke.
     # ``os``: intrinsic lowering owns filesystem operations, but ``PathLike``
     # and ``fspath`` are semantic objects in its compiled provider. Excluding
     # it routes those attributes through CPython and stubs callers in strict
@@ -331,7 +320,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # ``for f in (copy.copy, copy.deepcopy)``, ``copy.replace`` and
     # ``copy.Error`` are the provider's.
     {"builtins", "copy", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "json", "math", "time", "shlex", "weakref", "shutil", "inspect", "sys"}
+     "math", "time", "shlex", "weakref", "shutil", "inspect", "sys"}
 )
 
 
@@ -394,7 +383,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
     {"builtins", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "json", "math", "time", "shlex", "weakref"}
+     "math", "time", "shlex", "weakref"}
 )
 
 NATIVE_IMPORT_FROMS = {

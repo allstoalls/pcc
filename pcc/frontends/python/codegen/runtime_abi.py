@@ -584,9 +584,6 @@ def _runtime_signatures_part_14():
 def _runtime_signatures_part_15():
     return {
     "py_chr_from_i64": (_PYOBJ, [_I64], False),
-    "py_json_loads": (_PYOBJ, [_PYOBJ], False),
-    "py_json_dumps": (_PYOBJ, [_PYOBJ], False),
-    "py_json_dumps_ex": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_copy_copy": (_PYOBJ, [_PYOBJ], False),
     "py_copy_deepcopy": (_PYOBJ, [_PYOBJ], False),
     "py_copy_deepcopy_memo": (_PYOBJ, [_PYOBJ, _PYOBJ], False),

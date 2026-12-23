@@ -29,7 +29,7 @@ not rebuilding all of CPython.
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings` | skeleton+ | `warn`, filters with CPython's defaults of a release build |
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
-| `json` | stub | loads/dumps for JSON subset used by pcc |
+| `json` | port | CPython 3.15's `json` package without `json.tool`; see `json.README.md` |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
 | `functools` | skeleton | lru_cache, wraps, partial |
 | `contextlib` | skeleton+ | `contextmanager`, `asynccontextmanager`, `closing`, `aclosing`, `nullcontext`, `suppress` and a basic `ExitStack` |

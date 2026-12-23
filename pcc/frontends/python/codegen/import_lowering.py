@@ -508,7 +508,6 @@ class ImportLoweringMixin:
             "shutil",
             "shlex",
             "math",
-            "json",
             "codecs",
             "gc",
             "weakref",

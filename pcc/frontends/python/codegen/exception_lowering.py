@@ -787,7 +787,6 @@ class ExceptionLoweringMixin:
                 "shutil",
                 "shlex",
                 "math",
-                "json",
                 "gc",
                 "weakref",
                 "copy",

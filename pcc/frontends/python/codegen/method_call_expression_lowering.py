@@ -1643,9 +1643,6 @@ class MethodCallExpressionLoweringMixin:
         native_math_call = self._emit_native_math_call(expr)
         if native_math_call is not None:
             return native_math_call
-        native_json_call = self._emit_native_json_call(expr)
-        if native_json_call is not None:
-            return native_json_call
         native_gc_callbacks_method = self._emit_native_gc_callbacks_method(expr)
         if native_gc_callbacks_method is not None:
             return native_gc_callbacks_method

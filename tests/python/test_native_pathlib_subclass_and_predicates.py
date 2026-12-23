@@ -46,7 +46,7 @@ def _samples():
     stdlib = REPO_ROOT / "pcc" / "stdlib"
     return [
         str(stdlib),
-        str(stdlib / "json.py"),
+        str(stdlib / "queue.py"),
         str(stdlib / "urllib"),
         str(stdlib / "does-not-exist"),
         "/",
@@ -63,14 +63,14 @@ def test_predicates_distinguish_files_from_directories():
     stdlib = REPO_ROOT / "pcc" / "stdlib"
     assert provider.Path(str(stdlib)).is_dir()
     assert not provider.Path(str(stdlib)).is_file()
-    assert provider.Path(str(stdlib / "json.py")).is_file()
-    assert not provider.Path(str(stdlib / "json.py")).is_dir()
+    assert provider.Path(str(stdlib / "queue.py")).is_file()
+    assert not provider.Path(str(stdlib / "queue.py")).is_dir()
 
 
 def test_combining_preserves_the_concrete_class():
     provider = _provider()
     root = provider.Path(str(REPO_ROOT))
-    child = root / "pcc" / "stdlib" / "json.py"
+    child = root / "pcc" / "stdlib" / "queue.py"
     assert isinstance(child, provider.Path), type(child).__name__
     assert child.is_file()
     for value in (child.parent, child.with_suffix(".bak"),

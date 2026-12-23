@@ -1218,9 +1218,8 @@ def test_json_runtime_is_owned_by_pcc_python(
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_json_runtime.o"}
-    assert owners["py_json_loads"] == expected_owner
-    assert owners["py_json_dumps_ex"] == expected_owner
-    assert owners["py_json_dumps"] == expected_owner
+    assert owners["pcc_json_try_loads"] == expected_owner
+    assert owners["pcc_json_try_dumps"] == expected_owner
 
 
 def test_copy_pickle_runtime_is_owned_by_pcc_python(
