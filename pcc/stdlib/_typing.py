@@ -9,6 +9,9 @@ an alias whose ``__origin__`` is Box. Name and class lowering reach this
 module through the runtime (py_typing_attr); a program whose source uses
 these names includes it.
 
+``class Box[T]``, ``def f[T]`` and ``type A = ...`` make their objects with
+_type_parameter and _type_alias (pcc/frontends/python/type_parameters.py).
+
 Not provided: ParamSpec, TypeVarTuple and Unpack, the ``|`` of an alias,
 runtime_checkable protocol checks, and refusing to instantiate a protocol
 class.
@@ -36,6 +39,8 @@ def _type_repr(obj):
         return "[" + ", ".join(_type_repr(t) for t in obj) + "]"
     if obj is ...:
         return "..."
+    if isinstance(obj, TypeAliasType):
+        return obj.__module__ + "." + obj.__name__
     if isinstance(obj, type):
         qualname = getattr(obj, "__qualname__", None) or obj.__name__
         module = getattr(obj, "__module__", "builtins")
@@ -115,14 +120,36 @@ class TypeVar:
         if constraints and bound is not None:
             raise TypeError("Constraints cannot be combined with bound=...")
         self.__name__ = name
-        self.__bound__ = bound
-        self.__constraints__ = tuple(constraints)
+        self._bound = bound
+        self._constraints = tuple(constraints)
+        self._later = {}
         self.__covariant__ = bool(covariant)
         self.__contravariant__ = bool(contravariant)
         self.__infer_variance__ = bool(infer_variance)
         if default is not NoDefault:
             default = _type_convert(default)
-        self.__default__ = default
+        self._default = default
+
+    @property
+    def __bound__(self):
+        if "bound" in self._later:
+            self._bound = self._later["bound"]()
+            del self._later["bound"]
+        return self._bound
+
+    @property
+    def __constraints__(self):
+        if "constraints" in self._later:
+            self._constraints = tuple(self._later["constraints"]())
+            del self._later["constraints"]
+        return self._constraints
+
+    @property
+    def __default__(self):
+        if "default" in self._later:
+            self._default = self._later["default"]()
+            del self._later["default"]
+        return self._default
 
     def __repr__(self):
         if self.__infer_variance__:
@@ -136,7 +163,7 @@ class TypeVar:
         return prefix + self.__name__
 
     def has_default(self):
-        return self.__default__ is not NoDefault
+        return "default" in self._later or self._default is not NoDefault
 
     def __typing_subst__(self, arg):
         return _type_check(arg, "Parameters to generic types must be types.")
@@ -159,6 +186,62 @@ class TypeVar:
 
 
 TypeVar.__module__ = "typing"
+
+
+def _type_parameter(name, bound, constraints, default):
+    """The TypeVar of a type parameter list. The last three are functions,
+    called when their attribute is first read, or None."""
+    result = TypeVar(name, infer_variance=True)
+    if bound is not None:
+        result._later["bound"] = bound
+    if constraints is not None:
+        result._later["constraints"] = constraints
+    if default is not None:
+        result._later["default"] = default
+    return result
+
+
+class TypeAliasType:
+    """What a ``type`` statement binds (typing.TypeAliasType)."""
+
+    def __init__(self, name, value, *, type_params=()):
+        if not isinstance(name, str):
+            raise TypeError("typealias() argument 'name' must be str, not " + type(name).__name__)
+        self.__name__ = name
+        self.__type_params__ = tuple(type_params)
+        self._value = value
+        self._later = None
+
+    @property
+    def __value__(self):
+        if self._later is not None:
+            self._value = self._later()
+            self._later = None
+        return self._value
+
+    @property
+    def __parameters__(self):
+        return self.__type_params__
+
+    def __getitem__(self, args):
+        if not self.__type_params__:
+            raise TypeError("Only generic type aliases are subscriptable")
+        if not isinstance(args, tuple):
+            args = (args,)
+        return _GenericAlias(self, args)
+
+    def __repr__(self):
+        return self.__name__
+
+
+TypeAliasType.__module__ = "typing"
+
+
+def _type_alias(name, later, type_params, module):
+    result = TypeAliasType(name, None, type_params=type_params)
+    result.__module__ = module
+    result._later = later
+    return result
 
 
 def _collect_type_parameters(args, enforce_default_ordering=True, validate_all=False):

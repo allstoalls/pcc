@@ -1243,6 +1243,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     """
     from pcc.frontends.python.private_names import mangle_class_body
     from pcc.frontends.python.py_lift import _Lifter as _ClosedWorldLifter, _names_dataclass
+    from pcc.frontends.python.py_lift import lower_annotation_scopes
     from pcc.frontends.python.py_parse import _Assign as _PPAssign
     from pcc.frontends.python.py_parse import _ClassDef as _PPClassDef
     from pcc.frontends.python.py_parse import _Expr as _PPExpr
@@ -1252,6 +1253,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     from pcc.frontends.python.py_parse import _Str as _PPStr
     from pcc.frontends.python import py_ast as _pa
 
+    lower_annotation_scopes(raw_mod)
     lifter = _ClosedWorldLifter(filename)
     # Signatures resolve machine-lane markers through the same bindings as
     # the full lift (py_lift._Lifter.marker_binding), so the exports agree.

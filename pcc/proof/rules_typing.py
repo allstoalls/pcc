@@ -1,31 +1,22 @@
 """The typing rules of the kernel's core, and that reduction keeps types.
 
 A context lists the types of the free variables, the innermost first. The
-universes form an endless row: ``Sort(n)`` is a member of ``Sort(n + 1)`` and
-of nothing else.
+universes form an endless row: ``Sort(n)`` is a member of ``Sort(n + 1)``, and
+each holds the members of the ones before it.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.prelude import And, Both, Cons, Eq, Exists, List, Nil, Pair, Refl, sym, trans
+from pcc.proof.prelude import Both, Cons, Eq, Exists, List, Nil, Pair, Refl, sym, trans
+from pcc.proof.rules_fits import Fits, Same, fits_alike, fits_rename, fits_subst, fits_then, larger, prod_fits
 from pcc.proof.rules_reduction import (
-    Alike, Go, Par, ParApp, ParBeta, ParLam, ParProd, Pars, ParSort, ParVar, Stay, alike_reduct, alike_rename, alike_same, alike_subst,
-    alike_then, alike_turn, par_put_in, par_same, prod_alike, sort_is_no_prod, target,
+    Alike, Go, Par, ParApp, ParBeta, ParLam, ParProd, Pars, ParSort, ParVar, Stay, alike_reduct, alike_rename, alike_same,
+    alike_turn, par_put_in, par_same, target,
 )
 from pcc.proof.rules_terms import (
     App, Lam, Prod, Rename, Sort, Subst, Term, Var, ext, exts, first, ids, put_in, rename, rename_put_in, rename_shift, shift, shift_put_in,
     subst, subst_ids, subst_put_in, subst_shift,
 )
-from pcc.proof.runtime import Data, Fn, Nat, Pi, Type, impossible, suc
-
-
-def larger(a: Nat, b: Nat) -> Nat:
-    match a, b:
-        case (0, _):
-            return b
-        case (_, 0):
-            return a
-        case (_, _):
-            return suc(larger(a - 1, b - 1))
+from pcc.proof.runtime import Data, Fn, Nat, Pi, Type, suc
 
 
 class At[ctx: List[Term], x: Nat, a: Term](Data):
@@ -89,11 +80,11 @@ class OfApp[ctx: List[Term], f: Term, a: Term, c: Term](Typed[ctx, App(f, a), c]
 
 @dataclass(frozen=True)
 class Convert[ctx: List[Term], t: Term, c: Term](Typed[ctx, t, c]):
-    """A type may be replaced by one with a common reduct."""
+    """A term has every type that its type fits."""
     old: Term
     n: Nat
     typed: Typed[ctx, t, old]
-    alike: Alike[old, c]
+    fits: Fits[old, c]
     sort: Typed[ctx, c, Sort(n)]
 
 
@@ -190,9 +181,9 @@ def typed_rename(ctx: List[Term], new: List[Term], rho: Rename, ok: Renames(ctx,
                 rename(rho, domain), rename(lambda x: ext(rho, x), codomain), typed_rename(ctx, new, rho, ok, f, Prod(domain, codomain), df),
                 typed_rename(ctx, new, rho, ok, a, domain, da), rename_result(rho, c, codomain, a, e),
             )
-        case (_, Convert(old, n, d1, alike, ds)):
+        case (_, Convert(old, n, d1, fits, ds)):
             return Convert(
-                rename(rho, old), n, typed_rename(ctx, new, rho, ok, t, old, d1), alike_rename(rho, old, c, alike),
+                rename(rho, old), n, typed_rename(ctx, new, rho, ok, t, old, d1), fits_rename(rho, old, c, fits),
                 typed_rename(ctx, new, rho, ok, c, Sort(n), ds),
             )
 
@@ -260,9 +251,9 @@ def typed_subst(ctx: List[Term], new: List[Term], s: Subst, ok: Fills(ctx, new, 
                 subst(s, domain), subst(lambda x: exts(s, x), codomain), typed_subst(ctx, new, s, ok, f, Prod(domain, codomain), df),
                 typed_subst(ctx, new, s, ok, a, domain, da), subst_result(s, c, codomain, a, e),
             )
-        case (_, Convert(old, n, d1, alike, ds)):
+        case (_, Convert(old, n, d1, fits, ds)):
             return Convert(
-                subst(s, old), n, typed_subst(ctx, new, s, ok, t, old, d1), alike_subst(s, old, c, alike),
+                subst(s, old), n, typed_subst(ctx, new, s, ok, t, old, d1), fits_subst(s, old, c, fits),
                 typed_subst(ctx, new, s, ok, c, Sort(n), ds),
             )
 
@@ -293,7 +284,7 @@ def fills_alike(ctx: List[Term], a: Term, a1: Term, n: Nat, alike: Alike[a1, a],
     match x, at:
         case (0, Here(e)):
             return as_type(trans(subst_ids(u), e), Convert(
-                shift(a1), n, OfVar(Here(Refl())), alike_rename(suc, a1, a, alike), typed_shift(ctx, a1, a, Sort(n), da)
+                shift(a1), n, OfVar(Here(Refl())), Same(alike_rename(suc, a1, a, alike)), typed_shift(ctx, a1, a, Sort(n), da)
             ))
         case (_, There(below, at1, e)):
             return OfVar(There(below, at1, trans(subst_ids(u), e)))
@@ -343,7 +334,7 @@ class LamPart[ctx: List[Term], a: Term, b: Term, c: Term](LamParts[ctx, a, b, c]
     domain: Typed[ctx, a, Sort(i)]
     codomain: Typed[Cons(a, ctx), result, Sort(j)]
     body: Typed[Cons(a, ctx), b, result]
-    alike: Alike[Prod(a, result), c]
+    fits: Fits[Prod(a, result), c]
 
 
 def alike_is(a: Term, c: Term, e: Eq[c, a]) -> Alike[a, c]:
@@ -355,11 +346,11 @@ def alike_is(a: Term, c: Term, e: Eq[c, a]) -> Alike[a, c]:
 def lam_parts(ctx: List[Term], a: Term, b: Term, c: Term, d: Typed[ctx, Lam(a, b), c]) -> LamParts[ctx, a, b, c]:
     match d:
         case OfLam(result, i, j, da, dc, db, e):
-            return LamPart(result, i, j, da, dc, db, alike_is(Prod(a, result), c, e))
-        case Convert(old, _, d1, alike, _):
+            return LamPart(result, i, j, da, dc, db, Same(alike_is(Prod(a, result), c, e)))
+        case Convert(old, _, d1, fits, _):
             match lam_parts(ctx, a, b, old, d1):
                 case LamPart(result, i, j, da, dc, db, one):
-                    return LamPart(result, i, j, da, dc, db, alike_then(old, one, alike))
+                    return LamPart(result, i, j, da, dc, db, fits_then(Prod(a, result), old, c, one, fits))
 
 
 # -- every type has a universe -----------------------------------------------
@@ -414,13 +405,14 @@ def contracted(
     ds: Typed[ctx, put_in(codomain, a), Sort(n)], da: Typed[ctx, a1, domain], parts: LamParts[ctx, d0, b1, Prod(domain, codomain)],
 ) -> Typed[ctx, put_in(b1, a1), put_in(codomain, a)]:
     match parts:
-        case LamPart(result, i, _, dd, _, db, alike):
-            match prod_alike(d0, result, domain, codomain, alike):
-                case Both(same_domain, same_result):
+        case LamPart(result, i, _, dd, _, db, fits):
+            match prod_fits(d0, result, domain, codomain, fits):
+                case Both(same_domain, result_fits):
                     return Convert(
-                        put_in(result, a1), n, typed_put_in(ctx, d0, b1, result, a1, db, Convert(domain, i, da, alike_turn(same_domain), dd)),
-                        alike_then(
-                            put_in(codomain, a1), alike_subst(lambda x: first(a1, x), result, codomain, same_result),
+                        put_in(result, a1), n, typed_put_in(ctx, d0, b1, result, a1, db, Convert(domain, i, da, Same(alike_turn(same_domain)), dd)),
+                        fits_alike(
+                            put_in(result, a1), put_in(codomain, a1), put_in(codomain, a),
+                            fits_subst(lambda x: first(a1, x), result, codomain, result_fits),
                             alike_turn(one_alike(put_in(codomain, a), par_put_in(codomain, a, a1, par_same(codomain), ra))),
                         ), ds,
                     )
@@ -450,7 +442,7 @@ def typed_par[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: 
                                 ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, b1, result,
                                 typed_par(Cons(a, ctx), b, result, More(i, valid, da), db, rb),
                             ), Refl(),
-                        ), alike_turn(one_alike(Prod(a, result), ParProd(ra, par_same(result)))), OfProd(i, j, da, dc, Refl()),
+                        ), Same(alike_turn(one_alike(Prod(a, result), ParProd(ra, par_same(result))))), OfProd(i, j, da, dc, Refl()),
                     ))
         case (App(f, a), OfApp(domain, codomain, df, da, e), ParApp(rf, ra)):
             match target(a, ra), type_sort(ctx, App(f, a), put_in(codomain, a), valid, OfApp(domain, codomain, df, da, Refl())):
@@ -458,7 +450,7 @@ def typed_par[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: 
                     return as_type(e, Convert(
                         put_in(codomain, a1), n, OfApp(
                             domain, codomain, typed_par(ctx, f, Prod(domain, codomain), valid, df, rf), typed_par(ctx, a, domain, valid, da, ra), Refl()
-                        ), alike_turn(one_alike(put_in(codomain, a), par_put_in(codomain, a, a1, par_same(codomain), ra))), ds,
+                        ), Same(alike_turn(one_alike(put_in(codomain, a), par_put_in(codomain, a, a1, par_same(codomain), ra)))), ds,
                     ))
         case (App(Lam(d0, b), a), OfApp(domain, codomain, df, da, e), ParBeta(rb, ra)):
             match target(b, rb), target(a, ra), type_sort(ctx, App(Lam(d0, b), a), put_in(codomain, a), valid, OfApp(domain, codomain, df, da, Refl())):
@@ -469,8 +461,8 @@ def typed_par[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: 
                             typed_par(ctx, Lam(d0, b), Prod(domain, codomain), valid, df, ParLam(par_same(d0), rb)),
                         )
                     ))
-        case (_, Convert(old, n, d1, alike, ds), _):
-            return Convert(old, n, typed_par(ctx, t, old, valid, d1, r), alike, ds)
+        case (_, Convert(old, n, d1, fits, ds), _):
+            return Convert(old, n, typed_par(ctx, t, old, valid, d1, r), fits, ds)
 
 
 def typed_pars[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c], r: Pars[t, u]) -> Typed[ctx, u, c]:

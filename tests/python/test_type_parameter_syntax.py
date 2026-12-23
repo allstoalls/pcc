@@ -2,7 +2,7 @@
 
 https://docs.python.org/3.15/reference/compound_stmts.html#type-params
 https://docs.python.org/3.15/reference/simple_stmts.html#the-type-statement
-The raw parser preserves annotation-scope inputs; lowering remains explicit.
+The parser keeps the parameters; test_native_type_parameters.py runs them.
 """
 import ast
 from dataclasses import fields
@@ -14,7 +14,7 @@ import sys
 import pytest
 
 from pcc.frontends.python import py_parse as pp
-from pcc.frontends.python.py_lift import LiftError, parse_and_lift
+from pcc.frontends.python.py_lift import parse_and_lift
 
 
 SOURCES = (
@@ -99,16 +99,6 @@ def test_type_stays_a_soft_keyword_and_aliases_work_in_simple_suites():
     assert isinstance(module.body[0], pp._Assign)
     assert isinstance(module.body[1], pp._TypeAlias)
     assert isinstance(module.body[2].body[0], pp._TypeAlias)
-
-
-@pytest.mark.parametrize("source,code", (
-    ("def f[T](value): return value\n", "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED"),
-    ("class C[T]: pass\n", "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED"),
-    ("type A = int\n", "PCC-PY-TYPE-ALIAS-UNIMPLEMENTED"),
-))
-def test_lowering_does_not_silently_erase_annotation_scopes(source, code):
-    with pytest.raises(LiftError, match=code):
-        parse_and_lift(source, "source.py", "source")
 
 
 def test_ordinary_declarations_still_lift():

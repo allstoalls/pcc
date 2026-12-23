@@ -13,7 +13,8 @@ The fragment:
   that use each other are written one after another, before the constructors
   of all of them
 * ``def f[implicit...](explicit...) -> T`` whose body is built from
-  ``return``, ``match``, ``if`` and local names ``x = value`` or ``x: T = value``
+  ``return``, ``match``, ``if``, ``for i in range(n)``, ``while``, ``break``,
+  ``continue`` and assignments to local names
 * ``value.field`` for a family with one constructor
 * ``NAME: T = value`` for a constant and ``type N[...] = T`` for a type alias
 * ``if __name__ == "__main__":`` blocks, which are executed but not checked
@@ -22,7 +23,7 @@ The fragment:
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 
 
 class SurfaceError(Exception):
@@ -54,9 +55,102 @@ class SBool:
 
 
 @dataclass(frozen=True)
+class SHole:
+    """``...`` where a value belongs: a place still to be written."""
+
+    line: int
+
+
+@dataclass(frozen=True)
 class SCall:
     fn: object
     args: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SList:
+    """``[a, *b]``; an item is an expression or an ``SStar``."""
+
+    items: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SStar:
+    value: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SRange:
+    """``range(start, stop)`` where a list is read; ``start`` is ``None`` for 0."""
+
+    start: object
+    stop: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SPass:
+    """What a loop goes over: ``enumerate(...)`` or ``zip(...)``."""
+
+    name: str
+    args: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class STuple:
+    items: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SPart:
+    """Item ``index`` of ``base``, which has to be a tuple of ``count``."""
+
+    base: object
+    index: int
+    count: int
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SText:
+    """A string literal."""
+
+    value: str
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SComprehension:
+    """``[item for target in source if test]``."""
+
+    item: object
+    target: str
+    source: object
+    test: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SSlice:
+    """``base[start:stop]``; a missing end is ``None``."""
+
+    base: object
+    start: object
+    stop: object
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SKeyword:
+    """``name=value`` among the arguments of a call."""
+
+    name: str
+    value: object
     line: int = 0
 
 
@@ -196,6 +290,49 @@ class SIfStmt:
     line: int = 0
 
 
+@dataclass(frozen=True)
+class SFor:
+    """``for target in range(start, stop):``; ``start`` is ``None`` for 0.
+
+    With ``source``, a list, it is ``for target in source:`` instead.
+    """
+
+    target: str
+    start: object
+    stop: object
+    body: tuple
+    line: int = 0
+    source: object = None
+
+
+@dataclass(frozen=True)
+class SWhile:
+    """``while test:`` whose body starts with the call ``measure``."""
+
+    test: object
+    measure: object
+    body: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SBreak:
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SContinue:
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SRefute:
+    """The end of a path that nothing may reach: a failed ``assert`` or a ``raise``."""
+
+    what: str
+    line: int = 0
+
+
 # -- declarations ------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -204,6 +341,7 @@ class SParam:
     type: object
     implicit: bool = False
     line: int = 0
+    default: object = None
 
 
 @dataclass(frozen=True)
@@ -265,7 +403,7 @@ class SModule:
 #: Imports that only matter when the module runs.
 RUNTIME_ONLY_MODULES = ("__future__", "dataclasses", "typing")
 
-_BINARY = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*"}
+_BINARY = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.FloorDiv: "//", ast.Mod: "%"}
 _COMPARE = {
     ast.Lt: "<",
     ast.LtE: "<=",
@@ -274,6 +412,24 @@ _COMPARE = {
     ast.Eq: "==",
     ast.NotEq: "!=",
 }
+
+
+def _put(node, parts):
+    """``node`` with expressions for some of its names."""
+    if isinstance(node, tuple):
+        return tuple(_put(item, parts) for item in node)
+    if not is_dataclass(node):
+        return node
+    if isinstance(node, SName):
+        return parts.get(node.name, node)
+    bound = node.params if isinstance(node, SLambda) else ()
+    inner = {name: value for name, value in parts.items() if name not in bound}
+    if isinstance(node, SComprehension):
+        inside = {name: value for name, value in parts.items() if name != node.target}
+        return replace(
+            node, item=_put(node.item, inside), test=_put(node.test, inside), source=_put(node.source, parts)
+        )
+    return replace(node, **{item.name: _put(getattr(node, item.name), inner) for item in fields(node)})
 
 
 def read_module(source, name, path="<source>"):
@@ -472,16 +628,22 @@ class _Reader:
             or arguments.kwonlyargs
             or arguments.vararg
             or arguments.kwarg
-            or arguments.defaults
             or arguments.kw_defaults
         ):
-            self.fail(node, "only plain positional parameters are checked")
+            self.fail(node, "only plain parameters are checked, without *, / and **")
         params = []
-        for argument in arguments.args:
+        required = len(arguments.args) - len(arguments.defaults)
+        for index, argument in enumerate(arguments.args):
             if argument.annotation is None:
                 self.fail(argument, f"parameter {argument.arg} needs a type")
+            default = None
+            if index >= required:
+                default = self.expression(arguments.defaults[index - required])
+                literal = default.operand if isinstance(default, SMinus) else default
+                if not isinstance(literal, (SNum, SBool)):
+                    self.fail(argument, "a default value is a number, True or False")
             params.append(
-                SParam(argument.arg, self.expression(argument.annotation), False, argument.lineno)
+                SParam(argument.arg, self.expression(argument.annotation), False, argument.lineno, default)
             )
         if node.returns is None:
             self.fail(node, f"{node.name} needs a result type")
@@ -496,11 +658,63 @@ class _Reader:
 
     def block(self, statements):
         result = []
-        for statement in statements:
+        for index, statement in enumerate(statements):
             if self._is_docstring(statement) or isinstance(statement, ast.Pass):
                 continue
-            result.append(self.statement(statement))
+            if isinstance(statement, ast.Assert):
+                # What follows runs only where the condition holds, and the
+                # checker has to see that nothing else can happen.
+                line = statement.lineno
+                if not (statement.msg is None or isinstance(statement.msg, ast.Constant)):
+                    self.fail(statement, "the message of an assert is a plain string")
+                rest = self.block(statements[index + 1 :])
+                result.append(SIfStmt(self.expression(statement.test), rest, (SRefute("assertion", line),), line))
+                break
+            result.extend(self.statements(statement))
         return tuple(result)
+
+    def statements(self, node):
+        """The statements that ``node`` stands for."""
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Tuple)
+            and all(isinstance(target, ast.Name) for target in node.targets[0].elts)
+        ):
+            if not isinstance(node.value, ast.Tuple):
+                whole = SLet("%whole", None, self.expression(node.value), node.lineno)
+                return [whole, *self.unpacked("%whole", node.targets[0])]
+            if len(node.targets[0].elts) != len(node.value.elts):
+                self.fail(node, "the two sides have different lengths")
+            # Python computes every value before it binds the first name.
+            line = node.lineno
+            hidden = [f"%part{index}" for index in range(len(node.value.elts))]
+            values = [SLet(name, None, self.expression(item), line) for name, item in zip(hidden, node.value.elts)]
+            names = [
+                SLet(target.id, None, SName(name, line), line)
+                for name, target in zip(hidden, node.targets[0].elts)
+            ]
+            return [*values, *names]
+        return [self.statement(node)]
+
+    @staticmethod
+    def unpacked(name, target):
+        """The assignments that take the tuple ``name`` apart."""
+        line, count = target.lineno, len(target.elts)
+        return [
+            SLet(item.id, None, SPart(SName(name, line), index, count, line), line)
+            for index, item in enumerate(target.elts)
+            if item.id != "_"
+        ]
+
+    def target(self, node):
+        """The one name that a loop binds and the assignments that follow from it."""
+        if isinstance(node, ast.Name):
+            return node.id, []
+        if isinstance(node, ast.Tuple) and all(isinstance(item, ast.Name) for item in node.elts):
+            name = f"%each{node.lineno}.{node.col_offset}"
+            return name, self.unpacked(name, node)
+        self.fail(node, "a loop binds a name or a tuple of names")
 
     def statement(self, node):
         if isinstance(node, ast.Return):
@@ -520,6 +734,30 @@ class _Reader:
             if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
                 self.fail(node, "a local name is written x = value")
             return SLet(node.targets[0].id, None, self.expression(node.value), node.lineno)
+        if isinstance(node, ast.AugAssign):
+            operator = _BINARY.get(type(node.op))
+            if not isinstance(node.target, ast.Name) or operator is None:
+                self.fail(node, "only +=, -=, *=, //= and %= on a name are checked")
+            name, line = node.target.id, node.lineno
+            if operator == "+":
+                operator = "+="  # a list would change where others see it
+            value = SBin(operator, SName(name, line), self.expression(node.value), line)
+            return SLet(name, None, value, line)
+        if isinstance(node, ast.Raise):
+            error = node.exc
+            if isinstance(error, ast.Call) and all(isinstance(item, ast.Constant) for item in error.args):
+                error = None if error.keywords else error.func
+            if not isinstance(error, ast.Name) or node.cause is not None:
+                self.fail(node, "raise is written raise Error or raise Error('message')")
+            return SRefute("raise", node.lineno)
+        if isinstance(node, ast.For):
+            return self.counted_loop(node)
+        if isinstance(node, ast.While):
+            return self.open_loop(node)
+        if isinstance(node, ast.Break):
+            return SBreak(node.lineno)
+        if isinstance(node, ast.Continue):
+            return SContinue(node.lineno)
         if isinstance(node, ast.Match):
             if isinstance(node.subject, ast.Tuple):
                 subjects = tuple(self.expression(item) for item in node.subject.elts)
@@ -535,6 +773,81 @@ class _Reader:
                 node.lineno,
             )
         self.fail(node, f"{type(node).__name__} is outside the checked fragment")
+
+    def counted_loop(self, node):
+        call = node.iter
+        if node.orelse:
+            self.fail(node, "else after a loop is outside the checked fragment")
+        name, first = self.target(node.target)
+        body = (*first, *self.block(node.body))
+        bounds = self.bounds(call)
+        if bounds is None:
+            return SFor(name, None, None, body, node.lineno, self.source(call))
+        return SFor(name, *bounds, body, node.lineno)
+
+    def source(self, node):
+        """What a loop goes over, other than a ``range``."""
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("enumerate", "zip")
+        ):
+            if node.keywords or not 1 <= len(node.args) <= 2 or (node.func.id == "zip" and len(node.args) != 2):
+                self.fail(node, "write enumerate(xs), enumerate(xs, start) or zip(xs, ys)")
+            return SPass(node.func.id, tuple(self.expression(item) for item in node.args), node.lineno)
+        return self.expression(node)
+
+    def bounds(self, call):
+        """The start and stop of a ``range``, or ``None`` if ``call`` is something else."""
+        if not (
+            isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "range"
+        ):
+            return None
+        if (
+            call.keywords
+            or len(call.args) not in (1, 2)
+            or any(isinstance(item, ast.Starred) for item in call.args)
+        ):
+            self.fail(call, "a checked range is written range(n) or range(m, n)")
+        bounds = [self.expression(item) for item in call.args]
+        return (bounds[0] if len(bounds) == 2 else None), bounds[-1]
+
+    def comprehension(self, node):
+        generator = node.generators[0]
+        if len(node.generators) != 1 or generator.is_async:
+            self.fail(node, "a checked comprehension has one for")
+        name, first = self.target(generator.target)
+        bounds = self.bounds(generator.iter)
+        source = SRange(*bounds, node.lineno) if bounds else self.source(generator.iter)
+        tests = [self.expression(test) for test in generator.ifs]
+        test = tests[0] if tests else None
+        for other in tests[1:]:
+            test = SBin("and", test, other, node.lineno)
+        item = self.expression(node.elt)
+        parts = {let.name: let.value for let in first}
+        if parts:
+            item, test = _put(item, parts), _put(test, parts)
+        return SComprehension(item, name, source, test, node.lineno)
+
+    def open_loop(self, node):
+        if node.orelse:
+            self.fail(node, "else after a loop is outside the checked fragment")
+        first = node.body[0]
+        if not (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Call)
+            and isinstance(first.value.func, ast.Name)
+        ):
+            self.fail(
+                node,
+                "a while loop starts with decreases(size), a number that shrinks in every round",
+            )
+        return SWhile(
+            self.expression(node.test),
+            self.expression(first.value),
+            self.block(node.body[1:]),
+            node.lineno,
+        )
 
     def case(self, node, width):
         if node.guard is not None:
@@ -565,6 +878,17 @@ class _Reader:
             if not isinstance(node.cls, ast.Name):
                 self.fail(node, "a constructor pattern names its class directly")
             return PCon(node.cls.id, tuple(self.pattern(item) for item in node.patterns), line)
+        if isinstance(node, ast.MatchSequence):
+            items = list(node.patterns)
+            result = PCon("%nil", (), line)
+            if items and isinstance(items[-1], ast.MatchStar):
+                rest = items.pop()
+                result = PWild(line) if rest.name is None else PVar(rest.name, line)
+            for item in reversed(items):
+                if isinstance(item, ast.MatchStar):
+                    self.fail(node, "*rest is checked only at the end of a list pattern")
+                result = PCon("%cons", (self.pattern(item), result), line)
+            return result
         if isinstance(node, ast.MatchValue):
             value = node.value
             if (
@@ -587,6 +911,10 @@ class _Reader:
         line = getattr(node, "lineno", 0)
         if isinstance(node, ast.Name):
             return SName(node.id, line)
+        if isinstance(node, ast.Constant) and node.value is Ellipsis:
+            return SHole(node.lineno)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return SText(node.value, line)
         if isinstance(node, ast.Constant):
             value = node.value
             if isinstance(value, bool):
@@ -595,20 +923,47 @@ class _Reader:
                 return SNum(value, line)
             self.fail(node, f"the literal {value!r} is outside the checked fragment")
         if isinstance(node, ast.Call):
-            if node.keywords:
-                self.fail(node, "keyword arguments are outside the checked fragment")
             for argument in node.args:
                 if isinstance(argument, ast.Starred):
                     self.fail(node, "starred arguments are outside the checked fragment")
+            named = []
+            for keyword in node.keywords:
+                if keyword.arg is None:
+                    self.fail(node, "starred arguments are outside the checked fragment")
+                named.append(SKeyword(keyword.arg, self.expression(keyword.value), line))
             return SCall(
                 self.expression(node.func),
-                tuple(self.expression(argument) for argument in node.args),
+                (*(self.expression(argument) for argument in node.args), *named),
                 line,
             )
         if isinstance(node, ast.Attribute):
             if node.attr.startswith("__"):
                 self.fail(node, "double underscore attributes are outside the checked fragment")
             return SAttr(self.expression(node.value), node.attr, line)
+        if isinstance(node, ast.Tuple):
+            if any(isinstance(item, ast.Starred) for item in node.elts):
+                self.fail(node, "starred items are checked only in lists")
+            return STuple(tuple(self.expression(item) for item in node.elts), line)
+        if isinstance(node, ast.List):
+            return SList(
+                tuple(
+                    SStar(self.expression(item.value), line)
+                    if isinstance(item, ast.Starred)
+                    else self.expression(item)
+                    for item in node.elts
+                ),
+                line,
+            )
+        if isinstance(node, ast.ListComp):
+            return self.comprehension(node)
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            if node.slice.step is not None:
+                self.fail(node, "a slice with a step is outside the checked fragment")
+            start, stop = (
+                None if end is None else self.expression(end)
+                for end in (node.slice.lower, node.slice.upper)
+            )
+            return SSlice(self.expression(node.value), start, stop, line)
         if isinstance(node, ast.Subscript):
             if isinstance(node.slice, ast.Tuple):
                 args = tuple(self.expression(item) for item in node.slice.elts)
@@ -645,7 +1000,13 @@ class _Reader:
             return SBin(operator, self.expression(node.left), self.expression(node.right), line)
         if isinstance(node, ast.Compare):
             if len(node.ops) != 1:
-                self.fail(node, "chained comparisons are outside the checked fragment")
+                # ``a < b < c`` computes ``b`` once, and that cannot be seen here.
+                sides = [node.left, *node.comparators]
+                parts = [
+                    ast.copy_location(ast.Compare(left, [op], [right]), node)
+                    for left, op, right in zip(sides, node.ops, sides[1:])
+                ]
+                return self.expression(ast.copy_location(ast.BoolOp(ast.And(), parts), node))
             operator = _COMPARE.get(type(node.ops[0]))
             if operator is None:
                 self.fail(node, f"comparison {type(node.ops[0]).__name__} is outside the checked fragment")

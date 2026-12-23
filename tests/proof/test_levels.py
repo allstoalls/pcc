@@ -78,6 +78,58 @@ moved: Nat = coerce(Nat, Nat, Refl(), 7)
     assert normal_form(session, "sample", "types") == "Cons(Type, Nat, Cons(Type, Bool, Nil(Type)))"
 
 
+def test_a_universe_holds_the_members_of_smaller_ones(tmp_path):
+    session = check(
+        tmp_path,
+        IMPORT + """
+def up[u: Level](A: Type[u]) -> Type[u + 1]:
+    return A
+
+def up_family(F: Fn[Nat, Type]) -> Fn[Nat, Type1]:
+    return F
+
+def at_smaller(F: Fn[Type1, Nat]) -> Fn[Type, Nat]:
+    return lambda A: F(A)
+
+def first_of[u: Level, A: Type[u], B: Type[u]](x: A, y: B) -> A:
+    return x
+
+mixed: List[Type1] = Cons(Nat, Cons(Type, Nil()))
+three: Nat = first_of(3, Nat)
+again: Type = first_of(Nat, 3)
+
+def lifted(n: Nat, A: Type) -> Type1:
+    match n:
+        case 0:
+            return A
+        case _:
+            return Type
+""",
+    )
+    assert normal_form(session, "sample", "three") == "3"
+    assert normal_form(session, "sample", "again") == "Nat"
+
+
+def test_the_kernel_only_grows_a_universe():
+    """Neither a parameter, nor a family's argument, nor a smaller universe."""
+    def declare(source, target):
+        Kernel().add_function("f", Pi("F", source, target), 1, Leaf(Var(0)))
+
+    nat = Pi("A", Sort(0), Sort(0))
+    declare(Sort(0), Sort(4))
+    declare(Pi("x", nat, Sort(0)), Pi("x", nat, Sort(1)))
+    for source, target in [
+        (Sort(1), Sort(0)),
+        (Pi("x", nat, Sort(1)), Pi("x", nat, Sort(0))),
+        (Pi("x", Sort(1), Sort(0)), Pi("x", Sort(0), Sort(0))),
+        (Pi("x", Sort(0), Sort(0)), Pi("x", Sort(1), Sort(0))),
+        (Pi("f", nat, Sort(0)), Pi("f", Pi("A", Sort(0), Sort(1)), Sort(0))),
+        (Sort(0), nat),
+    ]:
+        with pytest.raises(KernelError, match="required"):
+            declare(source, target)
+
+
 def test_declarations_take_their_own_levels(tmp_path):
     source = IMPORT + """
 class Box[u: Level, A: Type[u]](Data):
@@ -173,10 +225,13 @@ class MkTwo[u: Level, v: Level, A: Type[u], B: Type[v + 1]](Two[A, B]):
     ("source", "message"),
     [
         ("def f[u: Level, A: Type[u]](x: A) -> Type:\n    return A\n", r"Type\[u\]"),
-        ("def f[u: Level, A: Type[u]](x: A) -> Type[u]:\n    return List[Type[u]]\n", "required"),
+        ("def f[u: Level, A: Type[u]](x: A) -> Type[u]:\n    return List[Type[u]]\n", r"needs Type\[u \+ 1\] to be no larger than Type\[u\]"),
         ("def f[u: Level, v: Level](A: Type[u]) -> Type[v]:\n    return A\n", r"has type Type\[u\] but Type\[v\]"),
-        ("def f[u: Level](A: Type[u]) -> Type[u]:\n    return And[A, Type]\n", "required"),
-        ("def f[u: Level](A: Type[u]) -> Type[u + 1]:\n    return A\n", "required"),
+        ("def f[u: Level](A: Type[u]) -> Type[u]:\n    return And[A, Type]\n", "to be no larger than"),
+        ("def f[u: Level](A: Type[u + 1]) -> Type[u]:\n    return A\n", "required"),
+        ("def f(F: Fn[Nat, Type1]) -> Fn[Nat, Type]:\n    return F\n", "required"),
+        ("def f(F: Fn[Type1, Nat]) -> Fn[Type, Nat]:\n    return F\n", "required"),
+        ("def f(l: List[Type]) -> List[Type1]:\n    return l\n", "required"),
         ("def f[A: Type, u: Level](x: A) -> A:\n    return x\n", "must come first"),
         ("def f[u: Level](x: Nat) -> Nat:\n    return u\n", "u is a universe level"),
         ("def f(A: Type[n]) -> Nat:\n    return 0\n", "a universe level is"),
@@ -193,7 +248,7 @@ class MkTwo[u: Level, v: Level, A: Type[u], B: Type[v + 1]](Two[A, B]):
             "required",
         ),
         ("bad: List[Type] = Cons(Type, Nil())\n", "required"),
-        ("bad: Type = List[Type]\n", "required"),
+        ("bad: Type = List[Type]\n", "needs Type1 to be no larger than Type"),
         ("bad: Eq[Type, Nat] = Refl()\n", "required"),
     ],
 )
@@ -217,7 +272,7 @@ class Node[u: Level](Tree):
 def as_label[u: Level](t: Type[u]) -> Type[u]:
     return Tree
 """,
-        r"Type\[u \+ 1\] and Type\[u\] to be the same universe",
+        "needs Type1 to be no larger than",
     )
 
 
@@ -238,7 +293,6 @@ def test_the_kernel_checks_the_level_arguments():
         ((), "takes 1 levels but 0"),
         ((1, 1), "takes 1 levels but 2"),
         ((0,), "required"),
-        ((2,), "required"),
         ((-1,), "negative universe level"),
         ((U,), "malformed universe level"),
         ((True,), "malformed universe level"),
@@ -269,7 +323,7 @@ def test_the_kernel_checks_the_level_arguments():
 def test_the_kernel_rejects_malformed_levels(level):
     kernel = Kernel()
     with pytest.raises(KernelError, match="universe level"):
-        kernel.add_function("T", Sort(level_add(U, 5)), 0, Leaf(Sort(level)), 1)
+        kernel.add_function("T", Sort(U), 0, Leaf(Sort(level)), 1)
 
 
 def test_the_kernel_respells_levels():
@@ -320,11 +374,11 @@ def test_a_rejected_declaration_leaves_no_copy_behind():
     """A name that is declared again has only its new meaning."""
     kernel = Kernel()
     with pytest.raises(KernelError):
-        kernel.add_function("T", Sort(level_add(U, 2)), 0, Leaf(Sort(U)), 1)
+        kernel.add_function("T", Sort(U), 0, Leaf(Sort(level_add(U, 1))), 1)
     kernel.add_function("T", Sort(level_add(U, 1)), 0, Leaf(Sort(U)), 1)
     kernel.add_function("use", Sort(4), 0, Leaf(Const("T", (3,))))
     with pytest.raises(KernelError, match="required"):
-        kernel.add_function("bad", Sort(5), 0, Leaf(Const("T", (3,))))
+        kernel.add_function("bad", Sort(3), 0, Leaf(Const("T", (3,))))
 
 
 def test_the_same_name_at_two_levels_is_two_things():

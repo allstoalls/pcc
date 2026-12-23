@@ -39,6 +39,7 @@ from pcc.proof.terms import (
     Var,
     With,
     apps,
+    level_at_most,
     var,
 )
 
@@ -71,12 +72,17 @@ UNFOLD_LIMIT = 64
 
 
 class Machine:
-    __slots__ = ("sig", "defs", "metas")
+    __slots__ = ("sig", "defs", "metas", "resolved", "compared")
 
     def __init__(self, signature, defs=None, metas=None):
         self.sig = signature
         self.defs = defs if defs is not None else {}
         self.metas = metas
+        # What this machine already worked out, by the identity of the values,
+        # which are kept so that no other value can get the same identity.
+        # Nothing it depends on changes: definitions belong to one context.
+        self.resolved = {}
+        self.compared = {}
 
     # -- evaluation ----------------------------------------------------------
 
@@ -145,7 +151,7 @@ class Machine:
             return self.apply_closure(fn.closure, arg)
         if isinstance(fn, VNeutral):
             value = VNeutral(fn.head, fn.spine + (arg,))
-            if isinstance(fn.head, HFun):
+            if isinstance(fn.head, HFun) and not self.sig.is_silent(fn.head.name):
                 return self.force(value)
             return value
         if isinstance(fn, VData):
@@ -174,6 +180,16 @@ class Machine:
         """
         if isinstance(value, VNat):
             return self.expose(value)
+        if self.metas is not None or not isinstance(value, VNeutral):
+            return self._resolve(value, opening)
+        # A stuck value is asked for again by every value around it.
+        key = (id(value), opening)
+        found = self.resolved.get(key)
+        if found is None:
+            found = self.resolved[key] = (value, self._resolve(value, opening))
+        return found[1]
+
+    def _resolve(self, value, opening):
         while isinstance(value, VNeutral):
             head = value.head
             if isinstance(head, HVar):
@@ -305,11 +321,29 @@ class Machine:
 
     # -- readback ------------------------------------------------------------
 
+    def read(self, value):
+        """``value`` computed as far as its outside goes, unless it is a proof.
+
+        Which proof of an equation it is makes no difference to anything, so a
+        call that gives one is written down as it stands. Its computation can
+        be long: it is the whole argument behind the equation.
+        """
+        return value if self.proves(value) else self.force(value)
+
+    def proves(self, value):
+        """Whether ``value`` is a call that proves an equation."""
+        return (
+            isinstance(value, VNeutral) and isinstance(value.head, HFun) and self.sig.is_silent(value.head.name)
+        )
+
     def quote(self, value, depth):
-        """The normal form of a value, as a term at ``depth``."""
+        """The normal form of a value, as a term at ``depth``.
+
+        Calls that prove equations are left as they are; see :meth:`read`.
+        """
         if isinstance(value, VNat):
             return NatLit(value.value)
-        value = self.force(value)
+        value = self.read(value)
         number = self._numeral_value(value)
         if number is not None:
             return NatLit(number)
@@ -342,7 +376,7 @@ class Machine:
         """Like :meth:`quote`, sending each level in ``renaming`` to its image."""
         if isinstance(value, VNat):
             return NatLit(value.value)
-        value = self.force(value)
+        value = self.read(value)
         number = self._numeral_value(value)
         if number is not None:
             return NatLit(number)
@@ -390,6 +424,23 @@ class Machine:
         """
         if left is right:
             return True
+        if self.metas is not None:
+            return self._conv(left, right, depth)
+        # A comparison that fails is tried again with both sides opened, and
+        # so are those inside it.
+        key = (id(left), id(right), depth)
+        found = self.compared.get(key)
+        if found is None:
+            found = self.compared[key] = (left, right, self._conv(left, right, depth))
+        return found[2]
+
+    def _conv(self, left, right, depth):
+        if (
+            self.proves(left) and self.proves(right) and left.head == right.head
+            and len(left.spine) == len(right.spine)
+            and all(self.conv(one, other, depth) for one, other in zip(left.spine, right.spine))
+        ):
+            return True
         left = self.force(left)
         right = self.force(right)
         if self._conv_forced(left, right, depth):
@@ -403,6 +454,28 @@ class Machine:
             # Only values of different types come here: a stuck call that was
             # applied to a fresh variable turned out to be no function.
             return False
+
+    def within(self, actual, expected, depth):
+        """Whether every member of ``actual`` may be used as one of ``expected``.
+
+        A universe holds the members of the smaller ones, and a function type
+        follows its result type. Everything else must be equal.
+        """
+        if self.conv(actual, expected, depth):
+            return True
+        actual, expected = self.force_type(actual), self.force_type(expected)
+        if isinstance(actual, VSort) and isinstance(expected, VSort):
+            return level_at_most(actual.level, expected.level)
+        if not (isinstance(actual, VPi) and isinstance(expected, VPi)):
+            return False
+        if not self.conv(actual.domain, expected.domain, depth):
+            return False
+        argument = var(depth)
+        return self.within(
+            self.apply_closure(actual.closure, argument),
+            self.apply_closure(expected.closure, argument),
+            depth + 1,
+        )
 
     def _conv_forced(self, left, right, depth):
         number = self._numeral_value(left)

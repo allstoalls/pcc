@@ -67,6 +67,8 @@ PROGRAM = textwrap.dedent(
     check("hash-text", lambda: (hash(frozenset("abc")) == hash(frozenset("cba")), {frozenset("ab"): 1}[frozenset("ba")]))
     # Entry hashes above 48 bits: the shuffle is a machine shift.
     check("hash-large", lambda: (hash(frozenset([2 ** 60, -2 ** 59])), hash(frozenset([10 ** 40, 7.25]))))
+    # Hashes that use all 64 bits, unlike those of small ints.
+    check("hash-text", lambda: (hash(frozenset("abc")) == hash(frozenset("cba")), {frozenset("ab"): 1}[frozenset("ba")]))
     check("sorted-mixed", lambda: sorted({frozenset([2]), frozenset([1])}, key=lambda x: min(x)))
 
 

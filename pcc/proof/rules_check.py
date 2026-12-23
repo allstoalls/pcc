@@ -1,25 +1,29 @@
 """A checker for the core rules that returns the derivation it found.
 
 ``infer`` answers with a type and the proof that the term has it, so an answer
-cannot be wrong. ``only_type`` says that a term has one type up to reduction,
-so the answer does not depend on how it was found. The search is bounded by
+cannot be wrong. ``least_type`` says that every term has one type that fits all
+its others, so there is a best answer. The search is bounded by
 ``fuel``; ``Nothing`` says that no type was found within it.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Cons, Eq, Exists, Just, List, Maybe, Nil, Nothing, Pair, Refl, cong
+from pcc.proof.rules_fits import (
+    Fits, Follow, Grow, IsBelow, Same, Small, alike_fits, below_prod, below_sort, fits_alike, fits_subst, fits_then, larger, prod_fits, small_larger,
+    sort_fits,
+)
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Par, ParProd, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn, develop, par_same,
-    pars_then, prod_alike, sort_alike, target, triangle,
+    Go, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_turn, develop, par_same, triangle,
 )
 from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var, first, put_in, same_app, same_lam, same_prod, shift
 from pcc.proof.rules_typing import (
-    At, Convert, Here, More, OfApp, OfLam, OfProd, OfSort, OfVar, ProdPart, There, Typed, Valid, larger, prod_parts, type_sort, typed_pars,
+    At, Convert, Here, LamPart, More, OfApp, OfLam, OfProd, OfSort, OfVar, ProdPart, There, Typed, Valid, lam_parts, prod_parts, type_sort,
+    typed_pars,
 )
-from pcc.proof.runtime import Data, Nat, suc
+from pcc.proof.runtime import Data, Fn, Nat, Pi, suc
 
 
-# -- a term has one type -----------------------------------------------------
+# -- a term has a least type -------------------------------------------------
 
 
 def equal_shift(a: Term, b: Term, k: Term, one: Eq[a, shift(k)], two: Eq[b, shift(k)]) -> Eq[a, b]:
@@ -38,55 +42,138 @@ def one_place(ctx: List[Term], x: Nat, a: Term, b: Term, one: At[ctx, x, a], two
                     return equal_shift(a, b, k1, e1, e2)
 
 
-def prod_pars[b1: Term](a: Term, b: Term, r: Pars[b, b1]) -> Pars[Prod(a, b), Prod(a, b1)]:
-    match r:
-        case Stay():
-            return Stay()
-        case Go(head, tail):
-            match target(b, head):
-                case Pair(k, Refl()):
-                    return Go(ParProd(par_same(a), head), prod_pars(a, k, tail))
+def var_type(ctx: List[Term], x: Nat, a: Term, at: At[ctx, x, a], c: Term, d: Typed[ctx, Var(x), c]) -> Fits[a, c]:
+    match d:
+        case OfVar(at1):
+            return Same(alike_equal(a, c, one_place(ctx, x, a, c, at, at1)))
+        case Convert(old, _, d1, fits, _):
+            return fits_then(a, old, c, var_type(ctx, x, a, at, old, d1), fits)
 
 
-def alike_prod(a: Term, b: Term, c: Term, e: Alike[b, c]) -> Alike[Prod(a, b), Prod(a, c)]:
+def sort_type(ctx: List[Term], n: Nat, c: Term, d: Typed[ctx, Sort(n), c]) -> Fits[Sort(suc(n)), c]:
+    match d:
+        case OfSort():
+            return Same(alike_same(Sort(suc(n))))
+        case Convert(old, _, d1, fits, _):
+            return fits_then(Sort(suc(n)), old, c, sort_type(ctx, n, old, d1), fits)
+
+
+def is_type(a: Term, c: Term, e: Eq[c, a]) -> Fits[a, c]:
     match e:
-        case Meet(k, left, right):
-            return Meet(Prod(a, k), prod_pars(a, b, left), prod_pars(a, c, right))
+        case Refl():
+            return Same(alike_same(a))
 
 
-def between(a: Term, b: Term, c: Term, d: Term, one: Eq[a, c], two: Eq[b, d], e: Alike[c, d]) -> Alike[a, b]:
-    match one, two:
-        case (Refl(), Refl()):
-            return e
+type Least[ctx: List[Term], t: Term, p: Term] = Pi[Term, lambda c: Fn[Typed[ctx, t, c], Fits[p, c]]]
 
 
-def same_universe(i: Nat, j: Nat, i1: Nat, j1: Nat, one: Eq[Sort(i), Sort(i1)], two: Eq[Sort(j), Sort(j1)]) -> Alike[Sort(larger(i, j)), Sort(larger(i1, j1))]:
-    match one, two:
-        case (Refl(), Refl()):
-            return alike_same(Sort(larger(i, j)))
+class HasLeast[ctx: List[Term], t: Term](Data):
+    pass
 
 
-def only_type(ctx: List[Term], t: Term, a: Term, b: Term, one: Typed[ctx, t, a], two: Typed[ctx, t, b]) -> Alike[a, b]:
-    match t, one, two:
-        case (_, Convert(old, _, d, alike, _), _):
-            return alike_then(old, alike_turn(alike), only_type(ctx, t, old, b, d, two))
-        case (_, _, Convert(old, _, d, alike, _)):
-            return alike_then(old, only_type(ctx, t, a, old, one, d), alike)
-        case (Var(x), OfVar(at1), OfVar(at2)):
-            return alike_equal(a, b, one_place(ctx, x, a, b, at1, at2))
-        case (Sort(n), OfSort(), OfSort()):
-            return alike_same(Sort(suc(n)))
-        case (Prod(x, y), OfProd(i, j, dx, dy, e1), OfProd(i1, j1, dx1, dy1, e2)):
-            return between(a, b, Sort(larger(i, j)), Sort(larger(i1, j1)), e1, e2, same_universe(
-                i, j, i1, j1, sort_alike(i, i1, only_type(ctx, x, Sort(i), Sort(i1), dx, dx1)),
-                sort_alike(j, j1, only_type(Cons(x, ctx), y, Sort(j), Sort(j1), dy, dy1)),
-            ))
-        case (Lam(x, y), OfLam(r, _, _, _, _, dy, e1), OfLam(r1, _, _, _, _, dy1, e2)):
-            return between(a, b, Prod(x, r), Prod(x, r1), e1, e2, alike_prod(x, r, r1, only_type(Cons(x, ctx), y, r, r1, dy, dy1)))
-        case (App(f, m), OfApp(p, q, df, _, e1), OfApp(p1, q1, df1, _, e2)):
-            match prod_alike(p, q, p1, q1, only_type(ctx, f, Prod(p, q), Prod(p1, q1), df, df1)):
-                case Both(_, same):
-                    return between(a, b, put_in(q, m), put_in(q1, m), e1, e2, alike_subst(lambda x: first(m, x), q, q1, same))
+@dataclass(frozen=True)
+class IsLeast[ctx: List[Term], t: Term](HasLeast[ctx, t]):
+    """A type of ``t`` that fits every other."""
+    type_: Term
+    typed: Typed[ctx, t, type_]
+    least: Least[ctx, t, type_]
+
+
+def in_universe(ctx: List[Term], t: Term, p: Term, n: Nat, d: Typed[ctx, t, p], r: Pars[p, Sort(n)]) -> Typed[ctx, t, Sort(n)]:
+    return Convert(p, suc(n), d, Same(alike_reduct(p, r)), OfSort())
+
+
+def universe_least(ctx: List[Term], t: Term, p: Term, i: Nat, n: Nat, r: Pars[p, Sort(i)], least: Least[ctx, t, p], d: Typed[ctx, t, Sort(n)]) -> Small[i, n]:
+    return sort_fits(i, n, alike_fits(Sort(i), p, Sort(n), alike_turn(alike_reduct(p, r)), least(Sort(n))(d)))
+
+
+def prod_least(
+    ctx: List[Term], a: Term, b: Term, i: Nat, j: Nat, left: Pi[Nat, lambda n: Fn[Typed[ctx, a, Sort(n)], Small[i, n]]],
+    right: Pi[Nat, lambda n: Fn[Typed[Cons(a, ctx), b, Sort(n)], Small[j, n]]], c: Term, d: Typed[ctx, Prod(a, b), c],
+) -> Fits[Sort(larger(i, j)), c]:
+    match d:
+        case OfProd(i1, j1, da, db, e):
+            return fits_then(
+                Sort(larger(i, j)), Sort(larger(i1, j1)), c,
+                Grow(larger(i, j), larger(i1, j1), Stay(), Stay(), small_larger(i, j, i1, j1, left(i1)(da), right(j1)(db))),
+                is_type(Sort(larger(i1, j1)), c, e),
+            )
+        case Convert(old, _, d1, fits, _):
+            return fits_then(Sort(larger(i, j)), old, c, prod_least(ctx, a, b, i, j, left, right, old, d1), fits)
+
+
+def lam_least(ctx: List[Term], a: Term, b: Term, r: Term, least: Least[Cons(a, ctx), b, r], c: Term, d: Typed[ctx, Lam(a, b), c]) -> Fits[Prod(a, r), c]:
+    match lam_parts(ctx, a, b, c, d):
+        case LamPart(r1, _, _, _, _, db, fits):
+            return fits_then(Prod(a, r), Prod(a, r1), c, Follow(a, r, a, r1, Stay(), Stay(), alike_same(a), least(r1)(db)), fits)
+
+
+def app_least(
+    ctx: List[Term], f: Term, m: Term, p: Term, a: Term, b: Term, r: Pars[p, Prod(a, b)], least: Least[ctx, f, p], c: Term, d: Typed[ctx, App(f, m), c],
+) -> Fits[put_in(b, m), c]:
+    match d:
+        case OfApp(a1, b1, df, _, e):
+            match prod_fits(a, b, a1, b1, alike_fits(Prod(a, b), p, Prod(a1, b1), alike_turn(alike_reduct(p, r)), least(Prod(a1, b1))(df))):
+                case Both(_, fits):
+                    return fits_then(put_in(b, m), put_in(b1, m), c, fits_subst(lambda x: first(m, x), b, b1, fits), is_type(put_in(b1, m), c, e))
+        case Convert(old, _, d1, fits, _):
+            return fits_then(put_in(b, m), old, c, app_least(ctx, f, m, p, a, b, r, least, old, d1), fits)
+
+
+def as_function_type(ctx: List[Term], f: Term, p: Term, a: Term, b: Term, valid: Valid[ctx], d: Typed[ctx, f, p], r: Pars[p, Prod(a, b)]) -> Typed[ctx, f, Prod(a, b)]:
+    match type_sort(ctx, f, p, valid, d):
+        case Pair(n, dp):
+            return Convert(p, n, d, Same(alike_reduct(p, r)), typed_pars(ctx, p, Sort(n), valid, dp, r))
+
+
+def argument(
+    ctx: List[Term], f: Term, m: Term, a: Term, b: Term, c: Term, valid: Valid[ctx], df: Typed[ctx, f, Prod(a, b)], dm: Typed[ctx, m, c], fits: Fits[c, a],
+) -> Typed[ctx, m, a]:
+    match type_sort(ctx, f, Prod(a, b), valid, df):
+        case Pair(n, dp):
+            match prod_parts(ctx, a, b, Sort(n), dp):
+                case ProdPart(i, _, da, _):
+                    return Convert(c, i, dm, fits, da)
+
+
+def least_type(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c]) -> HasLeast[ctx, t]:
+    """Every typed term has a type that fits all of its types."""
+    match t, d:
+        case (_, Convert(old, _, d1, _, _)):
+            return least_type(ctx, t, old, valid, d1)
+        case (Var(x), OfVar(at)):
+            return IsLeast(c, OfVar(at), lambda k: lambda dk: var_type(ctx, x, c, at, k, dk))
+        case (Sort(n), OfSort()):
+            return IsLeast(Sort(suc(n)), OfSort(), lambda k: lambda dk: sort_type(ctx, n, k, dk))
+        case (Prod(a, b), OfProd(i, j, da, db, _)):
+            match least_type(ctx, a, Sort(i), valid, da), least_type(Cons(a, ctx), b, Sort(j), More(i, valid, da), db):
+                case (IsLeast(p, dp, left), IsLeast(q, dq, right)):
+                    match below_sort(p, i, left(Sort(i))(da)), below_sort(q, j, right(Sort(j))(db)):
+                        case (Pair(i1, Both(r, _)), Pair(j1, Both(s, _))):
+                            return IsLeast(
+                                Sort(larger(i1, j1)), OfProd(
+                                    i1, j1, in_universe(ctx, a, p, i1, dp, r), in_universe(Cons(a, ctx), b, q, j1, dq, s), Refl()
+                                ), lambda k: lambda dk: prod_least(
+                                    ctx, a, b, i1, j1, lambda n: lambda dn: universe_least(ctx, a, p, i1, n, r, left, dn),
+                                    lambda n: lambda dn: universe_least(Cons(a, ctx), b, q, j1, n, s, right, dn), k, dk
+                                ),
+                            )
+        case (Lam(a, b), OfLam(r, i, _, da, _, db, _)):
+            match least_type(Cons(a, ctx), b, r, More(i, valid, da), db):
+                case IsLeast(q, dq, least):
+                    match type_sort(Cons(a, ctx), b, q, More(i, valid, da), dq):
+                        case Pair(j, ds):
+                            return IsLeast(Prod(a, q), OfLam(q, i, j, da, ds, dq, Refl()), lambda k: lambda dk: lam_least(ctx, a, b, q, least, k, dk))
+        case (App(f, m), OfApp(a, b, df, dm, _)):
+            match least_type(ctx, f, Prod(a, b), valid, df):
+                case IsLeast(p, dp, least):
+                    match below_prod(p, a, b, least(Prod(a, b))(df)):
+                        case IsBelow(a1, b1, r, domain, _):
+                            return IsLeast(put_in(b1, m), OfApp(
+                                a1, b1, as_function_type(ctx, f, p, a1, b1, valid, dp, r),
+                                argument(ctx, f, m, a1, b1, a, valid, as_function_type(ctx, f, p, a1, b1, valid, dp, r), dm, Same(alike_turn(domain))),
+                                Refl(),
+                            ), lambda k: lambda dk: app_least(ctx, f, m, p, a1, b1, r, least, k, dk))
 
 
 # -- deciding with bounded work ----------------------------------------------
@@ -161,16 +248,41 @@ def same_term(t: Term, u: Term) -> Maybe[Eq[t, u]]:
             return Nothing()
 
 
-def meet_at(t: Term, u: Term, k: Term, j: Term, left: Pars[t, k], right: Pars[u, j], e: Eq[k, j]) -> Alike[t, u]:
-    match e:
-        case Refl():
-            return Meet(k, left, right)
+def same_small_nat(n: Nat, m: Nat) -> Maybe[Small[n, m]]:
+    return same_nat(larger(n, m), m)
 
 
-def find_alike(fuel: Nat, t: Term, u: Term) -> Maybe[Alike[t, u]]:
-    match same_term(settle(fuel, t), settle(fuel, u)):
+def fits_equal(t: Term, u: Term, same: Maybe[Eq[t, u]]) -> Maybe[Fits[t, u]]:
+    match same:
         case Just(e):
-            return Just(meet_at(t, u, settle(fuel, t), settle(fuel, u), settles(fuel, t), settles(fuel, u), e))
+            return Just(Same(alike_equal(t, u, e)))
+        case Nothing():
+            return Nothing()
+
+
+def find_fits(t: Term, u: Term) -> Maybe[Fits[t, u]]:
+    """Whether one reduced type fits another."""
+    match t, u:
+        case (Sort(n), Sort(m)):
+            match same_small_nat(n, m):
+                case Just(small):
+                    return Just(Grow(n, m, Stay(), Stay(), small))
+                case Nothing():
+                    return Nothing()
+        case (Prod(a, b), Prod(c, d)):
+            match same_term(a, c), find_fits(b, d):
+                case (Just(e), Just(fits)):
+                    return Just(Follow(a, b, c, d, Stay(), Stay(), alike_equal(a, c, e), fits))
+                case (_, _):
+                    return Nothing()
+        case (_, _):
+            return fits_equal(t, u, same_term(t, u))
+
+
+def settled_fits(t: Term, u: Term, k: Term, j: Term, left: Pars[t, k], right: Pars[u, j], found: Maybe[Fits[k, j]]) -> Maybe[Fits[t, u]]:
+    match found:
+        case Just(fits):
+            return Just(alike_fits(t, k, u, alike_reduct(t, left), fits_alike(k, j, u, fits, alike_turn(alike_reduct(u, right)))))
         case Nothing():
             return Nothing()
 
@@ -193,7 +305,7 @@ class IsFunction[ctx: List[Term], t: Term](Function[ctx, t]):
 def read_universe(ctx: List[Term], t: Term, c: Term, k: Term, r: Pars[c, k], d: Typed[ctx, t, c]) -> Maybe[Universe[ctx, t]]:
     match k:
         case Sort(n):
-            return Just(Pair(n, Convert(c, suc(n), d, alike_reduct(c, r), OfSort())))
+            return Just(Pair(n, in_universe(ctx, t, c, n, d, r)))
         case _:
             return Nothing()
 
@@ -201,9 +313,7 @@ def read_universe(ctx: List[Term], t: Term, c: Term, k: Term, r: Pars[c, k], d: 
 def read_function(ctx: List[Term], t: Term, c: Term, k: Term, valid: Valid[ctx], r: Pars[c, k], d: Typed[ctx, t, c]) -> Maybe[Function[ctx, t]]:
     match k:
         case Prod(a, b):
-            match type_sort(ctx, t, c, valid, d):
-                case Pair(n, dc):
-                    return Just(IsFunction(a, b, Convert(c, n, d, alike_reduct(c, r), typed_pars(ctx, c, Sort(n), valid, dc, r))))
+            return Just(IsFunction(a, b, as_function_type(ctx, t, c, a, b, valid, d, r)))
         case _:
             return Nothing()
 
@@ -238,22 +348,12 @@ def lookup(ctx: List[Term], x: Nat) -> Maybe[Exists[Term, lambda a: At[ctx, x, a
                     return Nothing()
 
 
-def argument(
-    ctx: List[Term], f: Term, m: Term, a: Term, b: Term, c: Term, valid: Valid[ctx], df: Typed[ctx, f, Prod(a, b)], dm: Typed[ctx, m, c], alike: Alike[c, a],
-) -> Typed[ctx, m, a]:
-    match type_sort(ctx, f, Prod(a, b), valid, df):
-        case Pair(n, dp):
-            match prod_parts(ctx, a, b, Sort(n), dp):
-                case ProdPart(i, _, da, _):
-                    return Convert(c, i, dm, alike, da)
-
-
 def apply_to(fuel: Nat, ctx: List[Term], f: Term, m: Term, valid: Valid[ctx], fn: Maybe[Function[ctx, f]], arg: Maybe[Found[ctx, m]]) -> Maybe[Found[ctx, App(f, m)]]:
     match fn, arg:
         case (Just(IsFunction(a, b, df)), Just(Pair(c, dm))):
-            match find_alike(fuel, c, a):
-                case Just(alike):
-                    return Just(Pair(put_in(b, m), OfApp(a, b, df, argument(ctx, f, m, a, b, c, valid, df, dm, alike), Refl())))
+            match settled_fits(c, a, settle(fuel, c), settle(fuel, a), settles(fuel, c), settles(fuel, a), find_fits(settle(fuel, c), settle(fuel, a))):
+                case Just(fits):
+                    return Just(Pair(put_in(b, m), OfApp(a, b, df, argument(ctx, f, m, a, b, c, valid, df, dm, fits), Refl())))
                 case Nothing():
                     return Nothing()
         case (_, _):

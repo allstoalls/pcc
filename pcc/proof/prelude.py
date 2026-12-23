@@ -270,6 +270,15 @@ class No[u: Level, P: Type[u]](Dec[P]):
 
 # -- data --------------------------------------------------------------------
 
+def decided[u: Level, A: Type[u]](b: Bool, yes: Fn[Eq[b, True], A], no: Fn[Eq[b, False], A]) -> A:
+    """``yes`` or ``no``, whichever ``b`` calls for, told so."""
+    match b:
+        case True:
+            return yes(Refl())
+        case False:
+            return no(Refl())
+
+
 class Maybe[u: Level, A: Type[u]](Data):
     pass
 

@@ -1,0 +1,456 @@
+"""Type parameters and ``type`` statements, Python reference 8.10 and 7.14.
+
+``def f[T]``, ``class C[T]`` and ``type A[T] = ...`` open an annotation scope:
+their type parameters are visible in the annotations, the bases and the body,
+hide outer names, and are no attributes of an enclosing class. The rewrite
+works on the parser's tree, before lifting:
+
+* Each parameter becomes a variable of the enclosing function or module with a
+  name no program writes, and every use that the scope rules lead to it is
+  renamed. The variable holds a ``typing.TypeVar``. Where only annotations
+  that nothing evaluates name it, there is no variable.
+* A class gets ``Generic[T]`` as its last base and ``__type_params__``.
+* An alias becomes a ``typing.TypeAliasType`` (pcc/stdlib/_typing.py).
+* Bounds, defaults and alias values are functions, called when first read.
+
+A function carries ``__type_params__`` only in a module that names that
+attribute, and only when it has no decorator. Variables of a definition that
+runs again are assigned again. ``*Ts`` and ``**P`` are accepted where only
+annotations name them.
+"""
+
+from __future__ import annotations
+
+from pcc.frontends.python import py_parse as pp
+from pcc.frontends.python.type_parameter_names import ALIAS, GENERIC, PARAMETER, PREFIX
+
+_LIST_KINDS = ("ParamSpec", "TypeVarTuple")
+# What makes the annotations of a function readable at run time.
+_READERS = ("__type_params__", "__annotations__", "__annotate__", "get_type_hints", "signature", "annotationlib")
+
+
+def reads_annotations(source: str) -> bool:
+    for name in _READERS:
+        if name in source:
+            return True
+    return False
+
+
+class _Variable:
+    """One type parameter: its hidden name and whether something evaluates it."""
+
+    def __init__(self, name: str, parameter) -> None:
+        self.name = name
+        self.parameter = parameter
+        self.evaluated = False
+
+
+class _Rewrite:
+    def __init__(self, reads: bool, collect, error) -> None:
+        self.reads = reads
+        self.collect = collect
+        self.error = error
+        self.count = 0
+        self.in_annotation = 0
+        self.uses_generic = False
+        self.uses_typing = False
+
+    # -- names -----------------------------------------------------------------
+
+    def without(self, env: dict, names) -> dict:
+        hidden = False
+        for name in names:
+            if name in env:
+                hidden = True
+        if not hidden:
+            return env
+        out = {}
+        for name in env:
+            if name not in names:
+                out[name] = env[name]
+        return out
+
+    def bound_by(self, params, body) -> dict:
+        """The names a function body binds or declares global or nonlocal."""
+        bindings: dict = {}
+        declared: list = []
+        self.collect(body, bindings, declared)
+        for param in params or ():
+            if param[1]:
+                bindings[param[1]] = ""
+        for name in declared:
+            bindings[name] = ""
+        return bindings
+
+    def targets(self, target, names: dict) -> None:
+        if isinstance(target, pp._Name):
+            names[target.ident] = ""
+        elif isinstance(target, (pp._Tuple, pp._List)):
+            for element in target.elems:
+                self.targets(element, names)
+        elif isinstance(target, pp._Starred):
+            self.targets(target.value, names)
+
+    # -- expressions -----------------------------------------------------------
+
+    def annotation(self, node, env: dict) -> None:
+        self.in_annotation += 1
+        self.expr(node, env, env)
+        self.in_annotation -= 1
+
+    def exprs(self, nodes, env: dict, inner: dict) -> None:
+        for node in nodes:
+            self.expr(node, env, inner)
+
+    def expr(self, node, env: dict, inner: dict) -> None:
+        """Rename the uses in ``node``. ``inner`` is what functions nested in it
+        see: a class body's own names are not theirs."""
+        if node is None or not env and not inner:
+            return
+        if isinstance(node, pp._Name):
+            variable = env.get(node.ident)
+            if variable is not None:
+                if self.reads or not self.in_annotation:
+                    variable.evaluated = True
+                node.ident = variable.name
+        elif isinstance(node, pp._Attr):
+            self.expr(node.obj, env, inner)
+        elif isinstance(node, pp._Call):
+            self.expr(node.func, env, inner)
+            self.arguments(node.args, env, inner)
+        elif isinstance(node, pp._Subscript):
+            self.expr(node.obj, env, inner)
+            self.expr(node.idx, env, inner)
+        elif isinstance(node, pp._Slice):
+            self.expr(node.lo, env, inner)
+            self.expr(node.hi, env, inner)
+            self.expr(node.step, env, inner)
+        elif isinstance(node, (pp._List, pp._Tuple, pp._Set)):
+            self.exprs(node.elems, env, inner)
+        elif isinstance(node, (pp._BinOp, pp._Compare)):
+            self.expr(node.lhs, env, inner)
+            self.expr(node.rhs, env, inner)
+        elif isinstance(node, pp._UnaryOp):
+            self.expr(node.operand, env, inner)
+        elif isinstance(node, pp._BoolOp):
+            self.exprs(node.values, env, inner)
+        elif isinstance(node, pp._Dict):
+            self.exprs(node.keys, env, inner)
+            self.exprs(node.values, env, inner)
+        elif isinstance(node, pp._DictCompElt):
+            self.expr(node.key, env, inner)
+            self.expr(node.value, env, inner)
+        elif isinstance(node, pp._Ternary):
+            self.expr(node.cond, env, inner)
+            self.expr(node.then_expr, env, inner)
+            self.expr(node.else_expr, env, inner)
+        elif isinstance(node, (pp._Starred, pp._Yield, pp._Await)):
+            self.expr(node.value, env, inner)
+        elif isinstance(node, pp._Lambda):
+            self.defaults(node.params, env, inner)
+            body = self.without(inner, self.bound_by(node.params, ()))
+            self.expr(node.body, body, body)
+        elif isinstance(node, pp._Comp):
+            self.comprehension(node, env, inner)
+        elif isinstance(node, pp._Assign):
+            # An assignment expression, or the inner part of ``a = b = value``.
+            self.assign(node, env, inner)
+
+    def arguments(self, args, env: dict, inner: dict) -> None:
+        for argument in args:
+            if isinstance(argument, tuple):
+                self.expr(argument[2], env, inner)
+            else:
+                self.expr(argument, env, inner)
+
+    def comprehension(self, node, env: dict, inner: dict) -> None:
+        first = True
+        own = env
+        nested = inner
+        for target, source, conditions in node.generators:
+            self.expr(source, own, nested)
+            if first:
+                own = inner
+                first = False
+            names: dict = {}
+            self.targets(target, names)
+            own = self.without(own, names)
+            nested = own
+            self.expr(target, own, nested)
+            self.exprs(conditions, own, nested)
+        self.expr(node.elt, own, nested)
+
+    def defaults(self, params, env: dict, inner: dict) -> None:
+        for param in params or ():
+            if len(param) == 4 and param[3] is not None:
+                self.expr(param[3], env, inner)
+
+    def assign(self, node, env: dict, inner: dict) -> None:
+        self.expr(node.target, env, inner)
+        if node.annotation is not None:
+            self.annotation(node.annotation, env)
+        self.expr(node.value, env, inner)
+
+    # -- parameters ------------------------------------------------------------
+
+    def declare(self, parameters, env: dict) -> tuple:
+        """The variables of a parameter list and the names in scope with them."""
+        inside = dict(env)
+        variables = []
+        for parameter in parameters:
+            self.count += 1
+            variable = _Variable(f"{PREFIX}{self.count}_{parameter.name}", parameter)
+            variables.append(variable)
+            inside[parameter.name] = variable
+        return variables, inside
+
+    def later(self, node, env: dict, class_names: dict, line: int):
+        """``lambda: node``, evaluated in the scope around the definition."""
+        if node is None:
+            return pp._None(line=line)
+        if class_names:
+            self.refuse_class_names(node, class_names, line)
+        self.expr(node, env, env)
+        return pp._Lambda(params=[], body=node, line=line)
+
+    def refuse_class_names(self, node, class_names: dict, line: int) -> None:
+        # ``class C: Item = int; type A = Item``: the value is read after the
+        # class body has run, and a function in it does not see Item.
+        probe = _Rewrite(True, self.collect, self.error)
+        seen = {}
+        for name in class_names:
+            seen[name] = _Variable(name, None)
+        probe.expr(node, seen, {})
+        for name in seen:
+            if seen[name].evaluated:
+                raise self.error(
+                    "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: line " + str(line)
+                    + ": a type parameter or alias of a class body reads " + name + " of that body"
+                )
+
+    def assignments(self, variables, env: dict, class_names: dict) -> list:
+        """``T = _type_parameter("T", bound, constraints, default)`` for each
+        variable that something evaluates."""
+        out = []
+        changed = True
+        made: dict = {}
+        # A bound read at run time may name another parameter of the list.
+        while changed:
+            changed = False
+            for variable in variables:
+                if not variable.evaluated or variable.name in made:
+                    continue
+                changed = True
+                parameter = variable.parameter
+                line = parameter.line
+                if parameter.kind in _LIST_KINDS:
+                    raise self.error(
+                        "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: line " + str(line) + ": "
+                        + parameter.kind + " " + parameter.name + " as a value"
+                    )
+                bound = parameter.bound
+                constraints = None
+                if isinstance(bound, pp._Tuple):
+                    constraints = bound
+                    bound = None
+                args = [
+                    pp._Str(parts=((parameter.name, True),), line=line),
+                    self.later(bound, env, class_names, line),
+                    self.later(constraints, env, class_names, line),
+                    self.later(parameter.default_value, env, class_names, line),
+                ]
+                self.uses_typing = True
+                made[variable.name] = _assign(variable.name, _call(PARAMETER, args, line), line)
+        for variable in variables:
+            if variable.name in made:
+                out.append(made[variable.name])
+        return out
+
+    # -- statements ------------------------------------------------------------
+
+    def block(self, body, env: dict, inner: dict, hoisted, class_names: dict) -> list:
+        """The statements of ``body``. A class body passes the list its hidden
+        variables go to in ``hoisted``; other bodies keep their own."""
+        out: list = []
+        before = out if hoisted is None else hoisted
+        for statement in body or ():
+            self.statement(statement, env, inner, before, hoisted, class_names, out)
+        return out
+
+    def function(self, node, env: dict, inner: dict, before: list, class_names: dict, out: list) -> None:
+        self.exprs(node.decorators or (), env, inner)
+        self.defaults(node.params, env, inner)
+        parameters = node.type_params or ()
+        variables, signature = self.declare(parameters, env)
+        for param in node.params:
+            if len(param) == 4 and param[2] is not None:
+                self.annotation(param[2], signature)
+        if node.returns is not None:
+            self.annotation(node.returns, signature)
+        visible = dict(inner)
+        for variable in variables:
+            visible[variable.parameter.name] = variable
+        own = self.without(visible, self.bound_by(node.params, node.body))
+        node.body = self.block(node.body, own, own, None, {})
+        reflects = self.reads and not node.decorators and not class_names
+        for variable in variables:
+            if (reflects or node.decorators) and variable.parameter.kind not in _LIST_KINDS:
+                variable.evaluated = True
+        before.extend(self.assignments(variables, signature, class_names))
+        node.type_params = []
+        out.append(node)
+        if variables and reflects:
+            target = pp._Attr(obj=_name(node.name, node.line), name="__type_params__", line=node.line)
+            out.append(pp._Assign(
+                target=target, value=_tuple(variables, node.line), annotation=None, line=node.line,
+            ))
+
+    def class_(self, node, env: dict, inner: dict, before: list, class_names: dict, out: list) -> None:
+        self.exprs(node.decorators or (), env, inner)
+        variables, header = self.declare(node.type_params or (), env)
+        self.arguments(node.bases, header, header)
+        visible = dict(inner)
+        for variable in variables:
+            visible[variable.parameter.name] = variable
+            variable.evaluated = True
+        bound = self.bound_by((), node.body)
+        hoisted: list = []
+        body = self.block(node.body, self.without(visible, bound), visible, hoisted, bound)
+        before.extend(self.assignments(variables, header, class_names))
+        before.extend(hoisted)
+        if variables:
+            line = node.line
+            self.uses_generic = True
+            names = _tuple(variables, line)
+            index = _name(variables[0].name, line) if len(variables) == 1 else names
+            generic = pp._Subscript(obj=_name(GENERIC, line), idx=index, line=line)
+            position = 0
+            while position < len(node.bases) and not _is_keyword(node.bases[position]):
+                position += 1
+            node.bases = list(node.bases[:position]) + [generic] + list(node.bases[position:])
+            start = 1 if _is_docstring(body) else 0
+            reflection = _assign("__type_params__", _tuple(variables, line), line)
+            body = body[:start] + [reflection] + body[start:]
+        node.body = body
+        node.type_params = []
+        out.append(node)
+
+    def alias(self, node, env: dict, before: list, class_names: dict, out: list) -> None:
+        variables, scope = self.declare(node.type_params or (), env)
+        for variable in variables:
+            variable.evaluated = True
+        line = node.line
+        value = self.later(node.value, scope, class_names, line)
+        before.extend(self.assignments(variables, scope, class_names))
+        self.uses_typing = True
+        args = [pp._Str(parts=((node.name, True),), line=line), value, _tuple(variables, line),
+                _name("__name__", line)]
+        out.append(_assign(node.name, _call(ALIAS, args, line), line))
+
+    def statement(self, node, env, inner, before, hoisted, class_names, out) -> None:
+        if isinstance(node, pp._FuncDef):
+            self.function(node, env, inner, before, class_names, out)
+            return
+        if isinstance(node, pp._ClassDef):
+            self.class_(node, env, inner, before, class_names, out)
+            return
+        if isinstance(node, pp._TypeAlias):
+            self.alias(node, env, before, class_names, out)
+            return
+        out.append(node)
+        if isinstance(node, pp._Assign):
+            self.assign(node, env, inner)
+        elif isinstance(node, pp._AugAssign):
+            self.expr(node.target, env, inner)
+            self.expr(node.value, env, inner)
+        elif isinstance(node, pp._Expr):
+            self.expr(node.expr, env, inner)
+        elif isinstance(node, pp._Return):
+            self.expr(node.value, env, inner)
+        elif isinstance(node, (pp._If, pp._While)):
+            self.expr(node.cond, env, inner)
+            node.body = self.block(node.body, env, inner, hoisted, class_names)
+            node.else_body = self.block(node.else_body, env, inner, hoisted, class_names)
+        elif isinstance(node, pp._For):
+            self.expr(node.target, env, inner)
+            self.expr(node.iter, env, inner)
+            node.body = self.block(node.body, env, inner, hoisted, class_names)
+            node.else_body = self.block(node.else_body, env, inner, hoisted, class_names)
+        elif isinstance(node, pp._Try):
+            node.body = self.block(node.body, env, inner, hoisted, class_names)
+            handlers = []
+            for caught, name, body in node.handlers:
+                self.expr(caught, env, inner)
+                handlers.append((caught, name, self.block(body, env, inner, hoisted, class_names)))
+            node.handlers = handlers
+            node.else_body = self.block(node.else_body, env, inner, hoisted, class_names)
+            node.finally_body = self.block(node.finally_body, env, inner, hoisted, class_names)
+        elif isinstance(node, pp._With):
+            for context, target in node.items:
+                self.expr(context, env, inner)
+                self.expr(target, env, inner)
+            node.body = self.block(node.body, env, inner, hoisted, class_names)
+        elif isinstance(node, pp._Raise):
+            self.expr(node.exc, env, inner)
+            self.expr(node.cause, env, inner)
+        elif isinstance(node, pp._Assert):
+            self.expr(node.test, env, inner)
+            self.expr(node.msg, env, inner)
+        elif isinstance(node, pp._Del):
+            self.exprs(node.targets, env, inner)
+
+
+def _name(ident: str, line: int):
+    return pp._Name(ident=ident, line=line)
+
+
+def _assign(name: str, value, line: int):
+    return pp._Assign(target=_name(name, line), value=value, annotation=None, line=line)
+
+
+def _call(name: str, args: list, line: int):
+    return pp._Call(func=_name(name, line), args=args, line=line)
+
+
+def _tuple(variables, line: int):
+    elems = []
+    for variable in variables:
+        elems.append(_name(variable.name, line))
+    return pp._Tuple(elems=elems, line=line)
+
+
+def _is_keyword(base) -> bool:
+    if isinstance(base, tuple):
+        return True
+    if isinstance(base, pp._Starred):
+        return bool(base.is_kw)
+    return isinstance(base, pp._Assign)
+
+
+def _is_docstring(body) -> bool:
+    return bool(body) and isinstance(body[0], pp._Expr) and isinstance(body[0].expr, pp._Str)
+
+
+def lower_type_parameters(module, collect, error) -> None:
+    """Rewrite ``module``, a parser tree, in place.
+
+    ``collect`` is py_lift's reader of the names a statement list binds and
+    ``error`` its exception class.
+    """
+    if not module.type_parameters:
+        return
+    rewrite = _Rewrite(module.type_parameters > 1, collect, error)
+    body = rewrite.block(module.body, {}, {}, None, {})
+    start = 1 if _is_docstring(body) else 0
+    while (start < len(body) and isinstance(body[start], pp._ImportFrom)
+           and body[start].module == "__future__"):
+        start += 1
+    imports = []
+    if rewrite.uses_generic:
+        imports.append(pp._ImportFrom(module="typing", names=[("Generic", GENERIC)], level=0, line=1))
+    if rewrite.uses_typing:
+        imports.append(pp._ImportFrom(
+            module="_typing", names=[("_type_parameter", PARAMETER), ("_type_alias", ALIAS)], level=0, line=1,
+        ))
+    module.body = body[:start] + imports + body[start:]
+    module.type_parameters = 0

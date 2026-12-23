@@ -1529,6 +1529,33 @@ def _annotation_names_module_value(ctx: _InferCtx, module: str, name: str) -> bo
     return isinstance(info, dict) and info.get("kind") in ("module_global", "constant")
 
 
+# Builtin classes that ``Number = int`` gives a second name.
+_ALIASED_BUILTIN_CLASSES = frozenset({
+    "int", "float", "bool", "complex", "str", "bytes", "bytearray", "list", "tuple",
+    "dict", "set", "frozenset", "object", "type", "slice", "range", "memoryview",
+})
+
+
+def _names_class_value(ctx: _InferCtx, value) -> bool:
+    """Whether the right side of ``A = value`` is the bare name of a class or
+    of another alias. An annotation ``A`` then says nothing certain: the
+    module can assign ``A`` again."""
+    if not isinstance(value, Name):
+        return False
+    return (value.ident in _ALIASED_BUILTIN_CLASSES or value.ident in ctx.class_types
+            or value.ident in ctx.type_aliases)
+
+
+def _record_imported_alias(ctx: _InferCtx, module: str, local_name: str, info) -> None:
+    """``from m import Number``, where m binds a value and no class: an
+    annotation that names it gives no static type
+    (_annotation_names_module_value is the same rule for ``m.Number``)."""
+    if module == "pcc" or module.startswith("pcc.extern") or module.startswith("pcc.unsafe"):
+        return
+    if info.get("kind") in ("module_global", "constant", "typing_metadata"):
+        ctx.type_aliases[local_name] = TYPE_DYN
+
+
 def _is_type_variable_call(value) -> bool:
     """``TypeVar(...)``, ``ParamSpec(...)`` or ``TypeVarTuple(...)``, bare or
     through a module (``typing.TypeVar``)."""
@@ -6840,6 +6867,8 @@ def _bind_external_import_exports(
                 ctx, resolved_module + "." + attr_name, local_name,
             )
             continue
+        if scope is ctx.globals:
+            _record_imported_alias(ctx, resolved_module, local_name, info)
         if info["kind"] == "function":
             ft = _external_function_type(
                 ctx, resolved_module, attr_name, info, module_exports, memo,
@@ -9856,6 +9885,9 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
         if _is_type_variable_call(stmt.value):
             # ``T = TypeVar("T", bound=...)`` stands for any type in an
             # annotation: no class, and no static type for what it annotates.
+            ctx.type_aliases[target.ident] = TYPE_DYN
+            continue
+        if _names_class_value(ctx, stmt.value):
             ctx.type_aliases[target.ident] = TYPE_DYN
             continue
         is_union = isinstance(stmt.value, BinOp) and stmt.value.op == "|"

@@ -261,14 +261,18 @@ class IteratorBuiltinLoweringMixin:
                 roots.append(predicate)
                 self._iterator_install_cleanup(roots, target)
             source_expr = source.args[1] if filtered else source
+            first_item_source = self._first_item_source
+            if materialized:
+                self._first_item_source = source
             source_root = self._emit_slot_call_operand(source_expr, "next.source")
+            self._first_item_source = first_item_source
             roots.append(source_root)
             self._iterator_install_cleanup(roots, target)
             iterator = source_root
             if filtered or materialized:
-                # Generator expressions are still materialized by their own
-                # producer. Iterate that list to handle empty input through
-                # StopIteration; this does not claim generator laziness.
+                # The generator expression ran as a loop that stopped at its
+                # first item. Iterate that list to handle empty input through
+                # StopIteration.
                 iterator = self._new_slot_call_root("next.iterator")
                 roots.append(iterator)
                 self._iterator_install_cleanup(roots, target)

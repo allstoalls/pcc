@@ -81,6 +81,13 @@ def test_unowned_namespace_remains_a_preflight_rejection(source, mode):
     assert host._native_lambda_func_counter == 0
 
 
+def test_only_an_unbound_name_is_looked_up_when_the_lambda_runs():
+    host, _ = host_for("from pcc.ir.compat import ir\ndef probe(a):\n    b = a\n    return lambda: ir\n")
+    assert host._lambda_name_is_global("later")
+    for bound in ("ir", "a", "b"):
+        assert not host._lambda_name_is_global(bound)
+
+
 @pytest.mark.parametrize("binding", ["environment", "lexical-marker", "parameter", "later-local"])
 def test_lexical_shadow_is_not_an_owned_namespace(binding):
     header = "def probe(ir):" if binding == "parameter" else "def probe():"
