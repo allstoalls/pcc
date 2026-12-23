@@ -292,8 +292,7 @@ def PyTuple_GetSlice(tuple_obj, lo: int, hi: int) -> c_ptr:
         return null()
     i: int = lo
     while i < hi:
-        item = PyTuple_GetItem(tuple_obj, i)
-        py_incref(item)
+        item = PyTuple_GetItem(tuple_obj, i)  # borrowed; the slice retains it
         py_tuple_set_item(result, i - lo, item)
         i += 1
     return result

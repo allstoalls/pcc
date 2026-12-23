@@ -284,6 +284,7 @@ def _call_method_descriptor(captures, args, kwargs) -> c_ptr:
                     call_args = null()
                     break
                 py_tuple_set_item(call_args, i - 1, arg)
+                py_decref(arg)  # py_tuple_get's; the tuple took its own
                 i += 1
         if not ptr_is_null(call_args):
             if (flags & (0x0002)) != 0:

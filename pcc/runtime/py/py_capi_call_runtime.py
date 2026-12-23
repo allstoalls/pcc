@@ -157,7 +157,11 @@ def PyObject_CallFunction(callable, format):
 @c_abi_typed_export("PyObject_CallMethod", "ptr", ("ptr", "ptr", "ptr"))
 @c_abi_variadic_export("PyObject_CallMethod")
 def PyObject_CallMethod(obj, name, format):
-    method = PyObject_GetAttr(obj, cstr_to_obj(name))
+    name_obj = cstr_to_obj(name)
+    if ptr_is_null(name_obj):
+        return null()
+    method = PyObject_GetAttr(obj, name_obj)
+    py_decref(name_obj)
     if ptr_is_null(method):
         return null()
     cursor = va_start()
