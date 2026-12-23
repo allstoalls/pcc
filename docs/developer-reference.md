@@ -212,7 +212,7 @@ work=$(mktemp -d)
   export PCC_THREADED_RUNTIME_ARCHIVE="$PCC_RUNTIME_ARCHIVE"
   "$py" -m pcc.frontends.python.owned_runtime_build --output "$PCC_RUNTIME_ARCHIVE"
   "$py" -m pcc "$repo/benchmarks/python/gc_phase_sample.py" -o "$work/sample"
-  PCC_GC_BACKEND=3 "$work/sample" > "$work/counters.txt"
+  "$work/sample" > "$work/counters.txt"
 )
 "$py" scripts/pcc_perf.py pause report "$work/counters.txt"
 ```
@@ -920,6 +920,9 @@ an explicitly enumerated libSystem ABI and must not be described as zero-libc.
 macOS on Apple silicon only. Xcode's offline Metal tools are not needed. A
 missing device is an explicit skip, never silent success.
 
+Kernels are compiled by the `pcc` command. The native `pcc1` does not contain the
+kernel compiler yet and rejects `--gpu-backend=metal` with a diagnostic.
+
 Annotate a kernel with `@gpu.kernel` and compile with `--gpu-backend=metal`. The
 executable embeds the generated Metal source and the system Metal framework
 compiles it at run time. The `.gpu/*.metal` files are kept for inspection. See
@@ -1147,7 +1150,6 @@ Runtime, GC, and bootstrap:
 
 | Variable | Values | Effect |
 |---|---|---|
-| `PCC_GC_BACKEND` | `0`..`4` | Select the GC backend at startup: 0 refcount+cycle (default), 1 incremental, 2 concurrent, 3 generational, 4 colored-relocating. |
 | `PCC_WITH_THREADS` | `1` | Select threaded runtime construction. The owned builder separately records `PCC_REFCOUNT_KIND` (default `atomic`). Match both when reusing an archive. |
 | `PCC_RUNTIME_BUILD` | `owned`, `make` | Defaults to owned runtime construction. `make` is an explicit CPython-host reference route, rejected by native pcc1. |
 | `PCC_RUNTIME_ARCHIVE` | absolute archive path | Checkout-built archives must match source, codegen, target and configuration. Installed-wheel archives use their verified wheel stamp and target/configuration checks. |

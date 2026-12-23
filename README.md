@@ -435,7 +435,8 @@ Python, C, C++, Go, Rust, Java
   open-source project yet, and the Rust frontend still needs an external `rustc`
   check for some programs.
 - **GPU.** Kernels marked with `@gpu.kernel` compile to Metal shaders on Apple
-  silicon. General GPU acceleration of Python is not supported. See the
+  silicon, through the `pcc` command only: `pcc1` does not compile them yet.
+  General GPU acceleration of Python is not supported. See the
   [GPU scope](docs/design/pcc-gpu-next-work.md).
 
 The [architecture overview](docs/architecture/01-overview.md) maps these parts
