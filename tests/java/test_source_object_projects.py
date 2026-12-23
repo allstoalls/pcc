@@ -12,6 +12,8 @@ import pytest
 from tests.java.object_execution import UNAVAILABLE, compile_and_link, run_call
 from tests.java.project_programs import primes_production, reed_solomon_production
 
+# One at a time: each worker keeps several hundred megabytes of linker state.
+pytestmark = pytest.mark.xdist_group(name="java-object-executables")
 HERE = Path(__file__).parent / "object_projects"
 EXPECTED = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))
 CASES = (("PrimesDrive", "org.apache.commons.numbers.primes", primes_production),

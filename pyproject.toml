@@ -184,6 +184,10 @@ files = [
     "tests/cpp/test_cpp_wchar_type.py",
     "tests/go/test_go_cli_program.py",
     "tests/go/test_go_statements.py",
+    # Each links whole executables inside its pytest worker (400-640 MB).
+    # Beside five other workers they reached 1,132,167,168 bytes.
+    "tests/java/test_source_object_domain.py",
+    "tests/java/test_source_object_projects.py",
     "tests/python/test_aarch64_noop_span_snapshot.py",
     "tests/python/test_aarch64_stackmap_batch_cleanup_native.py",
     "tests/python/test_aarch64_stackmap_scratch_cleanup_native.py",

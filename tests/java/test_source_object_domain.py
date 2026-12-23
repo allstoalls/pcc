@@ -21,6 +21,8 @@ FEATURES = json.loads((HERE / "object_domain/expected.json").read_text(encoding=
 FEATURE_SOURCES = {"features/" + path.name: path.read_text(encoding="utf-8")
                    for path in sorted((HERE / "object_domain").glob("*.java"))}
 BATCH = 80
+# One at a time: each worker keeps several hundred megabytes of linker state.
+pytestmark = pytest.mark.xdist_group(name="java-object-executables")
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 
 
