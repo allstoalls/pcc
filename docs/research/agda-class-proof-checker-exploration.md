@@ -816,6 +816,17 @@ The selection of a full collection also needs that no node carries the flags of
 an earlier collection. A dead cycle with a live child meets the premises of the
 clearing.
 
+[`disposes_batch`](../../pcc/proof/collector_dispose.py) puts the clearing, the
+freeing, the draining and the release in a row and joins them to the verdict's
+marks and the model's heap. From a sound heap, the four loops end without a
+fault. The storage of each freed object and of its node is gone. Every other
+object has exactly the count that the model gives it, which again is the number
+of its owners and references. No reference, owner or root names a freed object.
+Apart from that, only the flags of nodes, the cleared slots and the two arrays
+changed. [A checked example](../../tests/proof/test_collector_dispose.py),
+a dead cycle whose class lives on, meets the premises. A test compares the order
+and the arguments of the four loops with the source.
+
 [The disposal tests](../../tests/proof/test_collector_disposal.py) refuse twenty
 wrong edits. The loops run beside the source on random heaps as well.
 
@@ -825,13 +836,16 @@ is not freed there but by its last release, so a class that a dead list or
 closure cell named was never freed. A cleared reference to a class now gives its
 count back.
 
-Not proved yet about the source: the composition of the disposal with the
-verdict, and steps 4 to 6 above. The translation leaves out weak references, the
-list and the index of nodes during the disposal, an object's own tracking bits,
-and the lengths and hash words that a container keeps beside its slots. A release
-that reaches zero starts an ordinary deallocation, which is outside these loops. Trusted
-here: the translator, the memory model with its unbounded counts, and the
-compiler.
+Not proved yet about the source: that the state after the selection, the holds,
+the finalizers and the weak references meets the premises of the disposal, and
+steps 4 to 6 above. The world resumes after the freeing loop, but the theorem
+lets nothing run between the four loops. That the draining and the release may
+run beside other threads is part of step 6. The translation leaves out weak
+references, the list and the index of nodes during the disposal, an object's own
+tracking bits, and the lengths and hash words that a container keeps beside its
+slots. A release that reaches zero starts an ordinary deallocation, which is
+outside these loops. Trusted here: the translator, the memory model with its
+unbounded counts, and the compiler.
 
 The elaborator gained one rule. When nothing else decides an implicit argument,
 it takes two equal calls to have equal arguments. The kernel checks the
