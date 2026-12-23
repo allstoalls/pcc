@@ -1676,6 +1676,116 @@ def _project_ordered_text_rows(data: bytes, start: int, count: int,
             free(int_to_ptr(output))
 
 
+# The high byte of a Mach-O ``r_info`` holds pcrel, length, extern and type.
+# These are the extern, four-byte instruction forms ``_validate_relocation``
+# accepts without a companion row.
+_ORDERED_MACHO_TEXT_SHAPES = frozenset((
+    0x2D,  # BRANCH26, pcrel
+    0x3D,  # PAGE21, pcrel
+    0x4C,  # PAGEOFF12
+    0x5D,  # GOT_LOAD_PAGE21, pcrel
+    0x6C,  # GOT_LOAD_PAGEOFF12
+))
+
+
+def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, symbol_count: int):
+    """Prove one Mach-O code section's rows and return the symbols they name.
+
+    The proof is the one packed decode gives a text section: every row is an
+    extern four-byte instruction fixup with no companion, on the instruction
+    grid, inside the payload, and strictly descending, so no offset repeats.
+    None means unproven, not malformed: the caller must read the rows through
+    the ordinary path, which reports any error.
+    """
+    if (type(data) is not bytes or start < 0 or count <= 0 or size < 4
+            or count > (len(data) - start) // 8):
+        return None
+    targets: set[int] = set()
+    if _NATIVE_PAYLOAD_READS:
+        cursor: int = abi_constant("object.bytes.data_offset") + start
+        end: int = cursor + count * 8
+        limit: int = size - 4
+        seen = bytearray(symbol_count)
+        while cursor < end:
+            offset: int = load_i32(data, cursor) & 0xFFFFFFFF
+            info: int = load_i32(data, cursor + 4) & 0xFFFFFFFF
+            shape: int = info >> 24
+            symbol: int = info & 0xFFFFFF
+            if offset > limit or offset & 3 or symbol >= symbol_count:
+                return None
+            if (shape != 0x2D and shape != 0x3D and shape != 0x4C
+                    and shape != 0x5D and shape != 0x6C):
+                return None
+            if not seen[symbol]:
+                seen[symbol] = 1
+                targets.add(symbol)
+            limit = offset - 4
+            cursor += 8
+        return targets
+    words = struct.unpack_from("<" + str(count * 2) + "I", data, start)
+    offsets = words[0::2]
+    infos = set(words[1::2])
+    if offsets[0] > size - 4:
+        return None
+    previous = offsets[0] + 4
+    for offset in offsets:
+        if offset >= previous or offset & 3:
+            return None
+        previous = offset
+    for info in infos:
+        symbol = info & 0xFFFFFF
+        if symbol >= symbol_count or info >> 24 not in _ORDERED_MACHO_TEXT_SHAPES:
+            return None
+        targets.add(symbol)
+    return targets
+
+
+def _project_ordered_macho_rows(data: bytes, start: int, count: int,
+                                bias: int, names: list[str], symbols: dict[str, int]) -> bytes:
+    """Project proven Mach-O rows, already descending, to final-link rows."""
+    if start < 0 or count <= 0 or count > (len(data) - start) // 8:
+        raise NativeObjectError("invalid ordered text relocation span")
+    if not _NATIVE_PAYLOAD_READS:
+        words = struct.unpack_from("<" + str(count * 2) + "I", data, start)
+        projected = {}
+        for info in set(words[1::2]):
+            shape = info >> 24
+            projected[info] = (
+                symbols[names[info & 0xFFFFFF]],
+                (shape & 1) | (((shape >> 1) & 3) << 8) | 0x10000 | ((shape >> 4) << 24),
+            )
+        fields = [0] * (count * 3)
+        fields[0::3] = [offset + bias for offset in words[0::2]]
+        targets = [projected[info] for info in words[1::2]]
+        fields[1::3] = [target[0] for target in targets]
+        fields[2::3] = [target[1] for target in targets]
+        return struct.pack("<" + str(count * 3) + "I", *fields)
+    total: int = count * 12
+    cursor: int = abi_constant("object.bytes.data_offset") + start
+    output: int = ptr_to_int(malloc(total))
+    if output == 0:
+        raise MemoryError("ordered text relocation allocation failed")
+    try:
+        target: int = 0
+        while target < total:
+            offset: int = (load_i32(data, cursor) & 0xFFFFFFFF) + bias
+            info: int = load_i32(data, cursor + 4) & 0xFFFFFFFF
+            symbol: int = symbols[names[info & 0xFFFFFF]]
+            shape: int = info >> 24
+            store_i32(int_to_ptr(output), target, offset)
+            store_i32(int_to_ptr(output), target + 4, symbol)
+            store_i32(int_to_ptr(output), target + 8,
+                      (shape & 1) | (((shape >> 1) & 3) << 8) | 0x10000 | ((shape >> 4) << 24))
+            cursor += 8
+            target += 12
+        result = _py_bytes_new(int_to_ptr(output), total)
+        if ptr_is_null(result):
+            raise MemoryError("ordered text relocation bytes allocation failed")
+        return result
+    finally:
+        free(int_to_ptr(output))
+
+
 class OwnedMergedSourceView:
     """Final-link view over one validated, privately owned section merge.
 
@@ -1799,18 +1909,22 @@ class OwnedMergedSourceView:
             chunks = []
             runs = []
             for position in range(len(inputs)):
-                data, source, bias, names = inputs[position]
-                if (bias < end or bias % 4 or bias + source.data_size > section["size"]
-                        or bias + source.data_size > 0x80000000):
+                data, size, start, row_count, macho_rows, bias, names = inputs[position]
+                if (bias < end or bias % 4 or bias + size > section["size"]
+                        or bias + size > 0x80000000):
                     raise NativeObjectError("invalid ordered text relocation placement")
-                end = bias + source.data_size
-                runs.append((count, source.relocation_count))
-                count += source.relocation_count
+                end = bias + size
+                runs.append((count, row_count))
+                count += row_count
                 _validate_final_link_relocation_count(count)
-                chunks.append(_project_ordered_text_rows(
-                    data, source.relocation_offset, source.relocation_count,
-                    bias, names, self._symbol_index,
-                ))
+                if macho_rows:
+                    chunks.append(_project_ordered_macho_rows(
+                        data, start, row_count, bias, names, self._symbol_index,
+                    ))
+                else:
+                    chunks.append(_project_ordered_text_rows(
+                        data, start, row_count, bias, names, self._symbol_index,
+                    ))
                 inputs[position] = None
             self._raw_relocations[index] = b"".join(chunks)
             section["nreloc"] = count

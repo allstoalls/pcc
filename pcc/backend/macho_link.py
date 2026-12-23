@@ -64,6 +64,7 @@ from .native_object import (
     PackedNativeSection,
     PackedNativeSymbol,
     is_native_object_bytes,
+    ordered_macho_text_targets,
     _NATIVE_PAYLOAD_READS,
     _decode_index,
     _packed_relocation_fields_at,
@@ -172,6 +173,8 @@ class _InspectedLinkInput:
     symbols: object
     relocation_target_indices: frozenset[int]
     section_addrs: tuple[int, ...] = ()
+    # One-based Mach-O code sections proven by ``ordered_macho_text_targets``.
+    ordered_text_sections: frozenset[int] = frozenset()
 
 
 # Each accessor tests the concrete classes one at a time.  A tuple isinstance
@@ -1127,7 +1130,18 @@ def _inspect_link_input(
 
     targeted: set[int] = set()
     symbol_count = len(symbols)
-    for section in obj.sections():
+    ordered_text: set[int] = set()
+    for section_index, section in enumerate(obj.sections(), start=1):
+        if (section["nreloc"] and _section_key(section) == _TEXT_KEY
+                and section["flags"] & spec.S_ATTR_PURE_INSTRUCTIONS
+                and (section["flags"] & spec.SECTION_TYPE) == spec.S_REGULAR):
+            targets = ordered_macho_text_targets(
+                obj.data, section["reloff"], section["nreloc"], section["size"], symbol_count,
+            )
+            if targets is not None:
+                targeted.update(targets)
+                ordered_text.add(section_index)
+                continue
         # Only extern/type/symbolnum are needed here; skip per-row dicts.
         for info in obj.relocation_infos(section):
             if (
@@ -1154,7 +1168,9 @@ def _inspect_link_input(
                 symbol["name"],
                 SymbolDefinition(index, symbol_index, _symbol_is_weak_definition(symbol)),
             )
-    return _InspectedLinkInput(obj, symbols, frozenset(targeted))
+    return _InspectedLinkInput(
+        obj, symbols, frozenset(targeted), (), frozenset(ordered_text),
+    )
 
 
 def _link_input_size_hint(value: LinkInput) -> int:
@@ -1615,11 +1631,23 @@ def link_relocatable_native(
                 )
             if not input_is_code:
                 target.proven_includes_data = True
-            if not (direct_text and key == _TEXT_KEY and input_is_code
+            ordered_text = False
+            if (direct_text and key == _TEXT_KEY and input_is_code
                     and (sec_flags & spec.SECTION_TYPE) == spec.S_REGULAR
-                    and relocations_proven and type(obj) is PackedNativeObject
-                    and len(payload) == sec.data_size
-                    and (not sec.relocation_count or obj.has_ordered_extern_rows(sec_index - 1))):
+                    and len(payload) == sec_size):
+                if type(obj) is PackedNativeObject:
+                    ordered_text = relocations_proven and (
+                        not sec.relocation_count or obj.has_ordered_extern_rows(sec_index - 1)
+                    )
+                elif not is_native:
+                    # Inspection held these rows to the same contract as the
+                    # packed decoder. Placement keeps them in range and aligned.
+                    ordered_text = (
+                        base % 4 == 0 and base + sec_size <= 0x80000000
+                        and (not sec["nreloc"]
+                             or sec_index in inspected_inputs[index].ordered_text_sections)
+                    )
+            if not ordered_text:
                 target.ordered_text_only = False
             bases[sec_index] = base
             input_section_addr[key] = (sec_addr, base)
@@ -1649,8 +1677,8 @@ def link_relocatable_native(
         )
 
     if direct_text:
-        # Each packed source owns a disjoint interval, with strictly
-        # increasing, aligned extern rows proven at decode. All of its
+        # Each source owns a disjoint interval, with strictly ordered,
+        # aligned extern rows proven at packed decode or Mach-O inspection. All of its
         # undefined symbols were recorded by _merge_input_symbols, including
         # weak references. No section target or companion can be present.
         # Decide for the entire merged chunk before omitting any read.
@@ -1662,11 +1690,22 @@ def link_relocatable_native(
             item = relocation_reads[position]
             if target.ordered_text_only:
                 obj, sec, symbols, local_rename, base, names, sections = item
-                if sec.relocation_count:
-                    text_key = (target.segname, target.sectname)
+                text_key = (target.segname, target.sectname)
+                span = None
+                if type(obj) is PackedNativeObject:
+                    if sec.relocation_count:
+                        span = (obj.encoded, sec.data_size, sec.relocation_offset,
+                                sec.relocation_count, False, base, names)
+                elif sec["nreloc"]:
+                    # Copy only the row table, so the span does not keep the
+                    # whole input alive until the final view is built.
+                    count = sec["nreloc"]
+                    rows = obj.data[sec["reloff"]:sec["reloff"] + count * 8]
+                    span = (rows, sec["size"], 0, count, True, base, names)
+                if span is not None:
                     if text_key not in text_spans:
                         text_spans[text_key] = []
-                    text_spans[text_key].append((obj.encoded, sec, base, names))
+                    text_spans[text_key].append(span)
             else:
                 ordinary_reads.append(item)
                 ordinary_owners.append(owner)

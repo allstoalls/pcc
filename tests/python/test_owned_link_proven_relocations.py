@@ -285,3 +285,215 @@ def test_consuming_executable_releases_private_row_tables(monkeypatch):
     assert actual == expected
     view, = captured
     assert not view._raw_relocations and not view._text_runs and not view._symbol_index
+
+
+def _macho(obj: NativeObject) -> bytes:
+    return obj.to_macho()
+
+
+def _mixed_text_inputs():
+    """Branches, page pairs, a scaled load, a local label and an import."""
+    adrp = bytes.fromhex("00000090")
+    add = bytes.fromhex("00000091")
+    ldr = bytes.fromhex("000040f9")
+    main = NativeObject.from_sections([
+        Section(
+            sectname="__text", segname="__TEXT", flags=TEXT_SECTION_FLAGS, align_log2=2,
+            data=_BL_PLACEHOLDER + adrp + add + adrp + ldr + _BL_PLACEHOLDER + _RET,
+            symbols=(TextSymbol("_main", 0),),
+            relocations=(
+                Relocation(0, "_helper", spec.ARM64_RELOC_BRANCH26, True),
+                Relocation(4, "_value", spec.ARM64_RELOC_PAGE21, True),
+                Relocation(8, "_value", spec.ARM64_RELOC_PAGEOFF12, False),
+                Relocation(12, "_other", spec.ARM64_RELOC_GOT_LOAD_PAGE21, True),
+                Relocation(16, "_other", spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12, False),
+                Relocation(20, "_malloc", spec.ARM64_RELOC_BRANCH26, True),
+            ),
+        ),
+        Section(
+            sectname="__data", segname="__DATA", flags=DATA_SECTION_FLAGS, align_log2=3,
+            data=b"\0" * 16, symbols=(TextSymbol("_pad", 0), TextSymbol("_value", 8)),
+        ),
+    ], undefined=["_helper", "_other", "_malloc"])
+    helper = NativeObject.from_sections([
+        Section(
+            sectname="__text", segname="__TEXT", flags=TEXT_SECTION_FLAGS, align_log2=4,
+            data=adrp + ldr + _BL_PLACEHOLDER + _RET, symbols=(TextSymbol("_helper", 0),),
+            relocations=(
+                Relocation(0, "_other", spec.ARM64_RELOC_PAGE21, True),
+                Relocation(4, "_other", spec.ARM64_RELOC_PAGEOFF12, False),
+                Relocation(8, "_main", spec.ARM64_RELOC_BRANCH26, True),
+            ),
+        ),
+        Section(
+            sectname="__data", segname="__DATA", flags=DATA_SECTION_FLAGS, align_log2=3,
+            data=b"\0" * 8, symbols=(TextSymbol("_other", 0),),
+        ),
+    ], undefined=["_main"])
+    return main, helper
+
+
+def test_macho_text_links_identically_without_individual_records(monkeypatch):
+    main, helper = _mixed_text_inputs()
+    expected = link_executable([_macho(main), _macho(helper)])
+    cases = (
+        [_macho(main), _macho(helper)],
+        [_packed(main), _macho(helper)],
+        [_macho(main), _packed(helper)],
+    )
+    calls = _count_full_validations(monkeypatch)
+    for inputs in cases:
+        assert link_executable(inputs, _consume_inputs=True, _direct_source_view=True) == expected
+    assert calls == []
+
+
+def test_macho_text_keeps_rows_symbols_and_order():
+    main, helper = _mixed_text_inputs()
+    inputs = [_macho(main), _macho(helper)]
+    expected = link_relocatable_native(inputs, _source_view=True, _final_executable=True)
+    actual = link_relocatable_native(
+        list(inputs), _consume_inputs=True, _source_view=True, _final_executable=True,
+    )
+    assert expected._text_runs == {}
+    assert actual.sections() == expected.sections()
+    assert actual.symbols() == expected.symbols()
+    assert actual._payloads == expected._payloads
+    assert actual._raw_relocations == expected._raw_relocations
+    runs = actual._ordered_text_runs(actual.sections()[0], actual._raw_relocations[0])
+    assert actual._text_run_indices(runs) == expected.compact_relocation_index_list(
+        expected.sections()[0], ordered=True,
+    )
+
+
+def _rows(*rows) -> bytes:
+    import struct
+    return b"".join(struct.pack("<II", offset, shape << 24 | symbol) for offset, shape, symbol in rows)
+
+
+def test_macho_text_proof_accepts_only_the_packed_contract():
+    prove = native_object_module.ordered_macho_text_targets
+    good = _rows((8, 0x2D, 1), (4, 0x4C, 0), (0, 0x3D, 0))
+    assert prove(good, 0, 3, 12, 2) == {0, 1}
+    assert prove(b"\0" * 8 + good, 8, 3, 12, 2) == {0, 1}
+    for rows, size, symbols in (
+        (good, 8, 2),                                        # past the payload
+        (good, 12, 1),                                       # unknown symbol
+        (_rows((0, 0x2D, 0), (4, 0x2D, 0)), 8, 1),           # ascending
+        (_rows((4, 0x2D, 0), (4, 0x2D, 0)), 8, 1),           # repeated
+        (_rows((4, 0x2D, 0), (2, 0x2D, 0)), 8, 1),           # off the grid
+        (_rows((4, 0x25, 0)), 8, 1),                         # section target
+        (_rows((4, 0xA4, 1), (4, 0x3D, 0)), 8, 1),           # ADDEND companion
+        (_rows((4, 0x2C, 0)), 8, 1),                         # wrong pcrel
+        (_rows((0, 0x0E, 0)), 8, 1),                         # data pointer
+        (_rows((0xFFFFFFFC, 0x2D, 0)), 8, 1),
+    ):
+        assert prove(rows, 0, len(rows) // 8, size, symbols) is None
+    assert prove(good, 0, 4, 12, 2) is None
+    assert prove(good, 0, 0, 12, 2) is None
+
+
+def test_macho_text_with_an_addend_uses_the_ordinary_merge():
+    source = NativeObject.from_sections([
+        Section(
+            sectname="__text", segname="__TEXT", flags=TEXT_SECTION_FLAGS, align_log2=2,
+            data=bytes.fromhex("0000009000000091") + _RET, symbols=(TextSymbol("_main", 0),),
+            relocations=(
+                Relocation(0, "_value", spec.ARM64_RELOC_PAGE21, True, addend=4),
+                Relocation(4, "_value", spec.ARM64_RELOC_PAGEOFF12, False, addend=4),
+            ),
+        ),
+        Section(
+            sectname="__data", segname="__DATA", flags=DATA_SECTION_FLAGS, align_log2=3,
+            data=b"\0" * 8, symbols=(TextSymbol("_value", 0),),
+        ),
+    ])
+    expected = link_executable([_macho(source)])
+    view = link_relocatable_native(
+        [_macho(source)], _consume_inputs=True, _source_view=True, _final_executable=True,
+    )
+    assert view._text_runs == {}
+    assert link_executable([_macho(source)], _consume_inputs=True, _direct_source_view=True) == expected
+
+
+def test_host_text_pass_leaves_unusual_rows_to_the_general_loop():
+    import struct
+    from pcc.backend.macho_exec import LinkError, _pageoff12
+    from pcc.backend.macho_host_text import apply_defined_text_rows
+
+    ldr = 0xF9400000
+    data = bytearray(struct.pack("<5I", 0x94000000, 0x94000000, 0x94000000, ldr, 0x94000000))
+    shapes = (2, 2, 2, 4, 2)
+    symbols = (0, 1, 2, 3, 4)
+    rows = b"".join(struct.pack("<III", i * 4, symbols[i], shapes[i] << 24) for i in range(5))
+    # in range, undefined, out of branch reach, misaligned load, misaligned branch
+    targets = [0x1010, None, 0x1000 + (1 << 28), 0x2004, 0x1002]
+    before = bytes(data)
+    assert apply_defined_text_rows(rows, data, 0x1000, targets, _pageoff12, LinkError) == [1, 2, 3, 4]
+    assert struct.unpack_from("<I", data)[0] == 0x94000004
+    assert data[4:] == before[4:]
+    data.append(0)  # every view was released
+
+
+_MACHO_ROW_PROGRAM = '''
+import struct
+from pcc.extern import c_int64, c_ptr, extern, c_obj
+from pcc.unsafe import (
+    abi_constant, free, int_to_ptr, load_i32, malloc, null, ptr_is_null, ptr_to_int, store_i32,
+)
+
+class NativeObjectError(Exception):
+    pass
+
+_py_bytes_new: "extern" = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
+
+@AVAILABLE@
+_NATIVE_PAYLOAD_READS = _native_payload_reads_available()
+_ORDERED_MACHO_TEXT_SHAPES = frozenset((0x2D, 0x3D, 0x4C, 0x5D, 0x6C))
+
+@PROVE@
+@PROJECT@
+def show(rows, size, symbols):
+    data = b"".join([struct.pack("<II", row[0], row[1] << 24 | row[2]) for row in rows])
+    found = ordered_macho_text_targets(b"pad!" + data, 4, len(rows), size, symbols)
+    print(None if found is None else sorted(found))
+    if found is not None:
+        names = ["_n" + str(index) for index in range(symbols)]
+        numbers = {name: 0x90000000 + index for index, name in enumerate(names)}
+        print(_project_ordered_macho_rows(b"pad!" + data, 4, len(rows), 0x7FFFFF00, names, numbers).hex())
+
+show([(16, 0x2D, 1), (12, 0x6C, 4), (8, 0x5D, 4), (4, 0x4C, 0), (0, 0x3D, 0)], 20, 5)
+show([(8, 0x2D, 1)], 8, 2)
+show([(4, 0x2D, 2)], 8, 2)
+show([(0, 0x2D, 0), (4, 0x2D, 0)], 8, 1)
+show([(4, 0x2D, 0), (4, 0x2D, 0)], 8, 1)
+show([(4, 0x2D, 0), (2, 0x2D, 0)], 8, 1)
+show([(4, 0xA4, 0), (4, 0x3D, 0)], 8, 1)
+show([(4, 0x2C, 0)], 8, 1)
+show([(0xFFFFFFFC, 0x2D, 0)], 8, 1)
+'''
+
+
+@pytest.mark.integration
+def test_native_macho_row_kernels_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    import inspect
+    import subprocess
+    import sys
+
+    program = _MACHO_ROW_PROGRAM
+    for marker, function in (
+        ("@AVAILABLE@", native_object_module._native_payload_reads_available),
+        ("@PROVE@", native_object_module.ordered_macho_text_targets),
+        ("@PROJECT@", native_object_module._project_ordered_macho_rows),
+    ):
+        program = program.replace(marker, inspect.getsource(function))
+    source = tmp_path / "macho_rows.py"
+    source.write_text(program, encoding="utf-8")
+    output = tmp_path / "macho_rows"
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, check=True)
+    assert reference.stdout.startswith("[0, 1, 4]\n")
+    assert reference.stdout.count("None\n") == 8
+    python_program_compiler(str(source), str(output), backend="self",
+                            runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
+    result = subprocess.run([str(output)], capture_output=True, text=True, check=True)
+    assert result.stdout == reference.stdout
+    assert result.stderr == ""

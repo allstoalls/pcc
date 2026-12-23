@@ -1693,6 +1693,17 @@ def _prepare_executable_image(
                         )
                     else:
                         relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
+                        import sys as execution_runtime
+                        if execution_runtime.implementation.name == "cpython":
+                            from .macho_host_text import apply_defined_text_rows
+                            remaining = apply_defined_text_rows(
+                                rows, out.data, out.addr,
+                                [sym_addr.get(name) for name in names_all],
+                                _pageoff12, LinkError,
+                            )
+                            if remaining is not None:
+                                remaining = set(remaining)
+                                relocations = [row for row in relocations if row in remaining]
             else:
                 relocations = obj.iter_relocations(sec, ordered=True)
             import sys as execution_runtime
