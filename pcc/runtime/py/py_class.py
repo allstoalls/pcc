@@ -2457,7 +2457,6 @@ def py_obj_vars(o):
 
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
-py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_user_special_dispatch = extern(
     "py_user_special_dispatch",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr),

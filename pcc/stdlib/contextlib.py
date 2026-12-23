@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 
@@ -71,6 +72,22 @@ class redirect_stderr(_RedirectStream):
     """Send what is written to sys.stderr to another stream."""
 
     _stream = "stderr"
+
+
+class chdir:
+    """Change the current working directory, and restore it on exit."""
+
+    def __init__(self, path) -> None:
+        self.path = path
+        # A list, so that one manager can be entered again inside itself.
+        self._old_cwd = []
+
+    def __enter__(self):
+        self._old_cwd.append(os.getcwd())
+        os.chdir(self.path)
+
+    def __exit__(self, *excinfo):
+        os.chdir(self._old_cwd.pop())
 
 
 def _context_method(manager, name):

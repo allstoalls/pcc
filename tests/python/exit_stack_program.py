@@ -127,3 +127,12 @@ with contextlib.suppress(KeyError, ValueError) as nothing:
 with contextlib.closing(io.StringIO("y")) as stream:
     print(stream.read())
 print(stream.closed)
+here = os.getcwd()
+folder = os.path.realpath(tempfile.mkdtemp())
+change = contextlib.chdir(folder)
+with change as nothing:
+    print(nothing, os.path.realpath(os.getcwd()) == folder)
+    with change:
+        print(os.path.realpath(os.getcwd()) == folder)
+    print(os.path.realpath(os.getcwd()) == folder)
+print(os.getcwd() == here)

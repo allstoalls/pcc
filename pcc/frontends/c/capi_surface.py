@@ -81,11 +81,11 @@ _DEFAULT_SYMBOLS = (
     ),
     CApiSymbol(
         "PyModule_AddObjectRef",
-        "PyModule_AddType",
         "moduleobject.h",
         CApiPriority.RUNTIME_CORE,
         True,
     ),
+    CApiSymbol("PyModule_AddType", "moduleobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyModule_Add", "moduleobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyArg_ParseTuple", "modsupport.h", CApiPriority.IMPORT_BLOCKER, True),
     CApiSymbol("PyArg_Parse", "modsupport.h", CApiPriority.RUNTIME_CORE, True),
