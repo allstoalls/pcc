@@ -194,7 +194,9 @@ py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
 py_list_clear = extern("py_list_clear", (c_ptr,), c_void)
 
-py_property_new = extern("py_property_new", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_property_new_doc = extern("py_property_new_doc", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_property_doc = extern("py_property_doc", (c_ptr,), c_ptr)
+py_property_set_doc = extern("py_property_set_doc", (c_ptr, c_ptr), c_void)
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
 py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 
@@ -5941,13 +5943,7 @@ def _py_obj_getattr_impl(o, name, fallback):
         if field_offset >= 0:
             return _property_accessor_get(o, field_offset)
         if strcmp(name, cstr("__doc__")) == 0:
-            # As CPython's, the getter's own documentation.
-            getter = _property_accessor_get(o, PYPROPERTYOBJECT_FGET_OFFSET)
-            if ptr_is_null(getter) != 0 or ptr_eq(getter, global_load_ptr("py_None")) != 0:
-                return getter
-            doc = py_obj_getattr(getter, name)
-            py_decref(getter)
-            return doc
+            return py_property_doc(o)
 
     if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         func_offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
@@ -7093,6 +7089,20 @@ def py_obj_setattr(o, name, v) -> int:
         return 0
     if tag == PY_TYPE_CLASS:
         return _raise_attribute_status(o, name)
+    if tag == PY_TYPE_PROPERTY:
+        return _property_store(o, name, v)
+    return _builtin_attribute_store_error(o, name)
+
+
+def _property_store(o, name, v) -> int:
+    """Store ``name`` on property ``o`` (NULL ``v``: delete it). ``__doc__``
+    is its one writable member; the accessors are read-only ones."""
+    if strcmp(name, cstr("__doc__")) == 0:
+        py_property_set_doc(o, v)
+        return 0
+    if _names_contain(cstr(" fget fset fdel "), name) != 0:
+        py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+        return -1
     return _builtin_attribute_store_error(o, name)
 
 
@@ -7133,6 +7143,8 @@ def py_obj_delattr(o, name) -> int:
         return _delattr_status(o, name, py_class_delattr(o, name))
     if tag == PY_TYPE_FUNC:
         return _func_delattr(o, name)
+    if tag == PY_TYPE_PROPERTY:
+        return _property_store(o, name, null())
     return _builtin_attribute_store_error(o, name)
 
 
@@ -7353,14 +7365,17 @@ _DESCRIPTOR_KWARGS = 1
 _DESCRIPTOR_FGET = 2
 _DESCRIPTOR_FSET = 3
 _DESCRIPTOR_FDEL = 4
-_DESCRIPTOR_RESULT = 5
-_DESCRIPTOR_KEY = 6
-_DESCRIPTOR_ERROR = 7
-_DESCRIPTOR_SLOT_COUNT = 8
+_DESCRIPTOR_DOC = 5
+_DESCRIPTOR_RESULT = 6
+_DESCRIPTOR_KEY = 7
+_DESCRIPTOR_ERROR = 8
+_DESCRIPTOR_SLOT_COUNT = 9
 _DESCRIPTOR_INPUT_COUNT = 2
+# property(fget, fset, fdel, doc): the FGET..DOC slots.
+_PROPERTY_PARAMETER_COUNT = 4
 
 define_global_i32("pcc_descriptor_call_borrowed_map", -2)
-define_global_i32("pcc_descriptor_call_owned_map", 8)
+define_global_i32("pcc_descriptor_call_owned_map", 9)
 
 
 def _descriptor_call_adopt(slots, tokens, index: int) -> int:
@@ -7451,6 +7466,15 @@ def _constructor_parameter_name(tag: int, index: int):
             return cstr("imag")
     if tag == PY_TYPE_MEMORYVIEW and index == 0:
         return cstr("object")
+    if tag == PY_TYPE_PROPERTY:
+        if index == 0:
+            return cstr("fget")
+        if index == 1:
+            return cstr("fset")
+        if index == 2:
+            return cstr("fdel")
+        if index == 3:
+            return cstr("doc")
     return null()
 
 
@@ -7783,11 +7807,10 @@ def _descriptor_call_body(slots, tokens, tag: int) -> int:
         if nargs != 1:
             py_raise_owned(py_exc_new(3, cstr("descriptor constructor expected exactly one argument")))
             return -1
-    elif nargs > 3:
-        # The existing native property layout has three accessor slots. Do
-        # not silently discard Python's optional doc argument.
-        py_raise_owned(py_exc_new(11, cstr("native property doc metadata is not implemented")))
-        return -1
+    elif nargs + nkwargs > _PROPERTY_PARAMETER_COUNT:
+        return _constructor_clinic_arity_error(
+            cstr("property"), _PROPERTY_PARAMETER_COUNT, nargs, nargs + nkwargs,
+        )
     index: int = 0
     while index < nargs:
         store_ptr(slots, (_DESCRIPTOR_FGET + index) * C_POINTER_SIZE,
@@ -7797,33 +7820,22 @@ def _descriptor_call_body(slots, tokens, tag: int) -> int:
         index = index + 1
     if tag == PY_TYPE_PROPERTY and nkwargs != 0:
         matched: int = 0
-        index = 0
-        while index < 3:
-            name = cstr("fget")
-            if index == 1:
-                name = cstr("fset")
-            elif index == 2:
-                name = cstr("fdel")
-            store_ptr(slots, _DESCRIPTOR_KEY * C_POINTER_SIZE, py_str_new(name, 4))
-            if _descriptor_call_adopt(slots, tokens, _DESCRIPTOR_KEY) != 0:
-                return -1
-            # Keep positional accessors intact until duplicate checking.
-            value = py_dict_get(load_ptr(slots, _DESCRIPTOR_KWARGS * C_POINTER_SIZE),
-                                load_ptr(slots, _DESCRIPTOR_KEY * C_POINTER_SIZE))
+        index = nargs
+        while index < _PROPERTY_PARAMETER_COUNT:
+            value = _constructor_keyword_lookup(slots, tokens, _constructor_parameter_name(tag, index))
             if ptr_is_null(value) == 0:
-                if index < nargs:
-                    py_decref(value)
-                    py_raise_owned(py_exc_new(3, cstr("property argument supplied by name and position")))
-                    return -1
                 store_ptr(slots, (_DESCRIPTOR_FGET + index) * C_POINTER_SIZE, value)
                 if _descriptor_call_adopt(slots, tokens, _DESCRIPTOR_FGET + index) != 0:
                     return -1
                 matched = matched + 1
-            _descriptor_call_clear(slots, tokens, _DESCRIPTOR_KEY)
+            elif py_err_occurred() != 0:
+                return -1
             index = index + 1
         if matched != nkwargs:
-            py_raise_owned(py_exc_new(3, cstr("unsupported property keyword argument")))
-            return -1
+            # A parameter given by name and by position, or an unknown name.
+            return _constructor_keyword_error(
+                slots, tokens, tag, cstr("property"), nargs, _PROPERTY_PARAMETER_COUNT,
+            )
     if tag == PY_TYPE_FLOAT:
         # Reuse this constructor's argument/result leases: a lease on args
         # alone cannot keep its element's address stable across __float__.
@@ -7842,9 +7854,10 @@ def _descriptor_call_body(slots, tokens, tag: int) -> int:
                   py_classmethod_new(load_ptr(slots, _DESCRIPTOR_FGET * C_POINTER_SIZE)))
     else:
         store_ptr(slots, _DESCRIPTOR_RESULT * C_POINTER_SIZE,
-                  py_property_new(load_ptr(slots, _DESCRIPTOR_FGET * C_POINTER_SIZE),
-                                  load_ptr(slots, _DESCRIPTOR_FSET * C_POINTER_SIZE),
-                                  load_ptr(slots, _DESCRIPTOR_FDEL * C_POINTER_SIZE)))
+                  py_property_new_doc(load_ptr(slots, _DESCRIPTOR_FGET * C_POINTER_SIZE),
+                                      load_ptr(slots, _DESCRIPTOR_FSET * C_POINTER_SIZE),
+                                      load_ptr(slots, _DESCRIPTOR_FDEL * C_POINTER_SIZE),
+                                      load_ptr(slots, _DESCRIPTOR_DOC * C_POINTER_SIZE)))
     if _descriptor_call_adopt(slots, tokens, _DESCRIPTOR_RESULT) != 0:
         return -1
     if ptr_is_null(load_ptr(slots, _DESCRIPTOR_RESULT * C_POINTER_SIZE)) != 0:

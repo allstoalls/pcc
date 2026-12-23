@@ -678,6 +678,7 @@ def _runtime_signatures_part_16():
     "py_tuple_slice": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     # ---- Descriptor wrappers --------------------------------------
     "py_property_new": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_property_keep_doc": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_classmethod_new": (_PYOBJ, [_PYOBJ], False),
     "py_staticmethod_new": (_PYOBJ, [_PYOBJ], False),
     "py_slice_new": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),

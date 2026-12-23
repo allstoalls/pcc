@@ -524,7 +524,7 @@ _mark_pattern_kind(ChainMap, 2)
 
 
 def _field_getter(index):
-    return property(lambda self: self[index])
+    return property(lambda self: self[index], doc=f'Alias for field number {index}')
 
 
 def _namedtuple_arguments(typename, fields, defaults, args, kwargs):
@@ -569,9 +569,9 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
     """Returns a new subclass of tuple with named fields.
 
     CPython 3.15's function, except that ``__new__`` binds its arguments here
-    instead of in a lambda made with ``eval``, the field properties have no
-    docstrings, and the module recorded on the class is the ``module``
-    argument or ``"__main__"``.
+    instead of in a lambda made with ``eval``, the fields are properties, and
+    the module recorded on the class is the ``module`` argument or
+    ``"__main__"``.
     """
     # Validate the field names.  At the user's option, either generate an error
     # message or automatically replace the field name with a valid name.

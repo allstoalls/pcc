@@ -295,6 +295,9 @@ def _visit_fixed_owner_slots(o, visitor, context) -> i64:
         _visit_slot(
             o, abi_constant("object.property.fdel_offset"), 1, visitor, context
         )
+        _visit_slot(
+            o, abi_constant("object.property.doc_offset"), 1, visitor, context
+        )
         return 1
     if tag == abi_constant("object.type.classmethod"):
         _visit_slot(
@@ -619,7 +622,7 @@ def pcc_gc_visit_object_slots_slice(
         total = 7
         family = 13
     elif tag == abi_constant("object.type.property"):
-        total = 3
+        total = 4
         family = 14
     elif tag == abi_constant("object.type.classmethod"):
         total = 1
@@ -793,8 +796,10 @@ def pcc_gc_visit_object_slots_slice(
                 slot_offset = abi_constant("object.property.fget_offset")
             elif cursor == 1:
                 slot_offset = abi_constant("object.property.fset_offset")
-            else:
+            elif cursor == 2:
                 slot_offset = abi_constant("object.property.fdel_offset")
+            else:
+                slot_offset = abi_constant("object.property.doc_offset")
         elif family == 15:
             slot_offset = abi_constant("object.classmethod.func_offset")
         elif family == 16:
