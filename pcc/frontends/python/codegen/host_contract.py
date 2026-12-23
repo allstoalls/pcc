@@ -761,6 +761,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_owned_descriptor_constructor",
     "_emit_owned_object_constructor",
     "_emit_owned_set_constructor",
+    "_emit_set_pop_call",
     "_dict_get_uses_owned_slots",
     "_emit_rooted_dict_get",
     "_emit_owned_os_getenv_call",
