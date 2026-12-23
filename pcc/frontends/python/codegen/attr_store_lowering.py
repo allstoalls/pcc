@@ -520,8 +520,12 @@ class AttrStoreLoweringMixin:
                 # A data descriptor's setter (or a property's missing-setter
                 # error) runs even though the store also declared a
                 # same-named field.
+                through_object = (
+                    not receiver_info.valueclass
+                    and self.class_lowering.is_generated_init_store(receiver_info, target.name)
+                )
                 status = self.builder.call(
-                    self.runtime["py_obj_setattr"],
+                    self.runtime["py_obj_generic_setattr" if through_object else "py_obj_setattr"],
                     [self_val, self._attr_name_ptr(runtime_attr_name), value],
                     name=self._fresh(f"self.prop.setattr.{target.name}.rc"),
                 )

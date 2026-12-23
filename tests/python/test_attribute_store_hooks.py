@@ -565,8 +565,12 @@ class Plain(Item):
     pass
 
 
+LIMIT = 11
+
+
 @dataclass(frozen=True)
 class Child(Item):
+    limit: int = LIMIT
     __hidden: int = 3
     extra: int = 4
 
@@ -755,7 +759,7 @@ refused(lambda: delattr(ReadOnly.__new__(ReadOnly), "n"))
 
 def test_a_store_through_self_asks_for_a_hook(tmp_path):
     functions = _functions(tmp_path, _write(tmp_path, "same", '''
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -764,6 +768,15 @@ class Frozen:
 
     def move(self):
         self.x = 2
+
+
+LIMIT = 7
+
+
+@dataclass(frozen=True)
+class Named:
+    x: int = LIMIT
+    y: int = field(default=LIMIT, init=False)
 
 
 @dataclass
@@ -777,6 +790,10 @@ class Open:
     # dataclass() stores the fields of a frozen instance through object.
     assert "@py_instance_set_field(" in functions["user_main_Frozen___init__"]
     assert "@py_instance_assign_field(" not in functions["user_main_Frozen___init__"]
+    # A default that only the run knows may be a descriptor: it is asked for by
+    # name, still through object.
+    named = functions["user_main_Named___init__"]
+    assert named.count("@py_obj_generic_setattr(") == 2 and "@py_obj_setattr(" not in named
     # The hook runs before the property's own setter or deleter.
     own = functions["user_main_Prop_own"]
     assert "@py_obj_setattr(" in own and "@py_obj_delattr(" in own

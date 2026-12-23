@@ -9960,15 +9960,22 @@ class ClassLowering:
     def _self_store_skips_setattr(self, info: ClassInfo, attr_name: str) -> bool:
         """Whether ``self.<attr_name> = value`` here never asks a ``__setattr__``.
 
-        The generated ``__init__`` of a frozen dataclass stores its fields
-        through object, past the ``__setattr__`` that refuses them. The
-        default of an init=False field stays on the class in CPython; the
-        copy the generated ``__init__`` makes is not a store of the program.
         A value class and the runtime's own modules have no such hook.
         """
         parent = self.parent
         if info.valueclass or parent._freestanding_module or parent._runtime_port_module:
             return True
+        return self.is_generated_init_store(info, attr_name)
+
+    def is_generated_init_store(self, info: ClassInfo, attr_name: str) -> bool:
+        """Whether a generated ``__init__`` stores this field through object.
+
+        That of a frozen dataclass does, past the ``__setattr__`` that refuses
+        its fields. The default of an init=False field stays on the class in
+        CPython; the copy the generated ``__init__`` makes is not a store of
+        the program.
+        """
+        parent = self.parent
         if not (
             info.dataclass_generated_init
             and parent.current_class is info
