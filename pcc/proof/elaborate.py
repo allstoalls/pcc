@@ -59,6 +59,7 @@ from pcc.proof.surface import (
 from pcc.proof.terms import (
     App,
     Const,
+    HField,
     HFun,
     HMeta,
     HVar,
@@ -634,6 +635,18 @@ class Elaborator:
     def unify(self, machine, left, right, depth, solve=True):
         left = machine.force(left)
         right = machine.force(right)
+        if self._unify_forced(machine, left, right, depth, solve):
+            return True
+        try:
+            opened, other = machine.open(left), machine.open(right)
+            if opened is left and other is right:
+                return False
+            return self._unify_forced(machine, opened, other, depth, solve)
+        except MachineError:
+            # Before the unknowns are found the two may have different types.
+            return False
+
+    def _unify_forced(self, machine, left, right, depth, solve):
         if left is right:
             return True
         if isinstance(left, VCon) and isinstance(right, VCon):
@@ -681,14 +694,29 @@ class Elaborator:
             if not self._unify_levels(left.levels, right.levels, solve):
                 return False
             return self._unify_all(machine, left.args, right.args, depth, solve)
+        if isinstance(left, VNeutral) and isinstance(right, VCon):
+            left, right = right, left
         if isinstance(left, VCon):
+            name = machine.record_of(left)
+            if name is not None and isinstance(right, VNeutral):
+                nparams = self.sig.constructors[name].nparams
+                return self._unify_all(
+                    machine, left.args[nparams:], machine.fields(name, right), depth, solve
+                )
             if not (isinstance(right, VCon) and left.name == right.name):
                 return False
             if not self._unify_levels(left.levels, right.levels, solve):
                 return False
             return self._unify_all(machine, left.args, right.args, depth, solve)
         if isinstance(left, VNeutral):
-            if not (isinstance(right, VNeutral) and self._same_head(left.head, right.head)):
+            if not isinstance(right, VNeutral):
+                return False
+            if isinstance(left.head, HField) and isinstance(right.head, HField):
+                if left.head.field != right.head.field or not self.unify(
+                    machine, left.head.subject, right.head.subject, depth, solve and self.guessing
+                ):
+                    return False
+            elif not self._same_head(left.head, right.head):
                 return False
             if isinstance(left.head, HVar):
                 return self._unify_all(machine, left.spine, right.spine, depth, solve)
@@ -808,7 +836,7 @@ class Elaborator:
                     remaining.append(item)
                     continue
                 progress = True
-                kind = machine.force(type_value)
+                kind = machine.force_type(type_value)
                 if self.has_metas(machine, kind, local.depth):
                     # What the value is decides the universe it lives in.
                     found = self.kernel.infer(local.ctx, term)
@@ -977,7 +1005,7 @@ class Elaborator:
         if isinstance(e, SLambda):
             if len(e.params) != 1:
                 self.fail(e.line, "a checked lambda takes exactly one parameter; nest lambdas")
-            function_type = machine.force(expected)
+            function_type = machine.force_type(expected)
             if not isinstance(function_type, VPi):
                 self.fail(
                     e.line,
@@ -1030,7 +1058,7 @@ class Elaborator:
         if type_value is None:
             type_value = self.kernel.type_of_value(local.ctx, value)
         machine = self.machine(local)
-        type_value = machine.force(type_value)
+        type_value = machine.force_type(type_value)
         depth = local.depth
         while isinstance(type_value, VPi):
             type_value = machine.force(machine.apply_closure(type_value.closure, var(depth)))
@@ -1091,7 +1119,7 @@ class Elaborator:
         """``value.field``: a call of the function ``project`` declared."""
         term, type_value = self.infer(local, e.base)
         machine = self.machine(local)
-        type_value = machine.force(type_value)
+        type_value = machine.force_type(type_value)
         if not isinstance(type_value, VData):
             self.fail(
                 e.line,
@@ -1186,7 +1214,7 @@ class Elaborator:
 
     def apply_explicit(self, local, term, type_value, argument, line):
         machine = self.machine(local)
-        function_type = machine.force(type_value)
+        function_type = machine.force_type(type_value)
         if not isinstance(function_type, VPi):
             self.fail(line, f"this is called but has type {self.show_value(local, function_type)}")
         argument_term = self.check(local, argument, function_type.domain)
@@ -1218,7 +1246,7 @@ class Elaborator:
             # the caller, against the real result type.
             self.unify(machine, preview, expected, local.depth)
         for index, (kind, argument) in enumerate(slots):
-            type_value = machine.force(type_value)
+            type_value = machine.force_type(type_value)
             ident = idents[index]
             if kind == "meta":
                 argument_term = Meta(ident)
@@ -1599,7 +1627,7 @@ class Elaborator:
     def _possible_constructors(self, local, level):
         """Constructors variable ``level`` may be; ``None`` if it has no data type."""
         machine = self.kernel.machine(local.ctx)
-        type_value = machine.force(local.ctx.types[level])
+        type_value = machine.force_type(local.ctx.types[level])
         if not isinstance(type_value, VData):
             return None
         data = self.sig.datas[type_value.name]
@@ -1712,6 +1740,8 @@ class Elaborator:
                     else:
                         changed[0] = True
                     term = Var(depth - 1 - image)
+                elif isinstance(head, HField):
+                    term = App(head.field, go(head.subject, depth))
                 else:
                     term = Const(head.name, head.levels)
                 return apps(term, [go(arg, depth) for arg in value.spine])
@@ -1821,7 +1851,7 @@ class Elaborator:
         level = self._context_variable(local, value)
         if level is None:
             self.fail(line, f"cannot match on {self.show_value(local, value)}: it is not a variable")
-        type_value = machine.force(local.ctx.types[level])
+        type_value = machine.force_type(local.ctx.types[level])
         if not isinstance(type_value, VData):
             self.fail(
                 line,

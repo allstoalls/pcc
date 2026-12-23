@@ -7,7 +7,7 @@ only grows, so a level names the same variable in every subtree.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 # -- universe levels ---------------------------------------------------------
@@ -152,6 +152,19 @@ class NatLit:
 
 
 @dataclass(frozen=True, slots=True)
+class Field:
+    """A field of a record, as a head that is applied to the record's value.
+
+    ``index`` counts the arguments of ``constructor`` after the parameters.
+    ``name`` is only shown.
+    """
+
+    constructor: str
+    index: int
+    name: str = field(default="", compare=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Meta:
     """A metavariable.  Elaboration only; the kernel rejects it."""
 
@@ -288,6 +301,14 @@ class HMeta:
 class HFun:
     name: str
     levels: tuple = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HField:
+    """A field of a record value that no constructor has built."""
+
+    field: Field
+    subject: object
 
 
 @dataclass(frozen=True, slots=True)

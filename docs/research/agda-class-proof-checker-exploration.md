@@ -419,7 +419,7 @@ a native program that reaches CPython's verdicts
 Layers in `pcc/proof/`, trusted first:
 
 - `terms`, `machine`: de Bruijn terms, values with closures, case trees;
-  evaluation, readback and conversion with eta for functions.
+  evaluation, readback and conversion with eta for functions and records.
 - `kernel`: the trusted checker. Inductive families must be strictly positive
   and live in a universe as large as their arguments and indices. A function is a case
   tree: splits must cover exactly the constructors whose indices unify
@@ -474,9 +474,16 @@ none when its type mentions an argument the family does not give. Adjacent
 functions may call each other; while a group is being checked none of its
 members computes, and none may occur in a member's type.
 
-Known limits: no cumulative universes, no
-definitional eta for records, no recursion through a projection (recursion
-on an accessibility proof does check), no higher-order inference of type parameters, no holes, and
+Families may use each other, as `Tree` and `Forest` do, when their classes are
+written first and all their constructors follow. Their parameters are the same.
+
+A family is a record when it has one constructor with at least one field, no
+index, and no occurrence of itself. A record equals its constructor applied to
+its fields: `p` and `Both(p.left, p.right)` are the same without a proof, and a
+`match` on a record computes when its constructor is not known. A field of a
+value counts as a part of it, so a function may recurse on `t.both.left`.
+
+Known limits: no cumulative universes, no higher-order inference of type parameters, no holes, and
 no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
@@ -513,8 +520,9 @@ with the same types.
 
 What is not covered:
 
-- The kernel also equates a function with its expansion `x -> f(x)`. The
-  proved rules leave that out, and a test shows the difference.
+- The kernel also equates a function with its expansion `x -> f(x)` and a
+  record with its constructor applied to its fields. The proved rules leave
+  both out, and a test shows the difference for functions.
 - Inductive families, case trees, the termination check, level parameters and
   numerals have no proof yet.
 - That reduction of typed terms ends is not proved, so consistency is not

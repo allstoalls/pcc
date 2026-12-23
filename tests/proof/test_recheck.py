@@ -18,7 +18,7 @@ from pcc.proof.__main__ import main
 from pcc.proof.certificate import HEADER, certificate_lines
 from pcc.proof.kernel import KernelError
 from pcc.proof.session import Session
-from pcc.proof.terms import App, Const, Lam, Leaf, NatLit, Pi, Sort, Split, Var, With
+from pcc.proof.terms import App, Const, Field, Lam, Leaf, NatLit, Pi, Sort, Split, Var, With
 from tests.proof.support import check
 
 PROOF = Path(recheck.__file__).parent
@@ -213,6 +213,8 @@ def changed_term(term, chance, names):
         choices += [Var(max(0, old.index + step)) for step in (-1, 1)] * 2
     if isinstance(old, App):
         choices += [old.fn, old.arg]
+    if isinstance(old, Field):
+        choices += [Field(old.constructor, old.index + step) for step in (-1, 1)] * 3
     new = chance.choice(choices)
     count = -1
 
@@ -275,7 +277,7 @@ def renamed_tree(tree, new):
     )
 
 
-@pytest.mark.parametrize("module", ["vectors", "handover", "integer", "lambda_weak_head"])
+@pytest.mark.parametrize("module", ["vectors", "handover", "integer", "lambda_weak_head", "root_slots"])
 def test_both_checkers_agree_on_changed_proofs(module, second_checker):
     """Change a proof at one place and offer it under a new name.
 

@@ -51,6 +51,7 @@ class Rejected(Exception):
 #   const name lvls  a declared name at given levels
 #   app f x          lam domain body          pi domain body
 #   nat k            the natural number k
+#   field name i     argument i of a record, whose constructor is ``name``
 
 
 class Node:
@@ -93,6 +94,10 @@ def const(name, levels=()):
 
 def nat(value):
     return _node(("nat", value), "nat", value, None, 0, 0)
+
+
+def field(name, index):
+    return _node(("field", name, index), "field", name, index, 0, 0)
 
 
 def app(fn, arg):
@@ -345,6 +350,7 @@ class Family:
         self.level = level
         self.constructors = []
         self.positive = [False] * nparams
+        self.record = False
         self.open = True
 
 
@@ -510,6 +516,12 @@ class Checker:
                 if result is not None:
                     term = result
                     continue
+            if head.tag == "field" and args:
+                seen = self.constructed(args[0])
+                if seen is not None:
+                    name, fields = seen
+                    term = applied(fields[self.makers[name].family.nparams + head.b], args[1:])
+                    continue
             break
         for passed in trail:
             self._reduced[passed] = term
@@ -539,7 +551,13 @@ class Checker:
             if tree[0] == "split":
                 seen = self.constructed(values[tree[1]])
                 if seen is None:
-                    return None
+                    # A record's fields are known without its constructor.
+                    (name, *others) = tree[2] or (None,)
+                    if name is None or others or not self.makers[name].family.record:
+                        return None
+                    values = values + self.fields(name, values[tree[1]])
+                    tree = tree[2][name]
+                    continue
                 name, fields = seen
                 tree = tree[2].get(name)
                 if tree is None:
@@ -550,6 +568,10 @@ class Checker:
                 values = values + [fill(tree[1], values)] + copies
                 tree = tree[3]
         return applied(fill(tree[1], values), args[function.arity :])
+
+    def fields(self, name, term):
+        """Each field of the record ``term``, which ``name`` constructs."""
+        return [app(field(name, index), term) for index in range(self.makers[name].nargs)]
 
     def constructed(self, term):
         """``(constructor, its arguments)`` if the term is fully built."""
@@ -641,6 +663,14 @@ class Checker:
                 return False
             number = [free(self.fresh())]
             return self.equal(fill(left.b, number), fill(right.b, number))
+        for built, other in ((left, right), (right, left)):
+            made = self.constructed(built)
+            if made is not None and self.constructed(other) is None:
+                name, args = made
+                family = self.makers[name].family
+                return family.record and all(
+                    self.equal(a, b) for a, b in zip(args[family.nparams :], self.fields(name, other))
+                )
         one, mine = spine(left)
         other, theirs = spine(right)
         if one is not other and not (
@@ -670,7 +700,7 @@ class Checker:
         if term.tag in ("lam", "free"):
             return True
         head, args = spine(term)
-        if head.tag == "free":
+        if head.tag in ("free", "field"):
             return True
         if head.tag != "const":
             return False
@@ -703,7 +733,10 @@ class Checker:
             result = const("Nat")
         elif term.tag == "app":
             head, args = spine(term)
-            result = self.type_of(head, case)
+            if head.tag == "field":
+                result = self._type_of_field(head, args.pop(0), case)
+            else:
+                result = self.type_of(head, case)
             for arg in args:
                 result = self.reduce(result)
                 if result.tag != "pi":
@@ -731,6 +764,18 @@ class Checker:
             known = case.known
         known[term] = result
         return result
+
+    def _type_of_field(self, head, record, case):
+        maker = self.makers.get(head.a)
+        if maker is None or not maker.family.record or not 0 <= head.b < maker.nargs:
+            raise Rejected(f"{head.a} has no such field")
+        kind, params = spine(self.reduce(self.type_of(record, case)))
+        if kind.tag != "const" or kind.a != maker.family.name:
+            raise Rejected(f"a field of {maker.family.name} is read from something else")
+        rest = self.reduce(at_levels(maker.kind, kind.b))
+        for value in params + self.fields(head.a, record)[: head.b]:
+            rest = self.reduce(fill(rest.b, [value]))
+        return rest.a
 
     def _type_of_name(self, name, levels):
         if name in self.families:
@@ -826,6 +871,12 @@ class Checker:
             )
             for family in families:
                 family.positive[position] = fine
+        if len(families) == 1 and nparams == len(group[0][1]) and len(shapes) == 1:
+            arguments = shapes[0][1]
+            own = families[0].name
+            families[0].record = len(arguments) > 0 and not any(
+                own in names_in(self.normal(domain)) for domain in arguments
+            )
         for family in families:
             family.open = False
         self.order.extend(names)
@@ -1307,6 +1358,10 @@ class Checker:
         if number is not None:
             mine = self.numeral(term)
             return mine is not None and mine < number
+        head, args = spine(self.reduce(term))
+        if head.tag == "field" and len(args) == 1:
+            if self.equal(args[0], whole) or self._is_part(args[0], whole):
+                return True
         built = self.constructed(whole)
         if built is None:
             return False
@@ -1424,6 +1479,9 @@ class Reader:
             self.terms.append(sort(self.level(level)))
         elif kind == "c":
             self.terms.append(const(words[0], tuple(self.level(level) for level in words[1:])))
+        elif kind == "f":
+            name, index = words
+            self.terms.append(field(name, self.number(index)))
         elif kind == "n":
             (value,) = words
             self.terms.append(nat(self.number(value)))

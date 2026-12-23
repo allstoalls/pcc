@@ -17,6 +17,8 @@ from pcc.proof.terms import (
     App,
     Closure,
     Const,
+    Field,
+    HField,
     HFun,
     HMeta,
     HVar,
@@ -82,6 +84,8 @@ class Machine:
         if isinstance(term, Var):
             return env[len(env) - 1 - term.index]
         if isinstance(term, App):
+            if isinstance(term.fn, Field):
+                return self.field(term.fn, self.evaluate(term.arg, env))
             return self.apply(self.evaluate(term.fn, env), self.evaluate(term.arg, env))
         if isinstance(term, Const):
             return self.constant(term.name, term.levels)
@@ -109,6 +113,29 @@ class Machine:
                 return self.force(value)
             return value
         raise MachineError(f"unknown constant {name!r}")
+
+    def field(self, field, subject):
+        """One field of a record value."""
+        subject = self.force(subject)
+        if isinstance(subject, VCon):
+            return subject.args[self.sig.constructors[subject.name].nparams + field.index]
+        return VNeutral(HField(field, subject), ())
+
+    def fields(self, constructor, subject):
+        """All fields of a value whose type is the record that ``constructor`` builds."""
+        info = self.sig.constructors[constructor]
+        return tuple(
+            self.field(Field(constructor, index, name), subject)
+            for index, name in enumerate(info.fields)
+        )
+
+    def record_of(self, value):
+        """The constructor's name if ``value`` is a fully built record."""
+        if isinstance(value, VCon):
+            info = self.sig.constructors[value.name]
+            if len(value.args) == info.arity and self.sig.datas[info.data].record:
+                return value.name
+        return None
 
     def apply_closure(self, closure, value):
         return self.evaluate(closure.body, closure.env + (value,))
@@ -138,11 +165,12 @@ class Machine:
 
     # -- forcing -------------------------------------------------------------
 
-    def force(self, value):
+    def force(self, value, opening=False):
         """Resolve the head of a value as far as current knowledge allows.
 
         A literal comes back as its outermost constructor, ``zero`` or ``suc``
-        of the literal one smaller.
+        of the literal one smaller.  A function that waits only for a record's
+        constructor stays as it is unless ``opening`` is set; see :meth:`open`.
         """
         if isinstance(value, VNat):
             return self.expose(value)
@@ -158,14 +186,36 @@ class Machine:
                 if solution is None:
                     return value
                 value = self.apply_spine(solution, value.spine)
+            elif isinstance(head, HField):
+                subject = self.force(head.subject, opening)
+                if not isinstance(subject, VCon):
+                    if subject is head.subject:
+                        return value
+                    return VNeutral(HField(head.field, subject), value.spine)
+                value = self.apply_spine(self.field(head.field, subject), value.spine)
             else:
-                unfolded = self.unfold(head.name, head.levels, value.spine)
+                unfolded = self.unfold(head.name, head.levels, value.spine, opening)
                 if unfolded is None:
                     return value
                 value = unfolded
         if isinstance(value, VNat):
             return self.expose(value)
         return value
+
+    def open(self, value):
+        """Like :meth:`force`, reading the fields of records on the way.
+
+        Every record is built from its fields, so a function that splits on
+        one can always go on.  Doing it at once would write out the function's
+        body at each use, proofs included; it is done when a comparison or a
+        type needs it.
+        """
+        return self.force(value, True)
+
+    def force_type(self, value):
+        """The head of a type, opened when that is needed to see it."""
+        value = self.force(value)
+        return self.open(value) if isinstance(value, VNeutral) else value
 
     @staticmethod
     def expose(value):
@@ -195,7 +245,7 @@ class Machine:
             return self.literal(value)
         return None
 
-    def unfold(self, name, levels, spine):
+    def unfold(self, name, levels, spine, opening=False):
         """Run a function's case tree.  ``None`` when it is stuck."""
         info = self.sig.functions[name]
         tree = info.tree
@@ -222,7 +272,11 @@ class Machine:
                 result = self.evaluate(tree.body, env)
                 return self.apply_spine(result, spine[info.arity :])
             if isinstance(tree, Split):
-                scrutinee = self.force(env[tree.level])
+                scrutinee = self.force(env[tree.level], opening)
+                if opening and isinstance(scrutinee, VNeutral) and self._splits_record(tree):
+                    ((name, tree),) = tree.branches
+                    env = env + self.fields(name, scrutinee)
+                    continue
                 if not isinstance(scrutinee, VCon):
                     return None
                 constructor = self.sig.constructors[scrutinee.name]
@@ -240,6 +294,15 @@ class Machine:
             else:
                 raise MachineError(f"malformed case tree in {name}")
 
+    def _splits_record(self, tree):
+        """Whether ``tree`` only names the fields of a record.
+
+        Then it can go on without knowing how the record was built.
+        """
+        if len(tree.branches) != 1:
+            return False
+        return self.sig.datas[self.sig.constructors[tree.branches[0][0]].data].record
+
     # -- readback ------------------------------------------------------------
 
     def quote(self, value, depth):
@@ -256,6 +319,8 @@ class Machine:
                 term = Var(depth - 1 - head.level)
             elif isinstance(head, HMeta):
                 term = Meta(head.ident)
+            elif isinstance(head, HField):
+                term = App(head.field, self.quote(head.subject, depth))
             else:
                 term = Const(head.name, head.levels)
             return apps(term, [self.quote(arg, depth) for arg in value.spine])
@@ -287,6 +352,8 @@ class Machine:
                 term = Var(depth - 1 - renaming.get(head.level, head.level))
             elif isinstance(head, HMeta):
                 term = Meta(head.ident)
+            elif isinstance(head, HField):
+                term = App(head.field, self.quote_renamed(head.subject, depth, renaming))
             else:
                 term = Const(head.name, head.levels)
             return apps(term, [self.quote_renamed(arg, depth, renaming) for arg in value.spine])
@@ -316,11 +383,28 @@ class Machine:
     # -- conversion ----------------------------------------------------------
 
     def conv(self, left, right, depth):
-        """Definitional equality of two values of the same type."""
+        """Definitional equality of two values.
+
+        Values of different types may be given, as when a term is looked for
+        inside another; the answer is then of no use unless it is no.
+        """
         if left is right:
             return True
         left = self.force(left)
         right = self.force(right)
+        if self._conv_forced(left, right, depth):
+            return True
+        try:
+            opened, other = self.open(left), self.open(right)
+            if opened is left and other is right:
+                return False
+            return self._conv_forced(opened, other, depth)
+        except MachineError:
+            # Only values of different types come here: a stuck call that was
+            # applied to a fresh variable turned out to be no function.
+            return False
+
+    def _conv_forced(self, left, right, depth):
         number = self._numeral_value(left)
         if number is not None:
             other = self._numeral_value(right)
@@ -351,7 +435,15 @@ class Machine:
                 and left.levels == right.levels
                 and self._conv_all(left.args, right.args, depth)
             )
+        if isinstance(left, VNeutral) and isinstance(right, VCon):
+            left, right = right, left
         if isinstance(left, VCon):
+            if isinstance(right, VNeutral):
+                # A record is what its fields say.
+                name = self.record_of(left)
+                return name is not None and self._conv_all(
+                    left.args[self.sig.constructors[name].nparams :], self.fields(name, right), depth
+                )
             return (
                 isinstance(right, VCon)
                 and left.name == right.name
@@ -361,10 +453,15 @@ class Machine:
         if isinstance(left, VNeutral):
             return (
                 isinstance(right, VNeutral)
-                and left.head == right.head
+                and self._same_head(left.head, right.head, depth)
                 and self._conv_all(left.spine, right.spine, depth)
             )
         return False
+
+    def _same_head(self, left, right, depth):
+        if isinstance(left, HField) and isinstance(right, HField):
+            return left.field == right.field and self.conv(left.subject, right.subject, depth)
+        return left == right
 
     def _conv_all(self, lefts, rights, depth):
         if len(lefts) != len(rights):

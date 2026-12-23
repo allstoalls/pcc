@@ -10,6 +10,7 @@ next number, counted separately from 0, and later lines use that number:
 ``v INDEX``                              bound variable
 ``s LEVEL``                              universe
 ``c NAME LEVEL...``                      declared name
+``f CONSTRUCTOR INDEX``                  field of a record, applied to it
 ``a FN ARG``, ``l TYPE BODY``,           application, function,
 ``p TYPE BODY``, ``n NUMBER``            function type, natural number
 ``leaf TERM``                            the result of a case
@@ -30,7 +31,7 @@ A level is ``CONSTANT`` or ``CONSTANT,PARAMETER:ADDED,...``, their maximum.
 
 from __future__ import annotations
 
-from pcc.proof.terms import App, Const, Lam, Leaf, NatLit, Pi, Sort, Split, Var, level_parts
+from pcc.proof.terms import App, Const, Field, Lam, Leaf, NatLit, Pi, Sort, Split, Var, level_parts
 
 HEADER = "pcc-proof-certificate 1"
 
@@ -71,6 +72,8 @@ class Writer:
             if not isinstance(term.levels, tuple):
                 raise ValueError(f"{term!r} cannot be written in a certificate")
             line = " ".join(["c", self.name(term.name)] + [self.level(level) for level in term.levels])
+        elif isinstance(term, Field):
+            line = f"f {self.name(term.constructor)} {term.index}"
         elif isinstance(term, NatLit):
             line = f"n {term.value}"
         elif isinstance(term, App):

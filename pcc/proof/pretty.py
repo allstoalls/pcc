@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pcc.proof.terms import App, Const, Lam, Meta, NatLit, Pi, Sort, Var, level_parts, map_levels, unapply
+from pcc.proof.terms import App, Const, Field, Lam, Meta, NatLit, Pi, Sort, Var, level_parts, map_levels, unapply
 
 
 def _short(name):
@@ -89,6 +89,13 @@ def _show(term, names, atom):
         return f"?{term.ident}"
     if isinstance(term, App):
         head, args = unapply(term)
+        if isinstance(head, Field):
+            record = _show(args[0], names, True)
+            head, args = f"{record}.{head.name or head.index}", args[1:]
+            if not args:
+                return head
+            rendered = ", ".join(_show(arg, names, False) for arg in args)
+            return f"{head}({rendered})"
         rendered = ", ".join(_show(arg, names, False) for arg in args)
         return f"{_show(head, names, True)}({rendered})"
     if isinstance(term, Lam):

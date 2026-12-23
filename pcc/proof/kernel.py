@@ -15,6 +15,9 @@ There is no way to add an axiom.  Every declaration is checked from scratch:
   that contains types; it may occur inside a parameter of
   another family only where that family uses the parameter strictly positively
   and no later parameter or index has a type that mentions it;
+* a family with one constructor that has fields, no indices and no
+  occurrence of itself is a record: a value equals the constructor applied to
+  the value's fields, and a case tree that splits on it needs no constructor;
 * a case tree must split only on undetermined variables of data type, give
   exactly the branches whose indices can match (coverage), and end in leaves
   of the goal type;
@@ -58,6 +61,8 @@ from pcc.proof.terms import (
     App,
     Closure,
     Const,
+    Field,
+    HField,
     HVar,
     Lam,
     Leaf,
@@ -128,6 +133,7 @@ class DataInfo(Instances):
     nparams: int
     nindices: int
     constructors: tuple = ()
+    record: bool = False  # one constructor with fields, no indices and no recursion
     positive: tuple = ()  # for each parameter, whether all its uses are strictly positive
     nlevels: int = 0
     complete: bool = False
@@ -148,6 +154,7 @@ class ConInfo(Instances):
     nparams: int
     nargs: int
     nlevels: int = 0
+    fields: tuple = ()  # the names of its arguments after the parameters
     complete = True  # it is recorded only once it is checked
 
     def _copy(self, change):
@@ -380,6 +387,12 @@ def read_term(term, nlevels=0):
         )
     if kind is Sort:
         return Sort(read_level(term.level, nlevels))
+    if kind is Field:
+        return Field(
+            _exact(term.constructor, str, "name"),
+            _exact(term.index, int, "field"),
+            _exact(term.name, str, "name"),
+        )
     if kind is NatLit:
         return NatLit(_exact(term.value, int, "natural literal"))
     if kind is Meta:
@@ -495,8 +508,10 @@ class Kernel:
                 raise KernelError(f"malformed natural literal {term.value!r}")
             self._require_naturals()
             return VData("Nat", ())
+        if isinstance(term, App) and isinstance(term.fn, Field):
+            return self._field_type(ctx, term.fn, term.arg)
         if isinstance(term, App):
-            fn_type = machine.force(self.infer(ctx, term.fn))
+            fn_type = machine.force_type(self.infer(ctx, term.fn))
             if not isinstance(fn_type, VPi):
                 raise KernelError(
                     f"{show(term.fn, ctx.names)} is applied but has type "
@@ -521,6 +536,24 @@ class Kernel:
             codomain_level = self.sort_of(ctx.extend(term.name, domain), term.codomain)
             return VSort(level_max(domain_level, codomain_level))
         raise KernelError(f"not a core term: {term!r}")
+
+    def _field_type(self, ctx, field, subject):
+        """The type of one field of ``subject``, over the fields before it."""
+        machine = self.machine(ctx)
+        con = self.sig.constructors.get(field.constructor)
+        if con is None or not self.sig.datas[con.data].record or not 0 <= field.index < con.nargs:
+            raise KernelError(f"{field.constructor} has no field {field.index} of a record")
+        kind = machine.force_type(self.infer(ctx, subject))
+        if not (isinstance(kind, VData) and kind.name == con.data):
+            raise KernelError(
+                f"{show(subject, ctx.names)} is read as a {con.data} but has type "
+                f"{self.show_value(ctx, kind)}"
+            )
+        fields = machine.fields(field.constructor, machine.evaluate(subject, ctx.env()))
+        telescope = machine.evaluate(con.at(kind.levels).type, ())
+        for value in kind.args + fields[: field.index]:
+            telescope = machine.apply_closure(machine.force(telescope).closure, value)
+        return machine.force(telescope).domain
 
     def _require_naturals(self):
         """Literals denote ``suc`` chains only for exactly this ``Nat``."""
@@ -552,7 +585,7 @@ class Kernel:
 
     def sort_of(self, ctx, term):
         """The universe level of a type."""
-        sort = self.machine(ctx).force(self.infer(ctx, term))
+        sort = self.machine(ctx).force_type(self.infer(ctx, term))
         if not isinstance(sort, VSort):
             raise KernelError(f"{show(term, ctx.names)} is not a type")
         return sort.level
@@ -674,6 +707,7 @@ class Kernel:
             )
             for info in infos:
                 info.positive = positive
+                info.record = len(infos) == 1 and self._is_record(info)
                 info.complete = True
         except BaseException:
             # Also on an interrupt: a family without its constructors would
@@ -684,6 +718,27 @@ class Kernel:
                 self.sig.datas.pop(name, None)
             raise
         self.accepted.append(group)
+
+    def _is_record(self, data):
+        """Whether a value of ``data`` is determined by its fields.
+
+        A family that contains itself is not one: a function that recurses
+        through its fields would unfold for ever on a variable.  Neither is one
+        without fields, whose values would all be equal without any of them
+        showing it.
+        """
+        if data.nindices or len(data.constructors) != 1:
+            return False
+        con = self.sig.constructors[data.constructors[0]]
+        machine = self.machine(Context())
+        ctx = Context()
+        telescope = machine.force(machine.evaluate(con.type, ()))
+        while isinstance(telescope, VPi):
+            if self._mentions(ctx, telescope.domain, data.name):
+                return False
+            ctx = ctx.extend(telescope.name, telescope.domain)
+            telescope = machine.force(machine.apply_closure(telescope.closure, var(ctx.size - 1)))
+        return con.nargs > 0
 
     def _family_header(self, name, nparams, type_term, nlevels, provisional=False):
         """Check a family's type; returns its record and its binders' context.
@@ -772,7 +827,9 @@ class Kernel:
             for member in group:
                 if mentions_const(machine.quote(index, ctx.size), member):
                     raise KernelError(f"{cname}: {member} occurs in its own index")
-        return ConInfo(cname, data.name, ctype, data.nparams, nargs, data.nlevels)
+        return ConInfo(
+            cname, data.name, ctype, data.nparams, nargs, data.nlevels, ctx.names[data.nparams :]
+        )
 
     def _check_positive(self, ctx, data, group, cname, argument_type):
         """Strict positivity of the ``group`` in one constructor argument type."""
@@ -1013,7 +1070,7 @@ class Kernel:
         if isinstance(tree, Split):
             if not 0 <= tree.level < ctx.size:
                 raise KernelError(f"{name}: split on an unknown variable")
-            scrutinee_type = self.machine(ctx).force(ctx.types[tree.level])
+            scrutinee_type = self.machine(ctx).force_type(ctx.types[tree.level])
             if not isinstance(scrutinee_type, VData):
                 raise KernelError(
                     f"{name}: cannot split on {ctx.names[tree.level]} of type "
@@ -1125,7 +1182,7 @@ class Kernel:
             and not scrutinee.spine
         ):
             raise KernelError(f"{ctx.names[level]} is already determined; cannot split on it")
-        scrutinee_type = machine.force(ctx.types[level])
+        scrutinee_type = machine.force_type(ctx.types[level])
         if not isinstance(scrutinee_type, VData):
             raise KernelError(f"{ctx.names[level]} does not have a data type")
         data = self.sig.datas[scrutinee_type.name]
@@ -1488,6 +1545,9 @@ class Kernel:
     def _smaller(self, machine, candidate, pattern, depth):
         """Whether ``candidate`` is a strict structural part of ``pattern``."""
         pattern = machine.force(pattern)
+        subject = self._record_read(machine, candidate)
+        if subject is not None and self._relation(machine, subject, pattern, depth):
+            return True
         if not self._saturated(pattern):
             return False
         bound = machine.literal(pattern)
@@ -1505,6 +1565,14 @@ class Kernel:
             if self._smaller(machine, candidate, part, depth):
                 return True
         return False
+
+    @staticmethod
+    def _record_read(machine, candidate):
+        """The record of which ``candidate`` is a field, if it is one."""
+        candidate = machine.open(candidate)
+        if isinstance(candidate, VNeutral) and isinstance(candidate.head, HField):
+            return None if candidate.spine else candidate.head.subject
+        return None
 
     @staticmethod
     def _applied(machine, candidate, part):
