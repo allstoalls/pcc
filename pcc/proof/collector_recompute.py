@@ -86,7 +86,7 @@ def recompute_marks(
     ],
 ) -> Judged[
     k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(Whole(), flags(v)),
     recompute_reachability(fuel, w, before),
 ]:
     """The whole-heap verdict: ``items`` are the objects of all the nodes."""
@@ -104,7 +104,7 @@ def recompute_marks(
                         case Ok(low, second, last, frame):
                             return judged_as(
                                 k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-                                lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+                                lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(Whole(), flags(v)),
                                 recompute_reachability(spare + suc(length(items)), w, before),
                                 bind(
                                     recompute_reachability_loop3(spare + suc(length(items)), w, low, p),
@@ -158,7 +158,7 @@ def subset_marks(
     ],
 ) -> Judged[
     k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(Subset(), flags(v)),
     recompute_reachability(fuel, w, before),
 ]:
     """The subset's verdict: ``items`` are the objects that the records still describe."""
@@ -177,7 +177,7 @@ def subset_marks(
                         case Ok(low, second, last, frame):
                             return judged_as(
                                 k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-                                lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+                                lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(Subset(), flags(v)),
                                 recompute_reachability(spare + suc(length(items)), w, before),
                                 bind(
                                     recompute_subset_loop3(spare + suc(length(items)), w, low, nonneg(length(items)), nonneg(0)),

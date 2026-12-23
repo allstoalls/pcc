@@ -1,8 +1,9 @@
 """Write functions of the runtime's own source as checked definitions.
 
 ``python -m pcc.proof.extract`` reads the collector's source and prints
-``pcc/proof/collector_source.py``. A test repeats this, so the source cannot
-change without its proofs being checked against the new text.
+``pcc/proof/collector_source.py``, and with the argument ``disposal`` it prints
+``pcc/proof/collector_disposal_source.py``. A test repeats this, so the source
+cannot change without its proofs being checked against the new text.
 
 This translator is trusted, so it is small and refuses what it does not know.
 Each function becomes one expression over ``pcc.proof.memory``:
@@ -13,6 +14,11 @@ Each function becomes one expression over ``pcc.proof.memory``:
 * a local array is a block that ends when the function returns;
 * a call to a function outside the translated set is a ``Fault``, so nothing
   can be proved about a run that reaches one.
+
+The disposal of a batch is part of one long function that also stops the world
+and calls the program's finalizers. Its loops are translated one by one. The
+generated file shows what is left of that function, with a call in the place of
+each loop, so a change between the loops is seen as well.
 """
 from __future__ import annotations
 
@@ -54,6 +60,25 @@ OUTSIDE = {
     "pcc_stop_the_world": "Int", "pcc_resume_world": "Int", "pcc_platform_abort": "Unit",
     "pcc_thread_all_stopped_at_gates": "Int",
 }
+
+#: The functions that the disposal loops call.
+DISPOSAL = (
+    ("freestanding_gc_backend0_slots.py", ("pcc_gc_backend0_is_unreachable",)),
+    ("freestanding_gc_sweep_slots.py", ("pcc_gc_backend0_clear_slot", "pcc_gc_backend0_clear_referents")),
+)
+#: (header, the text of the first statement, the number of statements, the result), in the order of the source
+LOOPS_OF = ("freestanding_gc_backend0_collector.py", "_collect", (
+    ("collect_select(tracked: i64, unreachable) -> i64", "count: i64 = 0", 2, "count"),
+    ("collect_flag(count: i64, unreachable) -> None", "i: i64 = 0", 2, None),
+    ("collect_hold(count: i64, unreachable) -> i64", "user_code: i64 = 0", 3, "user_code"),
+    ("collect_rearm(count: i64, unreachable) -> None", "i = 0", 2, None),
+    ("collect_clear(count: i64, unreachable) -> None", "i: i64 = 0", 2, None),
+))
+#: Calls that change no word of the model: weak references, and the lengths and
+#: hash words that a container keeps beside its reference slots.
+SILENT = ("py_weakref_invalidate", "pcc_gc_clear_container_metadata")
+COUNTED = {"py_incref": "retain", "py_decref": "release"}
+PENDING = {"py_user_del_pending": 0, "pcc_capi_cext_finalize_pending": 1}
 
 LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
 CELLS = {"store_i64": ("Count", "Int"), "store_i32": ("State", "Flags"), "store_ptr": ("Link", "Ptr")}
@@ -139,7 +164,7 @@ class Module:
         self.lines = []
         self.constants = {}
 
-    def read(self, path, names):
+    def parse(self, path):
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read(), path)
         self.constants = {
@@ -148,12 +173,52 @@ class Module:
             for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
             if isinstance(target, ast.Name) and isinstance(item.value, ast.Constant) and type(item.value.value) is int
         }
-        found = {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
+        return {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
+
+    def read(self, path, names):
+        found = self.parse(path)
         for name in names:
             Function(self, found[name]).write()
 
     def symbol(self, name):
         return f"Global({self.globals.setdefault(name, len(self.globals))})"
+
+
+def blocks(body):
+    """The statement lists within ``body``, outer ones first and in order."""
+    yield body
+    for item in body:
+        if isinstance(item, ast.If):
+            yield from blocks(item.body)
+            yield from blocks(item.orelse)
+
+
+def cut(function, loops):
+    """Take the listed runs of statements out of ``function``, each as a function of its own.
+
+    A call takes the place of each run. A run may read only its parameters.
+    """
+    places = sorted(
+        ((item.lineno, body, item) for body in blocks(function.body) for item in body), key=lambda place: place[0]
+    )
+    names = {argument.arg for argument in function.args.args} | set(assigned(function.body))
+    cuts, start = [], 0
+    for header, first, count, result in loops:
+        line, body, item = next(place for place in places if place[0] > start and ast.unparse(place[2]) == first)
+        index = body.index(item)
+        taken = body[index:index + count]
+        start = taken[-1].end_lineno
+        (one,) = ast.parse(f"def {header}: pass").body
+        parameters = [argument.arg for argument in one.args.args]
+        if live(taken) & names != set(parameters):
+            raise Unsupported(item, f"{one.name} reads {sorted(live(taken) & names)}")
+        one.body = taken + ([ast.parse(f"return {result}").body[0]] if result else [])
+        call = f"{one.name}({', '.join(parameters)})"
+        cuts.append((one, body, taken, ast.parse(f"{result} = {call}" if result else call).body))
+    for _, body, taken, call in cuts:
+        index = body.index(taken[0])
+        body[index:index + len(taken)] = call
+    return [one for one, *_ in cuts]
 
 
 class Function:
@@ -254,7 +319,7 @@ class Function:
                 name in self.masked or not self.number(first.value)
             ):
                 kind = "Flags"
-            kind = kind or self.kind(first.value, env)
+            kind = kind or self.kind(first.value, env) or ("Int" if self.literal(first.value) is not None else None)
             after = dict(env)
             after[name] = kind
             return self.value(first.value, env, kind, lambda text: (
@@ -300,6 +365,7 @@ class Function:
             def leave(_):
                 return f"Done(m, {name if changed else 'Tt()'})"
 
+            leave.needs = set(changed)
             yes, no = self.block(node.body, env, leave), self.block(node.orelse, env, leave)
             if yes == no == "Fault()":
                 return yes
@@ -360,7 +426,7 @@ class Function:
                 return "Bool"
             if self.callee(name):
                 return self.callee(name)[1][1]
-            if name == "pcc_thread_owns_stopped_world":
+            if name in ("pcc_thread_owns_stopped_world", "pcc_gc_visit_object_slots") or name in PENDING:
                 return "Int"
             return OUTSIDE.get(name, "Ptr")
         return None
@@ -544,7 +610,15 @@ class Function:
             fuel = self.fuel_for(target, needs_fuel)
             return self.value(args[0], env, "Ptr", lambda p: self.value(args[2], env, "Ptr", lambda context: (
                 f"bind(visit_slots(lambda m: lambda slot: lambda role: {target}({fuel}w, m, slot, role, {context}), "
-                f"m, w.slots_of({p})), lambda m: lambda _: {then('')})")))
+                f"m, w.slots_of({p})), lambda m: lambda _: {then('nonneg(1)')})")))
+        if name in SILENT:
+            return then("Tt()")
+        if name in COUNTED:
+            return self.value(args[0], env, "Ptr", lambda p: (
+                f"bind({COUNTED[name]}(m, {p}), lambda m: lambda _: {then('')})"))
+        if name in PENDING:
+            return self.value(args[0], env, "Ptr", lambda p: then(
+                f"(nonneg(1) if w.pending({PENDING[name]})({p}) else nonneg(0))"))
         if name == "malloc":
             t = self.temporary()
             return self.value(args[0], env, "Int", lambda size: (
@@ -608,5 +682,49 @@ def translate(root=RUNTIME):
     return header + "\n\n".join(module.lines)
 
 
+DISPOSAL_HEADER = '''"""How a batch is chosen, held, cleared and freed, translated from the runtime's source.
+
+Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
+{files} and write it again. The names of globals are in ``collector_source.py``.
+
+These functions are the loops of ``{function}``. This is the rest of it:
+
+{rest}
+"""
+from __future__ import annotations
+
+from pcc.proof.collector_source import {uses}
+from pcc.proof.integer import int_add, int_eq, int_lt, int_mul, int_sub
+from pcc.proof.memory import (
+    Bits, Done, Global, Link, Memory, Null, Out, Ptr, State, Unfinished, World, bind, flags_and, flags_not, flags_or,
+    flags_zero, is_null, is_tagged, item, load_i32, load_i64, load_number, load_ptr, release, retain, store, visit_slots,
+)
+from pcc.proof.prelude import Tt, Unit
+from pcc.proof.runtime import Int, Nat, nonneg
+
+
+'''
+
+
+def translate_disposal(root=RUNTIME):
+    module = Module()
+    for name, functions in SOURCES:
+        module.read(os.path.join(root, name), functions)
+    verdict, module.lines, numbered = set(module.functions), [], len(module.globals)
+    for name, functions in DISPOSAL:
+        module.read(os.path.join(root, name), functions)
+    name, function, loops = LOOPS_OF
+    whole = module.parse(os.path.join(root, name))[function]
+    for one in cut(whole, loops):
+        Function(module, one).write()
+    if len(module.globals) != numbered:
+        raise Unsupported(whole, "a global that the verdict does not have")
+    text = "\n\n".join(module.lines)
+    files = " or\n".join(f"``{name}``" for name in dict.fromkeys([*(name for name, _ in DISPOSAL), name]))
+    uses = ", ".join(sorted(name for name in verdict if re.search(rf"\b{name}\(", text)))
+    rest = "\n".join(f"    {line}".rstrip() for line in ast.unparse(whole).splitlines())
+    return DISPOSAL_HEADER.format(files=files, function=function, rest=rest, uses=uses) + text
+
+
 if __name__ == "__main__":
-    sys.stdout.write(translate())
+    sys.stdout.write(translate_disposal() if sys.argv[1:] == ["disposal"] else translate())

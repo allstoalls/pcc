@@ -11,7 +11,7 @@ from pcc.proof.collector_batch import (
 )
 from pcc.proof.collector_marking import Known, Knows
 from pcc.proof.collector_passes import Pass, Stand, false_is_true
-from pcc.proof.collector_progress import Grown, Settled, covered_stays, grown_twice, room, room_shrinks, seen, seen_stays
+from pcc.proof.collector_progress import Grown, Settled, covered_stays, grown_twice, lit, room, room_shrinks, seen, seen_stays
 from pcc.proof.collector_refinement import (
     Clear, Frame, Indexed, Layout, Ok, Reads, Scratch, Scratched, chosen, covered, one_if, scratch_word, step, true_is_false,
 )
@@ -179,7 +179,7 @@ def count_or_root(
 
 class Judged[
     k: Layout, before: Memory, batch: Fn[Nat, Bool], edges: List[Edge], counts: Fn[Nat, Nat], held: Fn[Nat, Bool],
-    rooted: Fn[Nat, Bool], finalized: Fn[Nat, Bool], out: Out[Unit],
+    rooted: Fn[Nat, Bool], finalized: Fn[Nat, Bool], base: Fn[Nat, Flags], out: Out[Unit],
 ](Data):
     """``out`` is a normal end. Only scratch words of nodes differ, and the marks decide the batch."""
 
@@ -187,8 +187,8 @@ class Judged[
 @dataclass(frozen=True)
 class Judge[
     k: Layout, before: Memory, batch: Fn[Nat, Bool], edges: List[Edge], counts: Fn[Nat, Nat], held: Fn[Nat, Bool],
-    rooted: Fn[Nat, Bool], finalized: Fn[Nat, Bool], out: Out[Unit],
-](Judged[k, before, batch, edges, counts, held, rooted, finalized, out]):
+    rooted: Fn[Nat, Bool], finalized: Fn[Nat, Bool], base: Fn[Nat, Flags], out: Out[Unit],
+](Judged[k, before, batch, edges, counts, held, rooted, finalized, base, out]):
     after: Memory
     g: Fn[Nat, Flags]
     ended: Eq[out, Done(after, Tt())]
@@ -196,6 +196,8 @@ class Judge[
         Eq[b < before.next, True], Eq[k.is_node(b) and scratch_word(o), False], Eq[after.heap(b)(o), before.heap(b)(o)],
     ]]]
     states: Pi[Nat, lambda v: Fn[Eq[k.tracked(v), True], Eq[after.heap(k.node(v))(16), State(g(v))]]]
+    words: Pi[Nat, lambda v: Fn[Eq[batch(v), True], Or[Eq[g(v), base(v)], Eq[g(v), lit(base(v))]]]]
+    names: Pi[Nat, lambda x: Eq[after.globals(x), k.words(x)]]
     done: Marked[batch, edges, counts, held, rooted, finalized, lambda v: seen(g(v))]
 
 
@@ -271,12 +273,18 @@ def setting(
 
 def judged_as(
     k: Layout, before: Memory, batch: Fn[Nat, Bool], edges: List[Edge], counts: Fn[Nat, Nat], held: Fn[Nat, Bool],
-    rooted: Fn[Nat, Bool], finalized: Fn[Nat, Bool], out: Out[Unit], end: Out[Unit], e: Eq[out, end],
-    j: Judged[k, before, batch, edges, counts, held, rooted, finalized, end],
-) -> Judged[k, before, batch, edges, counts, held, rooted, finalized, out]:
+    rooted: Fn[Nat, Bool], finalized: Fn[Nat, Bool], base: Fn[Nat, Flags], out: Out[Unit], end: Out[Unit], e: Eq[out, end],
+    j: Judged[k, before, batch, edges, counts, held, rooted, finalized, base, end],
+) -> Judged[k, before, batch, edges, counts, held, rooted, finalized, base, out]:
     match j:
-        case Judge(after, g, ended, kept_, states, done):
-            return Judge(after, g, trans(e, ended), kept_, states, done)
+        case Judge(after, g, ended, kept_, states, words, names, done):
+            return Judge(after, g, trans(e, ended), kept_, states, words, names, done)
+
+
+def rebased(a: Flags, b: Flags, c: Flags, p: Or[Eq[c, b], Eq[c, lit(b)]], e: Eq[b, a]) -> Or[Eq[c, a], Eq[c, lit(a)]]:
+    match e:
+        case Refl():
+            return p
 
 
 def judge(
@@ -298,7 +306,7 @@ def judge(
     ],
 ) -> Judged[
     k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(t, flags(v)),
     bind(out, lambda m: lambda _: bind(mark_runtime_roots(fuel, w, m), lambda m: lambda _: Done(m, Tt()))),
 ]:
     """What follows the three loops of a pass, and what the whole pass decides."""
@@ -326,9 +334,14 @@ def judge(
                     room_shrinks(k, active, flags_after(t, flags, items), g, grown1, every), enough,
                 ),
             ):
-                case Pass(after, _, h, fourth, Stand(Paint(_, states2, _, _, _, _, _), _, _, _, kept2), grown2, leaves2, sees2):
+                case Pass(after, _, h, fourth, Stand(Paint(_, states2, _, _, _, _, names2), _, _, _, kept2), grown2, leaves2, sees2):
                     return Judge(
                         after, h, step(third, step(fourth, Refl())), kept2, states2,
+                        lambda v: lambda here: rebased(
+                            turned(t, flags(v)), flags_after(t, flags, items)(v), h(v),
+                            grown_twice(flags_after(t, flags, items), g, h, grown1, grown2)(v), flags_value(t, flags, items, v, here),
+                        ),
+                        names2,
                         Marks(
                             lambda v: lambda here: lambda e: finds(
                                 k, active, flags_after(t, flags, items), g, h, v,
@@ -409,7 +422,7 @@ def recheck_marks(
     ],
 ) -> Judged[
     k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+    lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(Recheck(), flags(v)),
     recheck_batch(fuel, w, before, At(array, base), nonneg(length(items))),
 ]:
     match size:
@@ -427,7 +440,7 @@ def recheck_marks(
                         case Ok(low, second, last, frame):
                             return judged_as(
                                 k, before, lambda v: listed(v, items), graph(refs, items, others), total, lambda v: held_flag(flags(v)),
-                                lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)),
+                                lambda v: is_root(r, own, v), lambda v: finalizer_ran(flags(v)), lambda v: turned(Recheck(), flags(v)),
                                 recheck_batch(spare + suc(length(items)), w, before, At(array, base), nonneg(length(items))),
                                 bind(
                                     recheck_batch_loop3(
@@ -461,15 +474,15 @@ def recheck_marks(
 # -- the verdict is safe -----------------------------------------------------
 
 class Verdict[
-    k: Layout, before: Memory, h: Heap, batch: Fn[Nat, Bool], finalized: Fn[Nat, Bool], out: Out[Unit],
+    k: Layout, before: Memory, h: Heap, batch: Fn[Nat, Bool], finalized: Fn[Nat, Bool], base: Fn[Nat, Flags], out: Out[Unit],
 ](Data):
     """``out`` is a normal end, and the unmarked objects of the batch can all be freed."""
 
 
 @dataclass(frozen=True)
 class Safe[
-    k: Layout, before: Memory, h: Heap, batch: Fn[Nat, Bool], finalized: Fn[Nat, Bool], out: Out[Unit],
-](Verdict[k, before, h, batch, finalized, out]):
+    k: Layout, before: Memory, h: Heap, batch: Fn[Nat, Bool], finalized: Fn[Nat, Bool], base: Fn[Nat, Flags], out: Out[Unit],
+](Verdict[k, before, h, batch, finalized, base, out]):
     after: Memory
     g: Fn[Nat, Flags]
     ended: Eq[out, Done(after, Tt())]
@@ -477,18 +490,20 @@ class Safe[
         Eq[b < before.next, True], Eq[k.is_node(b) and scratch_word(o), False], Eq[after.heap(b)(o), before.heap(b)(o)],
     ]]]
     states: Pi[Nat, lambda v: Fn[Eq[k.tracked(v), True], Eq[after.heap(k.node(v))(16), State(g(v))]]]
+    words: Pi[Nat, lambda v: Fn[Eq[batch(v), True], Or[Eq[g(v), base(v)], Eq[g(v), lit(base(v))]]]]
+    names: Pi[Nat, lambda x: Eq[after.globals(x), k.words(x)]]
     sound: Sound[retire(h, lambda v: reclaimed(batch, lambda u: seen(g(u)), v))]
 
 
 def judged_safe(
     k: Layout, before: Memory, live: Fn[Nat, Bool], owners: Fn[Nat, Nat], counts: Fn[Nat, Nat], held: Fn[Nat, Bool],
-    rooted: Fn[Nat, Bool], edges: List[Edge], batch: Fn[Nat, Bool], finalized: Fn[Nat, Bool], out: Out[Unit],
+    rooted: Fn[Nat, Bool], edges: List[Edge], batch: Fn[Nat, Bool], finalized: Fn[Nat, Bool], base: Fn[Nat, Flags], out: Out[Unit],
     good: Sound[Heap_(live, owners, counts, held, rooted, edges)],
-    judged: Judged[k, before, batch, edges, counts, held, rooted, finalized, out],
-) -> Verdict[k, before, Heap_(live, owners, counts, held, rooted, edges), batch, finalized, out]:
+    judged: Judged[k, before, batch, edges, counts, held, rooted, finalized, base, out],
+) -> Verdict[k, before, Heap_(live, owners, counts, held, rooted, edges), batch, finalized, base, out]:
     """The verdict of the source meets the model: freeing what it left unmarked keeps the heap sound."""
     match judged:
-        case Judge(after, g, ended, kept_, states, done):
-            return Safe(after, g, ended, kept_, states, disposal_is_safe(
+        case Judge(after, g, ended, kept_, states, words, names, done):
+            return Safe(after, g, ended, kept_, states, words, names, disposal_is_safe(
                 live, owners, counts, held, rooted, edges, batch, finalized, lambda v: seen(g(v)), good, done
             ))

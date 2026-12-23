@@ -795,9 +795,33 @@ its translation on 1500 random heaps, half of them damaged, and compare the
 memory and the faults. Fourteen wrong edits of the source leave the theorems
 without a proof.
 
-Not proved yet about the source: the selection of the batch, the hold, the
-clearing and the disposal in `_collect`, and steps 4 to 6 above. Trusted here:
-the translator, the memory model with its unbounded counts, and the compiler.
+`python -m pcc.proof.extract disposal` translates the disposal: the loops of
+`_collect` and the functions that clear an object's slots. These loops are proved:
+
+| Loop of `_collect` | Theorem | What it leaves |
+| --- | --- | --- |
+| Selection | [`picks_line`, `picks_pairs`](../../pcc/proof/collector_select.py), [`selected_are_reclaimed`](../../pcc/proof/collector_selection.py) | The array holds exactly the objects that the model reclaims |
+| Weak candidates | [`flags_batch`, `rearms_batch`](../../pcc/proof/collector_hold.py) | One flag, on every member or on the unmarked ones |
+| Hold | [`holds_batch`](../../pcc/proof/collector_hold.py) | One more count and the hold flag on each member, and whether a finalizer has to run |
+| Clearing | [`clears_batch`](../../pcc/proof/collector_clear.py) | The owned slots of dead members are empty, and each live object lost one count for each of them that named it |
+
+Each ends without a fault and changes no other word. No count goes below zero:
+[`heap_pays`](../../pcc/proof/collector_payment.py) shows that exact counts can
+pay for every slot that is cleared. The premises are those of the verdict, and
+that an object's visitor reports no slot twice and no slot of another object.
+The selection of a full collection also needs that no node carries the flags of
+an earlier collection. A dead cycle with a live child meets the premises of the
+clearing.
+
+[The disposal tests](../../tests/proof/test_collector_disposal.py) refuse twelve
+wrong edits. The loops run beside the source on random heaps as well.
+
+Not proved yet about the source: the loops in `_collect` that free the dead
+members and release the others, the composition of the disposal with the
+verdict, and steps 4 to 6 above. The translation leaves out weak references and
+the lengths and hash words that a container keeps beside its slots. Trusted
+here: the translator, the memory model with its unbounded counts, and the
+compiler.
 
 The elaborator gained one rule. When nothing else decides an implicit argument,
 it takes two equal calls to have equal arguments. The kernel checks the

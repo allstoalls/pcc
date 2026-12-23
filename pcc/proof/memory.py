@@ -414,11 +414,29 @@ class Tables(World):
     room: Fn[Nat, Bool]
     frames: List[Ptr]
     stopped: Bool
+    pending: Fn[Nat, Ptr, Bool]
+    """Whether an object has a finalizer to run: one of the program (0) or of a C extension (1)."""
 
 
 def malloc(w: World, m: Memory, size: Int) -> Out[Ptr]:
     """New storage, or null when the system has none for this block."""
     return carve(m, size) if w.room(m.next) else Done(m, Null())
+
+
+def retain(m: Memory, p: Ptr) -> Out[Unit]:
+    """``py_incref`` of a counted object."""
+    return bind(load_i64(m, p, 0), lambda m: lambda count: store(m, p, 0, Count(count + nonneg(1))))
+
+
+def release(m: Memory, p: Ptr) -> Out[Unit]:
+    """``py_decref`` of a counted object, which must have a count left to give.
+
+    At zero the runtime goes on and frees the object. That is a step of its
+    own, ``Dispose`` in the model, and not a part of this one.
+    """
+    return bind(load_i64(m, p, 0), lambda m: lambda count: (
+        store(m, p, 0, Count(count - nonneg(1))) if nonneg(0) < count else Fault()
+    ))
 
 
 def visit_frames(action: Fn[Memory, Ptr, Out[Unit]], m: Memory, frames: List[Ptr]) -> Out[Unit]:

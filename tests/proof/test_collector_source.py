@@ -10,12 +10,13 @@ import shutil
 
 import pytest
 
+from pcc.proof import collector_disposal_source as disposal
 from pcc.proof import collector_source as translated
 from pcc.proof import extract
 from pcc.proof.memory import (
     At, Bits, Count, Done, Fault, Field, Gone, Link, Mem, Null, Raw, State, Tables, Tagged, Unfinished,
 )
-from pcc.proof.prelude import Cons, Nil
+from pcc.proof.prelude import Cons, Nil, Tt
 from pcc.proof.session import CheckError, Session
 from tests.proof.support import check
 
@@ -28,6 +29,7 @@ def test_translation_is_current():
     assert (PROOF / "collector_source.py").read_text() == extract.translate(), (
         "run python -m pcc.proof.extract > pcc/proof/collector_source.py and repair the proofs"
     )
+    assert extract.translate_disposal() == Path(disposal.__file__).read_text()
 
 
 # -- the premises can hold ---------------------------------------------------
@@ -134,7 +136,7 @@ def total(v: Nat) -> Nat:
 
 
 def world() -> World:
-    return Tables(lambda p: node_of(p), lambda p: slots_of(p), lambda _: True, Nil(), True)
+    return Tables(lambda p: node_of(p), lambda p: slots_of(p), lambda _: True, Nil(), True, lambda _: lambda _: False)
 
 
 def layout() -> Layout:
@@ -239,6 +241,7 @@ def bound(fuel: Nat, size: Eq[fuel, 12]) -> Eq[3 < fuel, True]:
 def judged(fuel: Nat, size: Eq[fuel, 12]) -> Judged[
     layout(), memory(), lambda v: listed(v, items()), edges(), lambda v: total(v), lambda _: held_flag(old()),
     lambda v: is_root(none(), lambda _: no_flags(), v), lambda _: finalizer_ran(old()),
+    lambda _: turned(Whole(), old()),
     recompute_reachability(fuel, world(), memory()),
 ]:
     return recompute_marks(
@@ -298,11 +301,13 @@ def sound() -> Sound[heap()]:
 
 def verdict(fuel: Nat, size: Eq[fuel, 12]) -> Verdict[
     layout(), memory(), heap(), lambda v: listed(v, items()), lambda _: finalizer_ran(old()),
+    lambda _: turned(Whole(), old()),
     recompute_reachability(fuel, world(), memory()),
 ]:
     return judged_safe(
         layout(), memory(), lambda v: one(v), lambda _: 0, lambda v: total(v), lambda _: held_flag(old()),
         lambda v: is_root(none(), lambda _: no_flags(), v), edges(), lambda v: listed(v, items()), lambda _: finalizer_ran(old()),
+    lambda _: turned(Whole(), old()),
         recompute_reachability(fuel, world(), memory()), sound(), judged(fuel, size),
     )
 '''
@@ -331,9 +336,9 @@ def flags(value):
 class Machine:
     """The operations of ``pcc.unsafe`` that the source uses, over checked cells."""
 
-    def __init__(self, heap, symbols, nodes, slots, frames, room, limit):
+    def __init__(self, heap, symbols, nodes, slots, frames, room, limit, pending=()):
         self.heap, self.symbols, self.nodes, self.slots = dict(heap), dict(symbols), nodes, slots
-        self.frames, self.room, self.next = frames, room, limit
+        self.frames, self.room, self.next, self.pending = frames, room, limit, pending
         self.names = {
             "c_abi_export": lambda _: lambda function: function,
             "i64": int,
@@ -348,7 +353,19 @@ class Machine:
             "ptr_eq": lambda p, q: int(p == q),
             "is_tagged_int": lambda p: int(isinstance(p, Tagged)),
             "pcc_thread_owns_stopped_world": lambda: 1,
+            "py_incref": lambda p: self.add(p, 1),
+            "py_decref": lambda p: self.add(p, -1),
+            "py_user_del_pending": lambda p: int((0, p) in self.pending),
+            "pcc_capi_cext_finalize_pending": lambda p: int((1, p) in self.pending),
+            "py_weakref_invalidate": lambda _: None,
+            "pcc_gc_clear_container_metadata": lambda _, tag: None,
         }
+
+    def add(self, p, change):
+        count = self.load_i64(p, 0)
+        if count + min(change, 0) < 0:
+            raise MemoryFault
+        self.store_i64(p, 0, count + change)
 
     def key(self, p, offset):
         if isinstance(p, At):
@@ -421,7 +438,7 @@ class Machine:
     def pcc_gc_visit_object_slots(self, p, action, context):
         for slot in self.slots.get(p, ()):
             action(slot.place, slot.role, context)
-        return 0
+        return 1
 
     def function_addr(self, name):
         return self.names[name]
@@ -431,17 +448,18 @@ class Machine:
             action(frame, context)
 
 
-def functions(path, names):
+def functions(name, names, loops=()):
+    path = Path(extract.RUNTIME) / name
     tree = ast.parse(path.read_text())
+    found = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
     tree.body = [
-        item for item in tree.body
-        if isinstance(item, ast.FunctionDef) and item.name in names
-        or isinstance(item, (ast.Assign, ast.AnnAssign)) and isinstance(item.value, ast.Constant)
-    ]
+        item for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign)) and isinstance(item.value, ast.Constant)
+    ] + (extract.cut(found[0], loops) if loops else found)
     return compile(ast.fix_missing_locations(tree), str(path), "exec")
 
 
-CODE = [functions(Path(extract.RUNTIME) / name, names) for name, names in extract.SOURCES]
+CODE = [functions(name, names) for name, names in (*extract.SOURCES, *extract.DISPOSAL)]
+CODE.append(functions(extract.LOOPS_OF[0], extract.LOOPS_OF[1:2], extract.LOOPS_OF[2]))
 EXPORTED = {"_mark_root_slot": "pcc_gc_backend0_mark_root_slot"}
 SYMBOLS = (
     "pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_gc_backend0_subset_pairs",
@@ -539,24 +557,26 @@ def as_list(items):
     return result
 
 
-def both_ends(heap, symbols, nodes, slots, frames, room, entry, *arguments):
-    """The words that remain after the source and after its translation, or None for a fault."""
+def both_ends(heap, symbols, nodes, slots, frames, room, entry, *arguments, pending=()):
+    """The result and the words that remain, after the source and after its translation. None is a fault."""
     limit = max(block for block, _ in heap) + 1
-    machine = Machine(heap, symbols, nodes, slots, frames, room, limit)
+    machine = Machine(heap, symbols, nodes, slots, frames, room, limit, pending)
     for code in CODE:
         exec(code, machine.names)
     machine.names.update((theirs, machine.names[ours]) for ours, theirs in EXPORTED.items())
     try:
-        machine.names["_" + entry](*arguments)
-        first = {key: machine.heap.get(key) for key in heap}
+        result = machine.names[entry if entry.startswith("collect_") else "_" + entry](*arguments)
+        first = {key: machine.heap.get(key) for key in heap} | {"result": result}
     except MemoryFault:
         first = None
-    world = Tables(lambda p: nodes.get(p, Null()), lambda p: as_list(slots.get(p, ())), room, as_list(frames), True)
+    world = Tables(lambda p: nodes.get(p, Null()), lambda p: as_list(slots.get(p, ())), room, as_list(frames), True, lambda n: lambda p: (n, p) in pending)
     cells = list(symbols.values())
     memory = Mem(lambda b: lambda o: heap.get((b, o), Gone()), lambda x: cells[x], limit)
-    out = getattr(translated, entry)(1000, world, memory, *arguments)
+    out = getattr(disposal if entry.startswith("collect_") else translated, entry)(1000, world, memory, *arguments)
     assert not isinstance(out, Unfinished)
     second = None if isinstance(out, Fault) else {key: out.memory.heap(key[0])(key[1]) for key in heap}
+    if second is not None:
+        second["result"] = None if out.value == Tt() else out.value
     return first, second
 
 
@@ -592,6 +612,36 @@ def test_translation_agrees_with_the_source(broken, entry):
     assert faults >= 10 if broken else faults == 0, faults
 
 
+@pytest.mark.parametrize("entry", ["select", "flag", "hold", "rearm", "clear"])
+@pytest.mark.parametrize("broken", [False, True], ids=["whole", "broken"])
+def test_the_disposal_loops_agree_with_the_source(broken, entry):
+    rng = random.Random(f"{entry} {broken}")
+    faults, results = 0, set()
+    for _ in range(250):
+        made = RandomHeap(rng, rng.random() < 0.5)
+        for node in made.nodes.values():  # most nodes have few flags, as after a verdict
+            if rng.random() < 0.7:
+                made.heap[node.block, 16] = State(flags(rng.choice([0, 0, 1, 4, 5, 32])))
+        for u in made.objects:
+            made.heap[u, 8] = Count(rng.randrange(1, 40))
+        if broken:
+            made.damage()
+        arguments = made.batch, At(40, 32)
+        if entry == "select":
+            made.heap.update(((42, 8 * i), Raw()) for i in range(made.batch))
+            arguments = made.symbols["pcc_gc_backend0_subset_count"].count, At(42, 0)
+        pending = {(rng.randrange(2), At(u, 0)) for u in made.objects if rng.random() < 0.2}
+        first, second = both_ends(
+            made.heap, made.symbols, made.nodes, made.slots, made.frames, lambda _: True, "collect_" + entry, *arguments,
+            pending=pending,
+        )
+        assert first == second
+        faults += first is None
+        results.add(first and first["result"])
+    assert faults > 0 if broken or entry == "clear" else faults == 0, faults
+    assert len(results) > (1 if entry in ("select", "hold") else 0), results
+
+
 @pytest.mark.parametrize("room", [True, False])
 def test_a_wide_object_fills_the_worklist(room):
     """More children than the first worklist holds, with and without storage for a larger one."""
@@ -614,7 +664,7 @@ def test_a_wide_object_fills_the_worklist(room):
 
 def test_a_small_bound_is_not_an_end():
     made = RandomHeap(random.Random(1), False)
-    world = Tables(lambda p: made.nodes.get(p, Null()), lambda _: Nil(), lambda _: True, Nil(), True)
+    world = Tables(lambda p: made.nodes.get(p, Null()), lambda _: Nil(), lambda _: True, Nil(), True, lambda _: lambda _: False)
     memory = Mem(lambda b: lambda o: made.heap.get((b, o), Gone()), lambda x: list(made.symbols.values())[x], 100)
     out = translated.recheck_batch_loop1(1, world, memory, At(40, 32), made.batch, 0)
     assert isinstance(out, Unfinished)
