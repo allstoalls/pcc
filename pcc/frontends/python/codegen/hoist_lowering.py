@@ -207,7 +207,10 @@ def _hoist_decorator_name(dec):
 
 
 def _hoist_module_scope_names(body):
-    """Names a module body binds, and the subset its imports bind."""
+    """Names a module body binds at its top level, the subset its imports
+    bind, and every name it binds. A class made in a function takes none of
+    the last as its own symbol, nor a builtin's name: ``Pair = make_pair()``
+    is another object than the class statement ``Pair`` in ``make_pair``."""
     names = []
     import_names = []
 
@@ -259,7 +262,7 @@ def _hoist_module_scope_names(body):
         elif isinstance(statement, _Assign):
             for target in statement.targets:
                 add_target_names(target)
-    return tuple(names), import_names
+    return tuple(names), import_names, collect_scope_bindings(body)
 
 
 def _hoist_executable_decorators(fd, scope_names, module_names, import_names):
@@ -732,7 +735,7 @@ class _HoistLoweringPass:
                     return True
             return False
 
-        module_scope_names_base, module_import_names = _hoist_module_scope_names(ast_module.body)
+        module_scope_names_base, module_import_names, module_bound_names = _hoist_module_scope_names(ast_module.body)
 
         def existing_top_or_hoisted_names(include_classes=False):
             out = []
@@ -741,8 +744,8 @@ class _HoistLoweringPass:
             for s in ast_module.body:
                 if isinstance(s, _FuncDef):
                     append_name_once(out, s.name)
-                elif include_classes and isinstance(s, _ClassDef):
-                    append_name_once(out, s.name)
+            if include_classes:
+                extend_names_once(out, module_bound_names)
             return out
 
         def analyze_names(
@@ -1538,7 +1541,7 @@ class _HoistLoweringPass:
                     hoist_name = st.name
                     suffix = 0
                     binds_global = name_in(scope_declared_names(call_scope_body, True, False), st.name)
-                    if binds_global:
+                    if binds_global or name_in(_PY_BUILTINS_NS, st.name):
                         append_name_once(existing, st.name)
                     while name_in(existing, hoist_name):
                         suffix += 1
