@@ -877,7 +877,7 @@ class AttrLoadLoweringMixin:
             # callable rather than asking the runtime builtin-type ClassInfo
             # for a descriptor it does not own.
             builtin_name = expr.obj.ident
-            if builtin_name in ("str", "tuple"):
+            if builtin_name in ("str", "tuple", "type"):
                 # The type's own namespace holds its allocator.
                 return self._take_slot_call_root(
                     self._emit_slot_call_attribute(expr, builtin_name + ".__new__.descriptor")
@@ -1133,6 +1133,8 @@ class AttrLoadLoweringMixin:
             and expr.obj.func.ident == "type"
             and not builtin_call_is_rebound(self, expr.obj)
             and len(expr.obj.args) == 1
+            and not expr.obj.kwargs
+            and not self._has_unpacked_operands(expr.obj.args, expr.obj.kwargs)
             and not self._expr_looks_cpython(expr.obj.args[0])
         ):
             # NOTE: skip this native ``type(x).__name__`` fast path when ``x`` is

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.python.test_class_body_name_lookup import _run_both, _write
+from tests.python.cpython_comparison import run_both
 
 PROGRAMS = {
     "init_subclass": r'''
@@ -276,6 +276,7 @@ except TypeError as error:
     print(error)
 one = (5,)
 print(type(*one).__name__, type(*one, **{}).__name__)
+print(type(*one) is int, type(*one) == str)
 pair = {'level': 7}
 print(type('Three', (Shape,), {}, **pair).options, type('Four', (Shape,), {}, deep=1, **pair).options)
 for build in (lambda: type(5, a=1), lambda: type(*one, a=1), lambda: type(*one, 2), lambda: type(),
@@ -285,10 +286,44 @@ for build in (lambda: type(5, a=1), lambda: type(*one, a=1), lambda: type(*one, 
     except TypeError as error:
         print(error)
 ''',
+    "repeated_keywords": r'''
+class Shape:
+    def __init_subclass__(cls, level=0, **more):
+        cls.level = level
+        print(cls.__name__, level, more)
+
+
+pair = {"level": 7}
+
+
+class Meta(type):
+    def __new__(mcls, name, bases, body, **more):
+        return super().__new__(mcls, name, bases, body, z=1, **more)
+
+
+def attempt(label, call):
+    try:
+        print(label, call())
+    except TypeError as error:
+        print(label, error)
+
+
+attempt("type", lambda: type("Five", (Shape,), {}, level=1, **pair))
+attempt("type ok", lambda: type("Six", (Shape,), {}, other=1, **pair).level)
+attempt("type twice", lambda: type("Seven", (Shape,), {}, **pair, **pair))
+attempt("new", lambda: type.__new__(type, "Eight", (Shape,), {}, level=1, **pair))
+attempt("new ok", lambda: type.__new__(type, "Nine", (Shape,), {}, **pair).level)
+attempt("super", lambda: Meta("Ten", (Shape,), {}, z=2))
+attempt("super ok", lambda: Meta("Eleven", (Shape,), {}, y=2).level)
+print(type.__new__.__name__, type.__new__.__qualname__)
+make = type.__new__
+attempt("value", lambda: make(type, "Twelve", (Shape,), {}, level=1, **pair))
+''',
+
 }
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", tuple(PROGRAMS))
 def test_class_keywords_match_cpython(tmp_path, threaded_pcc_runtime_archive, name):
-    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name], ""), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, PROGRAMS[name])

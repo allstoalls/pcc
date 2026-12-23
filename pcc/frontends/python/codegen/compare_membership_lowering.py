@@ -1592,6 +1592,7 @@ class CompareMembershipLoweringMixin:
                 and not builtin_call_is_rebound(self, src)
                 and len(src.args) == 1
                 and not src.kwargs
+                and not self._has_unpacked_operands(src.args, src.kwargs)
             ):
                 return src.args[0]
             return None

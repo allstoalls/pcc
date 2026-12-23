@@ -41,7 +41,14 @@ class DynamicTypeLoweringMixin:
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
         arguments = []
+        called = None
         try:
+            if any(name == "**" for name, _value in keywords):
+                # Its name is in the error of a keyword given twice.
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                called = self._emit_slot_call_operand(expr.func, "type.callable")
+                roots.append(called)
             if packed:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -57,7 +64,8 @@ class DynamicTypeLoweringMixin:
                 roots.append(owner)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            owner = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "type.keywords")
+            owner = self._emit_slot_call_kwargs_object(
+                keywords, None, expr.span, "type.keywords", callable_root=called)
             arguments.append(owner)
             roots.append(owner)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -66,7 +74,7 @@ class DynamicTypeLoweringMixin:
                 runtime_name, tuple(arguments), result_slot=output,
                 span=expr.span,
             )
-            self._release_slot_call_roots(tuple(arguments))
+            self._release_slot_call_roots(tuple(arguments) if called is None else (called, *arguments))
             if sink is None:
                 return self._take_slot_call_root(output)
             return self.builder.load(output, name=self._fresh("type.result.current"))

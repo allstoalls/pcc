@@ -3151,6 +3151,24 @@ def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     )
 
 
+def _allocator_set_qualname(function, root) -> int:
+    """``type.__new__.__qualname__``: the type's name comes first. 0, or -1."""
+    type_name = _builtin_type_name_part(root, 0)
+    if ptr_is_null(type_name) != 0:
+        return -1
+    tail = py_str_new(cstr(".__new__"), 8)
+    qualname = null()
+    if ptr_is_null(tail) == 0:
+        qualname = py_str_concat(type_name, tail)
+        py_decref(tail)
+    py_decref(type_name)
+    if ptr_is_null(qualname) != 0:
+        return -1
+    status: int = py_obj_setattr(function, cstr("__qualname__"), qualname)
+    py_decref(qualname)
+    return status
+
+
 def _object_new_cache_fill(root, result_slot) -> None:
     """Called with the owned cache mutex, without the GC graph lock."""
     attrs = py_class_attrs_dict(root, 1)
@@ -3164,13 +3182,16 @@ def _object_new_cache_fill(root, result_slot) -> None:
             captures = _object_new_captures()
             function = null()
             if ptr_is_null(captures) == 0 and py_err_occurred() == 0:
-                if py_builtin_type_class_tag(root) == PY_TYPE_STR:
+                root_tag: int = py_builtin_type_class_tag(root)
+                if root_tag == PY_TYPE_STR:
                     function = py_func_new_bound(_str_new_entry, captures, cstr("__new__"), null())
+                elif root_tag == PY_TYPE_CLASS:
+                    function = py_func_new_bound(_type_new_entry, captures, cstr("__new__"), null())
                 else:
                     function = py_func_new_bound(_object_new_entry, captures, cstr("__new__"), null())
             py_decref(captures)
             if ptr_is_null(function) == 0:
-                if py_err_occurred() == 0:
+                if py_err_occurred() == 0 and _allocator_set_qualname(function, root) == 0:
                     descriptor = py_staticmethod_new(function)
                     if ptr_is_null(descriptor) == 0:
                         if py_err_occurred() == 0:
@@ -3248,7 +3269,8 @@ def _class_new_lookup(cls) -> c_ptr:
                     py_incref(value)
                     return _class_new_return_value(value, key)
                 j = j + 1
-            if py_builtin_type_class_tag(owner) == PY_TYPE_STR:
+            owner_tag: int = py_builtin_type_class_tag(owner)
+            if owner_tag == PY_TYPE_STR or owner_tag == PY_TYPE_CLASS:
                 py_decref(key)
                 return _object_new_cached(owner)
         i = i + 1
@@ -3939,11 +3961,36 @@ def py_type_new_from_call(args, keywords):
         py_raise_owned(py_exc_new(3, cstr("type.__new__(): not enough arguments")))
         return null()
     metatype = py_tuple_get(args, 0)
+    made = _type_new_over_operands(metatype, args, 1, keywords)
+    py_decref(metatype)
+    return made
+
+
+def _type_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """The function ``type.__new__``: the native binder made its arguments
+    into ``cls``, the tuple of the others and the dict of the keywords."""
+    if py_tuple_len(args) != 3:
+        py_raise_owned(py_exc_new(3, cstr("type.__new__(): not enough arguments")))
+        return null()
+    metatype = py_tuple_get(args, 0)
+    operands = py_tuple_get(args, 1)
+    keywords = py_tuple_get(args, 2)
+    made = _type_new_over_operands(metatype, operands, 0, keywords)
+    py_decref(keywords)
+    py_decref(operands)
+    py_decref(metatype)
+    return made
+
+
+def _type_new_over_operands(metatype, operands, first: int, keywords):
+    """``type.__new__`` for the name, bases and namespace that ``operands``
+    holds from index ``first`` on."""
+    given: int = py_tuple_len(operands) - first
     made = null()
-    if given == 4:
-        name = py_tuple_get(args, 1)
-        bases = py_tuple_get(args, 2)
-        namespace = py_tuple_get(args, 3)
+    if given == 3:
+        name = py_tuple_get(operands, first)
+        bases = py_tuple_get(operands, first + 1)
+        namespace = py_tuple_get(operands, first + 2)
         made = py_type_new_from_objects(metatype, name, bases, namespace, keywords)
         py_decref(namespace)
         py_decref(bases)
@@ -3953,13 +4000,12 @@ def py_type_new_from_call(args, keywords):
         made = py_type_new_from_objects(metatype, null(), null(), null(), null())
     else:
         count = stack_alloc(24)
-        _member_decimal(count, given - 1)
+        _member_decimal(count, given)
         parts = stack_alloc(3 * C_POINTER_SIZE)
         store_ptr(parts, 0, cstr("type.__new__() takes exactly 3 arguments ("))
         store_ptr(parts, C_POINTER_SIZE, count)
         store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" given)"))
         _super_raise_message(3, parts, 3)
-    py_decref(metatype)
     return made
 
 
@@ -6365,10 +6411,6 @@ def _object_type_name(receiver):
     return cstr("object")
 
 
-def _object_owner_name(receiver, kind: int):
-    return _member_owner_name(cstr("object"), receiver, kind)
-
-
 def _object_member_arity(receiver, name, kind: int, expected: int, given: int,
                          keywords: int) -> int:
     return _member_arity(cstr("object"), receiver, name, kind, expected, given, keywords)
@@ -7580,14 +7622,15 @@ def _container_namespace_index(m) -> int:
     return -1
 
 
-def _member_owner_name(owner, receiver, kind: int):
-    # kind 2 is a classmethod: CPython names it by its class. A method
+def _member_owner_name(owner, receiver, kind: int, held):
+    # kind 2 is a classmethod: CPython names it by its class's qualified
+    # name, which the caller releases from ``held``. A method
     # descriptor names itself ``<owner>.<name>`` when reached through the
     # instance or called unbound (through super() CPython names type(self)).
     if kind == 2 and _ptr_is_class(receiver):
-        name = load_ptr(receiver, PYCLASSOBJECT_NAME_OFFSET)
-        if ptr_is_null(name) == 0:
-            return name
+        store_ptr(held, 0, _class_qualname(receiver))
+        if ptr_is_null(load_ptr(held, 0)) == 0:
+            return py_str_utf8(load_ptr(held, 0))
     if kind == 1:
         return owner
     return _object_type_name(receiver)
@@ -7617,6 +7660,8 @@ def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
     given_text = stack_alloc(24)
     _member_decimal(expected_text, expected)
     _member_decimal(given_text, given)
+    held = stack_alloc(C_POINTER_SIZE)
+    store_ptr(held, 0, null())
     count: int = 0
     if keywords != 0:
         if kind == 0:
@@ -7625,7 +7670,7 @@ def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
             store_ptr(parts, 2 * C_POINTER_SIZE, cstr("() takes no keyword arguments"))
             count = 3
         else:
-            store_ptr(parts, 0, _member_owner_name(owner, receiver, kind))
+            store_ptr(parts, 0, _member_owner_name(owner, receiver, kind, held))
             store_ptr(parts, C_POINTER_SIZE, cstr("."))
             store_ptr(parts, 2 * C_POINTER_SIZE, name)
             store_ptr(parts, 3 * C_POINTER_SIZE, cstr("() takes no keyword arguments"))
@@ -7645,7 +7690,7 @@ def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
         store_ptr(parts, (count + 3) * C_POINTER_SIZE, given_text)
         count = count + 4
     else:
-        store_ptr(parts, 0, _member_owner_name(owner, receiver, kind))
+        store_ptr(parts, 0, _member_owner_name(owner, receiver, kind, held))
         store_ptr(parts, C_POINTER_SIZE, cstr("."))
         store_ptr(parts, 2 * C_POINTER_SIZE, name)
         if expected == 0:
@@ -7656,6 +7701,8 @@ def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
         store_ptr(parts, 5 * C_POINTER_SIZE, cstr(" given)"))
         count = 6
     _super_raise_message(3, parts, count)
+    if ptr_is_null(load_ptr(held, 0)) == 0:
+        py_decref(load_ptr(held, 0))
     return -1
 
 
@@ -10901,6 +10948,7 @@ py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
 py_set_freeze_unpublished = extern("py_set_freeze_unpublished", (c_ptr,), c_ptr)
 py_str_join = extern("py_str_join", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 
 
 def _abc_text(text):
