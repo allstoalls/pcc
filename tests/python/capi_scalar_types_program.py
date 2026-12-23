@@ -1,6 +1,6 @@
 import math
 
-from scalarprobe import Complex, Double, Pair, Whole, rich_compare, rich_compare_bool
+from scalarprobe import Complex, Double, Letters, Measure, Pair, Whole, rich_compare, rich_compare_bool
 
 
 def attempt(action, *args):
@@ -48,6 +48,16 @@ print(number + 1, 1.0 + number, 1 + number)
 # complex takes such a float by its value, before the type is asked.
 print(1j + number, type(1j + number).__name__, 1j - number, 1j * number, 1j / number, 1j ** number)
 print(1j == number, 2.25 + 0j == number, 1j != number, attempt(lambda: 1j < number))
+
+# The numbers of a second base do not reach a type below str.
+measure, letters = Measure(), Letters("text")
+print(abs(measure), float(measure), math.sqrt(measure), attempt(math.trunc, measure))
+print(letters, len(letters), letters.upper(), [base.__name__ for base in Letters.__mro__])
+for action in (abs, float, math.sqrt, math.floor, math.isnan, math.trunc, math.factorial, round, lambda o: -o,
+               lambda o: [1][o], lambda o: "ab"[o], lambda o: (1,)[o], lambda o: [1][o:], lambda o: 1 + o,
+               lambda o: range(o), lambda o: math.pow(o, 2), lambda o: math.gcd(o, 2)):
+    print(attempt(action, letters))
+print(attempt(math.sqrt, low), attempt(math.trunc, low))
 
 value = Complex(1.5, -2)
 print(value, value.real, value.imag, value.conjugate(), complex(value), type(complex(value)).__name__)
