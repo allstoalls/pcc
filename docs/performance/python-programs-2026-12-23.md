@@ -49,6 +49,24 @@ short strings and binary operations became faster. The CPU ratio was 1.74 for
 `closure_heavy`. The two measurements did not alternate, so small differences
 between them mean little.
 
+An alternating comparison of the two compilers followed: `5e0166d8c`, before
+the change, against `932580023`, after it. Each program ran five pairs, on a
+machine that was also busy with other builds.
+
+| Program | Instructions | CPU time | Pairs that agree |
+|---|---:|---:|---:|
+| `closure_heavy` | -62.8% | -64.4% | 5 of 5 |
+| `strings` | -15.6% | -15.6% | 5 of 5 |
+| `dict_heavy` | -11.2% | -8.5% | 5 of 5 |
+| `objects` | -7.0% | -7.6% | 5 of 5 |
+
+`startup`, `typed_loop`, `floats` and `function_calls` stayed within the noise,
+which a second build of the older compiler measured. Of the runtime primitives,
+a call of a function held in a variable became 4.4 times as fast. Opening and
+closing a virtual-thread scope measured 7% slower in every pair; that machine
+was too busy to tell whether it is real. The server comparison was inconclusive
+for the same reason.
+
 The [June 2026 comparison](pcc1-vs-cpython.md) used an older, single-threaded
 runtime. Its dictionary and closure programs ran for 0.02 to 0.04 seconds on
 CPython, so they mostly compared startup time. Do not compare its ratios with
