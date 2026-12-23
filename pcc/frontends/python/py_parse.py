@@ -710,6 +710,7 @@ class Parser:
         # The names in _SELF_MATCHING_TYPES that a parameter has taken.
         self._builtin_parameters: list = []
         self._with_counter = 0
+        self._star_counter = 0
         # Entered while parsing single-line suites produced by
         # ``_parse_block`` (for example ``if x: a(); b()``). In this
         # mode, semicolons stay available for the block parser to consume
@@ -1954,8 +1955,16 @@ class Parser:
         handlers: list = []
         else_body: list = []
         finally_body: list = []
+        star = False
         while self._peek().kind == TK_KEYWORD and self._peek().text == "except":
-            self._advance()
+            except_line = self._advance().line
+            is_star = bool(self._accept(TK_OP, "*"))
+            if handlers and is_star != star:
+                raise ParseError(
+                    f"{self.filename}:{except_line}: cannot have both 'except' and "
+                    "'except*' on the same 'try'"
+                )
+            star = is_star
             exc_type = None
             as_name = None
             if self._peek().kind != TK_OP or self._peek().text != ":":
@@ -1970,6 +1979,10 @@ class Parser:
                 if self._accept(TK_KEYWORD, "as"):
                     as_tok = self._expect(TK_NAME)
                     as_name = as_tok.text
+            elif star:
+                raise ParseError(
+                    f"{self.filename}:{except_line}: expected one or more exception types"
+                )
             self._expect(TK_OP, ":")
             handlers.append((exc_type, as_name, self._parse_block()))
         if self._peek().kind == TK_KEYWORD and self._peek().text == "else":
@@ -1980,6 +1993,17 @@ class Parser:
             self._advance()
             self._expect(TK_OP, ":")
             finally_body = self._parse_block()
+        if star:
+            from pcc.frontends.python.except_star import except_star_handlers, leaves_block
+
+            for handler in handlers:
+                if leaves_block(handler[2]):
+                    raise ParseError(
+                        f"{self.filename}:{kw.line}: 'break', 'continue' and 'return' "
+                        "cannot appear in an except* block"
+                    )
+            handlers = except_star_handlers(handlers, kw.line, self._star_counter)
+            self._star_counter += 1
         return _Try(
             body=body,
             handlers=handlers,

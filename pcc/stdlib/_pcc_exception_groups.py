@@ -1,0 +1,288 @@
+"""BaseExceptionGroup, ExceptionGroup and the run-time part of ``except*``.
+
+CPython writes these in C (PEP 654). The compiler imports the two classes into
+a module that names them, and turns an ``except*`` statement into ordinary
+statements around an ``ExceptStar``.
+"""
+from __future__ import annotations
+
+from types import GenericAlias as _GenericAlias
+
+from pcc.extern import c_obj, c_void, extern
+
+_set_handled = extern("py_handled_context_set", (c_obj,), c_void)
+
+
+def _is_sequence(value):
+    """What C's PySequence_Check answers: indexable, and not a dict."""
+    return hasattr(type(value), "__getitem__") and not isinstance(value, dict)
+
+
+def _is_exception_class(value):
+    return isinstance(value, type) and issubclass(value, BaseException)
+
+
+def _matcher(condition):
+    """The test ``split`` and ``subgroup`` apply to each exception."""
+    if _is_exception_class(condition):
+        return lambda exc: isinstance(exc, condition)
+    if isinstance(condition, tuple):
+        for item in condition:
+            if not _is_exception_class(item):
+                break
+        else:
+            return lambda exc: isinstance(exc, condition)
+    elif callable(condition) and not isinstance(condition, type):
+        return condition
+    raise TypeError("expected an exception type, a tuple of exception types, "
+                    "or a callable (other than a class)")
+
+
+def _subset(group, exceptions):
+    """The group ``group`` derives for some of its exceptions, or None."""
+    if not exceptions:
+        return None
+    result = group.derive(exceptions)
+    if not isinstance(result, BaseExceptionGroup):
+        raise TypeError("derive must return an instance of BaseExceptionGroup")
+    result.__traceback__ = group.__traceback__
+    result.__context__ = group.__context__
+    result.__cause__ = group.__cause__
+    notes = getattr(group, "__notes__", None)
+    if _is_sequence(notes):
+        # Each part has its own list, so a note added to one stays there.
+        result.__notes__ = list(notes)
+    return result
+
+
+def _split(exc, matches, with_rest):
+    """The part of ``exc`` that ``matches`` accepts, and the rest."""
+    if matches(exc):
+        return exc, None
+    if not isinstance(exc, BaseExceptionGroup):
+        return None, exc
+    matched = []
+    rest = []
+    for item in exc.exceptions:
+        accepted, other = _split(item, matches, with_rest)
+        if accepted is not None:
+            matched.append(accepted)
+        if with_rest and other is not None:
+            rest.append(other)
+    return _subset(exc, matched), _subset(exc, rest)
+
+
+class BaseExceptionGroup(BaseException):
+    """A combination of multiple unrelated exceptions."""
+
+    __module__ = "builtins"
+
+    def __new__(cls, *args, **kwargs):
+        if len(args) != 2:
+            raise TypeError("BaseExceptionGroup.__new__() takes exactly 2 arguments "
+                            f"({len(args)} given)")
+        message, exceptions = args
+        if not isinstance(message, str):
+            raise TypeError("BaseExceptionGroup.__new__() argument 1 must be str, "
+                            f"not {type(message).__name__}")
+        if not _is_sequence(exceptions):
+            raise TypeError("second argument (exceptions) must be a sequence")
+        items = tuple(exceptions)
+        if not items:
+            raise ValueError("second argument (exceptions) must be a non-empty sequence")
+        only_exceptions = True
+        for index, item in enumerate(items):
+            if not isinstance(item, BaseException):
+                raise ValueError(f"Item {index} of second argument (exceptions) is not an exception")
+            if not isinstance(item, Exception):
+                only_exceptions = False
+        if cls is BaseExceptionGroup:
+            if only_exceptions:
+                cls = ExceptionGroup
+        elif not only_exceptions and issubclass(cls, Exception):
+            if cls is ExceptionGroup:
+                raise TypeError("Cannot nest BaseExceptions in an ExceptionGroup")
+            raise TypeError(f"Cannot nest BaseExceptions in {cls.__name__!r}")
+        self = BaseException.__new__(cls, message, exceptions)
+        self._message = message
+        self._exceptions = items
+        # The caller can change its own sequence later.
+        self._shown = None if isinstance(exceptions, (list, tuple)) else repr(exceptions)
+        return self
+
+    def __init__(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError(f"{type(self).__name__}() takes no keyword arguments")
+        BaseException.__init__(self, *args)
+
+    @property
+    def message(self):
+        """exception message"""
+        return self._message
+
+    @message.setter
+    def message(self, value):
+        raise AttributeError("readonly attribute")
+
+    @property
+    def exceptions(self):
+        """nested exceptions"""
+        return self._exceptions
+
+    @exceptions.setter
+    def exceptions(self, value):
+        raise AttributeError("readonly attribute")
+
+    def __str__(self):
+        count = len(self._exceptions)
+        return f"{self._message} ({count} sub-exception{'s' if count > 1 else ''})"
+
+    def __repr__(self):
+        shown = self._shown
+        if shown is None:
+            args = self.args
+            if len(args) == 2 and isinstance(args[1], list):
+                shown = repr(list(self._exceptions))
+            else:
+                shown = repr(self._exceptions)
+        return f"{type(self).__name__}({self._message!r}, {shown})"
+
+    def derive(self, *args):
+        if len(args) != 1:
+            raise TypeError("BaseExceptionGroup.derive() takes exactly one argument "
+                            f"({len(args)} given)")
+        return BaseExceptionGroup(self._message, args[0])
+
+    def split(self, *args):
+        if len(args) != 1:
+            raise TypeError("BaseExceptionGroup.split() takes exactly one argument "
+                            f"({len(args)} given)")
+        return _split(self, _matcher(args[0]), True)
+
+    def subgroup(self, *args):
+        if len(args) != 1:
+            raise TypeError("BaseExceptionGroup.subgroup() takes exactly one argument "
+                            f"({len(args)} given)")
+        return _split(self, _matcher(args[0]), False)[0]
+
+    @classmethod
+    def __class_getitem__(cls, item, /):
+        """Exception groups are generic over the type of their contained exceptions"""
+        return _GenericAlias(cls, item)
+
+
+class ExceptionGroup(BaseExceptionGroup, Exception):
+    __module__ = "builtins"
+
+
+# --- except* -------------------------------------------------------------------
+
+def _check_star_type(kind):
+    for item in kind if isinstance(kind, tuple) else (kind,):
+        if not _is_exception_class(item):
+            raise TypeError("catching classes that do not inherit from "
+                            "BaseException is not allowed")
+    for item in kind if isinstance(kind, tuple) else (kind,):
+        if issubclass(item, BaseExceptionGroup):
+            raise TypeError("catching ExceptionGroup with except* is not allowed. "
+                            "Use except instead.")
+
+
+def _leaf_ids(exc, found):
+    if isinstance(exc, BaseExceptionGroup):
+        for item in exc.exceptions:
+            _leaf_ids(item, found)
+    else:
+        found.add(id(exc))
+
+
+def _same_metadata(first, second):
+    return (getattr(first, "__notes__", None) is getattr(second, "__notes__", None)
+            and first.__traceback__ is second.__traceback__
+            and first.__cause__ is second.__cause__
+            and first.__context__ is second.__context__)
+
+
+class ExceptStar:
+    """One execution of an ``except*`` statement's handlers.
+
+    ``match`` selects what a clause handles and makes it the exception being
+    handled; ``leave`` ends the clause. ``finish`` combines what the clauses
+    raised with what none of them handled, makes that the exception being
+    handled for a bare ``raise``, and returns whether there is any.
+    """
+
+    def __init__(self, exc):
+        self.original = exc
+        self.rest = exc
+        self.raised = []
+        self.matched = None
+
+    def match(self, kind):
+        _check_star_type(kind)
+        rest = self.rest
+        matched = None
+        if rest is None:
+            return False
+        if isinstance(rest, kind):
+            matched = rest
+            self.rest = None
+            if not isinstance(rest, BaseExceptionGroup):
+                matched = BaseExceptionGroup("", (rest,))
+        elif isinstance(rest, BaseExceptionGroup):
+            pair = rest.split(kind)
+            if not isinstance(pair, tuple):
+                raise TypeError(f"{type(rest).__name__}.split must return a tuple, "
+                                f"not {type(pair).__name__}")
+            if len(pair) < 2:
+                raise TypeError(f"{type(rest).__name__}.split must return a 2-tuple, "
+                                f"got tuple of size {len(pair)}")
+            matched = pair[0]
+            self.rest = pair[1]
+        if matched is None:
+            return False
+        self.matched = matched
+        _set_handled(matched)
+        return True
+
+    def add(self, exc):
+        self.raised.append(exc)
+
+    def leave(self):
+        self.matched = None
+        _set_handled(self.original)
+
+    def finish(self):
+        result = self._remaining()
+        self.rest = None
+        self.raised = []
+        if result is None:
+            return False
+        _set_handled(result)
+        return True
+
+    def _remaining(self):
+        original = self.original
+        found = self.raised
+        if self.rest is not None:
+            found.append(self.rest)
+        if not found:
+            return None
+        if not isinstance(original, BaseExceptionGroup):
+            # A lone exception, wrapped for its clause: only one clause can
+            # have run, so there is at most one exception to raise.
+            return found[0]
+        raised = []
+        reraised = set()
+        for exc in found:
+            if _same_metadata(exc, original):
+                _leaf_ids(exc, reraised)
+            else:
+                raised.append(exc)
+        if reraised:
+            kept = _split(original, lambda exc: id(exc) in reraised, False)[0]
+            if kept is not None:
+                raised.append(kept)
+        if len(raised) == 1:
+            return raised[0]
+        return BaseExceptionGroup("", raised) if raised else None
