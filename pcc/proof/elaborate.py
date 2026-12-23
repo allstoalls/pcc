@@ -273,6 +273,7 @@ class MetaStore:
         self.level_equations = []  # (left, right) not decided yet
         self.level_bounds = []  # (left, right) with left <= right, not decided yet
         self.typings = []  # (context, value, type) that must agree on levels
+        self.bound_from = None  # the first variable bound inside the expression
 
     def fresh_level(self):
         self.levels.append(None)
@@ -1044,6 +1045,24 @@ class Elaborator:
             f"but {self.show_value(local, expected)} is required",
         )
 
+    def settled_context(self, local):
+        """The context with every unknown in it replaced by what was found.
+
+        The kernel reads the types of variables and knows no unknowns.  The
+        answer is ``None`` while the type of one still has some.
+        """
+        first = self.metas.bound_from
+        if first is None or first >= local.depth:
+            return local.ctx
+        machine = self.machine(local)
+        types = list(local.ctx.types)
+        for level in range(first, local.depth):
+            term = map_levels(machine.quote(types[level], level), self.metas.level)
+            if self.has_unknowns(term):
+                return None
+            types[level] = machine.evaluate(term, tuple(map(var, range(level))))
+        return Context(local.ctx.names, tuple(types), local.ctx.defs)
+
     def solve_levels(self, line):
         """Find every unknown level of the current expression."""
         waiting = self.metas.typings
@@ -1062,13 +1081,17 @@ class Elaborator:
                     # Unknown levels inside it are found from their own typings.
                     remaining.append(item)
                     continue
-                progress = True
                 kind = machine.force_type(type_value)
                 if self.has_metas(machine, kind, local.depth):
                     # What the value is decides the universe it lives in.
-                    found = self.kernel.infer(local.ctx, term)
+                    ctx = self.settled_context(local)
+                    if ctx is None:
+                        remaining.append(item)
+                        continue
+                    found = self.kernel.infer(ctx, term)
                     if not self.fits(machine, found, kind, local.depth):
                         self.mismatch(local, found, kind, line, "this argument")
+                progress = True
             waiting = remaining
             if waiting and not progress:
                 # The least levels so far decide the types that contain them.
@@ -1221,6 +1244,12 @@ class Elaborator:
             )
         return term
 
+    def bind(self, local, name, type_value):
+        """``local`` with a variable that the current expression binds."""
+        first = self.metas.bound_from
+        self.metas.bound_from = local.depth if first is None else min(first, local.depth)
+        return local.push(name, type_value)
+
     def resolved(self, local, term, first):
         """``term`` with the solutions of the unknowns from ``first`` on.
 
@@ -1348,7 +1377,7 @@ class Elaborator:
                 # The kernel reads the context too, and it knows no unknowns.
                 domain = map_levels(domain, self.metas.level)
                 parameter = machine.evaluate(domain, local.env)
-            inner = local.push(e.params[0], parameter)
+            inner = self.bind(local, e.params[0], parameter)
             body = self.check(
                 inner, e.body, machine.apply_closure(function_type.closure, var(level))
             )
@@ -1663,7 +1692,7 @@ class Elaborator:
                 self.fail(e.line, "a dependent function type is written Pi[A, lambda x: B]")
             domain, domain_level = self.type_expression(local, args[0])
             parameter = args[1].params[0]
-            inner = local.push(parameter, machine.evaluate(domain, local.env))
+            inner = self.bind(local, parameter, machine.evaluate(domain, local.env))
             first = len(self.metas.solutions)
             codomain, codomain_level = self.type_expression(inner, args[1].body)
             codomain = self.resolved(inner, codomain, first)

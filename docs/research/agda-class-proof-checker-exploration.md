@@ -546,7 +546,9 @@ What is not covered:
 - The kernel also equates a function with its expansion `x -> f(x)` and a
   record with its constructor applied to its fields. The proved rules leave
   both out, and a test shows the difference for functions.
-- Inductive families, case trees, level parameters and numerals have no proof yet.
+- These rules leave out inductive families, case trees, level parameters and
+  numerals. What is proved about them stands in the next sections, apart from
+  these rules.
 - That reduction of typed terms ends is not proved, so consistency is not
   either: a proof of falsity would have to be a term that reduces for ever.
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
@@ -562,6 +564,35 @@ the order on arguments is transitive and well founded. What remains to be truste
 is that the kernel reads the calls and the relation between arguments correctly.
 `tests/proof/test_terminate.py` states the theorem again, sees five wrong checks
 refused, and compares the answers with the usual form of the principle.
+
+### Which cases a match has, proved
+
+A match must cover every constructor whose indices can agree with those of the
+value. `pcc/proof/rules_unify.py` settles such equations as the kernel does.
+Values are finite trees there, and a function application may stand for any tree
+that depends only on its arguments. It is proved that
+
+- an answer of "no solution" means that there is none, so a left-out case can
+  never arise;
+- a solution says exactly what the equations say, and brings in no variable that
+  they do not mention;
+- whatever the remaining variables are, the solved ones can be given values that
+  fit, and every solution arises in this way.
+
+Types play no part, so the kernel's restriction on equations between equal things
+is not covered. `tests/proof/test_unify.py` compares the answers with those of
+the kernel on random equations.
+
+### Why strictly positive declarations are safe, proved
+
+`pcc/proof/rules_positive.py` lists the ways in which a family may occur in its
+own constructors: as a field, under a function, next to or after other fields,
+and inside another family that uses it in these ways. Each gives a shape with
+places for members, at every universe level, and the two forms are translated
+into each other. One family, `Made`, then stands for every such declaration, with
+its constructor, matching and induction. A group of families is one family whose
+index says which member is meant. The step from the kernel's syntax to this list
+is made by reading the rule, not by a proof.
 
 ### The checker as a native program
 

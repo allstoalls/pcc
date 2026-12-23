@@ -145,3 +145,26 @@ class Under[A: Type, Less: Fn[A, A, Type], x: A](Reach[A, Less, x]):
 def nothing_less(x: Nat) -> Reach[Nat, lambda y: lambda z: Empty, x]:
     return Under(lambda y: lambda less: Under(lambda z: lambda more: absurd(more)))
 """)
+
+
+def test_levels_found_inside_the_type_of_a_bound_variable(tmp_path):
+    """The kernel used to be asked about a variable whose type had an open level."""
+    check(tmp_path, """
+from pcc.proof.runtime import Level
+
+class Box[u: Level, I: Type[u]](Data):
+    pass
+
+@dataclass(frozen=True)
+class IsBox[u: Level, I: Type[u]](Box[I]):
+    S: Type[u]
+    P: Fn[S, Type[u]]
+
+def first[u: Level, A: Type[u], B: Fn[A, Type[u]]](x: Exists[A, B]) -> A:
+    match x:
+        case Pair(a, _):
+            return a
+
+def both[u: Level, I: Type[u]](b: Box[I], c: Box[I]) -> Box[I]:
+    return IsBox(Exists[b.S, lambda _: c.S], lambda s: b.P(first(s)))
+""")
