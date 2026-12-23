@@ -16,6 +16,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_LIST,
     PY_TYPE_CLASS,
     PY_TYPE_COMPLEX,
     PY_TYPE_DICT,
@@ -113,6 +114,8 @@ py_int_from_f64_exact = extern("py_int_from_f64_exact", (c_double,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
+py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
+py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -2643,8 +2646,27 @@ def _percent_release_argument_slots(slots: c_ptr, cursor: c_ptr) -> None:
     store_i64(cursor, _ARG_OWNED, 0)
 
 
-def _percent_mapping_argument_slots(slots: c_ptr, data: c_ptr,
-                                    key_start: int, key_length: int, bytes_key: int) -> int:
+def _percent_takes_keys(arguments, bytes_mode: int) -> int:
+    """What ``format % arguments`` reads ``%(key)s`` from: 1 a dict, 2 another
+    object with items (PyMapping_Check, but no tuple and no text), else 0."""
+    if ptr_is_null(arguments) != 0 or is_tagged_int(arguments) != 0:
+        return 0
+    tag: int = _type_of(arguments)
+    if tag == PY_TYPE_DICT:
+        return 1
+    if tag == PY_TYPE_LIST:
+        return 2
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        return 2 if bytes_mode == 0 else 0
+    if tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR or ptr_is_null(py_str_payload(arguments)) == 0:
+        return 0
+    if bytes_mode != 0 and ptr_is_null(py_bytes_payload(arguments)) == 0:
+        return 0
+    return 2 if py_obj_special_present(arguments, cstr("__getitem__")) != 0 else 0
+
+
+def _percent_mapping_argument_slots(slots: c_ptr, data: c_ptr, key_start: int,
+                                    key_length: int, bytes_key: int, kind: int) -> int:
     key_slot = ptr_add(slots, _PERCENT_TEMP * C_POINTER_SIZE)
     if bytes_key != 0:
         store_ptr(key_slot, 0, py_bytes_new(ptr_add(data, key_start), key_length))
@@ -2652,6 +2674,11 @@ def _percent_mapping_argument_slots(slots: c_ptr, data: c_ptr,
         store_ptr(key_slot, 0, py_str_new(ptr_add(data, key_start), key_length))
     if ptr_is_null(load_ptr(key_slot, 0)) != 0:
         return -1
+    if kind != 1:
+        store_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE, py_obj_getitem(
+            load_ptr(slots, _PERCENT_INPUT * C_POINTER_SIZE), load_ptr(key_slot, 0)))
+        _percent_drop(slots, _PERCENT_TEMP)
+        return -1 if ptr_is_null(load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)) != 0 else 0
     # An empty registered owner supplies the old silent-NULL miss default.
     # The actual dict probe publishes its protected value directly to ARGUMENT.
     status: int = py_dict_get_default_slots(
@@ -3296,9 +3323,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
         offset = offset + 8
     spec = stack_alloc(24)
     arguments_tag: int = _type_of(arguments)
-    is_mapping: int = 0
-    if arguments_tag == PY_TYPE_DICT:
-        is_mapping = 1
+    is_mapping: int = _percent_takes_keys(arguments, bytes_mode)
     if arguments_tag == PY_TYPE_TUPLE:
         store_i64(cursor, _ARG_TUPLE, 1)
     used_key: int = 0
@@ -3344,7 +3369,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
                 failed = 1
                 break
             if _percent_mapping_argument_slots(
-                    slots, data, key_start, scan - 1 - key_start, bytes_mode) != 0:
+                    slots, data, key_start, scan - 1 - key_start, bytes_mode, is_mapping) != 0:
                 failed = 1
                 break
             argument = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
