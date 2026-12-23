@@ -45,10 +45,11 @@ from pcc.unsafe import (
 
 
 # Waiter nodes reuse the existing raw layout and bounded pool:
-# rooted-object@0, next@8, root-handle@16, state@24 (32 bytes).
+# rooted-object@0, next@8, root-handle@16, state@24, lock-depth@32 (40 bytes).
 # State 0 is an untimed vthread, 1 a pooled node, -1/-2 a native pending/
 # notified waiter. Timed states encode a deadline in us: +deadline+2 for a
-# vthread, -deadline-3 for a native waiter.
+# vthread, -deadline-3 for a native waiter. A vthread waiting on a Condition
+# keeps the depth to restore on its lock; notify makes that depth negative.
 # The per-object mutex protects each FIFO; this small independent mutex protects
 # the shared freelist across objects/carriers.  Both are machine primitives,
 # while allocation, rooting, queue policy and lifecycle remain pcc-Python owned.
@@ -117,6 +118,7 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
@@ -173,6 +175,7 @@ def _waiter_clear(node) -> None:
     store_ptr(node, 8, null())
     store_ptr(node, 16, null())
     store_i64(node, 24, 0)
+    store_i64(node, 32, 0)
 
 
 def _waiter_alloc():
@@ -195,7 +198,7 @@ def _waiter_alloc():
             pcc_vthread_waiter_pool_note_cached(count)
         pcc_mutex_unlock(mutex)
     if ptr_is_null(node):
-        node = malloc(32)
+        node = malloc(40)
         if ptr_is_null(node) == 0:
             pcc_vthread_waiter_pool_note_allocation()
     _waiter_clear(node)
@@ -596,34 +599,95 @@ def _condition_deadline(timeout) -> int:
     return deadline
 
 
+def _lock_is_owned(lock) -> int:
+    """Whether the running code holds ``lock``, as CPython's
+    Condition._is_owned: a plain Lock has no owner, so held is enough."""
+    m = load_ptr(lock, 16)
+    if pcc_mutex_lock(m) != 0:
+        return -1
+    owned: int = 0
+    if load_i64(lock, 32) != 0:
+        if load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_THREAD_RLOCK:
+            owned = 1
+        elif load_i64(lock, 24) == _owner_identity():
+            owned = 1
+    if pcc_mutex_unlock(m) != 0:
+        return -1
+    return owned
+
+
+def _lock_release_save(lock) -> int:
+    """Release a held ``lock`` however often its owner entered it. Returns
+    the depth _lock_acquire_restore needs, or -1 on failure."""
+    if load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_THREAD_RLOCK:
+        return 1 if py_threading_lock_release(lock) == 0 else -1
+    m = load_ptr(lock, 16)
+    if pcc_mutex_lock(m) != 0:
+        return -1
+    depth: int = load_i64(lock, 32)
+    store_i64(lock, 32, 1)
+    if pcc_mutex_unlock(m) != 0:
+        return -1
+    return depth if py_threading_rlock_release(lock) == 0 else -1
+
+
+def _lock_restore_depth(lock, depth: int) -> int:
+    """Give a ``lock`` its owner entered once the depth it had before."""
+    if depth > 1 and load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_THREAD_RLOCK:
+        m = load_ptr(lock, 16)
+        if pcc_mutex_lock(m) != 0:
+            return -1
+        store_i64(lock, 32, depth)
+        return pcc_mutex_unlock(m)
+    return 0
+
+
+def _lock_acquire_restore(lock, depth: int) -> int:
+    if _condition_lock_acquire(lock) != 0:
+        return -1
+    return _lock_restore_depth(lock, depth)
+
+
+def _condition_lock_acquire(lock) -> int:
+    if load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_THREAD_RLOCK:
+        return _rlock_acquire_until(lock, -1)
+    return _lock_acquire_until(lock, -1)
+
+
 def _condition_native_wait(cond_root, deadline: int) -> int:
     state: int = -1 if deadline < 0 else 0 - deadline - 3
+    cond = pcc_gc_load_ptr(null(), cond_root)
+    lock = load_ptr(cond, 48)
+    guard = load_ptr(cond, 16)
+    if pcc_mutex_lock(guard) != 0:
+        return -1
     node = _condition_enqueue(cond_root, null(), state)
     if ptr_is_null(node):
+        pcc_mutex_unlock(guard)
         return -1
-    result: int = 0
-    if deadline >= 0 and pcc_runtime_monotonic_us() >= deadline:
-        # A wait that tries once still releases and reacquires the lock.
-        cond = pcc_gc_load_ptr(null(), node)
-        mutex = load_ptr(cond, 16)
-        pcc_mutex_unlock(mutex)
-        if pcc_mutex_lock(mutex) != 0:
-            # A broken platform mutex cannot protect a queue mutation. Keep
-            # its registered token alive rather than racing notify/recycling.
-            return -1
+    # notify needs the lock and then the guard, so it finds this waiter.
+    depth: int = _lock_release_save(lock)
+    result: int = 0 if depth > 0 else -1
     while load_i64(node, 24) != -2 and result == 0:
         if deadline >= 0 and pcc_runtime_monotonic_us() >= deadline:
             result = 2
         else:
-            # notify marks this node under the Condition's mutex and then
-            # broadcasts, so the wait cannot miss it; the node's root heals
-            # the receiver while its unmanaged mutex and cond stay put.
+            # notify marks this node under the guard and then broadcasts, so
+            # the wait cannot miss it; the node's root heals the receiver
+            # while its unmanaged mutex and cond stay put.
             cond = pcc_gc_load_ptr(null(), node)
             if _wait_until(load_ptr(cond, 24), load_ptr(cond, 16), deadline) < 0:
+                # A broken platform mutex cannot protect a queue mutation. Keep
+                # the registered token alive rather than racing notify.
+                _lock_acquire_restore(lock, depth)
                 return -1
     cond = pcc_gc_load_ptr(null(), node)
     _condition_unlink(cond, node)
     _condition_retire(node)
+    if pcc_mutex_unlock(guard) != 0:
+        result = -1
+    if depth > 0 and _lock_acquire_restore(lock, depth) != 0:
+        result = -1
     return result
 
 
@@ -645,15 +709,58 @@ def _condition_vm_park(vthread, deadline: int) -> int:
     return py_virtual_thread_sleep(vthread, delay)
 
 
+def _condition_require_owned(cond, message) -> int:
+    """0 when the running code holds the lock of ``cond``, else -1 with
+    RuntimeError(``message``) raised."""
+    owned: int = _lock_is_owned(load_ptr(cond, 48))
+    if owned == 0:
+        py_raise_owned(py_exc_new(7, message))
+    return 0 if owned > 0 else -1
+
+
+def _condition_vm_wait(cond_root, vthread, deadline: int) -> int:
+    """Park ``vthread``, which holds the lock of the condition: 1 parked,
+    with the lock released, -1 failure, with the lock held."""
+    cond = pcc_gc_load_ptr(null(), cond_root)
+    guard = load_ptr(cond, 16)
+    if pcc_mutex_lock(guard) != 0:
+        return -1
+    result: int = -1
+    state: int = 0 if deadline < 0 else deadline + 2
+    node = _condition_enqueue(cond_root, ptr_add(cond_root, 16), state)
+    if ptr_is_null(node) == 0:
+        cond = pcc_gc_load_ptr(null(), cond_root)
+        if _condition_vm_park(vthread, deadline) == 0:
+            depth: int = _lock_release_save(load_ptr(cond, 48))
+            if depth > 0:
+                store_i64(node, 32, depth)
+                result = 1
+        if result != 1:
+            _condition_unlink(cond, node)
+            _condition_retire(node)
+    if pcc_mutex_unlock(guard) != 0:
+        result = -1
+    return result
+
+
 def _condition_wait(cond, timeout, allow_vthread: int) -> int:
+    return _condition_wait_until(cond, timeout, -3, allow_vthread)
+
+
+def _condition_wait_until(cond, timeout, deadline: int, allow_vthread: int) -> int:
+    """Wait until ``deadline``, which -3 takes from the ``timeout`` object:
+    0 notified, 1 parked, 2 timed out, -1 failure."""
     if ptr_is_null(cond) or is_tagged_int(cond):
+        return -1
+    if _condition_require_owned(cond, cstr("cannot wait on un-acquired lock")) != 0:
         return -1
     cond_root = stack_alloc(24)
     memset(cond_root, 0, 24)
     store_ptr(cond_root, 0, cond)
     store_ptr(cond_root, 8, timeout)
     pcc_gc_frame_enter(global_addr("pcc_threading_condition_borrowed_frame_map"), cond_root)
-    deadline: int = _condition_deadline(pcc_gc_load_ptr(null(), ptr_add(cond_root, 8)))
+    if deadline == -3:
+        deadline = _condition_deadline(pcc_gc_load_ptr(null(), ptr_add(cond_root, 8)))
     result: int = -1
     if deadline != -2:
         vthread = _current_vthread() if allow_vthread != 0 else null()
@@ -667,23 +774,14 @@ def _condition_wait(cond, timeout, allow_vthread: int) -> int:
                 py_virtual_thread_pin_leave(pinned)
                 py_decref_extern(pinned)
         elif deadline >= 0 and deadline <= pcc_runtime_monotonic_us():
-            # A nonblocking wait still releases/restores the primitive.
-            cond = pcc_gc_load_ptr(null(), cond_root)
-            mutex = load_ptr(cond, 16)
-            pcc_mutex_unlock(mutex)
+            # A nonblocking wait still releases/restores the lock.
+            lock = load_ptr(pcc_gc_load_ptr(null(), cond_root), 48)
+            depth: int = _lock_release_save(lock)
             pcc_thread_safepoint()
-            result = 2 if pcc_mutex_lock(mutex) == 0 else -1
+            if depth > 0 and _lock_acquire_restore(lock, depth) == 0:
+                result = 2
         else:
-            state: int = 0 if deadline < 0 else deadline + 2
-            node = _condition_enqueue(cond_root, ptr_add(cond_root, 16), state)
-            if ptr_is_null(node) == 0:
-                rc: int = _condition_vm_park(vthread, deadline)
-                cond = pcc_gc_load_ptr(null(), cond_root)
-                if rc == 0 and pcc_mutex_unlock(load_ptr(cond, 16)) == 0:
-                    result = 1
-                else:
-                    _condition_unlink(cond, node)
-                    _condition_retire(node)
+            result = _condition_vm_wait(cond_root, vthread, deadline)
         if ptr_is_null(vthread) == 0:
             store_ptr(cond_root, 16, null())
             py_decref_extern(vthread)
@@ -701,15 +799,20 @@ def _condition_wake_one(cond) -> int:
             # Do not spend a notification on an already elapsed wait.
             node = after
             continue
-        _condition_unlink(cond, node)
+        if state >= 0 and load_i64(node, 32) < 0:
+            # Notified before; its task has yet to resume and retire it.
+            node = after
+            continue
         if state < 0:
+            _condition_unlink(cond, node)
             # The waiter can inspect its own still-rooted token outside the
             # primitive. Release/acquire publication cannot lose a notify.
             atomic_store_i64(node, 24, -2, "release")
             return 1 if pcc_cond_broadcast(load_ptr(cond, 24)) == 0 else -1
+        # The node keeps the depth of the task's lock until it resumes.
+        store_i64(node, 32, 0 - load_i64(node, 32))
         vthread = pcc_gc_load_ptr(null(), node)
         py_incref_extern(vthread)
-        _condition_retire(node)
         if ptr_is_null(vthread) == 0:
             result: int = py_virtual_thread_unpark(vthread)
             py_decref_extern(vthread)
@@ -1227,25 +1330,38 @@ def py_dealloc_thread_event(event) -> None:
     pcc_gc_free_object_memory(event)
 
 
+# Condition: header, guard mutex@16, cond@24, waiter FIFO head@32/tail@40 and
+# the owned Lock or RLock the program holds around wait and notify@48 (56
+# bytes). The guard protects only the FIFO. Code that takes both holds the
+# lock first; a waiter enqueues under the guard before it releases the lock.
+
+
 @c_abi_export("py_threading_condition_new")
 def py_threading_condition_new(lock):
-    # Condition owns its mutex in the current native threading ABI.  The lock
-    # argument is accepted for Python surface parity and intentionally ignored,
-    # matching the C oracle until shared-lock Conditions are implemented.
-    o = _alloc_obj(PY_TYPE_THREAD_CONDITION, 48)
-    if ptr_is_null(o):
-        return o
+    if _is_none_or_omitted(lock) != 0:
+        lock = py_threading_rlock_new()
+        if ptr_is_null(lock):
+            return null()
+    elif _is_lock_object(lock) != 0:
+        py_incref_extern(lock)
+    else:
+        py_raise_owned(py_exc_new(11, cstr("threading.Condition supports only the locks of threading.Lock and threading.RLock")))
+        return null()
+    o = _alloc_obj(PY_TYPE_THREAD_CONDITION, 56)
     m = pcc_mutex_new()
     c = pcc_cond_new()
-    if ptr_is_null(m) or ptr_is_null(c):
+    if ptr_is_null(o) or ptr_is_null(m) or ptr_is_null(c):
         pcc_mutex_free(m)
         pcc_cond_free(c)
-        pcc_gc_free_object_memory(o)
+        if ptr_is_null(o) == 0:
+            pcc_gc_free_object_memory(o)
+        py_decref_extern(lock)
         return null()
     store_ptr(o, 16, m)
     store_ptr(o, 24, c)
     store_ptr(o, 32, null())
     store_ptr(o, 40, null())
+    store_ptr(o, 48, lock)
     return o
 
 
@@ -1253,18 +1369,33 @@ def py_threading_condition_new(lock):
 def py_threading_condition_acquire(cond) -> int:
     if ptr_is_null(cond) or is_tagged_int(cond):
         return -1
-    mutex = load_ptr(cond, 16)
-    vthread = _pin_current_vthread(cstr("threading.Condition.acquire"))
-    result: int = pcc_mutex_lock(mutex)
-    _unpin_current_vthread(vthread)
-    return result
+    return _condition_lock_acquire(load_ptr(cond, 48))
+
+
+@c_abi_export("py_threading_condition_acquire_args")
+def py_threading_condition_acquire_args(cond, blocking, timeout) -> int:
+    """acquire(blocking=True, timeout=-1) of the condition's lock."""
+    if ptr_is_null(cond) or is_tagged_int(cond):
+        return -1
+    return py_threading_lock_acquire_args(load_ptr(cond, 48), blocking, timeout)
 
 
 @c_abi_export("py_threading_condition_release")
 def py_threading_condition_release(cond) -> int:
-    if ptr_is_null(cond):
+    if ptr_is_null(cond) or is_tagged_int(cond):
         return -1
-    return pcc_mutex_unlock(load_ptr(cond, 16))
+    lock = load_ptr(cond, 48)
+    if load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_THREAD_RLOCK:
+        return py_threading_rlock_release(lock)
+    return py_threading_lock_release(lock)
+
+
+@c_abi_export("py_threading_condition_locked")
+def py_threading_condition_locked(cond) -> int:
+    """Condition.locked(): 1 while its lock is held, 0 when free, -1 on error."""
+    if ptr_is_null(cond) or is_tagged_int(cond):
+        return -1
+    return py_threading_lock_locked(load_ptr(cond, 48))
 
 
 @c_abi_export("py_threading_condition_wait")
@@ -1287,32 +1418,79 @@ def py_threading_condition_wait_vthread_timeout(cond, timeout) -> int:
     return _condition_wait(cond, timeout, 1)
 
 
+@c_abi_export("py_threading_condition_wait_for")
+def py_threading_condition_wait_for(cond, predicate, timeout):
+    """Condition.wait_for(predicate, timeout=None): the last value of
+    ``predicate()`` (NEW), or NULL with the exception raised."""
+    if ptr_is_null(cond) or is_tagged_int(cond):
+        return null()
+    arguments = py_tuple_new(0)
+    if ptr_is_null(arguments):
+        return null()
+    deadline: int = -2
+    result = py_obj_call_sync(predicate, arguments, null())
+    while ptr_is_null(result) == 0:
+        truth: int = py_obj_truthy(result)
+        waited: int = 0
+        if py_err_occurred() != 0:
+            waited = -1
+        elif truth == 0:
+            if deadline == -2:
+                deadline = _condition_deadline(timeout)
+                waited = -1 if deadline == -2 else 1
+            elif deadline < 0 or pcc_runtime_monotonic_us() < deadline:
+                waited = 1
+        if waited == 0:
+            break
+        py_decref_extern(result)
+        result = null()
+        if waited > 0 and _condition_wait_until(cond, null(), deadline, 0) >= 0:
+            result = py_obj_call_sync(predicate, arguments, null())
+    py_decref_extern(arguments)
+    return result
+
+
 @c_abi_export("py_threading_condition_wait_resume")
 def py_threading_condition_wait_resume(cond) -> int:
-    # Called with Condition reacquired by the lifted caller. The timer cannot
-    # masquerade as notify: an outstanding FIFO entry is still our waiter.
+    """Continue a parked wait whose caller holds the lock again: 0 notified,
+    2 timed out, both with the lock at its former depth, 1 parked again with
+    the lock released, -1 failure."""
     vthread = _current_vthread()
     if ptr_is_null(vthread):
         return -1
+    lock = load_ptr(cond, 48)
+    guard = load_ptr(cond, 16)
+    if pcc_mutex_lock(guard) != 0:
+        py_decref_extern(vthread)
+        return -1
+    result: int = 0
+    depth: int = 1
     node = _condition_vm_node(cond, vthread)
-    if ptr_is_null(node):
-        py_decref_extern(vthread)
-        return 0
-    state: int = load_i64(node, 24)
-    deadline: int = -1 if state == 0 else state - 2
-    if deadline >= 0 and pcc_runtime_monotonic_us() >= deadline:
-        _condition_unlink(cond, node)
-        _condition_retire(node)
-        py_virtual_thread_cancel_timer(vthread)
-        py_decref_extern(vthread)
-        return 2
-    rc: int = _condition_vm_park(vthread, deadline)
-    if rc != 0:
-        _condition_unlink(cond, node)
-        _condition_retire(node)
-        py_virtual_thread_cancel_timer(vthread)
+    if ptr_is_null(node) == 0:
+        depth = load_i64(node, 32)
+        # The timer cannot masquerade as notify: an entry with a positive
+        # depth is still our waiter.
+        if depth > 0:
+            state: int = load_i64(node, 24)
+            deadline: int = -1 if state == 0 else state - 2
+            if deadline >= 0 and pcc_runtime_monotonic_us() >= deadline:
+                result = 2
+            elif _condition_vm_park(vthread, deadline) == 0:
+                result = 1 if _lock_release_save(lock) > 0 else -1
+            else:
+                result = -1
+        else:
+            depth = 0 - depth
+        if result != 1:
+            _condition_unlink(cond, node)
+            _condition_retire(node)
+            if result != 0:
+                py_virtual_thread_cancel_timer(vthread)
+    if pcc_mutex_unlock(guard) != 0:
+        result = -1
+    if result != 1 and _lock_restore_depth(lock, depth) != 0:
+        result = -1
     py_decref_extern(vthread)
-    result: int = 1 if rc == 0 and pcc_mutex_unlock(load_ptr(cond, 16)) == 0 else -1
     return result
 
 
@@ -1321,51 +1499,88 @@ def py_threading_condition_wait_cancel(cond) -> int:
     vthread = _current_vthread()
     if ptr_is_null(vthread):
         return -1
-    mutex = load_ptr(cond, 16)
-    if pcc_mutex_lock(mutex) != 0:
+    guard = load_ptr(cond, 16)
+    if pcc_mutex_lock(guard) != 0:
         py_decref_extern(vthread)
         return -1
+    depth: int = 1
     node = _condition_vm_node(cond, vthread)
     if ptr_is_null(node) == 0:
+        depth = load_i64(node, 32)
         _condition_unlink(cond, node)
         _condition_retire(node)
         py_virtual_thread_cancel_timer(vthread)
+        if depth < 0:
+            # The task ends without using its notification: pass it on.
+            depth = 0 - depth
+            _condition_wake_one(cond)
+    pcc_mutex_unlock(guard)
     py_decref_extern(vthread)
     # Condition.wait restores the lock even when an injected exception ends
     # the wait; the caller's normal with/finally path owns its release.
-    return 0
+    return _lock_acquire_restore(load_ptr(cond, 48), depth)
+
+
+def _condition_notify(cond, count: int) -> int:
+    """Wake the ``count`` oldest waiters, all of them when it is negative."""
+    if ptr_is_null(cond) or is_tagged_int(cond):
+        return -1
+    if _condition_require_owned(cond, cstr("cannot notify on un-acquired lock")) != 0:
+        return -1
+    guard = load_ptr(cond, 16)
+    if pcc_mutex_lock(guard) != 0:
+        return -1
+    woken: int = 1
+    while count != 0 and woken > 0:
+        woken = _condition_wake_one(cond)
+        count = count - 1
+    if pcc_mutex_unlock(guard) != 0:
+        return -1
+    return 0 if woken >= 0 else -1
 
 
 @c_abi_export("py_threading_condition_notify")
 def py_threading_condition_notify(cond) -> int:
-    if ptr_is_null(cond):
-        return -1
-    woken = _condition_wake_one(cond)
-    result: int = -1
-    if woken >= 0:
-        result = 0 if woken != 0 else pcc_cond_signal(load_ptr(cond, 24))
-    return result
+    return _condition_notify(cond, 1)
+
+
+@c_abi_export("py_threading_condition_notify_args")
+def py_threading_condition_notify_args(cond, n) -> int:
+    """Condition.notify(n=1): 0, or -1 with the exception raised."""
+    count: int = 1
+    if ptr_is_null(n) == 0:
+        positive: int = py_obj_gt(n, py_int_from_i64(0))
+        if py_err_occurred() != 0:
+            return -1
+        count = 0
+        if positive != 0:
+            if is_tagged_int(n):
+                count = untag_int(n)
+            elif load_i32(n, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BOOL:
+                count = 1
+            elif load_i32(n, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_INT:
+                count = -1  # more than there can be waiters
+            else:
+                py_raise_type_named_error(cstr("notify() counts are ints in pcc, not "), n, cstr(""))
+                return -1
+    return _condition_notify(cond, count)
 
 
 @c_abi_export("py_threading_condition_notify_all")
 def py_threading_condition_notify_all(cond) -> int:
-    if ptr_is_null(cond) or is_tagged_int(cond):
-        return -1
-    woken: int = 1
-    while woken > 0:
-        woken = _condition_wake_one(cond)
-    result: int = pcc_cond_broadcast(load_ptr(cond, 24)) if woken == 0 else -1
-    return result
+    return _condition_notify(cond, -1)
 
 
 @c_abi_export("py_dealloc_thread_condition")
 def py_dealloc_thread_condition(cond) -> None:
     if ptr_is_null(cond):
         return
+    lock = load_ptr(cond, 48)
     _waiters_clear(cond, 32, 40)
     pcc_cond_free(load_ptr(cond, 24))
     pcc_mutex_free(load_ptr(cond, 16))
     pcc_gc_free_object_memory(cond)
+    py_decref_extern(lock)
 
 
 # Semaphore and BoundedSemaphore: header, mutex@16, cond@24, value@32,

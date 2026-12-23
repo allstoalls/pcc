@@ -85,7 +85,8 @@ def total(n: Nat) -> Nat:
         # Python would run the call although nothing uses the name.
         ("def f(n: Nat) -> Nat:\n    unused = f(n)\n    return 0\n", "not structurally decreasing"),
         ("def f(n: Nat) -> Nat:\n    m: Bool = n\n    return 0\n", "is required"),
-        ("def f(n: Nat) -> Nat:\n    n = n + 1\n    return n\n", "already has a value"),
+        ("def f(n: Nat) -> Nat:\n    n = True\n    return n\n", "is required"),
+        ("def f[x: Nat](e: Eq[x, x]) -> Nat:\n    x = 3\n    return x\n", "is a type parameter"),
         ("def f(n: Nat) -> Nat:\n    m = n\n", "does not return a value"),
         ("def f(n: Nat) -> Nat:\n    g = lambda x: x\n    return g(n)\n", "needs its type"),
         ("def f[x: Nat](e: Eq[x, x]) -> Nat:\n    y = x\n    return y\n", "has no value"),
@@ -456,4 +457,63 @@ def count(x: Nat, a: Acc[x]) -> Nat:
                 case _:
                     return suc(count(x - 1, h(x - 1)(LtS())))
 """,
+    )
+
+
+def test_a_function_of_a_record_is_read_in_an_impossible_case(tmp_path):
+    """The items are tuples, and ``alike`` waits for their fields until something asks."""
+    check(
+        tmp_path,
+        """
+        from pcc.proof.prelude import Eq
+        from pcc.proof.runtime import Bool, Nat, impossible
+
+        def alike(p: list[tuple[Nat, Nat]], q: list[tuple[Nat, Nat]]) -> Bool:
+            match p, q:
+                case ([], []):
+                    return True
+                case ([(k, m), *rest], [(l, n), *more]):
+                    return (k == l and m == n) and alike(rest, more)
+                case (_, _):
+                    return False
+
+        def never(p: list[tuple[Nat, Nat]], x: tuple[Nat, Nat], yes: Eq[alike([x, *p], []), True]) -> Nat:
+            return impossible(yes)
+        """,
+        header=False,
+    )
+
+
+def test_a_merge_of_two_lists_can_be_reasoned_about(tmp_path):
+    """Each round shortens one of the two lists, and proofs split on the same test."""
+    check(
+        tmp_path,
+        """
+        from pcc.proof.prelude import Eq
+        from pcc.proof.runtime import Nat, linear
+
+        def merged(a: list[Nat], b: list[Nat]) -> list[Nat]:
+            match a, b:
+                case ([], _):
+                    return b
+                case ([i, *rest], []):
+                    return [i, *rest]
+                case ([i, *rest], [j, *more]):
+                    if i <= j:
+                        return [i, *merged(rest, [j, *more])]
+                    first = j
+                    return [first, *merged([i, *rest], more)]
+
+        def keeps_all(a: list[Nat], b: list[Nat]) -> Eq[len(merged(a, b)), len(a) + len(b)]:
+            match a, b:
+                case ([], _):
+                    return linear()
+                case ([_, *_], []):
+                    return linear()
+                case ([i, *rest], [j, *more]):
+                    if i <= j:
+                        return linear(keeps_all(rest, [j, *more]))
+                    return linear(keeps_all([i, *rest], more))
+        """,
+        header=False,
     )

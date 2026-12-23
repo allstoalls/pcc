@@ -1,0 +1,157 @@
+"""A stream server closes the connection of a callback that fails or is cancelled.
+
+The loop reports the error and keeps running. Before, a failed callback left
+its client waiting forever, and an error in a loop callback ended the loop.
+"""
+
+import asyncio
+import subprocess
+import sys
+
+import pytest
+
+from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from tests.python.test_native_asyncio_taskgroup import model
+
+
+PROGRAM = '''
+import asyncio
+
+async def exchange(handler):
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"x")
+    received = await asyncio.wait_for(reader.read(), 5)
+    writer.close()
+    server.close()
+    return received
+
+async def main():
+    loop = asyncio.get_running_loop()
+    reports = []
+
+    def record(loop, context):
+        reports.append((context["message"], type(context["exception"]).__name__))
+
+    loop.set_exception_handler(record)
+
+    async def fails(reader, writer):
+        await reader.readexactly(1)
+        writer.write(b"partial")
+        raise ValueError("handler")
+
+    async def cancelled(reader, writer):
+        await reader.readexactly(1)
+        writer.write(b"stopped")
+        asyncio.current_task().cancel()
+        await asyncio.sleep(0)
+
+    async def returns(reader, writer):
+        await reader.readexactly(1)
+        writer.write(b"complete")
+        writer.close()
+
+    for handler in (fails, cancelled, returns):
+        print(await exchange(handler), reports)
+        reports.clear()
+
+    def broken():
+        raise KeyError("callback")
+
+    loop.call_soon(broken)
+    await asyncio.sleep(0)
+    print([name for message, name in reports])
+
+    loop.set_exception_handler(None)
+    loop.call_soon(broken)
+    await asyncio.sleep(0)
+    print("still running", loop.get_exception_handler())
+    try:
+        loop.set_exception_handler(1)
+    except TypeError as error:
+        print(error)
+
+asyncio.run(main())
+'''
+
+
+def test_loop_reports_callback_errors_and_keeps_running(model, capsys):
+    async def main():
+        loop = model.get_running_loop()
+
+        def broken():
+            raise KeyError("callback")
+
+        loop.call_soon(broken)
+        await model.sleep(0)
+
+        def failing_handler(loop, context):
+            raise ValueError("handler")
+
+        loop.set_exception_handler(failing_handler)
+        loop.call_soon(broken)
+        await model.sleep(0)
+        return "finished"
+
+    assert model.run(main()) == "finished"
+    printed = capsys.readouterr().err
+    assert "Exception in callback" in printed
+    assert "KeyError: 'callback'" in printed
+    assert "Unhandled error in exception handler" in printed
+    assert "ValueError: handler" in printed
+
+
+class _Transport:
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("ending", ["error", "cancel", "return"])
+def test_failed_callback_closes_its_connection(model, monkeypatch, ending):
+    monkeypatch.setattr(model, "_is_coroutine", asyncio.iscoroutine)
+
+    async def handler(reader, writer):
+        await model.sleep(0)
+        if ending == "error":
+            raise ValueError("handler")
+        if ending == "cancel":
+            raise model.CancelledError()
+
+    async def main():
+        loop = model.get_running_loop()
+        reports = []
+        loop.set_exception_handler(lambda loop, context: reports.append(context))
+        server = object.__new__(model._Server)
+        server._loop = loop
+        server._handler = handler
+        transport = _Transport()
+        server._connection_made(transport, None, None)
+        for _ in range(4):
+            await model.sleep(0)
+        return transport, reports
+
+    transport, reports = model.run(main())
+    assert transport.closed == (ending != "return")
+    if ending == "error":
+        assert reports[0]["message"] == "Unhandled exception in client_connected_cb"
+        assert str(reports[0]["exception"]) == "handler"
+        assert reports[0]["transport"] is transport
+    else:
+        assert reports == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_native_connections_match_cpython(
+    tmp_path, capfd, request, python_program_compiler, explicit_owned_runtime,
+):
+    oracle = subprocess.run(
+        [sys.executable, "-I", "-c", PROGRAM], timeout=30, check=True,
+        text=True, capture_output=True,
+    )
+    lane = request.node.callspec.params["python_program_compiler"]
+    assert_owned_program(PROGRAM, oracle.stdout, tmp_path, python_program_compiler,
+                         lane, explicit_owned_runtime, capfd)

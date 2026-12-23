@@ -59,6 +59,9 @@ define_global_i32("pcc_gc_tracking_materialized", 0)
 define_global_i32("pcc_gc_tracking_young_bit", 0)
 define_global_i32("pcc_gc_tracking_young_view", 0)
 define_global_i32("pcc_gc_backend0_young_collections", 0)
+# gc.get_stats(): three generations of four i64 words each, the collections,
+# the objects collected, the objects examined and the microseconds spent.
+define_global_i64_array("pcc_gc_generation_stats", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 define_global_i64("pcc_gc_tracked_after_full", 0)
 define_global_i64("pcc_gc_young_log_chunks", 0)
 # Retired full-view blocks, protected by the stopped world.

@@ -49,6 +49,23 @@ def abort() -> None:
         syscall6(exit_call, 134, 0, 0, 0, 0, 0)
 
 
+@c_abi_export("alarm")
+def alarm(seconds: i64) -> i64:
+    arm: i64 = 1 if load_i8(target_platform_machine(), 0) == 97 else 0
+    timer = stack_alloc(32)
+    previous = stack_alloc(32)
+    memset(timer, 0, 32)
+    memset(previous, 0, 32)
+    # struct itimerval: the interval, then the time left, each {sec, usec}.
+    store_i64(timer, 16, seconds & 4294967295)
+    syscall6(103 if arm else 38, 0, timer, previous, 0, 0, 0)
+    left: i64 = load_i64(previous, 16)
+    # As glibc: round, but never report 0 while time is left.
+    if load_i64(previous, 24) >= 500000 or (left == 0 and load_i64(previous, 24) > 0):
+        left = left + 1
+    return left
+
+
 @c_abi_export("sigemptyset")
 def sigemptyset(mask) -> i64:
     if ptr_is_null(mask):

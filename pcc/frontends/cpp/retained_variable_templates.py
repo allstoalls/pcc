@@ -10,8 +10,9 @@ namespace scope (objects.py). Dynamic initialization stays diagnosed.
 Templates at namespace scope that are `static` or in an unnamed namespace belong
 here, `template<typename T> static S v[] = {...};`. So does one with external
 linkage that is `constexpr`, unless variable_templates.py implements it. A
-`constexpr` one is a constant arithmetic or enumeration object, and its
-initializer must have a constant value. One with external linkage is used by
+`constexpr` one is a constant arithmetic or enumeration object, whose
+initializer must have a constant value, or a constant class object
+(inline_variables.py). One with external linkage is used by
 value, like a constexpr member (static_data_members.py), and has an object only
 where its address is needed. Its last parameter can be a pack
 (variadic_templates.py). Without `inline` it has external linkage all the same
@@ -175,20 +176,16 @@ def place_definitions(parser, declarations, first):
 
 def parse_use(parser, origin, coord):
     """`v<arguments>`, an lvalue that names one specialization."""
-    from pcc.frontends.cpp.parser import Expression
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
         _unsupported(coord, "this template definition cannot use a variable template of this kind")
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.template-argument-count", "a variable template requires its template arguments", coord)
     from pcc.frontends.cpp.variable_templates import explicit_arguments
     symbol = _specialization(parser, origin, explicit_arguments(parser, origin), coord)
-    if not symbol.internal_linkage:
-        from pcc.frontends.cpp.static_data_members import constant_value
+    from pcc.frontends.cpp.static_data_members import constant_value, object_expression
+    if not symbol.internal_linkage and not is_class_type(symbol.dtype):
         return constant_value(parser, symbol, coord)
-    fact = parser._symbol_constant_fact(symbol, coord)
-    return Expression(c_ast.ID(symbol.c_name, coord), symbol.dtype, True, symbol, constant_fact=fact,
-                      discarded_known=unqualified(symbol.dtype) == "nullptr",
-                      discarded_fact=fact, decltype_entity=symbol.dtype)
+    return object_expression(parser, symbol, coord)
 
 
 def _arguments(parser, origin, explicit, coord):
@@ -310,8 +307,14 @@ def _object(parser, symbol, dtype, constexpr, coord):
         raise CppDiagnostic("cpp.unsupported.references",
                             "namespace reference objects require lifetime semantics", coord)
     if is_class_type(dtype):
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "namespace class objects require lifetime/static initialization semantics", coord)
+        if not constexpr:
+            raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                                "namespace class objects require lifetime/static initialization semantics", coord)
+        from pcc.frontends.cpp.inline_variables import constant_object
+        symbol.dtype, symbol.object_declaration = qualify_const(dtype), None
+        symbol.inline_object = constant_object(parser, symbol.dtype, coord)
+        symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
+        return None
     has_initializer = parser._peek().value in ("=", "{")
     if constexpr:
         # [dcl.constexpr]/1,9: implicitly const, with a constant value.

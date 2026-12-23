@@ -1247,7 +1247,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:d95874611467ee315a1632ca8569ee52cc12bb1f33302d692d7c1b53598da58b",
+        "source_revision": "sha256:896ce3e745cf808c073c00fd997dad2197c90a02bd5e3008ab5faf683387b300",
         "sources": [
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
@@ -1259,23 +1259,47 @@
           },
           {
             "path": "pcc/frontends/cpp/retained_variable_templates.py",
-            "sha256": "9456e4e863833ea9775888c96f6dcc1e61a365fa2c07b9d202c2f2500454968e"
+            "sha256": "1d6784f2a6c11c74e0006feaae8448eb9a5c9dbe7eab2910ce1b4826faed491e"
           },
           {
             "path": "pcc/frontends/cpp/static_data_members.py",
-            "sha256": "512c827640277791876b5baeb710e8754da7f5c9b10d4f75996805cddd5da8ba"
+            "sha256": "d2fbae53c04f7a226a36104336719bee382e0c343ee0a6f57b33e15c52de6e93"
           },
           {
             "path": "pcc/frontends/cpp/template_abi.py",
-            "sha256": "fbb9cd1cdba2561a70c5d6274f4c9a47eb35884f88151db85817627b7d9860ab"
+            "sha256": "950ecc44af199b700b99c1e94d32d39ec136bacd910c227fe3a921883e01656a"
           },
           {
             "path": "pcc/frontends/cpp/variable_templates.py",
-            "sha256": "fa1dd3388ae3a95cf1575b9421b038434b3b680d24d7f875ba003bea7f836c48"
+            "sha256": "ed66890c42839c7cb9f246e45676af2d83b64d6bca7afd2475509ef06bd76733"
           },
           {
             "path": "pcc/frontends/cpp/variadic_templates.py",
             "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.inline-variables",
+      "title": "Inline variables and constexpr class objects at namespace scope",
+      "chapter_ids": [
+        "dcl.dcl",
+        "basic"
+      ],
+      "scope": "inline constexpr and inline const variables of scalar, array and class type, which are one object for all units, and constexpr objects of class type at namespace scope. A use of the value needs no object. Not inline variables that code can modify, inline pointers and arrays of pointers, or a linkage specification. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_inline_variables.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8416710e94e84235c514bdc07990bd6209f7e4ff1a53d1fe3ccf1be0cd1709da",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/inline_variables.py",
+            "sha256": "b6bb9f54fe7fab5bf6a1cade7059aa86293d8d4768b5137356d2e6df6727af9e"
           }
         ]
       }
@@ -1295,15 +1319,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b81b15d2b876e35ee6103f6caf980de01ce9e038a02d03604eb615bf000be5f1",
+        "source_revision": "sha256:434cd939dffbd49a2a33da436a981753dce2daff903496f6a459999def9c6ff7",
         "sources": [
           {
             "path": "pcc/frontends/cpp/pack_expansion.py",
-            "sha256": "776404c8e19a18146472e83805de778bc7b10cf7c59f3a40a3eb36708434e553"
+            "sha256": "e3f0e63704ff125dc598f8c53e9f03b1d826cd2e1a071f4e2cd8d7e5deb70eb5"
           },
           {
             "path": "pcc/frontends/cpp/parameter_packs.py",
-            "sha256": "237d8df12761a82ce55aff4644e5fb225e812816bad2e72f69b9cf3e1f961325"
+            "sha256": "645c05cfa99471f9ad852c68e32ee51a4658d5b2d35751b05308df73f089fd91"
           }
         ]
       }
@@ -1322,7 +1346,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:cd467ff0d4304aa31ef226befe6b93cbad13dcb9b55940f6494699fe7d514009",
+        "source_revision": "sha256:e26fc4cfdf5099d3c222fa57114ed5590f39ae240d68e214a44b257c9b3e3ea7",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_partials.py",
@@ -1330,19 +1354,72 @@
           },
           {
             "path": "pcc/frontends/cpp/include/utility",
-            "sha256": "b4ccf93b0d20cca07b78ecdf5d344f6d9883997e2574b1c89d4b4fa99160c7d2"
+            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           },
           {
             "path": "pcc/frontends/cpp/pack_expansion.py",
-            "sha256": "776404c8e19a18146472e83805de778bc7b10cf7c59f3a40a3eb36708434e553"
+            "sha256": "e3f0e63704ff125dc598f8c53e9f03b1d826cd2e1a071f4e2cd8d7e5deb70eb5"
           },
           {
             "path": "pcc/frontends/cpp/partial_packs.py",
-            "sha256": "419961bfb06dd6155024c236c0de28e962665b0caca64da21aaa32f4e8b9b30b"
+            "sha256": "601e1d2fccb0ea07f3de2505e89f51f91b65ddbcfe4614fdf39cc14675009edc"
           },
           {
             "path": "pcc/frontends/cpp/variadic_templates.py",
             "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.tuple-header",
+      "title": "The owned <tuple> and the language forms it is written with",
+      "chapter_ids": [
+        "temp",
+        "over"
+      ],
+      "scope": "tuple with its constructors, assignments, comparisons and swap, get by position and type, make_tuple, tie, ignore, forward_as_tuple, tuple_cat, apply and make_from_tuple; get for pair and the in_place tags. Several packs in a function template that the call deduces, expansions over the packs of a class and its member template, deduction from a derived class, operator= member templates, assignment to a class temporary, reference collapsing through template arguments, array arguments of forwarding references, results that refer to arrays, conversion of an argument by another class's constructor, and ordering of reference parameters. Not constexpr tuple objects, class template argument deduction, elements that are rvalue references, or member pointers in apply. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_tuple_header.py",
+        "tests/cpp/test_cpp_tuple_language_forms.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b556b7105108aeef75d7ad1803765d395bff06fa7d22a60e14338bad364cc497",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "356ef8d6cfaf8b13f688a1a05382ed3d84181e078a2447fd87a7d5fb9507ac32"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/tuple",
+            "sha256": "dd8b66caa5fbe95641869f273d6a7d37cd6eb1edc38864250657a3694e592077"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/utility",
+            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
+          },
+          {
+            "path": "pcc/frontends/cpp/pack_expansion.py",
+            "sha256": "e3f0e63704ff125dc598f8c53e9f03b1d826cd2e1a071f4e2cd8d7e5deb70eb5"
+          },
+          {
+            "path": "pcc/frontends/cpp/parameter_packs.py",
+            "sha256": "645c05cfa99471f9ad852c68e32ee51a4658d5b2d35751b05308df73f089fd91"
+          },
+          {
+            "path": "pcc/frontends/cpp/references.py",
+            "sha256": "87c8a679cba2320d2f5aca1169853147b0239821a1a293f2082f072efa51289a"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "4e32169dc0cbe62eed0945a1b3fc0b8160b94d397f2cffacba3cff29dae9c090"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "51e4257b8f3c36ba06f9d46266ef33b620d611cfccecec7fec8f50d2f6725fb9"
           }
         ]
       }
@@ -1837,7 +1914,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:dc9890d078c8d8f21cea22709581a0e99065e3a97e853679ae3c3a9d05a0c59e",
+        "source_revision": "sha256:6efac6a6250e4c8ad8d4b646667350f9d8f66449ad436623ea08941d90aee8d7",
         "sources": [
           {
             "path": "pcc/backend/self_backend_aarch64_darwin_abi.py",
@@ -1845,7 +1922,7 @@
           },
           {
             "path": "pcc/frontends/cpp/class_result_abi.py",
-            "sha256": "b55ba69656448ed79cfd38f10af4f3a2ff1ffa9ed01161c7b88f31f088daacf8"
+            "sha256": "e246155b621bae7472a6070e0364a0a30821c0f5815b4d77c4fed4f373fb4fa5"
           },
           {
             "path": "pcc/frontends/cpp/class_result_objects.py",
@@ -2057,7 +2134,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:210516777d1e0ea6d891440d1f3b2be8c51d9f29d57c8f0809d9a32009436b96",
+        "source_revision": "sha256:298cc0722a88035f2ab10da9d2a88382bbe53ec37af300a764e8cbf24f8bb89a",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_temporaries.py",
@@ -2065,7 +2142,7 @@
           },
           {
             "path": "pcc/frontends/cpp/class_values.py",
-            "sha256": "313bbddde988a6efc32b9c3a34b20090ef738bff0a94fb48b50808c655e3af2a"
+            "sha256": "356ef8d6cfaf8b13f688a1a05382ed3d84181e078a2447fd87a7d5fb9507ac32"
           },
           {
             "path": "pcc/frontends/cpp/constructor_templates.py",
@@ -2077,7 +2154,7 @@
           },
           {
             "path": "pcc/frontends/cpp/implicit_members.py",
-            "sha256": "d261ebc019e8e42927c8c1645ba2e90408490e44f40e0fb54096e7937f858761"
+            "sha256": "3e178a83bcd8f509d24327dd31368fa1a2809416dc81ffb900a713451b37c92c"
           }
         ]
       }
@@ -2098,7 +2175,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:3e991378ba21a065b32eba1b5496158237a5e6d422d89e96019fed7c60ca84e1",
+        "source_revision": "sha256:1fa69c68716d7c11dc9bca1a4294960f88bad3ab44faa0edb9a9d7f3b0c0740d",
         "sources": [
           {
             "path": "pcc/frontends/cpp/include/type_traits",
@@ -2106,11 +2183,11 @@
           },
           {
             "path": "pcc/frontends/cpp/include/utility",
-            "sha256": "b4ccf93b0d20cca07b78ecdf5d344f6d9883997e2574b1c89d4b4fa99160c7d2"
+            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           },
           {
             "path": "pcc/frontends/cpp/initialization_queries.py",
-            "sha256": "e3e989071245a0e81db07dd172199ad76cc3f177ad82572b6932331d6894e245"
+            "sha256": "2856f008daed42b6b32b245a3e9dd1c1b68e49b14a43b7a0fd65f7d92c7981af"
           },
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",

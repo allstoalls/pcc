@@ -1,39 +1,26 @@
 """The compiled json provider must produce CPython's bytes.
 
-``pcc/stdlib/json.py`` accepted ``indent`` and dropped it, emitted the
-compact separators CPython uses only on request, supported no ``separators``
-argument at all, and defined neither ``load`` nor ``dump`` -- while ``pcc/``
-calls ``json.dumps`` 93 times, ``json.loads`` 50, ``json.load`` 13 and
-``json.dump`` 10.  Nothing caught it because ``json`` was classified as
-compiler-owned builtin dispatch without being registered as a module whose
-compiled provider is required, so codegen never bound these names to it.
+The first provider accepted ``indent`` and dropped it, emitted the compact
+separators CPython uses only on request, supported no ``separators`` argument
+and defined neither ``load`` nor ``dump``, while ``pcc/`` calls ``json.dumps``
+93 times, ``json.loads`` 50, ``json.load`` 13 and ``json.dump`` 10.
 
 That matters beyond formatting: the runtime archive provenance manifests,
 build receipts and benchmark reports are JSON written for later byte
 comparison.  A manifest written by pcc1 and one written by host pcc have to
-agree.
-
-The decoder side is pinned too.  The native ``py_json_loads`` helper returned
-NULL without setting an exception on a malformed document, so compiled
-``json.loads('{"k":')`` answered ``<null>`` where CPython raises.  It now
-raises; the class is ``ValueError`` rather than ``json.JSONDecodeError``
-because the native helper cannot reach the provider's class, and trailing
-data after a complete value stays tolerated by the helper's recorded
-contract.  Both are asserted here so a change to either is deliberate.
+agree. test_native_json_matches_cpython.py compares the two over random
+values and documents.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json as host_json
-from pathlib import Path
 
 import pytest
 
+from tests.python.owned_json import owned_json
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PROVIDER = REPO_ROOT / "pcc" / "stdlib" / "json.py"
 
 _OBJECTS = [
     {"b": 1, "a": [1, 2, {"c": True}], "d": "x"},
@@ -68,10 +55,7 @@ _KWARGS = [
 
 
 def _provider():
-    spec = importlib.util.spec_from_file_location("pcc_json_provider", PROVIDER)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return owned_json()
 
 
 def test_dumps_matches_cpython_across_the_matrix():
@@ -158,27 +142,6 @@ def test_decoder_raises_on_malformed_documents():
             provider.loads(text)
 
 
-def test_recorded_native_helper_divergences():
-    """Pin the two accepted gaps so changing either is a deliberate act.
-
-    The provider itself raises ``JSONDecodeError`` and rejects trailing data;
-    the native ``py_json_loads`` helper that compiled code actually reaches
-    raises plain ``ValueError`` and tolerates trailing data.  ``JSONDecodeError``
-    subclassing ``ValueError`` is what keeps ``except ValueError`` working
-    across both.
-    """
-    provider = _provider()
-    assert issubclass(provider.JSONDecodeError, ValueError)
-    with pytest.raises(provider.JSONDecodeError):
-        provider.loads('{"k": 1} trailing')
-
-    helper = (REPO_ROOT / "pcc" / "runtime" / "py" / "py_json_runtime.py").read_text()
-    assert "py_raise_owned(" in helper, "the helper must leave a pending exception"
-    assert "trailing non-whitespace" in helper, (
-        "the trailing-data contract must stay recorded next to the code"
-    )
-
-
 def test_plain_objects_preserve_first_key_position_and_nested_duplicates():
     provider = _provider()
     document = '{"b":1,"a":{"y":1,"x":2,"y":3},"b":4,"c":[{},{"k":false,"k":null}]}'
@@ -213,11 +176,11 @@ def test_ordered_pairs_callback_observes_nested_document_order():
 
 
 @pytest.mark.parametrize("text,msg,pos", [
-    ('{"a" 1}', "missing :", 5),
-    ('{"a":1', "bad object", 6),
-    ('{"a":1} trailing', "extra data", 8),
+    ('{"a" 1}', "Expecting ':' delimiter", 5),
+    ('{"a":1', "Expecting ',' delimiter", 6),
+    ('{"a":1} trailing', "Extra data", 8),
 ])
-def test_plain_object_error_keeps_original_position(text, msg, pos):
+def test_plain_object_error_names_cpythons_position(text, msg, pos):
     provider = _provider()
     with pytest.raises(provider.JSONDecodeError) as caught:
         provider.loads(text)

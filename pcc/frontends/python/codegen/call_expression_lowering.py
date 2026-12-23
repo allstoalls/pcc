@@ -63,7 +63,10 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
     builtin_call_is_rebound,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
+from pcc.frontends.python.codegen.import_lowering import first_missing_module
 from pcc.frontends.python.codegen.local_bound_lowering import (
+    load_local_bound,
     local_bound_flag,
     module_locals_are_globals,
     snapshot_local_bindings,
@@ -640,12 +643,11 @@ class CallExpressionLoweringMixin:
             for name, boxed in bindings:
                 include = self.current_function.append_basic_block(self._fresh("locals.include"))
                 resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
-                flag = local_bound_flag(self, name)
-                if flag is None:
+                if local_bound_flag(self, name) is None:
                     # A lambda has its parameters and captures on entry.
                     self.builder.branch(include)
                 else:
-                    self.builder.cbranch(self.builder.load(flag), include, resume)
+                    self.builder.cbranch(load_local_bound(self, name), include, resume)
                 self.builder.position_at_end(include)
                 # The same read as a source Name preserves managed identity
                 # and roots a fresh box for a scalar until the dict owns it.
@@ -1405,6 +1407,9 @@ class CallExpressionLoweringMixin:
             return self._build_exception_value(expr)
         if name == "__await__":
             return self._emit_await_expr(expr)
+        if name in ("__async_iter__", "__async_next__"):
+            return self._emit_owned_unary_runtime_call(
+                expr, "py_obj_async_iter" if name == "__async_iter__" else "py_obj_async_next")
         # Comprehension sentinels emitted by the parser. Lowered to an
         # explicit loop that appends into a runtime list/dict/set.
         if name in ("__listcomp__", "_list_comp", "_gen_comp", "__genexpr__"):
@@ -1447,11 +1452,8 @@ class CallExpressionLoweringMixin:
                         self._expr_span_or_none(expr),
                     )
                     return self._dead_dunder_import_value()
-                self._emit_builtin_exception_and_branch(
-                    "ModuleNotFoundError",
-                    f"No module named {expr.args[0].value!r}",
-                    self._expr_span_or_none(expr),
-                )
+                emit_module_not_found(self, first_missing_module(self, expr.args[0].value),
+                                      self._expr_span_or_none(expr))
                 return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:
             if len(expr.args) == 5:
@@ -1534,6 +1536,8 @@ class CallExpressionLoweringMixin:
             # Two f-string parts, each a str or a str subclass: concatenate
             # by value into an exact str, as CPython's BUILD_STRING does.
             return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        if expr.builtin_callee and name.startswith("__pcc_match_"):
+            return self._emit_match_call(expr, name)
         if name == "__pcc_format_spec":
             result = self._emit_format_spec_builtin(expr)
             if result is not None:
@@ -2743,8 +2747,11 @@ class CallExpressionLoweringMixin:
         fn = self.functions.get(name)
         if fn is None:
             if getattr(self, "_native_extension_star_module_env", {}):
-                # A star import bound the name in this module's namespace.
-                return self._emit_slot_call_object(expr, name + ".native.star.call")
+                # A run-time star import may have bound the name: call what
+                # the module's global lookup finds.
+                result = self._emit_slot_call_object(expr, name + ".star.call")
+                self._note_owned_dynamic_call_value(result)
+                return result
             # Fallback: route well-known CPython stdlib builtins
             # (``open`` / ``iter`` / ``next`` / ``sorted`` / ``zip`` /
             # ``super`` / ``hasattr`` / etc.) through the libpython

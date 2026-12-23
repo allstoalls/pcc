@@ -1218,9 +1218,8 @@ def test_json_runtime_is_owned_by_pcc_python(
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_json_runtime.o"}
-    assert owners["py_json_loads"] == expected_owner
-    assert owners["py_json_dumps_ex"] == expected_owner
-    assert owners["py_json_dumps"] == expected_owner
+    assert owners["pcc_json_try_loads"] == expected_owner
+    assert owners["pcc_json_try_dumps"] == expected_owner
 
 
 def test_copy_pickle_runtime_is_owned_by_pcc_python(
@@ -1840,6 +1839,7 @@ def test_compiled_module_symbols_are_owned_by_pcc_python(
     assert owners["pcc_runtime_module_class"] == expected_owner
     assert owners["py_compiled_module_register_init"] == expected_owner
     assert owners["py_main_module_publish"] == expected_owner
+    assert owners["py_raise_module_not_found"] == expected_owner
     assert owners["py_compiled_module_ensure_parent_packages"] == expected_owner
     assert owners["py_compiled_module_import_by_name"] == expected_owner
 

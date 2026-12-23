@@ -5,11 +5,8 @@ f"{v:>{w}}" (dynamic width) and f"{v:.{p}f}" (dynamic precision) raised
 as a flat string (">{w}") and lift emitted format(v, ">{w}") — the nested {w}
 was never evaluated.
 
-Fix (lift-level, py_lift.py, no parser-grammar change): _fstring_spec_to_expr
-parses a spec containing a nested bare-identifier field into a runtime
-concatenation (e.g. ">{w}" -> ">" + str(w)); the assembled spec string is then
-passed to format(). {{/}} are literal braces; a non-identifier field keeps the
-static spec (prior behaviour).
+The parser now splits the specification into text and fields, so a field in
+it can be any expression.
 
 Runs under ``--backend self`` in DEFAULT runtime mode.
 """

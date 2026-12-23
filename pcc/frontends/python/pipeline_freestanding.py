@@ -373,6 +373,8 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
     # become a general escape hatch for arbitrary runtime externs.
     freestanding_machine_abis = {
         "pcc_errno_set": ("(c_int32,)", "c_void"),
+        # An asynchronous signal handler saves and restores errno.
+        "pcc_errno_get": ("()", "c_int32"),
         # Private owned numeric services writing two f64 values into the
         # caller's 16-byte raw buffer. The exact PCC symbols are implemented
         # by freestanding_libc_numeric; no public sin/exp/libm extern is admitted.

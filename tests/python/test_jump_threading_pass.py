@@ -24,7 +24,8 @@ import sys
 
 import pytest
 
-from pcc.frontends.python.compiled_owned_passes import OWNED_PASS_NAMES, run_owned_passes
+from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+from pcc.frontends.python.pipeline_pass_config import OWNED_PASS_NAMES
 from pcc.ir.optimization.ir_mutator import MutableModule
 from pcc.ir.optimization.jump_thread import jump_thread_text
 

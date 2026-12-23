@@ -19,6 +19,22 @@ PRELUDE = "pcc.proof.prelude."
 ARITHMETIC = "pcc.proof.arithmetic."
 LINEAR = "pcc.proof.linear."
 INTEGER = "pcc.proof.integer."
+RING = "pcc.proof.ring."
+DIVISION = "pcc.proof.division."
+LISTS = "pcc.proof.lists."
+
+#: What is known of a function's result, by the function that its argument calls:
+#: the theorems, and how many of the arguments they leave out.
+ABOUT_ARGUMENT = {
+    (LISTS + "length", LISTS + "append"): (("length_append",), 0),
+    (LISTS + "length", LISTS + "mapped"): (("length_mapped",), 0),
+    (LISTS + "length", LISTS + "kept"): (("length_kept",), 0),
+    (LISTS + "length", LISTS + "between"): (("length_between",), 0),
+    (LISTS + "length", LISTS + "taken"): (("length_taken", "taken_all"), 0),
+    (LISTS + "length", LISTS + "dropped"): (("length_dropped",), 0),
+    (LISTS + "length", LISTS + "reversed_onto"): (("length_reversed",), 0),
+    (LISTS + "total", LISTS + "append"): (("total_append",), 1),
+}
 
 NAT = Const("Nat")
 BOOL = Const("Bool")
@@ -110,7 +126,12 @@ def solve(rows, bounds, width):
 class LinearProof:
     """One use of ``linear``: atoms, facts and the term under construction."""
 
-    def __init__(self, machine, depth, show):
+    def __init__(self, machine, depth, show, multiply=False):
+        self.multiply = multiply  # whether products of unknowns are multiplied out
+        self.products = False  # whether there was such a product
+        self.differences = []  # the operands of each ``monus``
+        self.divided = []  # what was divided by what
+        self.unknowns = []  # what the products are made of
         self.machine = machine
         self.depth = depth
         self.show = show
@@ -174,9 +195,36 @@ class LinearProof:
         if not (isinstance(value, VNeutral) and isinstance(value.head, HFun)):
             return
         name = value.head.name
+        if name == PRELUDE + "mul" and self.machine.literal(value.spine[1]) is None:
+            self.products = True
+            if self.multiply:
+                self.multiply_out(value)
+            return
         if name == PRELUDE + "mul" and self.machine.literal(value.spine[1]) is not None:
             # With the literal first the theorem's recursion has nothing to run on.
             self.use(ARITHMETIC + "mul_comm", value.spine[::-1])
+        if name == PRELUDE + "monus" and ARITHMETIC + "monus_enough" in self.machine.sig.functions:
+            self.differences.append(value.spine)
+            self.use(ARITHMETIC + "monus_enough", value.spine)
+            self.use(ARITHMETIC + "monus_at_most", value.spine)
+            return
+        if name in (DIVISION + "quotient", DIVISION + "remainder"):
+            fuel, number, divisor = value.spine
+            if self.machine.conv(fuel, number, self.depth):
+                self.divide(number, divisor)
+            return
+        if name == LISTS + "item":
+            for other in self.atoms[:-1]:
+                if (
+                    isinstance(other, VNeutral) and other.head == value.head
+                    and all(self.machine.conv(*pair, self.depth) for pair in zip(other.spine[:-1], value.spine))
+                ):
+                    self.use(LISTS + "item_same", value.spine + other.spine[-1:], value.head.levels)
+                    break
+            return
+        if name in (LISTS + "length", LISTS + "total"):
+            self.about_list(name, value.spine[-1])
+            return
         if name not in (INTEGER + "pos", INTEGER + "neg"):
             return
         integer = self.machine.force(value.spine[0])
@@ -199,15 +247,124 @@ class LinearProof:
         self.integers.append(integer)
         self.use(theorem, arguments)
 
-    def use(self, theorem, arguments):
-        self.add_fact(*self.instance(theorem, arguments))
+    def settle_differences(self):
+        """Use that ``a - b + b`` is ``a`` where the facts say ``b <= a``; returns if any do."""
+        settled = False
+        while self.differences:
+            left, right = self.differences.pop()
+            try:
+                enough = self.prove_le(right, left)
+            except NoProof:
+                continue
+            proof = apps(Const(ARITHMETIC + "monus_back"), [self.quote(left), self.quote(right), enough])
+            rest = VNeutral(HFun(PRELUDE + "monus", ()), (left, right))
+            total = self.machine.apply_spine(VNeutral(HFun(PRELUDE + "add", ()), ()), (rest, right))
+            self.add_fact(proof, VData(PRELUDE + "Eq", (VData("Nat", ()), left, total), SMALL))
+            settled = True
+        return settled
 
-    def instance(self, theorem, arguments):
+    def divide(self, number, divisor):
+        """Quotient and remainder by a number that is written out."""
+        if not self.machine.literal(divisor):
+            return
+        for known in self.divided:
+            if all(self.machine.conv(*pair, self.depth) for pair in zip(known, (number, divisor))):
+                return
+        self.divided.append((number, divisor))
+        positive = VCon(PRELUDE + "Refl", (VData("Bool", ()), VCon("true", ())), SMALL)
+        for theorem in ("division", "mod_less"):
+            if DIVISION + theorem in self.machine.sig.functions:
+                self.use(DIVISION + theorem, (number, divisor, positive))
+
+    def about_list(self, name, subject):
+        subject = self.machine.force(subject)
+        if not (isinstance(subject, VNeutral) and isinstance(subject.head, HFun)):
+            return
+        theorems, skipped = ABOUT_ARGUMENT.get((name, subject.head.name), ((), 0))
+        for theorem in theorems:
+            if LISTS + theorem in self.machine.sig.functions:
+                levels = () if skipped else subject.head.levels
+                self.use(LISTS + theorem, subject.spine[skipped:], levels)
+
+    def multiply_out(self, value):
+        """Record a product as a sum of numbers times products in a fixed order."""
+        expression, terms = self.ring(value)
+        total = None
+        for unknowns, count in sorted(terms.items()):
+            if count == 0:
+                continue
+            term = App(Const(RING + "Num"), NatLit(count))
+            if unknowns:
+                product = None
+                for index in reversed(unknowns):
+                    unknown = App(Const(RING + "At"), NatLit(index))
+                    product = unknown if product is None else apps(Const(RING + "Times"), [unknown, product])
+                if len(terms) == 1 and count == 1 and self.machine.conv(self.worth(product), value, self.depth):
+                    return  # it is written that way already
+                term = apps(Const(RING + "Times"), [term, product])
+            total = term if total is None else apps(Const(RING + "Plus"), [total, term])
+        if total is None:
+            total = App(Const(RING + "Num"), NatLit(0))
+        result = self.worth(total)
+        check = apps(Const(PRELUDE + "Refl", SMALL), [BOOL, TRUE])
+        proof = apps(Const(RING + "ring_equal"), [expression, total, self.numbers(), check])
+        self.add_fact(proof, VData(PRELUDE + "Eq", (VData("Nat", ()), value, result), SMALL))
+
+    def ring(self, value):
+        """``value`` for ``pcc.proof.ring``, and what it is multiplied out."""
+        value = self.machine.force(value)
+        number = self.machine.literal(value)
+        if number is not None:
+            return App(Const(RING + "Num"), NatLit(number)), {(): number}
+        if isinstance(value, VCon) and value.name == "suc":
+            part, terms = self.ring(value.args[0])
+            terms = {**terms, (): terms.get((), 0) + 1}
+            return apps(Const(RING + "Plus"), [part, App(Const(RING + "Num"), NatLit(1))]), terms
+        if isinstance(value, VNeutral) and isinstance(value.head, HFun) and len(value.spine) == 2:
+            name = value.head.name
+            if name in (PRELUDE + "add", PRELUDE + "mul"):
+                left, first = self.ring(value.spine[0])
+                right, second = self.ring(value.spine[1])
+                terms = {}
+                if name == PRELUDE + "add":
+                    for part in (first, second):
+                        for unknowns, count in part.items():
+                            terms[unknowns] = terms.get(unknowns, 0) + count
+                    return apps(Const(RING + "Plus"), [left, right]), terms
+                for one, count in first.items():
+                    for other, times in second.items():
+                        unknowns = tuple(sorted(one + other))
+                        terms[unknowns] = terms.get(unknowns, 0) + count * times
+                return apps(Const(RING + "Times"), [left, right]), terms
+        for index, unknown in enumerate(self.unknowns):
+            if self.machine.conv(unknown, value, self.depth):
+                break
+        else:
+            index = len(self.unknowns)
+            self.unknowns.append(value)
+        return App(Const(RING + "At"), NatLit(index)), {(index,): 1}
+
+    def numbers(self):
+        result = App(Const("nil", SMALL), NAT)
+        for unknown in reversed(self.unknowns):
+            result = apps(Const("cons", SMALL), [NAT, self.quote(unknown), result])
+        return result
+
+    def worth(self, expression):
+        """The value of an expression over the unknowns."""
+        return self.machine.evaluate(
+            apps(Const(RING + "worth"), [expression, self.numbers()]), self.environment()
+        )
+
+    def use(self, theorem, arguments, levels=()):
+        self.add_fact(*self.instance(theorem, arguments, levels))
+
+    def instance(self, theorem, arguments, levels=()):
         """``theorem`` applied to ``arguments``: its proof term and statement."""
-        statement = self.machine.evaluate(self.machine.sig.functions[theorem].type, ())
+        statement = self.machine.evaluate(self.machine.sig.type_of(theorem, levels), ())
         for argument in arguments:
             statement = self.machine.apply_closure(statement.closure, argument)
-        return apps(Const(theorem), [self.quote(argument) for argument in arguments]), statement
+        return apps(Const(theorem, levels), [self.quote(argument) for argument in arguments]), statement
 
     @staticmethod
     def number(value):
@@ -319,13 +476,44 @@ class LinearProof:
             return self.add_fact(
                 use("nat_eq_true"), self.machine.evaluate(equation, self.environment())
             )
+        if name == PRELUDE + "nat_eq":
+            # Only a difference from 0 is an inequality.
+            for lemma, zero, other in (("above_zero", 1, 0), ("above_zero_left", 0, 1)):
+                if self.machine.literal(value.spine[zero]) == 0:
+                    proof = apps(Const(ARITHMETIC + lemma), [operands[other], term])
+                    self.facts.append((*self.at_least_one(value.spine[other]), proof))
+                    return True
+            return False
+        if name == PRELUDE + "bor" and not truth:
+            first = self.add_truth(value.spine[0], False, use("bor_left"))
+            second = self.add_told(value, False, term) or self.add_truth(value.spine[1], False, use("bor_right"))
+            return first or second
         if name == PRELUDE + "band" and truth:
             first = self.add_truth(value.spine[0], True, use("band_left"))
-            second = self.add_truth(value.spine[1], True, use("band_right"))
+            second = self.add_told(value, True, term) or self.add_truth(value.spine[1], True, use("band_right"))
             return first or second
         if name == PRELUDE + "bnot":
             return self.add_truth(value.spine[0], not truth, use("not_true" if truth else "not_false"))
         return False
+
+    def add_told(self, value, truth, term):
+        """The right side of ``and`` or ``or`` when it uses what the left one says."""
+        left, right = value.spine
+        right = self.machine.force(right)
+        if not (isinstance(right, VNeutral) and right.head == HFun(PRELUDE + "decided", SMALL)):
+            return False
+        _, test, yes, no = right.spine
+        if not self.machine.conv(test, left, self.depth):
+            return False
+        known = apps(
+            Const(ARITHMETIC + ("band_left" if truth else "bor_left")), [self.quote(left), self.quote(right), term]
+        )
+        shown = self.machine.apply(yes if truth else no, self.machine.evaluate(known, self.environment()))
+        lemma = Const(ARITHMETIC + ("band_told" if truth else "bor_told"))
+        return self.add_truth(shown, truth, apps(lemma, [self.quote(left), self.quote(yes), self.quote(no), term]))
+
+    def at_least_one(self, value):
+        return self.number(1), self.linear(value), NatLit(1), self.quote(value)
 
     def environment(self):
         return tuple(var(level) for level in range(self.depth))

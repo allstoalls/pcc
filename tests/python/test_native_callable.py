@@ -160,3 +160,32 @@ def test_callable_releases_its_argument_and_answers_in_a_lambda(tmp_path):
     assert ref.returncode == 0, ref.stderr
     assert ref.stdout == RELEASE_EXPECTED
     assert _run_pcc_program(tmp_path, RELEASE_PROGRAM) == RELEASE_EXPECTED
+
+
+NOT_CALLABLE_PROGRAM = """
+class Plain:
+    pass
+
+
+class Text(str):
+    pass
+
+
+def report(value):
+    try:
+        value(1)
+    except TypeError as error:
+        print(error)
+
+
+for value in (Plain(), Text("x"), None, True, 5, 1.5, 2 + 3j, "s", b"b", bytearray(b"a"), [1], (1,),
+              {1: 2}, {1}, frozenset([1]), ..., NotImplemented, ValueError("e"), iter([1])):
+    report(value)
+"""
+
+
+def test_calling_an_object_that_is_not_callable_names_its_type(tmp_path):
+    ref = subprocess.run([sys.executable, "-c", NOT_CALLABLE_PROGRAM], text=True, capture_output=True, timeout=30)
+    assert ref.returncode == 0, ref.stderr
+    assert "'Plain' object is not callable" in ref.stdout
+    assert _run_pcc_program(tmp_path, NOT_CALLABLE_PROGRAM) == ref.stdout

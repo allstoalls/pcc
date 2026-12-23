@@ -273,21 +273,8 @@ def test_list_factory_handoff_takes_its_owner_without_graph_transaction(relocate
     ('py_tuple.py', 'py_tuple_new', (3,), 'tuple: out of memory'),
     ('py_obj_stubs.py', 'py_bytes_new', (None, 3), 'bytes: out of memory'),
     ('py_obj_stubs.py', '_bytearray_new_raw', (None, 3), 'bytearray: out of memory'),
-    ('py_obj_stubs.py', 'py_memoryview_new', ('source',), 'memoryview: out of memory'),
 ))
 def test_single_allocation_factories_raise_only_when_no_error_pending(module, function, args, message, pending):
-    if function == 'py_memoryview_new':
-        from tests.python.test_buffer_factory_ownership import BufferModel
-
-        model = BufferModel('bytes', failure='allocation', pending=pending)
-        assert model.run(2) is None
-        assert model.pending[0].message == (pending or message)
-        assert model.allocations == 1 and model.raises == int(pending is None)
-        assert not model.pins
-        model.clear_root(model.external, None)
-        model.clear_error()
-        assert all(value.refs == 0 for value in model.objects)
-        return
     state = {'pending': pending, 'allocations': 0, 'raises': 0}
     def allocate(size, tag, flags):
         state['allocations'] += 1

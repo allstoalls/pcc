@@ -35,9 +35,9 @@ CPP_DARWIN_FEATURES = {
     "external_variable_templates": 3, "function_parameter_packs": 4, "function_pointers": 8,
     "function_template_arguments": 3, "function_template_definitions": 22, "function_template_ordering": 1,
     "gnu_attributes": 6, "goto": 1, "half_storage": 6, "hint_attributes": 1, "implicit_members": 21,
-    "inline_functions_across_units": 2, "inline_members_after_class": 1, "integer_formats": 1,
-    "iterator_header": 8, "lambda_expressions": 40, "library_header_forms": 5, "library_values": 6,
-    "limits_headers": 2, "max_alignment": 2, "member_and_explicit_templates": 4,
+    "inline_functions_across_units": 2, "inline_members_after_class": 1, "inline_variables": 3,
+    "integer_formats": 1, "iterator_header": 8, "lambda_expressions": 40, "library_header_forms": 5,
+    "library_values": 6, "limits_headers": 2, "max_alignment": 2, "member_and_explicit_templates": 4,
     "member_function_template_instances": 19, "member_pointers": 1, "memory_builtins": 1, "minmax": 6,
     "mutex_and_vector_headers": 3, "namespace_class_objects": 7, "nested_casts_and_array_parameters": 1,
     "noexcept_operator": 3, "nondeduced_specializations": 1, "null_macro": 1, "parameter_member_types": 3,
@@ -47,8 +47,29 @@ CPP_DARWIN_FEATURES = {
     "signature_expressions": 9, "specialization_bound_templates": 6, "static_cast_objects": 13,
     "static_class_arrays": 2, "static_tables_and_instantiations": 6, "static_variable_templates": 1,
     "std_function": 6, "tag_dispatch_templates": 2, "template_addresses": 3, "template_class_results": 7,
-    "template_defaults": 2, "template_parameter_bases": 19, "thread_local_scalars": 1, "type_traits": 7,
-    "unit_local_classes": 8, "unordered_containers": 6, "utility_header": 17, "variable_template_signatures": 1}
+    "template_defaults": 2, "template_parameter_bases": 19, "thread_local_scalars": 1, "tuple_header": 3,
+    "tuple_language_forms": 4, "type_traits": 7, "unit_local_classes": 8, "unordered_containers": 6,
+    "utility_header": 17, "variable_template_signatures": 1}
+# Other shared modules with tests for a Darwin host or its tools, by tests/<name>.py: how many
+# tests macOS owns for each set of tools they take from PATH.
+SHARED_DARWIN_MODULES = {
+    "c/test_owned_shared_api": {(): 17}, "c/test_self_backend_aarch64_regalloc": {(): 3},
+    "c/test_self_backend_exception_labels": {(): 1}, "c/test_self_backend_tail_relocations": {(): 1},
+    "python/test_aarch64_frame_slot_pairs": {(): 1}, "python/test_aarch64_frameless_forwarding": {(): 12},
+    "python/test_aarch64_sp_relative_frame_slots": {(): 1}, "python/test_arm64_asm_driver": {("cc",): 11},
+    "python/test_arm64_encode": {("cc",): 4}, "python/test_darwin_tls_leaf_protection": {(): 4},
+    "python/test_macho_archive": {("cc",): 6}, "python/test_macho_codesign": {("cc",): 9},
+    "python/test_macho_exec_link": {("cc",): 28}, "python/test_macho_link_cc_objects": {("cc",): 5},
+    "python/test_macho_link_relocatable": {("cc",): 10}, "python/test_macho_obj_data_section": {("cc",): 5},
+    "python/test_macho_obj_full_sections": {("cc",): 5}, "python/test_macho_obj_minimal": {("cc",): 5},
+    "python/test_macho_obj_reloc": {("cc",): 8}, "python/test_macho_obj_reloc_remaining": {("cc",): 5},
+    "python/test_macho_obj_remaining_sections": {("as",): 1, ("as", "cc"): 1},
+    "python/test_macho_spec": {("cc",): 5}, "python/test_macho_text_chunking": {(): 1},
+    "python/test_macho_undefined_symbols": {(): 2}, "python/test_owned_dwarf": {(): 8},
+    "python/test_owned_dwarf_exec": {(): 5}, "python/test_owned_dwarf_link": {(): 5},
+    "python/test_owned_link_driver": {(): 2}, "python/test_owned_structured_object_boundary": {(): 1},
+    "python/test_pipeline_self_backend_link_owner": {(): 4}, "python/test_self_backend_frame_address_fold": {(): 1},
+    "python/test_self_backend_implicit_entry": {(): 3}, "python/test_self_obj_pcc_route": {("cc",): 3}}
 
 
 def cpp_case_suffixes(tree, mark):
@@ -364,14 +385,15 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 651 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 704 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 201
+    assert len(grouped_native) == 661 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 714 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 207
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}
     assert len(with_reference) == 10
-    assert [rule for rule in actual["overrides"] if rule["domain"] == "cpp" and rule["lane"] == "ordinary"] == [
+    assert [rule for rule in actual["overrides"] if rule["domain"] == "cpp" and rule["lane"] == "ordinary"
+            and MAC in rule["platforms"]] == [
         {"domain": "cpp", "lane": "ordinary", "nodeid": node, "platforms": [MAC], "tools": {MAC: required[node]}}
         for node in native_ids]
     # Full-domain partition also checks the existing, independent SDK rule.
@@ -395,6 +417,13 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
         integration.append(dict(row(name, lane="integration", selected=False), file=module,
                                 nodeid=node, canonical_nodeid=node))
     all_rows.extend(integration)
+    # The Linux arm64 programs belong to that platform's complete pytest.
+    elsewhere = [rule["nodeid"] for rule in actual["overrides"]
+                 if rule["domain"] == "cpp" and rule["platforms"] == ["linux-aarch64"]]
+    assert len(elsewhere) == 15
+    all_rows.extend(dict(row("", lane="ordinary", selected=False), file=node.split("::")[0],
+                         function=node.split("::")[1].split("[")[0], nodeid=node, canonical_nodeid=node)
+                    for node in elsewhere)
     frozen = copy.deepcopy(all_rows)
     sdk_owner = owners.partition(all_rows, actual, "cpp", "integration", LINUX)
     assert sdk_owner["transfers"] == [
@@ -407,8 +436,10 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     linux = owners.partition(all_rows, actual, "cpp", "ordinary", LINUX)
     assert linux["local_nodeids"] == sorted(entry["canonical_nodeid"] for entry in cpp_rows
                                            if entry["lane"] == "ordinary" and entry not in native)
-    assert linux["transfers"] == [dict(domain="cpp", lane="ordinary", nodeid=node, platform=MAC, tools=required[node])
-                                    for node in native_ids]
+    assert [entry for entry in linux["transfers"] if entry["platform"] == MAC] == [
+        dict(domain="cpp", lane="ordinary", nodeid=node, platform=MAC, tools=required[node]) for node in native_ids]
+    assert [entry for entry in linux["transfers"] if entry["platform"] != MAC] == [
+        dict(domain="cpp", lane="ordinary", nodeid=node, platform="linux-aarch64", tools=[]) for node in elsewhere]
     assert all_rows == frozen
     # Collect every node of each owned module, including other lanes.
     ordinary_modules = {entry["file"] for entry in native}
@@ -775,6 +806,7 @@ def test_darwin_backend_execution_has_exact_host_ownership_not_skip():
             native |= function.name in {
                 "test_self_backend_small_zero_memset_preserves_every_byte_and_guards",
                 "test_self_backend_aarch64_float_cycle_after_ready_copies_keeps_direct_records",
+                "test_floating_point_functions_keep_the_callers_d8_to_d15",
             }
             name = file + "::" + function.name
             if not native:
@@ -790,8 +822,11 @@ def test_darwin_backend_execution_has_exact_host_ownership_not_skip():
                 if isinstance(mark, ast.Call) and ast.unparse(mark.func) == "pytest.mark.parametrize":
                     suffixes = [f"[{value}]" for value in ast.literal_eval(mark.args[1])]
             nodes.extend(name + suffix for suffix in suffixes)
-            required_tools.update({name + suffix: ["cc"] if calls & {"_assemble_and_run", "_compile_native_helper", "_build_and_run"} else [] for suffix in suffixes})
-    assert len(nodes) == 54 and len(portable) == 3
+            compiles = bool(calls & {"_assemble_and_run", "_compile_native_helper", "_build_and_run"}) or any(
+                isinstance(node, ast.List) and node.elts and ast.unparse(node.elts[0]) == "'cc'"
+                for node in ast.walk(function))
+            required_tools.update({name + suffix: ["cc"] if compiles else [] for suffix in suffixes})
+    assert len(nodes) == 55 and len(portable) == 3
     expected = [{"domain": "shared", "lane": "ordinary", "nodeid": node,
                  "platforms": [MAC], "tools": {MAC: required_tools[node]}} for node in sorted(nodes)]
     rules = [r for r in actual["overrides"] if r["domain"] == "shared"
@@ -815,6 +850,121 @@ def test_darwin_backend_execution_has_exact_host_ownership_not_skip():
     assert mac["local_nodeids"] == sorted(nodes)
     assert owners.additional_campaigns(["shared"], scoped) == [
         dict(domain="shared", lane="ordinary", platform=MAC, runner="macos-15")]
+
+
+def test_shared_darwin_modules_are_owned_by_macos_with_their_tools():
+    """Tests gated on Darwin or its tools would stay unrun in the Linux lane."""
+    actual, _ = owners.read_manifest(ROOT)
+    other = {"tests/c/test_self_backend.py", "tests/c/test_self_backend_aarch64_callee_saved.py", HANDOFF_MODULE}
+    rules = [rule for rule in actual["overrides"] if rule["domain"] == "shared" and rule["lane"] == "ordinary"
+             and rule["nodeid"].split("::")[0] not in other]
+    counts = {}
+    for rule in rules:
+        assert rule["platforms"] == [MAC]
+        file, name = rule["nodeid"].split("::", 1)
+        tree = ast.parse((ROOT / file).read_text())
+        function, = [node for node in tree.body
+                     if isinstance(node, ast.FunctionDef) and node.name == name.split("[")[0]]
+        # The gate is on the test, or on the module for all of its tests. It is
+        # written out there, or a constant of this or another test module.
+        gates = [ast.unparse(mark) for mark in function.decorator_list] + [
+            ast.unparse(node.value) for node in tree.body if isinstance(node, ast.Assign)
+            and ast.unparse(node.targets[0]) == "pytestmark"]
+        named = {ast.unparse(node.targets[0]) for node in tree.body
+                 if isinstance(node, ast.Assign) and "pcc_gate" in ast.unparse(node.value)}
+        named |= {alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
+                  and node.module.startswith("tests.") for alias in node.names if alias.name.startswith("NEEDS_")}
+        assert any("pcc_gate" in gate or gate in named for gate in gates), rule["nodeid"]
+        module = counts.setdefault(file.removeprefix("tests/").removesuffix(".py"), {})
+        tools_of_test = tuple(rule["tools"][MAC])
+        module[tools_of_test] = module.get(tools_of_test, 0) + 1
+    assert counts == SHARED_DARWIN_MODULES
+    # The macOS runner's receipt has cc and as; its ld does not report a
+    # version, so a rule that names ld would stop the lane before collection.
+    assert {name for rule in rules for name in rule["tools"][MAC]} == {"cc", "as"}
+    campaign = dict(domain="shared", lane="ordinary", platform=MAC, runner="macos-15")
+    assert campaign in owners.additional_campaigns(["shared"], actual)
+
+
+# Tests that no source lane can run: the module, its gated test and its cases.
+COMPLETE_PYTEST_TESTS = {
+    ("cpp", "ordinary", "linux-aarch64"): (
+        "tests/cpp/test_cpp_linux_arm64_varargs.py", "test_originals_execute_through_the_cli_on_linux_arm64", 15),
+    ("shared", "integration", "linux-aarch64"): (
+        "tests/python/test_linux_aarch64_transport_native.py",
+        "test_linux_aarch64_transport_executes_tls_varargs_and_managed_reload", 1),
+    ("shared", "integration", "windows-x86_64"): (
+        "tests/python/test_windows_direct_scalar_call_args.py", "test_native_win64_home_space_and_rooted_callback", 1),
+}
+
+
+def test_complete_pytest_owns_only_the_tests_gated_to_its_platform():
+    actual, _ = owners.read_manifest(ROOT)
+    rules = [rule for rule in actual["overrides"] if set(rule["platforms"]) - set(owners.PLATFORMS)]
+    found = {}
+    for rule in rules:
+        platform, = rule["platforms"]
+        assert rule["tools"] == {platform: []}
+        found.setdefault((rule["domain"], rule["lane"], platform), []).append(rule["nodeid"])
+    assert found.keys() == COMPLETE_PYTEST_TESTS.keys()
+    gates = {"linux-aarch64": ("aarch64", "linux"), "windows-x86_64": ("win32", "amd64")}
+    for key, nodes in found.items():
+        _, lane, platform = key
+        module, name, count = COMPLETE_PYTEST_TESTS[key]
+        assert len(nodes) == count and {node.split("[")[0] for node in nodes} == {module + "::" + name}
+        text = (ROOT / module).read_text()
+        function, = [node for node in ast.parse(text).body if isinstance(node, ast.FunctionDef) and node.name == name]
+        marks = " ".join(ast.unparse(mark) for mark in function.decorator_list)
+        assert "pcc_gate" in marks and ("pytest.mark.integration" in marks) == (lane == "integration")
+        constants = " ".join(ast.unparse(node) for node in ast.parse(text).body if isinstance(node, ast.Assign)
+                             and ast.unparse(node.targets[0]) in marks)
+        assert all(word in marks.lower() + constants.lower() for word in gates[platform])
+    # No source job is planned for them, so none can report them.
+    assert {row["platform"] for row in owners.additional_campaigns(sorted(owners.DOMAINS), actual)} == {MAC}
+
+
+def complete_pytest_manifest(node, platform="linux-aarch64", **change):
+    rule = {"domain": "cpp", "lane": "ordinary", "nodeid": node, "platforms": [platform], "tools": {platform: []}}
+    return dict(schema=1, default_platform=LINUX, overrides=[dict(rule, **change)])
+
+
+@pytest.mark.parametrize("platform", owners.COMPLETE_PYTEST_PLATFORMS)
+def test_complete_pytest_owner_transfers_a_test_and_a_gap_without_owner_stays_unrun(platform):
+    rows = [row("here"), row("foreign", selected=False), row("unowned", selected=False)]
+    for entry in rows:
+        entry["lane"] = "ordinary"
+    here, foreign, unowned = (entry["canonical_nodeid"] for entry in rows)
+    partition = owners.partition(rows, complete_pytest_manifest(foreign, platform), "cpp", "ordinary", LINUX)
+    transfer = dict(domain="cpp", lane="ordinary", nodeid=foreign, platform=platform, tools=[])
+    assert partition["transfers"] == [transfer] and partition["local_nodeids"] == sorted([here, unowned])
+    # The receipt names the job that must run it and calls it pending, not passed.
+    assert owners.transfer_records(partition["transfers"]) == [
+        dict(transfer, status="TRANSFER_PENDING", owner="complete pytest on " + platform)]
+    passed = [dict(returncode=0, pytest_exitstatus=0, pytest_testsfailed=0,
+                   outcomes=[dict(nodeid=here, status="PASS")])]
+    unrun = [entry for entry in rows if entry["canonical_nodeid"] in partition["local_nodeids"]
+             and not entry["selected_by_repository"]]
+    assert [entry["canonical_nodeid"] for entry in unrun] == [unowned]
+    receipt = dict(batches=passed, unrun=unrun, lane_count=2, coverage=partition)
+    assert run.campaign_status(receipt) == "INCOMPLETE_UNRUN"
+    assert run.campaign_status(dict(receipt, unrun=[], lane_count=1)) == "PLATFORM_COVERAGE_PENDING"
+
+
+def test_complete_pytest_owner_cannot_take_a_test_this_lane_runs():
+    rows = [dict(row("here"), lane="ordinary")]
+    with pytest.raises(ValueError, match="complete pytest owner of a test this lane can run"):
+        owners.partition(rows, complete_pytest_manifest(rows[0]["canonical_nodeid"]), "cpp", "ordinary", LINUX)
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"platforms": [LINUX, "linux-aarch64"], "tools": {LINUX: [], "linux-aarch64": []}}, "complete pytest owner"),
+    ({"tools": {"linux-aarch64": ["cc"]}}, "complete pytest owner"),
+    ({"lane": "reference"}, "complete pytest owner"),
+    ({"platforms": ["windows-arm64"], "tools": {"windows-arm64": []}}, "ownership platform"),
+])
+def test_complete_pytest_owner_is_the_only_owner_and_names_no_tools(change, message):
+    with pytest.raises(ValueError, match=message):
+        owners.validate_manifest(complete_pytest_manifest(MODULE + "::test_a", **change))
 
 
 def test_native_host_backend_builds_share_one_worker_without_changing_darwin_owner():
@@ -909,9 +1059,16 @@ def test_packed_link_dual_owner_preserves_real_native_test_nodes():
     source = ast.parse((ROOT / module).read_text())
     witness = next(n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == function)
     assert [ast.unparse(mark) for mark in witness.decorator_list] == ["pytest.mark.integration"]
-    rules = [rule for rule in actual["overrides"] if rule["domain"] == "shared" and rule["lane"] == "integration"]
+    integration = [rule for rule in actual["overrides"] if rule["domain"] == "shared" and rule["lane"] == "integration"]
+    rules = [rule for rule in integration if rule["nodeid"] in nodes]
     assert rules == [{"domain": "shared", "lane": "integration", "nodeid": node,
                       "platforms": [LINUX, MAC], "tools": {LINUX: [], MAC: []}} for node in nodes]
+    # The rest of the lane's macOS tests run the owned Mach-O linker itself or
+    # read the pcc runtime archive.
+    assert [rule for rule in integration if rule not in rules and MAC in rule["platforms"]] == [
+        {"domain": "shared", "lane": "integration", "nodeid": node, "platforms": [MAC],
+         "tools": {MAC: ["cc"] if "test_macho_archive" in node else []}}
+        for node in sorted(run.SHARED_MACOS_INTEGRATION_NODES) if node not in nodes]
     scoped = dict(actual, overrides=rules)
     authored = [dict(row(function, lane="integration"), file=module, nodeid=node, canonical_nodeid=node,
                      reference_activity="internal") for node in nodes]

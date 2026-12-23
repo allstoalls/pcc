@@ -6,7 +6,6 @@ from pcc.unsafe import (
     abi_constant,
     atomic_load_i64,
     call_void_ptr_i64_ptr,
-    cstr,
     global_load_ptr,
     int_to_ptr,
     is_tagged_int,
@@ -47,7 +46,8 @@ def pcc_gc_memoryview_initialize_owned_buffer(obj, buffer_view) -> i64:
 
 @c_abi_export("pcc_gc_memoryview_write_owned_buffer")
 def _memoryview_write_owned_buffer(obj, buffer_view) -> i64:
-    # Rebuild a memoryview's non-owning Py_buffer aliases from base@16.
+    # Rebuild a live memoryview's non-owning Py_buffer aliases: obj repeats
+    # base@16, and format, shape and strides point into the view itself.
     if ptr_is_null(obj) != 0 or ptr_is_null(buffer_view) != 0:
         return 0
     if is_tagged_int(obj) != 0 or load_i32(
@@ -57,58 +57,28 @@ def _memoryview_write_owned_buffer(obj, buffer_view) -> i64:
     base = pcc_gc_load_ptr(
         obj, ptr_add(obj, abi_constant("object.memoryview.base_offset"))
     )
-    if ptr_is_null(base) != 0 or is_tagged_int(base) != 0:
-        return 0
-
-    exporter = base
-    exporter_tag: i64 = load_i32(
-        exporter, abi_constant("object.header.type_tag_offset")
-    )
-    while exporter_tag == abi_constant("object.type.memoryview"):
-        exporter = pcc_gc_load_ptr(
-            exporter,
-            ptr_add(exporter, abi_constant("object.memoryview.base_offset")),
-        )
-        if ptr_is_null(exporter) != 0 or is_tagged_int(exporter) != 0:
-            return 0
-        exporter_tag = load_i32(
-            exporter, abi_constant("object.header.type_tag_offset")
-        )
-    if exporter_tag != abi_constant(
-        "object.type.bytes"
-    ) and exporter_tag != abi_constant("object.type.bytearray"):
-        return 0
-
-    length: i64 = load_i64(
-        exporter, abi_constant("object.bytes.byte_len_offset")
-    )
+    start = load_ptr(obj, abi_constant("object.memoryview.start_offset"))
+    if ptr_is_null(base) != 0 or ptr_is_null(start) != 0:
+        return 0  # Released.
+    ndim: i64 = load_i32(obj, abi_constant("object.memoryview.ndim_offset"))
+    shape = ptr_add(obj, abi_constant("object.memoryview.dims_offset"))
+    strides = ptr_add(shape, ndim * 8)
+    if ndim == 0:
+        shape = int_to_ptr(0)
+        strides = int_to_ptr(0)
     # Every public field is written explicitly. In particular, refresh must
-    # never clear internal@72, even temporarily: concurrent refreshes could
-    # otherwise lose the cache's private exporter root/lease record.
-    # This collector boundary handles only exact leaves. A live view
-    # prevents resize, so both the storage selection and length are stable.
-    payload = ptr_add(exporter, abi_constant("object.bytes.data_offset"))
-    if exporter_tag == abi_constant("object.type.bytearray"):
-        block = load_ptr(exporter, abi_constant("object.bytearray.block_offset"))
-        if ptr_is_null(block) != 0:
-            payload = ptr_add(exporter, abi_constant("object.bytearray.data_offset"))
-        else:
-            payload = ptr_add(block, abi_constant("object.pointer.size"))
-    store_ptr(buffer_view, 0, payload)
+    # never clear internal@72, even temporarily: a concurrent refresh writes
+    # the same values.
+    store_ptr(buffer_view, 0, start)
     store_ptr(buffer_view, 8, base)  # derived alias; base@16 owns it
-    store_i64(buffer_view, 16, length)
-    store_i64(buffer_view, 24, 1)  # itemsize
-    if exporter_tag == abi_constant("object.type.bytes"):
-        store_i32(buffer_view, 32, 1)  # readonly
-    else:
-        store_i32(buffer_view, 32, 0)
-    store_i32(buffer_view, 36, 1)  # ndim
-    store_ptr(buffer_view, 40, cstr("B"))
-    store_ptr(buffer_view, 48, ptr_add(buffer_view, 80))
-    store_ptr(buffer_view, 56, ptr_add(buffer_view, 88))
+    store_i64(buffer_view, 16, load_i64(obj, abi_constant("object.memoryview.nbytes_offset")))
+    store_i64(buffer_view, 24, load_i64(obj, abi_constant("object.memoryview.itemsize_offset")))
+    store_i32(buffer_view, 32, load_i32(obj, abi_constant("object.memoryview.readonly_offset")))
+    store_i32(buffer_view, 36, ndim)
+    store_ptr(buffer_view, 40, ptr_add(obj, abi_constant("object.memoryview.format_offset")))
+    store_ptr(buffer_view, 48, shape)
+    store_ptr(buffer_view, 56, strides)
     store_ptr(buffer_view, 64, int_to_ptr(0))  # suboffsets
-    store_i64(buffer_view, 80, length)  # inline shape
-    store_i64(buffer_view, 88, 1)  # inline stride
     return 1
 
 

@@ -634,6 +634,21 @@ class Checker:
             self._equal[key] = answer
         return answer
 
+    def contained(self, small, large):
+        """Whether the members of one type are members of the other.
+
+        A chain of function types may end in universes of growing level.
+        """
+        while not self.equal(small, large):
+            small, large = self.reduce(small), self.reduce(large)
+            if small.tag == large.tag == "sort":
+                return level_below(small.a, large.a)
+            if not (small.tag == large.tag == "pi" and self.equal(small.a, large.a)):
+                return False
+            argument = [free(self.fresh())]
+            small, large = fill(small.b, argument), fill(large.b, argument)
+        return True
+
     def _same_call(self, left, right):
         """The same function called on equal arguments."""
         one, mine = spine(left)
@@ -820,7 +835,7 @@ class Checker:
                     self.require(fill(term.b, opened), fill(wanted.b, opened), case)
                     del case.types[number]
                     return
-        if not self.equal(self.type_of(term, case), kind):
+        if not self.contained(self.type_of(term, case), kind):
             raise Rejected("a term does not have the type its place requires")
 
     def level_of(self, term, case):
@@ -1015,7 +1030,8 @@ class Checker:
             self.functions[name] = Function(name, nlevels, arity, kind)
         self.group = tuple(names)
         calls = []
-        for name, arity, kind, tree in members:
+        cases = []
+        for name, arity, kind, _ in members:
             case = Case({}, [], kind, [])
             for _ in range(arity):
                 goal = self.reduce(case.goal)
@@ -1026,6 +1042,8 @@ class Checker:
                 case.slots.append(number)
                 case.goal = fill(goal.b, [number])
             case.params = list(case.slots)
+            cases.append(case)
+        for (name, _, _, tree), case in zip(members, cases):
             try:
                 self._check_tree(name, tree, case, calls)
             except Rejected as error:
@@ -1222,7 +1240,7 @@ class Checker:
         place = self._place(number, value, True)
         if place is not None:
             return CLASH if place else STUCK
-        if not self.equal(self.type_of(value, case), case.types[number]):
+        if not self.contained(self.type_of(value, case), case.types[number]):
             raise Rejected("a variable would be given a value of another type")
         value = self.normal(value) if self._mentions_solved(case, value) else value
         if self._reaches(case, value, number):

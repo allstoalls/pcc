@@ -630,6 +630,9 @@ _BUILTIN_TYPES: dict[str, Type] = {
     "sum": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
     "slice": FuncType(name="callable", params=(TYPE_DYN,), ret=DynType(name="slice")),
     "__await__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
+    # ``async for`` (async_context_lowering.py).
+    "__async_iter__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
+    "__async_next__": FuncType(name="callable", params=(TYPE_DYN,), ret=TYPE_DYN),
 }
 
 # Pointer-producing intrinsics.  Outside runtime-port (freestanding) mode a
@@ -1182,10 +1185,17 @@ class _InferCtx:
         self.module_attr_types: dict[str, Type] = {}
         from pcc.frontends.python.pipeline_exports import (
             annotation_module_bindings,
+            class_declares_interface,
             protocol_class_names,
         )
         self.annotation_module_bindings = annotation_module_bindings(module)
         self.protocol_class_names = protocol_class_names(module, self.annotation_module_bindings)
+        # This module's classes that a value of an unrelated class can pass
+        # isinstance() for.
+        self.interface_class_names: set = set()
+        for stmt in module.body:
+            if isinstance(stmt, ClassDef) and class_declares_interface(stmt):
+                self.interface_class_names.add(stmt.name)
         self._l1_codegen_host_type: Optional[ClassType] = None
         self._preload_dependency_modules = []
         self._record_preload_dependencies = False
@@ -1517,6 +1527,33 @@ def _annotation_names_module_value(ctx: _InferCtx, module: str, name: str) -> bo
     if info is None:
         return True
     return isinstance(info, dict) and info.get("kind") in ("module_global", "constant")
+
+
+# Builtin classes that ``Number = int`` gives a second name.
+_ALIASED_BUILTIN_CLASSES = frozenset({
+    "int", "float", "bool", "complex", "str", "bytes", "bytearray", "list", "tuple",
+    "dict", "set", "frozenset", "object", "type", "slice", "range", "memoryview",
+})
+
+
+def _names_class_value(ctx: _InferCtx, value) -> bool:
+    """Whether the right side of ``A = value`` is the bare name of a class or
+    of another alias. An annotation ``A`` then says nothing certain: the
+    module can assign ``A`` again."""
+    if not isinstance(value, Name):
+        return False
+    return (value.ident in _ALIASED_BUILTIN_CLASSES or value.ident in ctx.class_types
+            or value.ident in ctx.type_aliases)
+
+
+def _record_imported_alias(ctx: _InferCtx, module: str, local_name: str, info) -> None:
+    """``from m import Number``, where m binds a value and no class: an
+    annotation that names it gives no static type
+    (_annotation_names_module_value is the same rule for ``m.Number``)."""
+    if module == "pcc" or module.startswith("pcc.extern") or module.startswith("pcc.unsafe"):
+        return
+    if info.get("kind") in ("module_global", "constant", "typing_metadata"):
+        ctx.type_aliases[local_name] = TYPE_DYN
 
 
 def _is_type_variable_call(value) -> bool:
@@ -2225,7 +2262,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=TYPE_DYN,
                 )
-            if bname == "__await__":
+            if bname in ("__await__", "__async_iter__", "__async_next__"):
                 return replace(
                     expr,
                     func=callee,
@@ -2282,6 +2319,15 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     args=new_args,
                     kwargs=new_kwargs,
                     ty=TYPE_STR,
+                )
+            if bname in ("__pcc_match_sequence__", "__pcc_match_mapping__", "__pcc_match_type__"):
+                # The tests of a match pattern (call_object_lowering.py, _emit_match_call).
+                return replace(
+                    expr,
+                    func=callee,
+                    args=new_args,
+                    kwargs=new_kwargs,
+                    ty=TYPE_BOOL,
                 )
             if bname in ("setattr", "delattr"):
                 return replace(
@@ -2601,8 +2647,11 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 ty = obj_ty
             elif isinstance(obj_ty, StrType):
                 ty = TYPE_STR
-            elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+            elif isinstance(obj_ty, (BytesType, ByteArrayType)):
                 ty = TYPE_BYTES
+            elif isinstance(obj_ty, MemoryViewType):
+                # A slice of a view is another view of the same memory.
+                ty = TYPE_MEMORYVIEW
             elif isinstance(obj_ty, TupleType):
                 if obj_ty.elems:
                     ty = TupleType(
@@ -2630,7 +2679,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             ty = ctx.resolve_type_refs(obj_ty.value)
         elif isinstance(obj_ty, StrType):
             ty = TYPE_STR
-        elif isinstance(obj_ty, (BytesType, ByteArrayType, MemoryViewType)):
+        elif isinstance(obj_ty, (BytesType, ByteArrayType)):
             ty = TYPE_INT
         else:
             ty = TYPE_DYN
@@ -4655,11 +4704,23 @@ def _type_from_isinstance_arg(
                     )
         ty = ctx.resolve_type_refs(expr.ty)
         if isinstance(ty, ClassType):
-            return ty
+            return None if _class_is_interface(ctx, ty) else ty
         found = ctx.class_types.get(expr_ident) if expr_ident is not None else None
         if found is not None:
-            return found
+            return None if _class_is_interface(ctx, found) else found
     return None
+
+
+def _class_is_interface(ctx: _InferCtx, ty: ClassType) -> bool:
+    """Whether ``ty`` declares an interface (class_declares_interface): a
+    value that passes isinstance() for it need not be of that class."""
+    module = _class_type_module(ty)
+    name = _class_type_name(ty)
+    if module == _ctx_module_name(ctx) and name in ctx.interface_class_names:
+        return True
+    exports = ctx.external_exports.get(module) if ctx.external_exports else None
+    info = exports.get(name) if exports is not None else None
+    return isinstance(info, dict) and bool(info.get("interface", False))
 
 
 def _narrow_scope_for_cond(ctx: _InferCtx, scope: _Scope, cond: Expr) -> _Scope:
@@ -6658,10 +6719,12 @@ def _bind_external_module_exports(
 ) -> None:
     """Bind qualified class spellings without introducing bare leaf names."""
     module_exports = ctx.external_exports.get(module_name)
+    if module_name == "threading":
+        # Native with and without the module's compiled provider, which
+        # exports functions under these names.
+        for name in _NATIVE_THREADING_WAIT_CLASSES:
+            ctx.class_types[local_name + "." + name] = _native_threading_class_type(name)
     if module_exports is None:
-        if module_name == "threading":
-            for name in _NATIVE_THREADING_WAIT_CLASSES:
-                ctx.class_types[local_name + "." + name] = _native_threading_class_type(name)
         return
     memo: dict[tuple[str, str], ClassType] = {}
     for export_name, info in module_exports.items():
@@ -6792,12 +6855,7 @@ def _bind_external_import_exports(
     for attr_name, as_name in names:
         local_name = as_name or attr_name
         info = module_exports.get(attr_name)
-        if (
-            info is None
-            and resolved_module == "threading"
-            and "threading" not in ctx.external_exports
-            and attr_name in _NATIVE_THREADING_WAIT_CLASSES
-        ):
+        if resolved_module == "threading" and attr_name in _NATIVE_THREADING_WAIT_CLASSES:
             cls_ty = _native_threading_class_type(attr_name)
             ctx.class_types[local_name] = cls_ty
             scope.update(local_name, cls_ty)
@@ -6809,6 +6867,8 @@ def _bind_external_import_exports(
                 ctx, resolved_module + "." + attr_name, local_name,
             )
             continue
+        if scope is ctx.globals:
+            _record_imported_alias(ctx, resolved_module, local_name, info)
         if info["kind"] == "function":
             ft = _external_function_type(
                 ctx, resolved_module, attr_name, info, module_exports, memo,
@@ -9825,6 +9885,9 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
         if _is_type_variable_call(stmt.value):
             # ``T = TypeVar("T", bound=...)`` stands for any type in an
             # annotation: no class, and no static type for what it annotates.
+            ctx.type_aliases[target.ident] = TYPE_DYN
+            continue
+        if _names_class_value(ctx, stmt.value):
             ctx.type_aliases[target.ident] = TYPE_DYN
             continue
         is_union = isinstance(stmt.value, BinOp) and stmt.value.op == "|"

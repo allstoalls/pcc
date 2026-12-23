@@ -34,8 +34,12 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.for_loop_lowering import (
+    _for_prepare_owned_object_target,
+    _for_store_owned_target,
+)
 from pcc.frontends.python.codegen.generator_lowering import (
-    emit_generator_context_leaves, emit_generator_terminal_frame_clear,
+    emit_generator_context_leaves, emit_generator_terminal_frame_clear, funcdef_has_source_yield,
 )
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
@@ -479,6 +483,35 @@ def _restore_pending_exception(host, slot):
     host.builder.call(swap, [host._as_gc_ptr(slot)])
 
 
+def _leave_with_raised(host, span, open_dead_continuation=False) -> None:
+    """Give the pending exception this frame and go to the handler.
+
+    ``open_dead_continuation`` leaves the block after it for more code."""
+    frame_exc = host.builder.call(
+        host.runtime["py_current_exception"],
+        [],
+        name=host._fresh("raise.frame.exc"),
+    )
+    host._emit_exception_frame(frame_exc, span)
+    err_target = host._current_try_err_block()
+    if err_target is None:
+        err_target = host._ensure_fn_err_exit()
+    host.builder.branch(err_target)
+    cont = host.current_function.append_basic_block(name=host._fresh("raise.cont"))
+    host.builder.position_at_end(cont)
+    if not open_dead_continuation:
+        host.builder.unreachable()
+
+
+def emit_module_not_found(host, module_name: str, span) -> None:
+    """Raise ModuleNotFoundError for ``module_name``, whose ``name`` it holds."""
+    host.builder.call(
+        host.runtime["py_raise_module_not_found"],
+        [host._pooled_cstr_ptr(module_name, ".import.missing"), ir.Constant(_CSTR, None)],
+    )
+    _leave_with_raised(host, host._error_site_span(span))
+
+
 class ExceptionLoweringMixin:
     def _begin_handled_exception_scope(self, exception_slot, preserve=False):
         visible = exception_slot
@@ -783,7 +816,6 @@ class ExceptionLoweringMixin:
                 "shutil",
                 "shlex",
                 "math",
-                "json",
                 "gc",
                 "weakref",
                 "copy",
@@ -872,6 +904,32 @@ class ExceptionLoweringMixin:
             err_target = self._ensure_fn_err_exit()
         self.builder.branch(err_target)
 
+    def _handler_name_is_global(self, name: str) -> bool:
+        if self._generator_ctx_stack or name not in self._module_globals:
+            return False
+        if self.current_func_def is None:
+            return getattr(self, "_class_namespace_context", None) is None
+        return name in self._current_global_names
+
+    def _prepare_handler_name(self, name: str) -> bool:
+        """Give ``except ... as name`` the one slot its function reads.
+
+        The name can hold a value from before the ``try`` or from its body,
+        and every path that runs no handler still reads that value. So the
+        slot is settled before the body, not in the handler.
+        """
+        if (self.current_func_def is None or self._generator_ctx_stack
+                or name in self._current_global_names
+                or self._cpy_env_flags.get(name, False)):
+            return False
+        existing = self.env.get(name)
+        if existing is not None and not isinstance(
+            existing[1], (ir.PointerType, ir.IntType, ir.DoubleType)
+        ):
+            return False
+        _for_prepare_owned_object_target(self, name, DynType(name="dyn"))
+        return True
+
     def _emit_try(self, stmt: Try) -> None:
         if stmt.handlers and stmt.finally_body:
             # A finally owns every exit from the try/except, including a
@@ -915,6 +973,10 @@ class ExceptionLoweringMixin:
             self._emit_stmts(stmt.body)
             try_log("plain body end")
             return
+
+        for handler in stmt.handlers:
+            if handler.name is not None:
+                self._prepare_handler_name(handler.name)
 
         fn = self.current_function
         try_log("blocks begin")
@@ -1119,18 +1181,26 @@ class ExceptionLoweringMixin:
                         self.runtime["pcc_gc_store_root"],
                         [self._as_gc_ptr(binding_slot), handler_exc],
                     )
-                elif (self.current_func_def is None
-                      and getattr(self, "_class_namespace_context", None) is None):
+                elif self._handler_name_is_global(h.name):
                     binding_slot, binding_ty = self._module_globals[h.name]
                     self._store_module_global_root_value(
                         binding_slot, handler_exc, declared_ty=binding_ty,
                     )
                     self._publish_module_global_assignment(h.name, handler_exc, binding_ty)
+                elif self._prepare_handler_name(h.name):
+                    # The handler state keeps its own reference.
+                    slot = self.env[h.name]
+                    binding_slot = slot[0]
+                    _for_store_owned_target(
+                        self, h.name, slot,
+                        self._gc_retain(handler_exc, name=self._fresh("except.binding")),
+                    )
                 else:
                     binding_slot = self._exception_selection_owner_slot(
                         handler_exc, "except.binding", h.name,
                     )
-                self.env[h.name] = (binding_slot, _CSTR, DynType(name="dyn"))
+                if not self._handler_name_is_global(h.name) or self.current_func_def is None:
+                    self.env[h.name] = (binding_slot, _CSTR, DynType(name="dyn"))
                 mark_local_bound(self, h.name)
                 self._except_binding_names.add(h.name)
             saved_active = self._active_handler_excs
@@ -1189,6 +1259,7 @@ class ExceptionLoweringMixin:
         span: Optional[SourceSpan],
         *,
         open_dead_continuation: bool = False,
+        module_name: str = "",
     ) -> None:
         tag = _BUILTIN_EXC_TAG[exc_name]
         span = self._error_site_span(span)
@@ -1200,22 +1271,13 @@ class ExceptionLoweringMixin:
         )
         self.builder.call(self.runtime["py_raise"], [exc])
         self._gc_release(exc)  # TLS retained the NEW constructor result.
-        frame_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("raise.frame.exc"),
-        )
-        self._emit_exception_frame(frame_exc, span)
-        err_target = self._current_try_err_block()
-        if err_target is None:
-            err_target = self._ensure_fn_err_exit()
-        self.builder.branch(err_target)
-        cont = self.current_function.append_basic_block(
-            name=self._fresh("raise.cont"),
-        )
-        self.builder.position_at_end(cont)
-        if not open_dead_continuation:
-            self.builder.unreachable()
+        if module_name:
+            # An ImportError says which module it is about.
+            self.builder.call(
+                self.runtime["py_import_error_name"],
+                [self._pooled_cstr_ptr(module_name, ".exc.module")],
+            )
+        _leave_with_raised(self, span, open_dead_continuation)
 
     def _emit_attribute_error_if_null(
         self,
@@ -1627,7 +1689,7 @@ class ExceptionLoweringMixin:
         return slot
 
     def _clear_exception_selection_owner_slot(self, slot: ir.Value) -> None:
-        if self.current_func_def is None:
+        if self.current_func_def is None or self._current_global_names:
             for name, (global_slot, _declared_ty) in self._module_globals.items():
                 if global_slot is not slot:
                     continue
@@ -2308,10 +2370,12 @@ class ExceptionLoweringMixin:
                 self.runtime["py_gen_set_done"],
                 [self._generator_current_object(self._generator_ctx_stack[-1])],
             )
-            body_kind = self._generator_ctx_stack[-1].get("body_kind", 0)
-            if body_kind:
+            # An ordinary function that can park is resumable too, but a
+            # StopIteration leaves it unchanged.
+            fd = self.current_func_def
+            if fd is not None and (fd.is_async or funcdef_has_source_yield(fd)):
                 self.builder.call(
-                    self.runtime["py_gen_stop_iteration_error"], [ir.Constant(_I64, body_kind)],
+                    self.runtime["py_gen_convert_stop"], [ir.Constant(_I64, 1 if fd.is_async else 0)],
                 )
             # Escaping throw() and close() take err.exit, bypassing both
             # normal resume exits. Restore the caller before retiring slots.
@@ -2343,6 +2407,7 @@ class ExceptionLoweringMixin:
                     name=self._fresh("unhandled.status"),
                 )
                 self.builder.call(self.runtime["py_clear_exception"], [])
+                self._emit_program_end_call()
                 if ret_ty.width != 64:
                     status = self.builder.trunc(
                         status, ret_ty, name=self._fresh("unhandled.status.trunc")

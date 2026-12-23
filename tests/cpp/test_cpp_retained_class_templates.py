@@ -257,6 +257,10 @@ ADMITTED = (
     'struct B{int g(int){return 1;}};struct D:B{using B::g;int h(){return g(1);}};',
     'template<class T>struct B{B(T v):v(v){}template<class U>U as()const{return (U)v;}T v;};double f(){B<int> b(3);return b.as<double>();}',
     'template<int...n>struct L{static constexpr int k=sizeof...(n);};int a[L<1,2>::k];',
+    'auto x=3;int f(){return x;}',
+    'const auto x=3;int f(){return x;}',
+    'static auto x=3;int f(){return x;}',
+    'constexpr auto x=3;int f(){return x;}',
 )
 INVALID = (
     ('struct S{};S*operator->(S&);', 'cpp.invalid-operator-function'),
@@ -332,21 +336,16 @@ GAPS = (
     ('struct S{int x;};template<class T>T operator+(T a,int b){a.x+=b;return a;}int f(S s){return (s+3).x;}', 'cpp.unsupported.class-operators'),
     ('template<class T>struct B{int f();explicit B(T){}};template<class T>int B<T>::f(){return 3;}int g(){B<int> b(1);return b.f();}', 'cpp.unsupported.template-id-declarators'),
     ('template<class T>struct B{static int n;explicit B(T){}};template<class T>int B<T>::n=3;int f(){return B<int>::n;}', 'cpp.unsupported.template-id-declarators'),
-    ('const auto x=3;int f(){return x;}', 'cpp.unsupported.placeholder-types'),
     ('auto f(){return 1;}int g(){return f();}', 'cpp.unsupported.syntax'),
     ('struct B{int x;};struct D:B{using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.class-value-abi'),
     ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.unsupported.base-classes'),
     ('struct B{int g(int){return 1;}};struct D:B{using B::g;int g(long){return 2;}};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),
     ('struct B{int x;};class D:B{public:using B::x;};int f(D d){return d.x;}', 'cpp.unsupported.base-classes'),
     ('struct B{B(int){}};struct D:B{using B::B;};D d(1);', 'cpp.unsupported.base-classes'),
-    ('inline int x=3;int f(){return x;}', 'cpp.unsupported.inline-declarations'),
+    ('inline int x=3;int f(){return x;}', 'cpp.unsupported.inline-variables'),
     ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.unsupported.base-classes'),
     ('struct B{int g(int){return 1;}};struct D:B{using B::g;int g(long){return 2;}};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),
     ('struct B{int g(int){return 1;}};struct D:B{int g(long){return 2;}using B::g;};int f(D d){return d.g(1);}', 'cpp.unsupported.base-classes'),
-    ('auto x=3;int f(){return x;}', 'cpp.unsupported.syntax'),
-    ('static auto x=3;int f(){return x;}', 'cpp.unsupported.syntax'),
-    ('const auto x=3;int f(){return x;}', 'cpp.unsupported.placeholder-types'),
-    ('constexpr auto x=3;int f(){return x;}', 'cpp.unsupported.syntax'),
 )
 
 

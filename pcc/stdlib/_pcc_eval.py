@@ -710,19 +710,8 @@ class _Analysis:
 
     def formatted_field(self, node, names):
         self.expression(node.expr, names)
-        if not node.spec or ("{" not in node.spec and "}" not in node.spec):
-            return
-        # A nested replacement field: the specification is a formatted string.
-        parts = None
-        try:
-            parts = Parser("", _FILENAME)._parse_fstring_parts(
-                "f'''" + node.spec + "'''", node.line)
-        except (ParseError, LexError):
-            parts = None
-        if parts is None:
-            self.fail(node, "f-string: invalid syntax")
-        node.spec = _FString(parts, node.line)
-        self.expression(node.spec, names)
+        if type(node.spec) is _FString:
+            self.expression(node.spec, names)
 
 
 def _assignment_parts(node):

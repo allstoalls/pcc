@@ -561,6 +561,7 @@ class MethodCallExpressionLoweringMixin:
         if release_receiver:
             self._gc_release(obj_val)
         self._emit_post_call_err_check(span)
+        self._note_owned_dynamic_call_value(result)
         return result
 
     def _release_receiver_if_lookup_failed(
@@ -596,7 +597,6 @@ class MethodCallExpressionLoweringMixin:
         span,
         *,
         attribute_error_span=None,
-        dynamic_result: bool = False,
         release_receiver: bool = False,
     ) -> ir.Value:
         """Positional ``obj.name(args)`` without allocating a bound method.
@@ -635,8 +635,7 @@ class MethodCallExpressionLoweringMixin:
         if release_receiver:
             self._gc_release(obj_val)
         self._emit_post_call_err_check(span)
-        if dynamic_result:
-            self._note_owned_dynamic_call_value(result)
+        self._note_owned_dynamic_call_value(result)
         return result
 
     def _emit_slot_method_call(self, expr, label, receiver_slot=None):
@@ -1663,9 +1662,6 @@ class MethodCallExpressionLoweringMixin:
         native_math_call = self._emit_native_math_call(expr)
         if native_math_call is not None:
             return native_math_call
-        native_json_call = self._emit_native_json_call(expr)
-        if native_json_call is not None:
-            return native_json_call
         native_gc_callbacks_method = self._emit_native_gc_callbacks_method(expr)
         if native_gc_callbacks_method is not None:
             return native_gc_callbacks_method
@@ -2004,18 +2000,9 @@ class MethodCallExpressionLoweringMixin:
                         break
                     base_info = self.class_lowering.classes.get(base_name)
                     if base_info is None:
-                        # The base is not registered in this module -- the
-                        # usual case for a cross-module class reached through
-                        # an imported module object, where only the leaf is
-                        # declared extern.  Falling through left the generic
-                        # super path to resolve ``__new__`` by name, which
-                        # found the *current* class again: pcc1 recursed at
-                        # pcc/ir/ir.py:207 until ``cls`` decayed to a
-                        # bare object.  An invisible base cannot show a user
-                        # ``__new__``, so delegate to the allocator, which is
-                        # what ``object.__new__`` does.
-                        delegates_to_object = True
-                        break
+                        # Another module's class, whose own ``__new__``
+                        # only the run-time MRO shows.
+                        return self._emit_runtime_super_new_slots(expr, from_class, super_args)
                     if "__new__" in base_info.methods:
                         break
                     candidate = base_info
@@ -2033,10 +2020,10 @@ class MethodCallExpressionLoweringMixin:
                     base == "dict" or builtin_exc_tag_or_missing(base) >= 0
                     for base in declared_bases
                 ):
-                    raise L1CodegenError(
-                        "native super().__init__ for a mixed builtin-base MRO "
-                        "requires builtin-base descriptor lookup"
-                    )
+                    # The class after this one in the receiver's MRO decides,
+                    # and a builtin base among them answers from its own
+                    # namespace: only the run-time lookup knows both.
+                    return self._emit_dynamic_super_call(expr, attr.name, from_class, super_args)
             if (
                 from_class is not None
                 and from_class.dynamic_layout
@@ -2204,6 +2191,9 @@ class MethodCallExpressionLoweringMixin:
                         # mixin in the receiver's MRO. Resolve zero-argument
                         # initializers there too, including object.__init__.
                         return self._emit_dynamic_super_call(expr, attr.name, from_class, super_args)
+                elif from_class is not None or len(super_args) == 2:
+                    # A base or an origin that compiling cannot name.
+                    return self._emit_runtime_super_new_slots(expr, from_class, super_args)
                 raise L1CodegenError(
                     "native super()." + attr.name
                     + " has no implemented initializer for this foreign base"
@@ -2457,7 +2447,9 @@ class MethodCallExpressionLoweringMixin:
                     call_expr=expr,
                 )
             call_receiver = None
-            if info is None:
+            # ``__new__`` is a static method: the class's MRO ends with
+            # object's, before the metaclass, and its class is an argument.
+            if info is None and attr.name != "__new__":
                 metaclass_name = getattr(class_info, "metaclass_name", None)
                 if metaclass_name is not None:
                     meta_info = self.class_lowering.classes.get(metaclass_name)
@@ -3235,8 +3227,9 @@ class MethodCallExpressionLoweringMixin:
 
 
     def _class_has_runtime_new_base(self, info):
-        """Whether ``info`` derives from builtin tuple, int, float or bytes,
-        whose type objects carry a native ``__new__`` the run-time MRO finds, or
+        """Whether ``info`` derives from builtin tuple, int, float, bytes or
+        an exception, whose type objects carry a native ``__new__`` the
+        run-time MRO finds, or
         from bases that only its class statement's execution knows."""
         if info.dynamic_layout:
             return True
@@ -3261,7 +3254,8 @@ class MethodCallExpressionLoweringMixin:
                 if parent is not None:
                     pending.append(parent)
                 elif (self._native_builtin_value_for_name(base) in _RUNTIME_NEW_BASES
-                        or bindings.get(base) in _RUNTIME_NEW_BASES):
+                        or bindings.get(base) in _RUNTIME_NEW_BASES
+                        or builtin_exc_tag_or_missing(name) >= 0):
                     return True
         return False
 

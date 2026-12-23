@@ -349,6 +349,22 @@ def stable_capture_parameters(body, param_names):
     return tuple(name for name in param_names if not name_in(unbound, name))
 
 
+def closure_boxed_parameters(host, fd):
+    """The parameters of ``fd`` whose variables are cells for its whole body.
+
+    A method is recorded under its class even when it has none. A function
+    hoisted out of a method is lowered with the same current class and is
+    recorded under its own unique name.
+    """
+    table = getattr(host, "_closure_boxed_params", {})
+    owner = getattr(host, "current_class", None)
+    if owner is not None:
+        names = table.get(owner.name + "." + fd.name)
+        if names is not None:
+            return names
+    return table.get(fd.name, ())
+
+
 def function_boxed_names(fd, requested):
     local = function_local_bindings(fd)
     needed = list(requested)
@@ -1067,7 +1083,11 @@ def box_outer_body(
             boxed_param_names.append(name)
     boxed_params = tuple(boxed_param_names)
     if boxed_params:
-        closure_boxed_params[owner_name] = boxed_params
+        # Another definition with this owner name has its own entries here.
+        shared = list(closure_boxed_params.get(owner_name, ()))
+        for name in boxed_params:
+            append_name_once(shared, name)
+        closure_boxed_params[owner_name] = tuple(shared)
 
     rewritten = _box_stmts(body, boxed, boxed_function_defs)
     span = body[0].span if body else None

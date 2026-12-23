@@ -8,6 +8,12 @@ from __future__ import annotations
 
 from keyword import iskeyword
 
+from pcc.extern import c_int64, c_obj, c_void, extern
+
+# 1 when a match pattern takes the instances of a class for sequences, 2 for
+# mappings (py_match_runtime.py).
+_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
+
 
 def _count_of(item):
     return item[1]
@@ -24,6 +30,9 @@ class OrderedDict(dict):
 
     def copy(self):
         return self.__class__(self)
+
+    def __reduce__(self):
+        return type(self), (), self.__getstate__(), None, iter(self.items())
 
     def __or__(self, other):
         if not isinstance(other, dict):
@@ -70,6 +79,9 @@ class OrderedDict(dict):
 
 
 class defaultdict(dict):
+    # A member of the C type in CPython: instances have no __dict__.
+    __slots__ = ("default_factory",)
+
     def __init__(self, default_factory=None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.default_factory = default_factory
@@ -82,6 +94,13 @@ class defaultdict(dict):
 
     def copy(self):
         return type(self)(self.default_factory, self)
+
+    def __copy__(self):
+        return type(self)(self.default_factory, self)
+
+    def __reduce__(self):
+        args = () if self.default_factory is None else (self.default_factory,)
+        return type(self), args, None, None, iter(self.items())
 
     def __or__(self, other):
         if not isinstance(other, dict):
@@ -121,6 +140,9 @@ class Counter(dict):
 
     def copy(self):
         return self.__class__(self)
+
+    def __reduce__(self):
+        return self.__class__, (dict(self),)
 
     def __delitem__(self, key) -> None:
         if key in self:
@@ -173,42 +195,266 @@ class Counter(dict):
 
 
 class deque:
-    def __init__(self, iterable=None, maxlen=None) -> None:
-        self._data = [] if iterable is None else list(iterable)
-        self.maxlen = maxlen
+    """A list that grows and shrinks at both ends in constant time on average.
 
-    def append(self, v) -> None:
-        self._data.append(v)
-        if self.maxlen is not None and len(self._data) > self.maxlen:
-            self._data.pop(0)
+    ``_front`` holds the first items in reverse and ``_back`` the others, so
+    each end of the deque is the end of a list. ``_changes`` counts changes of
+    the length, by which an iterator sees that it is no longer valid.
+    """
 
-    def appendleft(self, v) -> None:
-        self._data.insert(0, v)
-        if self.maxlen is not None and len(self._data) > self.maxlen:
-            self._data.pop()
+    __hash__ = None
+
+    def __init__(self, iterable=(), maxlen=None) -> None:
+        if maxlen is not None:
+            if not isinstance(maxlen, int):
+                raise TypeError("an integer is required")
+            if maxlen < 0:
+                raise ValueError("maxlen must be non-negative")
+        self._front = []
+        self._back = []
+        self._changes = 0
+        self._maxlen = maxlen
+        self.extend(iterable)
+
+    @property
+    def maxlen(self):
+        return self._maxlen
+
+    def append(self, value) -> None:
+        self._back.append(value)
+        self._changes += 1
+        if self._maxlen is not None and len(self) > self._maxlen:
+            self.popleft()
+
+    def appendleft(self, value) -> None:
+        self._front.append(value)
+        self._changes += 1
+        if self._maxlen is not None and len(self) > self._maxlen:
+            self.pop()
+
+    def extend(self, iterable) -> None:
+        for value in list(iterable) if iterable is self else iterable:
+            self.append(value)
+
+    def extendleft(self, iterable) -> None:
+        for value in list(iterable) if iterable is self else iterable:
+            self.appendleft(value)
 
     def pop(self):
-        return self._data.pop()
+        if not self._back:
+            if not self._front:
+                raise IndexError("pop from an empty deque")
+            half = len(self._front) // 2
+            self._back = self._front[:len(self._front) - half][::-1]
+            self._front = self._front[len(self._front) - half:]
+        self._changes += 1
+        return self._back.pop()
 
     def popleft(self):
-        return self._data.pop(0)
+        if not self._front:
+            if not self._back:
+                raise IndexError("pop from an empty deque")
+            half = len(self._back) - len(self._back) // 2
+            self._front = self._back[:half][::-1]
+            self._back = self._back[half:]
+        self._changes += 1
+        return self._front.pop()
+
+    def clear(self) -> None:
+        self._replace([])
+
+    def _replace(self, items) -> None:
+        self._front = []
+        self._back = items
+        self._changes += 1
+
+    def _items(self):
+        return self._front[::-1] + self._back
+
+    def _place(self, index):
+        if not hasattr(type(index), "__index__"):
+            raise TypeError(f"sequence index must be integer, not '{type(index).__name__}'")
+        index = index.__index__()
+        if index < 0:
+            index += len(self)
+        if index < 0 or index >= len(self):
+            raise IndexError("deque index out of range")
+        return index
+
+    def __getitem__(self, index):
+        index = self._place(index)
+        front = len(self._front)
+        return self._front[front - 1 - index] if index < front else self._back[index - front]
+
+    def __setitem__(self, index, value) -> None:
+        index = self._place(index)
+        front = len(self._front)
+        if index < front:
+            self._front[front - 1 - index] = value
+        else:
+            self._back[index - front] = value
+
+    def __delitem__(self, index) -> None:
+        index = self._place(index)
+        front = len(self._front)
+        if index < front:
+            del self._front[front - 1 - index]
+        else:
+            del self._back[index - front]
+        self._changes += 1
+
+    def __getitem__(self, index):
+        if not hasattr(type(index), "__index__"):
+            raise TypeError("sequence index must be integer, not '" + type(index).__name__ + "'")
+        try:
+            return self._data[index]
+        except IndexError:
+            raise IndexError("deque index out of range") from None
 
     def __iter__(self):
-        return iter(self._data)
+        changes = self._changes
+        for index in range(len(self)):
+            if changes != self._changes:
+                raise RuntimeError("deque mutated during iteration")
+            yield self[index]
+        if changes != self._changes:
+            raise RuntimeError("deque mutated during iteration")
+
+    def __reversed__(self):
+        changes = self._changes
+        for index in range(len(self) - 1, -1, -1):
+            if changes != self._changes:
+                raise RuntimeError("deque mutated during iteration")
+            yield self[index]
+        if changes != self._changes:
+            raise RuntimeError("deque mutated during iteration")
 
     def __len__(self) -> int:
-        return len(self._data)
+        return len(self._front) + len(self._back)
 
     def __contains__(self, value) -> bool:
-        return value in self._data
+        for item in self:
+            if item is value or item == value:
+                return True
+        return False
 
-    def rotate(self, n: int = 1) -> None:
-        length = len(self._data)
+    def count(self, value) -> int:
+        found = 0
+        for item in self:
+            if item is value or item == value:
+                found += 1
+        return found
+
+    def index(self, value, start=0, stop=None) -> int:
+        size = len(self)
+        stop = size if stop is None else stop
+        if start < 0:
+            start = max(start + size, 0)
+        if stop < 0:
+            stop += size
+        changes = self._changes
+        for place in range(start, min(stop, size)):
+            item = self[place]
+            if item is value or item == value:
+                return place
+            if changes != self._changes:
+                raise RuntimeError("deque mutated during iteration")
+        raise ValueError("deque.index(x): x not in deque")
+
+    def insert(self, index, value) -> None:
+        if self._maxlen is not None and len(self) >= self._maxlen:
+            raise IndexError("deque already at its maximum size")
+        items = self._items()
+        items.insert(index, value)
+        self._replace(items)
+
+    def remove(self, value) -> None:
+        size = len(self)
+        for place in range(size):
+            item = self[place]
+            same = item is value or item == value
+            if len(self) != size:
+                raise IndexError("deque mutated during remove().")
+            if same:
+                del self[place]
+                return
+        raise ValueError("deque.remove(x): x not in deque")
+
+    def reverse(self) -> None:
+        self._replace(self._items()[::-1])
+
+    def rotate(self, n=1) -> None:
+        length = len(self)
         if length == 0:
             return
         n = n % length
         if n:
-            self._data[:] = self._data[-n:] + self._data[:-n]
+            items = self._items()
+            self._replace(items[length - n:] + items[:length - n])
+
+    def copy(self):
+        return self.__class__(self, self._maxlen)
+
+    def __copy__(self):
+        return self.copy()
+
+    def __reduce__(self):
+        return self.__class__, (list(self), self._maxlen)
+
+    def __add__(self, other):
+        if not isinstance(other, deque):
+            if hasattr(type(other), "__radd__"):
+                return NotImplemented
+            raise TypeError(f'can only concatenate deque (not "{type(other).__name__}") to deque')
+        result = self.copy()
+        result.extend(other)
+        return result
+
+    def __iadd__(self, other):
+        self.extend(other)
+        return self
+
+    def __mul__(self, times):
+        if not isinstance(times, int):
+            return NotImplemented
+        return self.__class__(self._items() * times, self._maxlen)
+
+    __rmul__ = __mul__
+
+    def __imul__(self, times):
+        if not isinstance(times, int):
+            return NotImplemented
+        items = self._items() * times
+        if self._maxlen is not None and len(items) > self._maxlen:
+            items = items[len(items) - self._maxlen:]
+        self._replace(items)
+        return self
+
+    def __eq__(self, other):
+        return self._items() == other._items() if isinstance(other, deque) else NotImplemented
+
+    def __ne__(self, other):
+        return self._items() != other._items() if isinstance(other, deque) else NotImplemented
+
+    def __lt__(self, other):
+        return self._items() < other._items() if isinstance(other, deque) else NotImplemented
+
+    def __le__(self, other):
+        return self._items() <= other._items() if isinstance(other, deque) else NotImplemented
+
+    def __gt__(self, other):
+        return self._items() > other._items() if isinstance(other, deque) else NotImplemented
+
+    def __ge__(self, other):
+        return self._items() >= other._items() if isinstance(other, deque) else NotImplemented
+
+    def __repr__(self) -> str:
+        shown = ", ".join(["[...]" if item is self else repr(item) for item in self])
+        limit = "" if self._maxlen is None else f", maxlen={self._maxlen}"
+        return f"{type(self).__name__}([{shown}]{limit})"
+
+
+_mark_pattern_kind(deque, 1)
 
 
 class ChainMap:
@@ -270,6 +516,9 @@ class ChainMap:
     @property
     def parents(self):
         return type(self)(*self.maps[1:])
+
+
+_mark_pattern_kind(ChainMap, 2)
 
 
 def _field_getter(index):

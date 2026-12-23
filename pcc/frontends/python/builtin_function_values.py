@@ -29,6 +29,9 @@ BUILTIN_SOURCE_FILE = "<pcc-builtins>"
 # Among the names a module references: a class of it may have a metaclass
 # whose __prepare__ supplies the namespace.
 _PREPARED_CLASSES = "<prepared classes>"
+# What a lowered async generator calls (async_generators.py).
+ASYNC_GENERATOR_HELPER = BUILTIN_HELPER_PREFIX + "async_generator"
+ASYNC_YIELD_HELPER = BUILTIN_HELPER_PREFIX + "async_yield"
 
 _HELPERS = {
     "exactly_one": \
@@ -90,6 +93,16 @@ _HELPERS = {
     if name == "quit":
         return _sitebuiltins.quit
     return _sitebuiltins.exit
+''',
+    "async_generator": \
+'''def __pcc_builtin_async_generator(function, arguments, name):
+    import _pcc_async
+    return _pcc_async.async_generator(function, arguments, name)
+''',
+    "async_yield": \
+'''def __pcc_builtin_async_yield(value):
+    import _pcc_async
+    return _pcc_async.Yielded(value)
 ''',
     "min_max": \
 '''def __pcc_builtin_min_max(name, args, kwargs, want_max):
@@ -233,6 +246,19 @@ _SOURCES = {
             "    if len(args) < 2 and \"start\" not in kwargs:\n"
             "        return sum(values[0])\n"
             "    return sum(values[0], values[1])\n"),
+    "aiter": (("exactly_one",),
+              "def " + BUILTIN_VALUE_PREFIX + "aiter(*args, **kwargs):\n"
+              "    __pcc_builtin_exactly_one(\"aiter\", args, kwargs)\n"
+              "    import _pcc_async\n"
+              "    return _pcc_async.aiter(args[0])\n"),
+    "anext": (("positional",),
+              "def " + BUILTIN_VALUE_PREFIX + "anext(*args, **kwargs):\n"
+              "    __pcc_builtin_positional(\"anext\", args, kwargs, 1, 2)\n"
+              "    import _pcc_async\n"
+              "    waited = _pcc_async.anext(args[0])\n"
+              "    if len(args) == 1:\n"
+              "        return waited\n"
+              "    return _pcc_async.anext_or_default(waited, args[1])\n"),
     # Their module parses and runs source text; see _pcc_eval.
     "compile": ((),
                 "def " + BUILTIN_VALUE_PREFIX + "compile(*args, **kwargs):\n"
@@ -297,6 +323,14 @@ _SOURCES = {
 # "site" helper.
 SITE_BUILTIN_NAMES = ("exit", "quit")
 
+# The builtin classes that are written in Python and the module of each: a
+# module that names one without binding it imports it from there.
+PYTHON_BUILTIN_CLASSES = {
+    "BaseExceptionGroup": "_pcc_exception_groups",
+    "ExceptionGroup": "_pcc_exception_groups",
+    "frozendict": "_pcc_frozendict",
+}
+
 # ``sys.exit`` as a value: a builtin function of module sys that parses
 # its arguments as CPython's sys_exit does.
 SYS_EXIT_VALUE = BUILTIN_VALUE_PREFIX + "sys_exit"
@@ -331,7 +365,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("compile", "eval", "exec", "input")
+_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -398,7 +432,8 @@ def _referenced_builtin_values(node, found: set) -> None:
     own callee, ``builtins.<name>`` attributes and ``from builtins import``;
     a call shape only the wrapper parses also needs the wrapper."""
     if isinstance(node, Name):
-        if node.ident in _SOURCES or node.ident in SITE_BUILTIN_NAMES:
+        if (node.ident in _SOURCES or node.ident in SITE_BUILTIN_NAMES
+                or node.ident in PYTHON_BUILTIN_CLASSES):
             found.add(node.ident)
         return
     if isinstance(node, Attr):
@@ -443,7 +478,7 @@ def _referenced_builtin_values(node, found: set) -> None:
                 _referenced_builtin_values(func, found)
         elif builtin_call_needs_wrapper(func.ident, node):
             found.add(func.ident)
-        elif func.ident in SITE_BUILTIN_NAMES:
+        elif func.ident in SITE_BUILTIN_NAMES or func.ident in PYTHON_BUILTIN_CLASSES:
             found.add(func.ident)
         for argument in node.args:
             _referenced_builtin_values(argument, found)
@@ -528,6 +563,11 @@ def _global_names(body, names: set) -> None:
             _global_names(node.finally_body, names)
         elif isinstance(node, With):
             _global_names(node.body, names)
+
+
+def global_names(body, names: set) -> None:
+    """Add the names the ``global`` statements in ``body`` declare."""
+    _global_names(body, names)
 
 
 def _module_bound_names(body, names: set) -> None:
@@ -674,6 +714,11 @@ def _parse_function(name: str, source: str) -> FuncDef:
     raise TypeError("builtin function source must start with a function definition")
 
 
+def builtin_helper_definition(name: str) -> FuncDef:
+    """The definition of the helper function ``name``, prefix included."""
+    return _parse_function(name, _HELPERS[name[len(BUILTIN_HELPER_PREFIX):]])
+
+
 _RAW_MODULE_DIRECTIVES = ("__pcc_freestanding__", "__pcc_runtime_port__")
 
 
@@ -769,13 +814,20 @@ def inject_builtin_function_values(module: Module) -> Module:
             continue
         if name in _SOURCES or name in SITE_BUILTIN_NAMES:
             found.add(name)
+    imports: list = []
+    for name in sorted(PYTHON_BUILTIN_CLASSES):
+        if name in found:
+            found.discard(name)
+            if name not in module_bound_names(module.body):
+                imports.append(ImportFrom(
+                    module.body[0].span, PYTHON_BUILTIN_CLASSES[name], ((name, None),)))
     if module.name == "_sitebuiltins":
         # It defines the objects the helper reads from it.
         for name in SITE_BUILTIN_NAMES:
             found.discard(name)
     if timing:
         profile_end(None, "lift_builtin_discovery", started, None)
-    if not found:
+    if not found and not imports:
         return module
     if timing:
         started = profile_begin(None)
@@ -796,7 +848,7 @@ def inject_builtin_function_values(module: Module) -> Module:
                 helpers.append(helper)
         wrappers.append(_parse_function(BUILTIN_VALUE_PREFIX + name, source))
     definitions = [_parse_function(BUILTIN_HELPER_PREFIX + helper, _HELPERS[helper]) for helper in helpers]
-    result = _py_ast_node_replace(module, {"body": tuple(definitions) + tuple(wrappers) + tuple(module.body)})
+    result = _py_ast_node_replace(module, {"body": tuple(definitions) + tuple(wrappers) + tuple(imports) + tuple(module.body)})
     if timing:
         profile_end(None, "lift_builtin_injection", started, None)
     return result

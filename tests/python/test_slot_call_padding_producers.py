@@ -15,6 +15,15 @@ from tests.python.test_shared_call_binding import _emit, _function
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 
 
+def _assert_loaded_method_publication(text):
+    """The generic arm calls the loaded method from its operands' roots, and
+    the runtime publishes the result into the root passed last."""
+    rows = re.findall(r"= call [^\n]*@py_obj_call_(?:vector_borrowed_roots|loaded_method_owned_roots)\(([^\n]*)\)", text)
+    assert rows
+    for row in rows:
+        assert re.search(r"ptr %[\w.$]*(?:result|operand|output)[\w.$]*(?:, i64 1)?$", row), row
+
+
 @pytest.mark.parametrize("method", ("ljust", "rjust"))
 @pytest.mark.parametrize("annotation", ("", ": str", ": bytes", ": bytearray"))
 @pytest.mark.parametrize("site", ("return", "argument", "default", "later-error"))
@@ -46,7 +55,7 @@ def test_padding_result_and_arguments_have_owning_slots(method, annotation, site
         assert "padding.generic" in text
         assert "padding.method" in text
         assert "@py_obj_load_method(" in text
-        _assert_immediate_publication(text, "py_obj_call_loaded_method")
+        _assert_loaded_method_publication(text)
 
 
 @pytest.mark.parametrize("annotation", ("", ": str", ": bytes", ": bytearray"))
@@ -61,10 +70,10 @@ def test_unproven_padding_operands_bind_the_member(annotation):
                            "    return value.ljust(width(), fill())\n"))
     assert "@py_bytes_ljust(" not in body and "@py_str_ljust(" not in body
     if annotation:
-        assert "@py_obj_getattr(" in body and "@py_obj_call_slots(" in body
+        assert "@py_obj_getattr(" in body and re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", body)
     else:
         assert "@py_obj_load_method(" in body
-        _assert_immediate_publication(body, "py_obj_call_loaded_method")
+        _assert_loaded_method_publication(body)
 
 
 def test_archive_padding_retains_dynamic_encode_result():
@@ -83,7 +92,7 @@ def test_archive_padding_retains_dynamic_encode_result():
 ''')
     body = _function(text)
     assert "@py_obj_load_method(" in body
-    _assert_immediate_publication(body, "py_obj_call_loaded_method")
+    _assert_loaded_method_publication(body)
 
 
 def test_section_padding_retains_dynamic_chained_receiver():
@@ -99,7 +108,7 @@ def probe(sections):
     # native bytes helper does not validate: the receiver's member binds it.
     body = _function(text)
     assert "@py_obj_load_method(" in body
-    _assert_immediate_publication(body, "py_obj_call_loaded_method")
+    _assert_loaded_method_publication(body)
 
 
 PROGRAM = textwrap.dedent('''\
@@ -209,7 +218,7 @@ def test_padding_program_owned_lowering():
         body = _function(text, "user_binding_" + symbol)
         assert not re.search(r"\bcall\b[^\n]*@py_(?:bytes|str)_[lr]just\(", body)
         assert "@py_obj_load_method(" in body
-        _assert_immediate_publication(body, "py_obj_call_loaded_method")
+        _assert_loaded_method_publication(body)
 
 
 def test_padding_helper_native_export_and_caller_signature():

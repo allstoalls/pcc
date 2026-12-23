@@ -456,12 +456,11 @@ def test_typed_lock_calls_pass_arguments_to_the_runtime(tmp_path: Path) -> None:
         "lock = threading.Lock()\n"
         "event = threading.Event()\n"
         "sem = threading.BoundedSemaphore(2)\n"
-        "def calls(worker: threading.Thread):\n"
+        "def calls():\n"
         "    lock.acquire(timeout=0.5)\n"
         "    event.wait(0.1)\n"
         "    sem.acquire(False)\n"
         "    sem.release(2)\n"
-        "    worker.join(1.0)\n"
         "    return lock.locked()\n",
         encoding="utf-8",
     )
@@ -476,7 +475,6 @@ def test_typed_lock_calls_pass_arguments_to_the_runtime(tmp_path: Path) -> None:
         "py_threading_event_wait_args",
         "py_threading_semaphore_acquire_args",
         "py_threading_semaphore_release_args",
-        "py_threading_thread_join_args",
         "py_threading_lock_locked",
         "py_threading_semaphore_new_args",
     ):

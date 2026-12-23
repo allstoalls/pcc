@@ -237,7 +237,7 @@ def constructed(parser, dtype, sources, coord):
 def assigned(parser, dtype, source, coord):
     """`declval<T>() = declval<U>()`"""
     from pcc.frontends.cpp.implicit_members import assignment_candidates
-    from pcc.frontends.cpp.members import select_member_overload
+    from pcc.frontends.cpp.member_template_calls import selected_member
     from pcc.frontends.cpp.parser import Expression
     argument = _value(parser, source, coord)
     referent = dtype.referent if isinstance(dtype, ReferenceType) else dtype
@@ -255,7 +255,7 @@ def assigned(parser, dtype, source, coord):
             return None
         return converted(parser, argument, ReferenceType(ConstType(owner)), coord)
     try:
-        selected = select_member_overload(parser, group, Expression(None, PointerType(referent)), [argument], coord)
+        selected = selected_member(parser, group, Expression(None, PointerType(referent)), [argument], coord)
     except CppDiagnostic as error:
         if error.code in _ILL_FORMED:
             return None

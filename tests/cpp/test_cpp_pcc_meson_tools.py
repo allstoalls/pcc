@@ -181,13 +181,25 @@ configure_file(output:'config.h',configuration:d)
     assert program.read_bytes() == old
 
 
-@pytest.mark.pcc_gate(env="PCC_TEST_CYTHON_GENERATOR")
+# The subject is which tool Meson binds to each language, so a program that
+# answers Meson's version question and writes its probe's C file is enough.
+CYTHON_STAND_IN = """#!{python}
+import pathlib, sys
+if "-V" in sys.argv or "--version" in sys.argv:
+    print("Cython version 3.1.2")
+else:
+    pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("int unused;\\n")
+"""
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
 def test_explicit_cython_generator_does_not_replace_owned_c_and_cpp(tmp_path):
     from tests.owned_runtime_c_fixture import admitted_runtime
 
-    launcher = os.environ.get("PCC_TEST_CYTHON_GENERATOR")
+    launcher = tmp_path / "cython"
+    launcher.write_text(CYTHON_STAND_IN.format(python=sys.executable))
+    launcher.chmod(0o755)
     src = tmp_path / "source"
     src.mkdir()
     (src / "meson.build").write_text("""project('pcc-cython-probe','c','cpp','cython')
@@ -203,7 +215,7 @@ assert(meson.get_compiler('cython').get_id() == 'cython', 'expected Cython gener
     )
     assert baseline.returncode != 0 and "no owned Meson compiler provider for cython" in baseline.stdout
     selected = subprocess.run(
-        base + ["--cython-source-generator", launcher, str(src), str(tmp_path / "bound")],
+        base + ["--cython-source-generator", str(launcher), str(src), str(tmp_path / "bound")],
         env=env, cwd=tmp_path, capture_output=True, text=True, timeout=65,
     )
     assert selected.returncode == 0, (selected.stdout, selected.stderr)

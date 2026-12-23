@@ -265,6 +265,7 @@ class _GetterMemory:
             "pcc_gc_native_root_unbind": self.native_unbind,
             "load_ptr": self.read, "load_i64": self.read, "load_i32": self.read,
             "global_addr": self.global_cell,
+            "global_load_ptr": lambda name: self.global_cell(name).fields.get(0),
             "atomic_load_i64": lambda value, offset, _order: _FieldWord(self.read(value, offset)),
             # The dispatcher reads 32-bit header flags and diagnostic state
             # atomically (relaxed); the model has one ordered memory.
@@ -473,6 +474,7 @@ class _MissingFieldMemory(_FieldMemory):
             '_attr_res_method_cacheable': lambda: 1,
             '_dynamic_attr_slot': lambda inst: None,
             '_class_lookup_in_mro': lambda cls, name: None,
+            '_class_is_module': lambda cls: 0,
             'py_err_occurred': lambda: self.error is not None,
             'py_current_exception': lambda: self.error,
             'py_raise': lambda error: setattr(self, 'error', error),

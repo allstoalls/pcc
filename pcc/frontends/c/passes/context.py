@@ -5,7 +5,6 @@ HighTier passes populate it, MidTier (codegen) reads it, LowTier amends IR.
 
 from __future__ import annotations
 
-import logging
 from pcc.frontends.c.c_abi_layout import c_target_triple
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -17,7 +16,6 @@ if TYPE_CHECKING:
     from pcc.frontends.c.ssa.ir import SSAFunction
     from pcc.frontends.c.ssa.sccp import SSASCCPResult
 
-_logger = logging.getLogger("pcc.frontends.c.passes")
 
 
 class AllocStrategy(Enum):
@@ -189,9 +187,7 @@ class PassContext:
 
     def record(self, pass_name: str, action: str, target: str, detail: str = ""):
         """Log an optimization decision (Graal OptimizationLog style)."""
-        entry = PassLogEntry(pass_name, action, target, detail)
-        self.log.append(entry)
-        _logger.debug("%s", entry)
+        self.log.append(PassLogEntry(pass_name, action, target, detail))
 
     def bump(self, stat_name: str, count: int | float = 1):
         self.stats[stat_name] = self.stats.get(stat_name, 0) + count

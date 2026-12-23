@@ -54,7 +54,10 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "PyComplexObject": ("real", "imag"),
     "PyBytesObject": ("byte_len", "data"),
     "PyByteArrayObject": ("byte_len", "block", "capacity", "exports", "data"),
-    "PyMemoryViewObject": ("base",),
+    "PyMemoryViewObject": (
+        "base", "buffer", "start", "nbytes", "itemsize", "format", "readonly",
+        "ndim", "exports", "hash", "dims",
+    ),
     "PyCpyHandleObject": ("foreign_ref", "c_owners"),
     "PyStrObject": ("byte_len", "cp_len", "hash", "data"),
     "PyListObject": ("length", "capacity", "items"),
@@ -65,7 +68,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "DictEntry": ("hash", "key", "value"),
     "PyClassObject": (
         "name", "n_bases", "bases", "n_mro", "store_hooks", "mro", "n_methods",
-        "methods", "n_fields", "field_names", "instance_size",
+        "methods", "n_fields", "check_serial", "field_names", "instance_size",
         "type_tag_alloc", "del_method", "attrs", "metaclass",
     ),
     "PyClassMethod": ("name", "func", "name_hash", "name_length"),

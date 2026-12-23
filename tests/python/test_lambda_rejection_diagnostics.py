@@ -12,6 +12,7 @@ from pcc.frontends.python.codegen.lambda_helpers_lowering import (
     _record_native_lambda_rejection,
 )
 from pcc.frontends.python.py_ast import Arg, DynType, Expr, Lambda, Module, Name, SourceSpan
+from pcc.frontends.python.py_lift import parse_and_lift
 
 
 SPAN = SourceSpan("pkg/callbacks.py", 17, 9, 17, 30)
@@ -231,7 +232,9 @@ class NativeHost(LambdaHelperLoweringMixin, dispatch.ExprDispatchLoweringMixin):
         self.current_function = ir.Function(self.module, ir.FunctionType(ptr, []), name="outer")
         self._current_entry_block = self.current_function.append_basic_block("entry")
         self.builder = ir.IRBuilder(self._current_entry_block)
-        self.current_func_def = object()
+        # The unresolved name below is a local of the enclosing function.
+        self.current_func_def = parse_and_lift(
+            "def outer():\n    missing = 1\n", "rejection.py", "rejection").body[0]
         self.functions = {}
         self.env = {"kept": (object(), ptr, DYN)}
         self.env_class_hint = {"kept": "Outer"}
@@ -451,8 +454,11 @@ def test_real_codegen_exhaustion_keeps_native_preflight_receipt(prefer_native):
 
     codegen = L1CodeGen(Module(name="lambda_rejected", body=()), ir_scaffold_mode="on")
     codegen._prefer_native_callable_values = prefer_native
+    # A compiler namespace has no run-time value that the lambda could read.
+    codegen._extern_bindings["missing"] = "missing"
     with pytest.raises(NotImplementedError) as caught:
-        codegen._emit_expr_impl(lambda_expr(("a", "b", "c", "d"), body="missing"))
+        # A lambda that yields has no native adapter.
+        codegen._emit_expr_impl(lambda_expr(("a", "b", "c", "d"), body="_yield"))
     message = str(caught.value)
     assert type(caught.value) is NotImplementedError
     assert "source=pkg/callbacks.py:17:9" in message
@@ -467,7 +473,6 @@ def test_real_codegen_exhaustion_keeps_native_preflight_receipt(prefer_native):
 ])
 def test_supported_captured_native_lambda_remains_native(source):
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
-    from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
 
     module = infer_module(parse_and_lift(source, "lambda_supported.py", "lambda_supported"))

@@ -1,6 +1,8 @@
+import json
 import math
+import struct
 
-from scalarprobe import Complex, Double, Letters, Measure, Pair, Whole, rich_compare, rich_compare_bool
+from scalarprobe import Complex, Double, Letters, Measure, Pair, Row, Whole, rich_compare, rich_compare_bool
 
 
 def attempt(action, *args):
@@ -58,6 +60,12 @@ for action in (abs, float, math.sqrt, math.floor, math.isnan, math.trunc, math.f
                lambda o: range(o), lambda o: math.pow(o, 2), lambda o: math.gcd(o, 2)):
     print(attempt(action, letters))
 print(attempt(math.sqrt, low), attempt(math.trunc, low))
+
+# Library functions take a C type below str or float by the value it holds.
+print("text and more".startswith(letters), "more text".endswith((letters, "x")), "more".startswith(letters))
+print(attempt(open, Letters("/nonexistent/x")), json.dumps([letters, number, {letters: number}]))
+print(attempt(json.dumps, low), attempt(struct.pack, "<i", low), struct.pack("<i", two))
+print(list(reversed(Row())), attempt(reversed, low), attempt(object.__format__, low, "x"))
 
 value = Complex(1.5, -2)
 print(value, value.real, value.imag, value.conjugate(), complex(value), type(complex(value)).__name__)

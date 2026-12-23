@@ -51,6 +51,7 @@ def _model(*, handled=True, pending=False, missing=False, class_access=False, re
         py_obj_call=generic,
         _class_require_result=lambda out,*args:out,
         _descriptor_method=lambda *args:None,
+        _is_extension_value=lambda _: False,
     )
     exec(compile(ast.fix_missing_locations(ast.Module([node],type_ignores=[])),
                  str(owner),"exec"),ns)

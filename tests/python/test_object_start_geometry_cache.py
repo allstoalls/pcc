@@ -36,8 +36,13 @@ def main():
         assert is_object(pointer) == -1
         free(pointer)
         assert is_object(pointer) == -1
+        # A span of few large slots may hand out another free slot first.
+        others = 0
         reused = allocate(size)
-        assert ptr_diff(reused, pointer) == 0
+        while ptr_diff(reused, pointer) != 0:
+            others += 1
+            assert others < 4
+            reused = allocate(size)
         assert is_object(reused) == -1
         store_i64(reused, 0, 1)
         store_i32(reused, 8, 3)

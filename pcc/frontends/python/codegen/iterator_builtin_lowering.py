@@ -270,23 +270,17 @@ class IteratorBuiltinLoweringMixin:
                 default = self._emit_slot_call_operand(expr.args[1], "next.default")
                 roots.append(default)
                 self._iterator_install_cleanup(roots, target)
+            first_item_source = self._first_item_source
             if materialized:
-                source_root = self._new_slot_call_root("next.source")
-                roots.append(source_root)
-                self._iterator_install_cleanup(roots, target)
-                self._slot_call_result_sinks.append((source_expr, source_root, False))
-                try:
-                    self._emit_comprehension(source_expr, "first")
-                finally:
-                    self._slot_call_result_sinks.pop()
-            else:
-                source_root = self._emit_slot_call_operand(source_expr, "next.source")
-                roots.append(source_root)
+                self._first_item_source = source_expr
+            source_root = self._emit_slot_call_operand(source_expr, "next.source")
+            self._first_item_source = first_item_source
+            roots.append(source_root)
             self._iterator_install_cleanup(roots, target)
             iterator = source_root
             if filtered or materialized:
-                # A generator expression ran in place up to its first value.
-                # Iterate the list that holds it, so that no value is a
+                # The generator expression ran as a loop that stopped at its
+                # first item. Iterate that list to handle empty input through
                 # StopIteration.
                 iterator = self._new_slot_call_root("next.iterator")
                 roots.append(iterator)

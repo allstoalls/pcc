@@ -67,15 +67,19 @@ def ordinary_class_result_context(parser):
 
 
 def check_result(dtype, coord, *, allow_class=False):
-    """No temporary, class-value, callback or array-result ABI is implied."""
+    """No temporary, class-value or callback ABI is implied.
+
+    A reference to an array is the address of the array in C.
+    """
     from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.types import contains_array, function_type
+    from pcc.frontends.cpp.types import array_type, contains_array, function_type
     if not isinstance(dtype, ReferenceType):
         return
     if is_class_type(dtype.referent) and volatile_qualified(dtype.referent):
         raise CppDiagnostic('cpp.unsupported.volatile', 'volatile class objects are not implemented', coord)
     if ((is_class_type(dtype.referent) and not allow_class)
-            or contains_array(dtype.referent) or function_type(unqualified(dtype.referent))):
+            or contains_array(dtype.referent) and not array_type(dtype.referent)
+            or function_type(unqualified(dtype.referent))):
         raise CppDiagnostic('cpp.unsupported.references', 'reference results require scalar or object-pointer referents', coord)
 
 
@@ -309,11 +313,13 @@ def convert_call_arguments(parser, arguments, parameters, coord):
             target = parameters[index] if index < len(parameters) else None
             if isinstance(target, ReferenceType) and is_class_type(target.referent):
                 continue
+            from pcc.frontends.cpp.class_temporaries import converts
             from pcc.frontends.cpp.class_values import same_class_value
             if target is not None and not is_class_type(
                     target.referent if isinstance(target, ReferenceType) else target):
                 continue  # [over.match.conv]
-            if target is None or same_class_value(parser, argument, target) is None:
+            if target is None or same_class_value(parser, argument, target) is None and not converts(
+                    argument.dtype, target, argument.lvalue, parser.types):
                 raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                     'class arguments require an explicit reference parameter', coord)
     return [convert_call_argument(parser, argument, dtype, coord)

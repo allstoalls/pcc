@@ -11,7 +11,8 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListExpr, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
-from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks
+from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step
+from pcc.frontends.python.codegen.control_flow_lowering import _tag_loop_breaks, resumable_loop_else
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import (
     COMPREHENSION_CELL_PREFIX,
@@ -1216,12 +1217,13 @@ class ForLoopLoweringMixin:
             kind, container, generators, tuple_unpacks, level, element_expr, key_expr, value_expr = comprehension
             self._emit_comprehension_after_bind(kind, container, generators, tuple_unpacks, level,
                                                 element_expr, key_expr, value_expr)
+            emit_loop_step(self, step, done)
         if not self._builder_block_is_terminated():
             self.builder.branch(step)
         self.builder.position_at_end(step)
         current = self.builder.load(index_slot)
         self.builder.store(self.builder.add(current, ir.Constant(_I64, 1)), index_slot)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(condition)
         self.builder.position_at_end(done)
         self._release_slot_call_roots(cleanup_roots)
@@ -1621,7 +1623,7 @@ class ForLoopLoweringMixin:
             name=self._fresh("for.idx.next"),
         )
         self.builder.store(nxt, idx_slot)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
@@ -1906,7 +1908,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.cbranch(by_entries, advance_bb, next_bb)
 
         self.builder.position_at_end(advance_bb)
@@ -2024,7 +2026,7 @@ class ForLoopLoweringMixin:
             name=self._fresh("for.obj.next"),
         )
         self.builder.store(nxt, idx_slot)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
@@ -2186,7 +2188,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(latch_bb)
 
         self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(header_bb)
 
         self.builder.position_at_end(maybe_end_bb)
@@ -2326,7 +2328,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
@@ -2522,7 +2524,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(latch_bb)
 
         self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(header_bb)
 
         self.builder.position_at_end(err_bb)
@@ -2594,179 +2596,6 @@ class ForLoopLoweringMixin:
             [iter_slot, ir.Constant(_CSTR, None)],
         )
 
-    def _emit_async_for(self, stmt: For) -> None:
-        if isinstance(stmt.target, TupleExpr):
-            stmt = self._normalise_for_tuple_target(stmt)
-        if not isinstance(stmt.target, Name):
-            raise NotImplementedError(
-                "Layer 1 async for target must be a plain Name or TupleExpr"
-            )
-        class_hint = self._class_hint_for_expr(stmt.iter)
-        if class_hint is None:
-            raise NotImplementedError(
-                "Layer 1 async for needs a pcc-native async iterator"
-            )
-        aiter_info = self._resolve_method_mro(class_hint, "__aiter__")
-        if aiter_info is None:
-            raise NotImplementedError("async iterator needs __aiter__")
-        aiter_fn = aiter_info.methods.get("__aiter__")
-        if aiter_fn is None:
-            raise NotImplementedError("async iterator needs __aiter__")
-
-        # As for a synchronous loop, the class only names the methods a
-        # low-level ABI calls directly; the live objects select any others.
-        direct = self._method_keeps_low_level_abi(aiter_info, "__aiter__")
-        src_obj = self._emit_expr(stmt.iter)
-        if direct:
-            iterator = self._emit_direct_method_call(
-                aiter_fn,
-                src_obj,
-                aiter_info,
-                "__aiter__",
-                (),
-            )
-        else:
-            iterator = self.builder.call(
-                self.runtime["py_obj_async_iter"], [src_obj],
-                name=self._fresh("async.for.iterator"),
-            )
-        owner_name = None
-        generator_iter_slot = None
-        if self._generator_ctx_stack:
-            hidden = self._generator_for_iter_name(stmt)
-            frame_entry = self._generator_ctx_stack[-1]["frame_slots"].get(hidden)
-            if frame_entry is None:
-                raise L1CodegenError("generator async for-loop missing iterator frame slot")
-            iterator_slot = frame_entry[1]
-            generator_iter_slot = iterator_slot
-            self._bind_generator_for_iterator(iterator_slot, iterator)
-        else:
-            owner_name = self._fresh("async.for.iterator.owner")
-            owner_slot = _for_prepare_owned_object_target(self, owner_name, DynType(name="dyn"))
-            _for_store_owned_target(self, owner_name, owner_slot, iterator)
-            iterator_slot = owner_slot[0]
-        self._gc_release_if_owned(src_obj, stmt.iter)
-        outer_err = getattr(self, "_try_err_block", None)
-        owner_err = self.current_function.append_basic_block(name=self._fresh("async.for.owner.error"))
-        self._try_err_block = owner_err
-        if direct:
-            iterator_hint = class_hint
-            aiter_fd = self.class_lowering._find_method_def(
-                aiter_info.name,
-                "__aiter__",
-            )
-            if aiter_fd is not None:
-                ann_hint = self._class_hint_from_annotation(aiter_fd.return_ty)
-                if ann_hint is not None:
-                    iterator_hint = ann_hint
-            anext_info = self._resolve_method_mro(iterator_hint, "__anext__")
-            if anext_info is None:
-                raise NotImplementedError("async iterator needs __anext__")
-            anext_fn = anext_info.methods.get("__anext__")
-            if anext_fn is None:
-                raise NotImplementedError("async iterator needs __anext__")
-        else:
-            self._emit_post_call_err_check(stmt.span)
-
-        target_ident = stmt.target.ident
-        slot = _for_prepare_owned_object_target(
-            self,
-            target_ident,
-            stmt.target.ty,
-        )
-
-        fn = self.current_function
-        header_bb = fn.append_basic_block(name=self._fresh("async.for.next"))
-        body_bb = fn.append_basic_block(name=self._fresh("async.for.body"))
-        latch_bb = fn.append_basic_block(name=self._fresh("async.for.latch"))
-        err_bb = fn.append_basic_block(name=self._fresh("async.for.err"))
-        clear_bb = fn.append_basic_block(name=self._fresh("async.for.clear"))
-        propagate_bb = fn.append_basic_block(name=self._fresh("async.for.propagate"))
-        end_bb = fn.append_basic_block(name=self._fresh("async.for.end"))
-
-        self.builder.branch(header_bb)
-        self.builder.position_at_end(header_bb)
-        prev_err_block = getattr(self, "_try_err_block", None)
-        self._try_err_block = err_bb
-        current = self.builder.load(iterator_slot, name=self._fresh("async.for.iterator.current"))
-        if direct:
-            next_coro = self._emit_direct_method_call(
-                anext_fn, current, anext_info, "__anext__", (),
-            )
-        else:
-            next_coro = self.builder.call(
-                self.runtime["py_obj_async_next"], [current], name=self._fresh("async.for.awaitable"),
-            )
-            self._emit_post_call_err_check(stmt.span)
-        item = self.builder.call(
-            self.runtime["py_await"],
-            [next_coro],
-            name=self._fresh("async.for.item"),
-        )
-        self._emit_post_call_err_check(stmt.span)
-        self._try_err_block = prev_err_block
-        self.builder.branch(body_bb)
-
-        self.builder.position_at_end(body_bb)
-        _for_store_owned_target(self, target_ident, slot, item)
-        self.loop_stack.append((latch_bb, end_bb, self._loop_finally_base()))
-        mark_bound_target(self, stmt.target)
-        self._emit_stmts(stmt.body)
-        self.loop_stack.pop()
-        if not self._builder_block_is_terminated():
-            self.builder.branch(latch_bb)
-
-        self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
-        self.builder.branch(header_bb)
-
-        self.builder.position_at_end(err_bb)
-        current_exc = self.builder.call(
-            self.runtime["py_current_exception"],
-            [],
-            name=self._fresh("async.for.cur_exc"),
-        )
-        stop_cls = self.builder.call(
-            self.runtime["py_exc_builtin_class"],
-            [ir.Constant(_I64, _BUILTIN_EXC_TAG["StopAsyncIteration"])],
-            name=self._fresh("async.for.stop_cls"),
-        )
-        match_i64 = self.builder.call(
-            self.runtime["py_exc_matches"],
-            [current_exc, stop_cls],
-            name=self._fresh("async.for.stop_match"),
-        )
-        is_stop = self.builder.icmp_signed(
-            "!=",
-            match_i64,
-            ir.Constant(_I64, 0),
-            name=self._fresh("async.for.stop_i1"),
-        )
-        self.builder.cbranch(is_stop, clear_bb, propagate_bb)
-
-        self.builder.position_at_end(clear_bb)
-        self.builder.call(self.runtime["py_clear_exception"], [])
-        self.builder.branch(end_bb)
-
-        self.builder.position_at_end(propagate_bb)
-        outer = prev_err_block or self._ensure_fn_err_exit()
-        self.builder.branch(outer)
-
-        self.builder.position_at_end(end_bb)
-        self._try_err_block = outer_err
-        if owner_name is not None:
-            self._emit_release_owned_local_if_flagged(owner_name, iterator_slot)
-        if generator_iter_slot is not None:
-            self._clear_generator_for_iterator(generator_iter_slot)
-        owner_cont = self.builder.block
-        self.builder.position_at_end(owner_err)
-        if owner_name is not None:
-            self._emit_release_owned_local_if_flagged(owner_name, iterator_slot)
-        if generator_iter_slot is not None:
-            self._clear_generator_for_iterator(generator_iter_slot)
-        self.builder.branch(outer_err if outer_err is not None else self._ensure_fn_err_exit())
-        self.builder.position_at_end(owner_cont)
-
     def _emit_for(self, stmt: For) -> None:
         """Push the loop under lowering so the for-target join analysis can
         locate its position in the enclosing function body, then lower it."""
@@ -2796,6 +2625,9 @@ class ForLoopLoweringMixin:
             self._for_join_stmt_stack.pop()
 
     def _emit_for_body(self, stmt: For) -> None:
+        if stmt.else_body and self._generator_ctx_stack:
+            self._emit_stmts(resumable_loop_else(self, stmt))
+            return
         if stmt.else_body:
             # Desugar for-else into a flag-guarded post-loop if:
             #
@@ -2875,9 +2707,7 @@ class ForLoopLoweringMixin:
                 self.builder.branch(end_bb)
             self.builder.position_at_end(end_bb)
             return
-        if getattr(stmt, "is_async", False):
-            self._emit_async_for(stmt)
-            return
+        stmt = self._normalise_for_target(stmt)
         # ``for (i, x) in enumerate(xs):`` — desugar to an indexed
         # iteration so the rest of this function never sees
         # ``enumerate`` as a special iter form.
@@ -3132,7 +2962,7 @@ class ForLoopLoweringMixin:
         cur2 = self.builder.load(counter_alloca, name=self._fresh(target_name))
         next_val = self.builder.add(cur2, step_val, name=self._fresh("next"))
         self.builder.store(next_val, counter_alloca)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)
@@ -3229,14 +3059,13 @@ class ForLoopLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
 
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(alloca, name=self._fresh(target_name))
         next_val = self.builder.add(cur2, step_val, name=self._fresh("next"))
         self.builder.store(next_val, alloca)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)
@@ -3303,8 +3132,7 @@ class ForLoopLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(latch_bb)
+        emit_loop_step(self, latch_bb, end_bb)
         self.builder.position_at_end(latch_bb)
         self._emit_thread_safepoint()
         self.builder.branch(cond_bb)

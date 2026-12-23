@@ -86,7 +86,7 @@ def test_shadowed_base_conversion_preserves_user_callable(builtin, binding):
                   '    return "prefix:" + ' + builtin + '(item)\n')
     text = _function(_emit(source))
     assert not bool(re.search(r'\bcall [^\n]*@py_builtin_' + builtin + r'\(', text))
-    assert bool(re.search(r'\bcall [^\n]*@(?:user_binding_' + builtin + r'|py_obj_call_slots)\(', text))
+    assert bool(re.search(r'\bcall [^\n]*@(?:user_binding_' + builtin + r'|py_obj_call_(?:slots|value_roots|vector_borrowed_roots))\(', text))
 
 
 @pytest.mark.parametrize('builtin', ('bin', 'hex', 'oct'))

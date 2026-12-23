@@ -493,6 +493,7 @@ class NativeOsLoweringMixin:
                 name=self._fresh("os.makedirs"),
             )
             self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._note_never_gc_object(result)  # None
             return result
         if expr.kwargs:
             return None
@@ -505,7 +506,7 @@ class NativeOsLoweringMixin:
         if name == "getenv" and 1 <= len(expr.args) <= 2:
             return self._emit_owned_os_getenv_call(expr)
         if name == "putenv" and len(expr.args) == 2:
-            return self.builder.call(
+            result = self.builder.call(
                 self.runtime["py_os_putenv"],
                 [
                     self._emit_as_object(expr.args[0]),
@@ -513,12 +514,16 @@ class NativeOsLoweringMixin:
                 ],
                 name=self._fresh("os.putenv"),
             )
+            self._note_never_gc_object(result)  # None
+            return result
         if name == "unsetenv" and len(expr.args) == 1:
-            return self.builder.call(
+            result = self.builder.call(
                 self.runtime["py_os_unsetenv"],
                 [self._emit_as_object(expr.args[0])],
                 name=self._fresh("os.unsetenv"),
             )
+            self._note_never_gc_object(result)  # None
+            return result
         if name == "getcwd" and len(expr.args) == 0:
             return self._emit_owned_os_runtime_call(expr, "py_os_getcwd_str")
         if name == "getpid" and len(expr.args) == 0:
@@ -601,6 +606,7 @@ class NativeOsLoweringMixin:
                 name=self._fresh("os." + name),
             )
             self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._note_never_gc_object(result)  # None
             return result
         if name in ("replace", "rename") and len(expr.args) == 2:
             result = self.builder.call(
@@ -612,6 +618,7 @@ class NativeOsLoweringMixin:
                 name=self._fresh("os." + name),
             )
             self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._note_never_gc_object(result)  # None
             return result
         if name == "chmod" and len(expr.args) == 2:
             mode = self._emit_expr_as_i64(expr.args[1])
@@ -621,6 +628,7 @@ class NativeOsLoweringMixin:
                 name=self._fresh("os.chmod"),
             )
             self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._note_never_gc_object(result)  # None
             return result
         if name == "fsync" and len(expr.args) == 1:
             result = self.builder.call(

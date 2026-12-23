@@ -1,0 +1,77 @@
+"""Programs about binding, classes, generators, coroutines and buffers print what CPython prints."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from pcc.frontends.python.pipeline import compile_python
+
+
+PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", [
+    "assignment_targets",
+    "async_comprehensions",
+    "async_context_managers",
+    "async_generators",
+    "async_iteration",
+    "attribute_store_hooks",
+    "bytearray_members",
+    "class_receivers",
+    "class_relations",
+    "closure_context_managers",
+    "collections_abc_checks",
+    "collections_abc_mixins",
+    "coroutine_conditions_and_close",
+    "definitions_in_module_blocks",
+    "dict_subclass_attributes",
+    "dict_subclass_order",
+    "dir_of_objects",
+    "exception_subclass_members",
+    "frozendict_classes",
+    "frozendict_objects",
+    "generator_assigned_results",
+    "generator_loop_ownership",
+    "generator_saved_bindings",
+    "generator_unbound_locals",
+    "global_definitions",
+    "instance_callback_results",
+    "lambda_globals_and_yields",
+    "local_class_scopes",
+    "loop_else_in_generators",
+    "match_abstract_collections",
+    "match_patterns",
+    "memoryview_objects",
+    "metaclass_instance_checks",
+    "nested_starred_unpacking",
+    "nested_unpacking",
+    "percent_format_mappings",
+    "slots_outside_dict",
+    "stop_iteration_in_context_managers",
+    "stop_iteration_in_generators",
+    "subscripted_class_bases",
+    "thread_conditions",
+    "thread_local_objects",
+    "thread_objects",
+    "unhashable_classes",
+    "unpacked_store_ownership",
+    "yield_from_delegation",
+    # CPython has no resource module on Windows.
+    pytest.param("cpu_clocks_and_resource", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+    pytest.param("path_join_ownership", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+])
+def test_program_matches_cpython(name, tmp_path, threaded_pcc_runtime_archive):
+    source = PROGRAMS / (name + ".py")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=120)
+    assert expected.returncode == 0, expected.stderr
+    executable = tmp_path / name
+    compile_python(str(source), str(executable), backend="self",
+                   runtime_archive=str(threaded_pcc_runtime_archive))
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")

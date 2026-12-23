@@ -1233,4 +1233,11 @@ def module_may_need_hoist_fast(stmts) -> bool:
                 ):
                     return True
             continue
+        # A definition in a block of a module-level compound statement.
+        for slot in ("body", "else_body", "finally_body"):
+            if module_may_need_hoist_fast(_dataclass_field_value(stmt, slot, ())):
+                return True
+        for handler in _dataclass_field_value(stmt, "handlers", ()):
+            if module_may_need_hoist_fast(_dataclass_field_value(handler, "body", ())):
+                return True
     return False

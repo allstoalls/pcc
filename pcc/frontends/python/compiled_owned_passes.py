@@ -22,28 +22,15 @@ from pcc.ir.optimization.jump_thread import jump_thread_text
 from pcc.ir.optimization.outline_slow_paths import outline_slow_paths_text
 
 from pcc.frontends.python.compiled_default_passes import _has_py_cpy_call, _mem2reg_function, _sroa_function, run_compiled_default_tier
+from pcc.frontends.python.pipeline_pass_config import owns_passes
 
 
-OWNED_PASS_NAMES = (
-    "mem2reg", "sroa", "instsimplify", "simplifycfg", "fold-two-entry-phi",
-    "instcombine", "dce", "inline", "inline-defined", "inline-defined-wide",
-    "jump-thread", "outline-slow-paths",
-)
 # inline-defined-wide is the runtime archive's definition inliner. Runtime
 # chains (allocation, release, root stores) pass through many small helpers
 # whose bodies exceed the general 32-instruction limit, so each kept its
 # call, frame, entry poll and thread-local lookup. Applications keep the
 # general limit.
 WIDE_DEFINITION_LIMIT = 96
-
-
-def owns_passes(names: list[str]) -> bool:
-    if not names:
-        return False
-    for name in names:
-        if name not in OWNED_PASS_NAMES:
-            return False
-    return True
 
 
 def _single_scalar_pass(text: str, name: str) -> str:
@@ -152,7 +139,7 @@ def run_owned_passes(text: str, names: list[str], decisions=None, observe=None) 
     if not names:
         raise ValueError("empty owned IR pass list")
     for name in names:
-        if name not in OWNED_PASS_NAMES:
+        if not owns_passes([name]):
             raise ValueError("unsupported owned IR pass: " + str(name))
     if _has_py_cpy_call(text):
         return text

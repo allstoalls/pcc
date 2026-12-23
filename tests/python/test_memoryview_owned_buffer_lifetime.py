@@ -11,6 +11,7 @@ import re
 
 import pytest
 
+from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.runtime_body_model import load_functions
 
@@ -43,15 +44,6 @@ class BufferModel:
         self.persistent_token = persistent_token
         self.before_cas = None
         self.write_observer = None
-        self.constants = {
-            "object.header.type_tag_offset": 8,
-            "object.type.memoryview": abi.PY_TYPE_MEMORYVIEW,
-            "object.type.bytes": abi.PY_TYPE_BYTES,
-            "object.type.bytearray": abi.PY_TYPE_BYTEARRAY,
-            "object.memoryview.base_offset": 16,
-            "object.bytes.byte_len_offset": 16,
-            "object.bytes.data_offset": 24,
-        }
         self.namespace = dict(
             i64=int, c_ptr=int,
             PY_TYPE_MEMORYVIEW=abi.PY_TYPE_MEMORYVIEW,
@@ -63,7 +55,7 @@ class BufferModel:
             ptr_to_int=lambda pointer: pointer, int_to_ptr=lambda bits: bits,
             is_tagged_int=lambda pointer: bool(pointer & 1),
             global_addr=lambda name: name, cstr=lambda value: value,
-            abi_constant=self.constants.__getitem__,
+            abi_constant=ABI_CONSTANTS.__getitem__,
             load_ptr=self.load, load_i32=self.load, load_i64=self.load,
             store_ptr=self.store, store_i32=self.store, store_i64=self.store,
             atomic_load_i64=lambda base, offset, order: self.load(base, offset),
@@ -90,6 +82,7 @@ class BufferModel:
             pcc_py_gc_minor_graph_unlock=lambda: self.lock(-1),
             pcc_platform_abort=lambda: pytest.fail("unexpected runtime abort"),
             _runtime_error=lambda message: self.errors.append(("runtime", message)),
+            _value_error=lambda message: self.errors.append(("value", message)),
             _type_error=lambda message: self.errors.append(("type", message)),
             py_decref=lambda value: self.retain(value, -1),
             pcc_gc_free_object_memory=lambda obj: self.events.append(("free_object", obj)),
@@ -107,14 +100,18 @@ class BufferModel:
             self.namespace,
         )
         load_functions(
-            RUNTIME / "py_obj_stubs.py", {"py_dealloc_memoryview"}, self.namespace,
+            RUNTIME / "py_memoryview_runtime.py", {"py_dealloc_memoryview"}, self.namespace,
         )
-        for obj, base in ((self.OUTER, self.INNER),
-                          (self.INNER, self.EXPORTER),
-                          (self.SIBLING, self.EXPORTER)):
+        # Every view holds the exporter itself, never another view.
+        for obj in (self.OUTER, self.INNER, self.SIBLING):
             self.store(obj, 8, abi.PY_TYPE_MEMORYVIEW)
-            self.store(obj, 16, base)
-            self.store(obj, 24, 0)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_BASE_OFFSET, self.EXPORTER)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_BUFFER_OFFSET, 0)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_START_OFFSET, self.EXPORTER + 24)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_NBYTES_OFFSET, 7)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET, 1)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_READONLY_OFFSET, 1)
+            self.store(obj, abi.PYMEMORYVIEWOBJECT_NDIM_OFFSET, 1)
         self.store(self.EXPORTER, 8, abi.PY_TYPE_BYTES)
         self.store(self.EXPORTER, 16, 7)
         self.events.clear()
@@ -333,16 +330,18 @@ class BufferModel:
 
 
 @pytest.mark.parametrize("backend", (0,))
-def test_malformed_public_export_never_frees_uninitialized_internal(backend):
+def test_released_view_export_never_frees_uninitialized_internal(backend):
     model = BufferModel(backend=backend)
-    model.store(model.INNER, 16, 0)
-    assert model.get_public() == 0 and model.errors
+    model.store(model.OUTER, abi.PYMEMORYVIEWOBJECT_BASE_OFFSET, 0)
+    model.store(model.OUTER, abi.PYMEMORYVIEWOBJECT_START_OFFSET, 0)
+    assert model.get_public() == 0
+    assert model.errors == [("value", "operation forbidden on released memoryview object")]
     model.assert_no_resources()
 
 
 def test_fresh_initializer_clears_internal_before_early_failure():
     model = BufferModel()
-    buffer = model.allocate(96)
+    buffer = model.allocate(80)
     assert model.load(buffer, 72) == 0xBAD0
     assert model.namespace["pcc_gc_memoryview_initialize_owned_buffer"](0, buffer) == 0
     assert model.load(buffer, 72) == 0
@@ -354,9 +353,11 @@ def test_fresh_initializer_clears_internal_before_early_failure():
 def test_other_collectors_keep_refresh_contract_without_gc3_metadata(backend):
     model = BufferModel(backend=backend)
     buffer = model.get_public()
-    assert model.allocations[buffer] == 96 and model.load(buffer, 72) == 0
-    assert model.load(buffer, 48) == buffer + 80
-    assert model.load(buffer, 56) == buffer + 88
+    assert model.allocations[buffer] == 80 and model.load(buffer, 72) == 0
+    # buf, obj and len describe the view; its shape and strides stay in it.
+    assert [model.load(buffer, offset) for offset in (0, 8, 16)] == [model.EXPORTER + 24, model.EXPORTER, 7]
+    assert model.load(buffer, 48) == model.OUTER + abi.PYMEMORYVIEWOBJECT_DIMS_OFFSET
+    assert model.load(buffer, 56) == model.load(buffer, 48) + 8
     assert model.get_public() == buffer  # Existing cached-address refresh contract.
     assert not model.registered and not any(model.leases.values())
     model.dispose(buffer)

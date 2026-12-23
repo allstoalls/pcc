@@ -192,6 +192,13 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
     for word in ("pcc_gc_tracked_after_collect", "pcc_gc_tracked_after_full", "pcc_gc_young_log_chunks"):
         assert expected[word] == ("define_global_i64", 0)
         assert word in FREESTANDING_GC_I64_GLOBALS
+    # Three generations of four words, listed one initial value each.
+    [statistics] = [
+        node for node in ast.walk(ast.parse(STATE_SOURCE.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and node.args
+        and isinstance(node.args[0], ast.Constant) and node.args[0].value == "pcc_gc_generation_stats"
+    ]
+    assert [ast.literal_eval(word) for word in statistics.args[1:]] == [0] * 12
     assert expected["pcc_gc_precise_stackmap_table"] == ("define_global_ptr_null", None)
     assert _state_definitions(SUBSTRATE_SOURCE) == {}
 

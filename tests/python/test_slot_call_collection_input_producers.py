@@ -65,7 +65,7 @@ def test_dynamic_dictionary_view_preserves_override_dispatch(method):
     # Since b69540947 the generic arm loads the method, as CPython's
     # LOAD_ATTR method form does, instead of binding it with getattr.
     assert '@py_obj_load_method(' in text
-    assert '@py_obj_call_loaded_method(' in text
+    assert re.search(r'@py_obj_call_(?:vector_borrowed_roots|loaded_method_owned_roots)\(', text)
     assert '@py_obj_getattr(' not in text
     assert '@py_obj_call_method(' not in text
 
@@ -86,7 +86,7 @@ def test_generic_method_input_retains_original_call_result_sink(expression, site
         body = '    return take(value=' + expression + (', later=fail()' if site == 'later-error' else '') + ')\n'
     text = _function(_emit(prefix + 'def probe(item, mapping):\n' + body))
     assert '@py_obj_load_method(' in text
-    assert '@py_obj_call_loaded_method(' in text
+    assert re.search(r'@py_obj_call_(?:vector_borrowed_roots|loaded_method_owned_roots)\(', text)
     calls = list(re.finditer(
         r'^  (%call\.slot\.runtime[^ ]*) = call [^\n]*'
         r'@py_obj_(?:load_method|call_loaded_method)\([^\n]*\)\n',

@@ -10,18 +10,20 @@ from __future__ import annotations
 
 import os
 
-from pcc.proof.elaborate import BUILTIN_SCOPE, ElabError, Elaborator
+from pcc.proof.elaborate import BUILTIN_SCOPE, TUPLES, ElabError, Elaborator
 from pcc.proof.kernel import Kernel
 from pcc.proof.surface import SurfaceError, read_module
-from pcc.proof.terms import Const, Leaf, Pi, Sort, Split, Var, level_parameter
+from pcc.proof.terms import App, Const, Leaf, Pi, Sort, Split, Var, level_max, level_parameter
 
 
 class CheckError(Exception):
-    def __init__(self, path, line, message):
+    def __init__(self, path, line, message, goals=()):
         super().__init__(f"{path}:{line}: {message}")
         self.path = path
         self.line = line
         self.message = message
+        #: What is still to be written, for a declaration with ``...`` in it.
+        self.goals = goals
 
 
 def _repository_root():
@@ -38,7 +40,8 @@ class Session:
     def __init__(self, roots=()):
         self.kernel = Kernel()
         self.operators = {}
-        self.fields = {"zero": 0, "suc": 1, "false": 0, "true": 0, "nonneg": 1, "negsuc": 1}
+        self.fields = {"zero": 0, "suc": 1, "false": 0, "true": 0, "nonneg": 1, "negsuc": 1, "nil": 0, "cons": 2, "text": 1}
+        self.fields.update({f"pack{count}": count for count in TUPLES})
         #: (family, field) -> its projection, or a ``Missing`` reason
         self.projections = {}
         self.modules = {}
@@ -61,11 +64,51 @@ class Session:
             "Int", 0, Sort(0),
             [("nonneg", Pi("n", nat, integer)), ("negsuc", Pi("n", nat, integer))],
         )
+        # Python's lists, as values that nothing changes.
+        element = Sort(level_parameter(0))
+
+        def listed(index):
+            return App(Const("list", (level_parameter(0),)), Var(index))
+
+        kernel.add_data(
+            "list", 1, Pi("A", element, element),
+            [
+                ("nil", Pi("A", element, listed(0))),
+                ("cons", Pi("A", element, Pi("head", Var(0), Pi("tail", listed(1), listed(2))))),
+            ],
+            1,
+        )
+        for count in TUPLES:
+            self._declare_tuple(count)
+        kernel.add_data(
+            "str", 0, Sort(0), [("text", Pi("codes", App(Const("list", (0,)), nat), Const("str")))]
+        )
+        codes_type = Pi("s", Const("str"), App(Const("list", (0,)), nat))
+        kernel.add_function("codes", codes_type, 1, Split(0, (("text", Leaf(Var(0))),)))
         # ite : Pi (A: Type) (b: Bool) (x: A) (y: A). A, with ite A true x y = x.
         ite_type = Pi("A", Sort(level_parameter(0)), Pi("b", boolean, Pi("x", Var(1), Pi("y", Var(2), Var(3)))))
         ite_tree = Split(1, (("false", Leaf(Var(0))), ("true", Leaf(Var(1)))))
         kernel.add_function("ite", ite_type, 4, ite_tree, 1)
         self.modules[self.builtin_module] = dict(BUILTIN_SCOPE)
+
+    def _declare_tuple(self, count):
+        """``tuple[A, B]`` for ``count`` items, a record with one field for each."""
+        name = f"tuple{count}"
+        universes = [Sort(level_parameter(index)) for index in range(count)]
+        result = Const(name, tuple(level_parameter(index) for index in range(count)))
+        for index in range(count):
+            result = App(result, Var(2 * count - 1 - index))
+        maker = result
+        for index in reversed(range(count)):
+            maker = Pi(f"item{index}", Var(count - 1), maker)
+        level = level_parameter(0)
+        for index in range(1, count):
+            level = level_max(level, level_parameter(index))
+        kind = Sort(level)
+        for index in reversed(range(count)):
+            maker = Pi(f"A{index}", universes[index], maker)
+            kind = Pi(f"A{index}", universes[index], kind)
+        self.kernel.add_data(name, count, kind, [(f"pack{count}", maker)], count)
 
     def _accelerate_prelude(self):
         """Let the kernel run prelude arithmetic on literals natively.
@@ -186,7 +229,7 @@ class Session:
             try:
                 elaborator.run(surface)
             except ElabError as error:
-                raise CheckError(path, error.line, error.message)
+                raise CheckError(path, error.line, error.message, error.goals)
             if not self.kernel.idle:
                 raise CheckError(path, 0, "internal error: a declaration was left unfinished")
             self.modules[module] = elaborator.scope

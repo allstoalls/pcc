@@ -26,6 +26,7 @@ import textwrap
 
 import pytest
 
+from tests.owned_c_execution import run_c_build
 from tests.runtime_build_cache import cached_pcc_python_runtime
 
 
@@ -43,7 +44,7 @@ def _compile_run(tmp_path: Path, c_src: str, name: str) -> subprocess.CompletedP
     exe = tmp_path / f"{name}.out"
     src.write_text(c_src, encoding="utf-8")
     cc = os.environ.get("CC", "cc")
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc, "-std=c11",
             f"-I{runtime / 'include'}",

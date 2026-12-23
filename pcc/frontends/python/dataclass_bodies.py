@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.type_parameter_names import is_type_parameter, written_name
 
 # The module that defines each marker.
 _MARKER_MODULES = {
@@ -126,7 +127,7 @@ class _Texts:
             return UNKNOWN
         if self.lifter.function_depth or node.ident in self.lifter.marker_scopes[-1][1]:
             return UNKNOWN
-        if self.lifter.marker_binding(node.ident) is None:
+        if self.lifter.marker_binding(node.ident) is None or is_type_parameter(node.ident):
             return UNKNOWN
         return (LOCAL_CLASS if node.ident in self.classes else IMPORTED_CLASS) + node.ident
 
@@ -179,7 +180,7 @@ class _Texts:
         if isinstance(node, pp._None):
             return "None"
         if isinstance(node, pp._Name):
-            return node.ident
+            return written_name(node.ident)
         if isinstance(node, pp._Str):
             return repr(_string_value(node))
         if isinstance(node, pp._Attr):

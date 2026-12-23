@@ -4,8 +4,8 @@ N4659 [class.copy.ctor]/11, [class.temporary], [dcl.init], [expr.ass].
 Itanium ABI 3.1.1: a class with a trivial copy constructor and destructor is
 passed and returned as the C aggregate with the same members. A class belongs
 here when its implicit copy constructor and destructor are trivial, it has no
-base and no virtual function, and its members are scalars, pointers, arrays of
-those, or other classes of this kind. An empty class has no C counterpart of
+base and no virtual function, and its members are scalars, pointers,
+references, arrays, or other classes of this kind. An empty class has no C counterpart of
 the same size and stays outside.
 
 The object of a class prvalue is created where the value is needed: in the
@@ -42,14 +42,15 @@ def trivially_copied(dtype):
     from pcc.frontends.cpp.constructors import is_copy_constructor
     if any(is_copy_constructor(constructor, owner) for constructor in definition.constructors.overloads):
         return False
-    from pcc.frontends.cpp.defaulted_copies import copy_constructor_deleted
-    if declares_move_assignment(definition) or copy_constructor_deleted(definition):
+    from pcc.frontends.cpp.defaulted_copies import COPY_CONSTRUCTOR, copy_constructor_deleted
+    if (declares_move_assignment(definition) and COPY_CONSTRUCTOR not in definition.defaulted_copies
+            or copy_constructor_deleted(definition)):
         return False
     for member in definition.members:
         dtype = unqualified(member.dtype)
         while array_type(dtype):
             dtype = unqualified(dtype.element)
-        if isinstance(dtype, ReferenceType) or is_class_type(dtype) and not trivially_copied(dtype):
+        if is_class_type(dtype) and not trivially_copied(dtype):
             return False
     return True
 
@@ -236,7 +237,8 @@ def listed(parser, owner, clauses, coord, *, copy_initialization=False):
     if not available(parser, owner):
         from pcc.frontends.cpp.class_result_prvalues import list_prvalue
         from pcc.frontends.cpp.empty_values import listed as empty_listed
-        return empty_listed(parser, owner, clauses, coord) or list_prvalue(parser, owner, clauses, coord, copy_initialization=copy_initialization)
+        return empty_listed(parser, owner, clauses, coord,
+                            copy_initialization=copy_initialization) or list_prvalue(parser, owner, clauses, coord, copy_initialization=copy_initialization)
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer, statements = None, []
     from pcc.frontends.cpp.implicit_members import value_initializes
@@ -535,10 +537,43 @@ def _needs_object(parser, lhs, rhs):
             and available(parser, rhs.dtype) and assignment_candidates(parser, owner) is not None)
 
 
+def _template_assignment(parser, lhs, rhs, coord):
+    """`lhs = rhs` where the class has a member template `operator=`, which is never its copy assignment."""
+    from pcc.frontends.cpp.implicit_members import assignment_candidates
+    from pcc.frontends.cpp.member_template_calls import call, has_templates
+    from pcc.frontends.cpp.operators import assigned_in_order
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    owner = unqualified(lhs.dtype)
+    declared = getattr(getattr(owner, "definition", None), "scope", None)
+    declared = None if declared is None else declared.names.get("operator=")
+    if declared is None or not has_templates(declared) or not ordinary_class_result_context(parser):
+        return None
+    group = assignment_candidates(parser, owner)
+
+    def assigned(target, held):
+        return call(parser, group, parser._unary_expression("&", target, coord), [held], coord)
+
+    def into_temporary(held):
+        return through(parser, lhs, coord, lambda target: assigned(target, held))
+
+    if lhs.lvalue:
+        return assigned_in_order(parser, lhs, rhs, coord, lambda held: assigned(lhs, held))
+    # An operator= without a ref-qualifier also assigns to a temporary object, as in `std::tie(a, b) = f()`.
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_temporaries import through_object
+    if not pending_node(lhs.node) and not available(parser, lhs.dtype):
+        return None
+    through = through_object if pending_node(lhs.node) else through_temporary
+    return assigned_in_order(parser, lhs, rhs, coord, into_temporary)
+
+
 def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
     from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.parser import Expression
+    selected = _template_assignment(parser, lhs, rhs, coord)
+    if selected is not None:
+        return selected
     if pending_node(rhs.node):
         return _assign_prvalue(parser, lhs, rhs, coord)
     if is_class_type(lhs.dtype) and (array_type(rhs.dtype) or function_type(rhs.dtype)):

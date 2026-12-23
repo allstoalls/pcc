@@ -201,7 +201,7 @@ def test_imported_intercepted_result_ir_stays_boxed(tmp_path, shape, annotation,
     match = re.search(r"^define [^\n]*@user_entry_probe\([^\n]*\).*?^}", text, re.M | re.S)
     assert match is not None
     body = match.group(0)
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_value_roots(" in body
     assert "@py_float_to_f64(" not in body
     assert "@py_obj_truthy(" not in body
     assert "@py_int_to_i64_lane(" not in body

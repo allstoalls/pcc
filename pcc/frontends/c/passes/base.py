@@ -6,14 +6,12 @@ The pipeline manages ordering across three tiers.
 
 from __future__ import annotations
 
-import logging
 import time
 from abc import ABC, abstractmethod
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.context import PassContext
 
-_logger = logging.getLogger("pcc.frontends.c.passes")
 
 # Passes that need every function: they resolve references between them, or
 # collect facts that hold for a volatile access too.
@@ -155,9 +153,6 @@ class PassPipeline:
                     raise
                 continue
             elapsed = time.monotonic() - t0
-            _logger.debug(
-                "HighTier pass '%s' completed in %.3fms", p.name, elapsed * 1000
-            )
             elapsed_ms = round(elapsed * 1000, 3)
             ctx.bump(f"pass.{p.name}.time_ms", elapsed_ms)
             ctx.note_pass_run(p.name, "high", elapsed_ms)
@@ -187,9 +182,6 @@ class PassPipeline:
                     raise
                 continue
             elapsed = time.monotonic() - t0
-            _logger.debug(
-                "LowTier pass '%s' completed in %.3fms", p.name, elapsed * 1000
-            )
             elapsed_ms = round(elapsed * 1000, 3)
             ctx.bump(f"pass.{p.name}.time_ms", elapsed_ms)
             ctx.note_pass_run(p.name, "low", elapsed_ms)

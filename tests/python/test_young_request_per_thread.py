@@ -85,7 +85,8 @@ def test_other_objects_reach_the_request_through_the_exports():
     first = calls.index(("pcc_gc_young_request_set", [1]))
     assert calls[first:first + 3] == [
         ("pcc_gc_young_request_set", [1]),
-        ("pcc_gc_collect", [0]),
+        # The generation it counts for: 2 when it completes a full collection.
+        ("pcc_gc_collect", [None]),
         ("pcc_gc_young_request_set", [0]),
     ]
     assert any(

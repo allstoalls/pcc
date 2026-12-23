@@ -66,6 +66,12 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     stable_capture_parameters,
 )
 from pcc.frontends.python.class_body_statements import is_run_function
+from pcc.frontends.python.codegen.module_block_definitions import (
+    lift_nested_classes,
+    map_statement_blocks,
+    module_definition_statements,
+    same_name_function_groups,
+)
 from pcc.frontends.python.codegen.hoist_free_names import _hoist_cache_key4
 from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.pipeline_exports import class_base_root
@@ -487,9 +493,10 @@ def _hoist_runtime_base_flags(bases, scope_names, static_classes, body_key):
     """Per base: True when it is a value the class statement reads as it runs.
 
     A local, a parameter or a cell is such a value (CPython evaluates bases
-    when the statement runs), and so is what an expression computes from one;
-    a class statement bound once at the top of the same body, a module class
-    or a builtin keeps a compile-time layout.
+    when the statement runs), and so is what an expression computes from one,
+    such as ``module.Base`` where the function imports or receives
+    ``module``; a class statement bound once at the top of the same body, a
+    module class or a builtin keeps a compile-time layout.
     """
     flags = []
     for base in bases:
@@ -651,6 +658,28 @@ def _hoist_cache_key(prefix: str, fd, names=(), extra: str = "") -> str:
     return key
 
 
+def _hoist_note_assigned_names(node, free, mutated) -> None:
+    """Add the names of ``free`` that ``node`` assigns to ``mutated``."""
+    if isinstance(node, _Assign):
+        for target in node.targets:
+            if isinstance(target, _Name) and name_in(free, target.ident):
+                append_name_once(mutated, target.ident)
+        _hoist_note_assigned_names(_dataclass_field_value(node, "value"), free, mutated)
+        return
+    if isinstance(node, _AugAssign):
+        if isinstance(node.target, _Name) and name_in(free, node.target.ident):
+            append_name_once(mutated, node.target.ident)
+        _hoist_note_assigned_names(node.value, free, mutated)
+        return
+    for slot in _dataclass_field_names(node):
+        value = _dataclass_field_value(node, slot, None)
+        if isinstance(value, tuple):
+            for item in value:
+                _hoist_note_assigned_names(item, free, mutated)
+        else:
+            _hoist_note_assigned_names(value, free, mutated)
+
+
 class _HoistLoweringPass:
     def _hoist_nested_funcdefs(self) -> list:
         """Hoist implementation bodies while preserving executable bindings.
@@ -705,7 +734,7 @@ class _HoistLoweringPass:
             "sibling_effective_free_names_calls": 0,
             "sibling_effective_free_names_cache_hits": 0,
         }
-        flattened = _lift_nested_classes(ast_module, hoisted_qualnames)
+        flattened = lift_nested_classes(ast_module, hoisted_qualnames)
         if flattened is not ast_module:
             ast_module = flattened
             setattr(self, "ast_module", ast_module)
@@ -737,14 +766,20 @@ class _HoistLoweringPass:
 
         module_scope_names_base, module_import_names, module_bound_names = _hoist_module_scope_names(ast_module.body)
 
+        module_definitions = []
+        module_definition_statements(ast_module.body, module_definitions)
+        same_name_functions = same_name_function_groups(module_definitions)
+
         def existing_top_or_hoisted_names(include_classes=False):
             out = []
             for h in hoisted:
                 append_name_once(out, h.name)
-            for s in ast_module.body:
-                if isinstance(s, _FuncDef):
-                    append_name_once(out, s.name)
+            for definition in module_definitions:
+                if include_classes or isinstance(definition, _FuncDef):
+                    append_name_once(out, definition.name)
             if include_classes:
+                # Nor does a class made in a function take the name of
+                # anything else the module binds.
                 extend_names_once(out, module_bound_names)
             return out
 
@@ -772,34 +807,8 @@ class _HoistLoweringPass:
             if not free and not mutated:
                 return ()
 
-            def walk(node):
-                if isinstance(node, _Assign):
-                    for target in node.targets:
-                        if isinstance(target, _Name) and name_in(
-                            free,
-                            target.ident,
-                        ):
-                            append_name_once(mutated, target.ident)
-                    walk(_dataclass_field_value(node, "value"))
-                    return
-                if isinstance(node, _AugAssign):
-                    if isinstance(node.target, _Name) and name_in(
-                        free,
-                        node.target.ident,
-                    ):
-                        append_name_once(mutated, node.target.ident)
-                    walk(node.value)
-                    return
-                for slot in _dataclass_field_names(node):
-                    value = _dataclass_field_value(node, slot, None)
-                    if isinstance(value, tuple):
-                        for item in value:
-                            walk(item)
-                    else:
-                        walk(value)
-
             for stmt in fd.body:
-                walk(stmt)
+                _hoist_note_assigned_names(stmt, free, mutated)
             return tuple(mutated)
 
         def collect_all_mutable_captures(body):
@@ -901,9 +910,22 @@ class _HoistLoweringPass:
             extend_names_once(boxed, late_bound_lambda_captures(body))
             return tuple(boxed)
 
-        def body_reads_free_names(fd, excluded):
-            return bool(analyze_names(fd, excluded))
+        def cell_names(fd, same_name=()):
+            """The variables of ``fd`` that live in cells.
 
+            Lowering looks the parameters among them up by owner and name.
+            Definitions that share both, such as a property's getter and
+            setter or a redefined function, therefore box the same ones.
+            """
+            params = tuple(a.name for a in fd.args if a.name != "")
+            names = list(function_boxed_names(
+                fd, boxed_capture_names(fd.body, function_local_bindings(fd), params)))
+            for other in same_name:
+                other_params = [a.name for a in other.args if a.name != ""]
+                for name in cell_names(other):
+                    if name_in(other_params, name) and name_in(params, name):
+                        append_name_once(names, name)
+            return tuple(names)
 
         def rewrite_body(
             stmts,
@@ -949,6 +971,19 @@ class _HoistLoweringPass:
                 out = []
                 for name in names:
                     if not name_in(current_sibling_names, name):
+                        out.append(name)
+                return tuple(out)
+
+            def filter_unbound_capture_names(names):
+                """Drop names that no enclosing scope binds.
+
+                They are module names that the module does not bind yet or
+                never binds. The body looks them up when it runs, and a
+                capture would raise NameError where the function is made.
+                """
+                out = []
+                for name in names:
+                    if name_in(scope_names, name) or name.startswith("__") or name == "self":
                         out.append(name)
                 return tuple(out)
 
@@ -1391,7 +1426,7 @@ class _HoistLoweringPass:
                         local_bound,
                     ),
                 )
-                result = tuple(sorted(out))
+                result = filter_unbound_capture_names(sorted(out))
                 sibling_effective_free_names_cache[cache_key] = (result, fd)
                 return result
 
@@ -1539,10 +1574,15 @@ class _HoistLoweringPass:
                     # class lowering fills it once the body has run.
                     existing = existing_top_or_hoisted_names(True)
                     hoist_name = st.name
-                    suffix = 0
-                    binds_global = name_in(scope_declared_names(call_scope_body, True, False), st.name)
+                    # After ``global Name`` the statement binds the module's
+                    # name: build the class under a name of its own and
+                    # assign it, so every reader goes through the global. A
+                    # builtin's name is not the class's own symbol either.
+                    binds_global = name_in(
+                        scope_declared_names(call_scope_body, True, False), st.name)
                     if binds_global or name_in(_PY_BUILTINS_NS, st.name):
                         append_name_once(existing, st.name)
+                    suffix = 0
                     while name_in(existing, hoist_name):
                         suffix += 1
                         hoist_name = f"{st.name}_nest{suffix}"
@@ -1557,6 +1597,8 @@ class _HoistLoweringPass:
                         append_name_once(scope_names, class_cell)
                         new_stmts.append(_hoist_class_cell_statement(st.span, class_cell))
                         local_class_cells[hoist_name] = class_cell
+                    same_name_methods = same_name_function_groups(st.body)
+                    class_qualname = _hoist_qualname(st, binds_global, qual_prefix)
                     for body_stmt in st.body:
                         if not isinstance(body_stmt, _FuncDef):
                             new_class_body.append(rewrite_stmt(
@@ -1566,6 +1608,7 @@ class _HoistLoweringPass:
                             ))
                             continue
                         method = body_stmt
+                        closure_boxed_params.setdefault(hoist_name + "." + method.name, ())
                         method_map = _hoist_method_name_map(rename_map, method, st.body)
                         uses_class_cell = bool(class_cell) and _hoist_uses_class_cell(method.body)
                         method_body = method.body
@@ -1574,8 +1617,7 @@ class _HoistLoweringPass:
                         params = tuple(a.name for a in method.args if a.name != "")
                         method_body = box_outer_body(
                             method_body, hoist_name + "." + method.name, params,
-                            function_boxed_names(method, boxed_capture_names(
-                                method.body, function_local_bindings(method), params)),
+                            cell_names(method, same_name_methods.get(method.name, ())),
                             closure_boxed_params, boxed_function_defs,
                         )
                         method_scope = _hoist_lexical_scope_names(
@@ -1599,7 +1641,7 @@ class _HoistLoweringPass:
                             method_scope,
                             hoist_name,
                             _hoist_method_kind(method),
-                            _hoist_method_qual_prefix(qual_prefix + _source_name(st), method),
+                            _hoist_method_qual_prefix(class_qualname, method),
                             method.body,
                         )
                         enclosing_self_type[0] = saved_self_type
@@ -1645,7 +1687,9 @@ class _HoistLoweringPass:
                     # Presence in this table marks a synthetic local class,
                     # even one whose methods capture nothing.
                     hoisted_class_capture_params[hoist_name] = ()
-                    hoisted_qualnames[hoist_name] = _hoist_qualname(st, binds_global, qual_prefix)
+                    # CPython's __qualname__ (``outer.<locals>.Name``); the
+                    # hoisted symbol may carry a ``_nestN`` suffix.
+                    hoisted_qualnames[hoist_name] = class_qualname
                     if binds_global:
                         static_local_classes.add((id(call_scope_body), hoist_name))
                         new_stmts.append(_hoist_global_class_binding(st, hoist_name))
@@ -1720,6 +1764,7 @@ class _HoistLoweringPass:
                         )
                     )
                     free_names = filter_capture_names(free_names)
+                    free_names = filter_unbound_capture_names(free_names)
                     free_names = filter_sibling_capture_names(
                         free_names,
                         sibling_names,
@@ -1752,10 +1797,7 @@ class _HoistLoweringPass:
                         st.body,
                         final_name,
                         tuple(a.name for a in st.args if a.name != ""),
-                        function_boxed_names(
-                            st, boxed_capture_names(st.body, function_local_bindings(st),
-                                                    tuple(a.name for a in st.args if a.name))
-                        ),
+                        cell_names(st),
                         closure_boxed_params,
                         boxed_function_defs,
                     )
@@ -2038,6 +2080,7 @@ class _HoistLoweringPass:
             if isinstance(stmt, _For):
                 return _replace(
                     stmt,
+                    target=rewrite_expr(stmt.target, rename_map),
                     iter=rewrite_expr(stmt.iter, rename_map),
                     body=rewrite_body(
                         stmt.body,
@@ -2064,6 +2107,8 @@ class _HoistLoweringPass:
                     new_handlers.append(
                         _replace(
                             h,
+                            exc_type=rewrite_expr(
+                                _dataclass_field_value(h, "exc_type", None), rename_map),
                             body=rewrite_body(
                                 _dataclass_field_value(h, "body", ()),
                                 rename_map,
@@ -2107,8 +2152,15 @@ class _HoistLoweringPass:
                     handlers=tuple(new_handlers),
                 )
             if isinstance(stmt, _With):
+                new_items = []
+                for context_expr, as_var in stmt.items:
+                    new_items.append((
+                        rewrite_expr(context_expr, rename_map),
+                        rewrite_expr(as_var, rename_map),
+                    ))
                 return _replace(
                     stmt,
+                    items=tuple(new_items),
                     body=rewrite_body(
                         stmt.body,
                         rename_map,
@@ -2121,6 +2173,12 @@ class _HoistLoweringPass:
                 )
             if isinstance(stmt, _ExprStmt):
                 return _replace(stmt, expr=rewrite_expr(stmt.expr, rename_map))
+            if isinstance(stmt, Raise):
+                return _replace(
+                    stmt,
+                    exc=rewrite_expr(stmt.exc, rename_map),
+                    cause=rewrite_expr(stmt.cause, rename_map),
+                )
             if isinstance(stmt, _Assign):
                 new_targets = []
                 for target in stmt.targets:
@@ -2324,121 +2382,72 @@ class _HoistLoweringPass:
             generator_func_names.add(fd.name)
             return clone_funcdef(fd, fd.name, fd.args, _DYN, fd.body)
 
-        new_top_body = []
-        for stmt in ast_module.body:
-            if isinstance(stmt, _FuncDef):
-                _hoist_log(debug_hoist, mod_name, "func begin " + stmt.name)
-                stmt = transform_generator_body(stmt)
-                if body_needs_nested_rewrite(stmt.body):
-                    # Pre-pass: box any outer locals that nested defs
-                    # mutate as free vars. After boxing, the hoist can
-                    # safely closure-convert-by-value — the list reference
-                    # is shared between outer and inner.
-                    scope_names = []
-                    for a in stmt.args:
-                        if a.name != "":
-                            append_name_once(scope_names, a.name)
-                    boxed_body = box_outer_body(
-                        stmt.body,
-                        stmt.name,
-                        tuple(scope_names),
-                        function_boxed_names(
-                            stmt, boxed_capture_names(stmt.body, function_local_bindings(stmt),
-                                                      tuple(a.name for a in stmt.args if a.name))
-                        ),
-                        closure_boxed_params,
-                        boxed_function_defs,
-                    )
-                    scope_names = _hoist_lexical_scope_names(stmt, boxed_body, ())
-                    new_body = rewrite_body(
-                        boxed_body,
-                        {},
-                        scope_names,
-                        None,
-                        None,
-                        stmt.name + ".<locals>.",
-                        stmt.body,
-                    )
-                else:
-                    _hoist_log(debug_hoist, mod_name, "func skip " + stmt.name)
-                    new_body = stmt.body
-                new_top_body.append(
-                    clone_funcdef(
-                        stmt,
-                        stmt.name,
-                        stmt.args,
-                        stmt.return_ty,
-                        new_body,
-                    )
+        def rewrite_definition(fd, owner, same_name, qual_prefix, class_name=None):
+            """A module function or a method, its nested definitions hoisted.
+
+            ``qual_prefix`` starts the qualified names of what its body defines.
+            """
+            _hoist_log(debug_hoist, mod_name, "definition begin " + owner)
+            fd = transform_generator_body(fd)
+            nested = body_needs_nested_rewrite(fd.body)
+            cells = cell_names(fd, same_name) if nested or same_name else ()
+            body = fd.body
+            if nested or cells:
+                # Box the variables nested definitions share before closure
+                # conversion copies them: the copies are the same list cells.
+                body = box_outer_body(
+                    fd.body, owner, tuple(a.name for a in fd.args if a.name != ""),
+                    cells, closure_boxed_params, boxed_function_defs,
                 )
-                _hoist_log(debug_hoist, mod_name, "func end " + stmt.name)
-            elif isinstance(stmt, _ClassDef):
-                # Rewrite each method's body.
-                new_methods = []
-                for m in stmt.body:
-                    if isinstance(m, _FuncDef):
-                        _hoist_log(
-                            debug_hoist,
-                            mod_name,
-                            "method begin " + stmt.name + "." + m.name,
-                        )
-                        m = transform_generator_body(m)
-                        scope_names = []
-                        for a in m.args:
-                            if a.name != "":
-                                append_name_once(scope_names, a.name)
-                        if body_needs_nested_rewrite(m.body):
-                            method_owner_name = stmt.name + "." + m.name
-                            boxed_body = box_outer_body(
-                                m.body,
-                                method_owner_name,
-                                tuple(scope_names),
-                                function_boxed_names(
-                                    m, boxed_capture_names(m.body, function_local_bindings(m),
-                                                          tuple(a.name for a in m.args if a.name))
-                                ),
-                                closure_boxed_params,
-                                boxed_function_defs,
-                            )
-                            scope_names = _hoist_lexical_scope_names(m, boxed_body, ())
-                            enclosing_self_type[0] = _hoist_method_self_type(m)
-                            new_body = rewrite_body(
-                                boxed_body,
-                                {},
-                                scope_names,
-                                stmt.name,
-                                _hoist_method_kind(m),
-                                _hoist_method_qual_prefix(
-                                    hoisted_qualnames.get(stmt.name) or _source_name(stmt), m),
-                                m.body,
-                            )
-                            enclosing_self_type[0] = None
-                        else:
-                            _hoist_log(
-                                debug_hoist,
-                                mod_name,
-                                "method skip " + stmt.name + "." + m.name,
-                            )
-                            new_body = m.body
-                        new_methods.append(
-                            clone_funcdef(
-                                m,
-                                m.name,
-                                m.args,
-                                m.return_ty,
-                                new_body,
-                            )
-                        )
-                        _hoist_log(
-                            debug_hoist,
-                            mod_name,
-                            "method end " + stmt.name + "." + m.name,
-                        )
-                    else:
-                        new_methods.append(m)
-                new_top_body.append(_replace(stmt, body=tuple(new_methods)))
-            else:
-                new_top_body.append(stmt)
+                scope_names = _hoist_lexical_scope_names(fd, body, ())
+                method_kind = None
+                if class_name is not None:
+                    enclosing_self_type[0] = _hoist_method_self_type(fd)
+                    method_kind = _hoist_method_kind(fd)
+                body = rewrite_body(
+                    body, {}, scope_names, class_name, method_kind,
+                    qual_prefix, fd.body,
+                )
+                enclosing_self_type[0] = None
+            _hoist_log(debug_hoist, mod_name, "definition end " + owner)
+            return clone_funcdef(fd, fd.name, fd.args, fd.return_ty, body)
+
+        def rewrite_module_class(stmt):
+            methods = []
+            same_name_methods = same_name_function_groups(stmt.body)
+            qualname = hoisted_qualnames.get(stmt.name) or _source_name(stmt)
+            for member in stmt.body:
+                if isinstance(member, _FuncDef):
+                    owner = stmt.name + "." + member.name
+                    closure_boxed_params.setdefault(owner, ())
+                    member = rewrite_definition(
+                        member, owner, same_name_methods.get(member.name, ()),
+                        _hoist_method_qual_prefix(qualname, member), stmt.name,
+                    )
+                methods.append(member)
+            return _replace(stmt, body=tuple(methods))
+
+        def rewrite_module_block(stmts):
+            # ``def`` and ``class`` also run in the blocks of a module-level
+            # ``if``, ``try``, ``with`` or loop. Their bodies are scopes like
+            # those of a top-level definition.
+            body = []
+            changed = False
+            for stmt in stmts:
+                if isinstance(stmt, _FuncDef):
+                    rewritten = rewrite_definition(
+                        stmt, stmt.name, same_name_functions.get(stmt.name, ()),
+                        _source_name(stmt) + ".<locals>.",
+                    )
+                elif isinstance(stmt, _ClassDef):
+                    rewritten = rewrite_module_class(stmt)
+                else:
+                    rewritten = map_statement_blocks(stmt, rewrite_module_block)
+                changed = changed or rewritten is not stmt
+                body.append(rewritten)
+            return tuple(body) if changed else stmts
+
+        new_top_body = list(rewrite_module_block(ast_module.body))
         new_top_body.extend(hoisted)
         ast_module = _replace(
             ast_module,
@@ -2456,142 +2465,6 @@ class _HoistLoweringPass:
     # -- user-function declaration / definition -----------------------
 
     # ------------------------------------------------------- statements
-
-
-def _lift_nested_classes(module, qualnames):
-    """Declare classes nested in module-level class bodies at module level.
-
-    ``class Inner`` inside ``class Outer`` runs within the outer body and
-    becomes an attribute of ``Outer``. Class lowering declares only module
-    classes and skipped the nested statement, so ``Outer.Inner`` raised
-    AttributeError and a method call on ``Outer.Inner()`` crashed codegen.
-    Each nested class now precedes its outer class at module level under its
-    own name (suffixed when that name is already bound), records
-    ``Outer.Inner`` as its qualified name, and the outer body binds the
-    attribute to it. The nested class body then runs before the outer one:
-    class_body_statements keeps a nested class in place only when a program
-    cannot tell.
-    """
-    taken = set()
-    _module_bound_names(module.body, taken)
-    body = []
-    changed = False
-    for stmt in module.body:
-        if isinstance(stmt, ClassDef):
-            lifted, stmt = _lift_class_members(stmt, stmt.name, taken, qualnames)
-            if lifted:
-                body.extend(lifted)
-                changed = True
-        body.append(stmt)
-    if not changed:
-        return module
-    return _replace(module, body=tuple(body))
-
-
-def _module_bound_names(body, taken):
-    """Collect module-scope names bound by ``body``, including in blocks."""
-    for stmt in body:
-        if isinstance(stmt, (ClassDef, FuncDef)):
-            taken.add(stmt.name)
-        elif isinstance(stmt, Assign):
-            for target in stmt.targets:
-                _target_bound_names(target, taken)
-        elif isinstance(stmt, AugAssign):
-            _target_bound_names(stmt.target, taken)
-        elif isinstance(stmt, (Import, ImportFrom)):
-            for _name, bound in _import_names_from_stmt(stmt):
-                if bound:
-                    taken.add(bound.split(".")[0])
-        elif isinstance(stmt, For):
-            _target_bound_names(stmt.target, taken)
-            _module_bound_names(stmt.body, taken)
-            _module_bound_names(stmt.else_body, taken)
-        elif isinstance(stmt, (If, While)):
-            _module_bound_names(stmt.body, taken)
-            _module_bound_names(stmt.else_body, taken)
-        elif isinstance(stmt, With):
-            for _ctx, as_var in stmt.items:
-                if as_var is not None:
-                    _target_bound_names(as_var, taken)
-            _module_bound_names(stmt.body, taken)
-        elif isinstance(stmt, Try):
-            _module_bound_names(stmt.body, taken)
-            for handler in stmt.handlers:
-                handler_name = _dataclass_field_value(handler, "name", None)
-                if handler_name:
-                    taken.add(handler_name)
-                _module_bound_names(_dataclass_field_value(handler, "body", ()), taken)
-            _module_bound_names(stmt.else_body, taken)
-            _module_bound_names(stmt.finally_body, taken)
-
-
-def _target_bound_names(target, taken):
-    if isinstance(target, Name):
-        taken.add(target.ident)
-    elif isinstance(target, (TupleExpr, ListExpr)):
-        for element in target.elems:
-            _target_bound_names(element, taken)
-    elif (isinstance(target, Call) and isinstance(target.func, Name)
-          and target.func.ident == "__starred__" and target.args):
-        _target_bound_names(target.args[0], taken)
-
-
-def _renamed_reads(node, names):
-    """``node``, a class header, reading earlier nested classes by the names
-    they have at module level."""
-    if node is None or isinstance(node, (str, int, float, bool, bytes)):
-        return node
-    if isinstance(node, tuple):
-        return tuple(_renamed_reads(item, names) for item in node)
-    if isinstance(node, Name):
-        return _replace(node, ident=names[node.ident]) if node.ident in names else node
-    replacements = {}
-    for field in _dataclass_field_names(node):
-        if field in ("span", "ty", "annotation", "return_ty"):
-            continue
-        value = _dataclass_field_value(node, field, None)
-        renamed = _renamed_reads(value, names)
-        if renamed is not value:
-            replacements[field] = renamed
-    return _replace(node, **replacements) if replacements else node
-
-
-def _lift_class_members(cd, qualname, taken, qualnames):
-    lifted = []
-    members = []
-    lifted_names = {}
-    for item in cd.body:
-        if not isinstance(item, ClassDef):
-            members.append(item)
-            continue
-        if lifted_names:
-            # The class body lowering keeps a class here only when nothing
-            # else in the body binds the names its header reads.
-            item = _replace(
-                item, bases=_renamed_reads(item.bases, lifted_names),
-                keywords=_renamed_reads(item.keywords, lifted_names),
-                decorators=_renamed_reads(item.decorators, lifted_names),
-            )
-        inner_qualname = qualname + "." + _source_name(item)
-        inner_lifted, inner = _lift_class_members(item, inner_qualname, taken, qualnames)
-        name = item.name
-        suffix = 0
-        while name in taken:
-            suffix += 1
-            name = item.name + "_nest" + str(suffix)
-        taken.add(name)
-        lifted_names[item.name] = name
-        qualnames[name] = inner_qualname
-        lifted.extend(inner_lifted)
-        lifted.append(_replace(inner, name=name))
-        members.append(Assign(
-            span=item.span,
-            targets=(Name(span=item.span, ty=_DYN, ident=item.name),),
-            value=Name(span=item.span, ty=_DYN, ident=name),
-        ))
-    if not lifted:
-        return [], cd
-    return lifted, _replace(cd, body=tuple(members))
 
 
 def hoist_nested_funcdefs(codegen):

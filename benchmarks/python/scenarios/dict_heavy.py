@@ -8,7 +8,7 @@ implementation runs to CPython's combined-table dict.
 
 def main() -> None:
     d = {}
-    n: int = 100_000
+    n: int = 8_000_000
     i: int = 0
     while i < n:
         key: str = "k" + str(i % 1000)   # 1000 distinct keys

@@ -23,17 +23,17 @@ def test_dynamic_receiver_and_all_arguments_use_registered_roots(tmp_path,statem
     for name in ('receiver','text','start','end'):
         assert re.search(r'(%[-.\w]+) = call ptr[^\n]*@user_method_slots_'+name+r'\([^\n]*\)\n\s*store ptr \1, ptr',body), name
     assert 'method.fullmatch.receiver'  in body and 'method.fullmatch.method' in body
-    assert '@py_obj_call_loaded_method(' in body and '@py_obj_call_method(' not in body
-    result=re.search(r'(%[-.\w]+) = call ptr[^\n]*@py_obj_call_loaded_method\([^\n]*\)\n\s*store ptr \1, ptr',body)
-    assert result
-    assert '@py_cleanup_two_roots_preserving_exception' in body
+    assert '@py_obj_call_method(' not in body
+    # The runtime publishes the result into the root passed last.
+    assert re.search(r'call i64[^\n]*@py_obj_call_loaded_method_owned_roots\([^\n]*ptr %method\.fullmatch\.result[-.\w]*\)',body)
+    assert re.search(r'@py_cleanup_(two|three|four|five)_roots_preserving_exception',body)
     assert '@pcc_gc_take_slot' in body
 
 def test_later_argument_error_has_receiver_method_and_argument_cleanup(tmp_path):
     body=emit(tmp_path,'return receiver(s).fullmatch(text(s), boom(s), end(s))')
     assert '@user_method_slots_boom(' in body
     assert 'method.fullmatch.receiver' in body and 'method.fullmatch.method' in body
-    assert '@py_cleanup_two_roots_preserving_exception' in body
+    assert re.search(r'@py_cleanup_(two|three|four|five)_roots_preserving_exception',body)
 
 def test_keywords_use_shared_slot_call_and_source_order(tmp_path):
     body=emit(tmp_path,'return receiver(s).other(end=end(s), text=text(s), start=start(s))')
@@ -44,5 +44,5 @@ def test_keywords_use_shared_slot_call_and_source_order(tmp_path):
 
 def test_unrelated_dynamic_method_gets_same_generic_fix(tmp_path):
     body=emit(tmp_path,'return receiver(s).arbitrary(text(s))')
-    assert '@py_obj_call_loaded_method(' in body
+    assert '@py_obj_call_loaded_method_owned_roots(' in body
     assert 'method.arbitrary.result' in body

@@ -50,16 +50,10 @@ def test_dict_get_branches_publish_same_caller_owner(annotation, arguments, site
             value = row.rsplit(',', 1)[-1].strip().rsplit(' ', 1)[-1]
             return canonical_pointer(value, aliases)
         # The generic arm (any other receiver) publishes into an owner too: a
-        # keyword call passes it to py_obj_call_slots last; a positional call
-        # stores py_obj_call_loaded_method's result into it at once.
+        # keyword call passes it to py_obj_call_slots last, a positional call
+        # to the entry that calls the loaded method from its operands' roots.
         generic = [owner(row) for row in re.findall(
-            r'^  %dict\.get\.generic\.invoke[^ ]* = call [^\n]*@py_obj_call_slots\(([^\n]*)\)', body, re.M)]
-        for loaded in re.finditer(r'^  (%[\w.$]+) = call [^\n]*@py_obj_call_loaded_method\(', body, re.M):
-            published = [canonical_pointer(slot, aliases) for value, slot in re.findall(
-                r'^  store ptr (%[\w.$]+), ptr (%[\w.$]+)', body[loaded.end():], re.M)
-                if canonical_pointer(value, aliases) == loaded[1]]
-            assert published, (name, loaded[1])
-            generic.append(published[0])
+            r'^  %dict\.get\.(?:generic\.)?invoke[^ ]* = call [^\n]*@py_obj_call_(?:slots|loaded_method_owned_roots)\(([^\n]*)\)', body, re.M)]
         if not native and not generic:
             continue
         assert native and len(native) == len(generic), name

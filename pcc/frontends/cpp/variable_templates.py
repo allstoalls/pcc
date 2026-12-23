@@ -75,7 +75,7 @@ def mangle_variable(origin, arguments):
     variadic = getattr(getattr(origin, "retained_variable", None), "variadic", False)
     name = (str(len(origin.name)) + origin.name + "I"
             + mangle_function_arguments(origin.template_parameters, arguments, substitutions,
-                                        pack=(fixed, len(arguments) - fixed, None) if variadic else None,
+                                        packs=((fixed, len(arguments) - fixed, None),) if variadic else (),
                                         overloadable=False) + "E")
     if path == ("std",):
         name = "St" + name

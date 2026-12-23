@@ -7,6 +7,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.owned_c_execution import run_c_build
 from tests.runtime_build_cache import cached_pcc_python_runtime
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -54,7 +55,7 @@ def test_gc_frame_index_accepts_raw_slot_pointer_keys(tmp_path):
             """).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             _cc(),
             "-std=c11",

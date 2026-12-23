@@ -76,6 +76,16 @@ def base_chain(dtype):
     return chain
 
 
+def converted_chain(dtype):
+    """The bases that a conversion of this class can reach. It completes a specialization ([temp.inst]/2,7)."""
+    dtype = unqualified(dtype)
+    if getattr(dtype, "layout_state", None) == "incomplete":
+        pattern = dtype.layout_pattern
+        if pattern.base is not None or pattern.retained_body and pattern.retained_body[0].value == ":":
+            dtype.complete_layout(None)
+    return base_chain(dtype)
+
+
 def is_proper_base(base, derived):
     base = unqualified(base)
     return any(item is base for item in base_chain(derived))
@@ -538,8 +548,8 @@ def derived_to_base(source, destination):
     """Whether these are a class and one of its proper bases."""
     from pcc.frontends.cpp.classes import ClassType
     source, destination = unqualified(source), unqualified(destination)
-    return (isinstance(source, ClassType) and isinstance(destination, ClassType)
-            and is_proper_base(destination, source))
+    return (isinstance(source, ClassType) and isinstance(destination, ClassType) and source is not destination
+            and any([base is destination for base in converted_chain(source)]))
 
 
 def derived_to_base_pointer(source, destination):
@@ -551,6 +561,6 @@ def derived_to_base_pointer(source, destination):
     derived, base = unqualified(source.pointee), unqualified(destination.pointee)
     if not isinstance(derived, ClassType) or not isinstance(base, ClassType):
         return False
-    if not retains_qualifiers(source.pointee, destination.pointee):
+    if derived is base or not retains_qualifiers(source.pointee, destination.pointee):
         return False
-    return is_proper_base(base, derived)
+    return any([item is base for item in converted_chain(derived)])

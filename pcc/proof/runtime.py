@@ -23,12 +23,25 @@ name            in the logic                when the module runs
                 number ``n``                matches a negative number
 ``Bool``        false and true              ``bool``
 ``suc``         the successor constructor   ``n + 1``
+``codes``       the numbers of the letters  ``[ord(c) for c in s]``
+                of a string
 ``impossible``  a case with no instances    raises if ever reached
 ``rewrite``     replaces the left side of   its second argument
                 an equation in the goal
 ``linear``      a proof found by linear     the proof ``Refl()``
                 arithmetic from its facts
+``follows``     an equation that follows    the proof ``Refl()``
+                from the given ones
+``decreases``   first in ``while``: a       nothing
+                number that shrinks in
+                every round, and facts
+``given``       what an ``if`` around it    the proof ``Refl()``
+                or a ``while`` above it
+                says about its condition
 ==============  ==========================  =================================
+
+``...`` may stand for a value that is still to be written.  The checker then
+refuses the declaration and says what each such place needs.
 """
 
 from __future__ import annotations
@@ -89,6 +102,16 @@ def suc(n):
     return n + 1
 
 
+def codes(s):
+    """The numbers of the letters of a string."""
+    return [ord(letter) for letter in s]
+
+
+def text(codes):
+    """The string with letters of these numbers."""
+    return "".join(map(chr, codes))
+
+
 class _Part(type):
     """A constructor of ``Int``: calling it gives a plain ``int``.
 
@@ -132,6 +155,22 @@ def rewrite(equation, value):
 
 
 def linear(*facts):
+    from pcc.proof.prelude import Refl
+
+    return Refl()
+
+
+def follows(*facts):
+    from pcc.proof.prelude import Refl
+
+    return Refl()
+
+
+def decreases(size, *facts):
+    return None
+
+
+def given():
     from pcc.proof.prelude import Refl
 
     return Refl()

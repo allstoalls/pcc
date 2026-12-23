@@ -7,7 +7,7 @@ and function types are alike only when their parts are.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.prelude import And, Both, Empty, Eq, Exists, Pair, Refl, cong
+from pcc.proof.prelude import And, Both, Empty, Eq, Exists, Pair, Refl
 from pcc.proof.rules_terms import (
     App, Lam, Prod, Rename, Sort, Subst, Term, Var, ext, exts, first, put_in, rename, rename_put_in, subst, subst_put_in,
 )

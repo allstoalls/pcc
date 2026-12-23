@@ -20,9 +20,12 @@ There is no way to add an axiom.  Every declaration is checked from scratch:
   the value's fields, and a case tree that splits on it needs no constructor;
 * a case tree must split only on undetermined variables of data type, give
   exactly the branches whose indices can match (coverage), and end in leaves
-  of the goal type;
+  of the goal type; a branch is left out only when a program proved right
+  agrees that it can never be reached (``unify.py``);
 * recursive calls must terminate by the size-change principle: along every
-  endless sequence of calls some argument would have to shrink forever.
+  endless sequence of calls some argument would have to shrink forever.  The
+  decision is made by a program that this kernel has checked, together with a
+  proof that no endless sequence passes it (``terminate.py``).
 
 A natural number literal stands for its ``suc`` chain and is typed only while
 ``Nat`` has exactly the constructors ``zero`` and ``suc``.  A function may be
@@ -55,7 +58,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from pcc.proof import terminate, unify
 from pcc.proof.machine import Machine
+from pcc.proof.prelude import Cons, Just, Nil
 from pcc.proof.pretty import show
 from pcc.proof.terms import (
     App,
@@ -93,6 +98,7 @@ from pcc.proof.terms import (
     tree_terms,
     unapply,
     var,
+    VNat,
 )
 
 
@@ -102,6 +108,9 @@ STUCK = "stuck"
 
 #: Distinct call paths a termination check may visit before it gives up.
 SIZE_CHANGE_LIMIT = 5000
+#: Larger numerals inside an index count as computed values.
+NUMERAL_LIMIT = 200
+UNIFY_STEPS = 10_000
 
 
 class KernelError(Exception):
@@ -172,6 +181,7 @@ class FunInfo(Instances):
     arity: int
     tree: object  # None while the function is being checked
     nlevels: int = 0
+    silent: object = None  # see ``Signature.is_silent``; ``None`` until it is asked for
 
     @property
     def complete(self):
@@ -204,6 +214,28 @@ class Signature:
             if name in declared:
                 return declared[name]
         raise KernelError(f"unknown constant {name}")
+
+    def is_silent(self, name):
+        """Whether the results of a function tell nothing but that they exist.
+
+        So it is when its result type has at most one constructor and that has
+        no arguments beside the parameters, like an equation. The machine then
+        waits with the call until something asks for the result.
+        """
+        info = self.functions[name]
+        if info.silent is None:
+            result = info.type
+            for _ in range(info.arity):
+                result = result.codomain if isinstance(result, Pi) else None
+            head, _ = unapply(result)
+            data = self.datas.get(head.name) if isinstance(head, Const) else None
+            info.silent = (
+                data is not None
+                and data.complete
+                and len(data.constructors) <= 1
+                and all(self.constructors[name].nargs == 0 for name in data.constructors)
+            )
+        return info.silent
 
     def type_of(self, name, levels=()):
         """The type of ``name`` at ``levels``, one for each level parameter."""
@@ -335,6 +367,70 @@ def _exact(value, kind, what):
     return value
 
 
+def _listed(items):
+    """``items`` as a list of the checked fragment."""
+    result = Nil()
+    for item in reversed(items):
+        result = Cons(item, result)
+    return result
+
+
+def _shrinking_positions(calls):
+    """For each function, the parameters that can shrink on the way round.
+
+    A parameter is worth following only if calls can lead from it back to it
+    and make it smaller on the way.  The answer maps a function to
+    ``{position: number of its circle}``.
+    """
+    following = {}
+    for caller, callee, rows in calls:
+        for i, row in enumerate(rows):
+            for j, relation in enumerate(row):
+                if relation:
+                    after = following.setdefault((caller, i), {})
+                    after[(callee, j)] = max(relation, after.get((callee, j), 0))
+    circles = {}
+    order, lowest, stack, waiting = {}, {}, [], []
+    for start in following:
+        if start in order:
+            continue
+        waiting.append((start, iter(following[start])))
+        order[start] = lowest[start] = len(order)
+        stack.append(start)
+        while waiting:
+            node, targets = waiting[-1]
+            target = next(targets, None)
+            if target is not None:
+                if target not in order:
+                    order[target] = lowest[target] = len(order)
+                    stack.append(target)
+                    waiting.append((target, iter(following.get(target, ()))))
+                elif target not in circles:
+                    lowest[node] = min(lowest[node], order[target])
+                continue
+            waiting.pop()
+            if waiting:
+                parent = waiting[-1][0]
+                lowest[parent] = min(lowest[parent], lowest[node])
+            if lowest[node] == order[node]:
+                while True:
+                    member = stack.pop()
+                    circles[member] = order[node]
+                    if member == node:
+                        break
+    shrinking = {
+        circles[node]
+        for node, after in following.items()
+        for target, relation in after.items()
+        if relation == 2 and circles[node] == circles[target]
+    }
+    useful = {}
+    for name, position in sorted(circles):
+        if circles[name, position] in shrinking:
+            useful.setdefault(name, {})[position] = circles[name, position]
+    return useful
+
+
 def read_level(level, nlevels):
     """A copy of ``level`` in its only spelling, with ``nlevels`` parameters."""
     if type(level) is not Level:
@@ -460,12 +556,18 @@ class Kernel:
     def __init__(self):
         self.sig = Signature()
         self._pending = None  # (kind, names) of the declaration being built
+        self._helpers = []  # functions declared for it that are complete
         #: The names of each accepted declaration, in order, for a certificate.
         self.accepted = []
 
     @property
     def idle(self):
         return self._pending is None
+
+    @property
+    def declaring(self):
+        """The names that are being declared."""
+        return self._pending[1] if self._pending else ()
 
     def _require_idle(self):
         if self._pending is not None:
@@ -481,6 +583,9 @@ class Kernel:
                 del self.sig.functions[name]
             else:
                 del self.sig.datas[name]
+        for name in self._helpers:
+            del self.sig.functions[name]
+        self._helpers = []
         self._pending = None
 
     def machine(self, ctx):
@@ -577,7 +682,7 @@ class Kernel:
 
     def check(self, ctx, term, expected):
         actual = self.infer(ctx, term)
-        if not self.machine(ctx).conv(actual, expected, ctx.size):
+        if not self.machine(ctx).within(actual, expected, ctx.size):
             raise KernelError(
                 f"{show(term, ctx.names)} has type {self.show_value(ctx, actual)} "
                 f"but {self.show_value(ctx, expected)} is required"
@@ -965,6 +1070,51 @@ class Kernel:
             self.sig.functions[name] = FunInfo(name, type_term, arity, None, nlevels)
         self._pending = ("function", names)
 
+    def announce_more(self, name, type_term, arity):
+        """Add one function to the group that is being declared."""
+        if self._pending is None or self._pending[0] != "function":
+            raise KernelError(f"{name}: no functions are being declared")
+        names = self._pending[1]
+        nlevels = self.sig.functions[names[0]].nlevels
+        type_term = read_term(type_term, nlevels)
+        _exact(arity, int, "arity")
+        self._fresh_name(name)
+        if any(mentions_const(type_term, other) for other in names):
+            raise KernelError(f"{name}: a type mentions a function that is still being declared")
+        self._closed_type(name, type_term)
+        if arity < 0:
+            raise KernelError(f"{name}: negative arity")
+        self.sig.functions[name] = FunInfo(name, type_term, arity, None, nlevels)
+        self._pending = ("function", names + (name,))
+
+    def add_helper(self, name, type_term, arity, tree):
+        """Declare a function while others are being declared, or answer false.
+
+        That is possible only if it does not use them. It computes at once,
+        and :meth:`abort` drops it with the others.
+        """
+        if self._pending is None or self._pending[0] != "function":
+            raise KernelError(f"{name}: no functions are being declared")
+        names = self._pending[1]
+        nlevels = self.sig.functions[names[0]].nlevels
+        type_term = read_term(type_term, nlevels)
+        tree = read_tree(tree, nlevels)
+        _exact(arity, int, "arity")
+        self._fresh_name(name)
+        terms = [type_term, *tree_terms(tree)]
+        if any(mentions_const(term, other) for term in terms for other in names):
+            return False
+        self._closed_type(name, type_term)
+        if arity < 0:
+            raise KernelError(f"{name}: negative arity")
+        # The name is not declared yet, so the body cannot refer to itself.
+        info = FunInfo(name, type_term, arity, None, nlevels)
+        self._check_body(info, tree)
+        info.tree = tree
+        self.sig.functions[name] = info
+        self._helpers.append(name)
+        return True
+
     def finish_functions(self, bodies):
         """Check a case tree for each announced function, in the same order."""
         bodies = tuple(bodies)
@@ -986,6 +1136,8 @@ class Kernel:
             raise
         for name, tree in bodies:
             self.sig.functions[name].tree = tree
+        self.accepted.extend((name,) for name in self._helpers)
+        self._helpers = []
         self._pending = None
         self.accepted.append(names)
 
@@ -1059,7 +1211,7 @@ class Kernel:
             if self._escapes(tree.body, ctx.size):
                 raise KernelError(f"{name}: body refers outside its context")
             actual = self.infer(ctx, tree.body)
-            if not self.machine(ctx).conv(actual, goal, ctx.size):
+            if not self.machine(ctx).within(actual, goal, ctx.size):
                 raise KernelError(
                     f"{name}: {show(tree.body, ctx.names)} has type "
                     f"{self.show_value(ctx, actual)} but {self.show_value(ctx, goal)} "
@@ -1191,8 +1343,13 @@ class Kernel:
         con = self.sig.constructors.get(cname)
         if con is None or con.data != data.name:
             raise KernelError(f"{cname} is not a constructor of {data.name}")
-        params = scrutinee_type.args[: data.nparams]
-        indices = scrutinee_type.args[data.nparams :]
+        # A function that waits for the fields of a record may yet say which
+        # constructor an index is.
+        given = tuple(
+            opened if isinstance(opened := machine.open(argument), VCon) else argument
+            for argument in scrutinee_type.args
+        )
+        params, indices = given[: data.nparams], given[data.nparams :]
         telescope = machine.evaluate(con.at(scrutinee_type.levels).type, ())
         for param in params:
             telescope = machine.apply_closure(machine.force(telescope).closure, param)
@@ -1206,13 +1363,64 @@ class Kernel:
             telescope = machine.apply_closure(telescope.closure, var(level_here))
         result = machine.force(telescope)
         index_types = self._index_types(self.machine(current), data.at(scrutinee_type.levels), params, indices)
+        before = current
         status, current = self._unify_all(
             current, result.args[data.nparams :], indices, index_types
         )
+        if status == CLASH and not self._never_equal(before, result.args[data.nparams :], indices):
+            status = STUCK
         if status == OK:
             built = VCon(cname, params + tuple(var(new) for new in new_levels), scrutinee_type.levels)
             current = current.define(level, built)
         return status, current, new_levels
+
+    def _never_equal(self, ctx, lefts, rights):
+        """Whether the proved program agrees that the equations have no solution.
+
+        :func:`unify.unify` answers ``Clash`` only together with a proof that
+        nothing solves the equations.  This writes the values as its patterns:
+        an open variable is a hole, a constructor keeps its arguments without
+        the parameters, and whatever else a value is, it is computed from the
+        variables it mentions.
+        """
+        machine = self.machine(ctx)
+        names, computed = {}, {}
+
+        def pattern(value):
+            value = machine.force(value)
+            level = self._flexible(ctx, value)
+            if level is not None:
+                return unify.Hole(level)
+            number = machine.literal(value) if isinstance(value, VCon) else None
+            if number is not None and number <= NUMERAL_LIMIT:
+                found = unify.Made(names.setdefault("zero", len(names)), unify.NoParts())
+                for _ in range(number):
+                    found = unify.Made(names.setdefault("suc", len(names)), unify.Part(found, unify.NoParts()))
+                return found
+            if number is None and self._saturated(value):
+                nparams = self.sig.constructors[value.name].nparams
+                return unify.Made(
+                    names.setdefault(value.name, len(names)), parts([pattern(arg) for arg in value.args[nparams:]])
+                )
+            term = machine.quote(value, ctx.size)
+            mentioned = sorted(free_levels(term, ctx.size))
+            return unify.Other(computed.setdefault(term, len(computed)), parts([unify.Hole(x) for x in mentioned]))
+
+        def parts(patterns):
+            found = unify.NoParts()
+            for item in reversed(patterns):
+                found = unify.Part(item, found)
+            return found
+
+        equations = unify.NoEquations()
+        for left, right in reversed(list(zip(lefts, rights))):
+            one, other = machine.literal(left), machine.literal(right)
+            if one is not None and other is not None:
+                # Equal numbers of ``suc`` are taken off both sides.
+                least = min(one, other)
+                left, right = VNat(min(one - least, 1)), VNat(min(other - least, 1))
+            equations = unify.Equation(pattern(left), pattern(right), equations)
+        return isinstance(unify.unify(UNIFY_STEPS, equations), unify.Clash)
 
     @staticmethod
     def _index_types(machine, data, params, indices):
@@ -1367,7 +1575,7 @@ class Kernel:
         if occurrence == "flexible":
             return STUCK, ctx
         machine = self.machine(ctx)
-        if not machine.conv(self.type_of_value(ctx, value), ctx.types[level], ctx.size):
+        if not machine.within(self.type_of_value(ctx, value), ctx.types[level], ctx.size):
             raise KernelError(f"ill-typed solution for {ctx.names[level]}")
         if self._depends(ctx, value, level):
             return STUCK, ctx
@@ -1432,56 +1640,54 @@ class Kernel:
         A call is ``(caller, callee, rows)`` where ``rows[i][j]`` relates the
         caller's parameter ``i`` to argument ``j``: ``2`` when the argument is
         a strict part of the parameter, ``1`` when it is equal, else ``0``.
-        The set is closed under composition.  An endless run of calls repeats
-        some call that composes with itself to itself; the run is impossible
-        when that call makes an argument smaller than itself.
+        Only parameters that some run could shrink again and again are looked
+        at; to know nothing about the others claims less.  This method lists
+        the paths that the calls make.  Whether they rule out
+        an endless run is decided by :func:`terminate.terminates`, which
+        :func:`terminate.no_endless_run` proves right.
         """
+        if not calls:
+            return
+        numbers = {}
+        steps = []
+        useful = _shrinking_positions(calls)
+        width = max((len(places) for places in useful.values()), default=0)
+        for caller, callee, rows in calls:
+            for name in (caller, callee):
+                numbers.setdefault(name, len(numbers))
+            step = terminate.Call(numbers[caller], numbers[callee], _listed([
+                _listed([
+                    rows[i][j] if useful[caller][i] == useful[callee][j] else 0 for j in useful.get(callee, ())
+                ])
+                for i in useful.get(caller, ())
+            ]))
+            if step not in steps:
+                steps.append(step)
         # A dict keeps the order, so the function a rejection names is fixed.
-        paths = {}
-        waiting = []
-        for call in calls:
-            if call not in paths:
-                paths[call] = True
-                waiting.append(call)
+        paths = dict.fromkeys(steps)
+        waiting = list(steps)
         while waiting:
             path = waiting.pop()
-            for other in list(paths):
-                for first, second in ((path, other), (other, path)):
-                    if first[1] != second[0]:
-                        continue
-                    composed = (first[0], second[1], self._compose(first[2], second[2]))
-                    if composed not in paths:
-                        if len(paths) >= SIZE_CHANGE_LIMIT:
-                            raise KernelError(
-                                f"{first[0]}: the recursion has too many call paths to check"
-                            )
-                        paths[composed] = True
-                        waiting.append(composed)
-        for caller, callee, rows in paths:
-            if (
-                caller == callee
-                and self._compose(rows, rows) == rows
-                and not any(rows[position][position] == 2 for position in range(len(rows)))
-            ):
-                raise KernelError(
-                    f"{caller}: recursion is not structurally decreasing in its arguments"
-                )
-
-    @staticmethod
-    def _compose(first, second):
-        """Relations of two calls made one after the other."""
-        width = len(second[0]) if second else 0
-        result = []
-        for row in first:
-            combined = [0] * width
-            for middle, relation in enumerate(row):
-                if relation == 0:
+            for step in steps:
+                if path.callee != step.caller:
                     continue
-                for position, step in enumerate(second[middle]):
-                    if step != 0:
-                        combined[position] = max(combined[position], relation, step)
-            result.append(tuple(combined))
-        return tuple(result)
+                longer = terminate.both_ways(path, step)
+                if longer not in paths:
+                    if len(paths) >= SIZE_CHANGE_LIMIT:
+                        raise KernelError(
+                            f"{calls[0][0]}: the recursion has too many call paths to check"
+                        )
+                    paths[longer] = None
+                    waiting.append(longer)
+        answer = terminate.terminates(width, _listed(steps), _listed(list(paths)))
+        if isinstance(answer, Just):
+            return
+        names = list(numbers)
+        caller = next(
+            (names[p.caller] for p in paths if not isinstance(terminate.rests(width, p), Just)),
+            calls[0][0],
+        )
+        raise KernelError(f"{caller}: recursion is not structurally decreasing in its arguments")
 
     def _collect_calls(self, caller, group, ctx, term, env, depth, params, calls):
         head, args = unapply(term)

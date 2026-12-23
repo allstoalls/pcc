@@ -20,10 +20,11 @@ def main() -> None:
         i = i + 1
 
     total: int = 0
-    j: int = 0
-    while j < 1000:
-        total = total + adders[j](j)   # adds j + j
-        j = j + 1
+    for _ in range(20_000):
+        j: int = 0
+        while j < 1000:
+            total = total + adders[j](j)   # adds j + j
+            j = j + 1
     print(total)
 
 

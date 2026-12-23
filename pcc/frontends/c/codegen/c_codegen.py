@@ -1,4 +1,3 @@
-import logging
 import math
 import re
 import struct
@@ -104,7 +103,6 @@ from pcc.frontends.c.codegen.c_varargs import (
 )
 from pcc.frontends.c.ast import c_ast as c_ast
 
-_logger = logging.getLogger("pcc.frontends.c.codegen")
 
 struct_types = {}
 _LARGE_AGGREGATE_COPY_BYTES = 128
@@ -994,8 +992,8 @@ class CCodeGenerator(
                     ir_type = self._build_array_ir_type(ext.type, init_node=ext.init)
                 else:
                     ir_type = self._resolve_ast_type(ext.type)
-            except Exception as exc:
-                _logger.debug("skipping object type for %r: %s", ext.name, exc)
+            except Exception:
+                # A type this pass cannot resolve is reported where it is used.
                 continue
             existing_ir_type = merged_types.get(ext.name)
             if existing_ir_type is None:
@@ -1025,8 +1023,8 @@ class CCodeGenerator(
                     function_type, _ = self._build_future_funcdef_ir_type(ext)
                 else:
                     function_type, _ = self._build_function_ir_type(decl.type)
-            except Exception as exc:
-                _logger.debug("skipping function type for %r: %s", decl.name, exc)
+            except Exception:
+                # Likewise.
                 continue
             future_types[decl.name] = function_type
         self._future_file_scope_function_ir_types = future_types
@@ -1107,6 +1105,15 @@ class CCodeGenerator(
                 binding._pcc_unsigned_return_binding = True
             except (AttributeError, TypeError):
                 self._unsigned_return_bindings.add(binding)
+
+    def _mark_declared_signedness(self, binding, decl_type):
+        """Record how the declared C type reads what ``binding`` stores."""
+        if self._is_unsigned_scalar_decl_type(decl_type):
+            self._mark_unsigned(binding)
+        if self._has_unsigned_scalar_pointee(decl_type):
+            self._mark_unsigned_pointee(binding)
+        if isinstance(decl_type, c_ast.PtrDecl) and self._func_decl_returns_unsigned(decl_type.type):
+            self._mark_unsigned_return(binding)
 
     def _is_unsigned_val(self, val):
         """Check if a value should use unsigned operations."""
@@ -7839,20 +7846,8 @@ class CCodeGenerator(
                     if self._volatile_function and self._unaliased_type(p.type)[1]:
                         self._mark_volatile_slot(var)
                 self._safe_store(self.function.args[param_idx], var)
-                # Track unsigned params
-                if isinstance(p, c_ast.Decl) and isinstance(
-                    getattr(p, "type", None), c_ast.TypeDecl
-                ):
-                    if isinstance(p.type.type, c_ast.IdentifierType):
-                        if self._is_unsigned_type_names(p.type.type.names):
-                            self._mark_unsigned(var)
                 if isinstance(p, c_ast.Decl):
-                    if self._has_unsigned_scalar_pointee(p.type):
-                        self._mark_unsigned_pointee(var)
-                    if isinstance(p.type, c_ast.PtrDecl) and self._func_decl_returns_unsigned(
-                        p.type.type
-                    ):
-                        self._mark_unsigned_return(var)
+                    self._mark_declared_signedness(var, p.type)
 
             for _pname, _arg_type, p in param_infos:
                 if isinstance(p, c_ast.Decl):

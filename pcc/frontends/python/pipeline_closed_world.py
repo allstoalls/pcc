@@ -358,6 +358,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         owning_module = info.get("owning_module", "")
         dynamic_field_layout = bool(info.get("dynamic_field_layout", False))
         runtime_layout = bool(info.get("runtime_layout", False))
+        asks_metaclass = bool(info.get("asks_metaclass", False))
         base_inits = []
         # A class whose own __class_getitem__ answers ``Base[int]`` is no base
         # of that statement: what the hook returns is, known when it runs.
@@ -388,6 +389,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 dynamic_field_layout = True
             if base_info.get("runtime_layout", False):
                 runtime_layout = True
+            if base_info.get("asks_metaclass", False):
+                asks_metaclass = True
             append_fields(base_info)
             for name in base_info.get("class_none_defaults", ()):
                 none_defaults[name] = True
@@ -423,6 +426,7 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
             info["base_names"] = tuple(name for name in info["base_names"] if name not in value_bases)
         info["dynamic_field_layout"] = dynamic_field_layout or runtime_layout
         info["runtime_layout"] = runtime_layout
+        info["asks_metaclass"] = asks_metaclass or runtime_layout
         visiting.remove(marker)
         resolved[marker] = init
         return init
@@ -1279,6 +1283,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     """
     from pcc.frontends.python.private_names import mangle_class_body
     from pcc.frontends.python.py_lift import _Lifter as _ClosedWorldLifter, _names_dataclass
+    from pcc.frontends.python.py_lift import lower_annotation_scopes
     from pcc.frontends.python.py_parse import _Assign as _PPAssign
     from pcc.frontends.python.py_parse import _ClassDef as _PPClassDef
     from pcc.frontends.python.py_parse import _Expr as _PPExpr
@@ -1288,6 +1293,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     from pcc.frontends.python.py_parse import _Str as _PPStr
     from pcc.frontends.python import py_ast as _pa
 
+    lower_annotation_scopes(raw_mod)
     lifter = _ClosedWorldLifter(filename)
     # Signatures resolve machine-lane markers through the same bindings as
     # the full lift (py_lift._Lifter.marker_binding), so the exports agree.

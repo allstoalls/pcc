@@ -240,8 +240,8 @@ def test_user_generic_base_joins_the_native_class(base):
     ("list[int]", "list", 1),
     ("tuple[int, ...]", "tuple", 1),
     ("set[str]", "set", 1),
-    # A dict subclass is not a native C3 base in either spelling.
-    ("dict[str, int]", "dict", 0),
+    # dict is an entry of its subclasses' MRO, like list and set.
+    ("dict[str, int]", "dict", 1),
 ])
 def test_builtin_generic_alias_base_lowers_as_its_origin(subscripted, bare, count):
     # types.GenericAlias.__mro_entries__ is (origin,): the subscripted base

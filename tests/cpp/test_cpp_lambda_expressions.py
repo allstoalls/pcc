@@ -233,7 +233,7 @@ INVALID = [
 GAPS = [
     ('int main(){auto f=[](auto a){return a;};return f(1)-1;}', 'cpp.unsupported.lambda'),
     ('int main(){int(*p)(int)=[](int a){return a;};return p(1)-1;}', 'cpp.unsupported.class-values'),
-    ('auto f=[](int a){return a;};int main(){return f(1)-1;}', 'cpp.unsupported.syntax'),
+    ('auto f=[](int a){return a;};int main(){return f(1)-1;}', 'cpp.unsupported.lambda'),
     ('struct S{int v;int run(){auto f=[*this]{return v;};v=9;return f();}};int main(){S s{1};return s.run()-1;}', 'cpp.unsupported.lambda'),
     ('#include <vector>\nint main(){std::vector<int> v(3,4);auto f=[v]{return v[0];};v[0]=1;return f()-4;}', 'cpp.unsupported.lambda'),
     ('int main(){int a[2]={1,2};auto f=[a]{return a[1];};a[1]=5;return f()-2;}', 'cpp.unsupported.lambda'),

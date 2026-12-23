@@ -15,6 +15,7 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.owned_c_execution import run_c_build
 from tests.runtime_build_cache import cached_pcc_python_runtime
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -40,7 +41,8 @@ _PROBE = """
 int main(void) {
     int64_t cur0 = pcc_os_current_rss_bytes();
     int64_t peak0 = pcc_os_peak_rss_bytes();
-    printf("%d\\n", cur0 > 1024 * 1024);
+    /* a static Linux program starts with a few hundred kilobytes */
+    printf("%d\\n", cur0 > 64 * 1024);
     printf("%d\\n", peak0 >= cur0 && peak0 > 0);
 
     /* deliberate burst: 32 MB touched so it is resident */
@@ -65,7 +67,7 @@ def test_rss_helper_reports_sane_values(tmp_path):
     src = tmp_path / "rss_probe.c"
     exe = tmp_path / "rss_probe.out"
     src.write_text(textwrap.dedent(_PROBE).lstrip(), encoding="utf-8")
-    build = subprocess.run(
+    build = run_c_build(
         [
             _cc(),
             "-std=c11",

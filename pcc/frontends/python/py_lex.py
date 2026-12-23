@@ -520,11 +520,18 @@ class Lexer:
         start_col = self.col
         # Consume the optional prefix chars (``b``, ``r``, ``f``, ``u``
         # and their 2-char combinations).
+        formatted = False
+        raw = False
         while (
             self.pos < self._src_len
             and _is_prefix_code(self._peek_code(0))
             and not _is_quote_code(self._peek_code(0))
         ):
+            prefix = _lower_code(self._peek_code(0))
+            if prefix == 102:
+                formatted = True
+            elif prefix == 114:
+                raw = True
             self.pos += 1
             self.col += 1
         quote_code = self._peek_code(0)
@@ -533,6 +540,10 @@ class Lexer:
             self._peek_code(1) == quote_code
             and self._peek_code(2) == quote_code
         )
+        if formatted:
+            self._skip(3 if triple else 1)
+            self._skip_fstring_body(quote_code, triple, raw)
+            return Token(TK_STRING, self._slice(start, self.pos), self.line, start_col)
         if triple:
             self.pos += 3
             self.col += 3
@@ -592,6 +603,189 @@ class Lexer:
             self.pos += 1
             self.col += 1
         raise LexError(f"{self.filename}:{self.line}: unterminated string at EOF")
+
+    # An f-string's replacement fields hold any expression, with strings that
+    # reuse its quote, comments and line breaks (PEP 701), so its end is found
+    # by reading the fields. The parser splits a token's text with the same
+    # methods.
+
+    def _skip(self, count: int) -> None:
+        while count > 0:
+            if self._peek_code(0) == 10:
+                self.line += 1
+                self.col = 1
+            else:
+                self.col += 1
+            self.pos += 1
+            count -= 1
+
+    def _at_closing_quote(self, quote_code: int, triple: bool) -> bool:
+        if self._peek_code(0) != quote_code:
+            return False
+        return not triple or (
+            self._peek_code(1) == quote_code and self._peek_code(2) == quote_code
+        )
+
+    def _skip_fstring_escape(self, raw: bool) -> None:
+        """Skip a backslash and what it escapes. A brace after it still opens
+        or closes a field; ``\\N{...}`` holds a character name."""
+        following = self._peek_code(1)
+        if following == 123 or following == 125:
+            self._skip(1)
+            return
+        named = not raw and following == 78 and self._peek_code(2) == 123
+        self._skip(2)
+        if named:
+            while self.pos < self._src_len:
+                ch = self._peek_code(0)
+                if ch == 10 or _is_quote_code(ch):
+                    return
+                self._skip(1)
+                if ch == 125:
+                    return
+
+    def _skip_fstring_body(self, quote_code: int, triple: bool, raw: bool) -> None:
+        """Skip the text and fields after the opening quote and the closing quote."""
+        while self.pos < self._src_len:
+            ch = self._peek_code(0)
+            if ch == 92:
+                self._skip_fstring_escape(raw)
+            elif ch == quote_code and self._at_closing_quote(quote_code, triple):
+                self._skip(3 if triple else 1)
+                return
+            elif ch == 10 and not triple:
+                raise LexError(f"{self.filename}:{self.line}: unterminated string")
+            elif ch == 123 and self._peek_code(1) != 123:
+                self._skip_replacement_field(quote_code, triple, raw)
+            elif ch == 123 or (ch == 125 and self._peek_code(1) == 125):
+                self._skip(2)
+            else:
+                self._skip(1)
+        if triple:
+            raise LexError(f"{self.filename}:{self.line}: unterminated triple-quoted string")
+        raise LexError(f"{self.filename}:{self.line}: unterminated string at EOF")
+
+    def _skip_field_expression(self, pieces: list[str]) -> None:
+        """Move to the ``}``, ``!`` or ``:`` that ends a field's expression, and
+        add the text passed to ``pieces``, without its comments."""
+        start = self.pos
+        depth = 0
+        while self.pos < self._src_len:
+            ch = self._peek_code(0)
+            if ch == 35:
+                pieces.append(self._slice(start, self.pos))
+                while self.pos < self._src_len and self._peek_code(0) != 10:
+                    self._skip(1)
+                start = self.pos
+            elif (
+                _is_quote_code(ch)
+                or (_is_prefix_code(ch) and _is_quote_code(self._peek_code(1)))
+                or (
+                    _is_prefix_code(ch)
+                    and _is_prefix_code(self._peek_code(1))
+                    and _is_quote_code(self._peek_code(2))
+                )
+            ):
+                self._read_string()
+            elif _is_alnum_code(ch) or ch == 95 or ch >= 128:
+                # A name's last letter is not the prefix of a string.
+                while _is_alnum_code(ch) or ch == 95 or ch >= 128:
+                    self._skip(1)
+                    ch = self._peek_code(0)
+            elif depth == 0 and ch == 33 and self._peek_code(1) == 61:
+                self._skip(2)
+            elif depth == 0 and (ch == 33 or ch == 58 or ch == 125):
+                pieces.append(self._slice(start, self.pos))
+                return
+            else:
+                if _is_open_paren_code(ch):
+                    depth += 1
+                elif _is_close_paren_code(ch) and depth > 0:
+                    depth -= 1
+                self._skip(1)
+        raise LexError(f"{self.filename}:{self.line}: unterminated f-string expression")
+
+    def _skip_replacement_field(self, quote_code: int, triple: bool, raw: bool) -> None:
+        self._skip(1)
+        self._skip_field_expression([])
+        while self._peek_code(0) != 58 and self._peek_code(0) != 125:
+            # The conversion, whose spelling the parser checks.
+            if self.pos >= self._src_len or self._at_closing_quote(quote_code, triple):
+                raise LexError(f"{self.filename}:{self.line}: unterminated f-string expression")
+            self._skip(1)
+        if self._peek_code(0) == 58:
+            self._skip(1)
+            self._skip_format_spec(quote_code, triple, raw)
+        self._skip(1)
+
+    def _skip_format_spec(self, quote_code: int, triple: bool, raw: bool) -> None:
+        """Move to the ``}`` that ends the field; a brace always opens a field here."""
+        while self.pos < self._src_len:
+            ch = self._peek_code(0)
+            if ch == 125:
+                return
+            if ch == 123:
+                self._skip_replacement_field(quote_code, triple, raw)
+            elif ch == 92:
+                self._skip_fstring_escape(raw)
+            elif (ch == quote_code and self._at_closing_quote(quote_code, triple)) or (
+                ch == 10 and not triple
+            ):
+                break
+            else:
+                self._skip(1)
+        raise LexError(f"{self.filename}:{self.line}: unterminated f-string expression")
+
+    def split_fstring_body(self, raw: bool, in_spec: bool) -> list[tuple[str, bool]]:
+        """The source, the text between an f-string's quotes or a format
+        specification, as ``(text, is_expression)`` parts."""
+        out: list[tuple[str, bool]] = []
+        literal: list[str] = []
+        start = self.pos
+        while self.pos < self._src_len:
+            ch = self._peek_code(0)
+            if ch == 92:
+                self._skip_fstring_escape(raw)
+            elif not in_spec and (ch == 123 or ch == 125) and self._peek_code(1) == ch:
+                self._skip(1)
+                literal.append(self._slice(start, self.pos))
+                self._skip(1)
+                start = self.pos
+            elif ch == 123:
+                literal.append(self._slice(start, self.pos))
+                text = "".join(literal)
+                if text:
+                    out.append((text, False))
+                literal = []
+                start = self.pos + 1
+                self._skip_replacement_field(-1, True, raw)
+                out.append((self._slice(start, self.pos - 1), True))
+                start = self.pos
+            elif ch == 125:
+                raise LexError(f"{self.filename}:{self.line}: single '}}' in f-string")
+            else:
+                self._skip(1)
+        literal.append(self._slice(start, self.pos))
+        text = "".join(literal)
+        if text:
+            out.append((text, False))
+        return out
+
+    def split_replacement_field(self) -> tuple[str, str | None, str | None]:
+        """The source, ``expression}``, ``expression!r}`` or either with
+        ``:spec`` before the brace, as expression, conversion and spec."""
+        pieces: list[str] = []
+        self._skip_field_expression(pieces)
+        expression = "".join(pieces)
+        conversion = None
+        if self._peek_code(0) == 33:
+            start = self.pos + 1
+            while self._peek_code(0) != 58 and self._peek_code(0) != 125:
+                self._skip(1)
+            conversion = self._slice(start, self.pos)
+        if self._peek_code(0) == 125:
+            return expression, conversion, None
+        return expression, conversion, self._slice(self.pos + 1, self._src_len - 1)
 
     def _read_op(self) -> Token:
         start_col = self.col

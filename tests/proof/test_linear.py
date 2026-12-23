@@ -70,7 +70,7 @@ def test_linear_goals_are_proved(tmp_path, header, arguments):
         ("a: Nat, p: Eq[a <= 3, True]) -> Empty", "p", "the facts allow a = 0"),
         ("a: Nat, b: Nat, p: Eq[2 * a, 2 * b + 1]) -> Empty", "p", "needs whole numbers"),
         ("a: Nat, b: Nat, p: Eq[a == b, False]) -> Eq[a < b, True]", "p", "not used: Eq"),
-        ("a: Nat, b: Nat) -> Eq[a * b, b * a]", "", "does not prove"),
+        ("a: Nat, b: Nat) -> Eq[a * b, a * a]", "", "does not prove"),
         ("a: Bool) -> Eq[a, True]", "", "not a comparison of numbers"),
         ("a: Nat) -> Nat", "", "not a statement of linear arithmetic"),
         ("a: Nat, b: Nat, p: Eq[a <= b, True]) -> Eq[a <= b, True]", "", "the facts allow"),

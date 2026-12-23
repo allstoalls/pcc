@@ -52,15 +52,19 @@ class _C3Memory(_Memory):
             # No builtin exception class exists in the model, so no class
             # takes an exception-state payload owner.
             "py_exc_builtin_class_if_made":lambda _tag:None,
+            # The model has no range or iterator classes.
+            "py_iter_adapter_class_kind":lambda _cls:0,
             # A program's class is a collectable container (py_class_new).
             "py_gc_track":self.tracked.append,
+            # The list of live classes is not part of this model.
+            "_class_list_add":lambda _cls:0,
         })
         parsed=ast.parse(PORT.read_text(),filename=str(PORT))
         functions=[node for node in parsed.body if isinstance(node,ast.FunctionDef)
                    and (node.name in {"py_class_new", "py_class_is_str_subclass", "py_class_is_tuple_subclass",
                                       "_class_payload_bases", "_class_has_exception_base", "_class_mro_holds",
                                       "_ptr_is_class", "_ptr_can_have_header",
-                                      "_class_is_structseq"}
+                                      "_class_is_structseq", "_refuse_final_base"}
                         or node.name.startswith("_class_construct_"))]
         functions[:0] = [node for node in parsed.body if isinstance(node, ast.Assign)
                          and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG",

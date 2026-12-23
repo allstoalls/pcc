@@ -21,7 +21,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
 )
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
@@ -63,6 +63,10 @@ from pcc.unsafe import (
 # carets i64 32}.
 _FRAME_RECORD_SIZE = 40
 
+fflush = extern("fflush", (c_ptr,), c_int32)
+getpid = extern("pcc_platform_getpid", (), c_int64)
+platform_kill = extern("pcc_platform_kill", (c_int64, c_int64), c_int64)
+pcc_signal_set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
@@ -1758,28 +1762,25 @@ def py_exc_handle_uncaught(exc) -> int:
 
     As in CPython: ``SystemExit(code)`` exits silently with ``code`` (None is
     0, an int is itself, anything else is printed to stderr and exits 1);
-    ``KeyboardInterrupt`` prints its traceback and exits 130; every other
-    exception prints its traceback and exits 1.
+    ``KeyboardInterrupt`` prints its traceback and ends the process with
+    SIGINT, which a shell reports as 130; every other exception prints its
+    traceback and exits 1.
     """
     system_exit = py_exc_builtin_class(53)  # PY_EXC_SYSTEMEXIT
     if ptr_is_null(exc) == 0 and ptr_is_null(system_exit) == 0:
         if py_exc_matches(exc, system_exit) != 0:
-            code = null()
-            if _is_exception(exc) != 0:
-                code = pcc_gc_load_ptr(exc, ptr_add(exc, 24))
-            else:
-                args = py_instance_getattr(exc, cstr("code"))
-                if ptr_is_null(args) != 0:
-                    py_clear_exception()
-                else:
-                    code = args
-                    py_decref(args)
-            none = global_load_ptr("py_None")
-            if ptr_is_null(code) != 0 or ptr_eq(code, none) != 0:
+            code = py_obj_getattr(exc, cstr("code"))
+            if ptr_is_null(code) != 0:
+                py_clear_exception()
+                return 0
+            if ptr_eq(code, global_load_ptr("py_None")) != 0:
                 return 0
             if is_tagged_int(code) or _type_of(code) == PY_TYPE_INT:
-                return py_int_value_i64(code)
+                exit_status: int = py_int_value_i64(code)
+                py_decref(code)
+                return exit_status
             text = py_obj_str(code)
+            py_decref(code)
             if ptr_is_null(text) == 0:
                 raw = py_str_utf8(text)
                 if ptr_is_null(raw) == 0:
@@ -1791,5 +1792,8 @@ def py_exc_handle_uncaught(exc) -> int:
     py_exc_print_unhandled(exc)
     if ptr_is_null(exc) == 0 and ptr_is_null(keyboard_interrupt) == 0:
         if py_exc_matches(exc, keyboard_interrupt) != 0:
+            fflush(null())
+            if pcc_signal_set_disposition(2, 0) == 0:
+                platform_kill(getpid(), 2)
             return 130
     return 1

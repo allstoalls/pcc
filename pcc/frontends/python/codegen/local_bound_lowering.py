@@ -31,10 +31,13 @@ from pcc.frontends.python.py_ast import (
     TupleExpr,
     ListExpr,
 )
-from pcc.frontends.python.codegen.definite_assignment import definitely_bound_loads, load_key
+from pcc.frontends.python.codegen.definite_assignment import bound_load_facts, definitely_bound_loads, load_key
+from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
-from pcc.frontends.python.codegen.hoist_boxing import CELL_READ, CELL_UNBOUND, function_local_bindings
+from pcc.frontends.python.codegen.hoist_boxing import (
+    CELL_READ, CELL_UNBOUND, closure_boxed_parameters, function_local_bindings,
+)
 from pcc.frontends.python.assignment_expressions import written_name
 
 _I1 = ir.IntType(1)
@@ -42,6 +45,69 @@ _I1 = ir.IntType(1)
 
 def local_bound_flag(host, name):
     return getattr(host, "_owned_local_flag_slots", {}).get(".bound." + name)
+
+
+_FRAME_FLAG = ".isbound."
+
+
+def generator_expression_binding_names(host, fd, frame_names) -> list:
+    """Locals a generator binds outside a store statement: ``:=`` and ``class``.
+
+    An import keeps its compile-time binding, which needs no slot.
+    """
+    if host._freestanding_module or host._runtime_port_module or host._module_has_c_abi_export:
+        return []
+    metadata_names = _collect_local_metadata_names(host, fd)
+    return [name for name in function_local_bindings(fd)
+            if name not in frame_names and name not in metadata_names]
+
+
+def generator_bound_frame_names(host, fd) -> list:
+    """Hidden frame names holding the boundness of a generator's locals.
+
+    An ordinary function keeps an i1 per local. A generator's state must
+    survive its suspensions, so a local that some load may find unbound gets a
+    frame slot of its own: None while unbound, True once bound.
+    """
+    if host._freestanding_module or host._runtime_port_module or host._module_has_c_abi_export:
+        return []
+    unproven = bound_load_facts(fd)[1]
+    return [_FRAME_FLAG + name for name in function_local_bindings(fd) if name in unproven]
+
+
+def prepare_generator_boundness(host, fd, frame_slots) -> None:
+    """Let the frame slots of ``generator_bound_frame_names`` serve the checks."""
+    host._definitely_bound_loads |= definitely_bound_loads(fd)
+    for name in function_local_bindings(fd):
+        entry = frame_slots.get(_FRAME_FLAG + name)
+        if entry is not None:
+            host._owned_local_flag_slots[".bound." + name] = entry[1]
+
+
+def _is_frame_flag(host, name, flag) -> bool:
+    if not host._generator_ctx_stack:
+        return False
+    entry = host._generator_ctx_stack[-1]["frame_slots"].get(_FRAME_FLAG + name)
+    return entry is not None and entry[1] is flag
+
+
+def _bound_marker(host, bound):
+    if not bound:
+        return host._emit_none_literal()
+    return host.builder.load(
+        declare_runtime_global(host.module, "py_True"), name=host._fresh("local.bound.marker"),
+    )
+
+
+def load_local_bound(host, name):
+    """The i1 that tells whether ``name`` is bound now."""
+    flag = local_bound_flag(host, name)
+    if not _is_frame_flag(host, name, flag):
+        return host.builder.load(flag, name=host._fresh(name + ".bound"))
+    return host.builder.icmp_unsigned(
+        "!=", host.builder.load(flag, name=host._fresh(name + ".bound.marker")),
+        _bound_marker(host, False), name=host._fresh(name + ".bound"),
+    )
 
 
 def module_locals_are_globals(host):
@@ -130,10 +196,7 @@ def snapshot_local_bindings(host):
             or host._module_has_c_abi_export or host._generator_ctx_stack
             or getattr(host, "_class_namespace_context", None) is not None):
         return None
-    owner = fd.name
-    if host.current_class is not None:
-        owner = host.current_class.name + "." + fd.name
-    cells = set(host._closure_boxed_params.get(owner, host._closure_boxed_params.get(fd.name, ())))
+    cells = set(closure_boxed_parameters(host, fd))
     for statement in fd.body:
         # hoist_boxing initializes local cells with a single internal NULL.
         if (isinstance(statement, Assign) and len(statement.targets) == 1
@@ -184,7 +247,11 @@ def is_unpublished_def(host, name: str) -> bool:
 def mark_local_bound(host, name, bound=True) -> None:
     flag = local_bound_flag(host, name)
     if flag is not None and not host._builder_block_is_terminated():
-        host.builder.store(ir.Constant(_I1, 1 if bound else 0), flag)
+        if _is_frame_flag(host, name, flag):
+            # Both markers are immortal, so the slot's owner needs no update.
+            host.builder.store(_bound_marker(host, bound), flag)
+        else:
+            host.builder.store(ir.Constant(_I1, 1 if bound else 0), flag)
 
 
 def mark_bound_target(host, target, bound=True) -> None:
@@ -341,7 +408,7 @@ def check_local_bound(host, expr) -> None:
         return
     if load_key(expr) in host._definitely_bound_loads:
         return
-    ready = host.builder.load(flag, name=host._fresh(expr.ident + ".bound"))
+    ready = load_local_bound(host, expr.ident)
     ok = host.current_function.append_basic_block(name=host._fresh(expr.ident + ".bound.ok"))
     missing = host.current_function.append_basic_block(name=host._fresh(expr.ident + ".bound.error"))
     host.builder.cbranch(ready, ok, missing)

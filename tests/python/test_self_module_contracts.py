@@ -273,7 +273,7 @@ def test_class_lowering_capability_controls_emitted_receiver_dispatch(
         # The dynamic owner resolves the method once into a rooted slot, then
         # calls that loaded method; it no longer uses the old combined entry.
         assert re.search(r"\bcall [^\n]*@py_obj_load_method\(", body)
-        assert re.search(r"\bcall [^\n]*@py_obj_call_loaded_method\(", body)
+        assert re.search(r"\bcall [^\n]*@py_obj_call_(?:vector_borrowed_roots|loaded_method_owned_roots)\(", body)
 
 
 @pytest.mark.parametrize("contextual", [False, True])

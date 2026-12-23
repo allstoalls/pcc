@@ -17,13 +17,14 @@ from pcc.proof.session import CheckError, Session
 
 #: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
 CLAIMS = '''
-from pcc.proof.prelude import And, Cons, Empty, Eq, Exists, List, Nil
-from pcc.proof.rules_check import only_type
+from pcc.proof.prelude import And, Both, Cons, Empty, Eq, Exists, List, Nil, Pair
+from pcc.proof.rules_check import IsLeast, least_type
 from pcc.proof.rules_falsity import finished, no_finished_proof
+from pcc.proof.rules_fits import Fits, Small, prod_fits, sort_fits, sort_fits_no_prod
 from pcc.proof.rules_reduction import Alike, Pars, confluence, prod_alike, sort_is_no_prod
 from pcc.proof.rules_terms import Prod, Sort, Term, Var, put_in
 from pcc.proof.rules_typing import Typed, Valid, type_sort, typed_pars, typed_put_in
-from pcc.proof.runtime import Bool, Nat
+from pcc.proof.runtime import Bool, Nat, Pi, Fn
 
 
 def joined[u: Term, v: Term](t: Term, r: Pars[t, u], s: Pars[t, v]) -> Exists[Term, lambda k: And[Pars[u, k], Pars[v, k]]]:
@@ -52,8 +53,24 @@ def in_a_universe(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed
     return type_sort(ctx, t, c, valid, d)
 
 
-def unique(ctx: List[Term], t: Term, a: Term, b: Term, one: Typed[ctx, t, a], two: Typed[ctx, t, b]) -> Alike[a, b]:
-    return only_type(ctx, t, a, b, one, two)
+def universes_only_grow(n: Nat, m: Nat, e: Fits[Sort(n), Sort(m)]) -> Small[n, m]:
+    return sort_fits(n, m, e)
+
+
+def domains_stay(a: Term, b: Term, c: Term, d: Term, e: Fits[Prod(a, b), Prod(c, d)]) -> And[Alike[a, c], Fits[b, d]]:
+    return prod_fits(a, b, c, d, e)
+
+
+def no_universe_is_a_function_type(n: Nat, a: Term, b: Term, e: Fits[Sort(n), Prod(a, b)]) -> Empty:
+    return sort_fits_no_prod(n, a, b, e)
+
+
+def least(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c]) -> Exists[Term, lambda p: And[
+    Typed[ctx, t, p], Pi[Term, lambda k: Fn[Typed[ctx, t, k], Fits[p, k]]]
+]]:
+    match least_type(ctx, t, c, valid, d):
+        case IsLeast(p, dp, fits):
+            return Pair(p, Both(dp, fits))
 
 
 def no_proof_of_falsity(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: Eq[finished(t), True]) -> Empty:
@@ -82,6 +99,12 @@ MUTANTS = {
     ),
     "a function type stays in its codomain's universe": (
         "rules_typing", "    is_: Eq[c, Sort(larger(i, j))]", "    is_: Eq[c, Sort(j)]",
+    ),
+    "a universe holds the members of larger ones": (
+        "rules_fits", "    small: Small[n, m]\n\n", "    small: Small[m, n]\n\n",
+    ),
+    "a function takes the members of a larger universe": (
+        "rules_fits", "    domain: Alike[p, p1]\n    result: Fits[q, q1]", "    domain: Fits[p, p1]\n    result: Fits[q, q1]",
     ),
     "a contraction forgets the argument": (
         "rules_reduction", "(Par[App(Lam(d, b), a), put_in(b1, a1)])", "(Par[App(Lam(d, b), a), b1])",

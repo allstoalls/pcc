@@ -73,6 +73,7 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
         candidate.template_origin = method.template_origin
         candidate.variadic = method.variadic
         candidate.member_origin = method
+        candidate.deleted = getattr(method, 'deleted', False)
         candidate.default_arguments = (None,) + defaults
         survey.overloads.append(candidate)
     if not survey.overloads and binding_errors and all(
@@ -82,6 +83,13 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
                                 [a.null_pointer for a in actuals],
                                 [a.lvalue or a.assignment_result for a in actuals])
     return selected.member_origin
+
+
+def selected_member(parser, group, receiver, arguments, coord):
+    """The member of the overload set, which can have templates, for these arguments."""
+    from pcc.frontends.cpp.members import select_member_overload
+    choose = select if has_templates(group) else select_member_overload
+    return choose(parser, group, receiver, arguments, coord)
 
 
 def call(parser, group, receiver, arguments, coord, *, explicit=None, named=False,

@@ -33,6 +33,21 @@ def _integer(term):
     return None
 
 
+def _items(term):
+    """The items of a list that is written out, if any."""
+    items = []
+    while True:
+        head, args = unapply(term)
+        if not isinstance(head, Const) or head.name not in ("nil", "cons"):
+            return None
+        if head.name == "nil":
+            return items
+        if len(args) != 3:
+            return None
+        items.append(args[1])
+        term = args[2]
+
+
 def _fresh(name, names):
     base = name if name and name != "_" else "x"
     candidate = base
@@ -74,6 +89,17 @@ def _show(term, names, atom):
         numeral = _integer(term)
     if numeral is not None:
         return str(numeral)
+    head, args = unapply(term)
+    if isinstance(head, Const) and head.name.startswith("pack") and 2 * int(head.name[4:]) == len(args):
+        shown = [_show(item, names, False) for item in args[len(args) // 2 :]]
+        return f"({', '.join(shown)})"
+    if isinstance(head, Const) and head.name == "text" and len(args) == 1:
+        codes = [_numeral(item) for item in _items(args[0]) or ()]
+        if _items(args[0]) is not None and None not in codes and all(code < 0x110000 for code in codes):
+            return repr("".join(map(chr, codes)))
+    items = _items(term)
+    if items is not None:
+        return f"[{', '.join(_show(item, names, False) for item in items)}]"
     if isinstance(term, Var):
         position = len(names) - 1 - term.index
         if 0 <= position < len(names):

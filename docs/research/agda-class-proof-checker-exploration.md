@@ -483,8 +483,28 @@ its fields: `p` and `Both(p.left, p.right)` are the same without a proof, and a
 `match` on a record computes when its constructor is not known. A field of a
 value counts as a part of it, so a function may recurse on `t.both.left`.
 
-Known limits: no cumulative universes, no higher-order inference of type parameters, no holes, and
-no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
+A value may be written `...`. The checker then refuses the declaration and
+reports, for every such place in it, the type needed, the names known there and
+which of them would do. `check --json` gives the same as data.
+
+`follows(e1, e2, lemma)` proves an equation from others: it chains them, turns
+them around, replaces equals inside calls, computes again when an equation tells
+which constructor an argument is, and applies a named lemma wherever one side of
+it occurs, proving equations the lemma asks for. It does not rewrite under a
+binder or inside an argument that a type depends on. The search is untrusted;
+its result is a term over `sym`, `trans` and `cong` that both checkers check.
+
+A universe holds the members of the smaller ones: a `Type` may stand where
+`Type1` is asked for, and a function into `Type` where one into `Type1` is. The
+domain of a function type and the arguments of a family stay exact, so
+`List[Type]` is not `List[Type1]`; its elements may still come from `Type`.
+
+A type parameter may be a family, as `P` in `P(n)`. The checker finds it when it
+is applied to different variables, and otherwise takes what the result type says
+about the argument as a last guess, which the kernel then checks.
+
+Known limits: a type parameter that nothing determines must be written, and
+no automation beyond equations and [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
 at class creation, which is harmless only because the result is discarded. Numerals are native: a literal of any size is one term,
 and the prelude's `+`, `*`, `-`, `<`, `<=` and `==` on literals compute on
 machine integers once the kernel has found each definition identical to its
@@ -503,16 +523,19 @@ function types, functions and application as data of the system, and prove:
 
 - Two reductions of one term can be joined (`confluence`). A universe never
   equals a function type, and equal function types have equal parts.
+- A universe fits only one that is at least as large. If one function type fits
+  another, the domains have a common reduct and the results fit
+  (`sort_fits`, `prod_fits`).
 - Replacing a variable by a term of its type keeps types (`typed_put_in`), and
   so does reduction (`typed_pars`).
 - Every type is a member of a universe (`type_sort`), which is why the kernel
-  need not check a function's result type. A term has one type up to
-  reduction (`only_type`).
+  need not check a function's result type. Every typed term has a type that fits
+  all its others (`least_type`).
 - `infer` returns a type together with its derivation, so its answers are
   correct by construction.
 - A closed term without a redex is no proof of falsity (`no_finished_proof`).
 
-`tests/proof/test_rules.py` states these claims again, changes seven rules or
+`tests/proof/test_rules.py` states these claims again, changes nine rules or
 definitions and sees the proofs refused, and gives the same terms to `infer`
 and to the kernel that runs: every term of up to five symbols in three
 contexts and 4,500 larger ones, most with redexes. Both accept the same terms
@@ -523,12 +546,222 @@ What is not covered:
 - The kernel also equates a function with its expansion `x -> f(x)` and a
   record with its constructor applied to its fields. The proved rules leave
   both out, and a test shows the difference for functions.
-- Inductive families, case trees, the termination check, level parameters and
-  numerals have no proof yet.
-- That reduction of typed terms ends is not proved, so consistency is not
-  either: a proof of falsity would have to be a term that reduces for ever.
+- These rules leave out inductive families, case trees, level parameters and
+  numerals. What is proved about them stands in the next sections, apart from
+  these rules.
+- That reduction of typed terms ends is not proved. Consistency is, without it,
+  in the next section.
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
-  not by a proof about their source.
+  not by a proof about their source. Two of the kernel's decisions are made by
+  proved programs: that recursion ends, and that a branch can be left out.
+
+### A condition inside a function can be used in its proof
+
+`if x < y:` inside a function distinguishes the cases of a computed value. The
+elaborator gives such a distinction a function of its own (`pcc/proof/lift.py`)
+whose last argument is that value. A call that cannot go on then shows what it
+waits for, and a proof that writes `if x < y:` again gets both cases reduced.
+The kernel checks the new function like any other. If it refuses one, the whole
+declaration is read again in the plain form.
+
+This makes more functions call each other. Termination checking therefore looks
+only at parameters that can shrink on the way round and claims nothing about the
+others, which can only make it refuse more.
+
+### Loops and assignments
+
+A checked function may assign to a name again, with `=`, `+=`, `-=`, `*=` or
+several names at once, and may use `for i in range(n)`, `while`, `break`,
+`continue` and `return` inside loops. Python runs the source as it is written.
+
+- One round becomes a function from the changing values to their next values. A
+  `for` loop is that function applied `n` times (`repeat` in `pcc/proof/loops.py`),
+  so a proof by recursion on `n` sees the loop unfold.
+- `while` starts with `decreases(size)`. The checker has to show that the number
+  shrinks in every round that goes on. `loops.py` proves that the loop then ends
+  with its condition false, and that it equals its first round followed by the loop.
+- An annotated name keeps its annotation, which is read with the values of the
+  moment. `ok: Eq[2 * s + k, k * k]` is therefore an invariant: each assignment
+  to `ok` has to prove it for the new `s` and `k`. After a loop its invariants
+  and its false condition are what is known about it.
+- Inside `if`, and after `while`, `linear` knows the condition. `given()` is the
+  proof of it.
+- `assert test` has to be shown to hold, and `raise Error("...")` never to be
+  reached. Both use the equations and conditions known at that place. What
+  follows an `assert` knows its condition.
+- Not allowed: `else` after a loop, a
+  `while` loop that calls the function it stands in, a loop name that has a value
+  before the loop, and a lambda that refers to a name which is assigned later.
+
+`tests/proof/test_loops.py` compares random programs with loops against CPython.
+The kernel gained no rule. It can now declare a helper function while another
+function is being declared.
+
+### Python's own values
+
+A checked function uses Python's types directly; no class of the library stands
+between it and the program that runs.
+
+| Python | In the logic | Shown first |
+| --- | --- | --- |
+| `n // m`, `n % m` on naturals | `div`, `mod` in `pcc/proof/division.py`, with `n == m * (n // m) + n % m` | `m` is not 0 |
+| `list[A]`: `[a, *xs]`, `xs + ys`, `len`, `sum`, `xs[i:j]`, comprehensions, list patterns | an inductive list, `pcc/proof/lists.py` | |
+| `xs[i]`, `s[i]` | `item`, `letter` | `i` is below the length |
+| `for x in xs`, `enumerate(xs)`, `zip(xs, ys)` | `each`, `numbered`, `zipped` | |
+| `tuple[A, B]` to six items, unpacking, `t[0]` | a record for each length | |
+| `str`: literals, `+`, `len`, slices, `==`, iteration | the numbers of its letters, `pcc/proof/strings.py` | |
+| `f(x, by=2)`, `def f(x: Nat, by: Nat = 2)` | the same call with every argument | |
+
+What a condition says is known where Python reads the next part: in both sides of
+`a if test else b`, to the right of `and` and `or`, and below `if`, `while` and
+`assert`. So `xs[0] if len(xs) > 0 else 0` and `i < len(xs) and xs[i] == x` are
+accepted as they stand. `a - b` is accepted where `b <= a` is known.
+
+A list is a value here, so nothing may change one: `xs += ys` and `xs.append(x)`
+are refused, because another name could hold the same list. Objects that change,
+dictionaries, sets, floats, `try` and generators are not in the checked language
+yet. `tests/proof/test_lists.py` and `test_python_forms.py` run every program
+in CPython as well and compare the results.
+
+### What `linear` knows, and the library
+
+`linear` proves equations and inequalities between sums. Without being asked it
+also uses:
+
+- products of unknowns, multiplied out and brought into one order
+  (`pcc/proof/ring.py` proves the rearrangement); it does not find that a product
+  of larger factors is larger, `mul_mono_right` says that
+- quotient and rest for a divisor that is written out: `n == 10 * (n // 10) + n % 10`
+  and `n % 10 < 10`
+- `a - b + b == a` where the other facts give `b <= a`
+- the lengths of joined, sliced, mapped, filtered and reversed lists
+
+`(a + b) * (a + b)` equals `a * a + 2 * (a * b) + b * b` is therefore
+`return linear()`. Reasons that need whole numbers, such as `2 * a != 2 * b + 1`,
+are not found.
+
+| Module | Programs | Proved |
+| --- | --- | --- |
+| `numbers.py` | `gcd`, `power` | quotient and rest are the only ones; laws of divisors; `gcd` divides both numbers and every common divisor divides it |
+| `sorting.py` | `merge_sort`, `count` | the result is sorted and holds every number as often as before |
+| `induction.py` | recursion down a size or a relation without endless ways down | the step may use every smaller case |
+| `lists.py`, `strings.py`, `division.py` | what Python's own operations mean | their usual laws |
+
+`tests/proof/test_library.py` runs these programs in Python against the standard
+library and uses the theorems from other files.
+
+### The core proves no falsehood
+
+`pcc/proof/rules_consistent.py` reads each type as the terms that belong to it. A
+free variable that stands for a type is read as a type without members. Every
+typing rule leads from terms that belong to their types to a term that belongs to
+its type (`sound`), so a closed term of type "everything" would belong to a type
+without members (`nothing_proves_all`). This speaks of all closed terms, also
+those that still compute, where `rules_falsity.py` spoke of finished ones.
+
+How the types of one universe are read is said in a larger universe of this
+language. `stage_0` and `next_stage` build the readings one universe at a time,
+and `none_so_high` turns `n` of them into a proof for every derivation that
+speaks of at most `n` universes. Each derivation speaks of finitely many. A
+single proof for all of them at once is out of reach for any such system, because
+it would prove its own consistency. `tests/proof/test_consistent.py` builds five.
+
+### Why recursion ends, proved and run
+
+`pcc/proof/terminate.py` holds the kernel's test on recursive calls. The kernel
+lists the calls and the paths they make and asks `terminates`, an ordinary checked
+program. `no_endless_run` proves that when it accepts, every state is accessible:
+whatever the arguments are, no run of these calls goes on for ever, provided that
+the order on arguments is transitive and well founded. What remains to be trusted
+is that the kernel reads the calls and the relation between arguments correctly.
+`tests/proof/test_terminate.py` states the theorem again, sees five wrong checks
+refused, and compares the answers with the usual form of the principle.
+
+### Which cases a match has, proved
+
+A match must cover every constructor whose indices can agree with those of the
+value. `pcc/proof/unify.py` settles such equations as the kernel does.
+Values are finite trees there, and a function application may stand for any tree
+that depends only on its arguments. It is proved that
+
+- an answer of "no solution" means that there is none, so a left-out case can
+  never arise;
+- a solution says exactly what the equations say, and brings in no variable that
+  they do not mention;
+- whatever the remaining variables are, the solved ones can be given values that
+  fit, and every solution arises in this way.
+
+The kernel leaves out a branch only when this program agrees that it can never be
+reached. Its own search still finds the solutions. Types play no part, so the
+kernel's restriction on equations between equal things
+is not covered. `tests/proof/test_unify.py` compares the answers with those of
+the kernel on random equations.
+
+### Why strictly positive declarations are safe, proved
+
+`pcc/proof/rules_positive.py` lists the ways in which a family may occur in its
+own constructors: as a field, under a function, next to or after other fields,
+and inside another family that uses it in these ways. Each gives a shape with
+places for members, at every universe level, and the two forms are translated
+into each other. One family, `Made`, then stands for every such declaration, with
+its constructor, matching and induction. A group of families is one family whose
+index says which member is meant. The step from the kernel's syntax to this list
+is made by reading the rule, not by a proof.
+
+### A second kernel: equality as a path
+
+`pcc/proof/paths` is a separate theory in which a proof of `x == y` is a line
+from `x` to `y`, a function on the places from 0 to 1. Three things follow that
+the main kernel cannot have together with its rules for data:
+
+- **Univalence is a theorem and computes.** `ua` makes a path between types from
+  an equivalence, and carrying a value along it applies the equivalence.
+  `univalence` proves that paths between two types are the same as the
+  equivalences between them.
+- **Quotients.** `Quotient[A, R]` has the elements of `A` with a path between
+  related ones. A function out of it has to give related elements equal results.
+  `lift(...)(Cls(a))` is `f(a)` by computation.
+- **Functions that agree everywhere are equal** (`funext`), in one line.
+
+```python
+def ua[A: Type, B: Type](e: Equiv[A, B]) -> Path[Type, A, B]:
+    return lambda i: Glue[B, {i == 0: (A, e), i == 1: (B, id_equiv(B))}]
+```
+
+A type may have constructors that are paths; `sides` says where they end. The
+circle has a point and a loop, and `circle.py` counts how often a path goes
+round it by carrying 0 along the path:
+
+```console
+$ python -m pcc.proof.paths show pcc/proof/paths/circle.py twice back_three
+twice = Pos(2)
+back_three = Neg(2)
+```
+
+`Neg(2)` is minus three. The numbers come out of univalence by computation; an
+axiom would leave them stuck.
+
+What is trusted: `formula.py`, `terms.py`, `values.py` and `kernel.py`.
+`source.py` reads the Python syntax and finds what is left out, and the kernel
+checks the finished terms again. `tests/proof/test_paths.py` holds the theorems
+that are computed and the attacks that are refused: a type that takes itself as
+an argument, a universe inside a small type, a circle whose loop is not closed, a
+quotient that tells related elements apart, boxes whose walls do not meet,
+recursion that does not go down.
+
+Its limits:
+
+- The kernel's own rules are not proved, unlike those of the main kernel.
+- Theorems do not pass between the two kernels.
+- Families have parameters but no indices; a path takes the place of an index.
+- `match` looks at one variable at a time. A type with path constructors is
+  matched only as a parameter.
+- A definition works in every larger universe as a whole; two levels cannot be
+  chosen separately.
+- `linear`, `follows` and holes belong to the main kernel.
+- The files are Python syntax and their functions run on plain data in Python.
+  A numeral stands for `Zero()` and `Suc(...)` in the checker only, so a function
+  that is to run writes these. Boxes and glued types are computed by the checker alone.
 
 ### The checker as a native program
 

@@ -34,6 +34,7 @@ from pcc.frontends.python.dataclass_bodies import (
     annotation_texts,
 )
 from pcc.frontends.python.freestanding_constants import fold_module_int_constants
+from pcc.frontends.python.async_generators import lower_async_generators
 from pcc.frontends.python.builtin_function_values import (
     inject_builtin_function_values,
     walrus_target_names,
@@ -64,6 +65,7 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.private_names import mangle_class_body
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
+from pcc.frontends.python.type_parameter_names import ALIAS, is_type_parameter
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
 
@@ -117,7 +119,19 @@ def _parse_float_literal_lift(text: str) -> float:
     return float(text.replace("_", ""))
 
 
+def lower_annotation_scopes(mod: pp._Module) -> None:
+    """Rewrite type parameters and ``type`` statements (type_parameters.py).
+
+    Both lifts of a parsed module, this one and the shallow one of
+    closed-world export discovery, start with it."""
+    if mod.type_parameters:
+        from pcc.frontends.python.type_parameters import lower_type_parameters
+
+        lower_type_parameters(mod, _collect_marker_bindings, LiftError)
+
+
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
+    lower_annotation_scopes(mod)
     L = _Lifter(filename)
     L.enter_marker_scope(mod.body, False, None)
     for s in mod.body:
@@ -199,7 +213,20 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     decorated = L.decorated_annotation_candidates(mod.body)
     if decorated:
         module = add_decorated_annotate_accessors(module, decorated, L.pcc_names)
+    if L.uses_async:
+        module = lower_async_generators(module, filename)
     return module
+
+
+def _defaults_move_freely(args) -> bool:
+    """Whether evaluating the defaults of ``args`` earlier changes nothing."""
+    for arg in args:
+        if arg.default is not None and not isinstance(
+            arg.default,
+            (pa.Name, pa.NoneLit, pa.BoolLit, pa.IntLit, pa.FloatLit, pa.StrLit),
+        ):
+            return False
+    return True
 
 
 def _with_package_path_binding(
@@ -240,6 +267,8 @@ class _Lifter:
         # Function bodies being lifted around the current statement; a class
         # body's global declarations depend on whether one encloses it.
         self.function_depth = 0
+        # An async function, or an async clause of a comprehension.
+        self.uses_async = False
         # Names read as ``NAME.__annotations__`` (function_annotations.py).
         self.annotation_reads: list[str] = []
         # Local names of typing.overload and of the typing module, from the
@@ -265,13 +294,16 @@ class _Lifter:
         # definition can be placed: a comprehension body and the class scope.
         self.generator_functions = None
         self.generator_count = 0
-        # Awaits lifted so far (_e_Comp).
+        # Awaits and asynchronous comprehensions lifted so far
+        # (_generator_call).
         self.await_count = 0
         # The names that ``:=`` binds in the generator expression being
         # lifted, and those that generator expressions bind in the function
         # being lifted (_generator_call).
         self.walrus_names: list[str] = []
         self.generator_walruses: list[str] = []
+        # Yields lifted so far in the current lambda or function body.
+        self.yields = 0
 
     def enter_marker_scope(self, statements, is_class: bool, params) -> None:
         """Record the names that one scope binds before lifting its body.
@@ -583,6 +615,8 @@ class _Lifter:
         self.generator_walruses = enclosing_walruses
         self.exit_marker_scope()
         self.function_depth -= 1
+        if s.is_async:
+            self.uses_async = True
         return pa.FuncDef(
             self._span(s.line),
             s.name,
@@ -617,7 +651,8 @@ class _Lifter:
             default_expr,
             kmap.get(kind, "pos"),
             default is not None,
-            ann is not None and _annotation_is_builtin_contract(ann),
+            ann is not None and _annotation_is_builtin_contract(ann)
+            and not _is_own_form_name(_annotation_head_name(ann), self),
         )
 
     def _s_ClassDef(self, s: pp._ClassDef) -> pa.ClassDef:
@@ -999,87 +1034,6 @@ class _Lifter:
             i += 1
         return out
 
-    def _spec_field_is_ident(self, s: str) -> bool:
-        # Manual identifier test (avoid str.isidentifier so this stays
-        # self-host-safe in pcc-py). Non-empty; first char alpha/_, rest
-        # alphanumeric/_.
-        if not s:
-            return False
-        c0 = s[0]
-        if not (c0 == "_" or ("a" <= c0 <= "z") or ("A" <= c0 <= "Z")):
-            return False
-        k = 1
-        while k < len(s):
-            c = s[k]
-            ok = c == "_" or ("a" <= c <= "z") or ("A" <= c <= "Z") or ("0" <= c <= "9")
-            if not ok:
-                return False
-            k += 1
-        return True
-
-    def _fstring_spec_to_expr(self, spec_text: str, span):
-        """Build the format-spec argument for ``f"{value:SPEC}"``. A static SPEC
-        is a StrLit (unchanged). A SPEC with a nested replacement field that is a
-        bare identifier — ``f"{v:>{w}}"`` (dynamic width), ``f"{v:.{p}f}"``
-        (dynamic precision) — becomes a runtime concatenation ``">" + str(w)`` so
-        the final spec string is assembled before formatting. ``{{``/``}}`` are
-        literal braces. Returns None when a field is not a bare identifier (the
-        caller then keeps the static spec)."""
-        if "{" not in spec_text and "}" not in spec_text:
-            return pa.StrLit(span, pa.StrType("str"), spec_text)
-        parts = []
-        lit = []
-        i = 0
-        n = len(spec_text)
-        while i < n:
-            ch = spec_text[i]
-            if ch == "{" and i + 1 < n and spec_text[i + 1] == "{":
-                lit.append("{")
-                i += 2
-                continue
-            if ch == "}" and i + 1 < n and spec_text[i + 1] == "}":
-                lit.append("}")
-                i += 2
-                continue
-            if ch == "}":
-                return None
-            if ch == "{":
-                j = i + 1
-                while j < n and spec_text[j] != "}":
-                    j += 1
-                if j >= n:
-                    return None
-                field = spec_text[i + 1 : j].strip()
-                if not self._spec_field_is_ident(field):
-                    return None
-                if lit:
-                    parts.append(pa.StrLit(span, pa.StrType("str"), "".join(lit)))
-                    lit = []
-                parts.append(
-                    pa.Call(
-                        span,
-                        pa.StrType("str"),
-                        pa.Name(span, _DYN, "str"),
-                        (pa.Name(span, _DYN, field),),
-                        (),
-                        builtin_callee=True,
-                    )
-                )
-                i = j + 1
-                continue
-            lit.append(ch)
-            i += 1
-        if lit:
-            parts.append(pa.StrLit(span, pa.StrType("str"), "".join(lit)))
-        if not parts:
-            return pa.StrLit(span, pa.StrType("str"), "")
-        expr = parts[0]
-        k = 1
-        while k < len(parts):
-            expr = pa.BinOp(span, _DYN, "+", expr, parts[k])
-            k += 1
-        return expr
-
     def _e_FStringFormat(self, e: pp._FStringFormat) -> pa.Expr:
         span = self._span(e.line)
         inner = self.lift_expr(e.expr)
@@ -1099,10 +1053,8 @@ class _Lifter:
                 span, pa.StrType("str"), pa.Name(span, _DYN, "ascii"), (inner,), (),
                 builtin_callee=True,
             )
-        spec_text = ""
-        if e.spec is not None:
-            spec_text = e.spec
-        if not spec_text:
+        spec = e.spec
+        if spec is None or spec == "":
             if conversion is None:
                 # CPython semantics: ``f"{x}"`` is ``format(x, "")``,
                 # which dispatches to ``x.__format__("")`` and only
@@ -1124,11 +1076,10 @@ class _Lifter:
                     builtin_callee=True,
                 )
             return inner
-        spec_arg = self._fstring_spec_to_expr(spec_text, span)
-        if spec_arg is None:
-            # A nested field too complex for the inline builder: keep the
-            # literal spec (matches the prior behaviour).
-            spec_arg = pa.StrLit(span, pa.StrType("str"), spec_text)
+        if type(spec) is pp._FString:
+            spec_arg = self._e_FString(spec)
+        else:
+            spec_arg = pa.StrLit(span, pa.StrType("str"), spec)
         inner = pa.Call(
             span,
             pa.StrType("str"),
@@ -1199,7 +1150,7 @@ class _Lifter:
         args: list[pa.Expr] = []
         kwargs: list[tuple[str, pa.Expr]] = []
         operand_order: list[tuple[str, int]] = []
-        consumed = _consumes_its_iterable(e.func, self)
+        consumed = self._consumes_its_iterable(e.func)
         for a in e.args:
             if isinstance(a, tuple) and len(a) == 4 and a[0] == "__pcc_kwarg__":
                 kwargs.append((a[1], self.lift_expr(a[2])))
@@ -1235,6 +1186,15 @@ class _Lifter:
                 else:
                     args.append(self.lift_expr(a))
                 operand_order.append(("arg", len(args) - 1))
+        ident = _node_ident(e.func) if isinstance(e.func, pp._Name) else ""
+        if ident.startswith("__pcc_match_"):
+            # The parser's own call for a pattern (py_parse, _parse_match).
+            if ident == "__pcc_match_isinstance__":
+                ident = "isinstance"
+            span = self._espan(e)
+            return pa.Call(
+                span, _DYN, pa.Name(span, _DYN, ident), tuple(args), (), builtin_callee=True,
+            )
         return pa.Call(
             self._espan(e),
             _DYN,
@@ -1328,6 +1288,7 @@ class _Lifter:
         enclosing_functions = self.generator_functions
         enclosing_walruses = self.generator_walruses
         enclosing_names = self.walrus_names
+        enclosing_yields = self.yields
         # A definition in front of the statement would evaluate defaults there.
         as_function = enclosing_functions is not None
         for arg in args:
@@ -1336,17 +1297,21 @@ class _Lifter:
         self.generator_functions = [] if as_function else None
         self.generator_walruses = []
         self.walrus_names = []
+        self.yields = 0
         self.marker_scopes.append((False, {}, set()))
         value = self.lift_expr(e.body)
         self.exit_marker_scope()
         functions = self.generator_functions
         walruses = self.generator_walruses
+        yields = self.yields
+        self.yields = enclosing_yields
         self.generator_functions = enclosing_functions
         self.generator_walruses = enclosing_walruses
         self.walrus_names = enclosing_names
-        if as_function and (functions or walrus_target_names(value)):
-            # The body needs what only a function has: generator functions,
-            # or a local that a lambda nested in it can share.
+        if as_function and (functions or yields or walrus_target_names(value)):
+            # The body needs what only a function has: generator functions, a
+            # generator's body (``lambda: (yield)``), or a local that a
+            # lambda nested in it can share.
             body = tuple(functions) + (pa.Return(span, value),)
             if walruses:
                 body = bind_generator_walruses(args, body, walruses)
@@ -1356,7 +1321,30 @@ class _Lifter:
                 pa.FuncDef(span, name, args, None, body, source_name="<lambda>")
             )
             return pa.Name(span, _DYN, name)
+        if yields and enclosing_functions is not None and _defaults_move_freely(args):
+            # A yielding lambda is a generator function without a name, and
+            # only a ``def`` gets a generator's body. Its defaults are names
+            # and literals, which the definition in front of the statement
+            # evaluates to the same values.
+            self.generator_count += 1
+            name = "__pcc_lambda" + str(self.generator_count) + "__"
+            enclosing_functions.append(
+                pa.FuncDef(
+                    span, name, args, None, (pa.Return(span, value),),
+                    source_name="<lambda>",
+                )
+            )
+            return pa.Name(span, _DYN, name)
         return pa.Lambda(span, _DYN, args, spell_lambda_locals(args, value))
+
+    def _consumes_its_iterable(self, func) -> bool:
+        if isinstance(func, pp._Name):
+            name = _node_ident(func)
+            # A function of the program under the same name sees the generator.
+            return name in _CONSUMING_BUILTINS and self.marker_binding(name) is None
+        if isinstance(func, pp._Attr):
+            return _node_attr_name(func) in _CONSUMING_METHODS
+        return False
 
     def _e_Comp(self, e: pp._Comp, consumed: bool = False) -> pa.Call:
         # No first-class comprehension node — lower to a sentinel Call
@@ -1364,10 +1352,9 @@ class _Lifter:
         # ``consumed`` says that the code around a generator expression reads
         # all of its values at once and never sees the generator.
         if e.kind == "gen" and not consumed and self.generator_functions is not None:
-            awaits = self.await_count
             functions = list(self.generator_functions)
             generator = self._generator_call(e)
-            if self.await_count == awaits:
+            if generator is not None:
                 return generator
             self.generator_functions = functions
         enclosing_functions = self.generator_functions
@@ -1376,8 +1363,8 @@ class _Lifter:
         self.generator_functions = enclosing_functions
         return result
 
-    def _generator_call(self, e: pp._Comp) -> pa.Call:
-        """A generator expression as the call of a generator function.
+    def _generator_call(self, e: pp._Comp) -> Optional[pa.Call]:
+        """A generator expression as the call of a generator function, or None.
 
         ``(elt for x in xs if cond)`` is ``<genexpr>(iter(xs))`` with
 
@@ -1389,9 +1376,13 @@ class _Lifter:
         placed in front of the statement. As in Python the first iterable is
         evaluated at once and everything else while the generator runs. A
         walrus binds in the enclosing scope (PEP 572), so the function
-        declares its name nonlocal or global. An await makes the generator
-        asynchronous: _e_Comp keeps the loop for it.
+        declares its name nonlocal or global. An await or ``async for`` makes
+        the generator asynchronous: _e_Comp keeps the loop for those, which
+        lower_async_generators turns into a function.
         """
+        for clause in e.generators:
+            if _is_async_iterable(clause[1]):
+                return None
         span = self._espan(e)
         self.generator_count += 1
         name = "__pcc_genexpr" + str(self.generator_count) + "__"
@@ -1401,15 +1392,21 @@ class _Lifter:
         )
         enclosing_functions = self.generator_functions
         enclosing_names = self.walrus_names
+        awaits = self.await_count
         self.walrus_names = []
         body = self._generator_clauses(e, 0, name + "iterator")
         self.generator_functions = enclosing_functions
-        if self.walrus_names:
+        names = self.walrus_names
+        if self.await_count != awaits:
+            # _e_Comp lifts the expression again, as a loop.
+            self.walrus_names = enclosing_names
+            return None
+        if names:
             global_names = self.marker_scopes[len(self.marker_scopes) - 1][2]
-            body = walrus_declarations(span, self.walrus_names, global_names) + body
+            body = walrus_declarations(span, names, global_names) + body
             if global_names is not None:
-                self.generator_walruses.extend(self.walrus_names)
-        self.walrus_names = enclosing_names + self.walrus_names
+                self.generator_walruses.extend(names)
+        self.walrus_names = enclosing_names + names
         self.generator_functions.append(
             pa.FuncDef(
                 span, name, (pa.Arg(name + "iterator", None, None, "pos"),), None, body,
@@ -1481,6 +1478,10 @@ class _Lifter:
         for gen in e.generators:
             target = gen[0]
             it = gen[1]
+            if _is_async_iterable(it):
+                self.uses_async = True
+                if e.kind != "gen":
+                    self.await_count += 1  # it is awaited in this scope
             ifs = gen[2]
             # The first iterable is evaluated in the enclosing scope.
             if not gens:
@@ -1505,6 +1506,7 @@ class _Lifter:
         return pa.Call(span, _DYN, pa.Name(span, _DYN, sym), (elt, *gens), ())
 
     def _e_Yield(self, e: pp._Yield) -> pa.Call:
+        self.yields += 1
         # No yield node — sentinel call.
         span = self._espan(e)
         sym = "_yield_from" if e.is_from else "_yield"
@@ -1543,8 +1545,8 @@ class _Lifter:
 
 
 # Callables that read an iterable argument to its end and never let the program
-# see it. all, any and next run a generator expression in place too, up to the
-# value they need.
+# see it. all, any and next run a generator expression in place too; the loops
+# made for them stop at the deciding item.
 _CONSUMING_BUILTINS = frozenset((
     "all", "any", "bytearray", "bytes", "dict", "frozenset", "list", "max", "min", "next", "set",
     "sorted", "sum", "tuple",
@@ -1552,13 +1554,9 @@ _CONSUMING_BUILTINS = frozenset((
 _CONSUMING_METHODS = frozenset(("extend", "join", "update"))
 
 
-def _consumes_its_iterable(func, lifter) -> bool:
-    if isinstance(func, pp._Name):
-        name = _node_ident(func)
-        return name in _CONSUMING_BUILTINS and lifter.marker_binding(name) is None
-    if isinstance(func, pp._Attr):
-        return _node_attr_name(func) in _CONSUMING_METHODS
-    return False
+def _is_async_iterable(node) -> bool:
+    """Whether the parser marked a comprehension's iterable as ``async for``."""
+    return type(node) is pp._Call and type(node.func) is pp._Name and node.func.ident == "__async_iter__"
 
 
 # Map a lifted type-expression AST node to a pcc ``Type``. Best effort;
@@ -1631,6 +1629,14 @@ def _class_type(name: str) -> pa.ClassType:
 _MACHINE_LANE_NAMES = ("i64", "u64")
 # The marker_binding value of a name bound to the pcc package.
 _PCC_PACKAGE_BINDING = "pcc"
+# The marker_binding value of a name that a ``type`` statement binds. An
+# annotation that names it says nothing about the representation.
+_TYPE_ALIAS_BINDING = "type alias"
+# The marker_binding value of a name imported from a module that defines the
+# typing forms. ``List`` bound to anything else is the program's own name.
+_TYPING_BINDING = "typing"
+_TYPING_MODULES = ("typing", "typing_extensions", "collections", "collections.abc", "types")
+_TYPING_FORM_NAMES = ("List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable", "Any")
 
 
 def _bind_marker_name(bindings: dict, name: str, value: str) -> None:
@@ -1684,8 +1690,12 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
     for s in statements:
         if isinstance(s, pp._Assign):
             if s.has_value:
-                _bind_marker_target(s.target, bindings)
                 value = s.value
+                if (isinstance(value, pp._Call) and isinstance(value.func, pp._Name)
+                        and value.func.ident == ALIAS and isinstance(s.target, pp._Name)):
+                    _bind_marker_name(bindings, _node_ident(s.target), _TYPE_ALIAS_BINDING)
+                    continue
+                _bind_marker_target(s.target, bindings)
                 if isinstance(value, pp._Assign) and value.annotation is None:
                     _bind_marker_chain(value.target, bindings)
         elif isinstance(s, pp._AugAssign):
@@ -1710,6 +1720,8 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
                 value = ""
                 if not s.level and s.module == "pcc" and name in _MACHINE_LANE_NAMES:
                     value = name
+                elif not s.level and s.module in _TYPING_MODULES:
+                    value = _TYPING_BINDING
                 _bind_marker_name(bindings, alias if alias else name, value)
         elif isinstance(s, pp._For):
             _bind_marker_target(s.target, bindings)
@@ -1761,6 +1773,26 @@ def _names_pcc_package(name: str, lifter) -> bool:
     return binding == _PCC_PACKAGE_BINDING
 
 
+def _is_annotation_scope_name(name: str, lifter) -> bool:
+    """A type parameter's variable or a type alias: no representation."""
+    return is_type_parameter(name) or _marker_binding_of(name, lifter) == _TYPE_ALIAS_BINDING
+
+
+def _annotation_head_name(node) -> str:
+    """``List`` of ``List`` and ``List[int]``; "" for another shape."""
+    if isinstance(node, pp._Subscript):
+        node = node.obj
+    return _node_ident(node) if isinstance(node, pp._Name) else ""
+
+
+def _is_own_form_name(name: str, lifter) -> bool:
+    """``List`` or another typing name that the program binds itself."""
+    if name not in _TYPING_FORM_NAMES:
+        return False
+    binding = _marker_binding_of(name, lifter)
+    return binding is not None and binding != _TYPING_BINDING
+
+
 def _lift_type(node) -> pa.Type:
     """Lift an annotation without scope information (see _lift_type_in)."""
     return _lift_type_in(node, None)
@@ -1772,10 +1804,14 @@ def _lift_type_in(node, lifter) -> pa.Type:
         return _DYN
     if isinstance(node, pp._Name):
         node_name = _node_ident(node)
+        if _is_annotation_scope_name(node_name, lifter):
+            return _DYN
         marker = _marker_name_type(node_name, lifter)
         if marker is not None:
             return marker
         if node_name in _MACHINE_LANE_NAMES:
+            return _class_type(node_name)
+        if _is_own_form_name(node_name, lifter):
             return _class_type(node_name)
         ty = _lookup_type_name(node_name)
         if ty is not None:
@@ -1810,6 +1846,8 @@ def _lift_type_in(node, lifter) -> pa.Type:
         base_name = ""
         if isinstance(base, pp._Name):
             base_name = _node_ident(base)
+            if _is_annotation_scope_name(base_name, lifter) or _is_own_form_name(base_name, lifter):
+                return _DYN
         elif isinstance(base, pp._Attr):
             base_name = _node_attr_name(base)
         if base_name:

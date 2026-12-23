@@ -189,8 +189,12 @@ class CoreHelperMixin:
             self.builder.branch(cont_block)
         self.builder.position_at_end(cont_block)
 
-    def _emit_application_safepoint(self) -> None:
-        """Park threads and service relocation only at managed, rooted gates."""
+    def _emit_application_safepoint(self, runs_signal_handlers: bool = False) -> None:
+        """Park threads and service relocation only at managed, rooted gates.
+
+        A loop's back edge also runs the Python handlers of signals that
+        arrived. Its iteration may call no function whose entry would.
+        """
         self._emit_thread_safepoint()
         if (
             getattr(self, "_freestanding_module", False)
@@ -210,6 +214,11 @@ class CoreHelperMixin:
         self.builder.cbranch(needed, slow, continuation)
         self.builder.position_at_end(slow)
         self.builder.call(self.runtime["pcc_gc_safepoint"], [])
+        if runs_signal_handlers and not getattr(self, "_runtime_port_module", False):
+            status = self.builder.call(
+                self.runtime["py_signal_poll"], [], name=self._fresh("signal.status"),
+            )
+            self._emit_post_call_err_check(error_status=status)
         self.builder.branch(continuation)
         self.builder.position_at_end(continuation)
 

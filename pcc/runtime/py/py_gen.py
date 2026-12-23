@@ -67,7 +67,7 @@ py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_clear_exception   = extern("py_clear_exception",   (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches       = extern("py_exc_matches",       (c_ptr, c_ptr), c_int64)
-py_exc_get_message   = extern("py_exc_get_message",   (c_ptr,),       c_ptr)
+py_stop_iteration_value   = extern("py_stop_iteration_value",   (c_ptr,),       c_ptr)
 py_gc_track          = extern("py_gc_track",          (c_ptr,),         c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
@@ -725,40 +725,27 @@ def py_gen_set_done(gen) -> None:
     atomic_rmw_i64("or", gen, 40, 1, "release")
 
 
-@c_abi_export("py_gen_stop_iteration_error")
-def py_gen_stop_iteration_error(kind: int) -> None:
-    """Replace a pending StopIteration that leaves a body (PEP 479).
+@c_abi_export("py_gen_convert_stop")
+def py_gen_convert_stop(coroutine: int) -> None:
+    """Replace a StopIteration that leaves a generator's body (PEP 479).
 
-    ``kind`` names the body: 1 a generator, 2 a coroutine, 3 an async
-    generator. Its caller sees RuntimeError, so that an iteration never ends
-    because something inside the body did. The StopIteration is the cause.
+    A caller would take it for the generator's own end. The RuntimeError that
+    replaces it names it as its cause.
     """
     error = py_current_exception()
-    if ptr_is_null(error):
+    if ptr_is_null(error) or py_exc_matches(error, py_exc_builtin_class(8)) == 0:
         return
-    message = cstr("generator raised StopIteration")
-    if kind == 2:
-        message = cstr("coroutine raised StopIteration")
-    elif kind == 3:
-        message = cstr("async generator raised StopIteration")
-    if py_exc_matches(error, py_exc_builtin_class(8)) == 0:
-        if kind != 3 or py_exc_matches(error, py_exc_builtin_class(17)) == 0:
-            return
-        message = cstr("async generator raised StopAsyncIteration")
-    # stop0, replacement8
-    slots = stack_alloc(40)
-    memset(slots, 0, 40)
-    pcc_gc_frame_enter(global_addr("pcc_gen_sync_frame_map"), slots)
-    pcc_gc_store_root(slots, error)
+    py_incref(error)
     py_clear_exception()
-    store_ptr(slots, 8, py_exc_new(7, message))
-    if ptr_is_null(load_ptr(slots, 8)) == 0:
-        py_raise(load_ptr(slots, 8))
-        py_exc_set_cause(load_ptr(slots, 8), load_ptr(slots, 0))
-        py_exc_set_context(load_ptr(slots, 8), load_ptr(slots, 0))
-    _gen_sync_clear(slots, 8)
-    _gen_sync_clear(slots, 0)
-    pcc_gc_frame_leave(slots)
+    if coroutine != 0:
+        replaced = py_exc_new(7, cstr("coroutine raised StopIteration"))
+    else:
+        replaced = py_exc_new(7, cstr("generator raised StopIteration"))
+    if ptr_is_null(replaced) == 0:
+        py_exc_set_context(replaced, error)
+        py_exc_set_cause(replaced, error)
+        py_raise_owned(replaced)
+    py_decref(error)
 
 
 @c_abi_export("py_gen_is_done")
@@ -900,7 +887,7 @@ def _gen_sync_build(slots) -> None:
     stop_type = py_exc_builtin_class(8)
     if py_exc_matches(load_ptr(slots, 16), stop_type) == 0:
         return
-    value = py_exc_get_message(load_ptr(slots, 16))
+    value = py_stop_iteration_value(load_ptr(slots, 16))
     if ptr_is_null(value):
         value = global_load_ptr("py_None")
     py_incref(value)
@@ -1202,7 +1189,7 @@ def _gen_close_claimed(gen):
             # Python 3.13+: close() returns the generator's return value.
             # Reuse the registered injected-exception slot for that owner
             # before clearing the StopIteration that lends its field.
-            value = py_exc_get_message(py_current_exception())
+            value = py_stop_iteration_value(py_current_exception())
             if ptr_is_null(value):
                 value = global_load_ptr("py_None")
             pcc_gc_store_root(exc_slot, value)

@@ -16,10 +16,12 @@ from pcc.frontends.python.codegen.layer1_support import (
     _import_from_module_or_empty,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
 from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
 from pcc.frontends.python.pipeline_import_policy import (
     PCC_OWNED_COMPONENT_IMPORT_PREFIXES,
     native_builtin_import_from_owns,
+    owned_base_module,
 )
 
 _Name = Name
@@ -194,9 +196,39 @@ def _emit_unprovided_import_from_error(host, module_name, names, span) -> None:
                 "ImportError",
                 "cannot import name " + repr(attr_name) + " from " + repr(module_name),
                 span,
+                module_name=module_name,
             )
             return
     host._emit_unprovided_import_error(module_name, span)
+
+
+def _program_has_module(host, module_name) -> bool:
+    """Whether an import of ``module_name`` finds a module, or a package that
+    only the modules below it show."""
+    if (host._is_native_dynamic_module(module_name)
+            or module_name in host._NATIVE_BUILTIN_IMPORT_MODULES
+            or owned_base_module(module_name)
+            or host._resolve_pcc_native_extension_path(module_name) is not None):
+        return True
+    below = module_name + "."
+    if (host.ast_module.name or "").startswith(below):
+        return True
+    for modules in (host._program_module_names, getattr(host, "_sibling_module_inits", ())):
+        for name in modules or ():
+            if name == module_name or name.startswith(below):
+                return True
+    return False
+
+
+def first_missing_module(host, module_name) -> str:
+    """The module CPython names when ``import module_name`` finds nothing: it
+    imports the packages in order and stops at the first one missing."""
+    package = ""
+    for part in module_name.split(".")[:-1]:
+        package = package + "." + part if package else part
+        if not _program_has_module(host, package):
+            return package
+    return module_name
 
 
 def _bind_owned_import_root(host, local_name, root, span=None):
@@ -507,7 +539,6 @@ class ImportLoweringMixin:
             "shutil",
             "shlex",
             "math",
-            "json",
             "codecs",
             "gc",
             "weakref",
@@ -550,11 +581,7 @@ class ImportLoweringMixin:
             )
         # CPython's import system raises the ImportError subclass for a
         # module it cannot find.
-        self._emit_builtin_exception_and_branch(
-            "ModuleNotFoundError",
-            "No module named " + repr(module_name),
-            span,
-        )
+        emit_module_not_found(self, first_missing_module(self, module_name), span)
 
     def _emit_unprovided_import_from(self, stmt, module_name, names) -> bool:
         """``from module_name import names`` for names that no module of the

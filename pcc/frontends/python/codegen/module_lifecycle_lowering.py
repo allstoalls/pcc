@@ -26,8 +26,13 @@ from pcc.frontends.python.codegen.native_os import (
 
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
+_I64 = ir.IntType(64)
 _VOID = ir.VoidType()
 _CSTR = _I8.as_pointer()
+
+# What CPython calls when the main program ends, in this order, if the
+# module was imported.
+_PROGRAM_END_CALLS = (("threading", "_shutdown"),)
 
 
 def _is_owned_core_builtin_port(module_name: str, source) -> bool:
@@ -425,6 +430,72 @@ class ModuleLifecycleLoweringMixin:
             code_slot, name=self._fresh("user.main.code.load")
         )
 
+    def _emit_program_end_call(self) -> None:
+        """Run ``_PROGRAM_END_CALLS`` before the modules are torn down.
+
+        A program that ends waits for its non-daemon threads, whether its
+        main module returned or raised.
+        """
+        linked = getattr(self, "_sibling_module_inits", ())
+        calls = [call for call in _PROGRAM_END_CALLS if call[0] in linked]
+        if not calls:
+            return
+        name = "_pcc_py_program_end"
+        fn = self.module.globals.get(name)
+        if fn is None:
+            fn = ir.Function(self.module, ir.FunctionType(_VOID, []), name=name)
+            fn.linkage = "internal"
+            self._build_program_end(fn, calls)
+        self.builder.call(fn, [])
+
+    def _build_program_end(self, fn, calls) -> None:
+        saved_builder = self.builder
+        builder = ir.IRBuilder(fn.append_basic_block("entry"))
+        self.builder = builder
+        null = ir.Constant(_CSTR, None)
+        for module_name, function_name in calls:
+            module_text = self._ptr_to_cstr(
+                self._cstr_global(module_name, ".pcc.program.end.module." + module_name)
+            )
+            function_text = self._ptr_to_cstr(
+                self._cstr_global(function_name, ".pcc.program.end.call." + module_name)
+            )
+            found = fn.append_basic_block("found")
+            call = fn.append_basic_block("call")
+            called = fn.append_basic_block("called")
+            failed = fn.append_basic_block("failed")
+            report = fn.append_basic_block("report")
+            done = fn.append_basic_block("done")
+            module = builder.call(self.runtime["py_sys_modules_find"], [module_text])
+            builder.cbranch(builder.icmp_unsigned("==", module, null), failed, found)
+            builder.position_at_end(found)
+            function = builder.call(self.runtime["py_obj_getattr"], [module, function_text])
+            builder.call(self.runtime["py_decref"], [module])
+            builder.cbranch(builder.icmp_unsigned("==", function, null), failed, call)
+            builder.position_at_end(call)
+            arguments = builder.call(self.runtime["py_tuple_new"], [ir.Constant(_I64, 0)])
+            result = builder.call(self.runtime["py_obj_call"], [function, arguments, null])
+            builder.call(self.runtime["py_decref"], [arguments])
+            builder.call(self.runtime["py_decref"], [function])
+            builder.cbranch(builder.icmp_unsigned("==", result, null), failed, called)
+            builder.position_at_end(called)
+            builder.call(self.runtime["py_decref"], [result])
+            builder.branch(done)
+            # A module that was never imported leaves no error.
+            builder.position_at_end(failed)
+            pending = builder.call(self.runtime["py_err_occurred"], [])
+            builder.cbranch(
+                builder.icmp_signed("!=", pending, ir.Constant(_I64, 0)), report, done,
+            )
+            builder.position_at_end(report)
+            error = builder.call(self.runtime["py_current_exception"], [])
+            builder.call(self.runtime["py_exc_print_unhandled"], [error])
+            builder.call(self.runtime["py_clear_exception"], [])
+            builder.branch(done)
+            builder.position_at_end(done)
+        builder.ret_void()
+        self.builder = saved_builder
+
     def _emit_program_main(self, body: list["Stmt"]) -> None:
         """Synthesize ``i32 @main(i32 argc, i8** argv)`` holding
         module-level statements.
@@ -582,6 +653,7 @@ class ModuleLifecycleLoweringMixin:
                 )
             else:
                 exit_code = ir.Constant(_I32, 0)
+            self._emit_program_end_call()
             self._emit_module_teardown_call(self.module.name or "mod")
             for sibling_mod in reversed(self._sibling_module_inits):
                 self._emit_module_teardown_call(sibling_mod)

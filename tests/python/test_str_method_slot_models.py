@@ -106,7 +106,7 @@ class StringMemory(Memory):
             "_instance_storage_slot_count","_instance_builtin_payload_slot",
             "_special_open","_special_error","_special_copy","_special_adopt",
             "_special_drop","_special_close","_special_publish","_special_tuple_item",
-            "_special_tuple_new","_special_lookup_locked","_special_name_equal",
+            "_special_tuple_new","_special_lookup_locked","_class_dict_base","_special_name_equal",
             "_special_bind_attribute","_function_binds_instance","_special_bool_classmethod","py_str_getattr","py_str_type_new","_builtin_text_getattr",
             "py_instance_bind_method","_instance_bind_method_body","_wrap_bound_captures",
             "_bound_signature","_func_signature","_func_signature_valid"}

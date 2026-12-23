@@ -34,8 +34,12 @@ from pcc.frontends.python.pipeline_ast_wire import _PY_AST_BASE_NAME_OVERRIDES, 
 from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_assignable_scalar_globals, _closed_world_publish_assigned_scalar_globals, _closed_world_raw_module_attribute_writes, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners, subscripted_class_base_origin
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
 from pcc.frontends.python.pipeline_exports import (
+    TYPING_COLLECTIONS_ABC_BASES,
+    abc_class_role,
+    class_declares_interface,
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
     compile_time_typevar_names,
+    module_import_origins,
     module_value_binding_names,
     protocol_class_names,
     runtime_base_flags,
@@ -337,6 +341,8 @@ def build_closed_world_context(
                     top_level_valueclass_names.add(class_name)
         module_def_counts = _closed_world_module_def_counts(ast_body)
         module_value_names = module_value_binding_names(ast_body)
+        import_origins = module_import_origins(ast_body)
+        rebound_names = module_value_names | top_level_class_names
         module_protocol_names = protocol_class_names(ast_mod)
 
         def decorator_root_name(expr):
@@ -1235,18 +1241,34 @@ def build_closed_world_context(
             subscripted_bases = []
             for base_index, base in enumerate(stmt_bases):
                 base_count = len(base_names)
+                # A class of the program that the statement subscripts.
+                subscripted = base is not written_bases[base_index]
+                if _closed_world_is_node(base, _Subscript):
+                    # ``class G(B[int])`` has the bases of ``class G(B)``;
+                    # typing's own markers subscribe to nothing.
+                    base = _py_ast_field_value(base, "obj", None)
+                    if (_py_ast_field_value(base, "ident", "") or _py_ast_field_value(base, "name", "")) in (
+                            "Generic", "Protocol"):
+                        continue
                 base_ident = _py_ast_field_value(base, "ident", "")
                 if _closed_world_is_node(base, _Name) and base_ident != "object":
-                    base_names.append(base_ident)
-                    if base_ident not in top_level_class_names:
+                    # typing.Sequence and the like stand for the class of
+                    # collections.abc, under any local name.
+                    abc_name = None
+                    if base_ident not in rebound_names:
+                        abc_name = TYPING_COLLECTIONS_ABC_BASES.get(".".join(import_origins.get(base_ident, ("", ""))))
+                    base_names.append("collections.abc." + abc_name if abc_name else base_ident)
+                    if not abc_name and base_ident not in top_level_class_names:
                         origin = imported_class_base_name(base_ident, ast_body, stmt, mod_name, src)
                         if origin:
                             base_origins.append((base_ident, origin))
                 elif _closed_world_is_node(base, _Attr):
                     qualified_base = qualified_class_base_name(base, ast_body, stmt, mod_name, src)
+                    if qualified_base in TYPING_COLLECTIONS_ABC_BASES:
+                        qualified_base = "collections.abc." + TYPING_COLLECTIONS_ABC_BASES[qualified_base]
                     if qualified_base:
                         base_names.append(qualified_base)
-                if base is not written_bases[base_index]:
+                if subscripted:
                     subscripted_bases.extend(base_names[base_count:])
             if mod_name == "pcc.frontends.python.py_ast":
                 override_bases = _PY_AST_BASE_NAME_OVERRIDES.get(str(stmt_name))
@@ -1257,9 +1279,18 @@ def build_closed_world_context(
             # ``__new__ = f`` (a decorated one is split into that form), like
             # a metaclass, leaves no proof of what calling the class returns.
             dynamic_field_layout = body_binds_new
+            # isinstance() with this class may have to ask its metaclass.
+            asks_metaclass = False
             for key, value in _py_ast_field_value(stmt, "keywords", ()):
                 if key == "metaclass":
-                    dynamic_field_layout = True
+                    asks_metaclass = True
+                    # ABCMeta itself changes neither the instance layout nor
+                    # what calling the class returns.
+                    if abc_class_role(value, import_origins, rebound_names) != "ABCMeta":
+                        dynamic_field_layout = True
+            for base in stmt_bases:
+                if abc_class_role(base, import_origins, rebound_names) == "ABC":
+                    asks_metaclass = True
             # A run-time base value, or a base built from one, gives the
             # class an instance layout known only when its statement runs.
             runtime_layout = False
@@ -1274,6 +1305,7 @@ def build_closed_world_context(
                     runtime_layout = True
             if runtime_layout:
                 dynamic_field_layout = True
+                asks_metaclass = True
             exports[stmt_name] = {
                 "kind": "class",
                 "owning_module": mod_name,
@@ -1286,6 +1318,8 @@ def build_closed_world_context(
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,
                 "runtime_layout": runtime_layout,
+                "asks_metaclass": asks_metaclass,
+                "interface": class_declares_interface(stmt),
                 # Annotations naming a protocol are structural (PEP 544).
                 "protocol": stmt_name in module_protocol_names,
                 "methods": tuple(methods),

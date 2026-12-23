@@ -21,6 +21,7 @@ PROVIDERS = (
     ("namedtuple_classes", "lower_namedtuple_classes", ("module",)),
     ("dataclass_bodies", "annotation_marker", ("node", "imports")),
     ("dataclass_bodies", "annotation_texts", ("class_name", "body", "imports", "lifter", "classes")),
+    ("async_generators", "lower_async_generators", ("module", "filename")),
     ("builtin_function_values", "inject_builtin_function_values", ("module",)),
     ("class_body_statements", "lower_class_body_statements", ("class_name", "body", "in_function")),
     ("class_body_statements", "refuse_conditional_fields", ("body",)),

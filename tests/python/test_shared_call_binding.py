@@ -162,7 +162,8 @@ def test_imported_operand_publishes_once_before_keyword_merge(tmp_path):
         codegen._native_module_exports = exports
         emitted[module.name] = str(codegen.generate(typed))
     body = _function(emitted["binding"])
-    invocations = list(re.finditer(r"\bcall [^\n]*@py_obj_call_slots\(", body))
+    # make() has no arguments and takes the tuple-free entry.
+    invocations = list(re.finditer(r"\bcall [^\n]*@py_obj_call_(?:value_roots|slots)\(", body))
     merges = list(re.finditer(r"\bcall [^\n]*@py_call_merge_kwargs_for_call\(", body))
     assert len(invocations) == 2
     assert len(merges) == 1

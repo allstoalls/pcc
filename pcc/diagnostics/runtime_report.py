@@ -540,7 +540,7 @@ def build_runtime_report(evidence_path: Path | None = None) -> RuntimeReport:
                 "pcc/runtime/py/freestanding_thread_kernel_pthread.py",
                 "pcc/runtime/py/py_threading.py",
                 "tests/python/test_threading_module_native.py",
-                "tests/python/test_threading_local.py",
+                "tests/python/test_threading_provider.py",
                 "tests/python/test_threading_condition_stw.py",
             ),
             missing=("complete same-source execution qualification on every target",),

@@ -25,6 +25,7 @@ from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded
 from pcc.frontends.python.codegen.vthread_effect_analysis import classify_vthread_park_boundaries, compute_vthread_may_park_callables
 from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_nodes
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
+from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
 from pcc.frontends.python.codegen.str_default_cells import emit_module_str_default_cells
 
 _UNSAFE_SCAFFOLD_MODULES = frozenset({"pcc.unsafe"})
@@ -719,6 +720,12 @@ class GenerationLoweringMixin:
                         self._module_del_target_names = set()
                     self._module_del_target_names.add(local_name)
 
+        # A function may run before the module binds a variable that it reads.
+        if not self._freestanding_module and not getattr(self, "_runtime_port_module", False):
+            if getattr(self, "_module_del_target_names", None) is None:
+                self._module_del_target_names = set()
+            self._module_del_target_names.update(possibly_unbound_globals(self.ast_module.body))
+
         stmt_index = 0
         for stmt in self.ast_module.body:
             if debug_codegen:
@@ -789,7 +796,6 @@ class GenerationLoweringMixin:
                         "shutil",
                         "shlex",
                         "math",
-                        "json",
                         "codecs",
                         "copy",
                         "functools",
@@ -828,7 +834,6 @@ class GenerationLoweringMixin:
                             "shutil",
                             "shlex",
                             "math",
-                            "json",
                             "codecs",
                             "copy",
                             "functools",

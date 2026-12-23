@@ -18,7 +18,6 @@ exception base conflicts with an int, float, str or tuple base.
 """
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 import textwrap
@@ -178,10 +177,6 @@ UNCAUGHT = textwrap.dedent(
     """
 )
 
-# CPython 3.15 underlines the failing expression of a call frame with a
-# line of carets; the native traceback has no column positions to draw it.
-_CARETS = re.compile(r"^ *[~^]+ *$")
-
 
 def _run_both(tmp_path, name, program):
     from pcc.frontends.python.pipeline import compile_python
@@ -210,8 +205,6 @@ def test_exception_state_attributes_match_cpython_natively(tmp_path):
 def test_uncaught_user_exception_prints_its_chain(tmp_path):
     expected, native = _run_both(tmp_path, "uncaught", UNCAUGHT)
     assert expected.returncode == 1
-    reference = "".join(line for line in expected.stderr.splitlines(keepends=True)
-                        if not _CARETS.match(line))
-    assert "The above exception was the direct cause" in reference
-    assert "During handling of the above exception" in reference
-    assert (native.returncode, native.stdout, native.stderr) == (1, "", reference)
+    assert "The above exception was the direct cause" in expected.stderr
+    assert "During handling of the above exception" in expected.stderr
+    assert (native.returncode, native.stdout, native.stderr) == (1, "", expected.stderr)

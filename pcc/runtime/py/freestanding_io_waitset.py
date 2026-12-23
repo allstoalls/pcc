@@ -3,6 +3,7 @@
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     clock_gettime,
     define_global_i64,
     close,
@@ -14,6 +15,7 @@ from pcc.unsafe import (
     fd_control,
     frame_address,
     free,
+    global_addr,
     kevent_call,
     kqueue_create,
     load_i8,
@@ -909,6 +911,9 @@ def pcc_io_waitset_wait_block(ws, batch) -> i64:
                 effective_deadline >= 0
                 and load_i64(batch, 24) >= effective_deadline
             ):
+                event_count: i64 = 0
+            if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
+                # The caller runs the signal's Python handler, then waits again.
                 event_count: i64 = 0
     observed = _monotonic_ms()
     if observed >= 0:

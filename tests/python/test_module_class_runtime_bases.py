@@ -353,6 +353,92 @@ def test_run_time_base_builds_the_class_from_the_base_value(header, base):
     assert _runtime_layout_calls(header + "\n\nclass X(" + base + "):\n    pass\n") == 1
 
 
+@pytest.mark.parametrize("body", [
+    "def make(module):\n    class X(module.Base):\n        pass\n    return X\n",
+    "def make(module):\n    class X(module.part.Base):\n        pass\n    return X\n",
+    "class H:\n    def make(self):\n        class X(self.Base):\n            pass\n        return X\n",
+])
+def test_an_attribute_of_a_local_is_a_run_time_base(body):
+    """``class X(module.Base)`` in a function lost its base."""
+    assert _runtime_layout_calls(body) == 1
+
+
+LOCAL_PROGRAM = """
+import types
+
+
+class Base:
+    made = []
+
+    def __init__(self, name, *rest, **options):
+        self.name = name
+        self.rest = rest
+        self.options = options
+        Base.made.append(name)
+
+    def greet(self):
+        return "hello " + self.name
+
+
+holder = types.SimpleNamespace(Base=Base, part=types.SimpleNamespace(Base=Base))
+
+
+def make(module, extra):
+    class Protocol(module.Base):
+        def __init__(s, *args, **kw):
+            super().__init__(*args, **kw)
+            s.extra = extra
+
+        def greet(s):
+            return super().greet() + "!" + str(s.extra)
+    return Protocol
+
+
+class Factory:
+    kind = Base
+
+    def make(self):
+        class Plain(self.kind):
+            pass
+
+        class Deep(holder.part.Base, Plain if False else object):
+            pass
+        return Plain, Deep
+
+
+def imported():
+    import collections
+
+    class Ordered(collections.OrderedDict):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.count = len(self)
+    return Ordered
+
+
+Protocol = make(holder, 7)
+p = Protocol("p", 1, 2, key="v")
+print(p.greet(), p.rest, p.options, Protocol.__mro__[1] is Base, isinstance(p, Base))
+Plain, Deep = Factory().make()
+print(Plain("q").greet(), Deep("r").greet(), Plain.__bases__ == (Base,), Base.made)
+o = imported()([("a", 1), ("b", 2)])
+print(o.count, list(o.items()), type(o).__mro__[1].__name__)
+try:
+    make(types.SimpleNamespace(), 1)
+except AttributeError as error:
+    print("AttributeError", error)
+"""
+
+
+@pytest.mark.integration
+def test_native_local_class_on_an_attribute_base_matches_cpython(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "local_bases.py"
+    source.write_text(LOCAL_PROGRAM)
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert (reference.returncode, reference.stderr) == (0, "")
+    assert _run_native(source, pcc_runtime_archive) == (0, reference.stdout, "")
+
+
 def test_run_time_base_lays_out_the_declared_slots():
     """The class statement adds the slots to its bases' run-time layout."""
     source = "class A:\n    pass\n\n\nAlias = A\n\n\nclass X(Alias):\n    __slots__ = ('x',)\n"

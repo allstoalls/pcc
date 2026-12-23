@@ -591,7 +591,7 @@ class NumericBuiltinLoweringMixin:
         objects and user iterables stop exactly where CPython stops. A
         generator expression runs in place, up to the value that decides.
         """
-        if is_generator_expression(expr.args[0]):
+        if is_generator_expression(expr.args[0]) and not expr.kwargs:
             return self._emit_comprehension(expr.args[0], name)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()

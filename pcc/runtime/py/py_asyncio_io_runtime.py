@@ -5,6 +5,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_MEMORYVIEW, PY_TYPE_STR
 from pcc.unsafe import (
+    atomic_load_i32,
     cstr,
     define_global_i64,
     define_global_i64_array,
@@ -39,9 +40,9 @@ py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_platform_tcp_listen = extern(
     "pcc_platform_tcp_listen", (c_ptr, c_ptr, c_int64), c_int64
 )
@@ -125,6 +126,7 @@ pcc_io_waitset_add = extern(
     "pcc_io_waitset_add", (c_ptr, c_int64, c_int64, c_int64, c_int64), c_int64
 )
 pcc_io_waitset_remove = extern("pcc_io_waitset_remove", (c_ptr, c_int64), c_int64)
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 pcc_io_waitset_wait_until = extern(
     "pcc_io_waitset_wait_until", (c_ptr, c_int64, c_int64, c_ptr), c_int64
 )
@@ -240,13 +242,10 @@ def _fd_value(value) -> int:
 
 def _bytes_data(value):
     tag: int = _type_tag(value)
-    if tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_data_ptr(value)
     if tag == PY_TYPE_BYTES:
         return ptr_add(value, 24)
-    if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(value, ptr_add(value, 16))
-        return _bytes_data(base)
     if tag == PY_TYPE_STR:
         return py_str_utf8(value)
     return null()
@@ -257,8 +256,7 @@ def _bytes_length(value) -> int:
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         return load_i64(value, 16)
     if tag == PY_TYPE_MEMORYVIEW:
-        base = pcc_gc_load_ptr(value, ptr_add(value, 16))
-        return _bytes_length(base)
+        return py_bytes_len(value)
     if tag == PY_TYPE_STR:
         return py_str_byte_len(value)
     return -1
@@ -841,17 +839,26 @@ def py_asyncio_io_wait(timeout_ms: int) -> int:
     if ptr_is_null(waitset) != 0:
         _raise_oserror(cstr("asyncio has no live readiness waitset"))
         return -1
+    result = global_addr("pcc_asyncio_wait_result_py")
+    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
+        # A handler may queue a loop callback, so report no event instead of
+        # waiting. A signal that arrives after this ends the wait itself.
+        if py_signal_poll() != 0:
+            return -1
+        store_i64(result, 8, 0)
+        return 0
     now: int = pcc_runtime_monotonic_us() // 1000
     deadline: int = -1
     if timeout_ms >= 0:
         deadline = now + timeout_ms
-    result = global_addr("pcc_asyncio_wait_result_py")
     if pcc_io_waitset_wsapoll_available() != 0:
         status: int = pcc_io_waitset_wait_windows_sockets(waitset, now, deadline, result)
     else:
         status = pcc_io_waitset_wait_until(waitset, now, deadline, result)
     if status != 0:
         _raise_oserror(cstr("asyncio readiness wait failed"))
+        return -1
+    if py_signal_poll() != 0:
         return -1
     return load_i64(result, 8)
 

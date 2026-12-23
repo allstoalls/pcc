@@ -12,14 +12,14 @@ from tests.cli_support import run_cli
 @pytest.mark.integration
 @pytest.mark.parametrize("provider", ("pwd", "signal"))
 def test_owned_native_posix_provider_target_contract(tmp_path, provider):
-    unsupported = sys.platform == "win32"
+    unsupported = sys.platform == "win32" and provider == "pwd"
     if provider == "pwd":
         uid = 0 if unsupported else os.getuid()
         source = "import pwd\nprint(pwd.getpwuid(" + str(uid) + ").pw_name)\n"
         diagnostic = "pwd native lookup currently owns only Darwin and Linux ABIs"
     else:
         source = "import signal\nprint(signal.Signals(signal.SIGTERM).name)\n"
-        diagnostic = "pcc.stdlib.signal currently owns only Darwin and Linux ABIs"
+        diagnostic = ""
     src = tmp_path / (provider + "_target.py")
     src.write_text(source)
     exe = tmp_path / (provider + (".exe" if os.name == "nt" else ""))

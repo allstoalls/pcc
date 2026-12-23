@@ -225,7 +225,8 @@ def test_general_decorators_become_a_class_body_assignment():
     )
     names = [stmt.name if isinstance(stmt, pa.FuncDef) else type(stmt).__name__ for stmt in body]
     assert names == [HIDDEN_METHOD_PREFIX + "m", "Assign", "s",
-                     HIDDEN_METHOD_PREFIX + "mixed", "Assign", "required",
+                     HIDDEN_METHOD_PREFIX + "mixed", "Assign",
+                     HIDDEN_METHOD_PREFIX + "required", "Assign",
                      HIDDEN_METHOD_PREFIX + "__eq__", "Assign", "__init_subclass__"]
     hidden, assign = body[0], body[1]
     assert hidden.decorators == ()
@@ -235,15 +236,136 @@ def test_general_decorators_become_a_class_body_assignment():
     inner = outer.args[0]
     assert isinstance(inner, pa.Call) and isinstance(inner.func, pa.Call)
     assert inner.args[0].ident == HIDDEN_METHOD_PREFIX + "m"
-    # A dunder method is split like any other, and so is a kind around another
-    # decorator. A kind alone, a decorator class_gen drops and the implicit
-    # class methods, which type.__new__ wraps only when they are functions,
-    # stay with their function.
+    # A list mixing a kind with a general decorator applies both, in order.
     mixed = body[4].value
-    assert mixed.func.ident == "staticmethod" and mixed.args[0].func.ident == "deco"
-    assert [len(body[index].decorators) for index in (2, 3, 5)] == [1, 0, 2]
-    assert [target.ident for target in body[7].targets] == ["__eq__"]
-    assert len(body[8].decorators) == 1
+    assert [mixed.func.ident, mixed.args[0].func.ident] == ["staticmethod", "deco"]
+    assert body[3].decorators == ()
+    # An abstract marker among general decorators runs with them: the value
+    # reads its own abstractness.
+    required = body[6].value
+    assert [required.func.ident, required.args[0].func.ident] == ["abstractmethod", "deco"]
+    assert body[5].decorators == ()
+    # A dunder method is split like any other; a kind alone and the implicit
+    # class methods, which type.__new__ wraps only when they are functions,
+    # keep their decorators.
+    assert len(body[2].decorators) == 1
+    assert [target.ident for target in body[8].targets] == ["__eq__"]
+    assert len(body[9].decorators) == 1
+
+
+MIXED_PROGRAM = r'''
+import contextlib
+import functools
+
+
+def tag(name):
+    def decorator(func):
+        @functools.wraps(func)
+        def inner(*args):
+            return (name, func(*args))
+        return inner
+    return decorator
+
+
+class Address:
+    calls = 0
+
+    def __init__(self, value):
+        self.value = value
+
+    @property
+    @functools.lru_cache()
+    def is_private(self):
+        "private?"
+        Address.calls += 1
+        return self.value > 10
+
+    @property
+    @tag("get")
+    def level(self):
+        return self.value
+
+    @level.setter
+    @tag("set")
+    def level(self, value):
+        self.value = value
+
+    @level.deleter
+    def level(self):
+        self.value = None
+
+    @property
+    def plain(self):
+        return self.value
+
+    @plain.setter
+    @tag("plain")
+    def plain(self, value):
+        self.value = value * 2
+
+    @classmethod
+    @contextlib.contextmanager
+    def opened(cls, value):
+        yield cls(value)
+        print("closed")
+
+    @staticmethod
+    @tag("static")
+    def join(a, b):
+        return a + b
+
+    @tag("over")
+    @staticmethod
+    def over(a):
+        return a
+
+    @functools.cached_property
+    @tag("cached")
+    def once(self):
+        print("computing")
+        return self.value
+
+
+class Child(Address):
+    @property
+    @tag("child")
+    def level(self):
+        return super().level
+
+
+a = Address(11)
+print(a.is_private, a.is_private, Address.calls, Address.is_private.__doc__)
+print(a.level)
+a.level = 3
+print(a.level, a.value)
+a.plain = 4
+print(a.plain)
+del a.level
+print(a.value)
+with Address.opened(5) as opened:
+    print(type(opened).__name__, opened.value)
+with Child.opened(6) as opened:
+    print(type(opened).__name__, opened.level)
+print(Address.join(1, 2), a.join("a", "b"), Address.over(1))
+b = Address(9)
+print(b.once, b.once, "once" in b.__dict__)
+print(type(Address.__dict__["level"]).__name__, type(Address.__dict__["opened"]).__name__,
+      type(Address.__dict__["join"]).__name__)
+print(sorted(name for name in vars(Address) if "pcc" in name))
+'''
+
+
+@pytest.mark.integration
+def test_mixed_method_decorators_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "mixed.py"
+    source.write_text(MIXED_PROGRAM, encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert expected.returncode == 0, expected.stderr
+    binary = tmp_path / "mixed"
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")
 
 
 @pytest.mark.parametrize("name,native", (

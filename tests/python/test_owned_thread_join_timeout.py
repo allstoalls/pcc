@@ -1,7 +1,6 @@
-"""Check the owned stdlib Thread provider, not the frontend intrinsic."""
+"""Thread.join of the compiled threading provider passes its timeout on."""
 
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
@@ -9,8 +8,7 @@ import sys
 import pytest
 
 
-PROVIDER = Path(__file__).resolve().parents[2] / "pcc" / "stdlib" / "threading.py"
-PROGRAM = '''from pcc.stdlib.threading import Event, Thread
+PROGRAM = '''from threading import Event, Thread
 import time
 
 
@@ -44,22 +42,18 @@ exercise()
 
 
 def _compile(tmp_path, out, *, ir_only=False):
-    from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline import compile_python
 
     entry = tmp_path / "thread_join_probe.py"
     entry.write_text(PROGRAM, encoding="utf-8")
-    compile_python_multi(
-        [str(entry), str(PROVIDER)], str(out), backend="self", ir_scaffold_mode="on",
-        module_names=["thread_join_probe", "pcc.stdlib.threading"], entry_module="thread_join_probe",
-        emit_llvm_only=ir_only,
-    )
+    compile_python(str(entry), str(out), backend="self", ir_scaffold_mode="on",
+                   emit_llvm_only=ir_only, recursive_stdlib=True)
 
 
 def test_thread_join_provider_forwards_timeout_to_runtime(tmp_path):
     ir = tmp_path / "thread_join_probe.ll"
     _compile(tmp_path, ir, ir_only=True)
     text = ir.read_text(encoding="utf-8")
-    symbol = "user_pcc_stdlib_threading_Thread_join"
 
     def calls(function):
         body = re.search(r"^define [^\n]+@" + function + r"\([^\n]*\n(.*?)^}",
@@ -67,18 +61,14 @@ def test_thread_join_provider_forwards_timeout_to_runtime(tmp_path):
         assert body is not None, function
         return set(re.findall(r"\bcall [^\n]*?@([\w.]+)\(", body[1]))
 
-    # A native intrinsic join in the consumer would not exercise the shim.
-    entries = {"py_threading_thread_join", "py_threading_thread_join_args"}
-    caller = calls("user_thread_join_probe_exercise")
-    assert symbol in caller and caller.isdisjoint(entries)
-    assert entries <= calls(symbol)
+    assert "py_threading_thread_join_args" in calls("user__thread__ThreadHandle_join")
+    assert "strict.nolib.stub:" not in text
 
 
 @pytest.mark.integration
 def test_thread_join_provider_timeout_matches_cpython(tmp_path):
     exe = tmp_path / "thread_join_probe"
-    reference = PROGRAM.replace("from pcc.stdlib.threading import Event, Thread", "from threading import Event, Thread")
-    expected = subprocess.run([sys.executable, "-c", reference], capture_output=True, timeout=10, check=True)
+    expected = subprocess.run([sys.executable, "-c", PROGRAM], capture_output=True, timeout=10, check=True)
     _compile(tmp_path, exe)
     for backend in (0,):
         run = subprocess.run([str(exe)], capture_output=True, timeout=10,

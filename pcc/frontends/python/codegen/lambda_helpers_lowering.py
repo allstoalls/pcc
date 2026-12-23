@@ -39,6 +39,7 @@ from pcc.frontends.python.codegen.class_body_scope import (
 )
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.generator_lowering import function_qualname
+from pcc.frontends.python.codegen.hoist_predicates import _YIELD_SENTINELS
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
@@ -409,6 +410,28 @@ class LambdaHelperLoweringMixin:
         collect(expr.body, set(param_names), free_vars)
         return free_vars
 
+    def _lambda_name_is_global(self, name: str) -> bool:
+        """Whether a name without a binding in scope is looked up in the
+        module when the lambda runs, as in CPython: ``lambda: Later`` finds
+        what the module binds by then, or raises NameError. A local of the
+        enclosing function that has no slot here is no such name."""
+        if getattr(self, "_freestanding_module", False) or getattr(self, "_runtime_port_module", False):
+            return False
+        if name in getattr(self, "_lambda_lexical_shadow_names", set()):
+            return False
+        # A compiler namespace is bound but is no run-time object, and a host
+        # that records no imports cannot tell such a name from an unbound one.
+        namespaces = getattr(self, "_extern_bindings", None)
+        if namespaces is None or name in namespaces:
+            return False
+        enclosing = getattr(self, "current_func_def", None)
+        if not isinstance(enclosing, FuncDef):
+            return True
+        for param in enclosing.args:
+            if param.name == name:
+                return False
+        return name not in function_local_bindings(enclosing)
+
     def _emit_lambda_adapter_name_root(self, expr, label):
         """Copy only an exact owning slot in the currently active adapter."""
         if not isinstance(expr, Name):
@@ -439,6 +462,21 @@ class LambdaHelperLoweringMixin:
                 self._cpy_operand_cleanup_block = saved_cleanup
             return output
         return None
+
+    def _names_unbound_global(self, name) -> bool:
+        """Whether ``name`` is a global that no statement of the source binds.
+
+        As in a function body, reading it consults the module's namespace when
+        the lambda runs and raises NameError when it is absent. A name the
+        source does bind, but that has no value here, is a variable or a
+        compile-time namespace the lambda cannot read.
+        """
+        if name in _YIELD_SENTINELS:
+            return False
+        if (self.current_func_def is not None
+                and name in function_local_bindings(self.current_func_def)):
+            return False
+        return not self.class_lowering.module_binding_counts().get(name)
 
     def _maybe_emit_native_lambda_func(
         self, expr: Lambda, rejection: Optional[list] = None,
@@ -488,7 +526,9 @@ class LambdaHelperLoweringMixin:
             getattr(self, "_native_builtin_value_aliases", {}).keys()
         )
         for fv in free_vars:
-            if fv not in capture_env and fv not in module_names:
+            if (fv not in capture_env and fv not in module_names
+                    and not self._names_unbound_global(fv)
+                    and not self._lambda_name_is_global(fv)):
                 _record_native_lambda_rejection(rejection, "free-variable")
                 return None
         free_var_names = tuple(sorted(fv for fv in free_vars if fv in capture_env))

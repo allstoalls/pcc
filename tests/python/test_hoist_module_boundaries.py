@@ -141,7 +141,16 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # class binds is hidden from the lambdas and comprehensions in its body.
     # +1: any expression over a local is a run-time class base.
     # +3: a local class takes no name that the module binds.
-    assert combined_lines <= 6116
+    # +14: the rename of hoisted names also reaches loop and with targets,
+    # the caught class of a handler and the operands of raise.
+    # -90: the statements that define a module's functions and classes, also
+    # in its blocks, are found by module_block_definitions.py.
+    # +14: a name that no enclosing scope binds is no capture: the body looks
+    # it up when it runs (filter_unbound_capture_names).
+    # -36: module_block_definitions.py also holds the header renaming of
+    # lifted nested classes, and one statement binds a class that a function
+    # declares global.
+    assert combined_lines <= 6018
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():
@@ -152,6 +161,7 @@ def test_hoist_exception_handlers_use_stage_safe_field_access():
         "hoist_free_names.py",
         "hoist_lowering.py",
         "hoist_predicates.py",
+        "module_block_definitions.py",
     ):
         tree = _tree(name)
         for loop in (node for node in ast.walk(tree) if isinstance(node, ast.For)):

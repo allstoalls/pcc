@@ -327,7 +327,7 @@ copyable, and one without a usable default constructor is not trivial
 
 `<type_traits>` lacks `common_type`, `invoke_result`, `is_invocable`,
 `aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `<utility>` lacks `in_place` and `move_if_noexcept`.
+`has_virtual_destructor`. `<utility>` lacks `move_if_noexcept`.
 
 ### Class templates and member templates bound per specialization
 
@@ -386,21 +386,29 @@ A class partial specialization can have several packs, as in `struct S<R(A...)>`
 The arguments of a specialization tell which lengths are possible, and each becomes an
 ordinary partial specialization. Between two that match, a parameter that is no pack is
 more specialized than an expansion ([temp.class.order]). `<utility>` builds
-`make_index_sequence` on these forms. Several bases `T...`, template-template parameters,
-member class templates with a pack, and an expansion that names the pack of a class
-together with that of its member template are diagnosed, and so is a member of a class
+`make_index_sequence` on these forms. Several bases `T...`, template-template parameters
+and member class templates with a pack are diagnosed, and so is a member of a class
 template that is defined outside its class
 ([class pack tests](../tests/cpp/test_cpp_class_parameter_packs.py)).
 
-A function template, a member template or a constructor template can have one pack, of
-types or of constants (`parameter_packs.py`). The call gives the number of elements,
-and the compiler writes the declaration out for that number (`pack_expansion.py`): function
+A function template, a member template or a constructor template can have packs of
+types or of constants (`parameter_packs.py`), several when the call deduces each of them, as in
+`int f(L<A...>, L<B...>)`. The call gives the number of elements,
+and the compiler writes the declaration out for these numbers (`pack_expansion.py`): function
 parameters, `f(std::forward<A>(a)...)`, fold expressions, braced lists, template arguments and
 `sizeof...`. Overload resolution, partial ordering, explicit arguments and symbol names treat it as the
 one template that it is. It can be declared first and defined later, also outside its
-class. A second pack, a pack in the type of a function pointer parameter and a friend template with a pack are
+class. An expansion can name the pack of a class together with that of its member template, as in
+`g(T(u)...)`, and both must have the same length. Two function parameter packs in one function,
+a pack in the type of a function pointer parameter and a friend template with a pack are
 diagnosed; a template that is not implemented is diagnosed only where it is called
 ([pack tests](../tests/cpp/test_cpp_function_parameter_packs.py)).
+
+A parameter `const B<T> &` or `B<T> *` also accepts a class that derives from one
+specialization of `B` ([temp.deduct.call]/4.3). `X::template f<A>()` names a member template of
+a dependent class. A `T &&` parameter takes an array argument as an lvalue, a function can
+return a reference to an array, and references that a template argument makes collapse
+([form tests](../tests/cpp/test_cpp_tuple_language_forms.py)).
 
 Alias templates work in namespaces and in classes
 (`alias_templates.py`). One in a namespace may be declared again if it names
@@ -631,7 +639,10 @@ substitution ([tests](../tests/cpp/test_cpp_template_class_results.py)).
 
 An assignment calls the `operator=` that overload resolution selects, also for a
 value of another type, and evaluates the right operand first
-([tests](../tests/cpp/test_cpp_assignment_functions.py)).
+([tests](../tests/cpp/test_cpp_assignment_functions.py)). It can be a member template, which
+never replaces the implicit copy assignment, and the left operand can be a temporary, as in
+`std::tie(a, b) = f()`. An argument of another class is converted by a converting
+constructor of the parameter's class.
 
 A data member can be an lvalue reference (`reference_members.py`). The C record
 holds the address of the referent. The member is bound by a mem-initializer or
@@ -732,9 +743,21 @@ block. Move constructors and move assignments take part in overload resolution,
 and `return` moves an automatic object when such a constructor exists. The
 reference declarators of a name that denotes a reference collapse. Array
 members of an xvalue and `c ? std::move(a) : std::move(b)` are diagnosed. The owned `<utility>` has
-`move`, `forward`, `swap` and `pair`
+`move`, `forward`, `swap`, `pair` with `get`, and `in_place`
 ([reference tests](../tests/cpp/test_cpp_rvalue_references.py),
 [header tests](../tests/cpp/test_cpp_utility_header.py)).
+
+The owned `<tuple>` has `tuple` with its constructors, assignments and comparisons,
+`get` by position and by type, `make_tuple`, `tie`, `ignore`, `forward_as_tuple`, `tuple_cat`,
+`apply` and `make_from_tuple`. Each element is a member of a chain of classes, so no class
+needs several bases. `constexpr` tuple objects, `std::tuple t(1, 2)` without
+arguments, elements that are rvalue references and member pointers in `apply`
+are diagnosed ([tests](../tests/cpp/test_cpp_tuple_header.py)).
+
+A `constexpr` object at namespace scope can have class type, and an `inline` variable
+with a constant type is one object for all units (`inline_variables.py`). An `inline`
+variable that is not `const`, a pointer or an array of pointers is diagnosed
+([tests](../tests/cpp/test_cpp_inline_variables.py)).
 
 A class may have anonymous unions of trivial members (`anonymous_unions.py`).
 Their members belong to the scope of the class. Copy and move members can be
@@ -932,7 +955,8 @@ The tests are `test_cpp_class_values.py`,
 `test_cpp_atomic_header.py`, `test_cpp_enum_casts_and_inline_functions.py`,
 `test_cpp_alias_templates.py`, `test_cpp_member_pointers.py`,
 `test_cpp_constant_packs.py`, `test_cpp_function_parameter_packs.py`,
-`test_cpp_class_parameter_packs.py`,
+`test_cpp_class_parameter_packs.py`, `test_cpp_tuple_header.py`,
+`test_cpp_tuple_language_forms.py`, `test_cpp_inline_variables.py`,
 `test_cpp_member_and_explicit_templates.py`,
 `test_cpp_class_prvalues.py`, `test_cpp_class_temporaries.py`,
 `test_cpp_deleted_functions.py`,
@@ -961,7 +985,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Types and names | Remaining fundamental types/literals, extended long-double values/call ABI, volatile, multilevel pointers/references/arrays, remaining recursive declarators, namespaces, qualified/dependent lookup, using declarations, ADL and access checks |
 | Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
-| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, several parameter packs in one template, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
+| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |

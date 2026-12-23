@@ -6,7 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, MemoryViewType, Name, StrType, Subscript, TupleExpr, TupleType, Type
+from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, IntType, ListExpr, ListType, Name, StrType, Subscript, TupleExpr, TupleType, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_call_is_rebound
 from pcc.frontends.python.codegen.class_body_scope import (
@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.class_body_scope import (
     enter_class_nested_scope,
     leave_class_nested_scope,
 )
+from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step, new_stop_flag
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_begin_dict_watch,
@@ -127,9 +128,10 @@ class ComprehensionLoweringMixin:
         Only single-generator, non-async forms with a plain ``Name``
         target are supported here.
 
-        Three kinds run a generator expression in place and stop where its
-        consumer would: "any" and "all" answer an i1 and build no container,
-        and "first" is a list that holds at most the first value.
+        A generator expression runs in place where its consumer stops it:
+        the kinds "any" and "all" answer an i1 and build no container, and
+        the list made for ``next`` holds at most the first value
+        (comprehension_stop.py).
         """
         if not isinstance(expr.func, Name):
             raise NotImplementedError("comprehension sentinel lost its name")
@@ -322,6 +324,10 @@ class ComprehensionLoweringMixin:
                 generators[first] = (tgt0, iter0_safe, ifs0, async0)
 
         class_scope = enter_class_nested_scope(self)
+        outer_stop = self._comprehension_stop
+        self._comprehension_stop = None
+        if kind in ("any", "all") or self._first_item_source is expr:
+            self._comprehension_stop = new_stop_flag(self)
         try:
             return self._emit_comprehension_scope(
                 expr, kind, generators, tuple_unpacks, comp_bound_names,
@@ -330,6 +336,7 @@ class ComprehensionLoweringMixin:
                 val_expr if kind == "dict" else None,
             )
         finally:
+            self._comprehension_stop = outer_stop
             leave_class_nested_scope(self, class_scope)
 
     def _emit_comprehension_scope(
@@ -387,9 +394,7 @@ class ComprehensionLoweringMixin:
             exact_flags.pop(nm, None)
 
         # Allocate result container.
-        if kind in ("any", "all"):
-            container = ir.Constant(_CSTR, None)
-        elif kind in ("list", "first"):
+        if kind == "list":
             container = self.builder.call(
                 self.runtime["py_list_new"],
                 [ir.Constant(_I64, 0)],
@@ -407,10 +412,12 @@ class ComprehensionLoweringMixin:
                 [],
                 name=self._fresh("dictcomp"),
             )
+        elif kind in ("any", "all"):
+            container = None  # the answer is the stop flag
         else:
             raise NotImplementedError(f"comprehension kind {kind!r} not supported")
 
-        output_slot = self._slot_call_result_sink(expr)
+        output_slot = None if container is None else self._slot_call_result_sink(expr)
         output_lease = None
         if output_slot is not None:
             self._publish_slot_call_owned(output_slot, container, label="comprehension result")
@@ -422,20 +429,13 @@ class ComprehensionLoweringMixin:
         outer_cpy_error = getattr(self, "_cpy_operand_cleanup_block", None)
         error_target = outer_error if outer_error is not None else self._ensure_fn_err_exit()
         scope_error = self.current_function.append_basic_block(self._fresh("comp.scope.error"))
-        # A loop that has its answer leaves every open level the way an
-        # exception does, with this flag set and no exception pending.
-        stopped = None
-        if kind in ("any", "all", "first"):
-            stopped = self._alloca_in_entry(_I1, name=self._fresh("comp.stopped"))
-            self.builder.store(ir.Constant(_I1, 0), stopped)
-        self._comprehension_stops.append(stopped)
         self._comprehension_generators.append(is_generator_expression(expr))
-        if output_slot is not None:
+        if container is None:
+            self._try_err_block = scope_error
+        elif output_slot is not None:
             self._try_err_block = self._slot_call_cleanup_block(
                 (), scope_error, ((output_slot, output_lease),),
             )
-        elif kind in ("any", "all"):
-            self._try_err_block = scope_error
         else:
             self._try_err_block = self._make_cpy_operand_cleanup_block(
                 (), (), scope_error, "comp.result.error", ((container, True),),
@@ -455,21 +455,11 @@ class ComprehensionLoweringMixin:
             success_block = self.builder._block
             self.builder.position_at_end(scope_error)
             self._clear_comprehension_owned_bindings(comp_bound_names)
-            finished = None
-            if stopped is None:
-                self.builder.branch(error_target)
-            else:
-                finished = self.current_function.append_basic_block(self._fresh("comp.finished"))
-                self.builder.cbranch(self.builder.load(stopped), finished, error_target)
+            self.builder.branch(error_target)
             self.builder.position_at_end(success_block)
             if not self._builder_block_is_terminated():
                 self._clear_comprehension_owned_bindings(comp_bound_names)
-                if finished is not None:
-                    self.builder.branch(finished)
-            if finished is not None:
-                self.builder.position_at_end(finished)
         finally:
-            self._comprehension_stops.pop()
             self._comprehension_generators.pop()
             self._try_err_block = outer_error
             self._cpy_operand_cleanup_block = outer_cpy_error
@@ -536,27 +526,15 @@ class ComprehensionLoweringMixin:
                     exact_flags.pop(nm, None)
                 else:
                     exact_flags[nm] = prior_exact
+        if container is None:
+            decided = self.builder.load(self._comprehension_stop, name=self._fresh(kind + ".result"))
+            return decided if kind == "any" else self.builder.not_(decided, name=self._fresh("all.result"))
         if output_slot is not None:
             # One collector: an address lease is token 0 and its release answers 0.
             released = ir.Constant(_I64, 0)
             self._slot_call_check_status(released, "comprehension result lease release", expr.span)
-        if kind == "any":
-            return self.builder.load(stopped, name=self._fresh("any.result"))
-        if kind == "all":
-            return self.builder.not_(self.builder.load(stopped), name=self._fresh("all.result"))
         self._note_owned_object_value(container)
         return container
-
-    def _emit_comprehension_stop(self, decided: ir.Value) -> None:
-        """Leave the innermost stopping comprehension when ``decided``."""
-        stop = self.current_function.append_basic_block(self._fresh("comp.stop"))
-        go_on = self.current_function.append_basic_block(self._fresh("comp.go.on"))
-        self.builder.cbranch(decided, stop, go_on)
-        self.builder.position_at_end(stop)
-        self.builder.store(ir.Constant(_I1, 1), self._comprehension_stops[-1])
-        target = self._current_try_err_block()
-        self.builder.branch(target if target is not None else self._ensure_fn_err_exit())
-        self.builder.position_at_end(go_on)
 
     def _clear_comprehension_owned_bindings(self, names) -> None:
         """Retire inner-scope owners before their bindings leave the environment.
@@ -691,9 +669,7 @@ class ComprehensionLoweringMixin:
             leave = self.current_function.append_basic_block(self._fresh("comp.generator.error"))
             entered = self.builder._block
             self.builder.position_at_end(leave)
-            self.builder.call(
-                self.runtime["py_gen_stop_iteration_error"], [ir.Constant(_I64, 1)],
-            )
+            self.builder.call(self.runtime["py_gen_convert_stop"], [ir.Constant(_I64, 0)])
             self.builder.branch(previous if previous is not None else self._ensure_fn_err_exit())
             self.builder.position_at_end(entered)
             self._try_err_block = leave
@@ -906,8 +882,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
 
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(idx_slot, name=self._fresh("enum.idx2"))
@@ -1075,8 +1050,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
         self.builder.position_at_end(step_bb)
         cur2 = self.builder.load(idx_slot, name=self._fresh("comp.idx2"))
         nxt = self.builder.add(
@@ -1204,8 +1178,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(header_bb)
+        emit_loop_step(self, header_bb, end_bb)
 
         self.builder.position_at_end(maybe_end_bb)
         current_exc = self.builder.call(
@@ -1316,14 +1289,12 @@ class ComprehensionLoweringMixin:
                     StrType,
                     BytesType,
                     ByteArrayType,
-                    MemoryViewType,
                 ),
             ) or (
                 isinstance(enumerate_source_ty, ClassType)
                 and enumerate_source_ty.name in (
                     "bytes",
                     "bytearray",
-                    "memoryview",
                 )
             )
             if enumerate_indexed:
@@ -1522,8 +1493,7 @@ class ComprehensionLoweringMixin:
             key_expr,
             val_expr,
         )
-        if not self._builder_block_is_terminated():
-            self.builder.branch(step_bb)
+        emit_loop_step(self, step_bb, end_bb)
 
         self.builder.position_at_end(step_bb)
         self.builder.branch(cond_bb)

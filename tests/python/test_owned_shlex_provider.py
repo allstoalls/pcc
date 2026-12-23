@@ -200,7 +200,7 @@ def literal_join(values: list[str]) -> str:
         body, re.M,
     )
     assert callable_slot is not None
-    assert re.search(r"@py_obj_call_slots\(ptr " + re.escape(callable_slot.group(1)) + r",", body)
+    assert re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(ptr " + re.escape(callable_slot.group(1)) + r",", body)
     assert "@py_str_join(" in _body(local_text, "literal_join")
 
 

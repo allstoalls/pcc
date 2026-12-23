@@ -1,91 +1,168 @@
-"""memoryview.obj returns a NEW owner of the true exporter (Python built-in types)."""
+"""A view owns its exact exporter and counts one export of a bytearray."""
 import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.owned_regression_support import (
     assert_owned_program, assert_reference_program, explicit_owned_runtime,
 )
-from tests.python.runtime_body_model import load_functions
-from tests.python.test_buffer_factory_ownership import BufferModel, RUNTIME
+from tests.python.runtime_body_model import RUNTIME, load_functions
 
 
-def _views(kind, depth, relocate):
-    m = BufferModel(kind, relocate=relocate)
-    m.frames[m.external] = depth + 2
-    for n in range(1, depth + 2):
-        m.store(m.external, n * 8, None)
-    for n in range(depth):
-        # Model a caller immediately publishing each NEW into its own root.
-        view = m.ns['py_memoryview_new'](m.load(m.external, n * 8))
-        m.store(m.external, (n + 1) * 8, view)
-        m.boundary()
-    return m
+class ViewModel:
+    """Runs py_memoryview_runtime's object functions on word-addressed memory."""
+
+    def __init__(self, kind):
+        self.memory, self.live, self.refs, self.exports = {}, {}, {}, {}
+        self.next_address, self.errors, self.fail_allocation = 0x1000, [], False
+        self.ns = dict(
+            null=lambda: 0, ptr_is_null=lambda value: int(value == 0),
+            ptr_eq=lambda a, b: int(a == b), ptr_add=lambda base, offset: base + offset,
+            is_tagged_int=lambda value: value & 1, cstr=lambda text: text,
+            stack_alloc=self.address, memcpy=self.copy,
+            load_i8=self.load, load_i32=self.load, load_i64=self.load, load_ptr=self.load,
+            store_i8=self.store, store_i32=self.store, store_i64=self.store, store_ptr=self.store,
+            atomic_load_i64=lambda base, offset, order: self.load(base, offset),
+            pcc_gc_alloc=self.allocate, pcc_gc_free_object_memory=self.free,
+            pcc_gc_load_ptr=lambda owner, slot: self.load(slot, 0),
+            pcc_gc_store_ptr=self.store_member,
+            pcc_memoryview_free_owned_buffer=lambda buffer: pytest.fail("no buffer was made"),
+            py_bytearray_view_export=self.export,
+            py_bytes_len=lambda leaf: 3, py_bytes_data_ptr=lambda leaf: leaf + 64,
+            py_bytes_payload=lambda value: 0,
+            py_incref=self.retain, py_decref=self.drop,
+            py_err_occurred=lambda: int(bool(self.errors)),
+            py_exc_new=lambda kind, message: (kind, message),
+            py_raise_owned=self.errors.append,
+        )
+        load_functions(RUNTIME / "py_memoryview_runtime.py", {
+            "py_memoryview_new", "py_memoryview_release", "py_dealloc_memoryview",
+            "py_memoryview_exporter", "py_memoryview_whole_base",
+        }, self.ns)
+        self.source = self.allocate(128, abi.PY_TYPE_BYTEARRAY if kind == "bytearray" else abi.PY_TYPE_BYTES, 0)
+
+    def address(self, size):
+        self.next_address += (size + 15) // 16 * 16
+        return self.next_address - (size + 15) // 16 * 16
+
+    def allocate(self, size, tag, flags):
+        if self.fail_allocation:
+            return 0
+        obj = self.address(size)
+        self.live[obj], self.refs[obj] = tag, 1
+        self.store(obj, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, tag)
+        return obj
+
+    def free(self, obj):
+        assert self.refs[obj] == 0
+        del self.live[obj]
+
+    def load(self, base, offset):
+        if isinstance(base, str):
+            return ord(base[offset]) if offset < len(base) else 0
+        return self.memory.get(base + offset, 0)
+
+    def store(self, base, offset, value):
+        self.memory[base + offset] = value
+
+    def copy(self, destination, source, size):
+        for offset in range(size):
+            self.memory[destination + offset] = self.memory.get(source + offset, 0)
+
+    def store_member(self, owner, slot, value):
+        prior = self.load(slot, 0)
+        if value:
+            self.retain(value)
+        self.store(slot, 0, value)
+        if prior:
+            self.drop(prior)
+
+    def export(self, leaf, change):
+        assert leaf in self.live
+        self.exports[leaf] = self.exports.get(leaf, 0) + change
+        assert self.exports[leaf] >= 0
+
+    def retain(self, obj):
+        assert obj in self.live
+        self.refs[obj] += 1
+
+    def drop(self, obj):
+        assert obj in self.live and self.refs[obj] > 0
+        self.refs[obj] -= 1
+        if self.refs[obj] == 0:
+            if self.live[obj] == abi.PY_TYPE_MEMORYVIEW:
+                self.ns["py_dealloc_memoryview"](obj)
+            else:
+                assert self.exports.get(obj, 0) == 0
+                self.free(obj)
+
+    def views(self, depth):
+        chain = [self.source]
+        for _ in range(depth):
+            chain.append(self.ns["py_memoryview_new"](chain[-1]))
+        return chain[1:]
 
 
-def _get(m, depth):
-    def owned_exporter(o):
-        load_functions(RUNTIME, {'py_memoryview_exporter'}, m.ns)
-        return m.ns['py_memoryview_exporter'](o)
-    def missing(o, name):
-        raise AttributeError(name)
-    # Execute the real attribute dispatch. The receiver is an exact builtin;
-    # foreign-type hooks and unrelated name checks cannot supply its attribute.
-    ns = {key: val for key, val in vars(abi).items() if key.startswith('PY_')}
-    # getattr tests the runtime log's fast state inline (262309010); the
-    # model runs with the log off.
-    globals_ = {'pcc_diagnostics_runtime_log_fast_state': 0}
-    def atomic_load_i32(address, offset, order):
-        assert offset == 0 and order == 'relaxed'
-        return globals_[address]
-    ns.update(i64=int, null=lambda: None, ptr_is_null=lambda v: v is None,
-              global_addr=lambda name: name, atomic_load_i32=atomic_load_i32,
-              load_i32=lambda o, offset: abi.PY_TYPE_MEMORYVIEW,
-              is_tagged_int=lambda o: False, cstr=str, strcmp=lambda a,b: (a>b)-(a<b),
-              pcc_diagnostics_runtime_log_event_code=lambda *args: None,
-              _cstr_is_dunder_class=lambda n: False, _cstr_is_pop=lambda n: False,
-              pcc_capi_type_object_getattr=lambda *args: None,
-              pcc_capi_builtin_object_getattr=lambda *args: None,
-              pcc_capi_is_cext_type_tag=lambda tag: False, _is_instance_tag=lambda tag: False,
-              py_err_occurred=lambda: m.pending is not None,
-              _raise_attribute_error=missing, py_memoryview_exporter=owned_exporter)
-    load_functions(RUNTIME.with_name('py_obj_ops_dispatch.py'),
-                   {'py_obj_getattr', '_py_obj_getattr_impl'}, ns, local_helpers=False)
-    return ns['py_obj_getattr'](m.load(m.external, depth * 8), 'obj')
+@pytest.mark.parametrize("kind", ("bytes", "bytearray"))
+@pytest.mark.parametrize("depth", (1, 2, 5))
+@pytest.mark.parametrize("newest_first", (False, True))
+def test_each_view_owns_the_exporter_itself(kind, depth, newest_first):
+    model = ViewModel(kind)
+    views = model.views(depth)
+    # No view holds another view: the base is always the exact leaf.
+    assert model.refs[model.source] == depth + 1
+    assert model.exports.get(model.source, 0) == (depth if kind == "bytearray" else 0)
+    assert all(model.ns["py_memoryview_whole_base"](view) for view in views)
+    got = model.ns["py_memoryview_exporter"](views[-1])
+    assert got == model.source
+    model.drop(model.source)
+    for view in reversed(views) if newest_first else views:
+        model.drop(view)
+    # The object .obj returned is an owner of its own.
+    assert model.live == {got: model.live[got]} and model.refs[got] == 1
+    model.drop(got)
+    assert not model.live and not model.errors
 
 
-@pytest.mark.parametrize('kind', ('bytes','bytearray'))
-@pytest.mark.parametrize('depth', (1,2,5))
-@pytest.mark.parametrize('relocate', (False,True))
-def test_exporter_is_owned_after_all_view_roots_leave(kind, depth, relocate):
-    m = _views(kind, depth, relocate)
-    original = m.load(m.external, 0)[0]
-    got = _get(m, depth)
-    out = (depth + 1) * 8
-    m.store(m.external, out, got)
-    assert got[0] is original
-    for n in range(depth + 1):
-        m.clear_root(m.external + n * 8, None)
-    m.boundary()
-    result = m.load(m.external, out)
-    assert result[0].refs == 1 and m.content(result) == b'ABC'
-    m.clear_root(m.external + out, None)
-    assert not m.leases and not m.pins and len(m.frames) == 1
-    assert all(o.refs == 0 for o in m.objects)
+@pytest.mark.parametrize("kind", ("bytes", "bytearray"))
+def test_release_gives_the_exporter_back_once(kind):
+    model = ViewModel(kind)
+    first, second = model.views(2)
+    release = model.ns["py_memoryview_release"]
+    assert release(first) == 0 and release(first) == 0
+    assert model.refs[model.source] == 2
+    assert model.exports.get(model.source, 0) == (1 if kind == "bytearray" else 0)
+    assert model.ns["py_memoryview_exporter"](first) == 0
+    assert model.ns["py_memoryview_new"](first) == 0
+    message = "operation forbidden on released memoryview object"
+    assert model.errors == [(2, message)] * 2
+    assert model.ns["py_memoryview_exporter"](second) == model.source
+    for obj in (model.source, first, second, model.source):
+        model.drop(obj)
+    assert not model.live
 
 
-@pytest.mark.parametrize('fail_at', (1,2,3,4,5))
-def test_exporter_lookup_failure_leaves_view_and_exporter_owned(fail_at):
-    m = _views('bytearray', 2, True)
-    before = [v.refs for v in m.objects]
-    calls = []
-    def copy(dst, src):
-        calls.append(None)
-        return -1 if len(calls) == fail_at else m.root_copy(dst, src)
-    m.ns.update(pcc_gc_root_copy_borrowed=copy, pcc_gc_root_copy=copy)
-    assert _get(m, 2) is None and m.pending is not None
-    assert len(calls) == fail_at and not m.leases and not m.pins
-    assert [v.refs for v in m.objects[:len(before)]] == before
-    assert m.content(m.load(m.external, 16)) == b'ABC'
+def test_release_waits_for_a_c_buffer_record():
+    model = ViewModel("bytearray")
+    view, = model.views(1)
+    model.store(view, abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, 1)
+    assert model.ns["py_memoryview_release"](view) == -1
+    assert model.errors[0][0] == 62
+    assert model.refs[model.source] == 2 and model.exports[model.source] == 1
+    model.store(view, abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, 0)
+    assert model.ns["py_memoryview_release"](view) == 0
+    assert model.refs[model.source] == 1 and model.exports[model.source] == 0
+
+
+@pytest.mark.parametrize("pending", ([], ["the allocator's own error"]))
+def test_failed_allocation_leaves_the_exporter_unchanged(pending):
+    model = ViewModel("bytearray")
+    view, = model.views(1)
+    model.fail_allocation = True
+    for source in (model.source, view):
+        model.errors[:] = pending
+        assert model.ns["py_memoryview_new"](source) == 0
+        assert model.errors == (pending or [(19, "memoryview: out of memory")])
+    assert model.refs[model.source] == 2 and model.exports[model.source] == 1
 
 
 PROGRAM = """import gc
