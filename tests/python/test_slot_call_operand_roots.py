@@ -332,11 +332,11 @@ class SlotProbeCodegen(L1CodeGen):
             if name == "slot_raw_erased_probe":
                 argument = replace(expr.args[0], ty=DynType(name="dyn"))
                 return self._emit_slot_call_operand(argument, "probe.raw.erased")
-            if name == "slot_stale_probe":
-                slot = self._new_slot_call_root("probe.stale")
+            if name == "slot_late_probe":
+                slot = self._new_slot_call_root("probe.late")
                 value = self.builder.call(self.runtime["py_list_new"], [ir.Constant(ir.IntType(64), 0)])
                 self.builder.call(self.runtime["py_err_occurred"], [])
-                self._publish_slot_call_owned(slot, value, label="stale test result")
+                self._publish_slot_call_owned(slot, value, label="late test result")
         return super()._emit_call(expr)
 
 
@@ -570,10 +570,19 @@ def test_stale_owned_result_fails_closed():
     for line, col in ((-1, 0), (0, -1), (True, 0), (0, True),
                       (2147483648, 0), (0, 2147483648)):
         _check_slot_call_rejection_rejects_invalid_source_coordinates(line, col)
-    with pytest.raises(L1CodegenError, match="lacks an immediate owned-result handoff"):
-        _emit("""def probe():
-    return slot_stale_probe()
+
+
+def test_owned_result_outlives_calls_before_its_publication():
+    # The one collector never moves an object and counts a reference held
+    # only by an SSA value, so an owned result needs no first-store rule.
+    text = _emit("""def probe():
+    return slot_late_probe()
 """)
+    created = _calls(text, "py_list_new")[-1].split("=")[0].strip()
+    between = text[text.index(created + " ="):]
+    checked = between.index("@py_err_occurred(")
+    stored = re.search(r"store \S+ " + re.escape(created) + r"\b", between)
+    assert stored is not None and checked < stored.start()
 
 
 def test_module_operand_leaves_root_before_nonparking_take():

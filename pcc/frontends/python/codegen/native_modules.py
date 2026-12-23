@@ -12,7 +12,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_dispatch_owns
-from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Lambda, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
+from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import (
@@ -599,6 +599,7 @@ class NativeModuleAliasMixin:
             name=self._fresh("contextvars.ContextVar"),
         )
         self._emit_post_call_err_check(args[0].span)
+        self._note_owned_object_value(result)
         return result
 
     def _emit_native_builtin_module_call(self, expr: Call) -> Optional[ir.Value]:
@@ -831,31 +832,34 @@ class NativeModuleAliasMixin:
                 kwargs_expr,
                 arg_exprs[0].span,
             )
-            result = self.builder.call(
-                self.runtime["py_functools_partial_kw"],
-                [fn, bound, kwargs_obj],
-                name=self._fresh("functools.partial.kw"),
+            result = self._call_releasing_operands(
+                "py_functools_partial_kw", [fn, bound, kwargs_obj],
+                ((fn, arg_exprs[0]), (bound, None), (kwargs_obj, None)),
+                arg_exprs[0].span, "functools.partial.kw",
             )
-            if kwargs:
-                self._gc_release(kwargs_obj)
         else:
-            result = self.builder.call(
-                self.runtime["py_functools_partial"],
-                [fn, bound],
-                name=self._fresh("functools.partial"),
+            result = self._call_releasing_operands(
+                "py_functools_partial", [fn, bound],
+                ((fn, arg_exprs[0]), (bound, None)),
+                arg_exprs[0].span, "functools.partial",
             )
-        self._gc_release(bound)
+        # Both runtime calls build a new callable that holds its own
+        # references to the function and the bound arguments.
+        self._note_owned_object_value(result)
         return result
 
     def _emit_native_functools_update_wrapper_call(self, args, kwargs):
         if kwargs or len(args) != 2:
             return None
-        result = self.builder.call(
-            self.runtime["py_functools_update_wrapper"],
-            [self._emit_as_object(args[0]), self._emit_as_object(args[1])],
-            name=self._fresh("functools.update_wrapper"),
+        wrapper = self._emit_as_object(args[0])
+        wrapped = self._emit_as_object(args[1])
+        result = self._call_releasing_operands(
+            "py_functools_update_wrapper", [wrapper, wrapped],
+            ((wrapper, args[0]), (wrapped, args[1])),
+            getattr(args[0], "span", None), "functools.update_wrapper",
         )
-        self._emit_post_call_err_check(getattr(args[0], "span", None))
+        # The runtime returns the wrapper with a reference of its own.
+        self._note_owned_object_value(result)
         return result
 
     def _emit_native_copy_call(
@@ -902,9 +906,9 @@ class NativeModuleAliasMixin:
             # A negative delay raises ValueError, so the error gate is load
             # bearing rather than defensive.
             self._emit_post_call_err_check(args[0].span)
-            # `py_time_sleep` hands back the immortal None; it is borrowed, so
-            # this must NOT be recorded as an owned value the way the three
-            # clock reads below are.
+            # `py_time_sleep` hands back the immortal None, which needs no
+            # owner; the three clock reads below return new objects.
+            self._note_never_gc_object(result)
             return result
         if builtin_value == "time.strftime":
             if len(args) != 1 or kwargs:

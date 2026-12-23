@@ -2744,8 +2744,11 @@ class CallExpressionLoweringMixin:
         fn = self.functions.get(name)
         if fn is None:
             if getattr(self, "_native_extension_star_module_env", {}):
-                # A star import bound the name in this module's namespace.
-                return self._emit_slot_call_object(expr, name + ".native.star.call")
+                # A run-time star import may have bound the name: call what
+                # the module's global lookup finds.
+                result = self._emit_slot_call_object(expr, name + ".star.call")
+                self._note_owned_dynamic_call_value(result)
+                return result
             # Fallback: route well-known CPython stdlib builtins
             # (``open`` / ``iter`` / ``next`` / ``sorted`` / ``zip`` /
             # ``super`` / ``hasattr`` / etc.) through the libpython

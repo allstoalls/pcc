@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.py_ast import Attr, DynType, Name
 
 _I8 = ir.IntType(8)
@@ -189,18 +190,17 @@ class CpyImportStateMixin:
         star_modules[module_name] = gv
         return gv
 
-    def _load_from_native_extension_star_imports(self, name: str) -> Optional[ir.Value]:
+    def _load_from_native_extension_star_imports(self, expr: Name) -> Optional[ir.Value]:
+        """Read a name that a run-time star import may have bound.
+
+        The import copied its provider's names into this module's live
+        namespace, so this is CPython's global lookup: a new reference to the
+        binding, else the builtin of that name, else NameError.
+        """
         if not getattr(self, "_native_extension_star_module_env", {}):
             return None
-        module_name = self.ast_module.name or "__main__"
-        module_name_ptr = self._ptr_to_cstr(
-            self._cstr_global(module_name, f".pcc.ext.star.module.{module_name}")
-        )
-        attr_ptr = self._ptr_to_cstr(
-            self._cstr_global(name, f".pcc.ext.star.attr.{name}")
-        )
-        return self._emit_module_attr_get(
-            module_name, name, module_name_ptr, attr_ptr, self._fresh(f"pcc.ext.star.{name}"),
+        return self._emit_owned_module_name_lookup(
+            expr, builtin_fallback=is_builtin_name(expr.ident),
         )
 
     def _ensure_cpy_init(self) -> None:

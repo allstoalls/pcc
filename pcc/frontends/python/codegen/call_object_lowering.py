@@ -1186,42 +1186,20 @@ class CallObjectLoweringMixin:
         return None
 
     def _publish_slot_call_owned(self, slot, value, *, label="owned result") -> None:
-        """Immediately transfer a fresh result into an already empty root.
+        """Transfer the one reference ``value`` carries into an empty root.
 
-        An earlier SSA result returned after cleanup is not fresh. Reject it
-        rather than registering a possibly stale pointer after a safepoint.
-        Output-slot producers should instead write directly or root_move.
+        The caller proves that ``value`` is owned. Its producer may already
+        have checked for an exception, released its own operands or joined
+        several edges: the one collector never moves an object, and the cycle
+        collector keeps an object whose count exceeds the references it can
+        see, so a reference held only by an SSA value stays valid until this
+        store.
         """
         self._slot_call_root_record(slot)
         if not isinstance(value.type, ir.PointerType):
             raise L1CodegenError("slot-call publication requires an object: " + label)
-        record = getattr(value, "_instr", value)
-        instructions = self.builder._block._instrs
-        immediate = bool(instructions) and instructions[-1] is record
-        if instructions and not immediate:
-            last = instructions[-1]
-            # Most owned-builder calls/loads do not set Value._instr. Match
-            # the actual destination, never merely the last opcode: a later
-            # cleanup call must not make an older raw result look fresh.
-            immediate = self._record_defines_value(last, value)
-        nonmoving = self._value_is_never_gc_object(value)
-        immortal = isinstance(value, (ir.Constant, ir.GlobalVariable)) or nonmoving
-        if not immediate and not immortal:
-            message = (
-                "slot-call " + label + " lacks an immediate owned-result handoff; "
-                "its producer must publish into the output slot before parking cleanup"
-            )
-            if self._strict_first_cpy_call(self.current_function) is not None:
-                # A value converted out of CPython (str() of a CPython object)
-                # is followed by the bridge's own cleanup. The function already
-                # holds CPython-backed code, so it becomes the strict
-                # fail-closed stub rather than failing the whole compile.
-                raise CPythonValueRequired(message)
-            raise L1CodegenError(message)
         if value.type != _CSTR:
             value = self.builder.bitcast(value, _CSTR, name=self._fresh("call.slot.value"))
-        # No runtime call, pin, registration, header probe or lock acquisition
-        # may be inserted between a producer's return and this first store.
         self.builder.store(value, slot)
         # One collector: publication owes no store barrier and no lease.
         self._slot_call_note_published(slot)

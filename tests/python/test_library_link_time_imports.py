@@ -97,3 +97,23 @@ def test_an_optional_import_is_not_assumed_missing(tmp_path):
     """)
     assert "@.pcc.compiled.mod.helper" in ir_text
     assert STUB_MESSAGE not in ir_text
+
+
+def test_a_star_imported_name_reads_the_live_module_namespace(tmp_path):
+    """Only the running import knows what ``*`` bound.
+
+    Reading such a name used the raw lookup result, which carries no owner
+    where an operand needs one and is NULL when the import did not bind it.
+    """
+    ir_text = _library_ir(tmp_path, "uses_star", """
+        from helper import *
+
+
+        def show(out, x):
+            out.write(version)
+            out.write(f"{x} {version}")
+            return build(x, key=version)
+    """, {"helper.py": "version = '1'\ndef build(x, key):\n    return x\n"})
+    _assert_native(ir_text, "helper")
+    reads = re.findall(r"@py_module_attr_get_site\(ptr @\.pcc\.module\.attr\.site\.uses_star\.(\w+)", ir_text)
+    assert reads == ["version", "version", "build", "version"]
