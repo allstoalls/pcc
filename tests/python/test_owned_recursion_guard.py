@@ -67,7 +67,7 @@ def test_from_sys_recursion_limit_reaches_owned_emitter(tmp_path, monkeypatch):
                       "print(read_limit())\n")
     output = tmp_path / "recursion_alias.ll"
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on", target_triple="arm64-apple-darwin")
     ir_text = output.read_text()
     calls = [line for line in ir_text.splitlines() if "call " in line]
     assert any("call i64" in line and "@py_sys_getrecursionlimit(" in line for line in calls)
