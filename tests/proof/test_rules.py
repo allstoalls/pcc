@@ -1,0 +1,252 @@
+"""The kernel's core rules, proved in the system itself, against the kernel that runs."""
+
+from __future__ import annotations
+
+import random
+from itertools import product
+from pathlib import Path
+
+import pytest
+
+from pcc.proof import machine, rules_check, rules_terms
+from pcc.proof import terms as core
+from pcc.proof.kernel import Context, Kernel, KernelError
+from pcc.proof.prelude import Cons, Just, Nil
+from pcc.proof.rules_typing import Empty_, More
+from pcc.proof.session import CheckError, Session
+
+#: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
+CLAIMS = '''
+from pcc.proof.prelude import And, Cons, Empty, Eq, Exists, List, Nil
+from pcc.proof.rules_check import only_type
+from pcc.proof.rules_falsity import finished, no_finished_proof
+from pcc.proof.rules_reduction import Alike, Pars, confluence, prod_alike, sort_is_no_prod
+from pcc.proof.rules_terms import Prod, Sort, Term, Var, put_in
+from pcc.proof.rules_typing import Typed, Valid, type_sort, typed_pars, typed_put_in
+from pcc.proof.runtime import Bool, Nat
+
+
+def joined[u: Term, v: Term](t: Term, r: Pars[t, u], s: Pars[t, v]) -> Exists[Term, lambda k: And[Pars[u, k], Pars[v, k]]]:
+    return confluence(t, r, s)
+
+
+def parts(a: Term, b: Term, c: Term, d: Term, e: Alike[Prod(a, b), Prod(c, d)]) -> And[Alike[a, c], Alike[b, d]]:
+    return prod_alike(a, b, c, d, e)
+
+
+def apart(n: Nat, a: Term, b: Term, e: Alike[Sort(n), Prod(a, b)]) -> Empty:
+    return sort_is_no_prod(n, a, b, e)
+
+
+def replaced(ctx: List[Term], b: Term, t: Term, a: Term, m: Term, d: Typed[Cons(b, ctx), t, a], dm: Typed[ctx, m, b]) -> Typed[
+    ctx, put_in(t, m), put_in(a, m)
+]:
+    return typed_put_in(ctx, b, t, a, m, d, dm)
+
+
+def kept[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c], r: Pars[t, u]) -> Typed[ctx, u, c]:
+    return typed_pars(ctx, t, c, valid, d, r)
+
+
+def in_a_universe(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c]) -> Exists[Nat, lambda n: Typed[ctx, c, Sort(n)]]:
+    return type_sort(ctx, t, c, valid, d)
+
+
+def unique(ctx: List[Term], t: Term, a: Term, b: Term, one: Typed[ctx, t, a], two: Typed[ctx, t, b]) -> Alike[a, b]:
+    return only_type(ctx, t, a, b, one, two)
+
+
+def no_proof_of_falsity(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: Eq[finished(t), True]) -> Empty:
+    return no_finished_proof(t, d, done)
+'''
+
+
+def test_the_claims_hold():
+    Session()._check_source("<claims>", "claims", CLAIMS)
+
+
+#: name -> (module, old text, new text): rules that are wrong, and proofs that then must fail.
+MUTANTS = {
+    "a universe is a member of itself": (
+        "rules_typing", "Typed[ctx, Sort(n), Sort(suc(n))]", "Typed[ctx, Sort(n), Sort(n)]",
+    ),
+    "an argument may have any type": (
+        "rules_typing", "    arg: Typed[ctx, a, domain]\n    is_: Eq[c, put_in(codomain, a)]",
+        "    arg: Typed[ctx, a, codomain]\n    is_: Eq[c, put_in(codomain, a)]",
+    ),
+    "a result type keeps its variable": (
+        "rules_typing", "    is_: Eq[c, put_in(codomain, a)]", "    is_: Eq[c, codomain]",
+    ),
+    "a type under a binder is not shifted": (
+        "rules_typing", "    is_: Eq[a, shift(b)]", "    is_: Eq[a, b]",
+    ),
+    "a function type stays in its codomain's universe": (
+        "rules_typing", "    is_: Eq[c, Sort(larger(i, j))]", "    is_: Eq[c, Sort(j)]",
+    ),
+    "a contraction forgets the argument": (
+        "rules_reduction", "(Par[App(Lam(d, b), a), put_in(b1, a1)])", "(Par[App(Lam(d, b), a), b1])",
+    ),
+    "a substitution under a binder is not shifted": (
+        "rules_terms", "            return rename(suc, sigma(x - 1))", "            return sigma(x - 1)",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MUTANTS)
+def test_a_wrong_rule_is_refused(name):
+    module, old, new = MUTANTS[name]
+    session = Session()
+    session.load("pcc.proof.runtime")
+    path = Path(rules_terms.__file__).with_name(f"{module}.py")
+    text = path.read_text("utf-8")
+    assert text.count(old) == 1
+    with pytest.raises(CheckError):
+        session._check_source("<mutant>", "mutant", text.replace(old, new))
+
+
+# -- the kernel that runs ----------------------------------------------------
+
+FUEL = 6
+
+
+def to_core(term):
+    if isinstance(term, rules_terms.Var):
+        return core.Var(term.index)
+    if isinstance(term, rules_terms.Sort):
+        return core.Sort(term.level)
+    if isinstance(term, rules_terms.Prod):
+        return core.Pi("x", to_core(term.domain), to_core(term.codomain))
+    if isinstance(term, rules_terms.Lam):
+        return core.Lam("x", to_core(term.domain), to_core(term.body))
+    return core.App(to_core(term.fn), to_core(term.arg))
+
+
+def from_core(term):
+    if isinstance(term, core.Var):
+        return rules_terms.Var(term.index)
+    if isinstance(term, core.Sort):
+        return rules_terms.Sort(term.level)
+    if isinstance(term, core.Pi):
+        return rules_terms.Prod(from_core(term.domain), from_core(term.codomain))
+    if isinstance(term, core.Lam):
+        return rules_terms.Lam(from_core(term.domain), from_core(term.body))
+    return rules_terms.App(from_core(term.fn), from_core(term.arg))
+
+
+class Pair:
+    """One context, for the kernel and for the proved checker."""
+
+    def __init__(self, *types):
+        self.kernel = Kernel()
+        self.ctx, self.model, self.valid = Context(), Nil(), Empty_()
+        for type_ in types:
+            found = rules_check.as_universe(FUEL, self.model, type_, rules_check.infer(FUEL, self.model, type_, self.valid))
+            self.valid = More(found.value.witness, self.valid, found.value.proof)
+            value = self.kernel.machine(self.ctx).evaluate(to_core(type_), self.ctx.env())
+            self.model, self.ctx = Cons(type_, self.model), self.ctx.extend("x", value)
+
+    def kernel_type(self, term):
+        try:
+            value = self.kernel.infer(self.ctx, to_core(term))
+        except KernelError:
+            return None
+        return from_core(self.kernel.machine(self.ctx).quote(value, self.ctx.size))
+
+    def proved_type(self, term):
+        found = rules_check.infer(FUEL, self.model, term, self.valid)
+        return rules_check.settle(FUEL, found.value.witness) if isinstance(found, Just) else None
+
+    def compare(self, term):
+        """Whether both accept ``term``; the test fails where they disagree."""
+        kernel, proved = self.kernel_type(term), self.proved_type(term)
+        assert kernel is None or finished(kernel)
+        assert kernel == proved, f"{term}: the kernel says {kernel}, the proved checker {proved}"
+        return proved is not None
+
+
+def finished(term):
+    from pcc.proof.rules_falsity import finished as proved
+
+    return proved(term)
+
+
+V, S, P, L, A = rules_terms.Var, rules_terms.Sort, rules_terms.Prod, rules_terms.Lam, rules_terms.App
+
+
+def terms_of_size(size, leaves, known):
+    if size not in known:
+        known[size] = list(leaves) if size == 1 else [
+            make(left, right)
+            for first in range(1, size - 1)
+            for left, right in product(terms_of_size(first, leaves, known), terms_of_size(size - 1 - first, leaves, known))
+            for make in (P, L, A)
+        ]
+    return known[size]
+
+
+CONTEXTS = {
+    "empty": (),
+    # B : Sort 0, f : B -> B, y : B
+    "a type, a function and a member": (S(0), P(V(0), V(1)), V(1)),
+    # B : Sort 0, F : B -> Sort 0, y : B, z : F y
+    "a dependent type": (S(0), P(V(0), S(0)), V(1), A(V(1), V(0))),
+}
+
+
+@pytest.mark.parametrize("name", CONTEXTS)
+def test_the_kernel_agrees_on_every_small_term(name):
+    pair, known = Pair(*CONTEXTS[name]), {}
+    leaves = [V(index) for index in range(4)] + [S(0), S(1)]
+    accepted = sum(pair.compare(term) for size in (1, 3, 5) for term in terms_of_size(size, leaves, known))
+    assert accepted > 40
+
+
+@pytest.mark.parametrize("name", CONTEXTS)
+def test_the_kernel_agrees_on_larger_terms(name):
+    """Terms put together from accepted ones, most of them with redexes."""
+    pair, chance = Pair(*CONTEXTS[name]), random.Random(7)
+    scope = pair.ctx.size
+    pool = [S(0), S(1), *map(V, range(scope))]
+
+    def grow(depth, scope):
+        if depth == 0 or chance.random() < 0.2:
+            return V(chance.randrange(scope)) if scope and chance.random() < 0.75 else S(0)
+        make = chance.choice((P, L, A))
+        return make(grow(depth - 1, scope), grow(depth - 1, scope + (make is not A)))
+
+    accepted = redexes = refused = 0
+    for _ in range(1500):
+        argument = chance.choice(pool)
+        kind = chance.random()
+        if kind < 0.6:
+            domain = pair.kernel_type(argument) if chance.random() < 0.9 else chance.choice(pool)
+            term = A(L(domain, grow(2, scope + 1)), argument)
+        else:
+            term = A(chance.choice(pool), argument) if kind < 0.8 else chance.choice((P, L))(argument, grow(2, scope + 1))
+        if pair.compare(term):
+            accepted += 1
+            redexes += not finished(term)
+            if len(str(term)) < 900:
+                pool.append(term)
+        else:
+            refused += 1
+    assert accepted > 150 and redexes > 100 and refused > 150
+
+
+def test_only_the_kernel_equates_a_function_with_its_expansion():
+    """The proved rules leave out this one: ``f`` and ``x -> f(x)`` are equal to the kernel."""
+    # B : Sort 0, Q : (B -> B) -> Sort 0, f : B -> B, q : Q (x -> f x), g : Q f -> B
+    expanded = L(V(2), A(V(1), V(0)))
+    pair = Pair(S(0), P(P(V(0), V(1)), S(0)), P(V(1), V(2)), A(V(1), expanded), P(A(V(2), V(1)), V(4)))
+    assert pair.proved_type(A(V(0), V(1))) is None
+    assert pair.kernel_type(A(V(0), V(1))) == V(4)
+
+
+def test_the_machine_reduces_as_the_proved_rules():
+    """The machine's normal form is the end of the proved reduction."""
+    church = [L(P(S(0), S(0)), L(S(0), body)) for body in (V(0), A(V(1), V(0)), A(V(1), A(V(1), V(0))))]
+    run = machine.Machine(Kernel().sig)
+    for left, right in product(church, repeat=2):
+        term = A(A(left, L(S(0), P(V(0), V(1)))), A(A(right, L(S(0), V(0))), S(0)))
+        value = run.quote(run.evaluate(to_core(term), ()), 0)
+        assert from_core(value) == rules_check.settle(FUEL, term)

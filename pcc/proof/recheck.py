@@ -791,10 +791,56 @@ class Checker:
 
     # -- families ------------------------------------------------------------
 
-    def declare_family(self, name, nlevels, nparams, kind, constructors):
-        names = [name] + [cname for cname, _ in constructors]
-        if len(set(names)) != len(names) or any(self._declared(each) for each in names):
-            raise Rejected(f"{name}: a name is declared twice")
+    def declare_families(self, nlevels, nparams, members):
+        """Families whose constructors may use each other: ``(name, kind, constructors)``."""
+        names = []
+        for name, _, constructors in members:
+            names += [name] + [cname for cname, _ in constructors]
+        if not names or len(set(names)) != len(names) or any(self._declared(each) for each in names):
+            raise Rejected("a name is declared twice")
+        # Every kind is read before any member has a name, so none mentions one.
+        group = [self._declare_kind(name, nlevels, nparams, kind) for name, kind, _ in members]
+        first = [free(self.fresh()) for _ in range(nparams)]
+        shared = self._parameter_types(group[0][0], first)
+        for family, _, _ in group:
+            for mine, common in zip(self._parameter_types(family, first), shared):
+                if not self.equal(mine, common):
+                    raise Rejected(f"{family.name}: a parameter differs from the group's")
+        families = tuple(family for family, _, _ in group)
+        for family in families:
+            self.families[family.name] = family
+        shapes = []
+        for family, (_, _, constructors) in zip(families, members):
+            for cname, ctype in constructors:
+                shapes.append(self._declare_maker(family, families, cname, ctype))
+            family.constructors = [cname for cname, _ in constructors]
+        for position in range(nparams):
+            fine = not any(
+                variables[position].a in free_numbers(self.normal(domain))
+                for _, variables, domains in group
+                for domain in domains[position + 1 :]
+            ) and all(
+                all(self._grows_with(domain, params[position], families, params) for domain in arguments)
+                and not any(params[position].a in free_numbers(self.normal(index)) for index in indices)
+                for params, arguments, indices in shapes
+            )
+            for family in families:
+                family.positive[position] = fine
+        for family in families:
+            family.open = False
+        self.order.extend(names)
+
+    def _parameter_types(self, family, values):
+        """The types of ``family``'s parameters when they are ``values``."""
+        found = []
+        rest = self.reduce(family.kind)
+        for value in values:
+            found.append(rest.a)
+            rest = self.reduce(fill(rest.b, [value]))
+        return found
+
+    def _declare_kind(self, name, nlevels, nparams, kind):
+        """Check a family's type; returns the family, its variables and their types."""
         self._closed(kind, name)
         case = Case({}, [], None, [])
         self.level_of(kind, case)
@@ -813,26 +859,9 @@ class Checker:
         for domain in domains[nparams:]:
             if not level_below(self.level_of(domain, case), rest.a):
                 raise Rejected(f"{name}: an index is too large for the universe")
-        family = Family(name, nlevels, nparams, len(variables) - nparams, kind, rest.a)
-        self.families[name] = family
-        shapes = []
-        for cname, ctype in constructors:
-            shapes.append(self._declare_maker(family, cname, ctype))
-        for cname, _ in constructors:
-            family.constructors.append(cname)
-        for position in range(nparams):
-            family.positive[position] = not any(
-                variables[position].a in free_numbers(self.normal(domain))
-                for domain in domains[position + 1 :]
-            ) and all(
-                all(self._grows_with(domain, params[position], family, params) for domain in arguments)
-                and not any(params[position].a in free_numbers(self.normal(index)) for index in indices)
-                for params, arguments, indices in shapes
-            )
-        family.open = False
-        self.order.extend(names)
+        return Family(name, nlevels, nparams, len(variables) - nparams, kind, rest.a), variables, domains
 
-    def _declare_maker(self, family, cname, ctype):
+    def _declare_maker(self, family, group, cname, ctype):
         """Check one constructor; returns its parameters, argument types and indices."""
         self._closed(ctype, cname)
         case = Case({}, [], None, [])
@@ -860,19 +889,19 @@ class Checker:
         ):
             raise Rejected(f"{cname}: a constructor must keep the family's parameters")
         indices = args[family.nparams :]
-        if any(family.name in names_in(self.normal(index)) for index in indices):
-            raise Rejected(f"{cname}: {family.name} occurs in its own index")
-        for domain in arguments:
-            if not self._grows_with(domain, family.name, family, params):
-                raise Rejected(f"{cname}: {family.name} occurs in a place that is not strictly positive")
+        for member in group:
+            if any(member.name in names_in(self.normal(index)) for index in indices):
+                raise Rejected(f"{cname}: {member.name} occurs in its own index")
+            if not all(self._grows_with(domain, member.name, group, params) for domain in arguments):
+                raise Rejected(f"{cname}: {member.name} occurs in a place that is not strictly positive")
         self.makers[cname] = Maker(cname, family, ctype, len(arguments))
         return params, arguments, indices
 
-    def _grows_with(self, kind, target, family, params):
+    def _grows_with(self, kind, target, group, params):
         """Whether ``target`` occurs in ``kind`` only strictly positively.
 
-        ``target`` is the name of the family being declared or one of its
-        parameters, a free variable.
+        ``target`` is the name of a family of the ``group`` being declared or
+        one of its parameters, a free variable.
         """
         def occurs(term):
             term = self.normal(term)
@@ -896,7 +925,7 @@ class Checker:
                 return False
             if any(occurs(index) for index in args[inner.nparams :]):
                 return False
-            if inner is family:
+            if inner in group:
                 return all(self.equal(arg, param) for arg, param in zip(args, params))
             shape = self.reduce(at_levels(inner.kind, head.b))
             for position in range(inner.nparams):
@@ -1421,12 +1450,18 @@ class Reader:
             )
         elif kind == "data":
             constructors = [(name, self.term(term)) for name, term in self.pairs(words[4:])]
-            for term in [self.term(words[3])] + [term for _, term in constructors]:
-                self.levels_within(term, self.number(words[1]))
-            self.checker.declare_family(
-                words[0], self.number(words[1]), self.number(words[2]), self.term(words[3]), constructors
-            )
-            self.declarations += 1
+            self.families(self.number(words[1]), self.number(words[2]), [(words[0], self.term(words[3]), constructors)])
+        elif kind == "families":
+            nlevels, nparams, words = self.number(words[0]), self.number(words[1]), words[2:]
+            members = []
+            while words:
+                end = 3 + 2 * self.number(words[2])
+                if len(words) < end:
+                    raise Rejected("a constructor is missing")
+                constructors = [(name, self.term(term)) for name, term in self.pairs(words[3:end])]
+                members.append((words[0], self.term(words[1]), constructors))
+                words = words[end:]
+            self.families(nlevels, nparams, members)
         elif kind == "functions":
             members = [
                 (name, self.number(arity), self.term(term), self.tree(tree))
@@ -1445,6 +1480,13 @@ class Reader:
             self.finished = True
         else:
             raise Rejected(f"unknown line {kind!r}")
+
+    def families(self, nlevels, nparams, members):
+        for _, kind, constructors in members:
+            for term in [kind] + [term for _, term in constructors]:
+                self.levels_within(term, nlevels)
+        self.checker.declare_families(nlevels, nparams, members)
+        self.declarations += len(members)
 
     def levels_within(self, term, count):
         """Every level parameter in ``term`` must be one of ``count``."""

@@ -598,7 +598,7 @@ def test_finishing_needs_an_announcement():
 
 def test_an_open_family_must_be_closed_before_it_is_declared():
     kernel = base_kernel()
-    kernel.open_data("Open", core(TYPE))
+    kernel.open_data([("Open", core(TYPE))])
     assert kernel.sig.kind("Open") == "data"
     with pytest.raises(KernelError, match="still being declared"):
         function(kernel, "from_open", [("x", C("Open"))], C("Empty"), split("x"))

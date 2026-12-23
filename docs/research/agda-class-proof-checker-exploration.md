@@ -474,7 +474,7 @@ none when its type mentions an argument the family does not give. Adjacent
 functions may call each other; while a group is being checked none of its
 members computes, and none may occur in a member's type.
 
-Known limits: no cumulative universes, no mutually defined families, no
+Known limits: no cumulative universes, no
 definitional eta for records, no recursion through a projection (recursion
 on an accessibility proof does check), no higher-order inference of type parameters, no holes, and
 no automation beyond [linear arithmetic](proof-capability-study.md#what-each-capability-is-for). Indices in a constructor's base class are evaluated by CPython
@@ -488,6 +488,39 @@ The `match` gap from item 4 of the assessment was confirmed: natively compiled
 no len()`, where CPython matched. The owned parser now lowers class patterns
 through `__match_args__` and keyword attributes, and compile-time `@dataclass`
 expansion defines `__match_args__`; see `tests/python/test_match_class_patterns.py`.
+
+### The kernel's core rules, proved
+
+`pcc/proof/rules_*.py` state the kernel's own rules for variables, universes,
+function types, functions and application as data of the system, and prove:
+
+- Two reductions of one term can be joined (`confluence`). A universe never
+  equals a function type, and equal function types have equal parts.
+- Replacing a variable by a term of its type keeps types (`typed_put_in`), and
+  so does reduction (`typed_pars`).
+- Every type is a member of a universe (`type_sort`), which is why the kernel
+  need not check a function's result type. A term has one type up to
+  reduction (`only_type`).
+- `infer` returns a type together with its derivation, so its answers are
+  correct by construction.
+- A closed term without a redex is no proof of falsity (`no_finished_proof`).
+
+`tests/proof/test_rules.py` states these claims again, changes seven rules or
+definitions and sees the proofs refused, and gives the same terms to `infer`
+and to the kernel that runs: every term of up to five symbols in three
+contexts and 4,500 larger ones, most with redexes. Both accept the same terms
+with the same types.
+
+What is not covered:
+
+- The kernel also equates a function with its expansion `x -> f(x)`. The
+  proved rules leave that out, and a test shows the difference.
+- Inductive families, case trees, the termination check, level parameters and
+  numerals have no proof yet.
+- That reduction of typed terms ends is not proved, so consistency is not
+  either: a proof of falsity would have to be a term that reduces for ever.
+- `kernel.py` and `machine.py` are compared with the proved checker by tests,
+  not by a proof about their source.
 
 ### The checker as a native program
 

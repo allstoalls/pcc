@@ -528,6 +528,49 @@ def test_rejects_a_case_that_cannot_happen(tmp_path):
     )
 
 
+INDEXED = """
+class Below[n: Nat, m: Nat](Data): pass
+
+@dataclass(frozen=True)
+class Bottom[m: Nat](Below[0, suc(m)]): pass
+
+@dataclass(frozen=True)
+class Up[n: Nat, m: Nat](Below[suc(n), suc(m)]):
+    rest: Below[n, m]
+"""
+
+
+def test_a_case_may_be_impossible_in_only_some_branches(tmp_path):
+    check(
+        tmp_path,
+        INDEXED
+        + """
+def wider[m: Nat](n: Nat, p: Below[n, m]) -> Below[n, suc(m)]:
+    match n, p:
+        case (0, Bottom()):
+            return Bottom()
+        case (_, Up(rest)):
+            return Up(wider(n - 1, rest))
+""",
+    )
+
+
+def test_rejects_a_case_that_is_impossible_in_every_branch(tmp_path):
+    rejects(
+        tmp_path,
+        INDEXED
+        + """
+def bad(n: Nat, p: Below[n, 1]) -> Nat:
+    match n, p:
+        case (0, Bottom()):
+            return 0
+        case (_, Up(Bottom())):
+            return 1
+""",
+        "case Bottom is impossible here",
+    )
+
+
 def test_rejects_a_loop(tmp_path):
     rejects(
         tmp_path,

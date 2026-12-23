@@ -2,7 +2,8 @@
 
 The kernel accepts three kinds of declaration and nothing else:
 
-* an inductive family with its constructors,
+* an inductive family with its constructors, or a group of families whose
+  constructors use each other,
 * a function given by a case tree, or a group of them that call each other,
 * (through the function form with arity zero) a constant.
 
@@ -599,18 +600,96 @@ class Kernel:
     # -- declarations: data --------------------------------------------------
 
     def add_data(self, name, nparams, type_term, constructors, nlevels=0):
-        """Declare an inductive family.
+        """Declare one inductive family; see :meth:`add_families`."""
+        self.add_families([(name, type_term, constructors)], nparams, nlevels)
 
-        ``type_term`` is ``Pi params. Pi indices. Sort n``.  Each constructor
-        is ``(name, type)`` with type ``Pi params. Pi args. D params indices``.
-        All of them share ``nlevels`` level parameters.
+    def add_families(self, families, nparams, nlevels=0):
+        """Declare inductive families whose constructors may use all of them.
+
+        Each is ``(name, type, constructors)`` with a type ``Pi params. Pi
+        indices. Sort n``.  Each constructor is ``(name, type)`` with type
+        ``Pi params. Pi args. D params indices``.  The group shares the
+        parameters, which each occurrence of a member repeats, and ``nlevels``
+        level parameters.  No type of a member may mention a member.
         """
         self._require_idle()
         _exact(nparams, int, "parameter count")
         _exact(nlevels, int, "level count")
-        type_term = read_term(type_term, nlevels)
-        constructors = tuple((cname, read_term(ctype, nlevels)) for cname, ctype in constructors)
-        self._fresh_name(name)
+        families = tuple(
+            (
+                name,
+                read_term(type_term, nlevels),
+                tuple((cname, read_term(ctype, nlevels)) for cname, ctype in constructors),
+            )
+            for name, type_term, constructors in families
+        )
+        names = [name for name, _, _ in families]
+        if not names or nparams < 0:
+            raise KernelError("a group needs a family and no negative parameter count")
+        seen = set()
+        for name, _, constructors in families:
+            for each in (name, *(cname for cname, _ in constructors)):
+                if each in seen:
+                    raise KernelError(f"{name}: duplicate name {each}")
+                self._fresh_name(each)
+                seen.add(each)
+        infos = []
+        contexts = []
+        for name, type_term, _ in families:
+            info, ctx = self._family_header(name, nparams, type_term, nlevels)
+            infos.append(info)
+            contexts.append(ctx)
+        machine = self.machine(Context())
+        for info, ctx in zip(infos, contexts):
+            for position in range(nparams):
+                if not machine.conv(ctx.types[position], contexts[0].types[position], position):
+                    raise KernelError(
+                        f"{info.name}: parameter {position} differs from that of {names[0]}"
+                    )
+        group = tuple(names)
+        added = []
+        try:
+            for info in infos:
+                self.sig.datas[info.name] = info
+            for info, (_, _, constructors) in zip(infos, families):
+                for cname, ctype in constructors:
+                    con = self._check_constructor(info, group, cname, ctype)
+                    self.sig.constructors[cname] = con
+                    added.append(cname)
+                info.constructors = tuple(cname for cname, _ in constructors)
+            # An occurrence of a member uses a parameter the way the whole
+            # group does, so a parameter is positive in all of them or in none.
+            positive = tuple(
+                not any(
+                    self._mentions(ctx, kind, position)
+                    for ctx in contexts
+                    for kind in ctx.types[position + 1 :]
+                )
+                and all(
+                    self._parameter_is_positive(info, group, cname, position)
+                    for info in infos
+                    for cname in info.constructors
+                )
+                for position in range(nparams)
+            )
+            for info in infos:
+                info.positive = positive
+                info.complete = True
+        except BaseException:
+            # Also on an interrupt: a family without its constructors would
+            # look empty.
+            for cname in added:
+                self.sig.constructors.pop(cname, None)
+            for name in names:
+                self.sig.datas.pop(name, None)
+            raise
+        self.accepted.append(group)
+
+    def _family_header(self, name, nparams, type_term, nlevels, provisional=False):
+        """Check a family's type; returns its record and its binders' context.
+
+        The universe of a ``provisional`` family may still be too small.
+        """
         self._closed_type(name, type_term)
         machine = self.machine(Context())
         ctx = Context()
@@ -618,47 +697,16 @@ class Kernel:
         level = self._family_level(name, type_term)
         count = 0
         while isinstance(telescope, VPi):
-            if count >= nparams and not level_at_most(
+            if not provisional and count >= nparams and not level_at_most(
                 self.sort_of_value(ctx, telescope.domain), level
             ):
                 raise KernelError(f"{name}: index {telescope.name} has a large type")
             ctx = ctx.extend(telescope.name, telescope.domain)
             telescope = machine.force(machine.apply_closure(telescope.closure, var(count)))
             count += 1
-        if count < nparams or nparams < 0:
+        if count < nparams:
             raise KernelError(f"{name}: fewer binders than declared parameters")
-        seen = set()
-        for cname, _ in constructors:
-            if cname in seen or cname == name:
-                raise KernelError(f"{name}: duplicate constructor {cname}")
-            self._fresh_name(cname)
-            seen.add(cname)
-        info = DataInfo(name, type_term, nparams, count - nparams, nlevels=nlevels)
-        self.sig.datas[name] = info
-        added = []
-        try:
-            for cname, ctype in constructors:
-                con = self._check_constructor(info, cname, ctype)
-                self.sig.constructors[cname] = con
-                added.append(cname)
-            info.constructors = tuple(added)
-            info.positive = tuple(
-                not any(self._mentions(ctx, kind, position) for kind in ctx.types[position + 1 :])
-                and all(
-                    self._parameter_is_positive(info, cname, position)
-                    for cname in info.constructors
-                )
-                for position in range(nparams)
-            )
-            info.complete = True
-        except BaseException:
-            # Also on an interrupt: a family without its constructors would
-            # look empty.
-            for cname, _ in constructors:
-                self.sig.constructors.pop(cname, None)
-            del self.sig.datas[name]
-            raise
-        self.accepted.append((name,))
+        return DataInfo(name, type_term, nparams, count - nparams, nlevels=nlevels), ctx
 
     def _family_level(self, name, type_term):
         """The ``n`` in a family's type ``Pi ... . Sort n``."""
@@ -672,14 +720,14 @@ class Kernel:
             raise KernelError(f"{name}: a data type must end in a universe")
         return telescope.level
 
-    def _parameter_is_positive(self, data, cname, position):
+    def _parameter_is_positive(self, data, group, cname, position):
         """Whether a constructor uses parameter ``position`` strictly positively."""
         machine = self.machine(Context())
         ctx = Context()
         telescope = machine.force(machine.evaluate(self.sig.constructors[cname].type, ()))
         while isinstance(telescope, VPi):
             if ctx.size >= data.nparams and not self._strictly_positive(
-                ctx, telescope.domain, position, data
+                ctx, telescope.domain, position, data, group
             ):
                 return False
             ctx = ctx.extend(telescope.name, telescope.domain)
@@ -688,7 +736,7 @@ class Kernel:
             self._mentions(ctx, index, position) for index in telescope.args[data.nparams :]
         )
 
-    def _check_constructor(self, data, cname, ctype):
+    def _check_constructor(self, data, group, cname, ctype):
         self._closed_type(cname, ctype)
         machine = self.machine(Context())
         ctx = Context()
@@ -707,7 +755,7 @@ class Kernel:
         while isinstance(mine, VPi):
             if not level_at_most(self.sort_of_value(ctx, mine.domain), family_level):
                 raise KernelError(f"{cname}: argument {mine.name} has a large type")
-            self._check_positive(ctx, data, cname, mine.domain)
+            self._check_positive(ctx, data, group, cname, mine.domain)
             ctx = ctx.extend(mine.name, mine.domain)
             mine = machine.force(machine.apply_closure(mine.closure, var(ctx.size - 1)))
             nargs += 1
@@ -721,30 +769,35 @@ class Kernel:
             if not machine.conv(mine.args[position], var(position), ctx.size):
                 raise KernelError(f"{cname}: result does not use the data parameters")
         for index in mine.args[data.nparams :]:
-            if mentions_const(machine.quote(index, ctx.size), data.name):
-                raise KernelError(f"{cname}: {data.name} occurs in its own index")
+            for member in group:
+                if mentions_const(machine.quote(index, ctx.size), member):
+                    raise KernelError(f"{cname}: {member} occurs in its own index")
         return ConInfo(cname, data.name, ctype, data.nparams, nargs, data.nlevels)
 
-    def _check_positive(self, ctx, data, cname, argument_type):
-        """Strict positivity of ``data`` in one constructor argument type."""
+    def _check_positive(self, ctx, data, group, cname, argument_type):
+        """Strict positivity of the ``group`` in one constructor argument type."""
         machine = self.machine(ctx)
         current = machine.force(argument_type)
         while isinstance(current, VPi):
-            if self._mentions(ctx, current.domain, data.name):
-                raise KernelError(f"{cname}: {data.name} occurs negatively")
+            for member in group:
+                if self._mentions(ctx, current.domain, member):
+                    raise KernelError(f"{cname}: {member} occurs negatively")
             ctx = ctx.extend(current.name, current.domain)
             current = machine.force(machine.apply_closure(current.closure, var(ctx.size - 1)))
-        if isinstance(current, VData) and current.name == data.name:
-            if len(current.args) != data.arity:
-                raise KernelError(f"{cname}: {data.name} is not fully applied")
+        if isinstance(current, VData) and current.name in group:
+            if len(current.args) != self.sig.datas[current.name].arity:
+                raise KernelError(f"{cname}: {current.name} is not fully applied")
             for position in range(data.nparams):
                 if not machine.conv(current.args[position], var(position), ctx.size):
                     raise KernelError(f"{cname}: recursive occurrence changes a parameter")
             for index in current.args[data.nparams :]:
-                if self._mentions(ctx, index, data.name):
-                    raise KernelError(f"{cname}: {data.name} occurs in its own index")
-        elif not self._strictly_positive(ctx, current, data.name, data):
-            raise KernelError(f"{cname}: {data.name} does not occur strictly positively")
+                for member in group:
+                    if self._mentions(ctx, index, member):
+                        raise KernelError(f"{cname}: {member} occurs in its own index")
+            return
+        for member in group:
+            if not self._strictly_positive(ctx, current, member, data, group):
+                raise KernelError(f"{cname}: {member} does not occur strictly positively")
 
     def _mentions(self, ctx, value, target):
         """Whether ``target``, a data type's name or a level, occurs in ``value``."""
@@ -753,13 +806,13 @@ class Kernel:
             return mentions_const(term, target)
         return target in free_levels(term, ctx.size)
 
-    def _strictly_positive(self, ctx, value, target, data):
+    def _strictly_positive(self, ctx, value, target, data, group):
         """Whether ``target`` occurs only strictly positively in the type ``value``.
 
-        ``target`` is the name of the family ``data`` being declared or the
-        level of one of its parameters.  ``data`` itself must keep its own
-        parameters, so an occurrence of it uses every parameter the way the
-        whole declaration does, which is what is being established.
+        ``target`` is the name of a family of the ``group`` being declared or
+        the level of a parameter of ``data``, one of them.  A member keeps the
+        group's parameters, so an occurrence of it uses every parameter the
+        way the whole declaration does, which is what is being established.
         """
         if not self._mentions(ctx, value, target):
             return True
@@ -770,7 +823,7 @@ class Kernel:
                 return False
             inner = ctx.extend(value.name, value.domain)
             codomain = machine.apply_closure(value.closure, var(ctx.size))
-            return self._strictly_positive(inner, codomain, target, data)
+            return self._strictly_positive(inner, codomain, target, data, group)
         if isinstance(value, VNeutral):
             return (
                 isinstance(value.head, HVar)
@@ -784,7 +837,7 @@ class Kernel:
             return False
         if any(self._mentions(ctx, index, target) for index in value.args[family.nparams :]):
             return False
-        if value.name == data.name:
+        if value.name in group:
             return all(
                 machine.conv(value.args[position], var(position), ctx.size)
                 for position in range(data.nparams)
@@ -794,13 +847,13 @@ class Kernel:
             argument = value.args[position]
             if self._mentions(ctx, argument, target) and not (
                 family.positive[position]
-                and self._positive_argument(ctx, argument, telescope.domain, target, data)
+                and self._positive_argument(ctx, argument, telescope.domain, target, data, group)
             ):
                 return False
             telescope = machine.force(machine.apply_closure(telescope.closure, argument))
         return True
 
-    def _positive_argument(self, ctx, argument, kind, target, data):
+    def _positive_argument(self, ctx, argument, kind, target, data, group):
         """Strict positivity of a type, or of a function that returns types."""
         machine = self.machine(ctx)
         kind = machine.force(kind)
@@ -811,7 +864,9 @@ class Kernel:
             ctx = ctx.extend(kind.name, kind.domain)
             argument = machine.apply(machine.force(argument), fresh)
             kind = machine.force(machine.apply_closure(kind.closure, fresh))
-        return isinstance(kind, VSort) and self._strictly_positive(ctx, argument, target, data)
+        return isinstance(kind, VSort) and self._strictly_positive(
+            ctx, argument, target, data, group
+        )
 
     # -- declarations: functions ---------------------------------------------
 
@@ -920,26 +975,22 @@ class Kernel:
         self.sig.accelerated[name] = operation
         return True
 
-    def open_data(self, name, type_term, nlevels=0):
-        """Make a family's name and type visible while its constructors are read.
+    def open_data(self, headers, nlevels=0):
+        """Make families' names and types visible while constructors are read.
 
-        The family has no constructors yet and nothing else can be declared.
-        Call :meth:`abort` and then :meth:`add_data` with the real declaration.
+        ``headers`` holds ``(name, type)`` for each.  The families have no
+        constructors yet and nothing else can be declared.  Call :meth:`abort`
+        and then :meth:`add_families` with the real declaration.
         """
         self._require_idle()
-        type_term = read_term(type_term, nlevels)
-        self._fresh_name(name)
-        self._closed_type(name, type_term)
-        machine = self.machine(Context())
-        telescope = machine.force(machine.evaluate(type_term, ()))
-        count = 0
-        while isinstance(telescope, VPi):
-            telescope = machine.force(machine.apply_closure(telescope.closure, var(count)))
-            count += 1
-        if not isinstance(telescope, VSort):
-            raise KernelError(f"{name}: a data type must end in a universe")
-        self.sig.datas[name] = DataInfo(name, type_term, 0, count, nlevels=nlevels)
-        self._pending = ("data", (name,))
+        headers = tuple((name, read_term(type_term, nlevels)) for name, type_term in headers)
+        infos = []
+        for name, type_term in headers:
+            self._fresh_name(name)
+            infos.append(self._family_header(name, 0, type_term, nlevels, True)[0])
+        for info in infos:
+            self.sig.datas[info.name] = info
+        self._pending = ("data", tuple(info.name for info in infos))
 
     def _check_tree(self, name, ctx, tree, goal, sites, params):
         """Check a case tree against ``goal``.

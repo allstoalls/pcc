@@ -78,7 +78,7 @@ _FRONTEND_IRRELEVANT_FILES = frozenset(MACHO_LINK_SOURCE_PATHS)
 # use and the translators that read its source. The compiler loads ``pcc.proof`` to
 # check a loop's certificate, and that proof imports none of them.
 _COLLECTOR_THEOREMS = (
-    "pcc/proof/collector_", "pcc/proof/memory.py", "pcc/proof/extract", "pcc/proof/world_", "pcc/proof/order",
+    "pcc/proof/collector_", "pcc/proof/memory.py", "pcc/proof/extract", "pcc/proof/world_", "pcc/proof/order", "pcc/proof/rules_",
 )
 
 

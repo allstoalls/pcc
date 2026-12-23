@@ -18,6 +18,8 @@ next number, counted separately from 0, and later lines use that number:
 (POSITION TYPE)...``                     variables whose types mention it
 ``data NAME LEVELS PARAMETERS TYPE       an inductive family
 (CONSTRUCTOR TYPE)...``
+``families LEVELS PARAMETERS (NAME        families whose constructors use each
+TYPE COUNT (CONSTRUCTOR TYPE)...)...``   other, with the number of constructors
 ``functions LEVELS                       functions that may call each other
 (NAME ARITY TYPE TREE)...``
 ``end COUNT``                            the number of declarations
@@ -103,6 +105,18 @@ class Writer:
             words += [self.name(cname), self.term(ctype)]
         return " ".join(words)
 
+    def families(self, nlevels, nparams, members):
+        """The line that declares a group: ``(name, type, constructors)`` each."""
+        if len(members) == 1:
+            name, type_term, constructors = members[0]
+            return self.data(name, nlevels, nparams, type_term, constructors)
+        words = ["families", str(nlevels), str(nparams)]
+        for name, type_term, constructors in members:
+            words += [self.name(name), self.term(type_term), str(len(constructors))]
+            for cname, ctype in constructors:
+                words += [self.name(cname), self.term(ctype)]
+        return " ".join(words)
+
     def functions(self, nlevels, members):
         """The line that declares functions: ``(name, arity, type, tree)`` each."""
         words = ["functions", str(nlevels)]
@@ -119,9 +133,15 @@ def certificate_lines(kernel):
     for names in kernel.accepted:
         first = names[0]
         if first in signature.datas:
-            data = signature.datas[first]
-            constructors = [(name, signature.constructors[name].type) for name in data.constructors]
-            line = writer.data(first, data.nlevels, data.nparams, data.type, constructors)
+            datas = [signature.datas[name] for name in names]
+            line = writer.families(
+                datas[0].nlevels,
+                datas[0].nparams,
+                [
+                    (data.name, data.type, [(name, signature.constructors[name].type) for name in data.constructors])
+                    for data in datas
+                ],
+            )
         else:
             infos = [signature.functions[name] for name in names]
             line = writer.functions(

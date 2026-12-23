@@ -150,7 +150,7 @@ def test_python_parser_still_changes_the_identity(tmp_path):
     assert before != after
 
 
-@pytest.mark.parametrize("name", ["collector_source", "memory", "extract", "extract_world", "world_source", "orders"])
+@pytest.mark.parametrize("name", ["collector_source", "memory", "extract", "extract_world", "world_source", "orders", "rules_typing"])
 def test_collector_theorems_do_not_change_the_identity(tmp_path, name):
     """The compiler's own certificates rest on other modules of the proof library."""
     base = {f"pcc/proof/{name}.py": "a = 1\n", "pcc/proof/kernel.py": "b = 1\n"}
@@ -165,5 +165,5 @@ def test_the_compiler_uses_no_collector_theorem():
     session = Session()
     session.load("pcc.proof.bounded_loop")
     assert "pcc.proof.bounded_loop" in session.modules
-    theorems = ("pcc.proof.collector_", "pcc.proof.memory", "pcc.proof.extract", "pcc.proof.world_", "pcc.proof.order")
+    theorems = ("pcc.proof.collector_", "pcc.proof.memory", "pcc.proof.extract", "pcc.proof.world_", "pcc.proof.order", "pcc.proof.rules_")
     assert not [name for name in session.modules if name.startswith(theorems)]

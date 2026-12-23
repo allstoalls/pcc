@@ -370,11 +370,20 @@ class Missing:
 
 
 @dataclass
+class _Fate:
+    """What became of one written case over all branches of its match."""
+
+    reached: bool = False
+    impossible: str = ""
+
+
+@dataclass
 class _Row:
     patterns: list
     body: tuple
     bindings: dict
     line: int
+    fate: _Fate
 
 
 class Elaborator:
@@ -496,15 +505,8 @@ class Elaborator:
             if isinstance(declaration, SImport):
                 self.import_names(declaration)
             elif isinstance(declaration, SData):
-                constructors = []
-                while (
-                    position < len(declarations)
-                    and isinstance(declarations[position], SCon)
-                    and self._family_of(declarations[position]) == declaration.name
-                ):
-                    constructors.append(declarations[position])
-                    position += 1
-                self.guarded(declaration.line, self.data, declaration, constructors)
+                families, position = self._families(declarations, position - 1)
+                self.guarded(declaration.line, self.data, families)
             elif isinstance(declaration, SCon):
                 self.fail(
                     declaration.line,
@@ -520,6 +522,33 @@ class Elaborator:
                 self.guarded(declaration.line, self.alias, declaration)
             else:
                 self.fail(getattr(declaration, "line", 0), "unknown declaration")
+
+    def _families(self, declarations, start):
+        """The families to declare together from ``start`` on, and what follows.
+
+        Families may use each other when their classes come first and all their
+        constructors follow.  A family whose own constructors follow it at
+        once, or that no later constructor builds, is declared alone.
+        """
+        stop = start
+        while stop < len(declarations) and isinstance(declarations[stop], SData):
+            stop += 1
+        heads = {declaration.name: (declaration, []) for declaration in declarations[start:stop]}
+        end = stop
+        while end < len(declarations) and isinstance(declarations[end], SCon):
+            family = self._family_of(declarations[end])
+            if family not in heads:
+                break
+            heads[family][1].append(declarations[end])
+            end += 1
+        run = list(heads.values())
+        built = [index for index, (_, constructors) in enumerate(run) if constructors]
+        if stop - start != len(run) or not built or built[0] == len(run) - 1:
+            # Without a constructor of an earlier class only the last has any.
+            return ([run[0]], end) if len(run) == 1 else ([(declarations[start], [])], start + 1)
+        if built[0] > 0:
+            return [run[0]], start + 1
+        return run, end
 
     def guarded(self, line, action, *args):
         try:
@@ -1605,10 +1634,13 @@ class Elaborator:
             columns.append(value)
         local = local.capture(node.subjects)
         rows = [
-            _Row([self.pattern(pattern) for pattern in case.patterns], case.body, {}, case.line)
+            _Row([self.pattern(pattern) for pattern in case.patterns], case.body, {}, case.line, _Fate())
             for case in node.cases
         ]
         tree = self.compile(local, columns, rows, goal, node.line)
+        for row in rows:
+            if row.fate.impossible and not row.fate.reached:
+                self.fail(row.line, f"case {row.fate.impossible} is impossible here; remove it")
         for term, motive, rebinds, _ in reversed(wrappers):
             tree = With(term, motive, tree, rebinds)
         return tree
@@ -1766,6 +1798,7 @@ class Elaborator:
                     bindings[pattern[1]] = columns[index]
             for name in bindings:
                 self._require_unbound(local, name, row.line)
+            row.fate.reached = True
             return self.body(local.bind(bindings), row.body, goal, row.line)
         column = columns[pick]
         machine = self.kernel.machine(local.ctx)
@@ -1797,17 +1830,15 @@ class Elaborator:
             )
         data = self.sig.datas[type_value.name]
         self._check_column(rows, pick, data, line)
-        named = set()
-        for candidate in rows:
-            pattern, _ = self._strip(candidate.patterns[pick], column, candidate.bindings)
-            if pattern[0] == "con":
-                named.add(pattern[1])
         branches = []
         for cname in data.constructors:
             status, refined, new_levels = self.kernel.split_branch(local.ctx, level, cname)
             if status == CLASH:
-                if cname in named:
-                    self.fail(line, f"case {self._short(cname)} is impossible here; remove it")
+                # Another branch may still reach the case, so match() decides.
+                for candidate in rows:
+                    pattern, _ = self._strip(candidate.patterns[pick], column, candidate.bindings)
+                    if pattern[0] == "con" and pattern[1] == cname:
+                        candidate.fate.impossible = self._short(cname)
                 continue
             if status == STUCK:
                 self.fail(
@@ -1863,6 +1894,7 @@ class Elaborator:
                     row.body,
                     bindings,
                     row.line,
+                    row.fate,
                 )
             )
         return result
@@ -2005,80 +2037,100 @@ class Elaborator:
         if self.module == self.session.prelude_module and name in OPERATOR_FUNCTIONS:
             self.session.operators[OPERATOR_FUNCTIONS[name]] = entry.name
 
-    def data(self, declaration, constructors):
-        self.reserve(declaration.name, declaration.line)
-        for constructor in constructors:
-            self.reserve(constructor.name, constructor.line)
-        tparams = self.level_parameters(declaration.tparams)
-        nlevels = len(self.level_names)
-        family_local, family_binders = self.telescope(Local(), tparams)
-        name = self.qualified(declaration.name)
-        flags = tuple(parameter.implicit for parameter in tparams)
-        provisional = Global("data", name, implicit=flags)
-        level = 0
+    def data(self, families):
+        """Declare families, each with its constructors, that may use each other."""
+        headers = []
+        for declaration, constructors in families:
+            for each in (declaration, *constructors):
+                self.reserve(each.name, each.line)
+            tparams = self.level_parameters(declaration.tparams)
+            nlevels = len(self.level_names)
+            local, binders = self.telescope(Local(), tparams)
+            name = self.qualified(declaration.name)
+            flags = tuple(parameter.implicit for parameter in tparams)
+            headers.append((Global("data", name, implicit=flags), local, binders, nlevels))
+        nlevels = headers[0][3]
+        for (declaration, _), header in zip(families, headers):
+            if header[3] != nlevels:
+                self.fail(
+                    declaration.line,
+                    f"{families[0][0].name} and {declaration.name} are declared together and need "
+                    f"the same number of level parameters",
+                )
+        levels = [0] * len(families)
         while True:
-            family_type = self._pis(family_binders, Sort(level))
-            needed, nparams, built, entries = self._constructors(
-                declaration, constructors, provisional, family_local, family_type, nlevels
-            )
-            if level_at_most(needed, level):
+            types = [self._pis(header[2], Sort(level)) for header, level in zip(headers, levels)]
+            needed, nparams, built = self._constructors(families, headers, types, nlevels)
+            if all(level_at_most(need, level) for need, level in zip(needed, levels)):
                 break
-            level = level_max(level, needed)
-        self.kernel.add_data(name, nparams, family_type, built, nlevels)
-        self.define(declaration.name, provisional, declaration.line)
-        self.declared(declaration.name, provisional)
-        for constructor, entry in entries:
-            self.define(constructor.name, entry, constructor.line)
-            self.session.fields[entry.name] = entry.explicit
-            self.declared(constructor.name, entry)
-        self.project(name, entries)
+            levels = [level_max(level, need) for level, need in zip(levels, needed)]
+        self.kernel.add_families(
+            [
+                (header[0].name, type_term, [(entry.name, ctype) for _, ctype, entry in constructors])
+                for header, type_term, constructors in zip(headers, types, built)
+            ],
+            nparams,
+            nlevels,
+        )
+        for (declaration, _), (provisional, *_) in zip(families, headers):
+            self.define(declaration.name, provisional, declaration.line)
+            self.declared(declaration.name, provisional)
+        for constructors in built:
+            for constructor, _, entry in constructors:
+                self.define(constructor.name, entry, constructor.line)
+                self.session.fields[entry.name] = entry.explicit
+                self.declared(constructor.name, entry)
+        for (provisional, *_), constructors in zip(headers, built):
+            self.project(provisional.name, [(constructor, entry) for constructor, _, entry in constructors])
 
-    def _constructors(
-        self, declaration, constructors, provisional, family_local, family_type, nlevels
-    ):
-        """Elaborate constructors while the family is visible without them.
+    def _constructors(self, families, headers, types, nlevels):
+        """Elaborate constructors while the families are visible without them.
 
-        Also returns the universe the family needs: the largest among those of
-        its indices and constructor arguments.  The real declaration comes
+        Also returns the universe each family needs: the largest among those
+        of its indices and constructor arguments.  The real declaration comes
         later and replaces the provisional one.
         """
-        name = provisional.name
-        arity = len(provisional.implicit)
-        self.kernel.open_data(name, family_type, nlevels)
-        self.define(declaration.name, provisional, declaration.line)
+        names = [header[0].name for header in headers]
+        self.kernel.open_data(list(zip(names, types)), nlevels)
+        shown = []
+        needed = []
         built = []
-        entries = []
         try:
+            for (declaration, _), (provisional, *_) in zip(families, headers):
+                self.define(declaration.name, provisional, declaration.line)
+                shown.append(declaration.name)
             drafts = [
-                self._constructor_draft(name, arity, constructor, nlevels)
-                for constructor in constructors
+                [
+                    self._constructor_draft(name, len(header[0].implicit), constructor, nlevels)
+                    for constructor in constructors
+                ]
+                for name, header, (_, constructors) in zip(names, headers, families)
             ]
-            nparams = self._parameter_count(name, arity, drafts)
-            ctx = family_local.ctx
-            needed = 0
-            for kind in ctx.types[nparams:]:
-                needed = level_max(needed, self.kernel.sort_of_value(ctx, kind))
-            for constructor, draft in zip(constructors, drafts):
-                needed = level_max(needed, self._argument_level(nparams, draft))
-                ctype, positions = self._constructor_type(name, nparams, constructor, draft, nlevels)
-                cname = self.qualified(constructor.name)
-                built.append((cname, ctype))
-                entries.append(
-                    (
-                        constructor,
-                        Global(
-                            "constructor",
-                            cname,
-                            positions=positions,
-                            leading=len(constructor.tparams) - nlevels,
-                            explicit=len(constructor.fields),
-                        ),
+            nparams = self._parameter_count(names, headers, drafts)
+            for name, header, (_, constructors), own in zip(names, headers, families, drafts):
+                ctx = header[1].ctx
+                need = 0
+                for kind in ctx.types[nparams:]:
+                    need = level_max(need, self.kernel.sort_of_value(ctx, kind))
+                entries = []
+                for constructor, draft in zip(constructors, own):
+                    need = level_max(need, self._argument_level(nparams, draft))
+                    ctype, positions = self._constructor_type(name, nparams, constructor, draft, nlevels)
+                    entry = Global(
+                        "constructor",
+                        self.qualified(constructor.name),
+                        positions=positions,
+                        leading=len(constructor.tparams) - nlevels,
+                        explicit=len(constructor.fields),
                     )
-                )
+                    entries.append((constructor, ctype, entry))
+                needed.append(need)
+                built.append(entries)
         finally:
-            del self.scope[declaration.name]
+            for name in shown:
+                del self.scope[name]
             self.kernel.abort()
-        return needed, nparams, built, entries
+        return needed, nparams, built
 
     def _argument_level(self, nparams, draft):
         """The largest universe among a constructor's non-parameter arguments."""
@@ -2196,18 +2248,27 @@ class Elaborator:
             self.fail(constructor.line, f"{constructor.name} must derive from its family applied to all its parameters")
         return local, implicit_binders, field_binders, result.args
 
-    def _parameter_count(self, family, arity, drafts):
-        """How many leading family positions are uniform parameters.
+    def _parameter_count(self, names, headers, drafts):
+        """How many leading positions of the families are uniform parameters.
 
-        A position is a parameter when every constructor returns the family at
-        a distinct type parameter of its own there, and every occurrence of
-        the family in that constructor's argument types uses the same one.
+        A position is a parameter when it has one type in all families, every
+        constructor returns its family at a distinct type parameter of its own
+        there, and every occurrence of a family in that constructor's argument
+        types uses the same one.
         """
-        count = arity
-        for local, implicit_binders, field_binders, result_args in drafts:
+        contexts = [header[1].ctx for header in headers]
+        machine = self.kernel.machine(contexts[0])
+        count = 0
+        while all(count < ctx.size for ctx in contexts) and all(
+            machine.conv(ctx.types[count], contexts[0].types[count], count) for ctx in contexts
+        ):
+            count += 1
+        for local, implicit_binders, field_binders, result_args in (
+            draft for own in drafts for draft in own
+        ):
             machine = self.kernel.machine(local.ctx)
             levels = []
-            for position in range(arity):
+            for position in range(count):
                 value = machine.force(result_args[position])
                 if not (
                     isinstance(value, VNeutral)
@@ -2218,16 +2279,17 @@ class Elaborator:
                 ):
                     break
                 levels.append(value.head.level)
-            count = min(count, len(levels))
+            count = len(levels)
             binders = implicit_binders + field_binders
             for depth, (_, binder_type) in enumerate(binders):
                 normal = machine.quote(machine.evaluate(binder_type, local.env[:depth]), depth)
-                for args, here in self._occurrences(normal, depth, family):
-                    for position in range(count):
-                        expected = Var(here - 1 - levels[position])
-                        if position >= len(args) or args[position] != expected:
-                            count = position
-                            break
+                for name in names:
+                    for args, here in self._occurrences(normal, depth, name):
+                        for position in range(count):
+                            expected = Var(here - 1 - levels[position])
+                            if position >= len(args) or args[position] != expected:
+                                count = position
+                                break
         return count
 
     @staticmethod

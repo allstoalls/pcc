@@ -9,7 +9,9 @@ The fragment:
 
 * ``from module import names``
 * ``class D[...](Data)`` declares an inductive family; the frozen dataclasses
-  that follow it and derive from ``D[...]`` are its constructors
+  that follow it and derive from ``D[...]`` are its constructors. Families
+  that use each other are written one after another, before the constructors
+  of all of them
 * ``def f[implicit...](explicit...) -> T`` whose body is built from
   ``return``, ``match``, ``if`` and local names ``x = value`` or ``x: T = value``
 * ``value.field`` for a family with one constructor

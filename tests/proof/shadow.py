@@ -54,7 +54,7 @@ class Shadow:
 def follow(monkeypatch):
     """Compare every verdict from here on; returns the shadows made."""
     shadows = {}
-    add_data, finish_functions = Kernel.add_data, Kernel.finish_functions
+    add_families, finish_functions = Kernel.add_families, Kernel.finish_functions
 
     def shadow(kernel):
         if kernel not in shadows:
@@ -82,14 +82,14 @@ def follow(monkeypatch):
         if refusal is not None:
             raise refusal
 
-    def shadowed_data(self, name, nparams, type_term, constructors, nlevels=0):
+    def shadowed_families(self, families, nparams, nlevels=0):
         if not self.idle:
-            return add_data(self, name, nparams, type_term, constructors, nlevels)
-        constructors = tuple(constructors)
+            return add_families(self, families, nparams, nlevels)
+        families = [(name, type_term, tuple(constructors)) for name, type_term, constructors in families]
         decide(
             self,
-            lambda: add_data(self, name, nparams, type_term, constructors, nlevels),
-            lambda writer: writer.data(name, nlevels, nparams, type_term, constructors),
+            lambda: add_families(self, families, nparams, nlevels),
+            lambda writer: writer.families(nlevels, nparams, families),
         )
 
     def shadowed_functions(self, bodies):
@@ -107,6 +107,6 @@ def follow(monkeypatch):
             ),
         )
 
-    monkeypatch.setattr(Kernel, "add_data", shadowed_data)
+    monkeypatch.setattr(Kernel, "add_families", shadowed_families)
     monkeypatch.setattr(Kernel, "finish_functions", shadowed_functions)
     return shadows
