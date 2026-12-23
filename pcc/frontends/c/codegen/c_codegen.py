@@ -1,4 +1,3 @@
-import logging
 import math
 import re
 import struct
@@ -104,7 +103,6 @@ from pcc.frontends.c.codegen.c_varargs import (
 )
 from pcc.frontends.c.ast import c_ast as c_ast
 
-_logger = logging.getLogger("pcc.frontends.c.codegen")
 
 struct_types = {}
 _LARGE_AGGREGATE_COPY_BYTES = 128
@@ -994,8 +992,8 @@ class CCodeGenerator(
                     ir_type = self._build_array_ir_type(ext.type, init_node=ext.init)
                 else:
                     ir_type = self._resolve_ast_type(ext.type)
-            except Exception as exc:
-                _logger.debug("skipping object type for %r: %s", ext.name, exc)
+            except Exception:
+                # A type this pass cannot resolve is reported where it is used.
                 continue
             existing_ir_type = merged_types.get(ext.name)
             if existing_ir_type is None:
@@ -1025,8 +1023,8 @@ class CCodeGenerator(
                     function_type, _ = self._build_future_funcdef_ir_type(ext)
                 else:
                     function_type, _ = self._build_function_ir_type(decl.type)
-            except Exception as exc:
-                _logger.debug("skipping function type for %r: %s", decl.name, exc)
+            except Exception:
+                # Likewise.
                 continue
             future_types[decl.name] = function_type
         self._future_file_scope_function_ir_types = future_types

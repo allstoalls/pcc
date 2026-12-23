@@ -1,0 +1,289 @@
+"""CPython's ipaddress, csv, queue and logging, compiled.
+
+The four modules are CPython 3.15's own files; ``_csv``, which CPython
+writes in C, is a Python port. Each program prints the same under CPython
+and compiled with pcc's self backend. The port is also compared with
+CPython's ``_csv`` directly, over random dialects, lines and rows.
+"""
+from __future__ import annotations
+
+import _csv as reference
+import importlib.util
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
+
+_PROGRAMS = {
+    "ipaddress": r'''
+import ipaddress as ip
+for text in ("127.0.0.1", "10.1.2.3", "8.8.8.8", "::1", "2001:db8::ff00:42:8329", "::ffff:1.2.3.4"):
+    a = ip.ip_address(text)
+    print(a, repr(a), a.version, int(a), a.packed, a.exploded, a.reverse_pointer)
+    print(a.is_private, a.is_private, a.is_global, a.is_loopback, a.is_link_local, a.is_multicast, a.is_reserved)
+print(ip.ip_address("fe80::1%en0"), ip.ip_address("fe80::1%en0").scope_id)
+n = ip.ip_network("192.168.0.0/22")
+print(n, n.num_addresses, n.netmask, n.hostmask, n.broadcast_address, n.with_netmask, ip.ip_address("192.168.3.9") in n)
+print(list(n.subnets(new_prefix=24)), n.supernet(), list(ip.ip_network("10.0.0.0/30").hosts()))
+print(list(ip.collapse_addresses([ip.ip_network("10.0.0.0/25"), ip.ip_network("10.0.0.128/25")])))
+print(list(ip.summarize_address_range(ip.ip_address("10.0.0.1"), ip.ip_address("10.0.0.6"))))
+i = ip.ip_interface("10.0.0.5/8")
+print(i, i.network, i.ip, hash(i) == hash(ip.ip_interface("10.0.0.5/8")))
+print(sorted([ip.ip_address("10.0.0.2"), ip.ip_address("10.0.0.1")]), ip.ip_address("1.1.1.1") + 3)
+for bad in ("256.1.1.1", "1.2.3", "10.0.0.1/8", ":::", "abc", "1.2.3.04"):
+    for make in (ip.ip_address, ip.ip_network):
+        try: print(make(bad))
+        except ValueError as e: print(type(e).__name__, e)
+try: ip.ip_address("1.1.1.1") < ip.ip_address("::1")
+except TypeError as e: print(e)
+''',
+    "csv": r'''
+import csv, io
+print(list(csv.reader(['a,"b ""q""",c\r\n', '1,,"x\n', 'y"\r\n'])))
+out = io.StringIO()
+w = csv.writer(out)
+print(w.writerow(["a", 1, 2.5, None, 'he said "hi"', "x,y", "two\nlines"]))
+w.writerows([[1, 2], ["", ""], [""]])
+print(repr(out.getvalue()))
+out = io.StringIO()
+d = csv.DictWriter(out, fieldnames=["name", "n"], dialect="unix")
+d.writeheader(); d.writerow({"name": "é", "n": 3})
+print(repr(out.getvalue()))
+for row in csv.DictReader(io.StringIO(out.getvalue())): print(row)
+print(list(csv.reader(["1,'a',", "2.5,'b',''"], quotechar="'", quoting=csv.QUOTE_NONNUMERIC)))
+for kw in ({"delimiter": "ab"}, {"quoting": 9}, {"quotechar": None, "quoting": 1}, {"dialect": "nope"}, {"delimiter": "\n"}):
+    try: csv.reader([], **kw)
+    except (TypeError, ValueError, csv.Error) as e: print(type(e).__name__, e)
+try: csv.writer(io.StringIO(), quoting=csv.QUOTE_NONE).writerow(["a,b"])
+except csv.Error as e: print(e)
+try: csv.reader([]).dialect.delimiter = "x"
+except AttributeError: print("read only")
+print(csv.Sniffer().sniff("a;b;c\n1;2;3\n").delimiter, csv.list_dialects(), csv.field_size_limit())
+class Semi(csv.Dialect):
+    delimiter = ";"; quotechar = "'"; lineterminator = "\n"; quoting = csv.QUOTE_ALL
+csv.register_dialect("semi", Semi, strict=True)
+print(csv.get_dialect("semi").strict, next(csv.reader(["'a';b"], "semi")))
+print(type(csv.reader([])), csv.reader([]).line_num)
+''',
+    "queue": r'''
+import queue, threading
+q = queue.Queue(2)
+q.put(1); q.put(2)
+print(q.full(), q.qsize())
+for call in (lambda: q.put_nowait(3), lambda: q.put(3, timeout=0.01)):
+    try: call()
+    except queue.Full as e: print("Full", type(e).__module__)
+print(q.get(), q.get_nowait(), q.empty())
+try: q.get(timeout=0.01)
+except queue.Empty as e: print("Empty", type(e).__module__)
+p = queue.PriorityQueue()
+for item in (3, 1, 2): p.put(item)
+print([p.get() for _ in range(3)])
+l = queue.LifoQueue(); l.put(1); l.put(2); print(l.get())
+s = queue.SimpleQueue(); s.put("x"); print(s.get(), s.empty())
+work, done = queue.Queue(), []
+def run():
+    while True:
+        item = work.get()
+        if item is None:
+            work.task_done()
+            return
+        done.append(item * item)
+        work.task_done()
+t = threading.Thread(target=run)
+t.start()
+for n in range(5): work.put(n)
+work.put(None)
+work.join(); t.join()
+print(done)
+q = queue.Queue(); q.put(1); q.shutdown()
+print(q.get())
+try: q.get()
+except queue.ShutDown: print("shut down")
+''',
+    "logging": r'''
+import io, logging, logging.handlers, os, queue, sys, tempfile
+stream = io.StringIO()
+logger = logging.getLogger("app.net")
+logger.setLevel(logging.INFO)
+handler = logging.StreamHandler(stream)
+handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(funcName)s:%(filename)s:%(lineno)d:%(message)s"))
+logger.addHandler(handler)
+logger.propagate = False
+def work():
+    logger.info("hello %s %d", "x", 3)
+    logger.debug("hidden")
+    logger.warning("%(k)s", {"k": "mapped"})
+    logger.log(35, "custom", extra={"who": "me"})
+work()
+try: 1 / 0
+except ZeroDivisionError: logger.exception("failed")
+text = stream.getvalue()
+print(text.splitlines()[:4], "ZeroDivisionError: division by zero" in text, "Traceback" in text)
+print(logger, logger.parent, logger.getEffectiveLevel(), logger.isEnabledFor(10), logging.getLevelName(35), logging.getLevelNamesMapping()["WARN"])
+child = logger.getChild("tcp")
+class Only(logging.Filter):
+    def filter(self, record): return record.args == (1,)
+stream.truncate(0); stream.seek(0)
+handler.addFilter(Only())
+handler.setFormatter(logging.Formatter("{message}|{who}", style="{", defaults={"who": "nobody"}))
+child.error("a %d", 1); child.error("b %d", 2)
+print(stream.getvalue(), end="")
+adapter = logging.LoggerAdapter(logger, {"who": "adapter"})
+adapter.error("c %d", 1)
+print(stream.getvalue(), end="")
+with tempfile.TemporaryDirectory() as folder:
+    path = os.path.join(folder, "log.txt")
+    rotating = logging.handlers.RotatingFileHandler(path, maxBytes=40, backupCount=2)
+    rolled = logging.getLogger("rolled"); rolled.propagate = False; rolled.addHandler(rotating)
+    for n in range(8): rolled.error("line number %d", n)
+    rotating.close()
+    print(sorted(os.listdir(folder)), open(path).read())
+records = queue.Queue()
+sender = logging.getLogger("queued"); sender.propagate = False
+sender.addHandler(logging.handlers.QueueHandler(records))
+sender.error("over %s", "there")
+print(records.get().getMessage())
+memory = logging.handlers.MemoryHandler(10, target=logging.StreamHandler(sys.stdout))
+sender.addHandler(memory); sender.warning("kept"); memory.flush()
+logging.basicConfig(stream=sys.stdout, level=logging.DEBUG, format="%(levelname)-8s %(message)s")
+logging.debug("root"); logging.critical("bad"); logging.disable(logging.ERROR); logging.error("no")
+logging.disable(logging.NOTSET)
+record = logging.makeLogRecord({"msg": "made %s", "args": ("up",), "levelno": 20})
+print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").formatTime(record)[:2])
+''',
+}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", sorted(_PROGRAMS))
+def test_library_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / (name + "_program.py")
+    source.write_text(_PROGRAMS[name], encoding="utf-8")
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert expected.returncode == 0, expected.stderr
+    binary = tmp_path / (name + "_program")
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
+
+
+def _port():
+    spec = importlib.util.spec_from_file_location("pcc_csv_port", _STDLIB / "_csv.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _error(error):
+    return type(error).__name__, str(error)
+
+
+def _read(module, lines, options):
+    try:
+        rows = module.reader(lines, **options)
+    except Exception as error:
+        return _error(error)
+    out = []
+    while len(out) < 10:
+        try:
+            out.append((next(rows), rows.line_num))
+        except StopIteration:
+            break
+        except Exception as error:
+            out.append((_error(error), rows.line_num))
+    return out
+
+
+def _write(module, rows, options):
+    written = []
+
+    class Sink:
+        def write(self, text):
+            written.append(text)
+            return len(text)
+
+    try:
+        writer = module.writer(Sink(), **options)
+    except Exception as error:
+        return _error(error)
+    results = []
+    for row in rows:
+        try:
+            results.append(writer.writerow(row))
+        except Exception as error:
+            results.append(_error(error))
+    return results, written
+
+
+def test_csv_port_matches_the_c_module():
+    port = _port()
+    pick = random.Random(20261223)
+    alphabet = ",; \"'\\a1.\n\r\t\xe9|"
+
+    def text(limit):
+        return "".join(pick.choice(alphabet) for _ in range(pick.randrange(limit)))
+
+    choices = {
+        "delimiter": (",", ";", " ", "a", "\t", '"'),
+        "quotechar": ('"', "'", None, " ", "1"),
+        "escapechar": ("\\", None, "a", " ", "'"),
+        "doublequote": (True, False),
+        "quoting": (0, 1, 2, 3, 4, 5),
+        "skipinitialspace": (True, False),
+        "strict": (True, False),
+        "lineterminator": ("\n", "", "!", "ab", "1\n"),
+    }
+    values = ("", None, 1, 2.5, True, 1j, b"x", [])
+    saved = reference.field_size_limit()
+    try:
+        for _ in range(4000):
+            options = {name: pick.choice(values_) for name, values_ in choices.items() if pick.random() < 0.45}
+            limit = pick.choice((saved, saved, 3, 0))
+            reference.field_size_limit(limit)
+            port.field_size_limit(limit)
+            lines = [text(9) + pick.choice(("", "\n", "\r\n")) for _ in range(pick.randrange(4))]
+            assert repr(_read(port, lines, options)) == repr(_read(reference, lines, options)), (options, lines)
+            rows = [[pick.choice(values + (text(5), text(5))) for _ in range(pick.randrange(4))]
+                    for _ in range(pick.randrange(4))] + pick.choice(([], [3], [None]))
+            assert repr(_write(port, rows, options)) == repr(_write(reference, rows, options)), (options, rows)
+    finally:
+        reference.field_size_limit(saved)
+
+
+def test_csv_port_reader_refuses_reentry():
+    port = _port()
+
+    class Lines:
+        rows = None
+        count = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            self.count += 1
+            if self.count == 1:
+                next(self.rows)
+            return "a,b"
+
+    lines = Lines()
+    lines.rows = port.reader(lines)
+    with pytest.raises(port.Error, match="iterator has already advanced the reader"):
+        next(lines.rows)
+    for kind in (port.Reader, port.Writer):
+        with pytest.raises(TypeError, match="cannot create '_csv"):
+            kind()
+
+
+@pytest.mark.parametrize("name", ("ipaddress.py", "queue.py", "csv.py", "logging/__init__.py", "logging/handlers.py"))
+def test_copied_modules_are_cpythons(name):
+    """The README's digest is the copied file's, so an edit here is seen."""
+    import hashlib
+
+    readme = (_STDLIB / (name.split("/")[0].removesuffix(".py") + ".README.md")).read_text(encoding="utf-8")
+    assert hashlib.sha256((_STDLIB / name).read_bytes()).hexdigest() in readme
