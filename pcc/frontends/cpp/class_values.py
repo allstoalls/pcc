@@ -71,6 +71,16 @@ def available(parser, dtype):
 
 def same_class_value(parser, expression, dtype):
     """The C value that copy-initializes a `dtype` object, or None."""
+    value = _same_class(parser, expression, dtype)
+    if value is not None and (expression.lvalue or expression.xvalue_object is not None or expression.assignment_result):
+        # A constructor such as `template<class U> T(U &&)` can fit the operand better than the implicit copy.
+        from pcc.frontends.cpp.implicit_members import copying_constructors
+        if copying_constructors(parser, dtype, expression, expression.node.coord) is not None:
+            return None
+    return value
+
+
+def _same_class(parser, expression, dtype):
     if (not is_class_type(expression.dtype) or unqualified(expression.dtype) is not unqualified(dtype)
             or not available(parser, dtype)):
         return None
@@ -540,7 +550,7 @@ def assign(parser, lhs, rhs, coord):
         from pcc.frontends.cpp.references import xvalue
         return through_temporary(parser, rhs, coord, lambda held: assign(
             parser, lhs, held if rhs.assignment_result else xvalue(held, coord), coord))
-    value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
+    value = _same_class(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
     if value is None and is_class_type(lhs.dtype) and is_class_type(rhs.dtype):
         value = _memory_operand(parser, rhs, unqualified(lhs.dtype), coord)
     if value is None and is_class_type(lhs.dtype):

@@ -558,8 +558,11 @@ assigned value to its class ([over.match.copy]).
 
 A constructor can be a template that its class defines
 (`constructor_templates.py`). Initialization deduces its arguments, also from a
-function name or a closure, and it is never a copy constructor. A definition
-outside the class is diagnosed
+function name or a closure, and it is never a copy constructor. It can still fit
+an object of the class better than the implicit copy, as `T(U &&)` fits one that
+is not const. Where such a template would initialize a by-value argument, a
+result or a capture, and where a definition is outside the class, the use is
+diagnosed
 ([tests](../tests/cpp/test_cpp_constructor_templates.py)).
 
 A namespace object of a class with constructors or a destructor is constructed

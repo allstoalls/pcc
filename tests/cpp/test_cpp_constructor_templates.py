@@ -3,7 +3,8 @@
 N4659 [temp.mem], [temp.deduct.call], [class.copy.ctor]/5, [class.conv.ctor].
 Initialization deduces the arguments. A specialization converts values as any
 constructor does, and is never a copy constructor
-(`constructor_templates.py`).
+(`constructor_templates.py`). It can still fit an object of the class better
+than the implicit copy, as `T(U &&)` does for one that is not const.
 """
 import pytest
 
@@ -158,6 +159,43 @@ int cpp_test_entry() {
   return trace;
 }
 '''),
+    ('a-better-fit-than-the-implicit-copy', 259246, '''
+struct Kept {
+  int a;
+  Kept(int x) : a(x) {}
+  template <class V> Kept(V &&) : a(20) {}
+};
+template <class T> struct Any {
+  int a;
+  Any(T &&) : a(1) {}
+  template <class V> Any(V &&) : a(2) {}
+};
+struct Ended {
+  int a;
+  Ended(int x) : a(x) {}
+  template <class V> Ended(V &&) : a(30) {}
+  ~Ended() {}
+};
+struct Holder { Kept k; Holder(Kept &r) : k(r) {} Holder(const Kept &r, int) : k(r) {} };
+int cpp_test_entry() {
+  int trace = 0;
+  auto note = [&](int value) { trace = (trace * 31 + value) % 1000003; };
+  Kept k(3);
+  const Kept c(4);
+  Kept direct(k), copied = k, listed{k}, fixed(c), moved(static_cast<Kept &&>(k)), made = Kept(5), assigned(6);
+  assigned = k;
+  Kept &r = k;
+  note(direct.a); note(copied.a); note(listed.a); note(fixed.a); note(moved.a); note(made.a); note(assigned.a);
+  note(Kept(r).a); note(Holder(k).k.a); note(Holder(k, 0).k.a);
+  Any<int> x(5), lvalue(x), rvalue(static_cast<Any<int> &&>(x));
+  note(x.a); note(lvalue.a); note(rvalue.a);
+  Ended e(7);
+  const Ended f(8);
+  Ended from_lvalue(e), from_const(f), from_rvalue(static_cast<Ended &&>(e));
+  note(from_lvalue.a); note(from_const.a); note(from_rvalue.a);
+  return trace;
+}
+'''),
 ]
 INVALID = [
     ('struct A{template<class T>A(T)=delete;A(int){}};int main(){A a(1);A b(2.0);return 0;}', 'cpp.use-of-deleted-function'),
@@ -169,6 +207,9 @@ INVALID = [
 # Valid C++17 that stays diagnosed.
 GAPS = [
     ('struct A{int v;template<class T>A(T x);};template<class T>A::A(T x):v(x){}int main(){A a(3);return a.v-3;}', 'cpp.unsupported.member-templates'),
+    ('struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};int f(A a){return a.v;}int main(){A a(3);return f(a)-20;}', 'cpp.unsupported.class-value-abi'),
+    ('struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};A f(A&a){return a;}int main(){A a(3);return f(a).v-20;}', 'cpp.unsupported.class-conversions'),
+    ('struct A{int v;A(int x):v(x){}template<class T>A(T&&):v(20){}};int main(){A a(3);auto f=[a]{return a.v;};return f()-20;}', 'cpp.unsupported.class-conversions'),
 ]
 
 

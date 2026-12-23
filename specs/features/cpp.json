@@ -1982,7 +1982,7 @@
         "temp",
         "special"
       ],
-      "scope": "Deduction from each kind of initialization, conversion and base or member initializer, also from function names and closures, deleted and explicit templates, and the rule that a template is never a copy constructor. Not definitions outside the class. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Deduction from each kind of initialization, conversion and base or member initializer, also from function names and closures, deleted and explicit templates, and the rule that a template is never a copy constructor but can fit an object of the class better than the implicit copy. Not definitions outside the class, nor by-value arguments, results and captures that such a template would initialize. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_constructor_templates.py"
       ],
@@ -1990,19 +1990,27 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fe6d297b6980fa931c68834a536bc62d3f54ee38cc0cc955057a01d9eae6ad6b",
+        "source_revision": "sha256:eeeeea042daa0d3137886479d20ab11df4ede31cf9096c8fcca29e397d9b63a4",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_temporaries.py",
-            "sha256": "c079115c545d67f40ae263bc73eb3f03bbc00e2b758a9866073f31a6dd831a1b"
+            "sha256": "46dc5c695eafd9099d7a0ff300b2fbe80b6a25e293666aad5fa69f951592c7cf"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "313bbddde988a6efc32b9c3a34b20090ef738bff0a94fb48b50808c655e3af2a"
           },
           {
             "path": "pcc/frontends/cpp/constructor_templates.py",
-            "sha256": "a64331c883c94d175890826102ad40e29069a9d3635d088fdfb2ed85857185c5"
+            "sha256": "979642d9d92cc6709531a360def4e6cc18b563655bded6459fb2359ed7a17440"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "e37a8a27b0a2ee8b3dfacb615f516199d6246a8f484783d3c5249c68130b989f"
+            "sha256": "4012943312ce9fb9ae5623700e1d1d3ac27088be1504bb73269cbc019d13338d"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "d261ebc019e8e42927c8c1645ba2e90408490e44f40e0fb54096e7937f858761"
           }
         ]
       }
