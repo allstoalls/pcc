@@ -29,6 +29,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "collections_abc_mixins",
     "coroutine_conditions_and_close",
     "dict_subclass_order",
+    "dir_of_objects",
     "generator_assigned_results",
     "generator_loop_ownership",
     "generator_saved_bindings",

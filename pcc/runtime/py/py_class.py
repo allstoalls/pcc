@@ -12763,7 +12763,9 @@ def _dir_add_keys(slots, tokens, class_body: int) -> int:
             return -1
         # The compiler keeps the type's qualified name in its own dictionary.
         # CPython consumes that class-body entry into the type descriptor.
-        if class_body == 0 or _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0:
+        # A dict subclass instance keeps its items under a private name.
+        if ((class_body == 0 and _special_name_equal(load_ptr(key, 0), cstr("\x00pcc.dict.items"), 15) == 0)
+                or (class_body != 0 and _special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0)):
             py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE),
                         load_ptr(key, 0), global_load_ptr("py_None"))
         _special_drop(slots, tokens, _DIR_KEY)
@@ -12836,23 +12838,135 @@ def _dir_declared_slots(slots, tokens) -> int:
     return 0
 
 
+def _dir_type_names(type_name):
+    """CPython 3.15 vars(T) for a builtin type outside _builtin_type_names, by
+    name, or NULL."""
+    if _names_contain(cstr(' int '), type_name) != 0:
+        return cstr(' __abs__ __add__ __and__ __bool__ __ceil__ __divmod__ __doc__ __eq__ __float__ __floor__ __floordiv__ __format__ __ge__ __getnewargs__ __gt__ __hash__ __index__ __int__ __invert__ __le__ __lshift__ __lt__ __mod__ __mul__ __ne__ __neg__ __new__ __or__ __pos__ __pow__ __radd__ __rand__ __rdivmod__ __repr__ __rfloordiv__ __rlshift__ __rmod__ __rmul__ __ror__ __round__ __rpow__ __rrshift__ __rshift__ __rsub__ __rtruediv__ __rxor__ __sizeof__ __sub__ __truediv__ __trunc__ __xor__ as_integer_ratio bit_count bit_length conjugate denominator from_bytes imag is_integer numerator real to_bytes ')
+    if _names_contain(cstr(' float '), type_name) != 0:
+        return cstr(' __abs__ __add__ __bool__ __ceil__ __divmod__ __doc__ __eq__ __float__ __floor__ __floordiv__ __format__ __ge__ __getformat__ __getnewargs__ __gt__ __hash__ __int__ __le__ __lt__ __mod__ __mul__ __ne__ __neg__ __new__ __pos__ __pow__ __radd__ __rdivmod__ __repr__ __rfloordiv__ __rmod__ __rmul__ __round__ __rpow__ __rsub__ __rtruediv__ __sub__ __truediv__ __trunc__ as_integer_ratio conjugate from_number fromhex hex imag is_integer real ')
+    if _names_contain(cstr(' complex '), type_name) != 0:
+        return cstr(' __abs__ __add__ __bool__ __complex__ __doc__ __eq__ __format__ __ge__ __getnewargs__ __gt__ __hash__ __le__ __lt__ __mul__ __ne__ __neg__ __new__ __pos__ __pow__ __radd__ __repr__ __rmul__ __rpow__ __rsub__ __rtruediv__ __sub__ __truediv__ conjugate from_number imag real ')
+    if _names_contain(cstr(' bool '), type_name) != 0:
+        return cstr(' __and__ __doc__ __invert__ __new__ __or__ __rand__ __repr__ __ror__ __rxor__ __xor__ ')
+    if _names_contain(cstr(' range '), type_name) != 0:
+        return cstr(' __bool__ __contains__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __reduce__ __repr__ __reversed__ count index start step stop ')
+    if _names_contain(cstr(' slice '), type_name) != 0:
+        return cstr(' __class_getitem__ __doc__ __eq__ __ge__ __gt__ __hash__ __le__ __lt__ __ne__ __new__ __reduce__ __repr__ indices start step stop ')
+    if _names_contain(cstr(' NoneType '), type_name) != 0:
+        return cstr(' __bool__ __doc__ __eq__ __ge__ __gt__ __hash__ __le__ __lt__ __ne__ __new__ __repr__ ')
+    if _names_contain(cstr(' ellipsis '), type_name) != 0:
+        return cstr(' __doc__ __new__ __reduce__ __repr__ ')
+    if _names_contain(cstr(' NotImplementedType '), type_name) != 0:
+        return cstr(' __bool__ __doc__ __new__ __reduce__ __repr__ ')
+    if _names_contain(cstr(' function '), type_name) != 0:
+        return cstr(' __annotate__ __annotations__ __builtins__ __call__ __closure__ __code__ __defaults__ __dict__ __doc__ __get__ __globals__ __kwdefaults__ __module__ __name__ __new__ __qualname__ __repr__ __type_params__ ')
+    if _names_contain(cstr(' builtin_function_or_method '), type_name) != 0:
+        return cstr(' __call__ __doc__ __eq__ __ge__ __gt__ __hash__ __le__ __lt__ __module__ __name__ __ne__ __qualname__ __reduce__ __repr__ __self__ __text_signature__ ')
+    if _names_contain(cstr(' method '), type_name) != 0:
+        return cstr(' __call__ __doc__ __eq__ __func__ __ge__ __get__ __getattribute__ __gt__ __hash__ __le__ __lt__ __ne__ __new__ __reduce__ __repr__ __self__ ')
+    if _names_contain(cstr(' generator '), type_name) != 0:
+        return cstr(' __class_getitem__ __del__ __doc__ __iter__ __name__ __next__ __qualname__ __repr__ __sizeof__ close gi_code gi_frame gi_running gi_state gi_suspended gi_yieldfrom send throw ')
+    if _names_contain(cstr(' coroutine '), type_name) != 0:
+        return cstr(' __await__ __class_getitem__ __del__ __doc__ __name__ __qualname__ __repr__ __sizeof__ close cr_await cr_code cr_frame cr_origin cr_running cr_state cr_suspended send throw ')
+    if _names_contain(cstr(' property '), type_name) != 0:
+        return cstr(' __delete__ __doc__ __get__ __init__ __isabstractmethod__ __name__ __new__ __set__ __set_name__ deleter fdel fget fset getter setter ')
+    if _names_contain(cstr(' staticmethod '), type_name) != 0:
+        return cstr(' __annotate__ __annotations__ __call__ __class_getitem__ __dict__ __doc__ __func__ __get__ __init__ __isabstractmethod__ __new__ __repr__ __wrapped__ ')
+    if _names_contain(cstr(' classmethod '), type_name) != 0:
+        return cstr(' __annotate__ __annotations__ __class_getitem__ __dict__ __doc__ __func__ __get__ __init__ __isabstractmethod__ __new__ __repr__ __wrapped__ ')
+    if _names_contain(cstr(' super '), type_name) != 0:
+        return cstr(' __doc__ __get__ __getattribute__ __init__ __new__ __repr__ __self__ __self_class__ __thisclass__ ')
+    if _names_contain(cstr(' type '), type_name) != 0:
+        return cstr(' __abstractmethods__ __annotate__ __annotations__ __base__ __bases__ __basicsize__ __call__ __delattr__ __dict__ __dictoffset__ __dir__ __doc__ __flags__ __getattribute__ __init__ __instancecheck__ __itemsize__ __module__ __mro__ __name__ __new__ __or__ __prepare__ __qualname__ __repr__ __ror__ __setattr__ __sizeof__ __subclasscheck__ __subclasses__ __text_signature__ __type_params__ __weakrefoffset__ mro ')
+    if _names_contain(cstr(' map zip '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __new__ __next__ __reduce__ __setstate__ ')
+    if _names_contain(cstr(' filter '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __new__ __next__ __reduce__ ')
+    if _names_contain(cstr(' enumerate '), type_name) != 0:
+        return cstr(' __class_getitem__ __doc__ __iter__ __new__ __next__ __reduce__ ')
+    if _names_contain(cstr(' reversed '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __length_hint__ __new__ __next__ __reduce__ __setstate__ ')
+    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __length_hint__ __next__ __reduce__ __setstate__ ')
+    if _names_contain(cstr(' memory_iterator '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __next__ ')
+    if _names_contain(cstr(' dict_keyiterator dict_valueiterator dict_itemiterator dict_reversekeyiterator dict_reversevalueiterator dict_reverseitemiterator set_iterator '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __length_hint__ __next__ __reduce__ ')
+    if _names_contain(cstr(' callable_iterator '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __next__ __reduce__ ')
+    if _names_contain(cstr(' dict_keys dict_items '), type_name) != 0:
+        return cstr(' __and__ __contains__ __doc__ __eq__ __ge__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __or__ __rand__ __repr__ __reversed__ __ror__ __rsub__ __rxor__ __sub__ __xor__ isdisjoint mapping ')
+    if _names_contain(cstr(' dict_values '), type_name) != 0:
+        return cstr(' __doc__ __iter__ __len__ __repr__ __reversed__ mapping ')
+    if _names_contain(cstr(' mappingproxy '), type_name) != 0:
+        return cstr(' __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __ior__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __str__ copy get items keys values ')
+    if _names_contain(cstr(' cell '), type_name) != 0:
+        return cstr(' __doc__ __eq__ __ge__ __gt__ __hash__ __le__ __lt__ __ne__ __new__ __repr__ cell_contents ')
+    return null()
+
+
+def _dir_add_table(slots, tokens, table) -> int:
+    """Add the names of a space-delimited table."""
+    start: int = 1
+    while load_i8(table, start) != 0:
+        length: int = 0
+        while load_i8(table, start + length) != 32:
+            length = length + 1
+        if _dir_add_name(slots, tokens, ptr_add(table, start), length) != 0:
+            return -1
+        start = start + length + 1
+    return 0
+
+
+def _dir_has_weakref(cls) -> int:
+    """Whether a class statement adds ``__weakref__`` for its instances: not
+    below a type of variable size or one with a weak-reference list."""
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
+        if (tag == PY_TYPE_INT or tag == PY_TYPE_TUPLE or tag == PY_TYPE_BYTES or tag == PY_TYPE_SET
+                or tag == -6 or tag == PY_TYPE_CLASS):
+            return 0
+        index = index + 1
+    return 1
+
+
+def _dir_add_layout_names(slots, tokens) -> int:
+    """Add the descriptors a class statement without ``__slots__`` makes."""
+    if _dir_add_name(slots, tokens, cstr("__dict__"), 8) != 0:
+        return -1
+    if _dir_has_weakref(load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)) == 0:
+        return 0
+    return _dir_add_name(slots, tokens, cstr("__weakref__"), 11)
+
+
 def _dir_class_body(slots, tokens) -> int:
     base = load_ptr(slots, _DIR_BASE * C_POINTER_SIZE)
     if ptr_eq(base, global_load_ptr("py_object_root_cache")) != 0:
         return 0
-    builtin: int = py_builtin_type_class_tag(base)
-    if (builtin != -2 and builtin != PY_TYPE_MEMORYVIEW
-            and builtin != PY_TYPE_BYTES and builtin != PY_TYPE_BYTEARRAY):
-        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+    builtin: int = load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL
+    if builtin != 0:
+        # bytes, bytearray and memoryview keep all their members in their
+        # namespaces; the other builtin types keep part of theirs elsewhere.
+        table = _builtin_base_names(base)
+        if ptr_is_null(table) != 0:
+            table = _dir_type_names(load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+        if ptr_is_null(table) == 0:
+            return _dir_add_table(slots, tokens, table)
     if _special_copy(slots, tokens, _DIR_ATTRIBUTES,
                      ptr_add(base, PYCLASSOBJECT_ATTRS_OFFSET), 0) != 0:
         return -1
     attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(attrs, 0)) != 0:
-        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+        if builtin != 0:
+            return 0
+        return _dir_add_layout_names(slots, tokens)
     if _dir_add_keys(slots, tokens, 1) != 0:
         return -1
-    if builtin != -2:
+    if builtin != 0:
         _special_drop(slots, tokens, _DIR_ATTRIBUTES)
         return 0
     key = ptr_add(slots, _DIR_KEY * C_POINTER_SIZE)
@@ -12865,9 +12979,7 @@ def _dir_class_body(slots, tokens) -> int:
         return -1
     _special_drop(slots, tokens, _DIR_KEY)
     if ptr_is_null(load_ptr(declared, 0)) != 0:
-        if _dir_add_name(slots, tokens, cstr("__dict__"), 8) != 0:
-            return -1
-        if _dir_add_name(slots, tokens, cstr("__weakref__"), 11) != 0:
+        if _dir_add_layout_names(slots, tokens) != 0:
             return -1
     else:
         # A slot is a descriptor even when it has never held a value. An
@@ -12891,26 +13003,13 @@ def _dir_default_names(slots, tokens) -> int:
     elif _ptr_is_class(receiver):
         if _special_copy(slots, tokens, _DIR_CLASS, source, 0) != 0:
             return -1
-    elif (is_tagged_int(receiver) == 0
-            and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_MEMORYVIEW):
-        store_ptr(slots, _DIR_CLASS * C_POINTER_SIZE, py_number_type_new(PY_TYPE_MEMORYVIEW))
-        if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
-            return -1
-    elif (is_tagged_int(receiver) == 0
-            and (load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES
-                 or load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTEARRAY)):
-        store_ptr(slots, _DIR_CLASS * C_POINTER_SIZE,
-                  py_bytes_type_new(load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)))
-        if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
-            return -1
     else:
-        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+        store_ptr(slots, _DIR_CLASS * C_POINTER_SIZE, py_type_builtin(receiver))
+        if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
+            return -1
     cls_slot = ptr_add(slots, _DIR_CLASS * C_POINTER_SIZE)
-    cls = load_ptr(cls_slot, 0)
-    if (ptr_is_null(cls) != 0 or (
-            ptr_is_null(pcc_gc_load_ptr(cls, ptr_add(cls, PYCLASSOBJECT_ATTRS_OFFSET))) != 0
-            and ptr_eq(cls, global_load_ptr("py_object_root_cache")) == 0)):
-        return _special_error(cstr("native default dir requires complete class and builtin namespaces"))
+    if not _ptr_is_class(load_ptr(cls_slot, 0)):
+        return _special_error(cstr("dir() does not support objects of C extension types"))
     namespace = ptr_add(slots, _DIR_NAMESPACE * C_POINTER_SIZE)
     store_ptr(namespace, 0, py_dict_new())
     if _dir_adopt(slots, tokens, _DIR_NAMESPACE) != 0:
@@ -12932,7 +13031,7 @@ def _dir_default_names(slots, tokens) -> int:
             return -1
         _special_drop(slots, tokens, _DIR_BASE)
         index = index + 1
-    if instance:
+    if not _ptr_is_class(load_ptr(source, 0)):
         attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
         store_ptr(attrs, 0, py_obj_getattr_with_default(
             load_ptr(source, 0), global_load_ptr("py_None"), cstr("__dict__")))
@@ -16311,29 +16410,12 @@ def _adapter_iter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 
 def _builtin_member(inst, cls, code: int):
-    """The member _builtin_member_code chose, a NEW reference, or NULL with
-    an AttributeError for a missing __dict__."""
+    """The member _builtin_member_code chose, a NEW reference, or NULL
+    without an exception for the __dict__ that is not there."""
     if code == 1:
         return _slice_indices_method(inst)
     if code == 4:
-        message = stack_alloc(96)
-        at: int = 0
-        store_i8(message, 0, 39)
-        at = 1
-        name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-        index: int = 0
-        while load_i8(name, index) != 0 and index < 48:
-            store_i8(message, at, load_i8(name, index))
-            at = at + 1
-            index = index + 1
-        tail = cstr("' object has no attribute '__dict__'")
-        index = 0
-        while load_i8(tail, index) != 0:
-            store_i8(message, at, load_i8(tail, index))
-            at = at + 1
-            index = index + 1
-        store_i8(message, at, 0)
-        py_raise_owned(py_exc_new(6, message))
+        # An ordinary miss: getattr() may have a default for it.
         return null()
     captures = _object_member_captures(cstr("self"))
     if ptr_is_null(captures) != 0:

@@ -396,9 +396,10 @@ are supported.
 The native `dir` regression in `tests/python/test_native_class_method_namespace.py`
 compares ordinary classes, instances, inherited methods, declared slots, dictionary
 mutations and an explicit `object.__dir__` call with CPython. PEP 562 module
-hooks and custom methods have separate tests. Default reflection on incomplete
-builtin namespaces remains `explicitly_unimplemented` with the diagnostic
-`native default dir requires complete class and builtin namespaces`.
+hooks and custom methods have separate tests. `tests/fixtures/native/dir_of_objects.py`
+compares builtin values, builtin types and classes below them. Objects of C
+extension types remain `explicitly_unimplemented` with the diagnostic
+`dir() does not support objects of C extension types`.
 Frame-local `dir()` and a full descriptor view of `vars(cls)` remain separate gaps.
 
 Scope:
