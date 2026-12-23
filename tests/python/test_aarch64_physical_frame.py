@@ -243,6 +243,7 @@ def test_emission_failure_restores_nominal_layout(monkeypatch):
 
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin" and platform.machine() == "arm64")
+@pytest.mark.usefixtures("precise_stackmap_tables")
 def test_owned_native_root_reload_survives_compaction(tmp_path):
     from pcc.backend.macho_exec import link_executable
     from pcc.backend.owned_object_emit import emit_owned_object

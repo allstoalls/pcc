@@ -361,13 +361,13 @@ def test_original_failure_program_preserves_reference_and_ir_root_contract():
         stack, live = list(incoming), set(scoped)
         for line in blocks[name].splitlines():
             # LIFO frames enter and leave through the plain or the mapped entry
-            # and nest; function-scoped frames (pcc_gc_frame_enter_mapped) are
+            # and nest; function-scoped frames (pcc_gc_frame_enter) are
             # a set, entered at function entry and left at its exits. Either
             # form may be the thread-local (_local) entry.
             entered = re.search(r'@pcc_gc_frame_enter_lifo(?:_local)?(?:_mapped)?\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
             left = re.search(r'@pcc_gc_frame_leave_lifo(?:_local)?(?:_mapped)?\(ptr (%[\w.$]+)\)', line)
-            opened = re.search(r'@pcc_gc_frame_enter(?:_local)?_mapped\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
-            closed = re.search(r'@pcc_gc_frame_leave(?:_local)?_mapped\(ptr (%[\w.$]+)\)', line)
+            opened = re.search(r'@pcc_gc_frame_enter(?:_local)?(?:_mapped)?\(ptr [^,]+, ptr (%[\w.$]+)\)', line)
+            closed = re.search(r'@pcc_gc_frame_leave(?:_local)?(?:_mapped)?\(ptr (%[\w.$]+)\)', line)
             if entered:
                 root = canonical_pointer(entered[1], aliases)
                 assert root not in stack

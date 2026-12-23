@@ -214,7 +214,7 @@ def test_stack_frames_use_the_mapped_frame_entries_where_tables_publish(tmp_path
     from pcc.backend.precise_stackmap import precise_stackmap_target_publishes_tables
     from pcc.frontends.python.pipeline import compile_python
 
-    monkeypatch.delenv("PCC_PRECISE_STACKMAP_TABLES", raising=False)
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
     src = tmp_path / "frames.py"
     src.write_text(
         "def pair(n):\n"
@@ -244,7 +244,7 @@ def test_main_publishes_the_table_before_any_frame_enters(tmp_path, monkeypatch)
 
     if not precise_stackmap_target_publishes_tables(None):
         pytest.fail("this host links no published stack-map table; run on a Darwin host")
-    monkeypatch.delenv("PCC_PRECISE_STACKMAP_TABLES", raising=False)
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")
     src = tmp_path / "prog.py"
     src.write_text("value = [1, 2]\nprint(len(value))\n", encoding="utf-8")
     out = tmp_path / "prog.ll"

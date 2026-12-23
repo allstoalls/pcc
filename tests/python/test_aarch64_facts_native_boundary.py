@@ -178,7 +178,7 @@ def test_current_guarded_suites_type_and_prune_in_real_native_ir(monkeypatch):
     from pcc.frontends.python.type_infer import infer_module
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     # This AArch64 Darwin boundary uses the ordinary application defaults,
-    # including thread gates and mapped roots, independent of the test host.
+    # including thread gates and registered roots, independent of the test host.
     monkeypatch.delenv("PCC_IMPLICIT_THREAD_SAFEPOINTS", raising=False)
     monkeypatch.delenv("PCC_PRECISE_STACKMAP_TABLES", raising=False)
     source = SOURCE.read_text()
@@ -210,8 +210,8 @@ def test_current_guarded_suites_type_and_prune_in_real_native_ir(monkeypatch):
     assert match is not None
     body = result[match.start():].split("\n}\n", 1)[0]
     assert "call void () @pcc_thread_safepoint_gate()" in body
-    assert "@pcc_gc_frame_enter_local_mapped(" in body
-    assert "@pcc_gc_frame_leave_local_mapped(" in body
+    assert "@pcc_gc_frame_enter_local(" in body
+    assert "@pcc_gc_frame_leave_local(" in body
     _assert_native_observer_pruned(body)
 
 

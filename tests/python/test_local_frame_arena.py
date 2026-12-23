@@ -217,18 +217,19 @@ def test_checked_raw_adapter_pair_is_not_unconditional_stackmap_protocol():
         assert classify_call_flags(symbol,False,False)&CALL_FLAG_FRAME_PROTOCOL==0
 
 
-@pytest.mark.parametrize(('target_triple', 'suffix'), [
-    ('x86_64-unknown-linux-gnu', '_local'),
-    ('arm64-apple-darwin', '_local_mapped'),
-], ids=['linux-x64', 'darwin-arm64'])
+@pytest.mark.parametrize(('target_triple', 'tables', 'suffix'), [
+    ('x86_64-unknown-linux-gnu', '', '_local'),
+    ('arm64-apple-darwin', '', '_local'),
+    ('arm64-apple-darwin', '1', '_local_mapped'),
+], ids=['linux-x64', 'darwin-arm64', 'darwin-arm64-tables'])
 def test_real_library_frontend_selects_local_frame_scope(
-    tmp_path, monkeypatch, target_triple, suffix,
+    tmp_path, monkeypatch, target_triple, tables, suffix,
 ):
     from pcc.frontends.python.pipeline import compile_python
 
-    # Test the target's default protocol, independent of the test host and
-    # environment override. This is IR cross-generation, not Darwin execution.
-    monkeypatch.delenv('PCC_PRECISE_STACKMAP_TABLES', raising=False)
+    # Test the target's protocol, independent of the test host. This is IR
+    # cross-generation, not Darwin execution.
+    monkeypatch.setenv('PCC_PRECISE_STACKMAP_TABLES', tables)
     source = tmp_path / 'private_scope.py'
     source.write_text('def keep(value: list) -> list:\n    result = [value]\n    return result\n')
     output = source.with_suffix('.ll')

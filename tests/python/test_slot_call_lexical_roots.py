@@ -20,13 +20,10 @@ def _emit(source, name="lexical"):
 
 
 def test_explicit_linux_target_keeps_registered_frames_on_a_darwin_host(monkeypatch):
-    from pcc.backend.precise_stackmap import precise_stackmap_tables_enabled
     from pcc.frontends.python import pipeline_targets
 
     monkeypatch.delenv("PCC_PRECISE_STACKMAP_TABLES", raising=False)
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
-    assert precise_stackmap_tables_enabled() is True
-    assert precise_stackmap_tables_enabled("x86_64-unknown-linux-gnu") is False
     codegen, text = _emit("def probe(f, x):\n    return f(x)\n")
     calls = [line for line in text.splitlines() if "call " in line]
     assert any("@pcc_gc_frame_enter_lifo_local(" in line for line in calls)

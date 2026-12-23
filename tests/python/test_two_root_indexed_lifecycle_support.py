@@ -30,7 +30,8 @@ _HELPER = "py_cleanup_two_roots_preserving_exception"
 
 
 def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
-            landing_before=False, preliminary=False, spare_payload=False, fault=None):
+            landing_before=False, preliminary=False, spare_payload=False,
+            registered=True, fault=None):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
@@ -76,8 +77,10 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
     map_ptr = builder.bitcast(mapping, ptr, name="map.ptr")
     roots = [builder.bitcast(first, ptr, name="first.ptr"),
              builder.bitcast(second, ptr, name="second.ptr")]
-    builder.call(enter, [map_ptr, roots[0]])
-    builder.call(enter, [map_ptr, roots[1]])
+    if registered:
+        builder.call(enter, [map_ptr, roots[0]])
+    if registered or fault == "half_registered":
+        builder.call(enter, [map_ptr, roots[1]])
     if fault == "duplicate_enter":
         builder.call(enter, [map_ptr, roots[0]])
     if fault == "edge_on_fail":
@@ -98,8 +101,9 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
             builder.position_at_end(continuation)
         saved = builder.block
         builder.position_at_end(early)
-        builder.call(leave, [roots[1]])
-        builder.call(leave, [roots[0]])
+        if registered:
+            builder.call(leave, [roots[1]])
+            builder.call(leave, [roots[0]])
         builder.branch(done)
         builder.position_at_end(saved)
     flag = builder.call(error, [], name="error.flag")
@@ -116,14 +120,16 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
     else:
         builder.cbranch(condition, target, success)
     builder.position_at_end(success)
-    builder.call(leave, [roots[1]])
-    builder.call(leave, [roots[0]])
+    if registered:
+        builder.call(leave, [roots[1]])
+        builder.call(leave, [roots[0]])
     builder.branch(done)
     builder.position_at_end(cleanup)
     cleanup_roots = roots if fault != "aliased_roots" else [roots[0], roots[0]]
     if fault == "helper_after_leave":
-        builder.call(leave, [roots[1]])
-        builder.call(leave, [roots[0]])
+        if registered:
+            builder.call(leave, [roots[1]])
+            builder.call(leave, [roots[0]])
     builder.call(helper, cleanup_roots)
     if fault == "duplicate_helper":
         builder.call(helper, cleanup_roots)
@@ -132,7 +138,7 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
         arguments = [roots[0]] if fault == "tls_bypass" else [roots[0], null]
         bypass = declaration(name, void, [ptr] * len(arguments))
         builder.call(bypass, arguments)
-    if fault != "helper_after_leave":
+    if registered and fault != "helper_after_leave" or fault == "leave_only":
         order = roots if fault == "forward_leaves" else roots[::-1]
         for root in order:
             builder.call(wrong_leave if fault == "leave_abi" else leave, [root])
@@ -175,15 +181,20 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
         carets.initializer = ir.Constant(carets_type, [
             ir.Constant(i64, 0x0002_0004_0016), ir.Constant(i64, 0x0002_0004_000e),
         ])
-        append = declaration("py_exc_append_frame_indexed", void, [ptr] * 6 + [i32])
+        site_type = ir.LiteralStructType([ptr] * 5)
+        site = ir.GlobalVariable(module, site_type, name="traceback.site")
+        site.linkage = "internal"
+        site.global_constant = True
+        site.initializer = ir.Constant(site_type, [
+            null, null, ir.Constant(ptr, lines), ir.Constant(ptr, sources), ir.Constant(ptr, carets),
+        ])
+        append = declaration("py_exc_append_current_frame", void, [ptr, i32])
         builder.position_at_end(landing_block)
         index = builder.load(payload_slot, name="payload.value")
-        lines_ptr = builder.bitcast(lines, ptr, name="lines.ptr")
-        sources_ptr = builder.bitcast(sources, ptr, name="sources.ptr")
-        carets_ptr = builder.bitcast(carets, ptr, name="carets.ptr")
+        site_ptr = builder.bitcast(site, ptr, name="site.ptr")
         if fault == "constant_index":
             index = ir.Constant(i32, 0)
-        builder.call(append, [null, null, null, lines_ptr, sources_ptr, carets_ptr, index])
+        builder.call(append, [site_ptr, index])
         builder.branch(cleanup if landing_before else done)
     builder.position_at_end(done)
     builder.ret(ir.Constant(i64, 0))
@@ -244,6 +255,23 @@ def test_real_typed_roots_and_exact_pending_route(tmp_path, monkeypatch, inline,
     assert_indexed_compiler_two_root_error_edge([raw])
     assert hashlib.sha256(raw).hexdigest() == before
     assert _raw(tmp_path, module, "live-after-proof") == raw
+
+
+@pytest.mark.parametrize("inline", [False, True])
+@pytest.mark.parametrize("landing", [False, True])
+def test_unregistered_roots_are_released_by_the_helper_alone(tmp_path, monkeypatch, inline, landing):
+    module = _module(monkeypatch, inline=inline or landing, landing=landing, registered=False)
+    assert_indexed_compiler_two_root_error_edge([_raw(tmp_path, module)])
+
+
+@pytest.mark.parametrize("fault", [
+    "half_registered", "leave_only", "aliased_roots", "duplicate_helper",
+    "tls_bypass", "store_bypass", "diversion",
+])
+def test_unregistered_roots_reject_partial_registration(monkeypatch, fault):
+    module = _module(monkeypatch, registered=False, fault=fault)
+    with pytest.raises(AssertionError):
+        _assert_probe(_Graph(module, module.functions[0]))
 
 
 @pytest.mark.parametrize("landing_before", [False, True])

@@ -8819,6 +8819,7 @@ no:
     assert _fold_cset_zero_branch(direct) == [*direct[:3], "  b.ge L_main_no"]
 
 
+@pytest.mark.usefixtures("precise_stackmap_tables")
 def test_self_backend_aarch64_forwards_one_intervening_stack_store_load(monkeypatch):
     # The anchor case needs the call result spilled to its slot, which only the
     # block-local allocator does; the default keeps it in a register.

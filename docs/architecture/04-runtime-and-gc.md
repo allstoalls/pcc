@@ -95,6 +95,10 @@ The Linux native lifecycle control does not force a live in-flight handoff.
 
 There is no selection. Every program runs collector 0, reference counting
 with the cycle collector, and the runtime no longer reads `PCC_GC_BACKEND`.
+It never reads a stack frame: a local keeps its object alive through the
+object's count, and no object moves. Compiled code therefore registers no frame
+when it is emitted directly, and an object carries a precise stack-map table
+only with `PCC_PRECISE_STACKMAP_TABLES=1`.
 The descriptions of GC1-GC4 below record the removed tracing and relocating
 collectors. Each one's reference implementation is kept under
 `docs/refs_docs/` (`cpython_gc.c`, `lua_lgc.c`, `lua_manual_5.4.html`,
