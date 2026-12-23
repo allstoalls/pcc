@@ -83,7 +83,7 @@ OBJDIR_PY    = build_py
 # Runtime modules under py/ that use the managed object model.
 PY_MODULES = py_cleanup_runtime py_file_lock py_tuple py_tuple_slice py_obj_stubs py_exc_tls py_exc_objects py_exc_match py_exc_table py_exc_traceback py_obj_gc py_gc_telemetry py_gc_backend py_set py_os_env py_os_system py_os_path py_os_substrate py_process py_process_substrate py_process_timeout py_print_sys py_print_fmt py_format_runtime py_obj py_obj_dealloc py_dict py_list py_list_native_entry py_list_set_slice py_typed_containers py_dataclass py_dict_view py_iter py_gen py_coroutine py_context_runtime py_call_splat_runtime py_module_attrs_runtime py_compiled_module_runtime py_dlpack_runtime py_runtime_log py_json_runtime py_pickle_copy_runtime py_protocol_runtime py_extension_loader_runtime py_hash_runtime py_http_runtime py_asyncio_io_runtime freestanding_io_waitset py_func py_dunder py_weakref py_file py_threading py_class py_obj_ops_dispatch py_obj_ops_slice py_obj_ops_set_slice py_obj_ops_mod py_obj_ops_compare py_str py_str_accessors py_str_slice py_int_core py_int_decimal py_int_shift py_int_bitwise py_int_addsub py_int_mul py_int_bigint_pow py_int_ops py_int py_int_parse py_int_convert py_int_bigint_convert py_substrate
 PY_MODULES += py_tempfile py_os_mkdir py_os_walk
-PY_MODULES += py_recursion_runtime
+PY_MODULES += py_recursion_runtime py_signal_runtime
 PY_MODULES += py_binary_repeat_runtime
 PY_MODULES += py_bytes_members py_number_members py_memoryview_runtime
 PY_MODULES += py_abc_runtime py_match_runtime
@@ -101,6 +101,7 @@ FREESTANDING_PY_MODULES += freestanding_class_namespace
 FREESTANDING_PY_MODULES += freestanding_sre_engine
 FREESTANDING_PY_MODULES += freestanding_sequence_snapshot
 FREESTANDING_PY_MODULES += freestanding_gateway_control
+FREESTANDING_PY_MODULES += freestanding_signal_flags
 FREESTANDING_PY_MODULES += freestanding_time_calendar
 FREESTANDING_PY_MODULES += freestanding_runtime_traps
 FREESTANDING_PY_MODULES += freestanding_gc_deferred_free

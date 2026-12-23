@@ -89,6 +89,7 @@ def _runtime_signatures_part_0():
     ),
     "pcc_gc_register_precise_stackmap_table": (_VOID, [_PTR], False),
     "pcc_gc_safepoint": (_VOID, [], False),
+    "py_signal_poll": (_I64, [], False),
     "pcc_gc_collect": (_I64, [_I32], False),
     "pcc_gc_pin": (_VOID, [_PYOBJ], False),
     "pcc_gc_unpin": (_VOID, [_PYOBJ], False),

@@ -553,7 +553,7 @@ def _part_45(out):
 
 def _part_46(out):
     _append_method(out, '_emit_thread_safepoint', (('self', 'pos', False),))
-    _append_method(out, '_emit_application_safepoint', (('self', 'pos', False),))
+    _append_method(out, '_emit_application_safepoint', (('self', 'pos', False), ('runs_signal_handlers', 'pos', True)))
     _append_method(out, '_instrument_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('qualname', 'pos', True), ('module_frame', 'pos', True)))
     _append_method(out, '_pooled_cstr_ptr', (('self', 'pos', False), ('payload', 'pos', False), ('prefix', 'pos', True)))
     _append_method(out, '_zero_of', (('self', 'pos', False), ('ir_ty', 'pos', False)))

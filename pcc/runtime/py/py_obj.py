@@ -1838,7 +1838,11 @@ def _gc_maybe_auto_collect() -> None:
     if pcc_thread_no_park_depth() != 0 or pcc_py_gc_minor_graph_lock_depth() != 0:
         return
     pending = global_addr("pcc_gc_backend4_auto_step_pending")
-    if atomic_rmw_i32("xchg", pending, 0, 0, "acq_rel") == 0:
+    requested: int = atomic_rmw_i32("xchg", pending, 0, 0, "acq_rel")
+    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
+        # Bit 1 sends loops here while a signal waits for the main thread.
+        atomic_rmw_i32("or", pending, 0, 2, "release")
+    if (requested & 1) == 0:
         return
     # A full collection of the fused collector runs in bounded stops or on
     # its collector thread (freestanding_gc_backend0_incremental.py). Every

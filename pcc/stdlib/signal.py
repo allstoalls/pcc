@@ -1,40 +1,37 @@
-"""POSIX signal constants and reporting for pcc-native build tools.
+"""Signal numbers, names and Python signal handlers.
 
-Meson imports :mod:`signal` both for process-result formatting and for optional
-interactive/test-runner handlers.  Numeric signal metadata, ``Signals`` name
-lookup, ``valid_signals`` and ``strsignal`` are owned here without libpython or
-a host interpreter.  Native default/ignore dispositions are safely queried
-and installed with ``sigaction``.  Installing a Python callable is a different
-runtime contract: pcc does not yet have an async-signal-safe Python callback
-trampoline, so callable handlers fail closed instead of pretending they were
-registered.
+The operating system's handler only records an arrival
+(``pcc/runtime/py/freestanding_signal_flags.py``). The main thread runs the
+Python handler at the next function entry, loop back edge or return from an
+interruptible wait, as CPython runs it between bytecode instructions.
+
+Importing this module gives SIGINT the handler that raises
+KeyboardInterrupt. In a program that never imports it, Ctrl-C ends the
+process, where CPython would raise KeyboardInterrupt. ``asyncio`` imports it.
+
+Not provided: ``pthread_kill``, ``pthread_sigmask``, ``sigpending`` and
+``sigwait`` raise NotImplementedError, and ``setitimer`` and
+``siginterrupt`` are missing. Waiting for a child process or a lock is not
+interrupted; the handler runs when the wait ends.
 """
 from __future__ import annotations
 
+import os
 import sys
 
-from pcc.extern import c_int, c_int64, c_ptr, c_uint32, extern, c_obj, c_rawptr
-from pcc.unsafe import (
-    free,
-    int_to_ptr,
-    load_ptr,
-    malloc,
-    memset,
-    null,
-    ptr_add,
-    ptr_is_null,
-    ptr_to_int,
-    store_ptr,
-)
+from pcc.extern import c_int, c_int64, c_uint32, c_void, extern, c_obj
 
 
-_strsignal: "extern" = extern("strsignal", (c_int,), c_rawptr)
-_strlen: "extern" = extern("strlen", (c_ptr,), c_int64)
-_py_str_new: "extern" = extern("py_str_new", (c_ptr, c_int64), c_obj)
-_raise_signal: "extern" = extern("raise", (c_int,), c_int)
+_signal_disposition: "extern" = extern("pcc_signal_disposition", (c_int64,), c_int64)
+_signal_set_disposition: "extern" = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
+_signal_swap_wakeup_fd: "extern" = extern("pcc_signal_swap_wakeup_fd", (c_int64,), c_int64)
+_signal_arrive: "extern" = extern("pcc_signal_arrive", (c_int64,), c_void)
+_signal_on_main_thread: "extern" = extern("py_signal_on_main_thread", (), c_int64)
+_signal_set_deliver: "extern" = extern("py_signal_set_deliver", (c_obj,), c_void)
+_signal_set_interrupt_raises: "extern" = extern("py_signal_set_interrupt_raises", (c_int64,), c_void)
+_errno_get: "extern" = extern("pcc_errno_get", (), c_int)
+_sleep_interruptible: "extern" = extern("pcc_platform_sleep_interruptible_ns", (c_int64,), c_int64)
 _alarm: "extern" = extern("alarm", (c_uint32,), c_uint32)
-_sigaction: "extern" = extern("sigaction", (c_int, c_ptr, c_ptr), c_int)
-_sigemptyset: "extern" = extern("sigemptyset", (c_ptr,), c_int)
 
 
 SIG_DFL = 0
@@ -95,10 +92,13 @@ elif sys.platform.startswith("linux"):
     SIGRTMIN = 34
     SIGRTMAX = 64
     NSIG = 65
+elif sys.platform == "win32":
+    SIGBREAK = 21
+    CTRL_C_EVENT = 0
+    CTRL_BREAK_EVENT = 1
+    NSIG = 23
 else:
-    raise NotImplementedError(
-        "pcc.stdlib.signal currently owns only Darwin and Linux ABIs"
-    )
+    raise NotImplementedError("signal has no numbers for " + sys.platform)
 
 
 def _signal_name(number):
@@ -202,6 +202,8 @@ class Signals:
 
 def valid_signals():
     values = set()
+    if sys.platform == "win32":
+        return {SIGINT, SIGILL, SIGFPE, SIGSEGV, SIGTERM, SIGBREAK, SIGABRT}
     if sys.platform.startswith("darwin"):
         number = 1
         while number < NSIG:
@@ -219,79 +221,197 @@ def valid_signals():
     return values
 
 
+_DESCRIPTIONS = {
+    "SIGHUP": "Hangup",
+    "SIGINT": "Interrupt",
+    "SIGQUIT": "Quit",
+    "SIGILL": "Illegal instruction",
+    "SIGTRAP": "Trace/breakpoint trap",
+    "SIGABRT": "Aborted",
+    "SIGBUS": "Bus error",
+    "SIGFPE": "Floating point exception",
+    "SIGKILL": "Killed",
+    "SIGUSR1": "User defined signal 1",
+    "SIGSEGV": "Segmentation fault",
+    "SIGUSR2": "User defined signal 2",
+    "SIGPIPE": "Broken pipe",
+    "SIGALRM": "Alarm clock",
+    "SIGTERM": "Terminated",
+    "SIGSTKFLT": "Stack fault",
+    "SIGCHLD": "Child exited",
+    "SIGCONT": "Continued",
+    "SIGSTOP": "Stopped (signal)",
+    "SIGTSTP": "Stopped",
+    "SIGTTIN": "Stopped (tty input)",
+    "SIGTTOU": "Stopped (tty output)",
+    "SIGURG": "Urgent I/O condition",
+    "SIGXCPU": "CPU time limit exceeded",
+    "SIGXFSZ": "File size limit exceeded",
+    "SIGVTALRM": "Virtual timer expired",
+    "SIGPROF": "Profiling timer expired",
+    "SIGWINCH": "Window changed",
+    "SIGIO": "I/O possible",
+    "SIGPWR": "Power failure",
+    "SIGSYS": "Bad system call",
+}
+
+# Where Darwin's text differs from the GNU C library's. It also appends the
+# number to every description.
+_DARWIN_DESCRIPTIONS = {
+    "SIGTRAP": "Trace/BPT trap",
+    "SIGABRT": "Abort trap",
+    "SIGEMT": "EMT trap",
+    "SIGSTOP": "Suspended (signal)",
+    "SIGTSTP": "Suspended",
+    "SIGXCPU": "Cputime limit exceeded",
+    "SIGXFSZ": "Filesize limit exceeded",
+    "SIGWINCH": "Window size changes",
+    "SIGINFO": "Information request",
+}
+
+
 def strsignal(signalnum):
+    number = _signal_number(signalnum)
+    name = _signal_name(number)
+    if sys.platform == "darwin":
+        text = _DARWIN_DESCRIPTIONS.get(name)
+        if text is None:
+            text = _DESCRIPTIONS.get(name)
+        if text is None:
+            return "Unknown signal: " + str(number)
+        return text + ": " + str(number)
+    text = _DESCRIPTIONS.get(name)
+    if text is None:
+        if name is None and number < 34:
+            return "Unknown signal " + str(number)
+        return "Real-time signal " + str(number - 34)
+    return text
+
+
+def _signal_number(signalnum):
     number = int(signalnum)
-    if number <= 0 or number >= NSIG:
+    if number < 1 or number >= NSIG:
         raise ValueError("signal number out of range")
-    raw = _strsignal(number)
-    if ptr_is_null(raw):
-        raise ValueError("signal number out of range")
-    return _py_str_new(raw, _strlen(raw))
+    return number
+
+
+# The handler registered for each signal whose handler this program set.
+_handlers = {}
+
+
+def _deliver(number):
+    """Called by the runtime on the main thread for a signal that arrived."""
+    handler = _handlers.get(number)
+    if callable(handler):
+        try:
+            frame = sys._getframe(1)
+        except ValueError:
+            frame = None
+        handler(number, frame)
+
+
+def _run_waiting_handlers():
+    """A function entry is a point where waiting handlers run."""
+
+
+def default_int_handler(signalnum, frame):
+    """The default handler for SIGINT installed by Python.
+
+    It raises KeyboardInterrupt.
+    """
+    raise KeyboardInterrupt
+
+
+def _install(number, handler):
+    if handler == SIG_DFL:
+        disposition = 0
+    elif handler == SIG_IGN:
+        disposition = 1
+    else:
+        disposition = 2
+    if _signal_set_disposition(number, disposition) != 0:
+        error = _errno_get()
+        raise OSError(error, os.strerror(error))
+    _handlers[number] = handler
+    if number == SIGINT:
+        _signal_set_interrupt_raises(1 if handler is default_int_handler else 0)
+
+
+def signal(signalnum, handler):
+    """Set the action for the given signal and return the previous one.
+
+    The action is SIG_DFL, SIG_IGN or a callable. A callable is called with
+    the signal number and the interrupted stack frame.
+    """
+    number = int(signalnum)
+    if handler != SIG_DFL and handler != SIG_IGN and not callable(handler):
+        raise TypeError(
+            "signal handler must be signal.SIG_IGN, signal.SIG_DFL, or a callable object"
+        )
+    if not _signal_on_main_thread():
+        raise ValueError("signal only works in main thread of the main interpreter")
+    if sys.platform == "win32" and number not in valid_signals():
+        raise ValueError("invalid signal value")
+    previous = getsignal(number)
+    _run_waiting_handlers()
+    _install(number, handler)
+    return previous
+
+
+def getsignal(signalnum):
+    """The current action: SIG_DFL, SIG_IGN, a callable, or None if unknown."""
+    number = _signal_number(signalnum)
+    if number in _handlers:
+        return _handlers[number]
+    disposition = _signal_disposition(number)
+    if disposition == 0:
+        return SIG_DFL
+    if disposition == 1:
+        return SIG_IGN
+    return None
 
 
 def raise_signal(signalnum):
-    if _raise_signal(int(signalnum)) != 0:
-        raise OSError("failed to raise signal")
+    """Send a signal to the calling process and run its handler."""
+    number = int(signalnum)
+    if number > 0 and number < NSIG and _signal_disposition(number) == 2:
+        _signal_arrive(number)
+    else:
+        os.kill(os.getpid(), number)
+    _run_waiting_handlers()
 
 
 def alarm(seconds):
+    """Arrange for SIGALRM to arrive after the given number of seconds."""
+    if sys.platform == "win32":
+        raise NotImplementedError("signal.alarm is not available on Windows")
     value = int(seconds)
     if value < 0 or value > 4294967295:
         raise OverflowError("alarm timeout does not fit unsigned int")
     return _alarm(value)
 
 
-def default_int_handler(signalnum, frame):
-    raise KeyboardInterrupt()
-
-
-def _native_disposition(signalnum):
-    action = malloc(160)
-    if ptr_is_null(action):
-        raise MemoryError("unable to allocate sigaction state")
-    status = _sigaction(int(signalnum), null(), action)
-    if status != 0:
-        free(action)
-        raise OSError("sigaction query failed")
-    disposition = ptr_to_int(load_ptr(action, 0))
-    free(action)
-    if disposition == SIG_DFL or disposition == SIG_IGN:
-        return disposition
-    raise NotImplementedError(
-        "native signal handler is not a pcc-owned Python callback"
-    )
-
-
-def signal(signalnum, handler):
-    if handler != SIG_DFL and handler != SIG_IGN:
-        raise NotImplementedError(
-            "Python signal callbacks require an async-signal-safe "
-            "pcc runtime trampoline"
-        )
-    previous = _native_disposition(signalnum)
-    action = malloc(160)
-    if ptr_is_null(action):
-        raise MemoryError("unable to allocate sigaction state")
-    memset(action, 0, 160)
-    store_ptr(action, 0, int_to_ptr(int(handler)))
-    if _sigemptyset(ptr_add(action, 8)) != 0:
-        free(action)
-        raise OSError("sigemptyset failed")
-    status = _sigaction(int(signalnum), action, null())
-    free(action)
-    if status != 0:
-        raise OSError("sigaction update failed")
-    return previous
-
-
-def getsignal(signalnum):
-    return _native_disposition(signalnum)
-
-
 def pause():
-    raise NotImplementedError(
-        "signal.pause requires installed Python signal callback dispatch"
-    )
+    """Wait until a signal arrives."""
+    while _sleep_interruptible(3600 * 1000000000) == 0:
+        pass
+    _run_waiting_handlers()
+
+
+def set_wakeup_fd(fd, *, warn_on_full_buffer=True):
+    """Set the descriptor that receives each signal's number as one byte.
+
+    Return the previous one, or -1. The descriptor must be non-blocking; a
+    byte that does not fit is dropped without the warning CPython prints.
+    """
+    if not _signal_on_main_thread():
+        raise ValueError(
+            "set_wakeup_fd only works in main thread of the main interpreter"
+        )
+    number = int(fd)
+    if number != -1:
+        os.fstat(number)
+    return _signal_swap_wakeup_fd(number)
 
 
 def pthread_kill(thread_id, signalnum):
@@ -310,10 +430,10 @@ def sigwait(sigset):
     raise NotImplementedError("synchronous signal waits are not yet runtime-owned")
 
 
-def set_wakeup_fd(fd, warn_on_full_buffer=True):
-    raise NotImplementedError(
-        "signal wakeup file descriptors are not yet runtime-owned"
-    )
+if sys.implementation.name == "pcc":
+    _signal_set_deliver(_deliver)
+    if getsignal(SIGINT) == SIG_DFL:
+        _install(SIGINT, default_int_handler)
 
 
 __all__ = [
@@ -373,6 +493,8 @@ if sys.platform.startswith("darwin"):
         "SIGUSR1",
         "SIGUSR2",
     ]
+elif sys.platform == "win32":
+    __all__ += ["SIGBREAK", "CTRL_C_EVENT", "CTRL_BREAK_EVENT"]
 else:
     __all__ += [
         "SIGBUS",

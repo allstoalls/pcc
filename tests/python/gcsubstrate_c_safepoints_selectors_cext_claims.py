@@ -55,16 +55,16 @@ def test_python_codegen_emits_thread_safepoint_at_loop_backedges_and_function_en
         in while_src
     )
     # Loop latches poll at an application gate, which is the thread poll
-    # followed by the automatic-collection check.
-    assert "self._emit_application_safepoint()" in while_src
+    # followed by the check for a collection step or a waiting signal.
+    assert "self._emit_application_safepoint(runs_signal_handlers=True)" in while_src
     application = core_src.split("def _emit_application_safepoint", 1)[1].split("def ", 1)[0]
-    assert application.lstrip('(self) -> None:').lstrip().split("\n", 2)[1].strip() == "self._emit_thread_safepoint()"
+    assert application.split('"""')[2].strip().startswith("self._emit_thread_safepoint()\n")
     assert "self.builder.branch(cond_bb)" in while_src
 
     for_src = FOR_LOOP_LOWERING.read_text(encoding="utf-8")
     assert (
         for_src.count("self._emit_thread_safepoint()")
-        + for_src.count("self._emit_application_safepoint()")
+        + for_src.count("self._emit_application_safepoint(runs_signal_handlers=True)")
     ) >= 8
     for marker in [
         '"for.cpy.latch"',
