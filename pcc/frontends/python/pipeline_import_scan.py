@@ -210,6 +210,12 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
             if not (before.isalnum() or before == "_" or before == "."):
                 return True
             start = source.find(name, start + 1)
+    if ")[" not in source and "][" not in source:
+        return False
+    for line in source.splitlines():
+        # class Table(make()[int]): what is subscripted is known at run time.
+        if (")[" in line or "][" in line) and line.lstrip().startswith("class "):
+            return True
     return False
 
 

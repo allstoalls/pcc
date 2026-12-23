@@ -2439,7 +2439,7 @@ class ClassLowering:
         for index, base in enumerate(cd.bases):
             if _is_ast_node(base, Subscript) and self._typing_base_marker(base.obj):
                 continue
-            if is_computed_class_base(base, value_names, self.classes) or self._subscript_is_custom(base):
+            if is_computed_class_base(base, value_names, self.classes) or self._subscript_is_a_value(base):
                 return True
             if (index < len(local_flags) and local_flags[index] and class_base_root(base) is not None
                     and _is_ast_node(base, Subscript)):
@@ -2642,12 +2642,18 @@ class ClassLowering:
             )
         return target
 
-    def _subscript_is_custom(self, base) -> bool:
-        """Whether a ``__class_getitem__`` of the program answers the
-        subscripted base ``X[...]``: the class it returns is the base then."""
+    def _subscript_is_a_value(self, base) -> bool:
+        """Whether the subscripted base ``X[...]`` is what running it gives:
+        ``X`` is no class, as in ``module.table["base"]``, or it is one whose
+        own ``__class_getitem__`` answers."""
+        from pcc.frontends.python.pipeline_closed_world import base_is_run_time_value
+
         if not _is_ast_node(base, Subscript):
             return False
         target = base.obj
+        qualified = self._base_import_qualified(target)
+        if qualified and base_is_run_time_value(self.parent._native_module_exports or {}, qualified):
+            return True
         if _is_ast_node(target, Name):
             return (target.ident in self.classes
                     and self._class_subscription_kind(target.ident, set()) == "custom")

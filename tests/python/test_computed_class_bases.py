@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.python.test_class_body_name_lookup import _run_both, _write
+from tests.python.cpython_comparison import run_both
 
 PROGRAMS = {
     "parameters": r'''
@@ -34,6 +34,90 @@ def h(table):
 
 print(f(True, dict).__mro__[1].__name__, f(False, dict).__mro__[1].__name__)
 print(g(dict).__mro__[1].__name__, h({"base": dict}).__mro__[1].__name__, h({"base": dict})(a=1).get())
+''',
+    "containers": r'''
+def show(label, f):
+    try:
+        print(label, f())
+    except Exception as e:
+        print(label, type(e).__name__, e)
+
+
+def h(base):
+    class X(base):
+        def get(self):
+            return super().get("a")
+
+        def n(self):
+            return len(self), super().__len__(), list(super().keys())
+    return X
+
+
+def st(base):
+    class X(base):
+        def n(self):
+            return len(self), 1 in self
+    return X
+
+
+class D(dict):
+    pass
+
+
+class Y(dict):
+    def get(self):
+        return super().get("a")
+
+
+show("Y", lambda: Y(a=1).get())
+show("dict", lambda: h(dict)(a=1).get())
+show("dict n", lambda: h(dict)(a=1).n())
+show("D", lambda: h(D)(a=1).get())
+show("D n", lambda: h(D)(a=1).n())
+
+
+show("set", lambda: (st(set)([1, 2]).n(), st(set)([3])))
+
+
+def failed(base):
+    class X(base):
+        pass
+    return X
+
+
+show("args", lambda: (failed(ValueError)(1, 2).args, failed(KeyError)("k")))
+
+
+def t(base):
+    class X(base):
+        def first(self):
+            return super().__getitem__(0), len(self), super().index(2)
+    return X
+
+
+show("tuple", lambda: t(tuple)((1, 2)).first())
+show("list", lambda: t(list)([1, 2]).first())
+show("bytes", lambda: t(bytes)(b"\x01\x02").first())
+
+
+def s(base):
+    class X(base):
+        def up(self):
+            return super().upper(), len(self), self + "x"
+    return X
+
+
+show("str", lambda: s(str)("ab").up())
+
+
+def i(base):
+    class X(base):
+        def plus(self):
+            return super().__add__(1), self * 2
+    return X
+
+
+show("int", lambda: i(int)(4).plus())
 ''',
     "class_attributes": r'''
 class Holder:
@@ -434,20 +518,102 @@ print(x.n, x.m, x.more(), Table(q=1).size())
 '''
 
 
+VALUES = r'''
+import helper
+import mid
+from helper import table, Pair
+
+
+class A(helper.table["base"]):
+    def n(self):
+        return len(self)
+
+
+class B(table["own"]):
+    pass
+
+
+class E(Pair[int]):
+    pass
+
+
+class F(mid.Mid):
+    def __init__(self):
+        super().__init__({"x": 1})
+        self.more = self.tag + "!"
+
+
+class G(mid.Tab):
+    pass
+
+
+class H(helper.Kinded):
+    pass
+
+
+print([[b.__name__ for b in c.__mro__] for c in (A, B, E, F, G, H, helper.Direct)])
+print(A([1, 2]).n(), B.kinds, E().hi(), F(), F().more, G([3]), H(q=1).size(), helper.Direct.n)
+'''
+
+VALUES_HELPER = r'''
+class Holder:
+    kinds = {"d": dict}
+
+
+table = {"base": list, "own": Holder}
+
+
+class Pair:
+    def __class_getitem__(cls, item):
+        return cls
+
+    def hi(self):
+        return "pair"
+
+
+class Direct(table["own"]):
+    n = 3
+
+
+class Kinded(Holder.kinds["d"]):
+    def size(self):
+        return len(self)
+'''
+
+VALUES_MIDDLE = r'''
+import helper
+
+
+class Mid(helper.Holder.kinds["d"]):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.tag = "mid"
+
+
+class Tab(helper.table["base"]):
+    pass
+'''
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("name", tuple(PROGRAMS))
 def test_computed_bases_match_cpython(tmp_path, threaded_pcc_runtime_archive, name):
-    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name], ""), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, PROGRAMS[name])
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("program", (IMPORTED, INHERITED), ids=("imported", "inherited"))
 def test_bases_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_archive, program):
-    _run_both(tmp_path, _write(tmp_path, "helper", program, HELPER), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, program, helper=HELPER)
+
+
+@pytest.mark.integration
+def test_values_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_archive):
+    run_both(tmp_path, threaded_pcc_runtime_archive, VALUES, helper=VALUES_HELPER, mid=VALUES_MIDDLE)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("program,helper", ((HOOKED, HOOKED_HELPER), (GENERIC, GENERIC_HELPER)),
                          ids=("own-class-getitem", "generic"))
 def test_subscripted_classes_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_archive, program, helper):
-    _run_both(tmp_path, _write(tmp_path, "helper", program, helper), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, program, helper=helper)

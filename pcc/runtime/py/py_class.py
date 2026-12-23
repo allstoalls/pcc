@@ -4106,6 +4106,9 @@ def _class_mro_entries(slots) -> None:
     store_ptr(slots, _RESOLVE_HOOK * C_POINTER_SIZE,
               py_obj_getattr_maybe(_resolve_slot(slots, _RESOLVE_BASE), cstr("__mro_entries__")))
     if ptr_is_null(_resolve_slot(slots, _RESOLVE_HOOK)) != 0:
+        if (py_err_occurred() != 0
+                and py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) != 0):  # AttributeError
+            py_clear_exception()
         return
     store_ptr(slots, _RESOLVE_ARGS * C_POINTER_SIZE, py_tuple_new(1))
     if ptr_is_null(_resolve_slot(slots, _RESOLVE_ARGS)) == 0:
@@ -9878,7 +9881,10 @@ def _class_new_over_classes(name, bases, n_bases: int):
     if _runtime_native_base_count(bases, n_bases) != 0:
         return _runtime_class_over_native_bases(name, bases, n_bases, load_ptr(out, 0), layout_n)
     cls = py_class_new(name, bases, n_bases, load_ptr(out, 0), layout_n)
-    if ptr_is_null(cls) == 0 and layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
+    if ptr_is_null(cls) != 0:
+        return cls
+    _class_mark_builtin_roles(cls)
+    if layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     return cls
 
@@ -9942,6 +9948,7 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     free(fields)
     if ptr_is_null(cls) != 0:
         return cls
+    _class_mark_builtin_roles(cls)
     if _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     if keep_dict != 0:
