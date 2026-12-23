@@ -1305,13 +1305,42 @@
       }
     },
     {
+      "id": "cpp.friend-functions",
+      "title": "Friend functions, friend templates and friends declared later",
+      "chapter_ids": [
+        "class.access",
+        "temp",
+        "basic"
+      ],
+      "scope": "Friend functions that a class declares or defines, qualified friends, friend function templates and their specializations, friend class templates and specializations, and friends that name a class not yet declared. A friend that its namespace does not declare is found only by argument-dependent lookup. A friend that a class template defines is bound when it is called. Not friends in unions, friend functions of local classes, constructors, destructors or member templates as friends, members of class template specializations as friends, or defaulted friend comparisons. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_friend_functions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:89c81bd9e4a853d406c669569156433738045cf769f8fa977723c94b3a852ac1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/friend_classes.py",
+            "sha256": "4d05392b0bb53d39fd5146386b8968c80a99bdf3c0211ccfcad9b99a929df302"
+          },
+          {
+            "path": "pcc/frontends/cpp/friend_functions.py",
+            "sha256": "f649c822bbb79c5735bfca69b094dca983425ef18c255cbce2600c898048fa43"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.function-parameter-packs",
       "title": "Function templates with a parameter pack",
       "chapter_ids": [
         "temp",
         "over"
       ],
-      "scope": "One pack of types or constants in a free function, member or constructor template. A call gives the number of elements, and the declaration is written out for it: function parameters, expansions in calls, braced lists and template arguments, fold expressions and sizeof... . Includes overloads, partial ordering, explicit arguments, declarations before definitions and the ABI's symbol names. Not two packs in one template, a pack in the type of a function pointer parameter, or friend templates. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "One pack of types or constants in a free function, member or constructor template. A call gives the number of elements, and the declaration is written out for it: function parameters, expansions in calls, braced lists and template arguments, fold expressions and sizeof... . Includes overloads, partial ordering, explicit arguments, declarations before definitions and the ABI's symbol names. Not two packs in one template or a pack in the type of a function pointer parameter. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_function_parameter_packs.py"
       ],

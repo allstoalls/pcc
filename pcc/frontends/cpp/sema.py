@@ -30,7 +30,7 @@ def retained_serial(scope):
     return declaration_serial() if horizon is None else horizon
 
 
-def _next_declaration_serial():
+def next_declaration_serial():
     # A namespace using-declaration or using-directive changes lookup
     # even if it reuses existing symbols without allocating a new one.
     _serials[0] += 1
@@ -40,7 +40,7 @@ def _next_declaration_serial():
 class Symbol:
     def __init__(self, name, kind, coord, c_name=None, arity=None,
                  dtype="int", parameters=None):
-        self.serial = _next_declaration_serial()
+        self.serial = next_declaration_serial()
         self.name = name
         self.kind = kind
         self.coord = coord
@@ -49,6 +49,8 @@ class Symbol:
         self.defined = False
         self.dtype = dtype
         self.parameters = parameters
+        # The classes that name this function as a friend.
+        self.friend_of = []
         self.variadic = False
         self.constexpr = False
         self.constexpr_function = False
@@ -149,6 +151,12 @@ class Scope:
     members. Unqualified lookup instead places each active transitive directive
     at its nearest common namespace ancestor ([namespace.udir]).
     """
+    # Whether the unit is C++20, for the global scope.
+    cpp20 = False
+    # The function whose parameters and body this scope holds.
+    function_symbol = None
+    # Each FriendName of this scope with the class that has the friend.
+    friend_names = None
 
     def __init__(self, parent=None, kind=None, name=None, inline=False, anonymous=False):
         self.parent = parent
@@ -163,8 +171,8 @@ class Scope:
         self.unnamed_namespace = None
         self.using_serials = {}
         self.directive_serials = {}
-        # Functions of this namespace that only blocks have declared.
-        self.block_functions = []
+        # Functions of this namespace that only blocks and friend declarations have declared.
+        self.hidden_functions = []
         if parent is None:
             # While a retained template body is bound: the last declaration
             # that ordinary lookup in a namespace can find.
@@ -290,7 +298,8 @@ class Scope:
             second = second.parent
         return second
 
-    def lookup(self, name, coord=None, kinds=None, stop_at=None):
+    def lookup(self, name, coord=None, kinds=None, stop_at=None, members=True):
+        """Unqualified lookup. Without `members` it ignores those of classes ([over.match.oper]/3)."""
         scope = self
         injected = {}
         horizon = self.global_scope().definition_horizon
@@ -310,8 +319,8 @@ class Scope:
                     injected.setdefault(common, []).append(symbol)
                 pending.extend(nominated._nominated(horizon))
             found = list(injected.get(scope, ()))
-            direct = scope._declared(name, horizon)
-            if direct is None and scope.kind == "class":
+            direct = scope._declared(name, horizon) if members or scope.kind != "class" else None
+            if direct is None and scope.kind == "class" and members:
                 # [class.member.lookup]: names of a base are members of the
                 # derived class scope unless hidden there.
                 class_type = getattr(scope, "class_type", None)
@@ -358,16 +367,8 @@ class Scope:
                     # [class.qual]/2 keeps an elaborated injected-class-name
                     # a type, not a constructor. Reuse its canonical symbol.
                     symbol = getattr(injected, "declaration_symbol", None)
-            naming_class = getattr(scope, "class_type", None)
-            if (getattr(symbol, "template_static_constant", False)
-                    and naming_class is not None and naming_class is not symbol.class_owner):
-                # A type alias names the concrete derived class just as a
-                # template-id does. Do not bypass its base access path when
-                # the inherited static declaration itself is public.
-                from pcc.frontends.cpp.inheritance import require_member_access
-                require_member_access(self, symbol, naming_class, None, name.coord)
-            else:
-                self.check_named_member_access(symbol, name.coord)
+            naming = getattr(scope, "class_type", None) if index or name.global_scope else None
+            self.check_named_member_access(symbol, name.coord, naming)
             if index != len(name.parts) - 1:
                 if symbol is not None and symbol.kind in ("template-type", "class-template"):
                     raise CppDiagnostic("cpp.unsupported.dependent-lookup",
@@ -399,11 +400,24 @@ class Scope:
                 scope = symbol.namespace_scope
         return symbol
 
-    def check_named_member_access(self, symbol, coord):
+    def check_named_member_access(self, symbol, coord, naming=None):
         """A name without an object expression: its implicit object, if any, is
         `this` of the lexically enclosing class, which may be derived from the
-        member's class ([class.access.base]/5, [class.protected])."""
+        member's class ([class.access.base]/5, [class.protected]).
+
+        `naming` is the class before the `::` of a qualified name. The member
+        must be accessible as one of that class. The access of a function is
+        checked after overload resolution, by the call.
+        """
         owner = getattr(symbol, "class_owner", None)
+        if naming is not None and owner is not None and naming is not owner and symbol.kind not in ("function", "member"):
+            deferred = getattr(self, "deferred_member_access", None)
+            if deferred is not None:
+                deferred.append((symbol, coord, naming))
+                return
+            from pcc.frontends.cpp.inheritance import require_member_access
+            require_member_access(self, symbol, naming, None, coord)
+            return
         if (owner is not None and getattr(symbol, "access", "public") != "public"
                 and getattr(self, "deferred_member_access", None) is None):
             from pcc.frontends.cpp.inheritance import is_proper_base, lexical_classes, member_accessible
@@ -416,10 +430,11 @@ class Scope:
     def check_member_access(self, symbol, coord):
         """Check the selected declaration, not a nominal type's alias history.
 
-        A lexically enclosing class or a directly nominated class friend
-        grants access while its own declarations are parsed. Friendship is
-        checked by identity and is not propagated through another friend.
-        Bases and friend functions retain their separate unsupported boundary.
+        A lexically enclosing class has access, and so does a class or a function
+        that the member's class names as a friend. Friendship is checked by
+        identity and is not propagated through another friend. A friend of a
+        derived class can call a protected static function of the base that it
+        names in the derived class. The class that names it is not known here.
         """
         if symbol is None or getattr(symbol, "access", "public") == "public":
             return
@@ -430,15 +445,13 @@ class Scope:
         if deferred is not None:
             # The declaration parser resolves the owner after its return type.
             # Retain symbols, not spellings: later lookup cannot change access.
-            deferred.append((symbol, coord))
+            deferred.append((symbol, coord, None))
             return
-        context = self
-        friends = getattr(getattr(owner, "definition", None), "friend_classes", ())
-        while context is not None:
-            enclosing_class = getattr(context, "class_type", None)
-            if enclosing_class is owner or any(enclosing_class is friend for friend in friends):
-                return
-            context = context.parent
+        from pcc.frontends.cpp.inheritance import AccessContext, friend_of_derived, member_or_friend
+        context = AccessContext(self)
+        if member_or_friend(context, owner) or (symbol.access == "protected" and symbol.kind == "function"
+                                                and symbol.method_static and friend_of_derived(context, owner)):
+            return
         raise CppDiagnostic("cpp.member-access",
                             "'" + symbol.name + "' is a " + symbol.access + " member", coord)
 
@@ -478,7 +491,7 @@ class Scope:
         if namespace not in self.using_directives:
             self.using_directives.append(namespace)
             if self.kind == "namespace":
-                self.directive_serials[namespace] = _next_declaration_serial()
+                self.directive_serials[namespace] = next_declaration_serial()
 
     def add_using_declaration(self, symbol, coord):
         if symbol.name in self.forbidden_redeclarations:
@@ -515,7 +528,7 @@ class Scope:
             snapshot = Symbol(symbol.name, "function", coord)
             snapshot.overloads = list(merged.overloads)
             merged = snapshot
-        self.using_serials[symbol.name] = _next_declaration_serial()
+        self.using_serials[symbol.name] = next_declaration_serial()
         self.names[symbol.name] = merged
 
     def lookup_lexical(self, name):
@@ -643,7 +656,7 @@ class Scope:
 
     @staticmethod
     def _check_function_contract(previous, symbol):
-        if previous.constexpr != symbol.constexpr:
+        if previous.constexpr != symbol.constexpr or previous.constexpr_function != symbol.constexpr_function:
             raise CppDiagnostic("cpp.conflicting-constexpr", "function declarations must agree on constexpr", symbol.coord)
         if previous.nonthrowing != symbol.nonthrowing:
             raise CppDiagnostic("cpp.conflicting-exception-specification", "function declarations have different exception specifications", symbol.coord)
@@ -651,7 +664,7 @@ class Scope:
             raise CppDiagnostic("cpp.invalid-noreturn", "the first declaration of a noreturn function must carry the attribute", symbol.coord)
 
     def declare_function(self, symbol, definition):
-        if self.block_functions:
+        if self.hidden_functions:
             from pcc.frontends.cpp.block_functions import redeclare
             redeclare(self, symbol)
         previous = self.names.get(symbol.name)
@@ -748,14 +761,15 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
     arguments add no associated entities. Follow type structure without
     requesting layout, including function types appearing as type arguments.
     Follow the bases already bound on a complete class. A pointer or
-    reference to an incomplete type must not force class instantiation.
+    reference to an incomplete specialization instantiates it only if its
+    template declares friends, which are found through the class ([temp.inst]/1).
     """
     if ordinary is not None and (ordinary.kind != "function" or getattr(ordinary, "block_declared", False)):
         return ordinary
     from pcc.frontends.cpp.inheritance import direct_base
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
     from pcc.frontends.cpp.types import FunctionType
-    namespaces = []
+    namespaces, classes = [], []
     pending = list(arguments)
     seen_types = set()
     while pending:
@@ -779,10 +793,15 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
                 raise CppDiagnostic("cpp.unsupported.associated-lookup",
                                     "nominal type has no recorded declaring namespace for ADL", coord)
             namespaces.append(namespace.namespace())
-            if getattr(dtype, "cpp_class_type", False) and dtype.complete:
-                base = direct_base(dtype)
-                if base is not None:
-                    pending.append(base)
+            classes.append(getattr(namespace, "class_type", None))
+            if getattr(dtype, "cpp_class_type", False):
+                if not dtype.complete and dtype.friends_need_layout:
+                    dtype.complete_layout(coord)
+                classes.append(dtype)
+                if dtype.complete:
+                    base = direct_base(dtype)
+                    if base is not None:
+                        pending.append(base)
             pending.extend(argument for argument in getattr(dtype, "template_arguments", ())
                            if not isinstance(argument, VALUE_ARGUMENTS))
             enclosing = getattr(dtype, "enclosing_class", None)
@@ -802,6 +821,15 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
         namespaces.extend(namespace.inline_namespaces)
         if namespace.inline and namespace.parent is not None:
             namespaces.append(namespace.parent)
+    # [basic.lookup.argdep]/4: a friend function is visible through the class that declares it.
+    friends = Symbol(name, "function", coord)
+    for dtype in classes:
+        for friend in getattr(getattr(dtype, "definition", None), "friend_functions", ()):
+            if (friend.symbol.name == name and friend.symbol.owner in visited
+                    and getattr(friend.symbol, "class_owner", None) is None and friend.symbol not in friends.overloads):
+                friends.overloads.append(friend.symbol)
+    if friends.overloads:
+        candidates.append(friends)
     return Scope._merge(candidates, name, coord)
 
 
@@ -833,16 +861,29 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     return specialization
 
 
+class ViableCandidates:
+    """The viable candidates of a call with the ranks of their conversions, and what the ranking reads."""
+
+    def __init__(self, arguments, source_arguments, arrays, null_constants, viable, errors):
+        self.arguments, self.source_arguments, self.arrays = arguments, source_arguments, arrays
+        self.null_constants, self.viable, self.errors = null_constants, viable, errors
+
+
 def resolve_overload(group, arguments, types, coord, null_constants=None, lvalues=None,
                      explicit_arguments=None, *, user_conversions=True):
     """Select a unique best viable candidate, using a per-argument partial order.
 
-    Summing conversion costs is wrong: better on one argument and worse on
-    another makes candidates incomparable, not a numerical tie-break. The
-    richer reference/template rules must be added before those forms are
-    admitted by the parser. Without `user_conversions` the arguments are those
-    of a converting constructor ([over.best.ics]/4).
+    Without `user_conversions` the arguments are those of a converting
+    constructor ([over.best.ics]/4).
     """
+    return best_viable(group.name, viable_candidates(
+        group, arguments, types, coord, null_constants, lvalues, explicit_arguments,
+        user_conversions=user_conversions), types, coord)
+
+
+def viable_candidates(group, arguments, types, coord, null_constants=None, lvalues=None,
+                      explicit_arguments=None, *, user_conversions=True):
+    """[over.match.viable], after the deduction of each template."""
     from pcc.frontends.cpp import array_references
     from pcc.frontends.cpp.parameter_packs import expanded
     source_arguments, arrays = array_references.separate(arguments)
@@ -941,11 +982,24 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             ranks.extend([3] * (len(arguments) - len(candidate.parameters)))
         if len(ranks) == len(arguments):
             viable.append((candidate, ranks))
+    return ViableCandidates(arguments, source_arguments, arrays, null_constants, viable, binding_errors)
+
+
+def best_viable(name, found, types, coord):
+    """[over.match.best]. Summing conversion costs is wrong: better on one argument and
+    worse on another makes candidates incomparable, not a numerical tie-break.
+
+    A candidate's `rewritten` is 1 for a rewritten candidate of C++20 and 2 for one
+    whose parameters are in reversed order (rewritten_comparisons.py).
+    """
+    from pcc.frontends.cpp import array_references
+    arguments, source_arguments, arrays = found.arguments, found.source_arguments, found.arrays
+    null_constants, viable, binding_errors = found.null_constants, found.viable, found.errors
     if not viable:
         if binding_errors and all(error.code == binding_errors[0].code for error in binding_errors):
             raise binding_errors[0]
         raise CppDiagnostic("cpp.no-viable-overload",
-                            f"no viable overload for '{group.name}'", coord)
+                            f"no viable overload for '{name}'", coord)
     best = []
     potential_template_winners = []
     for candidate, ranks in viable:
@@ -985,6 +1039,10 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                                       and other.template_origin is not None)
             if no_worse and (better or non_template_preferred):
                 continue
+            rewritten, other_rewritten = (getattr(item, "rewritten", 0) for item in (candidate, other))
+            if (no_worse and not better and rewritten < other_rewritten
+                    and candidate.template_origin is None and other.template_origin is None):
+                continue
             if (no_worse and not better
                     and candidate.template_origin is not None
                     and other.template_origin is not None):
@@ -993,8 +1051,9 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 from pcc.frontends.cpp.template_ordering import compare_template_order
                 origin = candidate.template_origin
                 implicit_objects = len(candidate.parameters) - len(origin.parameters)
-                order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects)
-                if order == -1:
+                order = compare_template_order(origin, other.template_origin, len(arguments) - implicit_objects,
+                                               (rewritten == 2, other_rewritten == 2))
+                if order == -1 or order == 0 and rewritten < other_rewritten:
                     continue
                 if order is None:
                     # This unresolved tie could become a win, but a third
@@ -1015,7 +1074,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             raise CppDiagnostic("cpp.unsupported.template-ordering",
                                 "partial ordering of these function templates is not implemented", coord)
         raise CppDiagnostic("cpp.ambiguous-overload",
-                            f"ambiguous overload for '{group.name}'", coord)
+                            f"ambiguous overload for '{name}'", coord)
     selected = best[0]
     for error in binding_errors:
         if error.code.startswith("cpp.unsupported."):

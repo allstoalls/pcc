@@ -467,20 +467,39 @@ def lexical_classes(scope):
     return classes
 
 
-def _member_or_friend(lexicals, dtype):
-    friends = getattr(dtype.definition, "friend_classes", ())
-    return any(item is dtype or any(item is friend for friend in friends) for item in lexicals)
+class AccessContext:
+    """The classes and the functions that contain a scope."""
+
+    def __init__(self, scope):
+        self.classes, self.functions = lexical_classes(scope), []
+        while scope is not None:
+            if scope.function_symbol is not None:
+                self.functions.append(scope.function_symbol)
+            scope = scope.parent
 
 
-def member_accessible(scope, owner, declared, naming, object_class=None, lexicals=None):
+def member_or_friend(context, dtype):
+    if any(item is dtype for item in context.classes):
+        return True
+    from pcc.frontends.cpp.friend_classes import befriends
+    return befriends(dtype.definition, context)
+
+
+def friend_of_derived(context, base):
+    """Whether a class derived from `base` names one of these classes or functions as a friend."""
+    from pcc.frontends.cpp.friend_classes import befriending
+    return any(is_proper_base(base, dtype) for dtype in befriending(context))
+
+
+def member_accessible(scope, owner, declared, naming, object_class=None, context=None):
     """[class.access.base]/5 and [class.protected] for a single-base chain.
 
     `declared` is the access of the member in its declaring class `owner`;
     `naming` is the class in which it is named. `object_class` is the class of
     the object expression for a non-static member, if any.
     """
-    if lexicals is None:
-        lexicals = lexical_classes(scope)
+    if context is None:
+        context = AccessContext(scope)
     naming, owner = unqualified(naming), unqualified(owner)
     path = [naming] + [item for item in base_chain(naming)]
     for current in path:
@@ -489,12 +508,12 @@ def member_accessible(scope, owner, declared, naming, object_class=None, lexical
             if current is owner:
                 break
             continue
-        if current is not naming and not base_accessible(scope, naming, current, lexicals):
+        if current is not naming and not base_accessible(scope, naming, current, context):
             continue
-        if access == "public" or _member_or_friend(lexicals, current):
+        if access == "public" or member_or_friend(context, current):
             return True
         if access == "protected":
-            for lexical in lexicals:
+            for lexical in context.classes:
                 if is_proper_base(current, lexical) and (
                         object_class is None or unqualified(object_class) is lexical
                         or is_proper_base(lexical, object_class)):
@@ -504,19 +523,20 @@ def member_accessible(scope, owner, declared, naming, object_class=None, lexical
     return False
 
 
-def base_accessible(scope, derived, base, lexicals=None):
+def base_accessible(scope, derived, base, context=None):
     """[class.access.base]/4: an invented public member of `base` named in `derived`."""
     derived, base = unqualified(derived), unqualified(base)
     if derived is base:
         return True
-    if lexicals is None:
-        lexicals = lexical_classes(scope)
+    if context is None:
+        context = AccessContext(scope)
     current = derived
     while current is not base:
         specifier = base_specifier(current.definition)
-        if specifier.access != "public" and not _member_or_friend(lexicals, current) and not (
+        if specifier.access != "public" and not member_or_friend(context, current) and not (
                 specifier.access == "protected"
-                and any(is_proper_base(current, lexical) for lexical in lexicals)):
+                and (any(is_proper_base(current, lexical) for lexical in context.classes)
+                     or friend_of_derived(context, current))):
             return False
         current = unqualified(specifier.dtype)
     return True

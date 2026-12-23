@@ -8,7 +8,7 @@ declared as the argument types and constants. It owns the forms that the
 Pattern lane has no rules for: operators other than `[]` and `=`, member
 templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
 deleted members, defaulted destructors, template-ids with an expression over
-the parameters, members with reference parameters, bodies with `try` or
+the parameters, members with reference parameters, friends, bodies with `try` or
 `throw`, subobjects whose type is a class template-id, uses of alias
 templates, non-type parameters of enumeration type, and partial or explicit
 specializations with storage or member functions.
@@ -254,7 +254,7 @@ def belongs(parser, pattern, partial):
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
            and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
         return True
-    if any(_handles_exceptions(tokens, at) for at in range(index, end - 1)):
+    if any(tokens[at].value == "friend" or _handles_exceptions(tokens, at) for at in range(index, end - 1)):
         return True
     for start in _member_starts(tokens, index):
         value, following = tokens[start].value, tokens[start + 1].value

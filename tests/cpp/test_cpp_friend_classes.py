@@ -16,6 +16,7 @@ import pytest
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.classes import is_class_type
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
@@ -123,10 +124,8 @@ PROGRAMS = tuple((name, ((name + '.cpp', source),)) for name, source in CASES) +
 )
 
 INVALID = (
-    # Preserve the original bytes. The friend would introduce n::Reader, not
-    # befriend ::Reader; PCC stops at the earlier unimplemented introduction.
-    ('namespace-value-does-not-hide-class', OUTER_NAMESPACE_ORIGINAL,
-     'cpp.unsupported.classes'),
+    # Preserve the original bytes. The friend names n::Reader, not ::Reader.
+    ('namespace-value-does-not-hide-class', OUTER_NAMESPACE_ORIGINAL, 'cpp.member-access'),
     ('unrelated-function',
      'class Reader;class Owner{friend class Reader;int n;};int read(Owner*p){return p->n;}',
      'cpp.member-access'),
@@ -175,7 +174,7 @@ NAMESPACE_BOUNDARIES = (
      'using Reader=int;namespace inner{class Owner{friend class Reader;};}'),
 )
 
-UNIMPLEMENTED = (
+ACCEPTED = (
     ('new-unqualified-class', 'class Owner{friend class NewClass;};'),
     ('simple-class-name', 'class Reader;class Owner{friend Reader;};'),
     ('simple-type-alias', 'class Reader;using Alias=Reader;class Owner{friend Alias;};'),
@@ -189,14 +188,17 @@ UNIMPLEMENTED = (
 
 @pytest.mark.parametrize('name,source', NAMESPACE_BOUNDARIES,
                          ids=[row[0] for row in NAMESPACE_BOUNDARIES])
-def test_unqualified_friend_does_not_escape_its_namespace_or_install_a_grant(name, source):
+def test_unqualified_friend_names_a_class_of_its_namespace(name, source):
     parser = CppParser()
-    with pytest.raises(CppDiagnostic) as error:
-        parser.parse(source, filename=name + '.cpp')
-    assert error.value.code == 'cpp.unsupported.classes'
-    inner = parser.scope.global_scope().names['inner'].namespace_scope
+    parser.parse(source, filename=name + '.cpp')
+    root = parser.scope.global_scope()
+    inner = root.names['inner'].namespace_scope
     assert 'Reader' not in inner.names
-    assert inner.names['Owner'].dtype.definition.friend_classes == []
+    [friend] = inner.names['Owner'].dtype.definition.friend_classes
+    assert friend.scope is inner and friend.name == 'Reader'
+    for scope in (root, *[item.namespace_scope for item in root.names.values() if item.kind == 'namespace']):
+        reader = scope.names.get('Reader')
+        assert reader is None or not is_class_type(reader.dtype) or not friend.names(reader.dtype)
 
 
 def test_class_template_qualifier_cannot_fall_through_to_an_outer_namespace():
@@ -268,11 +270,9 @@ def test_invalid_friend_originals_keep_access_and_type_diagnostics(name, source,
     assert error.value.coord.file == name + '.cpp'
 
 
-@pytest.mark.parametrize('name,source', UNIMPLEMENTED, ids=[row[0] for row in UNIMPLEMENTED])
-def test_valid_unimplemented_friend_originals_remain_explicit(name, source):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source, filename=name + '.cpp')
-    assert error.value.code == 'cpp.unsupported.classes'
+@pytest.mark.parametrize('name,source', ACCEPTED, ids=[row[0] for row in ACCEPTED])
+def test_other_friend_forms_are_accepted(name, source):
+    CppParser().parse(source, filename=name + '.cpp')
 
 
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])

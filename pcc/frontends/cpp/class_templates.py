@@ -82,6 +82,10 @@ class ClassTemplatePattern:
         self.retained_body, self.definition_serial = None, 0
 
     @property
+    def declares_friends(self):
+        return self.retained_body is not None and any([token.value == 'friend' for token in self.retained_body])
+
+    @property
     def canonical(self):
         return self
 

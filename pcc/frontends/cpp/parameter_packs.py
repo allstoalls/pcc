@@ -169,6 +169,8 @@ class Declaration:
                 raise
             return
         symbol = variant.symbol
+        if self.scope.kind == "friend" and not self.defines and symbol.pack_template is not None:
+            return  # It names a template that is declared.
         if self.defines:  # The body can name the function itself, but the signature cannot.
             symbol.definition_serial = retained_serial(self.scope)
         if symbol.pack_template is None:
@@ -181,6 +183,8 @@ class Declaration:
             return False
         if error.code == "cpp.unsupported.template-id-declarators":
             return False  # This defines a member of a class template, which has a declaration already.
+        if self.scope.kind == "friend":
+            return False
         scope = self.scope if self.definition is None else self.definition.scope
         group = scope.names.get(self.name.value)
         if group is None:
@@ -241,14 +245,18 @@ class PackTemplate:
         if definition is not None:
             access, definition.access = definition.access, origin.access
             templates = len(definition.member_templates)
+        befriending = declaration.scope.kind == "friend"
         if getattr(origin, "constructor", False):
             overloads, definition.constructors.overloads = definition.constructors.overloads, []
         else:
-            names = (declaration.scope if definition is None else definition.scope).names
-            group = names.pop(origin.name)
+            names = (definition.scope if definition is not None
+                     else declaration.scope.home if befriending else declaration.scope).names
+            group = names.pop(origin.name, None)  # Only argument-dependent lookup finds a friend.
             if previous is not None:
-                names[origin.name] = _alike(group)
+                names[origin.name] = _alike(origin if group is None else group)
                 names[origin.name].overloads.append(previous)
+            if befriending:
+                declaration.scope.declares_variant = True
         try:
             variant = declaration.bind(counts)
         finally:
@@ -257,8 +265,12 @@ class PackTemplate:
                 del definition.member_templates[templates:]
             if getattr(origin, "constructor", False):
                 definition.constructors.overloads = overloads
+            elif group is None:
+                names.pop(origin.name, None)
             else:
                 names[origin.name] = group
+            if befriending:
+                declaration.scope.declares_variant = False
         symbol = variant.symbol
         symbol.pack_variant = (self, counts)
         symbol.pack_placeholder = variant.expansion.placeholder

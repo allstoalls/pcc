@@ -212,7 +212,7 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
     try:
         parser.constant_manifest = 1
         parser.temporary_storage = []
-        parser.current_function = selected
+        parser.current_function = parser.scope.function_symbol = selected
         if getattr(selected, "class_owner", None) is not None and not selected.method_static:
             from pcc.frontends.cpp.members import object_pointer_type
             parser.member_function = selected

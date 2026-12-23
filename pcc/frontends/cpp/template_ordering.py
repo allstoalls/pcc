@@ -153,7 +153,7 @@ def _at_least(argument_shapes, parameter_shapes, argument_pack, parameter_pack):
     return True
 
 
-def compare_template_order(first, second, argument_count):
+def compare_template_order(first, second, argument_count, reversed_parameters=(False, False)):
     """-1: first more specialized; +1: second; 0: no winner; None: unsupported.
 
     Pass declaration origins (survey.template_origin), not instantiated method
@@ -162,7 +162,8 @@ def compare_template_order(first, second, argument_count):
     template specialization that has its own declarations are such members too.
     Return types do not affect
     ordering. A 0 result is proved equality/incomparability, never permission to
-    pick one.
+    pick one. `reversed_parameters` tells which one is a rewritten candidate with
+    its two parameters in reversed order ([temp.func.order] in C++20).
     """
     owner = getattr(first, 'class_owner', None)
     if (owner is not getattr(second, 'class_owner', None)
@@ -174,14 +175,16 @@ def compare_template_order(first, second, argument_count):
                 or getattr(item, 'method_ref_qualifier', None)
                 or getattr(item, 'method_volatile', False)
                 or not item.template_parameters
-                or argument_count > len(item.parameters)):
+                or argument_count > len(item.parameters)
+                or any(reversed_parameters) and (owner is not None or item.pack_elements)):
             return None
     if getattr(first, 'method_const', False) != getattr(second, 'method_const', False):
         return None
     shapes = []
-    for item in (first, second):
+    for item, backwards in zip((first, second), reversed_parameters):
+        parameters = tuple(reversed(item.parameters)) if backwards else item.parameters
         selected = tuple(_shape(t, item.template_parameters, item.pack_parameters)
-                         for t in item.parameters[:argument_count])
+                         for t in parameters[:argument_count])
         if any(t is None for t in selected):
             return None
         shapes.append(selected)

@@ -5,6 +5,11 @@ external C++ tool. Unsupported language and library features remain diagnostics.
 """
 
 
+# The first line of a preprocessed C++20 unit. It tells the parser the language, and
+# every cache that is keyed by the text keeps the two languages apart.
+CPP20_MARK = "#pragma pcc c++20\n"
+
+
 def is_cpp_path(path):
     return path.endswith((".cc", ".cpp", ".cxx", ".c++", ".C"))
 
@@ -37,15 +42,20 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
         defaults.append(os.path.join(directory, "include-darwin"))
     elif is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target):
         defaults.append(os.path.join(directory, "include-linux"))
+    values = list(cpp_args or ())
+    standards = [argument for argument in values if argument.startswith("-std=") or argument == "-ansi"]
+    for argument in standards:
+        if argument not in ("-std=c++17", "-std=c++20"):
+            raise ValueError("owned C++ frontend requires -std=c++17 or -std=c++20: " + argument)
+    cpp20 = bool(standards) and standards[-1] == "-std=c++20"
     arguments = ["-U__STDC__",
-                 "-U__STDC_VERSION__", "-D__cplusplus=201703L"]
+                 "-U__STDC_VERSION__", "-D__cplusplus=" + ("202002L" if cpp20 else "201703L")]
     # Keep declarations available to targets whose own object/linker has no
     # weak-ODR definitions. Do not use host architecture as a capability.
     if not supports_external_odr_function_definitions(target):
         arguments.append("-D__PCC_CXX_NO_EXTERNAL_ODR=1")
     if exceptions_available(target):
         arguments.append("-D__cpp_exceptions=199711L")
-    values = list(cpp_args or ())
     index = 0
     while index < len(values):
         argument = values[index]
@@ -56,14 +66,12 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
                 arguments.append(values[index])
                 index += 1
             continue
-        if argument == "-std=c++17":
-            continue
-        if argument.startswith("-std=") or argument == "-ansi":
-            raise ValueError("owned C++ frontend requires -std=c++17: " + argument)
-        arguments.append(argument)
+        if argument not in standards:
+            arguments.append(argument)
     # Line markers keep included and skipped text at its presumed coordinate
     # for C++ diagnostics; source_name names the main file in them.
-    return preprocess(source, base_dir=base_dir, include_dirs=include_dirs,
+    text = preprocess(source, base_dir=base_dir, include_dirs=include_dirs,
                       cpp_args=arguments, target_triple=target_triple, language="c++17",
                       line_markers=line_markers, source_name=source_name, default_system_dirs=defaults,
                       dependencies=dependencies)
+    return CPP20_MARK + text if cpp20 else text

@@ -1,0 +1,164 @@
+#ifndef __PCC_CPP_COMPARE
+#define __PCC_CPP_COMPARE
+
+// [cmp]: the comparison categories and the names that use them, for C++20 and
+// later. The comparison algorithms (std::strong_order and the others) and
+// std::three_way_comparable are not provided.
+#if __cplusplus >= 202002L
+
+#include <type_traits>
+
+namespace std {
+
+// [cmp.categories.pre]/3: only a literal 0 may be the other operand. It is the
+// null pointer constant that converts to this type.
+using __pcc_literal_zero = decltype(nullptr);
+
+class partial_ordering;
+class weak_ordering;
+class strong_ordering;
+
+class partial_ordering {
+    signed char __value;
+public:
+    // The value 2 is `unordered`, for which every comparison but != is false.
+    constexpr explicit partial_ordering(signed char __order, __pcc_literal_zero) noexcept : __value(__order) {}
+
+    static const partial_ordering less;
+    static const partial_ordering equivalent;
+    static const partial_ordering greater;
+    static const partial_ordering unordered;
+
+    friend constexpr bool operator==(partial_ordering __v, __pcc_literal_zero) noexcept { return __v.__value == 0; }
+    friend constexpr bool operator==(partial_ordering __v, partial_ordering __w) noexcept {
+        return __v.__value == __w.__value;
+    }
+    friend constexpr bool operator<(partial_ordering __v, __pcc_literal_zero) noexcept { return __v.__value == -1; }
+    friend constexpr bool operator>(partial_ordering __v, __pcc_literal_zero) noexcept { return __v.__value == 1; }
+    friend constexpr bool operator<=(partial_ordering __v, __pcc_literal_zero) noexcept { return __v.__value <= 0; }
+    friend constexpr bool operator>=(partial_ordering __v, __pcc_literal_zero) noexcept {
+        return __v.__value == 0 || __v.__value == 1;
+    }
+    friend constexpr bool operator<(__pcc_literal_zero, partial_ordering __v) noexcept { return __v.__value == 1; }
+    friend constexpr bool operator>(__pcc_literal_zero, partial_ordering __v) noexcept { return __v.__value == -1; }
+    friend constexpr bool operator<=(__pcc_literal_zero, partial_ordering __v) noexcept {
+        return __v.__value == 0 || __v.__value == 1;
+    }
+    friend constexpr bool operator>=(__pcc_literal_zero, partial_ordering __v) noexcept { return __v.__value <= 0; }
+    friend constexpr partial_ordering operator<=>(partial_ordering __v, __pcc_literal_zero) noexcept { return __v; }
+    friend constexpr partial_ordering operator<=>(__pcc_literal_zero, partial_ordering __v) noexcept {
+        return partial_ordering(__v.__value == 2 ? 2 : -__v.__value, nullptr);
+    }
+};
+
+class weak_ordering {
+    signed char __value;
+public:
+    constexpr explicit weak_ordering(signed char __order, __pcc_literal_zero) noexcept : __value(__order) {}
+
+    static const weak_ordering less;
+    static const weak_ordering equivalent;
+    static const weak_ordering greater;
+
+    constexpr operator partial_ordering() const noexcept { return partial_ordering(__value, nullptr); }
+
+    friend constexpr bool operator==(weak_ordering __v, __pcc_literal_zero) noexcept { return __v.__value == 0; }
+    friend constexpr bool operator==(weak_ordering __v, weak_ordering __w) noexcept {
+        return __v.__value == __w.__value;
+    }
+    friend constexpr bool operator<(weak_ordering __v, __pcc_literal_zero) noexcept { return __v.__value < 0; }
+    friend constexpr bool operator>(weak_ordering __v, __pcc_literal_zero) noexcept { return __v.__value > 0; }
+    friend constexpr bool operator<=(weak_ordering __v, __pcc_literal_zero) noexcept { return __v.__value <= 0; }
+    friend constexpr bool operator>=(weak_ordering __v, __pcc_literal_zero) noexcept { return __v.__value >= 0; }
+    friend constexpr bool operator<(__pcc_literal_zero, weak_ordering __v) noexcept { return __v.__value > 0; }
+    friend constexpr bool operator>(__pcc_literal_zero, weak_ordering __v) noexcept { return __v.__value < 0; }
+    friend constexpr bool operator<=(__pcc_literal_zero, weak_ordering __v) noexcept { return __v.__value >= 0; }
+    friend constexpr bool operator>=(__pcc_literal_zero, weak_ordering __v) noexcept { return __v.__value <= 0; }
+    friend constexpr weak_ordering operator<=>(weak_ordering __v, __pcc_literal_zero) noexcept { return __v; }
+    friend constexpr weak_ordering operator<=>(__pcc_literal_zero, weak_ordering __v) noexcept {
+        return weak_ordering(-__v.__value, nullptr);
+    }
+};
+
+class strong_ordering {
+    signed char __value;
+public:
+    constexpr explicit strong_ordering(signed char __order, __pcc_literal_zero) noexcept : __value(__order) {}
+
+    static const strong_ordering less;
+    static const strong_ordering equal;
+    static const strong_ordering equivalent;
+    static const strong_ordering greater;
+
+    constexpr operator partial_ordering() const noexcept { return partial_ordering(__value, nullptr); }
+    constexpr operator weak_ordering() const noexcept { return weak_ordering(__value, nullptr); }
+
+    friend constexpr bool operator==(strong_ordering __v, __pcc_literal_zero) noexcept { return __v.__value == 0; }
+    friend constexpr bool operator==(strong_ordering __v, strong_ordering __w) noexcept {
+        return __v.__value == __w.__value;
+    }
+    friend constexpr bool operator<(strong_ordering __v, __pcc_literal_zero) noexcept { return __v.__value < 0; }
+    friend constexpr bool operator>(strong_ordering __v, __pcc_literal_zero) noexcept { return __v.__value > 0; }
+    friend constexpr bool operator<=(strong_ordering __v, __pcc_literal_zero) noexcept { return __v.__value <= 0; }
+    friend constexpr bool operator>=(strong_ordering __v, __pcc_literal_zero) noexcept { return __v.__value >= 0; }
+    friend constexpr bool operator<(__pcc_literal_zero, strong_ordering __v) noexcept { return __v.__value > 0; }
+    friend constexpr bool operator>(__pcc_literal_zero, strong_ordering __v) noexcept { return __v.__value < 0; }
+    friend constexpr bool operator<=(__pcc_literal_zero, strong_ordering __v) noexcept { return __v.__value >= 0; }
+    friend constexpr bool operator>=(__pcc_literal_zero, strong_ordering __v) noexcept { return __v.__value <= 0; }
+    friend constexpr strong_ordering operator<=>(strong_ordering __v, __pcc_literal_zero) noexcept { return __v; }
+    friend constexpr strong_ordering operator<=>(__pcc_literal_zero, strong_ordering __v) noexcept {
+        return strong_ordering(-__v.__value, nullptr);
+    }
+};
+
+inline constexpr partial_ordering partial_ordering::less{-1, nullptr};
+inline constexpr partial_ordering partial_ordering::equivalent{0, nullptr};
+inline constexpr partial_ordering partial_ordering::greater{1, nullptr};
+inline constexpr partial_ordering partial_ordering::unordered{2, nullptr};
+inline constexpr weak_ordering weak_ordering::less{-1, nullptr};
+inline constexpr weak_ordering weak_ordering::equivalent{0, nullptr};
+inline constexpr weak_ordering weak_ordering::greater{1, nullptr};
+inline constexpr strong_ordering strong_ordering::less{-1, nullptr};
+inline constexpr strong_ordering strong_ordering::equal{0, nullptr};
+inline constexpr strong_ordering strong_ordering::equivalent{0, nullptr};
+inline constexpr strong_ordering strong_ordering::greater{1, nullptr};
+
+constexpr bool is_eq(partial_ordering __order) noexcept { return __order == 0; }
+constexpr bool is_neq(partial_ordering __order) noexcept { return __order != 0; }
+constexpr bool is_lt(partial_ordering __order) noexcept { return __order < 0; }
+constexpr bool is_lteq(partial_ordering __order) noexcept { return __order <= 0; }
+constexpr bool is_gt(partial_ordering __order) noexcept { return __order > 0; }
+constexpr bool is_gteq(partial_ordering __order) noexcept { return __order >= 0; }
+
+// [cmp.common]: 3 for strong_ordering, 2 for weak_ordering, 1 for partial_ordering and 0 for any other type.
+template <class _Tp> struct __pcc_category { static constexpr int value = 0; };
+template <> struct __pcc_category<partial_ordering> { static constexpr int value = 1; };
+template <> struct __pcc_category<weak_ordering> { static constexpr int value = 2; };
+template <> struct __pcc_category<strong_ordering> { static constexpr int value = 3; };
+template <int _Weakest> struct __pcc_category_type { using type = void; };
+template <> struct __pcc_category_type<1> { using type = partial_ordering; };
+template <> struct __pcc_category_type<2> { using type = weak_ordering; };
+template <> struct __pcc_category_type<3> { using type = strong_ordering; };
+template <int _Weakest, class... _Tp> struct __pcc_weakest : __pcc_category_type<_Weakest> {};
+template <int _Weakest, class _Tp, class... _Rest>
+struct __pcc_weakest<_Weakest, _Tp, _Rest...>
+    : __pcc_weakest<(__pcc_category<_Tp>::value < _Weakest ? __pcc_category<_Tp>::value : _Weakest), _Rest...> {};
+
+template <class... _Tp> struct common_comparison_category : __pcc_weakest<3, _Tp...> {};
+template <class... _Tp> using common_comparison_category_t = typename common_comparison_category<_Tp...>::type;
+
+// [cmp.result]
+template <class _Tp, class _Up, class = void> struct __pcc_three_way_result {};
+template <class _Tp, class _Up>
+struct __pcc_three_way_result<_Tp, _Up, void_t<decltype(declval<const _Tp &>() <=> declval<const _Up &>())>> {
+    using type = decltype(declval<const _Tp &>() <=> declval<const _Up &>());
+};
+template <class _Tp, class _Up = _Tp> struct compare_three_way_result : __pcc_three_way_result<_Tp, _Up> {};
+template <class _Tp, class _Up = _Tp>
+using compare_three_way_result_t = typename compare_three_way_result<_Tp, _Up>::type;
+
+} // namespace std
+
+#endif
+
+#endif

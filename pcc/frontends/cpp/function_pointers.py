@@ -106,6 +106,8 @@ def designator(parser, group, coord):
     if not _in_pattern(parser) and len(group.overloads) == 1 and not group.overloads[0].template_parameters:
         selected = group.overloads[0]
         if getattr(selected, "class_owner", None) is None:
+            from pcc.frontends.cpp.class_template_members import request_body
+            request_body(parser, selected, coord)
             return _designated(parser, selected, coord)
         if getattr(selected, "method_static", False):
             # [class.static.mfct]: an ordinary function in the class's scope.

@@ -3575,6 +3575,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_friend_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[friend-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_friend_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[friend-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_function_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[calls-forwarding-and-folds]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

@@ -12,7 +12,8 @@ block or of an enclosing class are diagnosed.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.sema import Symbol, next_declaration_serial
+from pcc.frontends.cpp.templates import signature_key
 
 
 def _name_ahead(parser):
@@ -78,10 +79,7 @@ def declare(parser):
     group = namespace.names[name.value]
     symbol = next(item for item in group.overloads if item.c_name == declaration.name)
     if symbol not in known:
-        group.overloads.remove(symbol)
-        if before is None:
-            del namespace.names[name.value]
-        namespace.block_functions.append(symbol)
+        hide(namespace, symbol)
     parser.class_template_declarations.append(declaration)
     bound = block.names.get(name.value)
     if bound is None:
@@ -95,12 +93,30 @@ def declare(parser):
     return c_ast.EmptyStatement(name.coord)
 
 
+def hide(namespace, symbol):
+    """Take a function that the namespace itself does not declare out of its names."""
+    group = namespace.names[symbol.name]
+    group.overloads.remove(symbol)
+    if not group.overloads:
+        del namespace.names[symbol.name]
+    if symbol not in namespace.hidden_functions:
+        namespace.hidden_functions.append(symbol)
+
+
+def redeclares(symbol, previous):
+    """Whether two declarations with one name in one namespace are of one function ([over.dcl])."""
+    if symbol.template_parameters and previous.template_parameters:
+        return signature_key(symbol) == signature_key(previous)
+    return (not symbol.template_parameters and not previous.template_parameters
+            and symbol.parameters == previous.parameters and symbol.variadic == previous.variadic)
+
+
 def redeclare(scope, symbol):
-    """Show a function that a block has declared, now that the namespace declares it."""
-    for hidden in scope.block_functions:
-        if (hidden.name == symbol.name and hidden.parameters == symbol.parameters
-                and hidden.variadic == symbol.variadic and not symbol.template_parameters):
-            scope.block_functions.remove(hidden)
+    """Show a function that a block or a friend declaration has declared, now that the namespace declares it."""
+    for hidden in scope.hidden_functions:
+        if hidden.name == symbol.name and redeclares(symbol, hidden):
+            scope.hidden_functions.remove(hidden)
+            hidden.serial = next_declaration_serial()
             group = scope.names.get(symbol.name)
             if group is None:
                 group = scope.names[symbol.name] = Symbol(symbol.name, "function", hidden.coord)

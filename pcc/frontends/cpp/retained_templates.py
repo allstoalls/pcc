@@ -255,8 +255,9 @@ def _signature_ahead(parser, parameters):
             opening, depth = index, 1
         elif opening is None:
             specifiers.add(value)
-        elif value == "&&" or value == "&" and (
-                tokens[index - 1].value not in names or tokens[index - 2].value == "const"):
+        elif value == "&" and tokens[index - 1].value in names and tokens[index - 2].value != "const":
+            specifiers.add("parameter reference")
+        elif value in ("&", "&&"):
             specifiers.add("reference")
             if tokens[index - 1].value == "(" and depth > 1:
                 specifiers.add("array reference")
@@ -300,10 +301,13 @@ def _declared_here(parser, name, parameters):
     Its definition can lack what put the declaration into this lane, because
     it does not repeat the default arguments.
     """
+    namespace = parser.scope.namespace()
     symbol = parser.scope.names.get(name) or parser.scope.parent and parser.scope.parent.names.get(name)
-    return bool(symbol) and symbol.kind == "function" and any(
-        candidate.bind_signature_type is not None and candidate.retained_body is None
-        and len(candidate.template_parameters) == len(parameters) for candidate in symbol.overloads)
+    candidates = [candidate for candidate in namespace.hidden_functions if candidate.name == name]
+    if symbol and symbol.kind == "function":
+        candidates += symbol.overloads
+    return any([candidate.bind_signature_type is not None and candidate.retained_body is None
+                and len(candidate.template_parameters) == len(parameters) for candidate in candidates])
 
 
 def _type_names(parameters):
@@ -321,7 +325,7 @@ def definition_ahead(parser, parameters):
 
 
 def _calls_parameter(parser, body, names):
-    """Whether the body that starts at `body` calls a parameter whose type is a template parameter."""
+    """Whether the body that starts at `body` calls a parameter whose type is a template parameter, or names a member of it."""
     tokens, called = parser.cursor.tokens, set()
     for index in range(parser.cursor.position, body):
         before = index - 1
@@ -334,7 +338,7 @@ def _calls_parameter(parser, body, names):
         depth += {"{": 1, "}": -1}.get(tokens[index].value, 0)
         if not depth:
             return False
-        if (tokens[index].value in called and tokens[index + 1].value == "("
+        if (tokens[index].value in called and tokens[index + 1].value in ("(", ".", "->")
                 and tokens[index - 1].value not in (".", "->", ":", "::")):
             return True
         index += 1
@@ -350,7 +354,8 @@ def declaration_ahead(parser, parameters):
     """Whether this is a declaration that only this lane can define."""
     index, specifiers = _signature_ahead(parser, parameters)
     return (specifiers is not None and parser.cursor.tokens[index].value == ";"
-            and (bool(specifiers & _SIGNATURES) or any(map(lane_parameter, parameters)))
+            and (bool(specifiers & _SIGNATURES) or "parameter reference" in specifiers
+                 or any(map(lane_parameter, parameters)))
             and "constexpr" not in specifiers)
 
 

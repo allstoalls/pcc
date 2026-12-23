@@ -5,7 +5,8 @@ candidates are the members of the left operand's class, and the functions that
 unqualified lookup and argument-dependent lookup find outside classes
 ([over.match.oper]/3). Another operand can convert to a class by one of its
 constructors. Classes with conversion functions are not implemented, so
-built-in operators give no candidate. `&&`, `||`, `,`, unary `&`
+built-in operators give no candidate. C++20 rewrites a comparison that another
+operator function implements (rewritten_comparisons.py). `&&`, `||`, `,`, unary `&`
 and operators with only enumeration parameters remain gated, and so are
 template Patterns of every form but member comparisons.
 """
@@ -106,7 +107,7 @@ def validate(name, parameters, *, member, static=False, variadic=False, defaults
     if operator == '=' and (not member or static or variadic or count != 1):
         raise CppDiagnostic('cpp.invalid-assignment-operator',
                             'assignment operator requires a non-static member with one parameter', name.coord)
-    if operator in COMPARISONS and (static or variadic or count != (1 if member else 2) or any(defaults)):
+    if operator in (*COMPARISONS, '<=>') and (static or variadic or count != (1 if member else 2) or any(defaults)):
         raise CppDiagnostic('cpp.invalid-comparison-operator',
                             'a comparison operator is a non-static member with one parameter, or has two, '
                             'and no default', name.coord)
@@ -152,15 +153,7 @@ def _require_class_parameter(name, parameters):
 def _functions(parser, name, operands, coord):
     """[over.match.oper]/3: unqualified lookup that ignores member functions."""
     from pcc.frontends.cpp.sema import argument_dependent_lookup
-    scope = parser.scope
-    while scope.kind != 'namespace':
-        if scope.using_directives or scope.kind == 'block' and name in scope.names:
-            found = scope.lookup(name)
-            if found is not None and getattr(found, 'class_owner', None) is None:
-                raise CppDiagnostic('cpp.unsupported.class-operators',
-                                    'an operator function that a block names is not implemented', coord)
-        scope = scope.parent
-    ordinary = scope.lookup(name)
+    ordinary = parser.scope.lookup(name, coord, members=False)
     return argument_dependent_lookup(name, [operand.dtype for operand in operands], ordinary, coord)
 
 
@@ -216,8 +209,11 @@ def _shift_member_wins(parser, group, functions, operands, coord):
     return getattr(selected, "member_origin", None) is not None
 
 
-def call(parser, operator, operands, coord):
-    """The operator function that this expression calls, or None for a built-in one."""
+def call(parser, operator, operands, coord, candidates=None):
+    """The operator function that this expression calls, or None for a built-in one.
+
+    `candidates` has the one member or the one other function that is selected already.
+    """
     from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.class_temporaries import through_object
     from pcc.frontends.cpp.class_values import available, through_temporary
@@ -233,26 +229,32 @@ def call(parser, operator, operands, coord):
         owner = unqualified(operand.dtype)
         if is_class_type(owner) and owner.definition is None and getattr(owner, 'complete_layout', None) is not None:
             owner.complete_layout(coord)
+    from pcc.frontends.cpp.rewritten_comparisons import OPERATIONS, call as rewritten_call
+    if parser.cpp20 and candidates is None and operator in OPERATIONS:
+        return rewritten_call(parser, operator, operands, coord)
     receiver, arguments = operands[0], operands[1:]
     owner = unqualified(receiver.dtype)
-    # Use the ordinary single-base lookup, including hiding. Keep the
-    # original receiver for overload ranking and access checks in call_member.
-    group = None
-    if is_class_type(owner) and owner.definition is not None:
-        group, _declaring_class = find_member(owner, name)
-    functions = None if operator == '->' else _functions(parser, name, operands, coord)
-    if group is None and functions is None:
-        return None
-    if _prefers_builtin(parser, operator, operands, group, functions, coord):
-        return None
+    if candidates is not None:
+        group, functions = candidates
+    else:
+        # Use the ordinary single-base lookup, including hiding. Keep the
+        # original receiver for overload ranking and access checks in call_member.
+        group = None
+        if is_class_type(owner) and owner.definition is not None:
+            group, _declaring_class = find_member(owner, name)
+        functions = None if operator == '->' else _functions(parser, name, operands, coord)
+        if group is None and functions is None:
+            return None
+        if _prefers_builtin(parser, operator, operands, group, functions, coord):
+            return None
     if group is not None and pending_node(receiver.node):
         return through_object(parser, receiver, coord,
-                              lambda held: call(parser, operator, (held, *arguments), coord))
+                              lambda held: call(parser, operator, (held, *arguments), coord, candidates))
     if group is not None and not receiver.lvalue:
         if not available(parser, owner) and not empty_value(owner):
             return None
         return through_temporary(parser, receiver, coord,
-                                 lambda held: call(parser, operator, (held, *arguments), coord))
+                                 lambda held: call(parser, operator, (held, *arguments), coord, candidates))
     if operator in COMPOUND_ASSIGNMENTS and _observable(receiver.node):
         return _right_operand_first(parser, arguments[0], coord,
                                     lambda held: _call(parser, operator, receiver, (held,), group, functions, coord))
@@ -308,21 +310,12 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
     is worse than binding a parameter of its class. Another operand can prefer
     the promoted type of the built-in one.
     """
-    from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.conversion_functions import builtin_operand
     from pcc.frontends.cpp.members import object_pointer_type, select_member_overload
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.references import compare
     from pcc.frontends.cpp.sema import resolve_overload
-    from pcc.frontends.cpp.types import PointerType, ReferenceType, unqualified
-    owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
-    if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
-            operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
-                                          or owner.definition is not None and owner.definition.base is not None
-                                          for owner in owners):
-        return False
-    builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]
-    if any(dtype is None for dtype in builtin):
+    from pcc.frontends.cpp.types import PointerType, ReferenceType
+    builtin = builtin_operands(parser, operator, operands)
+    if builtin is None:
         return False
     receiver, arguments = operands[0], [parser._decay_array(operand) for operand in operands[1:]]
     selected = parameters = None
@@ -341,10 +334,31 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
             parameters = list(selected.parameters)
     if selected is None:
         return True
+    return builtin_wins(parser, operator, operands, parameters, selected.template_origin is not None, builtin, coord)
+
+
+def builtin_operands(parser, operator, operands):
+    """The types that a built-in operator would take these operands as, or None without one."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.conversion_functions import builtin_operand
+    from pcc.frontends.cpp.types import unqualified
+    owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
+    if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
+            operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
+                                          or owner.definition is not None and owner.definition.base is not None
+                                          for owner in owners):
+        return None
+    builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]
+    return None if any(dtype is None for dtype in builtin) else builtin
+
+
+def builtin_wins(parser, operator, operands, parameters, yields, builtin, coord):
+    """Whether the built-in operator is better than a function with these parameters, which `yields` in a tie."""
+    from pcc.frontends.cpp.references import compare
     orders = [compare(operand.dtype, parameter, dtype, parser.types, operand.null_pointer)
               for operand, parameter, dtype in zip(operands, parameters, builtin)]
     better, worse = any(order < 0 for order in orders), any(order > 0 for order in orders)
-    if better and worse or not better and not worse and selected.template_origin is None:
+    if better and worse or not better and not worse and not yields:
         raise CppDiagnostic('cpp.ambiguous-overload',
                             "'operator" + operator + "' and the built-in operator match equally well", coord)
     return not better
