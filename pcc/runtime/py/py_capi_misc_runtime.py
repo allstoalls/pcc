@@ -266,7 +266,7 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 PyTuple_Size = extern("PyTuple_Size", (c_ptr,), c_int64)
 PyTuple_New = extern("PyTuple_New", (c_int64,), c_ptr)
-PyTuple_GetItem = extern("PyTuple_GetItem", (c_ptr, c_int64), c_ptr)
+py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 
 
 @c_abi_typed_export("Py_GenericAlias", "ptr", ("ptr", "ptr"))
@@ -292,8 +292,9 @@ def PyTuple_GetSlice(tuple_obj, lo: int, hi: int) -> c_ptr:
         return null()
     i: int = lo
     while i < hi:
-        item = PyTuple_GetItem(tuple_obj, i)  # borrowed; the slice retains it
+        item = py_tuple_get(tuple_obj, i)
         py_tuple_set_item(result, i - lo, item)
+        py_decref(item)
         i += 1
     return result
 

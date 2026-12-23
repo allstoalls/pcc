@@ -1,0 +1,46 @@
+generator ([1, 2], True, True)
+list ([1, 2], True, True)
+tuple ([3, 4], True, True)
+str (['a', 'b'], True, True)
+bytes ([97, 98], True, True)
+bytearray ([99, 100], True, True)
+dict (['a'], True, True)
+keys (['a'], True, True)
+set ([7], True, True)
+frozenset ([8], True, True)
+range ([0, 1, 2], True, True)
+zip ([(1, 2)], True, True)
+map ([1], True, True)
+filter ([1], True, True)
+enumerate ([(0, 'x')], True, True)
+reversed ([2, 1], True, True)
+cycle ([1, 2, 1, 2, 1], True, True)
+count ([3, 4, 5, 6, 7], True, True)
+chain ([1, 2], True, True)
+own ([2, 1, 0], True, True)
+indexed ([0, 10], True, True)
+calls ([2, 1], True, True)
+memoryview ([101, 102], True, True)
+genexp ([1, 4], True, True)
+KeyError 'stop'
+Vector len=1 item=1 store=0 contains=0 add=1 index=0 float=0 bool=0 call=1 iter=0 get=0 number=0 sequence=1 callable=1 hashable=0
+Both len=1 item=1 store=0 contains=1 add=1 index=1 float=0 bool=0 call=1 iter=0 get=0 number=1 sequence=1 callable=1 hashable=1
+Plain len=0 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=0 iter=0 get=0 number=0 sequence=0 callable=0 hashable=1
+Table len=1 item=1 store=1 contains=1 add=0 index=0 float=0 bool=0 call=0 iter=1 get=0 number=0 sequence=0 callable=0 hashable=0
+Row len=1 item=1 store=1 contains=1 add=1 index=0 float=0 bool=0 call=0 iter=1 get=0 number=0 sequence=1 callable=0 hashable=0
+Hidden len=1 item=1 store=0 contains=1 add=1 index=0 float=0 bool=0 call=1 iter=0 get=0 number=0 sequence=1 callable=1 hashable=0
+ValueError len=0 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=0 iter=0 get=0 number=0 sequence=0 callable=0 hashable=1
+builtin_function_or_method len=0 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=1 iter=0 get=0 number=0 sequence=0 callable=1 hashable=1
+type len=0 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=1 iter=0 get=0 number=0 sequence=0 callable=1 hashable=1
+str len=1 item=1 store=0 contains=1 add=0 index=0 float=0 bool=0 call=0 iter=1 get=0 number=0 sequence=1 callable=0 hashable=1
+int len=0 item=0 store=0 contains=0 add=1 index=1 float=1 bool=1 call=0 iter=0 get=0 number=1 sequence=0 callable=0 hashable=1
+float len=0 item=0 store=0 contains=0 add=1 index=0 float=1 bool=1 call=0 iter=0 get=0 number=1 sequence=0 callable=0 hashable=1
+NoneType len=0 item=0 store=0 contains=0 add=0 index=0 float=0 bool=1 call=0 iter=0 get=0 number=0 sequence=0 callable=0 hashable=1
+('Vector[1, 2]', 'Vector[1, 2]', 'same', 'vector', 0, ('add', 2, 1), 2, ('called', (1,)))
+('both', 'Vector[3, 4]', 'same', 'vector', 1, ('add', 2, 1), 4, ('called', (1,)))
+('{1: 2}', '{1: 2}', True, None, 0, None, ('own', 1), None)
+('[5, 6]', '[5, 6]', True, None, 0, ('row', 1), 6, None)
+('text', "ValueError('text')")
+Below len=0 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=0 iter=0 get=0 number=0 sequence=0 callable=0 hashable=1
+Below len=1 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=1 iter=0 get=0 number=0 sequence=0 callable=1 hashable=1
+Below len=1 item=0 store=0 contains=0 add=0 index=0 float=0 bool=0 call=0 iter=0 get=0 number=0 sequence=0 callable=0 hashable=1

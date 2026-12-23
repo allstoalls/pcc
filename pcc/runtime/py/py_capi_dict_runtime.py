@@ -50,12 +50,16 @@ from pcc.unsafe import (
     strlen,
 )
 
+pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -113,7 +117,7 @@ def PyDict_SetItem(dict, key, value) -> int:
     if ptr_is_null(dict) or ptr_is_null(key) or ptr_is_null(value):
         _type_error(cstr("invalid PyDict_SetItem call"))
         return -1
-    py_dict_set(dict, key, value)
+    py_dict_set(dict, pcc_capi_type_to_value(key), pcc_capi_type_to_value(value))
     if py_err_occurred() != 0:
         return -1
     return 0
@@ -138,12 +142,12 @@ def PyDict_GetItem(dict, key):
     if ptr_is_null(dict) or ptr_is_null(key):
         py_clear_exception()
         return null()
-    item = py_dict_get(dict, key)
+    item = py_dict_get(dict, pcc_capi_type_to_value(key))
     if ptr_is_null(item):
         return null()
     # py_dict_get returns owned; CPython PyDict_GetItem returns borrowed.
     py_decref(item)
-    return item
+    return pcc_capi_class_to_type(item)
 
 
 @c_abi_typed_export("PyDict_GetItemString", "ptr", ("ptr", "ptr"))
@@ -164,11 +168,11 @@ def PyDict_GetItemWithError(dict, key):
     if ptr_is_null(dict) or ptr_is_null(key):
         _type_error(cstr("invalid PyDict_GetItemWithError call"))
         return null()
-    item = py_dict_get(dict, key)
+    item = py_dict_get(dict, pcc_capi_type_to_value(key))
     if ptr_is_null(item):
         return null()
     py_decref(item)
-    return item
+    return pcc_capi_class_to_type(item)
 
 
 @c_abi_typed_export("PyDict_GetItemRef", "i32", ("ptr", "ptr", "ptr"))
@@ -177,13 +181,13 @@ def PyDict_GetItemRef(dict, key, result) -> int:
     if ptr_is_null(dict) or ptr_is_null(key) or ptr_is_null(result):
         _type_error(cstr("invalid PyDict_GetItemRef call"))
         return -1
-    item = py_dict_get(dict, key)
+    item = py_dict_get(dict, pcc_capi_type_to_value(key))
     if ptr_is_null(item):
         store_ptr(result, 0, null())
         if py_err_occurred() != 0:
             return -1
         return 0
-    store_ptr(result, 0, item)
+    store_ptr(result, 0, pcc_capi_class_to_type_new(item))
     return 1
 
 
@@ -231,29 +235,41 @@ def PyDict_SetDefaultRef(dict, key, default_value, result) -> int:
     return 0
 
 
+@c_abi_typed_export("PyDict_SetDefault", "ptr", ("ptr", "ptr", "ptr"))
+def PyDict_SetDefault(dict, key, default_value) -> c_ptr:
+    """PyDict_SetDefaultRef with a borrowed result, which the dict keeps."""
+    found = stack_alloc(8)
+    store_ptr(found, 0, null())
+    if PyDict_SetDefaultRef(dict, key, default_value, found) < 0:
+        return null()
+    item = load_ptr(found, 0)
+    py_decref(item)
+    return item
+
+
 @c_abi_typed_export("PyDict_Pop", "i32", ("ptr", "ptr", "ptr"))
 def PyDict_Pop(dict, key, result) -> int:
     dict = py_dict_payload(dict)
     if ptr_is_null(dict) or ptr_is_null(key):
         _type_error(cstr("invalid PyDict_Pop call"))
         return -1
-    item = py_dict_get(dict, key)
+    item = py_dict_get(dict, pcc_capi_type_to_value(key))
     if ptr_is_null(item):
         if not ptr_is_null(result):
             store_ptr(result, 0, null())
         if py_err_occurred() != 0:
             return -1
         return 0
-    rc: int = py_dict_del(dict, key)
+    rc: int = py_dict_del(dict, pcc_capi_type_to_value(key))
     if rc != 0:
         py_decref(item)
         if not ptr_is_null(result):
             store_ptr(result, 0, null())
         if py_err_occurred() == 0:
-            py_raise_owned(py_exc_new(4, cstr("missing dict key")))  # PY_EXC_KEYERROR
+            py_raise_owned(py_exc_new_with_value(4, pcc_capi_type_to_value(key)))  # KeyError
         return -1
     if not ptr_is_null(result):
-        store_ptr(result, 0, item)
+        store_ptr(result, 0, pcc_capi_class_to_type_new(item))
     else:
         py_decref(item)
     return 1
@@ -278,9 +294,9 @@ def PyDict_DelItem(dict, key) -> int:
     if ptr_is_null(dict) or ptr_is_null(key):
         _type_error(cstr("invalid PyDict_DelItem call"))
         return -1
-    rc: int = py_dict_del(dict, key)
+    rc: int = py_dict_del(dict, pcc_capi_type_to_value(key))
     if rc != 0 and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(4, cstr("missing dict key")))  # PY_EXC_KEYERROR
+        py_raise_owned(py_exc_new_with_value(4, pcc_capi_type_to_value(key)))  # KeyError
     if rc == 0:
         return 0
     return -1
@@ -318,7 +334,7 @@ def PyDict_Contains(dict, key) -> int:
     if ptr_is_null(dict) or ptr_is_null(key):
         _type_error(cstr("invalid PyDict_Contains call"))
         return -1
-    rc: int = py_dict_contains(dict, key)
+    rc: int = py_dict_contains(dict, pcc_capi_type_to_value(key))
     if py_err_occurred() != 0:
         return -1
     if rc != 0:
@@ -364,10 +380,10 @@ def PyDict_Next(dict, pos, key_out, value_out) -> int:
         # PyDict_Next returns borrowed references: hand the caller the raw
         # pointers (the dict owns them) and release the owned copies.
         if not ptr_is_null(key_out):
-            store_ptr(key_out, 0, key)
+            store_ptr(key_out, 0, pcc_capi_class_to_type(key))
         py_decref(key)
         if not ptr_is_null(value_out):
-            store_ptr(value_out, 0, value)
+            store_ptr(value_out, 0, pcc_capi_class_to_type(value))
         py_decref(value)
         return 1
     return 0

@@ -1,4 +1,5 @@
-"""A static type's deallocator can call Py_TYPE(self)->tp_free after PyType_Ready.
+"""A static type's deallocator frees its object once, through Py_TYPE(self)->tp_free
+after PyType_Ready or the function that matches its allocation.
 
 https://docs.python.org/3.15/c-api/typeobj.html#c.PyTypeObject.tp_free
 """
@@ -67,8 +68,40 @@ static PyObject *check(PyObject *self, PyObject *unused) {
     return PyLong_FromLong(100 * drops + releases);
 }
 
+/* The object lives in memory from PyMem_RawMalloc. Freed twice, the block
+   would answer both of the next two requests of its size. */
+#define RAW_SIZE 3000
+
+static void raw_drop(PyObject *self) {
+    ++drops;
+    PyMem_RawFree(self);
+}
+
+static PyTypeObject raw = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "readyfree.Raw", .tp_basicsize = RAW_SIZE,
+    .tp_flags = Py_TPFLAGS_DEFAULT, .tp_dealloc = raw_drop,
+};
+
+static PyObject *check_raw(PyObject *self, PyObject *unused) {
+    long shared = 0;
+    if (PyType_Ready(&raw) < 0) return NULL;
+    drops = 0;
+    for (int i = 0; i < 8; i++) {
+        void *body = PyMem_RawMalloc(RAW_SIZE);
+        if (!body) return PyErr_NoMemory();
+        Py_DECREF(PyObject_Init(body, &raw));
+        void *one = PyMem_RawMalloc(RAW_SIZE), *two = PyMem_RawMalloc(RAW_SIZE);
+        shared += one == two;
+        PyMem_RawFree(one);
+        if (one != two) PyMem_RawFree(two);
+    }
+    return PyLong_FromLong(100 * drops + shared);
+}
+
 static PyMethodDef methods[] = {
-    {"check", check, METH_NOARGS, NULL}, {NULL, NULL, 0, NULL}
+    {"check", check, METH_NOARGS, NULL}, {"check_raw", check_raw, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL}
 };
 static PyModuleDef definition = {
     PyModuleDef_HEAD_INIT, "readyfree", NULL, -1, methods
@@ -77,8 +110,8 @@ PyMODINIT_FUNC PyInit_readyfree(void) {
     return PyModule_Create(&definition);
 }
 """
-PROGRAM = "import readyfree\nprint(readyfree.check(), readyfree.check())\n"
-EXPECTED = "2416 2416\n"
+PROGRAM = "import readyfree\nprint(readyfree.check(), readyfree.check(), readyfree.check_raw())\n"
+EXPECTED = "2416 2416 800\n"
 
 
 @pytest.mark.integration
@@ -92,6 +125,6 @@ def test_cpython_static_free(tmp_path):
 def test_native_static_free(tmp_path, pcc_runtime_archive, monkeypatch):
     run_native(
         tmp_path, "readyfree", EXTENSION, PROGRAM, EXPECTED,
-        {"_PyType_Ready", "_PyType_GenericAlloc", "_PyObject_Free"},
+        {"_PyType_Ready", "_PyType_GenericAlloc", "_PyObject_Free", "_PyMem_RawFree"},
         pcc_runtime_archive, monkeypatch,
     )

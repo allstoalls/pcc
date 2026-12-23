@@ -13,21 +13,17 @@ Owned surface (stable C ABI names):
   PyMapping_GetOptionalItemString, PyMapping_HasKey, PyMapping_HasKeyString,
   PyMapping_HasKeyWithError, PyMapping_HasKeyStringWithError
 
-Public object type tags come from the generated ``py_abi_constants`` module.
 Private exception codes remain owned by the mapping C-API contract:
   PY_EXC_TYPEERROR = 3, PY_EXC_KEYERROR = 4
 """
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START
-
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
     global_load_ptr,
     is_tagged_int,
-    load_i32,
     load_ptr,
     null,
     ptr_is_null,
@@ -48,6 +44,13 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
+pcc_capi_raise_joined = extern(
+    "pcc_capi_raise_joined", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_void
+)
+PySequence_List = extern("PySequence_List", (c_ptr,), c_ptr)
 PyObject_Size = extern("PyObject_Size", (c_ptr,), c_int64)
 PyObject_GetItem = extern("PyObject_GetItem", (c_ptr, c_ptr), c_ptr)
 PyObject_SetItem = extern("PyObject_SetItem", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -68,38 +71,59 @@ def _type_error(message) -> None:
     py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
 
 
-def _is_key_error() -> int:
+def _system_error(message) -> None:
+    py_raise_owned(py_exc_new(64, message))  # PY_EXC_SYSTEMERROR
+
+
+def _is_pending(kind: int) -> int:
     cur = py_current_exception()
     if ptr_is_null(cur):
         return 0
-    key_cls = py_exc_builtin_class(4)  # PY_EXC_KEYERROR
-    if ptr_is_null(key_cls):
+    cls = py_exc_builtin_class(kind)
+    if ptr_is_null(cls):
         return 0
-    if py_exc_matches(cur, key_cls) != 0:
+    if py_exc_matches(cur, cls) != 0:
         return 1
     return 0
+
+
+def _is_key_error() -> int:
+    return _is_pending(4)  # PY_EXC_KEYERROR
+
+
+def _is_type_error() -> int:
+    return _is_pending(3)  # PY_EXC_TYPEERROR
 
 
 @c_abi_typed_export("PyMapping_Check", "i32", ("ptr",))
 def PyMapping_Check(obj) -> int:
     if ptr_is_null(obj) or is_tagged_int(obj):
         return 0
-    tag: int = load_i32(obj, 8)
-    if (
-        tag == PY_TYPE_DICT
-        or tag == PY_TYPE_INSTANCE
-        or tag >= PY_TYPE_USER_CLASS_START
-    ):
-        return 1
-    return 0
+    type_obj = pcc_capi_type(obj)
+    if ptr_is_null(type_obj):
+        return 0
+    mapping = load_ptr(type_obj, 120)  # tp_as_mapping
+    if ptr_is_null(mapping) or ptr_is_null(load_ptr(mapping, 8)):  # mp_subscript
+        return 0
+    return 1
 
 
 @c_abi_typed_export("PyMapping_Size", "i64", ("ptr",))
 def PyMapping_Size(obj) -> int:
-    if PyMapping_Check(obj) == 0:
-        _type_error(cstr("expected mapping"))
+    if ptr_is_null(obj):
+        _system_error(cstr("null argument to internal routine"))
         return -1
-    return PyObject_Size(obj)
+    type_obj = pcc_capi_type(obj)
+    mapping = load_ptr(type_obj, 120)  # tp_as_mapping
+    if not ptr_is_null(mapping) and not ptr_is_null(load_ptr(mapping, 0)):  # mp_length
+        return PyObject_Size(obj)
+    sequence = load_ptr(type_obj, 112)  # tp_as_sequence
+    name = load_ptr(type_obj, 32)
+    if not ptr_is_null(sequence) and not ptr_is_null(load_ptr(sequence, 0)):  # sq_length
+        pcc_capi_raise_joined(3, name, cstr(" is not a mapping"), null(), null(), null())
+        return -1
+    pcc_capi_raise_joined(3, cstr("object of type '"), name, cstr("' has no len()"), null(), null())
+    return -1
 
 
 @c_abi_typed_export("PyMapping_Length", "i64", ("ptr",))
@@ -108,8 +132,8 @@ def PyMapping_Length(obj) -> int:
 
 
 def _mapping_noarg(obj, method) -> c_ptr:
-    if PyMapping_Check(obj) == 0:
-        _type_error(cstr("expected mapping"))
+    if ptr_is_null(obj):
+        _system_error(cstr("null argument to internal routine"))
         return null()
     method_obj = py_obj_getattr(obj, method)
     if ptr_is_null(method_obj):
@@ -121,7 +145,19 @@ def _mapping_noarg(obj, method) -> c_ptr:
     result = py_obj_call(method_obj, empty, _py_none())
     py_decref(empty)
     py_decref(method_obj)
-    return result
+    if ptr_is_null(result):
+        return null()
+    # CPython hands back a list, whatever the method returns.
+    entries = PySequence_List(result)
+    if ptr_is_null(entries) and _is_type_error() != 0:
+        py_clear_exception()
+        shown = py_obj_type_name(result)
+        pcc_capi_raise_joined(
+            3, load_ptr(pcc_capi_type(obj), 32), cstr("."), method, cstr("() returned a non-iterable (type "), py_str_utf8(shown),
+        )
+        py_decref(shown)
+    py_decref(result)
+    return entries
 
 
 @c_abi_typed_export("PyMapping_Keys", "ptr", ("ptr",))

@@ -45,6 +45,9 @@ from pcc.unsafe import (
 )
 
 
+pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -69,6 +72,7 @@ py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 py_list_check = extern("py_list_check", (c_ptr,), c_int64)
 py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_insert = extern("py_list_insert", (c_ptr, c_int64, c_ptr), c_void)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
@@ -127,7 +131,7 @@ def PyTuple_GetItem(obj, index: int):
         return null()
     # py_tuple_get returns owned; PyTuple_GetItem returns borrowed.
     py_decref(item)
-    return item
+    return pcc_capi_class_to_type(item)
 
 
 @c_abi_typed_export("PyTuple_New", "ptr", ("i64",))
@@ -149,7 +153,7 @@ def PyTuple_SetItem(obj, index: int, value) -> int:
     if index < 0 or index >= size:
         _raise_collection(7, cstr("tuple index out of range"))
         return -1
-    py_tuple_set_item(obj, index, value)
+    py_tuple_set_item(obj, index, pcc_capi_type_to_value(value))
     # PyTuple_SetItem steals the caller's reference on success.
     py_decref(value)
     return 0
@@ -174,7 +178,7 @@ def PyTuple_Pack(size: int):
             _raise_collection(3, cstr("NULL item in PyTuple_Pack"))
             return null()
         # Pack borrows its variadic inputs; py_tuple_set_item retains them.
-        py_tuple_set_item(result, index, item)
+        py_tuple_set_item(result, index, pcc_capi_type_to_value(item))
         index = index + 1
     va_end(cursor)
     return result
@@ -222,7 +226,7 @@ def PyList_SetItem(obj, index: int, value) -> int:
         _raise_collection(7, cstr("list index out of range"))
         return -1
     items = load_ptr(obj, 32)
-    pcc_gc_store_ptr(obj, ptr_add(items, index * 8), value)
+    pcc_gc_store_ptr(obj, ptr_add(items, index * 8), pcc_capi_type_to_value(value))
     # PyList_SetItem steals the caller's reference on success.
     py_decref(value)
     return 0
@@ -240,7 +244,7 @@ def PyList_GetItem(obj, index: int):
         return null()
     # py_list_get returns owned; PyList_GetItem returns borrowed.
     py_decref(item)
-    return item
+    return pcc_capi_class_to_type(item)
 
 
 @c_abi_typed_export("PyList_GetItemRef", "ptr", ("ptr", "i64"))
@@ -252,7 +256,7 @@ def PyList_GetItemRef(obj, index: int):
     item = py_list_get(obj, index)
     if ptr_is_null(item):
         _raise_collection(7, cstr("list index out of range"))
-    return item
+    return pcc_capi_class_to_type_new(item)
 
 
 @c_abi_typed_export("PyList_Size", "i64", ("ptr",))
@@ -270,7 +274,19 @@ def PyList_Append(obj, value) -> int:
     if ptr_is_null(obj) or ptr_is_null(value):
         _raise_collection(3, cstr("invalid PyList_Append call"))
         return -1
-    py_list_append(obj, value)
+    py_list_append(obj, pcc_capi_type_to_value(value))
+    if py_err_occurred() != 0:
+        return -1
+    return 0
+
+
+@c_abi_typed_export("PyList_Insert", "i32", ("ptr", "i64", "ptr"))
+def PyList_Insert(obj, index: int, value) -> int:
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj) or ptr_is_null(value):
+        _raise_collection(3, cstr("invalid PyList_Insert call"))
+        return -1
+    py_list_insert(obj, index, pcc_capi_type_to_value(value))
     if py_err_occurred() != 0:
         return -1
     return 0
@@ -362,23 +378,43 @@ def PyBytes_FromString(value):
     return py_bytes_new(value, strlen(value))
 
 
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+
+
+def _bytes_view(obj) -> c_ptr:
+    """BORROW ``obj``, or the bytes an instance of a bytes subclass holds; NULL
+    with TypeError for anything else."""
+    if _is_exact_type(obj, PY_TYPE_BYTES) != 0:
+        return obj
+    held = py_bytes_payload(obj)
+    if ptr_is_null(held):
+        if ptr_is_null(obj):
+            _raise_collection(3, cstr("expected bytes, NULL found"))
+        else:
+            pcc_capi_raise_type_named(3, cstr("expected bytes, "), obj, cstr(" found"))
+    return held
+
+
 @c_abi_typed_export("PyBytes_AsString", "ptr", ("ptr",))
 def PyBytes_AsString(obj):
-    if _is_exact_type(obj, 17) == 0:
-        _raise_collection(3, cstr("expected bytes"))
+    view = _bytes_view(obj)
+    if ptr_is_null(view):
         return null()
-    return ptr_add(obj, 24)
+    return ptr_add(view, 24)
 
 
 @c_abi_typed_export(
     "PyBytes_AsStringAndSize", "i32", ("ptr", "ptr", "ptr")
 )
 def PyBytes_AsStringAndSize(obj, buffer, length) -> int:
-    if _is_exact_type(obj, 17) == 0 or ptr_is_null(buffer):
-        _raise_collection(3, cstr("invalid PyBytes_AsStringAndSize call"))
+    if ptr_is_null(buffer):
+        _raise_collection(64, cstr("bad argument to internal function"))  # SystemError
         return -1
-    size: int = load_i64(obj, 16)
-    data = ptr_add(obj, 24)
+    view = _bytes_view(obj)
+    if ptr_is_null(view):
+        return -1
+    size: int = load_i64(view, 16)
+    data = ptr_add(view, 24)
     if ptr_is_null(length):
         index: int = 0
         while index < size:
@@ -394,15 +430,17 @@ def PyBytes_AsStringAndSize(obj, buffer, length) -> int:
 
 @c_abi_typed_export("PyBytes_Size", "i64", ("ptr",))
 def PyBytes_Size(obj) -> int:
-    if _is_exact_type(obj, 17) == 0:
-        _raise_collection(3, cstr("expected bytes"))
+    view = _bytes_view(obj)
+    if ptr_is_null(view):
         return -1
-    return load_i64(obj, 16)
+    return load_i64(view, 16)
 
 
 @c_abi_typed_export("PyBytes_Check", "i32", ("ptr",))
 def PyBytes_Check(obj) -> int:
-    return _is_exact_type(obj, 17)
+    if _is_exact_type(obj, PY_TYPE_BYTES) != 0 or not ptr_is_null(py_bytes_payload(obj)):
+        return 1
+    return 0
 
 
 @c_abi_typed_export("PyBytes_CheckExact", "i32", ("ptr",))

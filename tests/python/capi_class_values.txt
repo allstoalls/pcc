@@ -1,0 +1,214 @@
+new=float
+new=User
+new=int
+init=float
+init=User
+init=int
+call=float
+call=User
+call=int
+setattr=float
+setter=float
+setter=User
+compare=float
+compare=float
+compare=User
+subscript=float
+store=float
+stored=int
+store=User
+contains=float
+left=capi_class_values.Box
+right=float
+left=float
+right=capi_class_values.Box
+inplace=int
+base=capi_class_values.Box
+exponent=float
+modulus=NoneType
+base=float
+exponent=capi_class_values.Box
+modulus=NoneType
+base=capi_class_values.Box
+exponent=int
+modulus=float
+method=float
+method=User
+method=int
+one=float
+fast=float
+fast=User
+fast=int
+True True True True True
+['new=float', 'new=User', 'init=float', 'init=User'] ['new=float']
+['call=float', 'left=capi_class_values.Box', 'right=float', 'compare=int', 'store=int', 'stored=float', 'contains=User', 'setattr=int']
+PyTuple_GetItem float
+PyTuple_GET_ITEM float
+PyList_GetItem float
+PyList_GetItemRef float
+PyList_GET_ITEM float
+PySequence_GetItem float
+PySequence_GetItem float
+PySequence_Fast_GET_ITEM float
+PySequence_Fast_GET_ITEM float
+PySequence_Fast_ITEMS float
+PySequence_Fast_ITEMS float
+PySequence_Tuple float
+PyDict_GetItem float
+PyDict_GetItemWithError float
+PyDict_GetItemString float
+PyDict_GetItemRef float
+PyDict_GetItem int
+PyDict_Next float:int
+PyDict_Next User:User
+PyObject_GetItem float
+PyObject_GetItem float
+PyObject_GetItem float
+PyMapping_GetItemString float
+PyObject_GetAttr float
+PyObject_GetAttr float
+PyObject_GetAttrString float
+PyObject_GetAttrString User
+PyObject_GetOptionalAttr float
+PyObject_CallNoArgs float
+PyObject_CallObject float
+PyObject_CallFunctionObjArgs float
+PyObject_CallMethod float
+PyObject_Vectorcall float
+PyObject_VectorcallMethod float
+PyIter_Next float
+PyIter_Next float
+PyObject_Type float
+PyObject_Type User
+PyObject_Type type
+Py_TYPE float
+Py_TYPE User
+Py_TYPE type
+Py_TYPE type
+PyArg_ParseTuple float:int
+True True False
+PyTuple_SetItem float ('tuple', 1, True, True)
+PyTuple_SetItem User ('tuple', 1, True, True)
+PyTuple_SET_ITEM float ('tuple', 1, True, True)
+PyTuple_SET_ITEM User ('tuple', 1, True, True)
+PyTuple_Pack float ('tuple', 1, True, True)
+PyTuple_Pack User ('tuple', 1, True, True)
+Py_BuildValue float ('tuple', 1, True, True)
+Py_BuildValue User ('tuple', 1, True, True)
+Py_BuildValue N float ('list', 1, True, True)
+Py_BuildValue N User ('list', 1, True, True)
+PyList_SET_ITEM float ('list', 1, True, True)
+PyList_SET_ITEM User ('list', 1, True, True)
+PyList_SetItem float ('list', 1, True, True)
+PyList_SetItem User ('list', 1, True, True)
+PyList_Append float ('list', 1, True, True)
+PyList_Append User ('list', 1, True, True)
+PyDict_SetItem float (['True'], [True], True)
+PyDict_SetItem User (['True'], [True], True)
+PyDict_SetItemString float (['True'], [True], False)
+PyDict_SetItemString User (['True'], [True], False)
+PyDict_Contains float True
+PyDict_Contains User True
+PyDict_GetItem float 1
+PyDict_GetItem User 2
+PyDict_DelItem float (['False', 'False'], [False, False], False)
+PyDict_DelItem User (['False', 'False'], [False, False], False)
+PySet_Add float ('set', [True], True)
+PySet_Add User ('set', [True], True)
+PySet_Contains float True
+PySet_Contains User True
+PySequence_Contains float True
+PySequence_Contains User True
+PySequence_Contains float False
+PySequence_Contains User False
+PyObject_SetAttrString float ('attribute', True)
+PyObject_SetAttrString User ('attribute', True)
+PyObject_SetAttr float ('attribute', True)
+PyObject_SetAttr User ('attribute', True)
+PyObject_SetItem float (['True'], [True], True)
+PyObject_SetItem User (['True'], [True], True)
+PyModule_AddObjectRef float same
+PyModule_AddObjectRef User same
+PyObject_CallOneArg float ('tuple', 2, False, False)
+PyObject_CallOneArg User ('tuple', 2, False, False)
+PyObject_CallOneArg float same
+PyObject_CallOneArg User same
+PyObject_CallFunctionObjArgs float ('tuple', 2, False, False)
+PyObject_CallFunctionObjArgs User ('tuple', 2, False, False)
+PyObject_CallFunction float ('tuple', 2, False, False)
+PyObject_CallFunction User ('tuple', 2, False, False)
+PyObject_Vectorcall float ('tuple', 2, False, False)
+PyObject_Vectorcall User ('tuple', 2, False, False)
+PyObject_VectorcallDict float ('tuple', 2, False, False)
+PyObject_VectorcallDict User ('tuple', 2, False, False)
+PyObject_Call float ('tuple', 2, False, False)
+PyObject_Call User ('tuple', 2, False, False)
+PyObject_CallMethodOneArg float ('list', 1, True, True)
+PyObject_CallMethodOneArg User ('list', 1, True, True)
+PyObject_RichCompareBool float True
+PyObject_RichCompareBool User False
+PyObject_RichCompareBool float False
+PyObject_RichCompareBool User True
+PyObject_Str float <class 'float'>
+PyObject_Str User <class '__main__.User'>
+PyObject_IsInstance float True
+PyObject_IsInstance User False
+PyObject_IsInstance float False
+PyObject_IsInstance User True
+PyObject_IsSubclass float True
+PyObject_IsSubclass User True
+PyObject_IsSubclass float True
+PyObject_IsSubclass User False
+PyCallable_Check float True
+PyCallable_Check User True
+PyObject_GetAttrString float float
+PyObject_GetAttrString User User
+PyExceptionClass_Check float False
+PyExceptionClass_Check User False
+PyType_IsSubtype float True
+PyType_IsSubtype User False
+PyType_IsSubtype float True
+PyType_IsSubtype User True
+PyType_IsSubtype float False
+PyType_IsSubtype User True
+PyType_GetName float float
+PyType_GetName User User
+True True
+<class 'float'> <class 'int'> <class 'int'>
+PyErr_SetString ValueError ValueError ('raised',)
+PyErr_SetString Mistake Mistake ('raised',)
+PyErr_SetObject ValueError ValueError (5,)
+PyErr_SetObject Mistake Mistake (5,)
+PyErr_SetObject ValueError ValueError ('a', 'b')
+PyErr_SetObject Mistake Mistake ('a', 'b')
+PyErr_SetNone ValueError ValueError ()
+PyErr_SetNone Mistake Mistake ()
+PyErr_Format ValueError ValueError ('raised 7',)
+PyErr_Format Mistake Mistake ('raised 7',)
+PyErr_ExceptionMatches ValueError True
+PyErr_ExceptionMatches Mistake False
+PyErr_ExceptionMatches ValueError True
+PyErr_ExceptionMatches Mistake True
+PyErr_ExceptionMatches ValueError False
+PyErr_ExceptionMatches Mistake False
+PyErr_GivenExceptionMatches ValueError True
+PyErr_GivenExceptionMatches Mistake False
+PyErr_GivenExceptionMatches ValueError True
+PyErr_GivenExceptionMatches Mistake True
+PyExceptionClass_Check ValueError True
+PyExceptionClass_Check Mistake True
+is ValueError ValueError True
+is ValueError Mistake False
+PyErr_NewException ValueError ('tuple', 3, False, False)
+PyErr_NewException Mistake ('tuple', 3, False, False)
+PyObject_IsSubclass ValueError True
+PyObject_IsSubclass Mistake True
+PyObject_IsInstance ValueError True
+PyObject_IsInstance Mistake True
+PyObject_CallOneArg ValueError same
+PyObject_CallOneArg Mistake same
+PyTuple_Pack ValueError ('tuple', 1, True, True)
+PyTuple_Pack Mistake ('tuple', 1, True, True)
+PyDict_GetItem ValueError 1
+PyDict_GetItem Mistake 2
+[('UserWarning', 'warned'), ('RuntimeWarning', 'warned')]

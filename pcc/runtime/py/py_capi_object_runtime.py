@@ -52,12 +52,15 @@ from pcc.unsafe import (
     store_i8,
 )
 
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
@@ -110,7 +113,7 @@ def PyObject_Type(obj):
 
 @c_abi_typed_export("PyObject_IsTrue", "i32", ("ptr",))
 def PyObject_IsTrue(obj) -> int:
-    truth: int = py_obj_truthy(obj)
+    truth: int = py_obj_truthy(pcc_capi_type_to_value(obj))
     if py_err_occurred() != 0:
         return -1
     if truth != 0:
@@ -130,7 +133,7 @@ def PyObject_Not(obj) -> int:
 
 @c_abi_typed_export("PyObject_Str", "ptr", ("ptr",))
 def PyObject_Str(obj):
-    out = py_obj_str(obj)
+    out = py_obj_str(pcc_capi_type_to_value(obj))
     if ptr_is_null(out) and py_err_occurred() == 0:
         _type_error(cstr("object cannot be converted to str"))
     return out
@@ -138,7 +141,7 @@ def PyObject_Str(obj):
 
 @c_abi_typed_export("PyObject_Repr", "ptr", ("ptr",))
 def PyObject_Repr(obj):
-    out = py_obj_repr(obj)
+    out = py_obj_repr(pcc_capi_type_to_value(obj))
     if ptr_is_null(out) and py_err_occurred() == 0:
         _type_error(cstr("object cannot be converted to repr"))
     return out
@@ -154,7 +157,7 @@ def PyObject_Bytes(obj):
 
 @c_abi_typed_export("PyObject_Format", "ptr", ("ptr", "ptr"))
 def PyObject_Format(obj, format_spec):
-    out = py_obj_format(obj, format_spec)
+    out = py_obj_format(pcc_capi_type_to_value(obj), format_spec)
     if ptr_is_null(out) and py_err_occurred() == 0:
         py_raise_owned(py_exc_new(2, cstr("object cannot be formatted")))  # ValueError
     return out
@@ -165,7 +168,7 @@ def PyObject_Hash(obj) -> int:
     if ptr_is_null(obj):
         _type_error(cstr("NULL object"))
         return -1
-    return py_obj_hash(obj)
+    return py_obj_hash(pcc_capi_type_to_value(obj))
 
 
 def _append_cstr_bounded(out, at: int, text, limit: int) -> int:
@@ -228,10 +231,10 @@ def PyObject_GetItem(obj, key):
     if ptr_is_null(obj) or ptr_is_null(key):
         _type_error(cstr("invalid PyObject_GetItem call"))
         return null()
-    out = py_obj_getitem(obj, key)
+    out = py_obj_getitem(pcc_capi_type_to_value(obj), pcc_capi_type_to_value(key))
     if ptr_is_null(out) and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(4, cstr("item not found")))  # PY_EXC_KEYERROR
-    return out
+        py_raise_owned(py_exc_new_with_value(4, key))  # PY_EXC_KEYERROR
+    return pcc_capi_class_to_type_new(out)
 
 
 @c_abi_typed_export("PyObject_SetItem", "i32", ("ptr", "ptr", "ptr"))
@@ -239,7 +242,7 @@ def PyObject_SetItem(obj, key, value) -> int:
     if ptr_is_null(obj) or ptr_is_null(key) or ptr_is_null(value):
         _type_error(cstr("invalid PyObject_SetItem call"))
         return -1
-    rc: int = py_obj_setitem(obj, key, value)
+    rc: int = py_obj_setitem(obj, pcc_capi_type_to_value(key), pcc_capi_type_to_value(value))
     if rc != 0 and py_err_occurred() == 0:
         _type_error(cstr("object does not support item assignment"))
     if rc == 0:
@@ -252,7 +255,7 @@ def PyObject_DelItem(obj, key) -> int:
     if ptr_is_null(obj) or ptr_is_null(key):
         _type_error(cstr("invalid PyObject_DelItem call"))
         return -1
-    rc: int = py_obj_delitem(obj, key)
+    rc: int = py_obj_delitem(obj, pcc_capi_type_to_value(key))
     if rc != 0 and py_err_occurred() == 0:
         _type_error(cstr("object does not support item deletion"))
     if rc == 0:
@@ -265,7 +268,7 @@ def PyObject_GetIter(obj):
     if ptr_is_null(obj):
         _type_error(cstr("NULL object is not iterable"))
         return null()
-    return py_obj_iter(obj)
+    return py_obj_iter(pcc_capi_type_to_value(obj))
 
 
 @c_abi_typed_export("PyObject_SelfIter", "ptr", ("ptr",))
@@ -279,6 +282,8 @@ def PyObject_SelfIter(obj):
 
 @c_abi_typed_export("PyObject_RichCompareBool", "i32", ("ptr", "ptr", "i32"))
 def PyObject_RichCompareBool(left, right, opid: int) -> int:
+    left = pcc_capi_type_to_value(left)
+    right = pcc_capi_type_to_value(right)
     # Orderings raise TypeError for unorderable operands: -1, like EQ/NE.
     if opid == 0:  # Py_LT
         lt_result: int = py_obj_lt(left, right)
@@ -320,6 +325,8 @@ def PyObject_RichCompareBool(left, right, opid: int) -> int:
 
 @c_abi_typed_export("PyObject_RichCompare", "ptr", ("ptr", "ptr", "i32"))
 def PyObject_RichCompare(left, right, opid: int):
+    left = pcc_capi_type_to_value(left)
+    right = pcc_capi_type_to_value(right)
     if opid == 2 or opid == 3:
         equal: int = py_obj_eq_value(left, right)
         if py_err_occurred() != 0:
@@ -340,7 +347,7 @@ def PyObject_IsInstance(obj, cls) -> int:
     if ptr_is_null(obj) or ptr_is_null(cls):
         _type_error(cstr("invalid PyObject_IsInstance call"))
         return -1
-    result: int = py_obj_isinstance(obj, cls)
+    result: int = py_obj_isinstance(pcc_capi_type_to_value(obj), pcc_capi_type_to_value(cls))
     if result < 0:
         return -1
     if result != 0:

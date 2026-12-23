@@ -1,0 +1,67 @@
+C functions
+signed_all 'The rest.' "(first, /, second=None, third=-1, *, name='it\\'s', flag=True, ratio=1.5e3, pair=(1, 2), data=b'x')"
+signed_all (first, /, second=None, third=-1, *, name="it's", flag=True, ratio=1500.0, pair=(1, 2), data=b'x')
+signed_rest 'The rest.' '(*args, **kwargs)'
+signed_rest (*args, **kwargs)
+signed_module 'The rest.' '($module, value, /)'
+signed_module (value, /)
+signed_lines 'The rest.' "(\n    object,\n    dtype=None,\n    *,\n    order='K',\n)"
+signed_lines (object, dtype=None, *, order='K')
+broken 'The rest.' '(a=<no value>)'
+broken ValueError <built-in function broken> builtin has invalid signature
+plain_doc 'plain_doc(a, b)\n\nNo marker here.' None
+plain_doc ValueError no signature found for builtin <built-in function plain_doc>
+no_doc None None
+no_doc ValueError no signature found for builtin <built-in function no_doc>
+no_arguments 'Takes nothing.' '($self, /)'
+no_arguments ()
+one_argument None '($self, object, /)'
+one_argument (object, /)
+other_name 'different(a)\n--\n\nThe rest.' None
+other_name ValueError no signature found for builtin <built-in function other_name>
+C methods
+type signed_method 'The rest.' '($self, value, /, count=3)'
+signed_method (self, value, /, count=3)
+instance signed_method 'The rest.' '($self, value, /, count=3)'
+signed_method (value, /, count=3)
+type class_method 'The rest.' '($type, value, /)'
+class_method (value, /)
+instance class_method 'The rest.' '($type, value, /)'
+class_method (value, /)
+type static_method 'The rest.' '(value, /)'
+static_method (value, /)
+instance static_method 'The rest.' '(value, /)'
+static_method (value, /)
+type no_arguments 'Takes nothing.' '($self, /)'
+no_arguments (self, /)
+instance no_arguments 'Takes nothing.' '($self, /)'
+no_arguments ()
+type one_argument 'Takes one.' '($self, object, /)'
+one_argument (self, object, /)
+instance one_argument 'Takes one.' '($self, object, /)'
+one_argument (object, /)
+type class_no_arguments 'Takes nothing.' '($type, /)'
+class_no_arguments ()
+instance class_no_arguments 'Takes nothing.' '($type, /)'
+class_no_arguments ()
+type static_one 'Takes one.' '(object, /)'
+static_one (object, /)
+instance static_one 'Takes one.' '(object, /)'
+static_one (object, /)
+type unsigned 'Anything.' None
+unsigned ValueError no signature found for builtin <method 'unsigned' of 'sigprobe.Thing' objects>
+instance unsigned 'Anything.' None
+unsigned ValueError no signature found for builtin <built-in method unsigned of sigprobe.Thing object
+'The rest.' (size=4, *, name=None) None None
+Thing (size=4, *, name=None)
+Bare ValueError no signature found for builtin type <class 'sigprobe.Bare'>
+Thing.__call__ (self, /, *args, **kwargs)
+thing (*args, **kwargs)
+first POSITIONAL_ONLY required
+second POSITIONAL_OR_KEYWORD None
+third POSITIONAL_OR_KEYWORD -1
+name KEYWORD_ONLY "it's"
+flag KEYWORD_ONLY True
+ratio KEYWORD_ONLY 1500.0
+pair KEYWORD_ONLY (1, 2)
+data KEYWORD_ONLY b'x'

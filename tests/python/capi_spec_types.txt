@@ -1,0 +1,16 @@
+(1, (<class 'object'>,), 1, 1)
+cannot create 'specprobe.wrapper' instances
+cannot set 'note' attribute of immutable type 'specprobe.wrapper'
+11 3 8
+'specprobe.wrapper' object has no attribute 'missing'
+kept {'note': 'kept'} True
+4 ['note', 'other']
+False True
+11 12 3 13
+method True True True
+<bound method ?
+(5, (1, 2), {'k': 3}) (5, (), {})
+True True
+['area']
+Can't instantiate abstract class Shape without an implementation for abstract method 'area'
+[] 9

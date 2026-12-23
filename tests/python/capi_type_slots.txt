@@ -1,0 +1,786 @@
+== <class 'typeprobe.Base'> Base
+ slots {'repr': 1, 'str': 1, 'hash': 1, 'call': 1, 'new': 1, 'dealloc': 1, 'iter': 1, 'number': 1, 'add': 1, 'power': 1, 'length': 1}
+ mro ['typeprobe.Base', 'object']
+ repr typeprobe.Base<3>
+ str str 3
+ format str 3 typeprobe.Base<3> [typeprobe.Base<3>]
+ percent str 3 typeprobe.Base<3>
+ hash 1003
+ len 3
+ item 10
+ key ('mp_subscript', 'typeprobe.Base<3>', "'k'")
+ slice ('mp_subscript', 'typeprobe.Base<3>', 'slice(1, 2, None)')
+ tuple key ('mp_subscript', 'typeprobe.Base<3>', '(1, 2)')
+ missing IndexError: item
+ set ('set', 'k', 5)
+ del ('del', 'k')
+ in (True, False)
+ iter [0, 10, 20]
+ unpack [0, 10, 20]
+ call ('tp_call', 'typeprobe.Base<3>', (1,), {'x': 2})
+ call none ('tp_call', 'typeprobe.Base<3>', (), None)
+ method ('method', 'typeprobe.Base<3>', (1,))
+ make ('class', 'typeprobe.Base', (1,))
+ plain ('static', (1,))
+ twice 6
+ kind kind of typeprobe.Base
+ set twice 6
+ set value 3
+ set extra 2.0
+ set link x
+ set fixed AttributeError: readonly attribute
+ set kind AttributeError: attribute 'kind' of 'typeprobe.Base' objects is not writable
+ set other AttributeError: 'typeprobe.Base' object has no attribute 'other' and no __dict__ for setting new attributes
+ no attribute AttributeError: 'typeprobe.Base' object has no attribute 'nothing'
+ isinstance (True, False, True)
+ type ('Base', 'typeprobe', (<class 'object'>,), (<class 'typeprobe.Base'>, <class 'object'>))
+ + ('nb_add', 'typeprobe.Base<3>', '2')
+ - ('nb_subtract', 'typeprobe.Base<3>', '2')
+ * ('nb_multiply', 'typeprobe.Base<3>', '2')
+ % ('nb_remainder', 'typeprobe.Base<3>', '2')
+ divmod ('nb_divmod', 'typeprobe.Base<3>', '2')
+ ** ('nb_power', 'typeprobe.Base<3>', '2', 'None')
+ pow ('nb_power', 'typeprobe.Base<3>', '2', '7')
+ << ('nb_lshift', 'typeprobe.Base<3>', '2')
+ >> ('nb_rshift', 'typeprobe.Base<3>', '2')
+ & ('nb_and', 'typeprobe.Base<3>', '2')
+ ^ ('nb_xor', 'typeprobe.Base<3>', '2')
+ | ('nb_or', 'typeprobe.Base<3>', '2')
+ // ('nb_floor_divide', 'typeprobe.Base<3>', '2')
+ / ('nb_true_divide', 'typeprobe.Base<3>', '2')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<3>', '2')
+ + ('nb_add', '2', 'typeprobe.Base<3>')
+ - ('nb_subtract', '2', 'typeprobe.Base<3>')
+ * ('nb_multiply', '2', 'typeprobe.Base<3>')
+ % ('nb_remainder', '2', 'typeprobe.Base<3>')
+ divmod ('nb_divmod', '2', 'typeprobe.Base<3>')
+ ** ('nb_power', '2', 'typeprobe.Base<3>', 'None')
+ pow ('nb_power', '2', 'typeprobe.Base<3>', '7')
+ << ('nb_lshift', '2', 'typeprobe.Base<3>')
+ >> ('nb_rshift', '2', 'typeprobe.Base<3>')
+ & ('nb_and', '2', 'typeprobe.Base<3>')
+ ^ ('nb_xor', '2', 'typeprobe.Base<3>')
+ | ('nb_or', '2', 'typeprobe.Base<3>')
+ // ('nb_floor_divide', '2', 'typeprobe.Base<3>')
+ / ('nb_true_divide', '2', 'typeprobe.Base<3>')
+ @ ('nb_matrix_multiply', '2', 'typeprobe.Base<3>')
+ + ('nb_add', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ - ('nb_subtract', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ * ('nb_multiply', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ % ('nb_remainder', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ divmod ('nb_divmod', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ ** ('nb_power', 'typeprobe.Base<3>', 'typeprobe.Base<4>', 'None')
+ pow ('nb_power', 'typeprobe.Base<3>', 'typeprobe.Base<4>', '7')
+ << ('nb_lshift', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ >> ('nb_rshift', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ & ('nb_and', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ ^ ('nb_xor', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ | ('nb_or', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ // ('nb_floor_divide', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ / ('nb_true_divide', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ + ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ - ('nb_subtract', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ * ('nb_multiply', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ % ('nb_remainder', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ divmod ('nb_divmod', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ ** ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Base<3>', 'None')
+ pow ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Base<3>', '7')
+ << ('nb_lshift', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ >> ('nb_rshift', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ & ('nb_and', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ ^ ('nb_xor', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ | ('nb_or', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ // ('nb_floor_divide', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ / ('nb_true_divide', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ < ('lt', 'typeprobe.Base<3>', 'typeprobe.Base<3>')
+ <= ('le', 'typeprobe.Base<3>', 'typeprobe.Base<3>')
+ == True
+ != False
+ > ('gt', 'typeprobe.Base<3>', 'typeprobe.Base<3>')
+ >= ('ge', 'typeprobe.Base<3>', 'typeprobe.Base<3>')
+ < ('lt', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ <= ('le', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ == False
+ != True
+ > ('gt', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ >= ('ge', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ < TypeError: '<' not supported between instances of 'typeprobe.Base' and 'int'
+ <= TypeError: '<=' not supported between instances of 'typeprobe.Base' and 'int'
+ == False
+ != True
+ > TypeError: '>' not supported between instances of 'typeprobe.Base' and 'int'
+ >= TypeError: '>=' not supported between instances of 'typeprobe.Base' and 'int'
+ -a ('nb_negative', 'typeprobe.Base<3>')
+ +a ('nb_positive', 'typeprobe.Base<3>')
+ ~a ('nb_invert', 'typeprobe.Base<3>')
+ abs ('nb_absolute', 'typeprobe.Base<3>')
+ bool (True, False)
+ int 3
+ float 3.5
+ index 3
+ range [0, 1, 2]
+ -a ('nb_negative', 'typeprobe.Base<0>')
+ +a ('nb_positive', 'typeprobe.Base<0>')
+ ~a ('nb_invert', 'typeprobe.Base<0>')
+ abs ('nb_absolute', 'typeprobe.Base<0>')
+ bool (False, True)
+ int 0
+ float 0.5
+ index 0
+ range []
+ += ('nb_inplace_add', 'typeprobe.Base<3>', '2')
+ -= ('nb_inplace_subtract', 'typeprobe.Base<3>', '2')
+ *= ('nb_inplace_multiply', 'typeprobe.Base<3>', '2')
+ %= ('nb_inplace_remainder', 'typeprobe.Base<3>', '2')
+ **= ('nb_inplace_power', 'typeprobe.Base<3>', '2', 'None')
+ <<= ('nb_inplace_lshift', 'typeprobe.Base<3>', '2')
+ >>= ('nb_inplace_rshift', 'typeprobe.Base<3>', '2')
+ &= ('nb_inplace_and', 'typeprobe.Base<3>', '2')
+ ^= ('nb_inplace_xor', 'typeprobe.Base<3>', '2')
+ |= ('nb_inplace_or', 'typeprobe.Base<3>', '2')
+ //= ('nb_inplace_floor_divide', 'typeprobe.Base<3>', '2')
+ /= ('nb_inplace_true_divide', 'typeprobe.Base<3>', '2')
+ @= ('nb_inplace_matrix_multiply', 'typeprobe.Base<3>', '2')
+== <class 'typeprobe.Child'> Child
+ slots {'repr': 1, 'str': 1, 'hash': 1, 'call': 1, 'new': 1, 'dealloc': 1, 'iter': 1, 'number': 1, 'add': 1, 'power': 1, 'length': 1}
+ mro ['typeprobe.Child', 'typeprobe.Base', 'object']
+ repr typeprobe.Child<3>
+ str str 3
+ format str 3 typeprobe.Child<3> [typeprobe.Child<3>]
+ percent str 3 typeprobe.Child<3>
+ hash 1003
+ len 3
+ item 10
+ key ('mp_subscript', 'typeprobe.Child<3>', "'k'")
+ slice ('mp_subscript', 'typeprobe.Child<3>', 'slice(1, 2, None)')
+ tuple key ('mp_subscript', 'typeprobe.Child<3>', '(1, 2)')
+ missing IndexError: item
+ set ('set', 'k', 5)
+ del ('del', 'k')
+ in (True, False)
+ iter [0, 10, 20]
+ unpack [0, 10, 20]
+ call ('tp_call', 'typeprobe.Child<3>', (1,), {'x': 2})
+ call none ('tp_call', 'typeprobe.Child<3>', (), None)
+ method ('method', 'typeprobe.Child<3>', (1,))
+ make ('class', 'typeprobe.Child', (1,))
+ plain ('static', (1,))
+ twice 6
+ kind kind of typeprobe.Child
+ set twice 6
+ set value 3
+ set extra 2.0
+ set link x
+ set fixed AttributeError: readonly attribute
+ set kind AttributeError: attribute 'kind' of 'typeprobe.Base' objects is not writable
+ set other AttributeError: 'typeprobe.Child' object has no attribute 'other' and no __dict__ for setting new attributes
+ no attribute AttributeError: 'typeprobe.Child' object has no attribute 'nothing'
+ isinstance (True, False, True)
+ type ('Child', 'typeprobe', (<class 'typeprobe.Base'>,), (<class 'typeprobe.Child'>, <class 'typeprobe.Base'>, <class 'object'>))
+ + ('nb_add', 'typeprobe.Child<3>', '2')
+ - ('nb_subtract', 'typeprobe.Child<3>', '2')
+ * ('nb_multiply', 'typeprobe.Child<3>', '2')
+ % ('nb_remainder', 'typeprobe.Child<3>', '2')
+ divmod ('nb_divmod', 'typeprobe.Child<3>', '2')
+ ** ('nb_power', 'typeprobe.Child<3>', '2', 'None')
+ pow ('nb_power', 'typeprobe.Child<3>', '2', '7')
+ << ('nb_lshift', 'typeprobe.Child<3>', '2')
+ >> ('nb_rshift', 'typeprobe.Child<3>', '2')
+ & ('nb_and', 'typeprobe.Child<3>', '2')
+ ^ ('nb_xor', 'typeprobe.Child<3>', '2')
+ | ('nb_or', 'typeprobe.Child<3>', '2')
+ // ('nb_floor_divide', 'typeprobe.Child<3>', '2')
+ / ('nb_true_divide', 'typeprobe.Child<3>', '2')
+ @ ('nb_matrix_multiply', 'typeprobe.Child<3>', '2')
+ + ('nb_add', '2', 'typeprobe.Child<3>')
+ - ('nb_subtract', '2', 'typeprobe.Child<3>')
+ * ('nb_multiply', '2', 'typeprobe.Child<3>')
+ % ('nb_remainder', '2', 'typeprobe.Child<3>')
+ divmod ('nb_divmod', '2', 'typeprobe.Child<3>')
+ ** ('nb_power', '2', 'typeprobe.Child<3>', 'None')
+ pow ('nb_power', '2', 'typeprobe.Child<3>', '7')
+ << ('nb_lshift', '2', 'typeprobe.Child<3>')
+ >> ('nb_rshift', '2', 'typeprobe.Child<3>')
+ & ('nb_and', '2', 'typeprobe.Child<3>')
+ ^ ('nb_xor', '2', 'typeprobe.Child<3>')
+ | ('nb_or', '2', 'typeprobe.Child<3>')
+ // ('nb_floor_divide', '2', 'typeprobe.Child<3>')
+ / ('nb_true_divide', '2', 'typeprobe.Child<3>')
+ @ ('nb_matrix_multiply', '2', 'typeprobe.Child<3>')
+ + ('nb_add', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ - ('nb_subtract', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ * ('nb_multiply', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ % ('nb_remainder', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ divmod ('nb_divmod', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ ** ('nb_power', 'typeprobe.Child<3>', 'typeprobe.Base<4>', 'None')
+ pow ('nb_power', 'typeprobe.Child<3>', 'typeprobe.Base<4>', '7')
+ << ('nb_lshift', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ >> ('nb_rshift', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ & ('nb_and', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ ^ ('nb_xor', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ | ('nb_or', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ // ('nb_floor_divide', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ / ('nb_true_divide', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ @ ('nb_matrix_multiply', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ + ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ - ('nb_subtract', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ * ('nb_multiply', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ % ('nb_remainder', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ divmod ('nb_divmod', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ ** ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Child<3>', 'None')
+ pow ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Child<3>', '7')
+ << ('nb_lshift', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ >> ('nb_rshift', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ & ('nb_and', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ ^ ('nb_xor', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ | ('nb_or', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ // ('nb_floor_divide', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ / ('nb_true_divide', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ < ('lt', 'typeprobe.Child<3>', 'typeprobe.Child<3>')
+ <= ('le', 'typeprobe.Child<3>', 'typeprobe.Child<3>')
+ == True
+ != False
+ > ('gt', 'typeprobe.Child<3>', 'typeprobe.Child<3>')
+ >= ('ge', 'typeprobe.Child<3>', 'typeprobe.Child<3>')
+ < ('lt', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ <= ('le', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ == False
+ != True
+ > ('gt', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ >= ('ge', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ < TypeError: '<' not supported between instances of 'typeprobe.Child' and 'int'
+ <= TypeError: '<=' not supported between instances of 'typeprobe.Child' and 'int'
+ == False
+ != True
+ > TypeError: '>' not supported between instances of 'typeprobe.Child' and 'int'
+ >= TypeError: '>=' not supported between instances of 'typeprobe.Child' and 'int'
+ -a ('nb_negative', 'typeprobe.Child<3>')
+ +a ('nb_positive', 'typeprobe.Child<3>')
+ ~a ('nb_invert', 'typeprobe.Child<3>')
+ abs ('nb_absolute', 'typeprobe.Child<3>')
+ bool (True, False)
+ int 3
+ float 3.5
+ index 3
+ range [0, 1, 2]
+ -a ('nb_negative', 'typeprobe.Child<0>')
+ +a ('nb_positive', 'typeprobe.Child<0>')
+ ~a ('nb_invert', 'typeprobe.Child<0>')
+ abs ('nb_absolute', 'typeprobe.Child<0>')
+ bool (False, True)
+ int 0
+ float 0.5
+ index 0
+ range []
+ += ('nb_inplace_add', 'typeprobe.Child<3>', '2')
+ -= ('nb_inplace_subtract', 'typeprobe.Child<3>', '2')
+ *= ('nb_inplace_multiply', 'typeprobe.Child<3>', '2')
+ %= ('nb_inplace_remainder', 'typeprobe.Child<3>', '2')
+ **= ('nb_inplace_power', 'typeprobe.Child<3>', '2', 'None')
+ <<= ('nb_inplace_lshift', 'typeprobe.Child<3>', '2')
+ >>= ('nb_inplace_rshift', 'typeprobe.Child<3>', '2')
+ &= ('nb_inplace_and', 'typeprobe.Child<3>', '2')
+ ^= ('nb_inplace_xor', 'typeprobe.Child<3>', '2')
+ |= ('nb_inplace_or', 'typeprobe.Child<3>', '2')
+ //= ('nb_inplace_floor_divide', 'typeprobe.Child<3>', '2')
+ /= ('nb_inplace_true_divide', 'typeprobe.Child<3>', '2')
+ @= ('nb_inplace_matrix_multiply', 'typeprobe.Child<3>', '2')
+== <class 'typeprobe.Partial'> Partial
+ slots {'repr': 0, 'str': 1, 'hash': 0, 'call': 1, 'new': 1, 'dealloc': 1, 'iter': 1, 'number': 0, 'add': 0, 'power': 1, 'length': 1}
+ mro ['typeprobe.Partial', 'typeprobe.Base', 'object']
+ repr partial 3
+ str str 3
+ format str 3 partial 3 [partial 3]
+ percent str 3 partial 3
+ hash TypeError: unhashable type: 'typeprobe.Partial'
+ len 3
+ item 10
+ key ('mp_subscript', 'partial 3', "'k'")
+ slice ('mp_subscript', 'partial 3', 'slice(1, 2, None)')
+ tuple key ('mp_subscript', 'partial 3', '(1, 2)')
+ missing IndexError: item
+ set ('set', 'k', 5)
+ del ('del', 'k')
+ in (True, False)
+ iter [0, 10, 20]
+ unpack [0, 10, 20]
+ call ('tp_call', 'partial 3', (1,), {'x': 2})
+ call none ('tp_call', 'partial 3', (), None)
+ method partial method
+ make ('class', 'typeprobe.Partial', (1,))
+ plain ('static', (1,))
+ twice 6
+ kind kind of typeprobe.Partial
+ set twice 6
+ set value 3
+ set extra 2.0
+ set link x
+ set fixed AttributeError: readonly attribute
+ set kind AttributeError: attribute 'kind' of 'typeprobe.Base' objects is not writable
+ set other AttributeError: 'typeprobe.Partial' object has no attribute 'other' and no __dict__ for setting new attributes
+ no attribute AttributeError: 'typeprobe.Partial' object has no attribute 'nothing'
+ isinstance (True, False, True)
+ type ('Partial', 'typeprobe', (<class 'typeprobe.Base'>,), (<class 'typeprobe.Partial'>, <class 'typeprobe.Base'>, <class 'object'>))
+ + ('partial add', 'partial 3', '2')
+ - ('nb_subtract', 'partial 3', '2')
+ * ('nb_multiply', 'partial 3', '2')
+ % ('nb_remainder', 'partial 3', '2')
+ divmod ('nb_divmod', 'partial 3', '2')
+ ** ('nb_power', 'partial 3', '2', 'None')
+ pow ('nb_power', 'partial 3', '2', '7')
+ << ('nb_lshift', 'partial 3', '2')
+ >> ('nb_rshift', 'partial 3', '2')
+ & ('nb_and', 'partial 3', '2')
+ ^ ('nb_xor', 'partial 3', '2')
+ | ('nb_or', 'partial 3', '2')
+ // ('nb_floor_divide', 'partial 3', '2')
+ / ('nb_true_divide', 'partial 3', '2')
+ @ ('nb_matrix_multiply', 'partial 3', '2')
+ + ('partial add', '2', 'partial 3')
+ - ('nb_subtract', '2', 'partial 3')
+ * ('nb_multiply', '2', 'partial 3')
+ % ('nb_remainder', '2', 'partial 3')
+ divmod ('nb_divmod', '2', 'partial 3')
+ ** ('nb_power', '2', 'partial 3', 'None')
+ pow ('nb_power', '2', 'partial 3', '7')
+ << ('nb_lshift', '2', 'partial 3')
+ >> ('nb_rshift', '2', 'partial 3')
+ & ('nb_and', '2', 'partial 3')
+ ^ ('nb_xor', '2', 'partial 3')
+ | ('nb_or', '2', 'partial 3')
+ // ('nb_floor_divide', '2', 'partial 3')
+ / ('nb_true_divide', '2', 'partial 3')
+ @ ('nb_matrix_multiply', '2', 'partial 3')
+ + ('partial add', 'partial 3', 'typeprobe.Base<4>')
+ - ('nb_subtract', 'partial 3', 'typeprobe.Base<4>')
+ * ('nb_multiply', 'partial 3', 'typeprobe.Base<4>')
+ % ('nb_remainder', 'partial 3', 'typeprobe.Base<4>')
+ divmod ('nb_divmod', 'partial 3', 'typeprobe.Base<4>')
+ ** ('nb_power', 'partial 3', 'typeprobe.Base<4>', 'None')
+ pow ('nb_power', 'partial 3', 'typeprobe.Base<4>', '7')
+ << ('nb_lshift', 'partial 3', 'typeprobe.Base<4>')
+ >> ('nb_rshift', 'partial 3', 'typeprobe.Base<4>')
+ & ('nb_and', 'partial 3', 'typeprobe.Base<4>')
+ ^ ('nb_xor', 'partial 3', 'typeprobe.Base<4>')
+ | ('nb_or', 'partial 3', 'typeprobe.Base<4>')
+ // ('nb_floor_divide', 'partial 3', 'typeprobe.Base<4>')
+ / ('nb_true_divide', 'partial 3', 'typeprobe.Base<4>')
+ @ ('nb_matrix_multiply', 'partial 3', 'typeprobe.Base<4>')
+ + ('partial add', 'typeprobe.Base<4>', 'partial 3')
+ - ('nb_subtract', 'typeprobe.Base<4>', 'partial 3')
+ * ('nb_multiply', 'typeprobe.Base<4>', 'partial 3')
+ % ('nb_remainder', 'typeprobe.Base<4>', 'partial 3')
+ divmod ('nb_divmod', 'typeprobe.Base<4>', 'partial 3')
+ ** ('nb_power', 'typeprobe.Base<4>', 'partial 3', 'None')
+ pow ('nb_power', 'typeprobe.Base<4>', 'partial 3', '7')
+ << ('nb_lshift', 'typeprobe.Base<4>', 'partial 3')
+ >> ('nb_rshift', 'typeprobe.Base<4>', 'partial 3')
+ & ('nb_and', 'typeprobe.Base<4>', 'partial 3')
+ ^ ('nb_xor', 'typeprobe.Base<4>', 'partial 3')
+ | ('nb_or', 'typeprobe.Base<4>', 'partial 3')
+ // ('nb_floor_divide', 'typeprobe.Base<4>', 'partial 3')
+ / ('nb_true_divide', 'typeprobe.Base<4>', 'partial 3')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<4>', 'partial 3')
+ < ('lt', 'partial 3', 'partial 3')
+ <= ('le', 'partial 3', 'partial 3')
+ == True
+ != False
+ > ('gt', 'partial 3', 'partial 3')
+ >= ('ge', 'partial 3', 'partial 3')
+ < ('lt', 'partial 3', 'typeprobe.Base<4>')
+ <= ('le', 'partial 3', 'typeprobe.Base<4>')
+ == False
+ != True
+ > ('gt', 'partial 3', 'typeprobe.Base<4>')
+ >= ('ge', 'partial 3', 'typeprobe.Base<4>')
+ < TypeError: '<' not supported between instances of 'typeprobe.Partial' and 'int'
+ <= TypeError: '<=' not supported between instances of 'typeprobe.Partial' and 'int'
+ == False
+ != True
+ > TypeError: '>' not supported between instances of 'typeprobe.Partial' and 'int'
+ >= TypeError: '>=' not supported between instances of 'typeprobe.Partial' and 'int'
+ -a ('nb_negative', 'partial 3')
+ +a ('nb_positive', 'partial 3')
+ ~a ('nb_invert', 'partial 3')
+ abs ('nb_absolute', 'partial 3')
+ bool (True, False)
+ int 3
+ float 3.5
+ index 3
+ range [0, 1, 2]
+ -a ('nb_negative', 'partial 0')
+ +a ('nb_positive', 'partial 0')
+ ~a ('nb_invert', 'partial 0')
+ abs ('nb_absolute', 'partial 0')
+ bool (False, True)
+ int 0
+ float 0.5
+ index 0
+ range []
+ += ('nb_inplace_add', 'partial 3', '2')
+ -= ('nb_inplace_subtract', 'partial 3', '2')
+ *= ('nb_inplace_multiply', 'partial 3', '2')
+ %= ('nb_inplace_remainder', 'partial 3', '2')
+ **= ('nb_inplace_power', 'partial 3', '2', 'None')
+ <<= ('nb_inplace_lshift', 'partial 3', '2')
+ >>= ('nb_inplace_rshift', 'partial 3', '2')
+ &= ('nb_inplace_and', 'partial 3', '2')
+ ^= ('nb_inplace_xor', 'partial 3', '2')
+ |= ('nb_inplace_or', 'partial 3', '2')
+ //= ('nb_inplace_floor_divide', 'partial 3', '2')
+ /= ('nb_inplace_true_divide', 'partial 3', '2')
+ @= ('nb_inplace_matrix_multiply', 'partial 3', '2')
+== <class 'typeprobe.Both'> Both
+ slots {'repr': 1, 'str': 1, 'hash': 1, 'call': 1, 'new': 1, 'dealloc': 1, 'iter': 1, 'number': 1, 'add': 1, 'power': 1, 'length': 1}
+ mro ['typeprobe.Both', 'typeprobe.Base', 'typeprobe.Mixin', 'object']
+ repr typeprobe.Both<3>
+ str str 3
+ format str 3 typeprobe.Both<3> [typeprobe.Both<3>]
+ percent str 3 typeprobe.Both<3>
+ hash 1003
+ len 3
+ item 10
+ key ('mp_subscript', 'typeprobe.Both<3>', "'k'")
+ slice ('mp_subscript', 'typeprobe.Both<3>', 'slice(1, 2, None)')
+ tuple key ('mp_subscript', 'typeprobe.Both<3>', '(1, 2)')
+ missing IndexError: item
+ set ('set', 'k', 5)
+ del ('del', 'k')
+ in (True, False)
+ iter [0, 10, 20]
+ unpack [0, 10, 20]
+ call ('tp_call', 'typeprobe.Both<3>', (1,), {'x': 2})
+ call none ('tp_call', 'typeprobe.Both<3>', (), None)
+ method ('method', 'typeprobe.Both<3>', (1,))
+ make ('class', 'typeprobe.Both', (1,))
+ plain ('static', (1,))
+ twice 6
+ kind kind of typeprobe.Both
+ set twice 6
+ set value 3
+ set extra 2.0
+ set link x
+ set fixed AttributeError: readonly attribute
+ set kind AttributeError: attribute 'kind' of 'typeprobe.Base' objects is not writable
+ set other AttributeError: 'typeprobe.Both' object has no attribute 'other' and no __dict__ for setting new attributes
+ no attribute AttributeError: 'typeprobe.Both' object has no attribute 'nothing'
+ isinstance (True, True, True)
+ type ('Both', 'typeprobe', (<class 'typeprobe.Base'>, <class 'typeprobe.Mixin'>), (<class 'typeprobe.Both'>, <class 'typeprobe.Base'>, <class 'typeprobe.Mixin'>, <class 'object'>))
+ + ('nb_add', 'typeprobe.Both<3>', '2')
+ - ('nb_subtract', 'typeprobe.Both<3>', '2')
+ * ('nb_multiply', 'typeprobe.Both<3>', '2')
+ % ('nb_remainder', 'typeprobe.Both<3>', '2')
+ divmod ('nb_divmod', 'typeprobe.Both<3>', '2')
+ ** ('nb_power', 'typeprobe.Both<3>', '2', 'None')
+ pow ('nb_power', 'typeprobe.Both<3>', '2', '7')
+ << ('nb_lshift', 'typeprobe.Both<3>', '2')
+ >> ('nb_rshift', 'typeprobe.Both<3>', '2')
+ & ('nb_and', 'typeprobe.Both<3>', '2')
+ ^ ('nb_xor', 'typeprobe.Both<3>', '2')
+ | ('nb_or', 'typeprobe.Both<3>', '2')
+ // ('nb_floor_divide', 'typeprobe.Both<3>', '2')
+ / ('nb_true_divide', 'typeprobe.Both<3>', '2')
+ @ ('nb_matrix_multiply', 'typeprobe.Both<3>', '2')
+ + ('nb_add', '2', 'typeprobe.Both<3>')
+ - ('nb_subtract', '2', 'typeprobe.Both<3>')
+ * ('nb_multiply', '2', 'typeprobe.Both<3>')
+ % ('nb_remainder', '2', 'typeprobe.Both<3>')
+ divmod ('nb_divmod', '2', 'typeprobe.Both<3>')
+ ** ('nb_power', '2', 'typeprobe.Both<3>', 'None')
+ pow ('nb_power', '2', 'typeprobe.Both<3>', '7')
+ << ('nb_lshift', '2', 'typeprobe.Both<3>')
+ >> ('nb_rshift', '2', 'typeprobe.Both<3>')
+ & ('nb_and', '2', 'typeprobe.Both<3>')
+ ^ ('nb_xor', '2', 'typeprobe.Both<3>')
+ | ('nb_or', '2', 'typeprobe.Both<3>')
+ // ('nb_floor_divide', '2', 'typeprobe.Both<3>')
+ / ('nb_true_divide', '2', 'typeprobe.Both<3>')
+ @ ('nb_matrix_multiply', '2', 'typeprobe.Both<3>')
+ + ('nb_add', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ - ('nb_subtract', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ * ('nb_multiply', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ % ('nb_remainder', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ divmod ('nb_divmod', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ ** ('nb_power', 'typeprobe.Both<3>', 'typeprobe.Base<4>', 'None')
+ pow ('nb_power', 'typeprobe.Both<3>', 'typeprobe.Base<4>', '7')
+ << ('nb_lshift', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ >> ('nb_rshift', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ & ('nb_and', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ ^ ('nb_xor', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ | ('nb_or', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ // ('nb_floor_divide', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ / ('nb_true_divide', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ @ ('nb_matrix_multiply', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ + ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ - ('nb_subtract', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ * ('nb_multiply', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ % ('nb_remainder', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ divmod ('nb_divmod', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ ** ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Both<3>', 'None')
+ pow ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Both<3>', '7')
+ << ('nb_lshift', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ >> ('nb_rshift', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ & ('nb_and', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ ^ ('nb_xor', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ | ('nb_or', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ // ('nb_floor_divide', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ / ('nb_true_divide', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ < ('lt', 'typeprobe.Both<3>', 'typeprobe.Both<3>')
+ <= ('le', 'typeprobe.Both<3>', 'typeprobe.Both<3>')
+ == True
+ != False
+ > ('gt', 'typeprobe.Both<3>', 'typeprobe.Both<3>')
+ >= ('ge', 'typeprobe.Both<3>', 'typeprobe.Both<3>')
+ < ('lt', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ <= ('le', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ == False
+ != True
+ > ('gt', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ >= ('ge', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ < TypeError: '<' not supported between instances of 'typeprobe.Both' and 'int'
+ <= TypeError: '<=' not supported between instances of 'typeprobe.Both' and 'int'
+ == False
+ != True
+ > TypeError: '>' not supported between instances of 'typeprobe.Both' and 'int'
+ >= TypeError: '>=' not supported between instances of 'typeprobe.Both' and 'int'
+ -a ('nb_negative', 'typeprobe.Both<3>')
+ +a ('nb_positive', 'typeprobe.Both<3>')
+ ~a ('nb_invert', 'typeprobe.Both<3>')
+ abs ('nb_absolute', 'typeprobe.Both<3>')
+ bool (True, False)
+ int 3
+ float 3.5
+ index 3
+ range [0, 1, 2]
+ -a ('nb_negative', 'typeprobe.Both<0>')
+ +a ('nb_positive', 'typeprobe.Both<0>')
+ ~a ('nb_invert', 'typeprobe.Both<0>')
+ abs ('nb_absolute', 'typeprobe.Both<0>')
+ bool (False, True)
+ int 0
+ float 0.5
+ index 0
+ range []
+ += ('nb_inplace_add', 'typeprobe.Both<3>', '2')
+ -= ('nb_inplace_subtract', 'typeprobe.Both<3>', '2')
+ *= ('nb_inplace_multiply', 'typeprobe.Both<3>', '2')
+ %= ('nb_inplace_remainder', 'typeprobe.Both<3>', '2')
+ **= ('nb_inplace_power', 'typeprobe.Both<3>', '2', 'None')
+ <<= ('nb_inplace_lshift', 'typeprobe.Both<3>', '2')
+ >>= ('nb_inplace_rshift', 'typeprobe.Both<3>', '2')
+ &= ('nb_inplace_and', 'typeprobe.Both<3>', '2')
+ ^= ('nb_inplace_xor', 'typeprobe.Both<3>', '2')
+ |= ('nb_inplace_or', 'typeprobe.Both<3>', '2')
+ //= ('nb_inplace_floor_divide', 'typeprobe.Both<3>', '2')
+ /= ('nb_inplace_true_divide', 'typeprobe.Both<3>', '2')
+ @= ('nb_inplace_matrix_multiply', 'typeprobe.Both<3>', '2')
+== <class 'typeprobe.Front'> Front
+ slots {'repr': 1, 'str': 0, 'hash': 0, 'call': 1, 'new': 1, 'dealloc': 1, 'iter': 1, 'number': 1, 'add': 1, 'power': 1, 'length': 1}
+ mro ['typeprobe.Front', 'typeprobe.Mixin', 'typeprobe.Child', 'typeprobe.Base', 'object']
+ repr typeprobe.Front<3>
+ str mixin str
+ format mixin str typeprobe.Front<3> [typeprobe.Front<3>]
+ percent mixin str typeprobe.Front<3>
+ hash by address
+ len 3
+ item 10
+ key ('mp_subscript', 'typeprobe.Front<3>', "'k'")
+ slice ('mp_subscript', 'typeprobe.Front<3>', 'slice(1, 2, None)')
+ tuple key ('mp_subscript', 'typeprobe.Front<3>', '(1, 2)')
+ missing IndexError: item
+ set ('set', 'k', 5)
+ del ('del', 'k')
+ in (True, False)
+ iter [0, 10, 20]
+ unpack [0, 10, 20]
+ call ('tp_call', 'typeprobe.Front<3>', (1,), {'x': 2})
+ call none ('tp_call', 'typeprobe.Front<3>', (), None)
+ method mixin method
+ make ('class', 'typeprobe.Front', (1,))
+ plain ('static', (1,))
+ twice 6
+ kind kind of typeprobe.Front
+ set twice 6
+ set value 3
+ set extra 2.0
+ set link x
+ set fixed AttributeError: readonly attribute
+ set kind AttributeError: attribute 'kind' of 'typeprobe.Base' objects is not writable
+ set other AttributeError: 'typeprobe.Front' object has no attribute 'other' and no __dict__ for setting new attributes
+ no attribute AttributeError: 'typeprobe.Front' object has no attribute 'nothing'
+ isinstance (True, True, True)
+ type ('Front', 'typeprobe', (<class 'typeprobe.Mixin'>, <class 'typeprobe.Child'>), (<class 'typeprobe.Front'>, <class 'typeprobe.Mixin'>, <class 'typeprobe.Child'>, <class 'typeprobe.Base'>, <class 'object'>))
+ + ('nb_add', 'typeprobe.Front<3>', '2')
+ - ('nb_subtract', 'typeprobe.Front<3>', '2')
+ * ('nb_multiply', 'typeprobe.Front<3>', '2')
+ % ('nb_remainder', 'typeprobe.Front<3>', '2')
+ divmod ('nb_divmod', 'typeprobe.Front<3>', '2')
+ ** ('nb_power', 'typeprobe.Front<3>', '2', 'None')
+ pow ('nb_power', 'typeprobe.Front<3>', '2', '7')
+ << ('nb_lshift', 'typeprobe.Front<3>', '2')
+ >> ('nb_rshift', 'typeprobe.Front<3>', '2')
+ & ('nb_and', 'typeprobe.Front<3>', '2')
+ ^ ('nb_xor', 'typeprobe.Front<3>', '2')
+ | ('nb_or', 'typeprobe.Front<3>', '2')
+ // ('nb_floor_divide', 'typeprobe.Front<3>', '2')
+ / ('nb_true_divide', 'typeprobe.Front<3>', '2')
+ @ ('nb_matrix_multiply', 'typeprobe.Front<3>', '2')
+ + ('nb_add', '2', 'typeprobe.Front<3>')
+ - ('nb_subtract', '2', 'typeprobe.Front<3>')
+ * ('nb_multiply', '2', 'typeprobe.Front<3>')
+ % ('nb_remainder', '2', 'typeprobe.Front<3>')
+ divmod ('nb_divmod', '2', 'typeprobe.Front<3>')
+ ** ('nb_power', '2', 'typeprobe.Front<3>', 'None')
+ pow ('nb_power', '2', 'typeprobe.Front<3>', '7')
+ << ('nb_lshift', '2', 'typeprobe.Front<3>')
+ >> ('nb_rshift', '2', 'typeprobe.Front<3>')
+ & ('nb_and', '2', 'typeprobe.Front<3>')
+ ^ ('nb_xor', '2', 'typeprobe.Front<3>')
+ | ('nb_or', '2', 'typeprobe.Front<3>')
+ // ('nb_floor_divide', '2', 'typeprobe.Front<3>')
+ / ('nb_true_divide', '2', 'typeprobe.Front<3>')
+ @ ('nb_matrix_multiply', '2', 'typeprobe.Front<3>')
+ + ('nb_add', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ - ('nb_subtract', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ * ('nb_multiply', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ % ('nb_remainder', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ divmod ('nb_divmod', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ ** ('nb_power', 'typeprobe.Front<3>', 'typeprobe.Base<4>', 'None')
+ pow ('nb_power', 'typeprobe.Front<3>', 'typeprobe.Base<4>', '7')
+ << ('nb_lshift', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ >> ('nb_rshift', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ & ('nb_and', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ ^ ('nb_xor', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ | ('nb_or', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ // ('nb_floor_divide', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ / ('nb_true_divide', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ @ ('nb_matrix_multiply', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ + ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ - ('nb_subtract', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ * ('nb_multiply', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ % ('nb_remainder', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ divmod ('nb_divmod', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ ** ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Front<3>', 'None')
+ pow ('nb_power', 'typeprobe.Base<4>', 'typeprobe.Front<3>', '7')
+ << ('nb_lshift', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ >> ('nb_rshift', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ & ('nb_and', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ ^ ('nb_xor', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ | ('nb_or', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ // ('nb_floor_divide', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ / ('nb_true_divide', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ @ ('nb_matrix_multiply', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ < TypeError: '<' not supported between instances of 'typeprobe.Front' and 'typeprobe.Front'
+ <= TypeError: '<=' not supported between instances of 'typeprobe.Front' and 'typeprobe.Front'
+ == False
+ != True
+ > TypeError: '>' not supported between instances of 'typeprobe.Front' and 'typeprobe.Front'
+ >= TypeError: '>=' not supported between instances of 'typeprobe.Front' and 'typeprobe.Front'
+ < ('gt', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ <= ('ge', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ == False
+ != True
+ > ('lt', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ >= ('le', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ < TypeError: '<' not supported between instances of 'typeprobe.Front' and 'int'
+ <= TypeError: '<=' not supported between instances of 'typeprobe.Front' and 'int'
+ == False
+ != True
+ > TypeError: '>' not supported between instances of 'typeprobe.Front' and 'int'
+ >= TypeError: '>=' not supported between instances of 'typeprobe.Front' and 'int'
+ -a ('nb_negative', 'typeprobe.Front<3>')
+ +a ('nb_positive', 'typeprobe.Front<3>')
+ ~a ('nb_invert', 'typeprobe.Front<3>')
+ abs ('nb_absolute', 'typeprobe.Front<3>')
+ bool (True, False)
+ int 3
+ float 3.5
+ index 3
+ range [0, 1, 2]
+ -a ('nb_negative', 'typeprobe.Front<0>')
+ +a ('nb_positive', 'typeprobe.Front<0>')
+ ~a ('nb_invert', 'typeprobe.Front<0>')
+ abs ('nb_absolute', 'typeprobe.Front<0>')
+ bool (False, True)
+ int 0
+ float 0.5
+ index 0
+ range []
+ += ('nb_inplace_add', 'typeprobe.Front<3>', '2')
+ -= ('nb_inplace_subtract', 'typeprobe.Front<3>', '2')
+ *= ('nb_inplace_multiply', 'typeprobe.Front<3>', '2')
+ %= ('nb_inplace_remainder', 'typeprobe.Front<3>', '2')
+ **= ('nb_inplace_power', 'typeprobe.Front<3>', '2', 'None')
+ <<= ('nb_inplace_lshift', 'typeprobe.Front<3>', '2')
+ >>= ('nb_inplace_rshift', 'typeprobe.Front<3>', '2')
+ &= ('nb_inplace_and', 'typeprobe.Front<3>', '2')
+ ^= ('nb_inplace_xor', 'typeprobe.Front<3>', '2')
+ |= ('nb_inplace_or', 'typeprobe.Front<3>', '2')
+ //= ('nb_inplace_floor_divide', 'typeprobe.Front<3>', '2')
+ /= ('nb_inplace_true_divide', 'typeprobe.Front<3>', '2')
+ @= ('nb_inplace_matrix_multiply', 'typeprobe.Front<3>', '2')
+== mixin
+only mixin only typeprobe.Both
+only mixin only typeprobe.Front
+only AttributeError: 'typeprobe.Base' object has no attribute 'only'
+bare <typeprobe.Bare object
+bare <typeprobe.Bare object
+bare True
+bare False
+bare TypeError: unsupported operand type(s) for +: 'typeprobe.Bare' and 'int'
+bare TypeError: bad operand type for unary -: 'typeprobe.Bare'
+bare TypeError: 'typeprobe.Bare' object is not subscriptable
+bare TypeError: object of type 'typeprobe.Bare' has no len()
+bare TypeError: 'typeprobe.Bare' object is not callable
+bare TypeError: 'typeprobe.Bare' object is not iterable
+bare TypeError: argument of type 'typeprobe.Bare' is not a container or iterable
+bare TypeError: '<' not supported between instances of 'typeprobe.Bare' and 'typeprobe.Bare'
+bare True
+bare TypeError: int() argument must be a string, a bytes-like object or a real number, not 'typeprobe.Bare'
+== builtin types in C
+token (0, 'int', 1)
+token (1, 'float', 1)
+token (2, 'bool', 1)
+token (3, 'str', 1)
+token (4, 'bytes', 1)
+token (5, 'complex', 1)
+token (6, 'tuple', 1)
+token (7, 'list', 1)
+token (8, 'dict', 1)
+token (9, 'object', 1)
+token (10, 'type', 1)
+token (11, 'slice', 1)
+token (12, 'memoryview', 1)
+token (0, 'int', 1)
+token (1, 'float', 1)
+token ('not a builtin type',)
+== functions of the operator module
+ add ('nb_add', 'typeprobe.Base<3>', '2')
+ sub ('nb_subtract', 'typeprobe.Base<3>', '2')
+ mul ('nb_multiply', 'typeprobe.Base<3>', '2')
+ mod ('nb_remainder', 'typeprobe.Base<3>', '2')
+ pow ('nb_power', 'typeprobe.Base<3>', '2', 'None')
+ lshift ('nb_lshift', 'typeprobe.Base<3>', '2')
+ rshift ('nb_rshift', 'typeprobe.Base<3>', '2')
+ and_ ('nb_and', 'typeprobe.Base<3>', '2')
+ xor ('nb_xor', 'typeprobe.Base<3>', '2')
+ or_ ('nb_or', 'typeprobe.Base<3>', '2')
+ floordiv ('nb_floor_divide', 'typeprobe.Base<3>', '2')
+ truediv ('nb_true_divide', 'typeprobe.Base<3>', '2')
+ matmul ('nb_matrix_multiply', 'typeprobe.Base<3>', '2')
+ iadd ('nb_inplace_add', 'typeprobe.Base<3>', '2')
+ ipow ('nb_inplace_power', 'typeprobe.Base<3>', '2', 'None')
+ imatmul ('nb_inplace_matrix_multiply', 'typeprobe.Base<3>', '2')
+ getitem 20
+ contains False
+ eq False
+ lt TypeError: '<' not supported between instances of 'typeprobe.Base' and 'int'
+ neg ('nb_negative', 'typeprobe.Base<3>')
+ pos ('nb_positive', 'typeprobe.Base<3>')
+ invert ('nb_invert', 'typeprobe.Base<3>')
+ not_ False
+ truth True

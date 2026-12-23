@@ -216,7 +216,8 @@ def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
     # The runtime's own extension types publish the flag. Deallocation does
     # not depend on it: tp_dealloc runs for every extension type, as in
     # CPython (test_pcc_native_extension_loader.py runs both kinds).
-    for name in ("contextvar", "seqiter", "slice"):
+    # A slice is pcc's own object. PyType_Ready adds the READY bit.
+    for name in ("contextvar", "seqiter"):
         words = {}
 
         def store(_type, offset, value):
@@ -226,8 +227,9 @@ def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
             "global_addr": str, "cstr": str, "function_addr": str,
             "load_i64": lambda _type, _offset: 0, "store_i64": store, "store_ptr": store,
             "pcc_capi_cext_tag_for": lambda _type: 0, "_fill_methods": lambda: None,
+            "PyType_Ready": lambda _type: 0,
         }
         _load_functions(RUNTIME_DIR / "py" / f"py_capi_{name}_runtime.py", [f"_{name}_type"], namespace)
         namespace[f"_{name}_type"]()
-        expected = flags["Py_TPFLAGS_READY"] | flags["Py_TPFLAGS_HAVE_GC"] | managed
+        expected = flags["Py_TPFLAGS_HAVE_GC"] | managed
         assert words[176] == expected, name

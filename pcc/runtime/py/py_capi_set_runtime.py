@@ -31,6 +31,7 @@ from pcc.unsafe import (
     ptr_is_null,
 )
 
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_set_new = extern("py_set_new", (), c_ptr)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
@@ -105,7 +106,7 @@ def PySet_Add(set_obj, key) -> int:
     if _is_set(set_obj) == 0 or ptr_is_null(key):
         _type_error(cstr("invalid PySet_Add call"))
         return -1
-    py_set_add(set_obj, key)
+    py_set_add(set_obj, pcc_capi_type_to_value(key))
     if py_err_occurred() != 0:
         return -1
     return 0
@@ -116,7 +117,7 @@ def PySet_Contains(set_obj, key) -> int:
     if _is_set(set_obj) == 0 or ptr_is_null(key):
         _type_error(cstr("invalid PySet_Contains call"))
         return -1
-    rc = py_set_contains(set_obj, key)
+    rc = py_set_contains(set_obj, pcc_capi_type_to_value(key))
     if py_err_occurred() != 0:
         return -1
     if rc != 0:
@@ -129,7 +130,7 @@ def PySet_Discard(set_obj, key) -> int:
     if _is_set(set_obj) == 0 or ptr_is_null(key):
         _type_error(cstr("invalid PySet_Discard call"))
         return -1
-    rc = py_set_remove(set_obj, key)
+    rc = py_set_remove(set_obj, pcc_capi_type_to_value(key))
     if py_err_occurred() != 0:
         return -1
     if rc == 0:

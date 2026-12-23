@@ -3133,6 +3133,7 @@ def test_c_api_type_tokens_are_owned_by_pcc_python(
         "PyGetSetDescr_Type",
         "PyMethodDescr_Type",
         "PyWrapperDescr_Type",
+        "PyClassMethodDescr_Type",
         "PyDictProxy_Type",
         "PyMemoryView_Type",
     ):
@@ -3472,7 +3473,6 @@ def test_c_api_method_bridge_is_owned_by_pcc_python(
     for symbol in (
         "pcc_capi_builtin_object_getattr",
         "pcc_capi_method_func_new",
-        "pcc_capi_prepare_call_args",
     ):
         assert owners[symbol] == expected_owner, symbol
     assert owners["pcc_capi_method_call_entry"] == {"py_capi_method_entry.o"}
@@ -3722,6 +3722,7 @@ def test_c_api_module_attr_surface_is_owned_by_pcc_python(
         "PyModule_GetDict",
         "PyModule_AddObject",
         "PyModule_AddObjectRef",
+        "PyModule_AddType",
         "PyModule_Add",
         "PyModule_AddIntConstant",
         "PyModule_AddStringConstant",
@@ -3747,10 +3748,13 @@ def test_c_api_cext_dispatch_is_owned_by_pcc_python(
         "pcc_capi_cext_object_is_callable",
         "pcc_capi_call_cext_object",
         "pcc_capi_cext_truthy",
+        "pcc_capi_cext_object_str",
         "pcc_capi_cext_richcompare_bool",
-        "pcc_capi_cext_absolute",
+        "pcc_capi_cext_richcompare_object",
+        "pcc_capi_cext_unary_number",
         "pcc_capi_cext_binary_number",
-        "pcc_capi_cext_subtract",
+        "pcc_capi_cext_inplace_number",
+        "pcc_capi_cext_ternary_power",
         "pcc_capi_type_object_is_callable",
     ):
         assert owners[symbol] == expected_owner, symbol
@@ -3823,15 +3827,14 @@ def test_c_api_private_helpers_are_owned_by_pcc_python(
 def test_c_api_slice_surface_is_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
-    """PySlice_New / PySlice_GetIndicesEx + the slice type callbacks must be
-    owned by py_capi_slice_runtime.o."""
+    """PySlice_New, PySlice_GetIndicesEx and PySlice_Unpack must be owned by
+    py_capi_slice_runtime.o."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_slice_runtime.o"}
     for symbol in (
         "PySlice_New",
         "PySlice_GetIndicesEx",
-        "pcc_capi_slice_dealloc",
-        "pcc_capi_slice_traverse",
+        "PySlice_Unpack",
     ):
         assert owners[symbol] == expected_owner, symbol
 
@@ -3978,11 +3981,41 @@ def test_c_api_type_descriptor_is_owned_by_pcc_python(
         "pcc_capi_descriptor_getattro",
         "pcc_capi_descriptor_call",
         "pcc_capi_descriptor_dealloc",
-        "pcc_capi_unbound_method_call_entry",
-        "pcc_capi_data_descriptor_call_entry",
-        "pcc_capi_richcompare_descriptor_call_entry",
+        "PyType_GetName",
+        "PyType_GetQualName",
+        "PyType_GetModuleName",
     ):
         assert owners[symbol] == expected_owner, symbol
+
+
+def test_c_api_type_slots_are_owned_by_pcc_python(
+    pcc_runtime_archive: Path,
+) -> None:
+    """Slot inheritance, the slots of the builtin types and the slot wrappers
+    each have one owner."""
+    owners = _defined_symbol_owners(pcc_runtime_archive)
+    expected = {
+        "py_capi_type_inherit_runtime.o": (
+            "pcc_capi_type_inherit",
+            "pcc_capi_type_mro_at",
+            "pcc_capi_type_derives",
+        ),
+        "py_capi_builtin_slots_runtime.o": (
+            "pcc_capi_builtin_slots_ready",
+            "pcc_capi_builtin_value",
+            "pcc_capi_value_richcompare",
+            "pcc_capi_value_getbuffer",
+        ),
+        "py_capi_slot_wrapper_runtime.o": (
+            "pcc_capi_type_add_operators",
+            "pcc_capi_type_fix_slots",
+            "pcc_capi_wrapper_call",
+            "pcc_capi_method_wrapper_new",
+        ),
+    }
+    for owner, symbols in expected.items():
+        for symbol in symbols:
+            assert owners[symbol] == {owner}, symbol
 
 
 def test_c_api_visit_surface_is_owned_by_pcc_python(

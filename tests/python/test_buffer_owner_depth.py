@@ -67,6 +67,9 @@ class BufferModel:
             pcc_gc_resolve_borrowed_root_slot_unlocked=self.resolve_borrowed,
             _type_error=lambda s: self.errors.append(("type", s)),
             _runtime_error=lambda s: self.errors.append(("runtime", s)),
+            _not_a_buffer=lambda obj, before: self.errors.append(("type", (before or "") + "a bytes-like object is required")),
+            py_exc_new=lambda kind, s: (kind, s),
+            py_raise_owned=self.errors.append,
         )
         load_functions(RUNTIME / "py_capi_buffer_runtime.py", {
             "_buffer_data", "PyObject_CheckBuffer", "PyObject_GetBuffer",
@@ -242,13 +245,13 @@ def test_production_buffer_failure_preserves_empty_export(kind):
     assert not model.pins and not model.allocations and not model.retains
     assert not model.locked and not model.frames and not model.no_park
     expected = ("runtime", "out of memory creating buffer view") if kind == "malloc" else (
-        "type", "object is not writable" if kind == "readonly" else "object does not support buffer protocol"
+        (62, "Object is not writable.") if kind == "readonly" else ("type", "a bytes-like object is required")
     )
     assert model.errors == [expected]
     if kind in ("null", "tagged", "unsupported"):
         assert model.ns["PyObject_CheckBuffer"](outer) == 0
         assert model.ns["PyMemoryView_FromObject"](outer) == 0
-        assert model.errors[-1] == expected
+        assert model.errors[-1] == ("type", "memoryview: a bytes-like object is required")
 
 
 def test_buffer_data_borrowed_pointer_in_final_runtime_ir(tmp_path):
@@ -349,7 +352,7 @@ def test_getbuffer_registration_failure_does_not_mask_readonly_or_publish():
     def must_not_allocate(size):
         pytest.fail("record allocation after failed validation or frame admission")
     model.ns["PyMem_Malloc"] = must_not_allocate
-    for original, error in ((readonly, ("type", "object is not writable")),
+    for original, error in ((readonly, (62, "Object is not writable.")),
                             (mutable, ("runtime", "out of memory creating buffer view"))):
         view = model.raw(80)
         model.zero(view, 99, 80)

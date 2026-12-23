@@ -19,10 +19,11 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PY_TYPE_DICT,
     PY_TYPE_STR,
 )
 
-from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
     define_global_i32,
@@ -194,6 +195,12 @@ def PyImport_AddModuleRef(name) -> c_ptr:
         py_decref(module)
     if py_err_occurred():
         return null()
+    if _cstr_is(name, cstr("builtins")) != 0:
+        # CPython imports builtins before any other module: an empty module
+        # of that name never stands for it.
+        module = py_compiled_module_import_by_name(name)
+        if not ptr_is_null(module) or py_err_occurred():
+            return module
     key = PyUnicode_FromString(name)
     if ptr_is_null(key):
         return null()
@@ -243,6 +250,20 @@ py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_current_exception = extern("py_current_exception", (), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 
 
@@ -299,6 +320,212 @@ def _import_finish(slots, borrowed, keep: int) -> c_ptr:
     return pcc_gc_take_slot(result_slot)
 
 
+def _module_attr(module, name) -> c_ptr:
+    """NEW attribute, or NULL: with an exception unless it is just missing."""
+    value = py_obj_getattr(module, name)
+    if ptr_is_null(value) and py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) != 0:
+        py_clear_exception()
+    return value
+
+
+def _join_text(left, middle, right) -> c_ptr:
+    """malloc'd ``left + middle + right``; NULL with MemoryError."""
+    left_len: int = strlen(left)
+    middle_len: int = strlen(middle)
+    right_len: int = strlen(right)
+    text = malloc(left_len + middle_len + right_len + 1)
+    if ptr_is_null(text):
+        py_raise_owned(py_exc_new(19, cstr("out of memory importing module")))
+        return null()
+    memcpy(text, left, left_len)
+    memcpy(ptr_add(text, left_len), middle, middle_len)
+    memcpy(ptr_add(text, left_len + middle_len), right, right_len)
+    store_i8(text, left_len + middle_len + right_len, 0)
+    return text
+
+
+def _import_submodule(module, module_name, item) -> int:
+    """Import ``module_name.item`` when ``module`` has no such attribute."""
+    if is_tagged_int(item) or py_type_of(item) != PY_TYPE_STR:
+        shown = py_obj_type_name(item)
+        message = _join_text(cstr("Item in ``from list'' must be str, not "), py_str_utf8(shown), cstr(""))
+        py_decref(shown)
+        if not ptr_is_null(message):
+            py_raise_owned(py_exc_new(3, message))
+            free(message)
+        return -1
+    found = _module_attr(module, py_str_utf8(item))
+    if not ptr_is_null(found):
+        py_decref(found)
+        return 0
+    if py_err_occurred() != 0:
+        return -1
+    full = _join_text(module_name, cstr("."), py_str_utf8(item))
+    if ptr_is_null(full):
+        return -1
+    child = py_native_extension_import_by_name(full)
+    if ptr_is_null(child) and py_err_occurred() == 0:
+        child = py_compiled_module_import_by_name(full)
+    free(full)
+    if ptr_is_null(child):
+        # A name that is no submodule is the importing statement's error.
+        return -1 if py_err_occurred() != 0 else 0
+    py_decref(child)
+    return 0
+
+
+def _import_submodules(module, module_name, fromlist, star: int) -> int:
+    """A package's submodules named by ``fromlist`` (_handle_fromlist)."""
+    search = _module_attr(module, cstr("__path__"))
+    if ptr_is_null(search):
+        return -1 if py_err_occurred() != 0 else 0
+    py_decref(search)
+    names = py_list_new(0)
+    if ptr_is_null(names):
+        return -1
+    py_list_extend(names, fromlist)
+    status: int = 0
+    if py_err_occurred() != 0:
+        status = -1
+    index: int = 0
+    while status == 0 and index < py_list_len(names):
+        item = py_list_get(names, index)
+        if not is_tagged_int(item) and py_type_of(item) == PY_TYPE_STR and strcmp(py_str_utf8(item), cstr("*")) == 0:
+            if star != 0:
+                exported = _module_attr(module, cstr("__all__"))
+                if not ptr_is_null(exported):
+                    status = _import_submodules(module, module_name, exported, 0)
+                    py_decref(exported)
+                elif py_err_occurred() != 0:
+                    status = -1
+        else:
+            status = _import_submodule(module, module_name, item)
+        py_decref(item)
+        index += 1
+    py_decref(names)
+    return status
+
+
+def _globals_text(globals, name, message) -> c_ptr:
+    """NEW str ``globals[name]``, or NULL: with TypeError when the value is
+    neither None nor a str."""
+    key = PyUnicode_FromString(name)
+    if ptr_is_null(key):
+        return null()
+    value = py_dict_get(globals, key)
+    py_decref(key)
+    if ptr_is_null(value) or ptr_eq(value, global_load_ptr("py_None")):
+        return null()
+    if is_tagged_int(value) or py_type_of(value) != PY_TYPE_STR:
+        if not is_tagged_int(value):
+            py_decref(value)
+        py_raise_owned(py_exc_new(3, message))
+        return null()
+    return value
+
+
+def _last_dot(text, length: int) -> int:
+    index: int = length - 1
+    while index >= 0:
+        if load_i8(text, index) == 46:
+            return index
+        index -= 1
+    return -1
+
+
+def _relative_import_name(name, globals, level: int) -> c_ptr:
+    """malloc'd absolute name of a relative import (resolve_name)."""
+    if ptr_is_null(globals) or is_tagged_int(globals) or py_type_of(globals) != PY_TYPE_DICT:
+        if ptr_is_null(globals) or ptr_eq(globals, global_load_ptr("py_None")):
+            py_raise_owned(py_exc_new(4, cstr("'__name__' not in globals")))
+        else:
+            py_raise_owned(py_exc_new(3, cstr("globals must be a dict or a frozendict")))
+        return null()
+    package = _globals_text(globals, cstr("__package__"), cstr("package must be a string"))
+    if py_err_occurred() != 0:
+        return null()
+    length: int = 0
+    if ptr_is_null(package):
+        package = _globals_text(globals, cstr("__name__"), cstr("__name__ must be a string"))
+        if ptr_is_null(package):
+            if py_err_occurred() == 0:
+                py_raise_owned(py_exc_new(4, cstr("'__name__' not in globals")))
+            return null()
+        length = py_str_byte_len(package)
+        key = PyUnicode_FromString(cstr("__path__"))
+        search = py_dict_get(globals, key)
+        py_decref(key)
+        if ptr_is_null(search):
+            length = _last_dot(py_str_utf8(package), length)
+        else:
+            py_decref(search)
+    else:
+        length = py_str_byte_len(package)
+    if length <= 0:
+        py_decref(package)
+        py_raise_owned(py_exc_new(20, cstr("attempted relative import with no known parent package")))
+        return null()
+    text = py_str_utf8(package)
+    while level > 1:
+        length = _last_dot(text, length)
+        if length < 0:
+            py_decref(package)
+            py_raise_owned(py_exc_new(20, cstr("attempted relative import beyond top-level package")))
+            return null()
+        level -= 1
+    base = malloc(length + 1)
+    if ptr_is_null(base):
+        py_decref(package)
+        py_raise_owned(py_exc_new(19, cstr("out of memory importing module")))
+        return null()
+    memcpy(base, text, length)
+    store_i8(base, length, 0)
+    py_decref(package)
+    if load_i8(name, 0) == 0:
+        return base
+    full = _join_text(base, cstr("."), name)
+    free(base)
+    return full
+
+
+def _import_relative(name, globals, fromlist, level: int) -> c_ptr:
+    if is_tagged_int(name) or py_type_of(name) != PY_TYPE_STR:
+        py_raise_owned(py_exc_new(3, cstr("module name must be a string")))
+        return null()
+    text = py_str_utf8(name)
+    if ptr_is_null(text):
+        return null()
+    full = _relative_import_name(text, globals, level)
+    if ptr_is_null(full):
+        return null()
+    wanted: int = 0
+    if not ptr_is_null(fromlist) and not ptr_eq(fromlist, global_load_ptr("py_None")):
+        wanted = py_obj_truthy(fromlist)
+        if py_err_occurred() != 0:
+            free(full)
+            return null()
+    names = fromlist
+    if wanted == 0:
+        # A list that names nothing yields the module instead of its top.
+        names = py_tuple_new(1)
+        star = PyUnicode_FromString(cstr("*"))
+        py_tuple_set_item(names, 0, star)
+        py_decref(star)
+    full_name = PyUnicode_FromString(full)
+    module = py_builtin_import(full_name, names)
+    py_decref(full_name)
+    if wanted == 0:
+        py_decref(names)
+        dot: int = _cstr_find_char(text, 46)
+        if not ptr_is_null(module) and dot >= 0:
+            # ``import``-style: the package that ``name`` starts with.
+            py_decref(module)
+            store_i8(full, strlen(full) - (strlen(text) - dot), 0)
+            module = PyImport_ImportModule(full)
+    free(full)
+    return module
+
+
 def _builtin_import_body(slots) -> int:
     name = load_ptr(slots, _IMPORT_NAME * C_POINTER_SIZE)
     if ptr_is_null(name) or is_tagged_int(name) or py_type_of(name) != PY_TYPE_STR:
@@ -335,6 +562,8 @@ def _builtin_import_body(slots) -> int:
         if fromlist_count < 0:
             return -1
     if fromlist_count > 0:
+        if _import_submodules(load_ptr(slots, _IMPORT_MODULE * C_POINTER_SIZE), cname, fromlist, 1) != 0:
+            return -1
         return _IMPORT_MODULE
     dot = _cstr_find_char(cname, 46)  # '.'
     if dot < 0:
@@ -407,12 +636,10 @@ def PyImport_ImportModuleLevelObject(name, globals, locals, fromlist, level: int
         py_raise_owned(py_exc_new(2, cstr("level must be >= 0")))  # ValueError
         return null()
     if level > 0:
-        # A relative import resolves against globals' __package__/__name__,
-        # which this C-API entry does not read yet.
-        py_raise_owned(
-            py_exc_new(20, cstr("pcc: PyImport_ImportModuleLevel supports level 0 only"))
-        )  # ImportError
-        return null()
+        if ptr_is_null(name):
+            py_raise_owned(py_exc_new(3, cstr("module name must be a string")))
+            return null()
+        return _import_relative(name, globals, fromlist, level)
     if ptr_is_null(name):
         py_raise_owned(py_exc_new(2, cstr("Empty module name")))  # ValueError
         return null()

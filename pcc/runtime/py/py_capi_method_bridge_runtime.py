@@ -1,6 +1,6 @@
 """pcc-Python owners for the no-libpython C-extension method bridge.
 
-Replaces the pcc_capi_method_* + pcc_capi_prepare_call_args +
+Replaces the pcc_capi_method_* and
 pcc_capi_builtin_object_getattr (list.sort bridge) block of the removed py_capi_shim.c.
 A C-extension PyMethodDef is wrapped as a pcc function object whose entry is
 the method_call_entry trampoline; captures carry (self, method_ptr, flags).
@@ -12,7 +12,6 @@ Owned surface (stable C ABI names):
   pcc_capi_builtin_object_getattr
   pcc_capi_method_func_new, PyCFunction_New, PyCFunction_NewEx
   pcc_capi_method_call_entry (in py_capi_method_entry)
-  pcc_capi_prepare_call_args
 
 Public object type tags come from the generated ``py_abi_constants`` module.
 Private exception and method-flag values remain owned by this bridge:
@@ -26,7 +25,7 @@ Private exception and method-flag values remain owned by this bridge:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_FUNC, PY_TYPE_LIST, PY_TYPE_STR, PY_TYPE_TUPLE
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -83,7 +82,6 @@ py_runtime_error_if_unset = extern(
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 strcmp_c = extern("strcmp", (c_ptr, c_ptr), c_int32)
-pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -101,41 +99,6 @@ def _py_false() -> c_ptr:
 
 def _type_error(message) -> None:
     py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
-
-
-@c_abi_typed_export("pcc_capi_prepare_call_args", "ptr", ("ptr",))
-def pcc_capi_prepare_call_args(args) -> c_ptr:
-    if ptr_is_null(args) or is_tagged_int(args) or load_i32(args, 8) != PY_TYPE_TUPLE:
-        _type_error(cstr("C method args must be a tuple"))
-        return null()
-    n = py_tuple_len(args)
-    changed: int = 0
-    i: int = 0
-    while i < n:
-        item = py_tuple_get(args, i)
-        if ptr_is_null(item):
-            return null()
-        if pcc_capi_class_to_type(item) != item:
-            changed = 1
-        py_decref(item)
-        i += 1
-    if changed == 0:
-        py_incref(args)
-        return args
-    out = py_tuple_new(n)
-    if ptr_is_null(out):
-        return null()
-    i = 0
-    while i < n:
-        item = py_tuple_get(args, i)
-        if ptr_is_null(item):
-            py_decref(out)
-            return null()
-        translated = pcc_capi_class_to_type(item)
-        py_tuple_set_item(out, i, translated)
-        py_decref(item)
-        i += 1
-    return out
 
 
 def _method_capture(self_obj, method) -> c_ptr:
@@ -344,6 +307,8 @@ def _list_sort_def() -> c_ptr:
 # --- PyMethod_New ----------------------------------------------------
 
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+py_instance_bind_object = extern("py_instance_bind_object", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 
 @c_abi_typed_export("PyMethod_New", "ptr", ("ptr", "ptr"))
@@ -351,4 +316,8 @@ def PyMethod_New(func, self) -> c_ptr:
     if ptr_is_null(func) or ptr_is_null(self):
         _type_error(cstr("PyMethod_New requires func and self"))
         return null()
-    return py_instance_bind_method(func, self, null())
+    receiver = pcc_capi_type_to_value(self)
+    method = pcc_capi_type_to_value(func)
+    if not is_tagged_int(method) and load_i32(method, 8) == PY_TYPE_FUNC:
+        return py_instance_bind_method(method, receiver, null())
+    return py_instance_bind_object(method, receiver, null())

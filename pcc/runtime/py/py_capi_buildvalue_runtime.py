@@ -48,6 +48,9 @@ from pcc.unsafe import (
     va_start,
 )
 
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+pcc_capi_type_to_value_new = extern("pcc_capi_type_to_value_new", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -324,16 +327,18 @@ def _build_one(p_ptr, cursor) -> c_ptr:
         if code != 89 and not ptr_is_null(p) and load_i8(p, 0) == 38:  # O& S& N&
             store_ptr(p_ptr, 0, ptr_add(p, 1))
             converter = va_arg_ptr(cursor)
-            return call_ptr1(converter, va_arg_ptr(cursor))
+            return pcc_capi_type_to_value_new(call_ptr1(converter, va_arg_ptr(cursor)))
         obj = va_arg_ptr(cursor)
         if ptr_is_null(obj):
             # A failed call that built this item keeps its own error.
             if py_err_occurred() == 0:
                 _system_error(cstr("NULL object passed to Py_BuildValue"))
             return null()
-        if code != 78:  # 'N' steals the reference
-            py_incref(obj)
-        return obj
+        if code == 78:  # 'N' steals the reference
+            return pcc_capi_type_to_value_new(obj)
+        kept = pcc_capi_type_to_value(obj)
+        py_incref(kept)
+        return kept
     if code == 117 or code == 122:  # u z (wchar-ish; treat as utf8)
         value = va_arg_ptr(cursor)
         p = load_ptr(p_ptr, 0)
@@ -361,7 +366,8 @@ def Py_BuildValue(format) -> c_ptr:
     cursor = va_start()
     out = _build_many(p_ptr, cursor, 0, 0)
     va_end(cursor)
-    return out
+    # A single "O" is the value itself, which C code reads.
+    return pcc_capi_class_to_type_new(out)
 
 
 @c_abi_typed_export("pcc_capi_build_call_args", "ptr", ("ptr", "ptr"))

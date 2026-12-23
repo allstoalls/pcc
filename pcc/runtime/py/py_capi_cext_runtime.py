@@ -38,20 +38,24 @@ Owned surface (stable C ABI names):
   pcc_capi_cext_object_getattr,
   pcc_capi_cext_object_setattr, pcc_capi_cext_object_is_callable,
   pcc_capi_call_cext_object, pcc_capi_cext_truthy,
-  pcc_capi_cext_richcompare_bool, pcc_capi_cext_absolute,
-  pcc_capi_cext_binary_number, pcc_capi_cext_inplace_number,
-  pcc_capi_cext_subtract,
+  pcc_capi_cext_object_str,
+  pcc_capi_cext_richcompare_bool, pcc_capi_cext_richcompare_object,
+  pcc_capi_cext_unary_number, pcc_capi_cext_binary_number,
+  pcc_capi_cext_inplace_number, pcc_capi_cext_ternary_power,
   pcc_capi_type_object_is_callable
 """
 
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_BOOL,
     PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
     PY_TYPE_FUNC,
     PY_TYPE_GEN,
+    PY_TYPE_INSTANCE,
     PY_TYPE_STR,
+    PY_TYPE_USER_CLASS_START,
 )
 
 from pcc import i64
@@ -71,7 +75,9 @@ from pcc.unsafe import (
     call_ptr_ptr_ptr_i32,
     call_void_ptr1,
     cstr,
+    f32_narrow,
     f64_bits,
+    function_addr,
     global_addr,
     global_load_ptr,
     i64_to_float,
@@ -86,8 +92,11 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     stack_alloc,
+    store_f32,
+    store_f64,
     store_i32,
     store_i64,
+    store_i8,
     store_ptr,
     strlen,
 )
@@ -97,6 +106,10 @@ pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 
 
+pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+pcc_capi_type_to_value_new = extern("pcc_capi_type_to_value_new", (c_ptr,), c_ptr)
 py_type_of = extern("pcc_py_type_of", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -109,7 +122,17 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 PyErr_SetNone = extern("PyErr_SetNone", (c_ptr,), c_void)
-PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+PyIndex_Check = extern("PyIndex_Check", (c_ptr,), c_int32)
+PyNumber_AsSsize_t = extern("PyNumber_AsSsize_t", (c_ptr, c_ptr), c_int64)
+PyUnicode_Check = extern("PyUnicode_Check", (c_ptr,), c_int32)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_order_type_error = extern("py_raise_order_type_error", (c_ptr, c_ptr, c_int64), c_void)
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch",
+    (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr),
+    c_ptr,
+)
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
 pcc_capi_is_type_object = extern("pcc_capi_is_type_object", (c_ptr,), c_int64)
@@ -120,7 +143,6 @@ pcc_capi_is_seqiter = extern("pcc_capi_is_seqiter", (c_ptr,), c_int64)
 pcc_capi_seqiter_next = extern("pcc_capi_seqiter_next", (c_ptr,), c_ptr)
 PySeqIter_New = extern("PySeqIter_New", (c_ptr,), c_ptr)
 pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
-PyObject_GenericGetAttr = extern("PyObject_GenericGetAttr", (c_ptr, c_ptr), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 PyType_IsSubtype = extern("PyType_IsSubtype", (c_ptr, c_ptr), c_int32)
@@ -178,7 +200,7 @@ def _cext_require_result(result, helper, message) -> c_ptr:
     """Preserve a slot exception or synthesize one for an invalid NULL."""
     if ptr_is_null(result):
         py_runtime_error_if_unset(helper, message)
-    return result
+    return pcc_capi_type_to_value_new(result)
 
 
 @c_abi_typed_export("pcc_capi_cext_object_iter", "ptr", ("ptr",))
@@ -219,6 +241,29 @@ def pcc_capi_cext_object_repr(o) -> c_ptr:
     )
 
 
+@c_abi_typed_export("pcc_capi_cext_object_str", "ptr", ("ptr",))
+def pcc_capi_cext_object_str(o) -> c_ptr:
+    """str(o) for a C-extension object: its type's tp_str, which object's
+    token gives every type that has none.  NULL without an exception when the
+    type was never readied."""
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if ptr_is_null(type_obj):
+        return null()
+    str_slot = load_ptr(type_obj, 144)
+    if ptr_is_null(str_slot):
+        return pcc_capi_cext_object_repr(o)
+    result = call_ptr1(str_slot, o)
+    if not ptr_is_null(result) and PyUnicode_Check(result) == 0:
+        py_raise_type_named_error(cstr("__str__ returned non-string (type "), result, cstr(")"))
+        py_decref(result)
+        return null()
+    return _cext_require_result(
+        result,
+        cstr("C extension tp_str"),
+        cstr("tp_str returned NULL without setting an exception"),
+    )
+
+
 @c_abi_typed_export("pcc_capi_cext_object_next", "ptr", ("ptr",))
 def pcc_capi_cext_object_next(o) -> c_ptr:
     if pcc_capi_is_seqiter(o) != 0:
@@ -233,7 +278,7 @@ def pcc_capi_cext_object_next(o) -> c_ptr:
         result = call_ptr1(next_slot, o)
     if ptr_is_null(result) and py_err_occurred() == 0:
         PyErr_SetNone(global_load_ptr("PyExc_StopIteration"))
-    return result
+    return pcc_capi_type_to_value_new(result)
 
 
 @c_abi_typed_export("pcc_capi_cext_object_is_iterator", "i64", ("ptr",))
@@ -257,7 +302,7 @@ def pcc_capi_cext_object_getitem(o, key) -> c_ptr:
     if not ptr_is_null(mapping):
         subscript = load_ptr(mapping, (8))
         if not ptr_is_null(subscript):
-            result = call_ptr2(subscript, o, key)
+            result = call_ptr2(subscript, o, pcc_capi_class_to_type(key))
             return _cext_require_result(
                 result,
                 cstr("C extension mp_subscript"),
@@ -267,7 +312,7 @@ def pcc_capi_cext_object_getitem(o, key) -> c_ptr:
     if not ptr_is_null(sequence):
         item = load_ptr(sequence, (24))
         if not ptr_is_null(item):
-            index = PyLong_AsLong(key)
+            index: int = _sequence_index(o, sequence, key)
             if py_err_occurred() != 0:
                 return null()
             result = call_ptr_ptr_i64(item, o, index)
@@ -279,10 +324,30 @@ def pcc_capi_cext_object_getitem(o, key) -> c_ptr:
     return null()
 
 
+def _sequence_index(o, sequence, key) -> int:
+    """The index sq_item or sq_ass_item gets for ``o[key]``: an integer by
+    the index protocol, counted from the end when it is negative and the type
+    has sq_length.  -1 with an exception for a key that is no integer."""
+    if PyIndex_Check(key) == 0:
+        py_raise_type_named_error(cstr("sequence index must be integer, not '"), key, cstr("'"))
+        return -1
+    index: int = PyNumber_AsSsize_t(key, global_load_ptr("PyExc_IndexError"))
+    if py_err_occurred() != 0 or index >= 0:
+        return index
+    length_slot = load_ptr(sequence, 0)
+    if ptr_is_null(length_slot):
+        return index
+    length: int = call_i64_ptr1(length_slot, o)
+    if length < 0:
+        return -1
+    return index + length
+
+
 @c_abi_typed_export(
     "pcc_capi_cext_object_setitem", "i64", ("ptr", "ptr", "ptr")
 )
 def pcc_capi_cext_object_setitem(o, key, value) -> int:
+    """``o[key] = value``, or ``del o[key]`` when value is NULL."""
     type_obj = pcc_capi_cext_type_for_object(o)
     if ptr_is_null(type_obj):
         _type_error(cstr("object does not support item assignment"))
@@ -292,7 +357,7 @@ def pcc_capi_cext_object_setitem(o, key, value) -> int:
         assign = load_ptr(mapping, 16)  # mp_ass_subscript
         if not ptr_is_null(assign):
             result: int = _signed_i32_result(
-                call_i64_ptr3(assign, o, key, value)
+                call_i64_ptr3(assign, o, pcc_capi_class_to_type(key), pcc_capi_class_to_type(value))
             )
             if result < 0 and py_err_occurred() == 0:
                 _runtime_error(
@@ -305,11 +370,11 @@ def pcc_capi_cext_object_setitem(o, key, value) -> int:
     if not ptr_is_null(sequence):
         assign = load_ptr(sequence, 40)  # sq_ass_item
         if not ptr_is_null(assign):
-            index: int = PyLong_AsLong(key)
+            index: int = _sequence_index(o, sequence, key)
             if py_err_occurred() != 0:
                 return -1
             result = _signed_i32_result(
-                call_i64_ptr_i64_ptr(assign, o, index, value)
+                call_i64_ptr_i64_ptr(assign, o, index, pcc_capi_class_to_type(value))
             )
             if result < 0 and py_err_occurred() == 0:
                 _runtime_error(
@@ -318,7 +383,13 @@ def pcc_capi_cext_object_setitem(o, key, value) -> int:
                     )
                 )
             return result
-    _type_error(cstr("object does not support item assignment"))
+    if ptr_is_null(value):
+        if not ptr_is_null(sequence) and PyIndex_Check(key) != 0:
+            py_raise_type_named_error(cstr("'"), o, cstr("' object doesn't support item deletion"))
+        else:
+            py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item deletion"))
+        return -1
+    py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item assignment"))
     return -1
 
 
@@ -373,7 +444,7 @@ def pcc_capi_cext_object_contains(o, item) -> int:
     contains = load_ptr(sequence, 56)  # sq_contains
     if ptr_is_null(contains):
         return -2
-    result: int = _signed_i32_result(call_i64_ptr2(contains, o, item))
+    result: int = _signed_i32_result(call_i64_ptr2(contains, o, pcc_capi_class_to_type(item)))
     if result < 0:
         py_runtime_error_if_unset(
             cstr("C extension sq_contains"),
@@ -422,7 +493,7 @@ def pcc_capi_cext_object_getattr(o, name) -> c_ptr:
     if not ptr_is_null(getattro):
         result = call_ptr2(getattro, o, name_obj)
     else:
-        result = PyObject_GenericGetAttr(o, name_obj)
+        result = pcc_capi_cext_object_attribute(o, name_obj)
     result = _cext_require_result(
         result,
         cstr("C extension tp_getattro"),
@@ -442,7 +513,7 @@ def pcc_capi_cext_object_setattr(o, name, value) -> int:
         return -1
     setattro = load_ptr(type_obj, (160))
     if not ptr_is_null(setattro):
-        result = _signed_i32_result(call_ptr3(setattro, o, name_obj, value))
+        result = _signed_i32_result(call_ptr3(setattro, o, name_obj, pcc_capi_class_to_type(value)))
     else:
         result = PyObject_GenericSetAttr(o, name_obj, value)
     if result != 0:
@@ -470,7 +541,9 @@ def pcc_capi_cext_object_is_callable(callable) -> int:
 @c_abi_typed_export("pcc_capi_call_cext_object", "ptr", ("ptr", "ptr", "ptr"))
 def pcc_capi_call_cext_object(callable, args, kwargs) -> c_ptr:
     if pcc_capi_cext_object_is_callable(callable) == 0:
-        _type_error(cstr("C extension object is not callable"))
+        pcc_capi_raise_joined(
+            3, cstr("'"), load_ptr(pcc_capi_type(callable), 32), cstr("' object is not callable"), null(), null(),
+        )
         return null()
     type_obj = pcc_capi_cext_type_at(_cext_offset(callable))
     tp_call = load_ptr(type_obj, (136))
@@ -485,7 +558,7 @@ def pcc_capi_call_cext_object(callable, args, kwargs) -> c_ptr:
             cstr("C extension tp_call"),
             cstr("C extension tp_call returned NULL without setting an exception"),
         )
-    return result
+    return pcc_capi_type_to_value_new(result)
 
 
 @c_abi_typed_export("pcc_capi_cext_truthy", "i64", ("ptr",))
@@ -494,10 +567,19 @@ def pcc_capi_cext_truthy(value) -> int:
     if ptr_is_null(type_obj):
         return 1
     methods = load_ptr(type_obj, (104))
-    if ptr_is_null(methods):
-        return 1
-    slot = load_ptr(methods, (72))
+    slot = null()
+    if not ptr_is_null(methods):
+        slot = load_ptr(methods, (72))
     if ptr_is_null(slot):
+        # Without nb_bool a type's length decides, and without a length the
+        # object is true.
+        length: int = pcc_capi_cext_object_length(value)
+        if length > 0:
+            return 1
+        if length == 0:
+            return 0
+        if py_err_occurred() != 0:
+            return -1
         return 1
     # nb_bool is an inquiry: int (*)(PyObject *). Read the C int, not a
     # pointer the comparisons below would treat as a Python object.
@@ -531,18 +613,13 @@ def _swapped_richcompare_op(op: int) -> int:
     return -1
 
 
-def _call_richcompare_slot(slot, left, right, op: int) -> int:
-    result = call_ptr_ptr_ptr_i32(slot, left, right, op)
+@c_abi_typed_export("pcc_capi_cext_richcompare_bool", "i64", ("ptr", "ptr", "i32"))
+def pcc_capi_cext_richcompare_bool(left, right, op: int) -> int:
+    """The truth of ``left <op> right``: 1 or 0, -1 with an exception."""
+    result = pcc_capi_cext_richcompare_object(left, right, op)
     if ptr_is_null(result):
-        if py_err_occurred() == 0:
-            _runtime_error(
-                cstr("tp_richcompare returned NULL without setting an exception")
-            )
         return -1
-    if ptr_eq(result, global_load_ptr("py_NotImplemented")):
-        py_decref(result)
-        return -2
-    truth = py_obj_truthy(result)
+    truth: int = py_obj_truthy(result)
     py_decref(result)
     if py_err_occurred() != 0:
         return -1
@@ -551,281 +628,405 @@ def _call_richcompare_slot(slot, left, right, op: int) -> int:
     return 0
 
 
-@c_abi_typed_export("pcc_capi_cext_richcompare_bool", "i64", ("ptr", "ptr", "i32"))
-def pcc_capi_cext_richcompare_bool(left, right, op: int) -> int:
-    swapped_op = _swapped_richcompare_op(op)
-    if swapped_op < 0:
-        _value_error(cstr("invalid rich-compare operation"))
-        return -1
-    left_type = pcc_capi_cext_type_for_object(left)
-    right_type = pcc_capi_cext_type_for_object(right)
-    left_slot = null()
-    right_slot = null()
-    if not ptr_is_null(left_type):
-        left_slot = load_ptr(left_type, (208))
-    if not ptr_is_null(right_type):
-        right_slot = load_ptr(right_type, (208))
-    # Raw pointer compares must be ptr_eq: `==` on object pointers lowers to
-    # py_obj_eq, which dispatches back here and recurses forever.
-    if ptr_eq(left_type, right_type) or ptr_eq(right_slot, left_slot):
-        right_slot = null()
-    if not ptr_is_null(right_slot) and not ptr_is_null(left_type):
-        if PyType_IsSubtype(right_type, left_type) != 0:
-            result = _call_richcompare_slot(right_slot, right, left, swapped_op)
-            if result != -2:
-                return result
-            right_slot = null()
-    if not ptr_is_null(left_slot):
-        result = _call_richcompare_slot(left_slot, left, right, op)
-        if result != -2:
-            return result
-    if not ptr_is_null(right_slot):
-        result = _call_richcompare_slot(right_slot, right, left, swapped_op)
-        if result != -2:
-            return result
-    if op == 2:  # Py_EQ
-        if ptr_eq(left, right):
-            return 1
+def _comparison_name(op: int) -> c_ptr:
+    if op == 0:
+        return cstr("__lt__")
+    if op == 1:
+        return cstr("__le__")
+    if op == 2:
+        return cstr("__eq__")
+    if op == 3:
+        return cstr("__ne__")
+    if op == 4:
+        return cstr("__gt__")
+    return cstr("__ge__")
+
+
+def _declined() -> c_ptr:
+    value = global_load_ptr("py_NotImplemented")
+    py_incref(value)
+    return value
+
+
+def _is_declined(value) -> int:
+    """1 for NotImplemented, whose reference is dropped here."""
+    if ptr_is_null(value) or not ptr_eq(value, global_load_ptr("py_NotImplemented")):
         return 0
-    if op == 3:  # Py_NE
-        if ptr_eq(left, right):
-            return 0
-        return 1
-    _type_error(cstr("unsupported rich comparison"))
-    return -1
-
-
-def _richcompare_slot_object(slot, left, right, op: int):
-    # The slot's own result: a new reference, NotImplemented included.
-    result = call_ptr_ptr_ptr_i32(slot, left, right, op)
-    if ptr_is_null(result):
-        if py_err_occurred() == 0:
-            _runtime_error(
-                cstr("tp_richcompare returned NULL without setting an exception")
-            )
-    return result
-
-
-def _richcompare_answered(result) -> int:
-    # 1 when a slot answered (a result or an exception), 0 after it returned
-    # NotImplemented, whose reference is dropped here.
-    if ptr_is_null(result):
-        return 1
-    if ptr_eq(result, global_load_ptr("py_NotImplemented")):
-        py_decref(result)
-        return 0
+    py_decref(value)
     return 1
+
+
+def _is_class_instance(o) -> int:
+    """Whether a class statement without a C base made o's class."""
+    if is_tagged_int(o):
+        return 0
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        return 1
+    return 0
+
+
+def _comparison_answer(o, type_obj, other, op: int) -> c_ptr:
+    """One operand's rich comparison: a new reference, NotImplemented
+    included, or NULL with an exception."""
+    if not ptr_is_null(type_obj):
+        slot = load_ptr(type_obj, 208)  # tp_richcompare
+        if ptr_is_null(slot):
+            return _declined()
+        # The slot's own result (a NumPy array for an elementwise ``==``).
+        return _cext_require_result(
+            call_ptr_ptr_ptr_i32(slot, o, pcc_capi_class_to_type(other), op),
+            cstr("C extension tp_richcompare"),
+            cstr("tp_richcompare returned NULL without setting an exception"),
+        )
+    if _is_class_instance(o) == 0:
+        return _declined()
+    selected = stack_alloc(8)
+    store_i64(selected, 0, 0)
+    result = py_user_special_dispatch(o, _comparison_name(op), other, null(), 1, 7, null(), selected)
+    if load_i64(selected, 0) != 0:
+        return result
+    if op == 3:
+        # object.__ne__ inverts the class's own __eq__.
+        equal = py_user_special_dispatch(o, cstr("__eq__"), other, null(), 1, 7, null(), selected)
+        if load_i64(selected, 0) != 0:
+            if ptr_is_null(equal):
+                return null()
+            truth: int = py_obj_truthy(equal)
+            py_decref(equal)
+            if py_err_occurred() != 0:
+                return null()
+            return PyBool_FromLong(1 if truth == 0 else 0)
+    return _declined()
 
 
 @c_abi_typed_export("pcc_capi_cext_richcompare_object", "ptr", ("ptr", "ptr", "i32"))
 def pcc_capi_cext_richcompare_object(left, right, op: int) -> c_ptr:
     """``left <op> right`` as a value when an operand is a C-extension
-    object: the selected tp_richcompare's result (a NumPy array for an
-    elementwise ``==``), in pcc_capi_cext_richcompare_bool's order. A new
-    reference, or NULL with an exception."""
+    object: do_richcompare's order, the reflected comparison first when the
+    right type derives from the left one.  A new reference, or NULL with an
+    exception."""
     swapped_op = _swapped_richcompare_op(op)
     if swapped_op < 0:
         _value_error(cstr("invalid rich-compare operation"))
         return null()
     left_type = pcc_capi_cext_type_for_object(left)
     right_type = pcc_capi_cext_type_for_object(right)
-    left_slot = null()
-    right_slot = null()
-    if not ptr_is_null(left_type):
-        left_slot = load_ptr(left_type, (208))
-    if not ptr_is_null(right_type):
-        right_slot = load_ptr(right_type, (208))
-    if ptr_eq(left_type, right_type) or ptr_eq(right_slot, left_slot):
-        right_slot = null()
-    if not ptr_is_null(right_slot) and not ptr_is_null(left_type):
-        if PyType_IsSubtype(right_type, left_type) != 0:
-            result = _richcompare_slot_object(right_slot, right, left, swapped_op)
-            if _richcompare_answered(result) != 0:
+    reflected: int = 0
+    if not ptr_is_null(right_type) and not ptr_eq(left_type, right_type):
+        if PyType_IsSubtype(right_type, pcc_capi_type(left)) != 0:
+            result = _comparison_answer(right, right_type, left, swapped_op)
+            if _is_declined(result) == 0:
                 return result
-            right_slot = null()
-    if not ptr_is_null(left_slot):
-        result = _richcompare_slot_object(left_slot, left, right, op)
-        if _richcompare_answered(result) != 0:
-            return result
-    if not ptr_is_null(right_slot):
-        result = _richcompare_slot_object(right_slot, right, left, swapped_op)
-        if _richcompare_answered(result) != 0:
+            reflected = 1
+    result = _comparison_answer(left, left_type, right, op)
+    if _is_declined(result) == 0:
+        return result
+    if reflected == 0:
+        result = _comparison_answer(right, right_type, left, swapped_op)
+        if _is_declined(result) == 0:
             return result
     if op == 2 or op == 3:
         same: int = 0
         if ptr_eq(left, right):
             same = 1
-        answer = global_load_ptr("py_False")
-        if (op == 2 and same != 0) or (op == 3 and same == 0):
-            answer = global_load_ptr("py_True")
-        py_incref(answer)
-        return answer
-    _type_error(cstr("unsupported rich comparison"))
+        return PyBool_FromLong(same if op == 2 else 1 - same)
+    py_raise_order_type_error(left, right, op)
     return null()
 
 
-@c_abi_typed_export("pcc_capi_cext_absolute", "ptr", ("ptr",))
-def pcc_capi_cext_absolute(o) -> c_ptr:
-    type_obj = pcc_capi_cext_type_for_object(o)
-    if ptr_is_null(type_obj):
-        return null()
-    methods = load_ptr(type_obj, (104))
-    if ptr_is_null(methods):
-        return null()
-    slot = load_ptr(methods, (64))
+@c_abi_typed_export("pcc_capi_cext_unary_number", "ptr", ("ptr", "i64"))
+def pcc_capi_cext_unary_number(o, offset: int) -> c_ptr:
+    """The nb_negative (48), nb_positive (56), nb_absolute (64) or nb_invert
+    (80) slot's result, NULL without an exception when o's type has none."""
+    slot = _number_slot_of(pcc_capi_cext_type_for_object(o), offset)
     if ptr_is_null(slot):
         return null()
-    result = call_ptr1(slot, o)
     return _cext_require_result(
-        result,
-        cstr("C extension nb_absolute"),
-        cstr("nb_absolute returned NULL without setting an exception"),
+        call_ptr1(slot, o),
+        cstr("C extension unary operator"),
+        cstr("unary number slot returned NULL without setting an exception"),
     )
 
 
-@c_abi_typed_export("pcc_capi_cext_subtract", "ptr", ("ptr", "ptr"))
-def pcc_capi_cext_subtract(left, right) -> c_ptr:
-    return _binary_slot(left, right, (8), "nb_subtract")
+# Operator codes: 0 +, 1 -, 2 *, 3 %, 4 divmod, 5 **, 6 <<, 7 >>, 8 &, 9 ^,
+# 10 |, 11 //, 12 /, 13 @.
+
+
+def _number_offset(op: int) -> int:
+    if op <= 5:
+        return op * 8
+    if op <= 10:
+        return 88 + (op - 6) * 8
+    if op == 11:
+        return 232
+    if op == 12:
+        return 240
+    return 272
+
+
+def _operator_method(op: int, reflected: int) -> c_ptr:
+    if op == 0:
+        return cstr("__add__") if reflected == 0 else cstr("__radd__")
+    if op == 1:
+        return cstr("__sub__") if reflected == 0 else cstr("__rsub__")
+    if op == 2:
+        return cstr("__mul__") if reflected == 0 else cstr("__rmul__")
+    if op == 3:
+        return cstr("__mod__") if reflected == 0 else cstr("__rmod__")
+    if op == 4:
+        return cstr("__divmod__") if reflected == 0 else cstr("__rdivmod__")
+    if op == 5:
+        return cstr("__pow__") if reflected == 0 else cstr("__rpow__")
+    if op == 6:
+        return cstr("__lshift__") if reflected == 0 else cstr("__rlshift__")
+    if op == 7:
+        return cstr("__rshift__") if reflected == 0 else cstr("__rrshift__")
+    if op == 8:
+        return cstr("__and__") if reflected == 0 else cstr("__rand__")
+    if op == 9:
+        return cstr("__xor__") if reflected == 0 else cstr("__rxor__")
+    if op == 10:
+        return cstr("__or__") if reflected == 0 else cstr("__ror__")
+    if op == 11:
+        return cstr("__floordiv__") if reflected == 0 else cstr("__rfloordiv__")
+    if op == 12:
+        return cstr("__truediv__") if reflected == 0 else cstr("__rtruediv__")
+    return cstr("__matmul__") if reflected == 0 else cstr("__rmatmul__")
+
+
+def _operator_error_text(op: int) -> c_ptr:
+    if op == 0:
+        return cstr("unsupported operand type(s) for +")
+    if op == 1:
+        return cstr("unsupported operand type(s) for -")
+    if op == 2:
+        return cstr("unsupported operand type(s) for *")
+    if op == 3:
+        return cstr("unsupported operand type(s) for %")
+    if op == 4:
+        return cstr("unsupported operand type(s) for divmod()")
+    if op == 5:
+        return cstr("unsupported operand type(s) for ** or pow()")
+    if op == 6:
+        return cstr("unsupported operand type(s) for <<")
+    if op == 7:
+        return cstr("unsupported operand type(s) for >>")
+    if op == 8:
+        return cstr("unsupported operand type(s) for &")
+    if op == 9:
+        return cstr("unsupported operand type(s) for ^")
+    if op == 10:
+        return cstr("unsupported operand type(s) for |")
+    if op == 11:
+        return cstr("unsupported operand type(s) for //")
+    if op == 12:
+        return cstr("unsupported operand type(s) for /")
+    return cstr("unsupported operand type(s) for @")
+
+
+def _number_slot_of(type_obj, offset: int) -> c_ptr:
+    if ptr_is_null(type_obj):
+        return null()
+    methods = load_ptr(type_obj, (104))  # tp_as_number
+    if ptr_is_null(methods):
+        return null()
+    return load_ptr(methods, offset)
+
+
+def _operand_answer(o, type_obj, left, right, op: int, reflected: int) -> c_ptr:
+    """One operand's answer to ``left <op> right``: a new reference,
+    NotImplemented included, or NULL with an exception.  A C type answers with
+    its number slot, which gets the operands in source order; an instance of a
+    Python class with its method or its reflected method."""
+    if not ptr_is_null(type_obj):
+        slot = _number_slot_of(type_obj, _number_offset(op))
+        if ptr_is_null(slot):
+            return _declined()
+        left = pcc_capi_class_to_type(left)
+        right = pcc_capi_class_to_type(right)
+        if op == 5:  # nb_power is ternary
+            result = call_ptr3(slot, left, right, global_load_ptr("py_None"))
+        else:
+            result = call_ptr2(slot, left, right)
+        return _cext_require_result(
+            result,
+            cstr("C extension binary operator"),
+            cstr("binary number slot returned NULL without setting an exception"),
+        )
+    if _is_class_instance(o) != 0:
+        other = right
+        if reflected != 0:
+            other = left
+        selected = stack_alloc(8)
+        store_i64(selected, 0, 0)
+        result = py_user_special_dispatch(
+            o, _operator_method(op, reflected), other, null(), 1, 7, null(), selected)
+        if load_i64(selected, 0) != 0:
+            return result
+    return _declined()
+
+
+def _number_operands(left, right, op: int) -> c_ptr:
+    """binary_op1: the left operand, then the right one; the right one first
+    when its type derives from the left one's and has a slot of its own."""
+    left_type = pcc_capi_cext_type_for_object(left)
+    right_type = pcc_capi_cext_type_for_object(right)
+    right_slot = _number_slot_of(right_type, _number_offset(op))
+    ask_right: int = 1
+    if not ptr_is_null(right_type):
+        if ptr_eq(left_type, right_type) or ptr_eq(right_slot, _number_slot_of(left_type, _number_offset(op))):
+            ask_right = 0
+        elif PyType_IsSubtype(right_type, pcc_capi_type(left)) != 0:
+            result = _operand_answer(right, right_type, left, right, op, 1)
+            if _is_declined(result) == 0:
+                return result
+            ask_right = 0
+    result = _operand_answer(left, left_type, left, right, op, 0)
+    if ask_right == 0 or _is_declined(result) == 0:
+        return result
+    return _operand_answer(right, right_type, left, right, op, 1)
+
+
+def _sequence_slot_of(o, offset: int) -> c_ptr:
+    type_obj = pcc_capi_type(o)
+    if ptr_is_null(type_obj):
+        return null()
+    methods = load_ptr(type_obj, 112)  # tp_as_sequence
+    if ptr_is_null(methods):
+        return null()
+    return load_ptr(methods, offset)
+
+
+def _repeated(slot, sequence, count_obj) -> c_ptr:
+    """sequence_repeat: sq_repeat with an integer count."""
+    if PyIndex_Check(count_obj) == 0:
+        return py_raise_type_named_error(
+            cstr("can't multiply sequence by non-int of type '"), count_obj, cstr("'"))
+    count: int = PyNumber_AsSsize_t(count_obj, global_load_ptr("PyExc_OverflowError"))
+    if py_err_occurred() != 0:
+        return null()
+    return call_ptr_ptr_i64(slot, sequence, count)
+
+
+def _sequence_operands(left, right, op: int) -> c_ptr:
+    """PyNumber_Add and PyNumber_Multiply after both number slots declined:
+    sq_concat of the left operand, sq_repeat of either."""
+    if op == 0:
+        concat = _sequence_slot_of(left, 8)
+        if ptr_is_null(concat):
+            return _declined()
+        return pcc_capi_type_to_value_new(call_ptr2(concat, left, pcc_capi_class_to_type(right)))
+    repeat = _sequence_slot_of(left, 16)
+    if not ptr_is_null(repeat):
+        return _repeated(repeat, left, right)
+    repeat = _sequence_slot_of(right, 16)
+    if not ptr_is_null(repeat):
+        return _repeated(repeat, right, left)
+    return _declined()
 
 
 @c_abi_typed_export("pcc_capi_cext_binary_number", "ptr", ("ptr", "ptr", "i64"))
 def pcc_capi_cext_binary_number(left, right, op: int) -> c_ptr:
-    # op codes: 0=add 1=subtract 2=multiply 3=remainder 4=divmod 5=power
-    # 6=lshift 7=rshift 8=and 9=xor 10=or 11=floor_divide 12=true_divide
-    # 13=matrix_multiply
-    if op == 0:
-        return _binary_slot(left, right, (0), "nb_add")
-    if op == 1:
-        return _binary_slot(left, right, (8), "nb_subtract")
-    if op == 2:
-        return _binary_slot(left, right, (16), "nb_multiply")
+    """``left <op> right`` when an operand is a C-extension object, op in the
+    order above: a new reference, or NULL with an exception."""
+    result = _number_operands(left, right, op)
+    if _is_declined(result) == 0:
+        return result
+    if op == 0 or op == 2:
+        result = _sequence_operands(left, right, op)
+        if _is_declined(result) == 0:
+            return result
+    return py_raise_binary_type_error(_operator_error_text(op), left, right)
+
+
+@c_abi_typed_export("pcc_capi_cext_ternary_power", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_cext_ternary_power(base, exponent, modulus) -> c_ptr:
+    """``pow(base, exponent, modulus)`` through the nb_power slots of the
+    C-extension operands, in ternary_op's order: a new reference,
+    NotImplemented when each declined, or NULL with an exception."""
+    first = _number_slot_of(pcc_capi_cext_type_for_object(base), 40)
+    second = _number_slot_of(pcc_capi_cext_type_for_object(exponent), 40)
+    third = _number_slot_of(pcc_capi_cext_type_for_object(modulus), 40)
+    if ptr_eq(second, first):
+        second = null()
+    if ptr_eq(third, first) or ptr_eq(third, second):
+        third = null()
+    result = _declined()
+    index: int = 0
+    while index < 3:
+        slot = first
+        if index == 1:
+            slot = second
+        elif index == 2:
+            slot = third
+        if not ptr_is_null(slot):
+            if _is_declined(result) == 0:
+                return result
+            result = _cext_require_result(
+                call_ptr3(slot, pcc_capi_class_to_type(base), pcc_capi_class_to_type(exponent), pcc_capi_class_to_type(modulus)),
+                cstr("C extension nb_power"),
+                cstr("nb_power returned NULL without setting an exception"),
+            )
+        index += 1
+    return result
+
+
+def _inplace_offset(op: int) -> int:
+    if op <= 2:
+        return 152 + op * 8  # nb_inplace_add, subtract, multiply
     if op == 3:
-        return _binary_slot(left, right, (24), "nb_remainder")
+        return 256  # nb_inplace_true_divide
     if op == 4:
-        return _binary_slot(left, right, (32), "nb_divmod")
+        return 248  # nb_inplace_floor_divide
     if op == 5:
-        return _binary_slot(left, right, (40), "nb_power")
+        return 176  # nb_inplace_remainder
     if op == 6:
-        return _binary_slot(left, right, (88), "nb_lshift")
+        return 224  # nb_inplace_or
     if op == 7:
-        return _binary_slot(left, right, (96), "nb_rshift")
+        return 208  # nb_inplace_and
     if op == 8:
-        return _binary_slot(left, right, (104), "nb_and")
+        return 216  # nb_inplace_xor
     if op == 9:
-        return _binary_slot(left, right, (112), "nb_xor")
+        return 192  # nb_inplace_lshift
     if op == 10:
-        return _binary_slot(left, right, (120), "nb_or")
+        return 200  # nb_inplace_rshift
     if op == 11:
-        return _binary_slot(left, right, (232), "nb_floor_divide")
-    if op == 12:
-        return _binary_slot(left, right, (240), "nb_true_divide")
-    if op == 13:
-        return _binary_slot(left, right, (272), "nb_matrix_multiply")
-    return null()
+        return 184  # nb_inplace_power
+    return 280  # nb_inplace_matrix_multiply
 
 
 @c_abi_typed_export(
     "pcc_capi_cext_inplace_number", "ptr", ("ptr", "ptr", "i64")
 )
 def pcc_capi_cext_inplace_number(left, right, op: int) -> c_ptr:
-    # The op table intentionally matches py_obj_inplace_op rather than the
-    # wider ordinary-binary table: 0=add 1=subtract 2=multiply 3=true_divide
-    # 4=floor_divide 5=remainder.
-    slot_offset: int = -1
-    if op == 0:
-        slot_offset = 152  # nb_inplace_add
-    elif op == 1:
-        slot_offset = 160  # nb_inplace_subtract
-    elif op == 2:
-        slot_offset = 168  # nb_inplace_multiply
-    elif op == 3:
-        slot_offset = 256  # nb_inplace_true_divide
-    elif op == 4:
-        slot_offset = 248  # nb_inplace_floor_divide
-    elif op == 5:
-        slot_offset = 176  # nb_inplace_remainder
-    else:
-        _value_error(cstr("invalid in-place number operation"))
-        return null()
-
-    not_implemented = global_load_ptr("py_NotImplemented")
-    type_obj = pcc_capi_cext_type_for_object(left)
-    if ptr_is_null(type_obj):
-        py_incref(not_implemented)
-        return not_implemented
-    methods = load_ptr(type_obj, 104)  # tp_as_number
-    if ptr_is_null(methods):
-        py_incref(not_implemented)
-        return not_implemented
-    slot = load_ptr(methods, slot_offset)
-    if ptr_is_null(slot):
-        py_incref(not_implemented)
-        return not_implemented
-
-    result = call_ptr2(slot, left, right)
-    if ptr_is_null(result) and py_err_occurred() == 0:
-        _runtime_error(cstr("in-place number slot returned NULL without setting an exception"))
-    return result
-
-
-def _binary_number_slot_of(type_obj, slot_offset: int) -> c_ptr:
-    if ptr_is_null(type_obj):
-        return null()
-    methods = load_ptr(type_obj, (104))  # tp_as_number
-    if ptr_is_null(methods):
-        return null()
-    return load_ptr(methods, slot_offset)
-
-
-def _call_binary_number_slot(slot, left, right, slot_name) -> c_ptr:
-    result = call_ptr2(slot, left, right)
-    if ptr_is_null(result) and py_err_occurred() == 0:
-        _runtime_error(cstr("binary number slot returned NULL without setting an exception"))
-    return result
-
-
-def _binary_slot(left, right, slot_offset: int, slot_name) -> c_ptr:
-    # Full CPython binary-op protocol (mirrors the C shim): try left's slot,
-    # then right's (subclass-priority first), treat NotImplemented as
-    # fall-through, and raise TypeError if nothing handled it. Only-left-slot
-    # short-circuiting silently returned NULL for int * numpy-scalar.
-    left_type = pcc_capi_cext_type_for_object(left)
-    right_type = pcc_capi_cext_type_for_object(right)
-    left_slot = _binary_number_slot_of(left_type, slot_offset)
-    right_slot = _binary_number_slot_of(right_type, slot_offset)
-    if ptr_eq(left_type, right_type) or ptr_eq(right_slot, left_slot):
-        right_slot = null()
-    if not ptr_is_null(right_slot) and not ptr_is_null(left_type):
-        if PyType_IsSubtype(right_type, left_type) != 0:
-            result = _call_binary_number_slot(right_slot, left, right, slot_name)
-            if ptr_is_null(result):
-                return null()
-            if not ptr_eq(result, global_load_ptr("py_NotImplemented")):
+    """The in-place slot of ``left <op>= right``, op in py_obj_inplace_op's
+    order: a new reference, NotImplemented when the binary operator is to
+    answer, or NULL with an exception."""
+    slot = _number_slot_of(pcc_capi_cext_type_for_object(left), _inplace_offset(op))
+    if not ptr_is_null(slot):
+        if op == 11:  # nb_inplace_power is ternary
+            result = call_ptr3(slot, left, pcc_capi_class_to_type(right), global_load_ptr("py_None"))
+        else:
+            result = call_ptr2(slot, left, pcc_capi_class_to_type(right))
+        result = _cext_require_result(
+            result,
+            cstr("C extension in-place operator"),
+            cstr("in-place number slot returned NULL without setting an exception"),
+        )
+        if _is_declined(result) == 0:
+            return result
+    if op == 0 or op == 2:
+        # sq_inplace_concat and sq_inplace_repeat come after the number slots.
+        slot = _sequence_slot_of(left, 64 if op == 0 else 72)
+        if not ptr_is_null(slot):
+            result = _number_operands(left, right, op)
+            if _is_declined(result) == 0:
                 return result
-            py_decref(result)
-            right_slot = null()
-    if not ptr_is_null(left_slot):
-        result = _call_binary_number_slot(left_slot, left, right, slot_name)
-        if ptr_is_null(result):
-            return null()
-        if not ptr_eq(result, global_load_ptr("py_NotImplemented")):
-            return result
-        py_decref(result)
-    if not ptr_is_null(right_slot):
-        result = _call_binary_number_slot(right_slot, left, right, slot_name)
-        if ptr_is_null(result):
-            return null()
-        if not ptr_eq(result, global_load_ptr("py_NotImplemented")):
-            return result
-        py_decref(result)
-    if slot_offset == 272 and py_err_occurred() == 0:
-        # The matrix operator still has a Python reflected method to try.
-        declined = global_load_ptr("py_NotImplemented")
-        py_incref(declined)
-        return declined
-    if py_err_occurred() == 0:
-        _type_error(cstr("unsupported operand type(s) for C-extension binary op"))
-    return null()
+            if op == 0:
+                return pcc_capi_type_to_value_new(call_ptr2(slot, left, pcc_capi_class_to_type(right)))
+            return _repeated(slot, left, right)
+    return _declined()
 
 
 @c_abi_typed_export("pcc_capi_type_object_is_callable", "i64", ("ptr",))
@@ -838,8 +1039,6 @@ def pcc_capi_type_object_is_callable(callable) -> int:
     type_obj = callable
     version_tag: int = load_i32(type_obj, (392))
     if version_tag < (PY_TYPE_CEXT_TAG_BASE):
-        return 0
-    if ptr_is_null(load_ptr(type_obj, (320))):
         return 0
     return 1
 
@@ -861,6 +1060,11 @@ def pcc_capi_call_type_object(callable, args, kwargs) -> c_ptr:
     # Runtime-library module globals are zero-initialized and module-top
     # assignments do not execute, so ABI offsets must remain literal here.
     tp_new = load_ptr(callable, 320)
+    if ptr_is_null(tp_new):
+        pcc_capi_raise_joined(
+            3, cstr("cannot create '"), load_ptr(callable, 32), cstr("' instances"), null(), null(),
+        )
+        return null()
     result = call_ptr3(tp_new, callable, args, call_kwargs)
     if ptr_is_null(result):
         py_runtime_error_if_unset(
@@ -874,7 +1078,7 @@ def pcc_capi_call_type_object(callable, args, kwargs) -> c_ptr:
     # initialized by its own type's tp_init.
     result_type = pcc_capi_type(result)
     if ptr_is_null(result_type) or PyType_IsSubtype(result_type, callable) == 0:
-        return result
+        return pcc_capi_type_to_value_new(result)
     tp_init = load_ptr(result_type, 304)
     if not ptr_is_null(tp_init):
         init_result = _signed_i32_result(
@@ -887,7 +1091,7 @@ def pcc_capi_call_type_object(callable, args, kwargs) -> c_ptr:
             )
             py_decref(result)
             return null()
-    return result
+    return pcc_capi_type_to_value_new(result)
 
 
 # --- PyCallable_Check -------------------------------------------------
@@ -904,6 +1108,8 @@ def PyCallable_Check(obj) -> int:
         return 1
     if pcc_capi_type_object_is_callable(obj) != 0:
         return 1
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        return 0 if ptr_is_null(load_ptr(pcc_capi_type(obj), 136)) else 1  # tp_call
     return 0
 
 
@@ -916,6 +1122,7 @@ pcc_capi_cext_dealloc_enter = extern("pcc_capi_cext_dealloc_enter", (c_ptr,), c_
 pcc_capi_cext_dealloc_leave = extern("pcc_capi_cext_dealloc_leave", (c_ptr,), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
+pcc_capi_subtype_release = extern("pcc_capi_subtype_release", (c_ptr, c_ptr), c_void)
 PyObject_CallFinalizerFromDealloc = extern(
     "PyObject_CallFinalizerFromDealloc", (c_ptr,), c_int32
 )
@@ -938,10 +1145,11 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     already untracked its garbage and cleared the references tp_traverse
     reported, so tp_dealloc finds them NULL, as after CPython's tp_clear.
 
-    A type without tp_dealloc runs its tp_finalize here, as CPython's
-    subtype_dealloc does; a type with one calls
-    PyObject_CallFinalizerFromDealloc itself. A finalizer that resurrected
-    the object leaves its count above zero: pcc then keeps the object.
+    A type without tp_dealloc and a class statement's type run their
+    tp_finalize here, as CPython's subtype_dealloc does; another type with a
+    tp_dealloc calls PyObject_CallFinalizerFromDealloc itself. A finalizer
+    that resurrected the object leaves its count above zero: pcc then keeps
+    the object.
     """
     offset = type_tag - (PY_TYPE_CEXT_TAG_BASE)
     count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
@@ -951,9 +1159,10 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     dealloc = null()
     if not ptr_is_null(type_obj):
         dealloc = load_ptr(type_obj, 56)  # tp_dealloc
-        if ptr_is_null(dealloc) and not ptr_is_null(load_ptr(type_obj, 400)):
-            if PyObject_CallFinalizerFromDealloc(o) != 0:  # tp_finalize
-                return 1
+        if not ptr_is_null(load_ptr(type_obj, 400)):  # tp_finalize
+            if ptr_is_null(dealloc) or pcc_capi_type_is_python_class(type_obj) != 0:
+                if PyObject_CallFinalizerFromDealloc(o) != 0:
+                    return 1
         if ptr_is_null(dealloc):
             # The default subtype deallocator owns the legacy tp_del slot.
             # A custom tp_dealloc decides when to invoke it (e.g. Cython).
@@ -969,6 +1178,8 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
             return 1
         if (load_i32(o, 12) & 2) != 0:  # tracked again and never untracked
             py_gc_untrack(o)
+    if not ptr_is_null(type_obj):
+        pcc_capi_subtype_release(o, type_obj)
     # Resurrection is ruled out: the weakrefs die with the object now, as
     # CPython's subtype_dealloc and a C tp_dealloc's PyObject_ClearWeakRefs
     # clear them only after tp_finalize. Clearing them before tp_dealloc lost
@@ -1034,17 +1245,17 @@ def py_cext_number_to_i64(o, overflow_ptr) -> int:
 # --- PyObject_GenericGetAttr / SetAttr / GetDict ---------------------
 
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
-py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 pcc_capi_cext_type_at = extern("pcc_capi_cext_type_at", (c_int64,), c_ptr)
-py_instance_bind_method = extern(
-    "py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr
-)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_member_get = extern("pcc_capi_member_get", (c_ptr, c_ptr), c_ptr)
 pcc_capi_object_dict_slot = extern("pcc_capi_object_dict_slot", (c_ptr, c_ptr), c_ptr)
-pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_ptr)
-PyObject_GetAttr = extern("PyObject_GetAttr", (c_ptr, c_ptr), c_ptr)
+py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
+pcc_capi_raise_joined = extern(
+    "pcc_capi_raise_joined", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_void
+)
 PyObject_SetAttr = extern("PyObject_SetAttr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -1054,172 +1265,148 @@ py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
 # PccCapiMemberDef: name@0, type@8, offset@16, flags@24, doc@32
 
 
-def _cstr_eq(a, b) -> int:
-    i: int = 0
-    while True:
-        ca: int = load_i8(a, i)
-        cb: int = load_i8(b, i)
-        if ca != cb:
-            return 0
-        if ca == 0:
-            return 1
-        i += 1
+pcc_capi_type_lookup = extern("pcc_capi_type_lookup", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
+pcc_capi_value_is_data_descriptor = extern("pcc_capi_value_is_data_descriptor", (c_ptr,), c_int64)
+pcc_capi_value_descr_get = extern("pcc_capi_value_descr_get", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_value_descr_set = extern("pcc_capi_value_descr_set", (c_ptr, c_ptr, c_ptr), c_int32)
+pcc_capi_value_type_getattr = extern("pcc_capi_value_type_getattr", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_type_is_python_class = extern("pcc_capi_type_is_python_class", (c_ptr,), c_int64)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 
 
-def _find_getset(type_obj, attr) -> c_ptr:
-    # Arrays are terminated by a {NULL, ...} entry: stop on NULL name, the
-    # array pointer itself never becomes NULL.
-    getset = load_ptr(type_obj, (256))
-    while not ptr_is_null(getset):
-        gs_name = load_ptr(getset, 0)
-        if ptr_is_null(gs_name):
-            return null()
-        if _cstr_eq(gs_name, attr) != 0:
-            return getset
-        getset = ptr_add(getset, 40)
+def _release(value) -> None:
+    if not ptr_is_null(value) and not is_tagged_int(value):
+        py_decref(value)
+
+
+def _attribute_name(name) -> c_ptr:
+    """The C text of a str attribute name, or NULL with TypeError."""
+    if not ptr_is_null(name) and not is_tagged_int(name) and load_i32(name, 8) == PY_TYPE_STR:
+        return py_str_utf8(name)
+    shown = py_obj_type_name(name)
+    pcc_capi_raise_joined(
+        3, cstr("attribute name must be string, not '"), py_str_utf8(shown), cstr("'"), null(), null(),
+    )
+    py_decref(shown)
     return null()
 
 
-def _find_member(type_obj, attr) -> c_ptr:
-    member = load_ptr(type_obj, (248))
-    while not ptr_is_null(member):
-        m_name = load_ptr(member, 0)
-        if ptr_is_null(m_name):
-            return null()
-        if _cstr_eq(m_name, attr) != 0:
-            return member
-        member = ptr_add(member, 40)
-    return null()
+def _object_attribute_error(type_obj, middle, attr, tail) -> None:
+    """AttributeError ``'T' object<middle>'attr'<tail>``."""
+    pcc_capi_raise_joined(6, cstr("'"), load_ptr(type_obj, 32), middle, attr, tail)
 
 
-def _find_method(type_obj, attr) -> c_ptr:
-    method = load_ptr(type_obj, (240))
-    while not ptr_is_null(method):
-        m_name = load_ptr(method, 0)
-        if ptr_is_null(m_name):
-            return null()
-        if _cstr_eq(m_name, attr) != 0:
-            return method
-        method = ptr_add(method, 32)
-    return null()
+def _is_instance_dict_name(attr, type_obj) -> int:
+    """Whether ``attr`` is the ``__dict__`` a class statement gives its
+    instances; a C type names its own with a getset."""
+    if strcmp(attr, cstr("__dict__")) != 0:
+        return 0
+    return pcc_capi_type_is_python_class(type_obj)
 
 
 @c_abi_typed_export("PyObject_GenericGetAttr", "ptr", ("ptr", "ptr"))
 def PyObject_GenericGetAttr(o, name) -> c_ptr:
+    return pcc_capi_class_to_type_new(pcc_capi_cext_object_attribute(o, name))
+
+
+@c_abi_typed_export("pcc_capi_cext_object_attribute", "ptr", ("ptr", "ptr"))
+def pcc_capi_cext_object_attribute(o, name) -> c_ptr:
+    """PyObject_GenericGetAttr's value as Python code sees it: a data
+    descriptor of the type, the instance's dictionary, then any other value of
+    the type."""
     type_obj = pcc_capi_cext_type_for_object(o)
-    if ptr_is_null(name) or is_tagged_int(name):
-        _type_error(cstr("attribute name must be a string"))
-        return null()
-    if load_i32(name, 8) != PY_TYPE_STR:  # PY_TYPE_STR
-        _type_error(cstr("attribute name must be a string"))
-        return null()
-    if ptr_is_null(type_obj):
-        return PyObject_GetAttr(o, name)
-    attr = py_str_utf8(name)
+    attr = _attribute_name(name)
     if ptr_is_null(attr):
         return null()
-    current = type_obj
-    while not ptr_is_null(current):
-        getset = _find_getset(current, attr)
-        if not ptr_is_null(getset):
-            get_slot = load_ptr(getset, 8)
-            if not ptr_is_null(get_slot):
-                result = call_ptr2(get_slot, o, load_ptr(getset, 32))
-                return _cext_require_result(
-                    result,
-                    cstr("C extension getset getter"),
-                    cstr("getset getter returned NULL without setting an exception"),
-                )
-        member = _find_member(current, attr)
-        if not ptr_is_null(member):
-            return pcc_capi_member_get(o, member)
-        current = load_ptr(current, (264))
-    dict_slot = pcc_capi_object_dict_slot(o, type_obj)
-    if not ptr_is_null(dict_slot):
-        dict_obj = pcc_gc_load_ptr(o, dict_slot)
-        if not ptr_is_null(dict_obj):
-            value = py_dict_get(dict_obj, name)
-            if not ptr_is_null(value):
-                return value
-    current = type_obj
-    while not ptr_is_null(current):
-        # Class attributes (a type's tp_dict, filled by setattr on the class
-        # or by type_new's namespace) come before the base's methods.
-        type_dict = load_ptr(current, 272)  # tp_dict
-        if not ptr_is_null(type_dict):
-            class_value = py_dict_get(type_dict, name)  # a new reference
-            if not ptr_is_null(class_value):
-                if py_func_kind(class_value) != 0:
-                    return class_value
-                # A Python function in the class dict (upb copies
-                # MutableMapping's keys/items/... onto its map types) binds
-                # to the instance, as a function descriptor does.
-                bound = py_instance_bind_method(class_value, o, attr)
-                py_decref(class_value)
-                return bound
-        method = _find_method(current, attr)
-        if not ptr_is_null(method):
-            if (load_i32(method, 16) & 32) != 0:  # METH_STATIC binds nothing
-                return pcc_capi_method_func_new(null(), method)
-            if (load_i32(method, 16) & 16) != 0:  # METH_CLASS binds the type
-                return pcc_capi_method_func_new(type_obj, method)
-            return pcc_capi_method_func_new(o, method)
-        current = load_ptr(current, (264))
-    py_raise_owned(py_exc_new(6, attr))  # PY_EXC_ATTRIBUTEERROR
+    if ptr_is_null(type_obj):
+        return py_obj_getattr(o, attr)
+    value_type = stack_alloc(8)
+    found = pcc_capi_type_lookup(type_obj, name, 0, value_type)
+    if ptr_is_null(found) and py_err_occurred() != 0:
+        return null()
+    if pcc_capi_value_is_data_descriptor(found) == 0:
+        dict_slot = pcc_capi_object_dict_slot(o, type_obj)
+        if not ptr_is_null(dict_slot):
+            dict_obj = pcc_gc_load_ptr(o, dict_slot)
+            if not ptr_is_null(dict_obj):
+                value = py_dict_get(dict_obj, name)
+                if not ptr_is_null(value) or py_err_occurred() != 0:
+                    _release(found)
+                    return value
+    if not ptr_is_null(found):
+        result = pcc_capi_value_descr_get(found, o, type_obj)
+        _release(found)
+        return result
+    if not ptr_is_null(load_ptr(value_type, 0)):
+        return pcc_capi_value_type_getattr(load_ptr(value_type, 0), o, attr)
+    if _is_instance_dict_name(attr, type_obj) != 0:
+        return PyObject_GenericGetDict(o, null())
+    if strcmp(attr, cstr("__class__")) == 0:
+        return py_type_builtin(o)
+    _object_attribute_error(type_obj, cstr("' object has no attribute '"), attr, cstr("'"))
     return null()
 
 
 @c_abi_typed_export("PyObject_GenericSetAttr", "i32", ("ptr", "ptr", "ptr"))
 def PyObject_GenericSetAttr(o, name, value) -> int:
+    """Store through a data descriptor of the type, else in the instance's
+    dictionary; ``value`` NULL deletes."""
     type_obj = pcc_capi_cext_type_for_object(o)
-    if ptr_is_null(name) or is_tagged_int(name):
-        _type_error(cstr("attribute name must be a string"))
-        return -1
-    if load_i32(name, 8) != PY_TYPE_STR:
-        _type_error(cstr("attribute name must be a string"))
+    attr = _attribute_name(name)
+    if ptr_is_null(attr):
         return -1
     if ptr_is_null(type_obj):
         return PyObject_SetAttr(o, name, value)
-    attr = py_str_utf8(name)
-    if ptr_is_null(attr):
+    value_type = stack_alloc(8)
+    found = pcc_capi_type_lookup(type_obj, name, 0, value_type)
+    if ptr_is_null(found) and py_err_occurred() != 0:
         return -1
-    current = type_obj
-    while not ptr_is_null(current):
-        getset = _find_getset(current, attr)
-        if not ptr_is_null(getset):
-            set_slot = load_ptr(getset, 16)
-            if ptr_is_null(set_slot):
-                py_raise_owned(py_exc_new(6, attr))  # PY_EXC_ATTRIBUTEERROR
-                return -1
-            result = _signed_i32_result(
-                call_i64_ptr3(set_slot, o, value, load_ptr(getset, 32))
-            )
-            if result != 0:
-                py_runtime_error_if_unset(
-                    cstr("C extension getset setter"),
-                    cstr(
-                        "getset setter returned failure without setting an exception"
-                    ),
-                )
-            return result
-        member = _find_member(current, attr)
-        if not ptr_is_null(member):
-            _type_error(cstr("read-only attribute"))
-            return -1
-        current = load_ptr(current, (264))
+    if pcc_capi_value_is_data_descriptor(found) != 0:
+        status: int = pcc_capi_value_descr_set(found, o, value)
+        _release(found)
+        return status
+    known: int = 0
+    if not ptr_is_null(found) or not ptr_is_null(load_ptr(value_type, 0)):
+        known = 1
+    _release(found)
     dict_slot = pcc_capi_object_dict_slot(o, type_obj)
     if not ptr_is_null(dict_slot):
-        dict_obj = pcc_gc_load_ptr(o, dict_slot)
-        if ptr_is_null(dict_obj):
-            dict_obj = py_dict_new()
-            if ptr_is_null(dict_obj):
-                return -1
-            pcc_gc_store_ptr(o, dict_slot, dict_obj)
-            py_decref(dict_obj)  # the object keeps it
-        py_dict_set(dict_obj, name, value)
-        return 0
-    py_raise_owned(py_exc_new(6, attr))  # PY_EXC_ATTRIBUTEERROR
+        if _is_instance_dict_name(attr, type_obj) != 0:
+            return PyObject_GenericSetDict(o, value, null())
+        return _instance_dict_store(o, type_obj, dict_slot, name, attr, value)
+    if known != 0:
+        _object_attribute_error(type_obj, cstr("' object attribute '"), attr, cstr("' is read-only"))
+    elif ptr_eq(load_ptr(type_obj, 160), function_addr("PyObject_GenericSetAttr")):
+        _object_attribute_error(
+            type_obj, cstr("' object has no attribute '"), attr,
+            cstr("' and no __dict__ for setting new attributes"),
+        )
+    else:
+        _object_attribute_error(type_obj, cstr("' object has no attribute '"), attr, cstr("'"))
     return -1
+
+
+def _instance_dict_store(o, type_obj, dict_slot, name, attr, value) -> int:
+    dict_obj = pcc_gc_load_ptr(o, dict_slot)
+    if ptr_is_null(value):
+        if ptr_is_null(dict_obj) or py_dict_del(dict_obj, name) != 0:
+            py_clear_exception()
+            _object_attribute_error(type_obj, cstr("' object has no attribute '"), attr, cstr("'"))
+            return -1
+        return 0
+    if ptr_is_null(dict_obj):
+        dict_obj = py_dict_new()
+        if ptr_is_null(dict_obj):
+            return -1
+        pcc_gc_store_ptr(o, dict_slot, dict_obj)
+        py_decref(dict_obj)
+        dict_obj = pcc_gc_load_ptr(o, dict_slot)
+    py_dict_set(dict_obj, name, pcc_capi_type_to_value(value))
+    if py_err_occurred() != 0:
+        return -1
+    return 0
 
 
 @c_abi_typed_export("PyObject_GenericGetDict", "ptr", ("ptr", "ptr"))
@@ -1241,7 +1428,7 @@ def PyObject_GenericGetDict(o, context) -> c_ptr:
     dict_obj = py_dict_new()
     if ptr_is_null(dict_obj):
         return null()
-    pcc_gc_store_ptr(o, dict_slot, dict_obj)
+    pcc_gc_store_ptr(o, dict_slot, dict_obj)  # retains it; the caller owns the other
     return dict_obj
 
 
@@ -1305,13 +1492,14 @@ def pcc_capi_member_get(o, member) -> c_ptr:
     if member_type == 5:  # T_STRING
         value = load_ptr(address, 0)
         if ptr_is_null(value):
-            py_raise_owned(py_exc_new(6, load_ptr(member, 0)))  # PY_EXC_ATTRIBUTEERROR
-            return null()
+            return _none()
         return PyUnicode_FromString(value)
     if member_type == 6 or member_type == 16:  # T_OBJECT / T_OBJECT_EX
         value = pcc_gc_load_ptr(o, address)
         if ptr_is_null(value) and member_type == 16:
-            py_raise_owned(py_exc_new(6, load_ptr(member, 0)))  # PY_EXC_ATTRIBUTEERROR
+            _object_attribute_error(
+                pcc_capi_type(o), cstr("' object has no attribute '"), load_ptr(member, 0), cstr("'"),
+            )
             return null()
         if ptr_is_null(value):
             value = global_load_ptr("py_None")
@@ -1341,29 +1529,156 @@ def pcc_capi_member_get(o, member) -> c_ptr:
     if member_type == 19:  # T_PYSSIZET
         return PyLong_FromLong(load_i64(address, 0))
     if member_type == 20:  # T_NONE
-        none = global_load_ptr("py_None")
-        py_incref(none)
-        return none
-    _type_error(cstr("unknown member type"))
+        return _none()
+    _unknown_member(member)
     return null()
 
 
-def _f32_bits_to_f64(bits: int) -> float:
-    # Reinterpret an IEEE-754 single (in an i32 lane) as f64 by bit manipulation.
-    sign: int = (bits >> 31) & 1
-    exp: int = (bits >> 23) & 0xFF
-    mant: int = bits & 0x7FFFFF
-    result: float = 0.0
-    if exp == 0:
-        if mant == 0:
-            result = 0.0
+def _none() -> c_ptr:
+    none = global_load_ptr("py_None")
+    py_incref(none)
+    return none
+
+
+def _unknown_member(member) -> None:
+    pcc_capi_raise_joined(64, cstr("bad memberdescr type for "), load_ptr(member, 0), null(), null(), null())
+
+
+def _member_warning(text) -> int:
+    """CPython warns about a truncated store, which has happened by then."""
+    if PyErr_WarnEx(global_load_ptr("PyExc_RuntimeWarning"), text, 1) < 0:
+        return -1
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_member_set", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_member_set(o, member, value) -> int:
+    """PyMember_SetOne: store in a tp_members field; ``value`` NULL deletes."""
+    member_type: int = load_i32(member, 8)
+    address = ptr_add(o, load_i64(member, 16))
+    if (load_i32(member, 24) & 1) != 0:  # Py_READONLY
+        py_raise_owned(py_exc_new(6, cstr("readonly attribute")))  # PY_EXC_ATTRIBUTEERROR
+        return -1
+    if member_type == 6 or member_type == 16:  # T_OBJECT / T_OBJECT_EX
+        if ptr_is_null(value) and member_type == 16 and ptr_is_null(pcc_gc_load_ptr(o, address)):
+            py_raise_owned(py_exc_new(6, load_ptr(member, 0)))
+            return -1
+        pcc_gc_store_ptr(o, address, value)
+        return 0
+    if ptr_is_null(value):
+        _type_error(cstr("can't delete numeric/char attribute"))
+        return -1
+    if member_type == 5 or member_type == 13:  # T_STRING / T_STRING_INPLACE
+        _type_error(cstr("readonly attribute"))
+        return -1
+    if member_type == 14:  # T_BOOL
+        if is_tagged_int(value) or load_i32(value, 8) != PY_TYPE_BOOL:
+            _type_error(cstr("attribute value type must be bool"))
+            return -1
+        store_i8(address, 0, py_obj_truthy(value))
+        return 0
+    if member_type == 7:  # T_CHAR
+        size = stack_alloc(8)
+        text = PyUnicode_AsUTF8AndSize(value, size)
+        if ptr_is_null(text):
+            return -1
+        if load_i64(size, 0) != 1:
+            _type_error(cstr("bad argument type for built-in operation"))
+            return -1
+        store_i8(address, 0, load_i8(text, 0))
+        return 0
+    if member_type == 3 or member_type == 4:  # T_FLOAT / T_DOUBLE
+        real: float = PyFloat_AsDouble(value)
+        if real == -1.0 and py_err_occurred() != 0:
+            return -1
+        if member_type == 4:
+            store_f64(address, 0, real)
         else:
-            result = i64_to_float(mant) / 8388608.0 * 2.0**-126
-    elif exp == 255:
-        result = 0.0  # inf/nan not expected here
+            store_f32(address, f32_narrow(real))
+        return 0
+    if member_type == 11 or member_type == 12 or member_type == 18:
+        return _member_set_unsigned(address, member_type, value)
+    number: int = PyLong_AsLong(value)
+    if number == -1 and py_err_occurred() != 0:
+        return -1
+    if member_type == 2 or member_type == 17 or member_type == 19:  # LONG, LONGLONG, PYSSIZET
+        store_i64(address, 0, number)
+        return 0
+    if member_type == 8:  # T_BYTE
+        store_i8(address, 0, number & 255)
+        if number > 127 or number < -128:
+            return _member_warning(cstr("Truncation of value to char"))
+        return 0
+    if member_type == 9:  # T_UBYTE
+        store_i8(address, 0, number & 255)
+        if number > 255 or number < 0:
+            return _member_warning(cstr("Truncation of value to unsigned char"))
+        return 0
+    if member_type == 0 or member_type == 10:  # T_SHORT / T_USHORT
+        store_i8(address, 0, number & 255)
+        store_i8(address, 1, (number >> 8) & 255)
+        if member_type == 0 and (number > 32767 or number < -32768):
+            return _member_warning(cstr("Truncation of value to short"))
+        if member_type == 10 and (number > 65535 or number < 0):
+            return _member_warning(cstr("Truncation of value to unsigned short"))
+        return 0
+    if member_type == 1:  # T_INT
+        store_i32(address, 0, number & 4294967295)
+        if number > 2147483647 or number < -2147483648:
+            return _member_warning(cstr("Truncation of value to int"))
+        return 0
+    _unknown_member(member)
+    return -1
+
+
+def _member_set_unsigned(address, member_type: int, value) -> int:
+    """T_UINT, T_ULONG and T_ULONGLONG also take a negative int, with a
+    warning."""
+    overflow = stack_alloc(8)
+    store_i32(overflow, 0, 0)
+    number: int = PyLong_AsLongAndOverflow(value, overflow)
+    if number == -1 and py_err_occurred() != 0:
+        return -1
+    beyond: int = load_i32(overflow, 0)
+    if beyond != 0 and beyond != 1:
+        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C long")))  # OverflowError
+        return -1
+    if beyond == 1:
+        number = PyLong_AsUnsignedLong(value)
+        if py_err_occurred() != 0:
+            return -1
+    if member_type == 11:
+        store_i32(address, 0, number & 4294967295)
+        if beyond == 1 or number > 4294967295:
+            return _member_warning(cstr("Truncation of value to unsigned int"))
     else:
-        result = (1.0 + i64_to_float(mant) / 8388608.0) * 2.0**(exp - 127)
-    if sign != 0:
+        store_i64(address, 0, number)
+    if beyond == 0 and number < 0:
+        return _member_warning(cstr("Writing negative value into unsigned field"))
+    return 0
+
+
+PyErr_WarnEx = extern("PyErr_WarnEx", (c_ptr, c_ptr, c_int64), c_int32)
+PyUnicode_AsUTF8AndSize = extern("PyUnicode_AsUTF8AndSize", (c_ptr, c_ptr), c_ptr)
+PyLong_AsLongAndOverflow = extern("PyLong_AsLongAndOverflow", (c_ptr, c_ptr), c_int64)
+PyLong_AsUnsignedLong = extern("PyLong_AsUnsignedLong", (c_ptr,), c_int64)
+
+
+def _f32_bits_to_f64(bits: int) -> float:
+    """The value of a binary32 read as an integer."""
+    exponent: int = (bits >> 23) & 0xFF
+    fraction: int = bits & 0x7FFFFF
+    result: float = 0.0
+    if exponent == 255:
+        # Infinity and NaN keep their class; a NaN also keeps its payload.
+        wide = stack_alloc(8)
+        store_i64(wide, 0, 0x7FF0000000000000 | (fraction << 29))
+        result = load_f64(wide, 0)
+    elif exponent == 0:
+        result = i64_to_float(fraction) / 8388608.0 * 2.0**-126
+    else:
+        result = (1.0 + i64_to_float(fraction) / 8388608.0) * 2.0**(exponent - 127)
+    if (bits & 0x80000000) != 0:
         result = 0.0 - result
     return result
 

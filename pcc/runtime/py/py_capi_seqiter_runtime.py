@@ -17,7 +17,13 @@ Constants:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_GEN, PY_TYPE_ITER
+from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_CEXT_TAG_BASE,
+    PY_TYPE_GEN,
+    PY_TYPE_INSTANCE,
+    PY_TYPE_ITER,
+    PY_TYPE_USER_CLASS_START,
+)
 
 from pcc.extern import (
     c_abi_typed_export,
@@ -44,6 +50,8 @@ from pcc.unsafe import (
     store_ptr,
 )
 
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 py_type_of = extern("pcc_py_type_of", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -54,6 +62,7 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
 PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
 PySequence_GetItem = extern("PySequence_GetItem", (c_ptr, c_int64), c_ptr)
 pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
@@ -92,10 +101,13 @@ def _seqiter_type() -> c_ptr:
     store_i64(t, 0, 1)  # refcount
     store_ptr(t, 32, cstr("iterator"))
     store_i64(t, 40, 40)  # tp_basicsize
-    store_i64(t, 176, 0x1000 | 0x4000 | 4611686018427387904)
+    store_i64(t, 176, 0x4000 | 4611686018427387904)
     store_ptr(t, 56, function_addr("pcc_capi_seqiter_dealloc"))
     store_ptr(t, 192, function_addr("pcc_capi_seqiter_traverse"))
+    store_ptr(t, 224, global_addr("PyObject_SelfIter"))  # tp_iter
+    store_ptr(t, 232, function_addr("pcc_capi_seqiter_next"))  # tp_iternext
     tag: int = pcc_capi_cext_tag_for(t)
+    PyType_Ready(t)
     return t
 
 
@@ -135,7 +147,9 @@ def PyIter_Check(obj) -> int:
         return 1
     if pcc_capi_cext_object_is_iterator(obj) != 0:
         return 1
-    return 0
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    return 0 if ptr_is_null(load_ptr(pcc_capi_type(obj), 232)) else 1  # tp_iternext
 
 
 @c_abi_typed_export("PyIter_Next", "ptr", ("ptr",))
@@ -150,7 +164,7 @@ def PyIter_Next(obj) -> c_ptr:
         global_load_ptr("PyExc_StopIteration")
     ) != 0:
         PyErr_Clear()
-    return item
+    return pcc_capi_class_to_type_new(item)
 
 
 @c_abi_typed_export("PyIter_NextItem", "i32", ("ptr", "ptr"))
