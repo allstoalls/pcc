@@ -39,6 +39,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "generator_saved_bindings",
     "generator_unbound_locals",
     "instance_callback_results",
+    "lambda_globals_and_yields",
     "local_class_scopes",
     "loop_else_in_generators",
     "match_abstract_collections",
