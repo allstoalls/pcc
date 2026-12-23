@@ -441,6 +441,44 @@ def _unpack_native_little(
     return tuple(values)
 
 
+def _unpack_native_int_record(shape, raw, offset: int) -> tuple:
+    """Decode one ``_int_record_shape`` record from a ``bytes`` payload.
+
+    The caller bounds-checked the whole record. ``raw`` is re-read from its
+    rooted local on every load, as in ``_unpack_native_little``.
+    """
+    values = []
+    cursor: int = abi_constant("object.bytes.data_offset") + offset
+    for code in shape:
+        field: int = code
+        if field < 0:
+            cursor -= field
+            continue
+        width: int = field >> 1
+        if width == 4:
+            word: int = load_i32(raw, cursor)
+            if not field & 1:
+                word &= 0xFFFFFFFF
+            values.append(word)
+        elif width == 8:
+            numeric = load_i64(raw, cursor)
+            if not field & 1 and numeric < 0:
+                numeric = numeric + 0x10000000000000000
+            values.append(numeric)
+        elif width == 2:
+            half: int = (load_i8(raw, cursor + 1) << 8) | (load_i8(raw, cursor) & 0xFF)
+            if not field & 1:
+                half &= 0xFFFF
+            values.append(half)
+        else:
+            byte: int = load_i8(raw, cursor)
+            if not field & 1:
+                byte &= 0xFF
+            values.append(byte)
+        cursor += width
+    return tuple(values)
+
+
 def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
     # Bytes and bytearray buffers are read in place. Copying either made every
     # unpack_from O(len(buffer)) -- the self-backend stack-map validator calls
@@ -725,6 +763,16 @@ class Struct:
                     + " bytes"
                 )
             return _unpack_native_qword_record(buffer, start, count, signed_mask)
+        record = self._int_record
+        if record is not None and type(buffer) is bytes:
+            start = _normalize_offset(len(buffer), offset)
+            if start + self.size > len(buffer):
+                raise error(
+                    "unpack_from requires a buffer of at least "
+                    + str(start + self.size)
+                    + " bytes"
+                )
+            return _unpack_native_int_record(record, buffer, start)
         return _unpack_plan(
             self._byteorder, self._plan, self.size, buffer, offset
         )

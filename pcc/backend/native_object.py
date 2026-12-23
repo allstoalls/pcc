@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+from typing import cast
 
 from pcc import i64
 from pcc.extern import c_int64, c_ptr, extern, c_obj
 from pcc.unsafe import (
     abi_constant,
+    calloc,
     free,
     int_to_ptr,
     load_i8,
@@ -1534,21 +1536,27 @@ def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs) -> l
     """Canonical locals/externals/undefined numbering shared by preparation."""
     result = []
     externals = []
+    # Module constants cost an attribute lookup each; read them once.
+    n_sect = spec.N_SECT
+    n_ext = spec.N_EXT
+    n_pext = spec.N_PEXT
+    n_weak_def = spec.N_WEAK_DEF
     for index, section in enumerate(source_sections, start=1):
+        address = addrs[index - 1]
         for symbol in _source_symbols_in_offset_order(section):
-            n_type = spec.N_SECT
+            n_type = n_sect
             target = result
             if symbol.external:
-                n_type |= spec.N_EXT
+                n_type |= n_ext
                 target = externals
             if symbol.private_external:
-                n_type |= spec.N_PEXT
+                n_type |= n_pext
             target.append({
                 "name": symbol.name,
                 "n_type": n_type,
                 "n_sect": index,
-                "n_desc": spec.N_WEAK_DEF if symbol.weak_definition else 0,
-                "n_value": addrs[index - 1] + symbol.offset,
+                "n_desc": n_weak_def if symbol.weak_definition else 0,
+                "n_value": address + symbol.offset,
             })
     result.extend(externals)
     externals.clear()
@@ -1688,6 +1696,26 @@ _ORDERED_MACHO_TEXT_SHAPES = frozenset((
 ))
 
 
+def _mark_ordered_macho_rows(
+    data: bytes, cursor: i64, end: i64, limit: i64, symbol_count: i64, seen: i64,
+) -> i64:
+    """Set the ``seen`` byte of every row's symbol; 0 at the first unproven row."""
+    while cursor < end:
+        offset: i64 = cast(i64, load_i32(data, cursor)) & 0xFFFFFFFF
+        info: i64 = cast(i64, load_i32(data, cursor + 4)) & 0xFFFFFFFF
+        shape: i64 = info >> 24
+        symbol: i64 = info & 0xFFFFFF
+        if offset > limit or (offset & 3) != 0 or symbol >= symbol_count:
+            return 0
+        if (shape != 0x2D and shape != 0x3D and shape != 0x4C
+                and shape != 0x5D and shape != 0x6C):
+            return 0
+        store_i8(int_to_ptr(seen), symbol, 1)
+        limit = offset - 4
+        cursor = cursor + 8
+    return 1
+
+
 def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, symbol_count: int):
     """Prove one Mach-O code section's rows and return the symbols they name.
 
@@ -1702,25 +1730,20 @@ def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, s
         return None
     targets: set[int] = set()
     if _NATIVE_PAYLOAD_READS:
-        cursor: int = abi_constant("object.bytes.data_offset") + start
-        end: int = cursor + count * 8
-        limit: int = size - 4
-        seen = bytearray(symbol_count)
-        while cursor < end:
-            offset: int = load_i32(data, cursor) & 0xFFFFFFFF
-            info: int = load_i32(data, cursor + 4) & 0xFFFFFFFF
-            shape: int = info >> 24
-            symbol: int = info & 0xFFFFFF
-            if offset > limit or offset & 3 or symbol >= symbol_count:
+        cursor = abi_constant("object.bytes.data_offset") + start
+        seen = calloc(symbol_count + 1, 1)
+        if ptr_is_null(seen):
+            raise MemoryError("ordered text symbol flags allocation failed")
+        try:
+            if _mark_ordered_macho_rows(
+                    data, i64(cursor), i64(cursor + count * 8), i64(size - 4),
+                    i64(symbol_count), i64(ptr_to_int(seen))) == 0:
                 return None
-            if (shape != 0x2D and shape != 0x3D and shape != 0x4C
-                    and shape != 0x5D and shape != 0x6C):
-                return None
-            if not seen[symbol]:
-                seen[symbol] = 1
-                targets.add(symbol)
-            limit = offset - 4
-            cursor += 8
+            for symbol in range(symbol_count):
+                if load_i8(seen, symbol):
+                    targets.add(symbol)
+        finally:
+            free(seen)
         return targets
     words = struct.unpack_from("<" + str(count * 2) + "I", data, start)
     offsets = words[0::2]
@@ -1738,6 +1761,42 @@ def ordered_macho_text_targets(data: bytes, start: int, count: int, size: int, s
             return None
         targets.add(symbol)
     return targets
+
+
+def _clear_words(target: i64, count: i64) -> None:
+    at: i64 = 0
+    while at < count:
+        store_i32(int_to_ptr(target), at * 4, 0)
+        at += 1
+
+
+def _project_resolved_macho_rows(
+    data: bytes, cursor: i64, output: i64, target: i64, total: i64, bias: i64,
+    resolved: i64, name_count: i64,
+) -> i64:
+    """Project rows until one names an unresolved symbol; return its position.
+
+    ``i64`` words wrap instead of promoting; the caller bounded every offset.
+    It resolves the named symbol and resumes. ``resolved`` holds the final
+    index + 1 of each input symbol, or 0.
+    """
+    while target < total:
+        info: i64 = cast(i64, load_i32(data, cursor + 4)) & 0xFFFFFFFF
+        slot: i64 = info & 0xFFFFFF
+        if slot >= name_count:
+            return target
+        symbol: i64 = cast(i64, load_i32(int_to_ptr(resolved), slot * 4))
+        if symbol == 0:
+            return target
+        shape: i64 = info >> 24
+        offset: i64 = cast(i64, load_i32(data, cursor))
+        store_i32(int_to_ptr(output), target, offset + bias)
+        store_i32(int_to_ptr(output), target + 4, symbol - 1)
+        store_i32(int_to_ptr(output), target + 8,
+                  (shape & 1) | (((shape >> 1) & 3) << 8) | 0x10000 | ((shape >> 4) << 24))
+        cursor += 8
+        target += 12
+    return total
 
 
 def _project_ordered_macho_rows(data: bytes, start: int, count: int,
@@ -1760,30 +1819,38 @@ def _project_ordered_macho_rows(data: bytes, start: int, count: int,
         fields[1::3] = [target[0] for target in targets]
         fields[2::3] = [target[1] for target in targets]
         return struct.pack("<" + str(count * 3) + "I", *fields)
-    total: int = count * 12
-    cursor: int = abi_constant("object.bytes.data_offset") + start
-    output: int = ptr_to_int(malloc(total))
-    if output == 0:
+    total = count * 12
+    rows: i64 = i64(abi_constant("object.bytes.data_offset") + start)
+    end: i64 = i64(total)
+    shift: i64 = i64(bias)
+    name_count: i64 = i64(len(names))
+    # One allocation: the output rows, then one word per input symbol. Many
+    # rows name one symbol, so each is looked up at its first row only.
+    allocation = malloc(total + len(names) * 4)
+    if ptr_is_null(allocation):
         raise MemoryError("ordered text relocation allocation failed")
     try:
-        target: int = 0
-        while target < total:
-            offset: int = (load_i32(data, cursor) & 0xFFFFFFFF) + bias
-            info: int = load_i32(data, cursor + 4) & 0xFFFFFFFF
-            symbol: int = symbols[names[info & 0xFFFFFF]]
-            shape: int = info >> 24
-            store_i32(int_to_ptr(output), target, offset)
-            store_i32(int_to_ptr(output), target + 4, symbol)
-            store_i32(int_to_ptr(output), target + 8,
-                      (shape & 1) | (((shape >> 1) & 3) << 8) | 0x10000 | ((shape >> 4) << 24))
-            cursor += 8
-            target += 12
-        result = _py_bytes_new(int_to_ptr(output), total)
+        output: i64 = i64(ptr_to_int(allocation))
+        resolved: i64 = output + end
+        _clear_words(resolved, name_count)
+        target: i64 = 0
+        while True:
+            target = _project_resolved_macho_rows(
+                data, rows + target // 12 * 8, output, target, end, shift,
+                resolved, name_count,
+            )
+            if target >= end:
+                break
+            slot: i64 = cast(i64, load_i32(data, rows + target // 12 * 8 + 4)) & 0xFFFFFF
+            if slot >= name_count:
+                raise NativeObjectError("ordered text relocation names no symbol")
+            store_i32(allocation, end + slot * 4, symbols[names[slot]] + 1)
+        result = _py_bytes_new(allocation, total)
         if ptr_is_null(result):
             raise MemoryError("ordered text relocation bytes allocation failed")
         return result
     finally:
-        free(int_to_ptr(output))
+        free(allocation)
 
 
 class OwnedMergedSourceView:

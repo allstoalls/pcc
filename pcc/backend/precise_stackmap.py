@@ -43,7 +43,9 @@ import os
 import struct
 from dataclasses import dataclass
 
-from pcc.unsafe import abi_constant, load_i32, load_i64, null, ptr_is_null, store_i32
+from pcc.unsafe import (
+    abi_constant, load_i32, load_i64, null, ptr_is_null, store_i32, store_i64,
+)
 
 
 class PreciseStackMapError(Exception):
@@ -165,6 +167,7 @@ MAX_LOCATIONS = 128_000_000
 
 _HEADER = struct.Struct("<8sHBBIII")
 _FUNCTION = struct.Struct("<QQIIII")
+_FUNCTION_ID = struct.Struct("<Q")
 _RECORD = struct.Struct("<QIIIHHBBHI")
 _LOCATION = struct.Struct("<BBHHhiI")
 _MAGIC_VERSION = struct.Struct("<8sH")
@@ -1591,6 +1594,21 @@ def function_address_offsets(payload: bytes, *, compact_budget=None) -> tuple[in
     return tuple(offsets)
 
 
+def _function_row_id(payload, offset: int) -> int:
+    """The u64 id that starts a function row; the caller checked its bounds."""
+    if _NATIVE_RECORD_READS and type(payload) is bytes:
+        value = load_i64(payload, abi_constant("object.bytes.data_offset") + offset)
+        return value if value >= 0 else value + 0x10000000000000000
+    return _FUNCTION_ID.unpack_from(payload, offset)[0]
+
+
+def _function_row_records(payload, offset: int) -> int:
+    """The record count of a version 2 function row within its bounds."""
+    if _NATIVE_RECORD_READS and type(payload) is bytes:
+        return load_i32(payload, abi_constant("object.bytes.data_offset") + offset + 24) & 0xFFFFFFFF
+    return _FUNCTION.unpack_from(payload, offset)[4]
+
+
 def _scan_runtime_table(payload) -> tuple:
     """Structural scan of a version 3 table: header, total size and the
     function entries' ranges, as ``_scan_stack_map_payload`` returns them."""
@@ -1611,11 +1629,12 @@ def _scan_runtime_table(payload) -> tuple:
     )
     if size != len(payload):
         raise PreciseStackMapError("runtime stack-map size disagrees with its counts")
+    # The exact size above already bounds every function row.
     functions = []
+    row_size = _RUNTIME_FUNCTION.size
     for _function in range(function_count):
-        start = cursor
-        fields, cursor = _take(payload, cursor, _RUNTIME_FUNCTION, "runtime function")
-        functions.append((fields[0], start, cursor))
+        functions.append((_function_row_id(payload, cursor), cursor, cursor + row_size))
+        cursor += row_size
     return function_count, functions, 0, 0
 
 
@@ -1653,10 +1672,11 @@ def _scan_stack_map_payload(payload: bytes, *, compact_budget=None):
     total_records = 0
     for _ in range(function_count):
         fn_start = cursor
-        function_fields, cursor = _take(
-            payload, cursor, _FUNCTION, "function record"
-        )
-        function_id, _addr, _code, _frame, record_count, _flags = function_fields
+        cursor += _FUNCTION.size
+        if cursor > len(payload):
+            raise PreciseStackMapError("truncated function record")
+        function_id = _function_row_id(payload, fn_start)
+        record_count = _function_row_records(payload, fn_start)
         total_records += record_count
         if compact_budget is None and total_records > MAX_RECORDS:
             raise PreciseStackMapError(
@@ -2213,17 +2233,25 @@ def transcode_runtime_table(
     record_index = 0
     cursor = header_size
     for _function in range(function_count):
-        function = _FUNCTION.unpack_from(payload, cursor)
-        new_offsets[function[0]] = function_row + 8
-        _RUNTIME_FUNCTION.pack_into(
-            out, function_row, function[0], function[1], function[2], function[3],
-            record_index, function[4],
-        )
-        function_row += runtime_function_size
+        new_offsets[_function_row_id(payload, cursor)] = function_row + 8
         if native:
-            record_count = load_i32(payload, payload_data + cursor + 24) & 0xFFFFFFFF
+            # Both rows start with id, address and (code size, frame size).
+            raw = payload_data + cursor
+            row = output_data + function_row
+            record_count = load_i32(payload, raw + 24) & 0xFFFFFFFF
+            store_i64(out, row, load_i64(payload, raw))
+            store_i64(out, row + 8, load_i64(payload, raw + 8))
+            store_i64(out, row + 16, load_i64(payload, raw + 16))
+            store_i32(out, row + 24, record_index)
+            store_i32(out, row + 28, record_count)
         else:
+            function = _FUNCTION.unpack_from(payload, cursor)
             record_count = int(function[4])
+            _RUNTIME_FUNCTION.pack_into(
+                out, function_row, function[0], function[1], function[2], function[3],
+                record_index, record_count,
+            )
+        function_row += runtime_function_size
         cursor += function_size
         record_end = cursor + record_count * record_size
         while cursor < record_end:

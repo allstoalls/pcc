@@ -436,9 +436,12 @@ def test_host_text_pass_leaves_unusual_rows_to_the_general_loop():
 
 _MACHO_ROW_PROGRAM = '''
 import struct
+from typing import cast
+from pcc import i64
 from pcc.extern import c_int64, c_ptr, extern, c_obj
 from pcc.unsafe import (
-    abi_constant, free, int_to_ptr, load_i32, malloc, null, ptr_is_null, ptr_to_int, store_i32,
+    abi_constant, calloc, free, int_to_ptr, load_i8, load_i32, malloc, null, ptr_is_null,
+    ptr_to_int, store_i8, store_i32,
 )
 
 class NativeObjectError(Exception):
@@ -450,7 +453,10 @@ _py_bytes_new: "extern" = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
 _NATIVE_PAYLOAD_READS = _native_payload_reads_available()
 _ORDERED_MACHO_TEXT_SHAPES = frozenset((0x2D, 0x3D, 0x4C, 0x5D, 0x6C))
 
+@MARK@
 @PROVE@
+@CLEAR@
+@ROWS@
 @PROJECT@
 def show(rows, size, symbols):
     data = b"".join([struct.pack("<II", row[0], row[1] << 24 | row[2]) for row in rows])
@@ -482,6 +488,9 @@ def test_native_macho_row_kernels_match_cpython(tmp_path, pcc_runtime_archive, p
     program = _MACHO_ROW_PROGRAM
     for marker, function in (
         ("@AVAILABLE@", native_object_module._native_payload_reads_available),
+        ("@MARK@", native_object_module._mark_ordered_macho_rows),
+        ("@CLEAR@", native_object_module._clear_words),
+        ("@ROWS@", native_object_module._project_resolved_macho_rows),
         ("@PROVE@", native_object_module.ordered_macho_text_targets),
         ("@PROJECT@", native_object_module._project_ordered_macho_rows),
     ):
