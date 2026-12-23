@@ -787,6 +787,8 @@ def lua_runtime_tests_dir():
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_src_dir, "onelua.c")) else "onelua.c not found")
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_onelua_compile_and_link(pcc_lua_bin):
     """Compile onelua.c (single TU) → .o → linked binary."""
     stage, result = pcc_lua_bin
@@ -796,6 +798,8 @@ def test_onelua_compile_and_link(pcc_lua_bin):
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(lua_tests_dir) else "testes/ not found")
 @pytest.mark.parametrize("test_file", LUA_TEST_FILES, ids=LUA_TEST_FILES)
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pcc_runtime_matches_makefile(
     test_file, pcc_lua_bin, makefile_lua_bin, lua_runtime_tests_dir
 ):
@@ -823,6 +827,8 @@ def test_pcc_runtime_matches_makefile(
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(lua_tests_dir) else "testes/ not found")
 @pytest.mark.parametrize("test_file", LUA_TEST_FILES, ids=LUA_TEST_FILES)
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pcc_runtime_matches_native(
     test_file, pcc_lua_bin, native_lua_bin, lua_runtime_tests_dir
 ):
@@ -854,6 +860,8 @@ def test_pcc_runtime_matches_native(
     SELF_BACKEND_SMOKE_TEST_FILES,
     ids=SELF_BACKEND_SMOKE_TEST_FILES,
 )
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_backend_runtime_matches_native_smoke(
     test_file, self_lua_bin, native_lua_bin, lua_runtime_tests_dir
 ):
@@ -882,6 +890,8 @@ def test_self_backend_runtime_matches_native_smoke(
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_src_dir, "makefile")) else "makefile not found")
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(lua_tests_dir) else "testes/ not found")
 @pytest.mark.parametrize("test_file", LUA_TEST_FILES, ids=LUA_TEST_FILES)
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_makefile_lua_test_suite(test_file, makefile_lua_bin, lua_runtime_tests_dir):
     """Run full Lua test suite with Makefile-built binary."""
     make_stage, make_bin = makefile_lua_bin
@@ -895,6 +905,8 @@ def test_makefile_lua_test_suite(test_file, makefile_lua_bin, lua_runtime_tests_
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_tests_dir, "all.lua")) else "all.lua not found")
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_makefile_lua_all(makefile_lua_bin, lua_runtime_tests_dir):
     """Run all.lua — the official Lua test suite entry point."""
     make_stage, make_bin = makefile_lua_bin
@@ -917,6 +929,8 @@ def test_makefile_lua_all(makefile_lua_bin, lua_runtime_tests_dir):
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_tests_dir, "all.lua")) else "all.lua not found")
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_backend_lua_all_smoke(self_lua_bin, native_lua_bin, lua_runtime_tests_dir):
     """Run all.lua through the self backend's current curated Lua closure path."""
     self_stage, self_bin = self_lua_bin
@@ -950,6 +964,8 @@ def test_self_backend_lua_all_smoke(self_lua_bin, native_lua_bin, lua_runtime_te
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isfile(os.path.join(lua_tests_dir, "all.lua")) else "all.lua not found")
+# projects/lua-5.5.0/makefile selects LUA_USE_LINUX/POSIX sources.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_self_backend_separate_tus_lua_all_smoke(self_lua_separate_tus_bin, lua_runtime_tests_dir):
     """Run all.lua through the self backend's separate-TU Lua build path."""
     self_stage, self_bin = self_lua_separate_tus_bin

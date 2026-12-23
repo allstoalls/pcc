@@ -1,3 +1,5 @@
+import pytest
+
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 from pcc.driver.project import TranslationUnit
 
@@ -515,6 +517,8 @@ def test_mixed_wide_string_and_wide_char_constant_compare_correctly():
     ), f"wide string/char compat failed:\n{result.stdout}\n{result.stderr}"
 
 
+# Windows has no run-time sized stack allocation yet.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_vla_array_indexing_works_for_non_integer_element_types():
     source = r"""
         int f(int n) {

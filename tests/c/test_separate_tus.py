@@ -72,6 +72,8 @@ def test_separate_tus_jobs1_runtime_smoke(tmp_path):
     ) == 0
 
 
+# Lua is built from its POSIX makefile configuration.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_separate_tus_lua_math_runtime_jobs2():
     assert _evaluate_project(
         LUA_PROJECT_DIR,

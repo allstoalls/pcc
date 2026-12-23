@@ -364,7 +364,8 @@ ASSIGNMENTS = {
         '(v.h*=20000),v.h);return 0;}',
         '4 4 31072 31072\n'),
     "compound-wide": (
-        'int main(void){long l=1;int i=-1;unsigned long m=0;printf("%ld %ld %lu\\n",(l+=i),(l-=u[0]),'
+        'int main(void){long long l=1;int i=-1;unsigned long long m=0;'
+        'printf("%lld %lld %llu\\n",(l+=i),(l-=u[0]),'
         '(m+=i));return 0;}',
         '0 -4000000000 18446744073709551615\n'),
     "compound-ptr": (

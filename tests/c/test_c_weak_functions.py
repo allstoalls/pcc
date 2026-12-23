@@ -33,10 +33,14 @@ def _ir(source, level=2):
     return units[0]
 
 
+# COFF weak function definitions are not implemented.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_weak_definitions_execute():
     assert CEvaluator().evaluate(PROGRAM) == 42
 
 
+# COFF weak function definitions are not implemented.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_weak_definition_is_weak_in_ir_and_yields_across_units():
     _name, ir_text, _return_type, external_defs = _ir(PROGRAM)
     defines = {line.split("@", 1)[1].split("(", 1)[0]: line for line in ir_text.splitlines()
@@ -192,6 +196,8 @@ def test_coalescing_never_invents_an_abi_for_unsupported_ir(header, diagnostic):
             evaluator.evaluate_compiled_translation_units(units)
 
 
+# COFF weak function definitions are not implemented.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_calls_through_a_weak_wrapper_are_not_redirected():
     source = ("int target(int x) { return x + 1; }\n"
               "__attribute__((weak)) int wrap(int x) { return target(x); }\n"

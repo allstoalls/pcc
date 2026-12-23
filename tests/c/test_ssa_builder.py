@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from pcc.frontends.c.parse.c_parser import CParser
@@ -201,8 +203,10 @@ def test_ssa_builder_folds_sizeof_to_unsigned_constant():
     entry = func.block("entry")
     cmp = entry.instructions[0]
     assert isinstance(cmp, SSABinaryOp)
-    assert cmp.left.type_name == "unsigned long"
-    assert cmp.right.type_name == "unsigned long"
+    # size_t: 64-bit long exists only on LP64 targets.
+    expected = "unsigned long long" if os.name == "nt" else "unsigned long"
+    assert cmp.left.type_name == expected
+    assert cmp.right.type_name == expected
 
 
 def test_ssa_builder_lowers_string_literal_call_argument():

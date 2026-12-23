@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import os
 import subprocess
 
 from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, pointer_scalar_layout
@@ -32,7 +33,7 @@ def test_scalar_layout_ir_and_ssa_facts_match():
         (ir.IntType(8), ["char"]),
         (ir.IntType(16), ["short"]),
         (ir.IntType(32), ["int"]),
-        (ir.IntType(64), ["long"]),
+        (ir.IntType(64), ["long", "long"]),
         (ir.HalfType(), ["_Float16"]),
         (ir.FloatType(), ["float"]),
         (ir.DoubleType(), ["double"]),
@@ -74,6 +75,6 @@ def test_scalar_layout_matches_native_compiler(tmp_path):
     )
     assert build.returncode == 0, build.stderr
     native_run = subprocess.run([str(native)], capture_output=True, timeout=30)
-    assert native_run.returncode == 86
+    assert native_run.returncode == (78 if os.name == "nt" else 86)
 
     assert CEvaluator().evaluate(source, optimize=False) == native_run.returncode

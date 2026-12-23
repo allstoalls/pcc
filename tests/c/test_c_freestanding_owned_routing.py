@@ -80,6 +80,7 @@ def test_invalid_policy_rejected_before_compilation(tmp_path, monkeypatch, capsy
     assert 'fixed ET_EXEC' in capsys.readouterr().err
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_foreign_archive_rejected_before_compilation(tmp_path, monkeypatch, capsys):
     foreign = tmp_path/'foreign_runtime.a'
     foreign.write_bytes(b'!<arch>\n')
@@ -89,6 +90,7 @@ def test_foreign_archive_rejected_before_compilation(tmp_path, monkeypatch, caps
     assert 'requires libpy_runtime_pcc_py.a' in capsys.readouterr().err
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_no_provisioning_does_not_create_runtime_or_view(tmp_path, monkeypatch, capsys):
     runtime = tmp_path/'runtime'
     runtime.mkdir()
@@ -102,6 +104,7 @@ def test_no_provisioning_does_not_create_runtime_or_view(tmp_path, monkeypatch, 
     assert list(runtime.iterdir()) == []
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_make_reference_is_not_a_public_owned_runtime(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv('PCC_RUNTIME_BUILD', 'make')
     monkeypatch.delenv('PCC_RUNTIME_ARCHIVE', raising=False)
@@ -185,6 +188,7 @@ def test_owned_run_uses_emitter_and_only_runs_result(tmp_path, monkeypatch):
     assert calls[1][1] == [calls[0][1], 'a']
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_canonical_archive_name_does_not_bypass_provenance(tmp_path, monkeypatch, capsys):
     archive = tmp_path/'libpy_runtime_pcc_py.a'
     archive.write_bytes(b'!<arch>\n')

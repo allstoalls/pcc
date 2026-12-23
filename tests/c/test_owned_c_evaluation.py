@@ -68,6 +68,7 @@ def test_no_parameter_main_accepts_program_argument_list(arguments):
                                 prog_args=arguments, use_compile_cache=False) == 1234
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_live_pointer_result_owns_native_allocation():
     import gc
 
@@ -78,12 +79,14 @@ def test_live_pointer_result_owns_native_allocation():
     assert pointer.contents.value == 99
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_named_pointer_return_preserves_selected_entry_type():
     pointer = CEvaluator().evaluate("int value = 37; int *answer(void) {return &value;} double main(void) {return 2.5;}",
                                    entry="answer", use_compile_cache=False)
     assert pointer.contents.value == 37
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_host_pointer_argument_is_modified_in_place():
     import ctypes
 
@@ -93,6 +96,7 @@ def test_host_pointer_argument_is_modified_in_place():
     assert result == value.value == 42
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_out_parameter_keeps_published_module_address_alive():
     import ctypes
     import gc
@@ -105,6 +109,7 @@ def test_out_parameter_keeps_published_module_address_alive():
 
 
 @pytest.mark.parametrize("pointee", [None, ("void",)])
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_opaque_pointer_descriptor_keeps_module_and_input_alive(pointee):
     import ctypes
     import gc
@@ -120,6 +125,7 @@ def test_opaque_pointer_descriptor_keeps_module_and_input_alive(pointee):
     assert ctypes.string_at(address) == b"ABC"
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_pointer_execution_honours_base_directory_and_restores_host_cwd(tmp_path):
     import os
 

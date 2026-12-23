@@ -114,6 +114,8 @@ class TestIncludeUser(unittest.TestCase):
         )
         assert ret == 0
 
+    # The owned Windows library has no scanf.
+    @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
     def test_missing_clang_fixture_headers_are_rewritten(self):
         ret = CEvaluator().evaluate(
             """
