@@ -63,6 +63,8 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
     builtin_call_is_rebound,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.exception_lowering import emit_module_not_found
+from pcc.frontends.python.codegen.import_lowering import first_missing_module
 from pcc.frontends.python.codegen.local_bound_lowering import (
     local_bound_flag,
     module_locals_are_globals,
@@ -1443,11 +1445,8 @@ class CallExpressionLoweringMixin:
                         self._expr_span_or_none(expr),
                     )
                     return self._dead_dunder_import_value()
-                self._emit_builtin_exception_and_branch(
-                    "ModuleNotFoundError",
-                    f"No module named {expr.args[0].value!r}",
-                    self._expr_span_or_none(expr),
-                )
+                emit_module_not_found(self, first_missing_module(self, expr.args[0].value),
+                                      self._expr_span_or_none(expr))
                 return self._dead_dunder_import_value()
         if name == "__import__" and not expr.kwargs and 1 <= len(expr.args) <= 5:
             if len(expr.args) == 5:

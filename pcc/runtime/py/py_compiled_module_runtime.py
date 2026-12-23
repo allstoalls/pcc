@@ -483,7 +483,7 @@ def py_main_module():
     """NEW reference to ``sys.modules["__main__"]``, or NULL with an exception."""
     module = py_sys_modules_import_cached(cstr("__main__"))
     if ptr_is_null(module) and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(21, cstr("No module named '__main__'")))
+        py_raise_module_not_found(cstr("__main__"), null())
     return module
 
 
@@ -594,7 +594,7 @@ def py_compiled_module_import_by_name(name):
     return py_sys_modules_owner_finish(slots)
 
 
-def _cannot_import_name_message(module_name, name, location):
+def _cannot_import_name_message(module_name, name, location) -> c_ptr:
     """``cannot import name '<name>' from '<module_name>' (<location>)`` in
     a malloc buffer."""
     parts = stack_alloc(7 * C_POINTER_SIZE)
@@ -605,9 +605,14 @@ def _cannot_import_name_message(module_name, name, location):
     store_ptr(parts, 4 * C_POINTER_SIZE, cstr("' ("))
     store_ptr(parts, 5 * C_POINTER_SIZE, location)
     store_ptr(parts, 6 * C_POINTER_SIZE, cstr(")"))
+    return _joined_text(parts, 7)
+
+
+def _joined_text(parts, count: int) -> c_ptr:
+    """malloc'd text of the ``count`` C strings in ``parts``; NULL without memory."""
     total: int = 0
     index: int = 0
-    while index < 7:
+    while index < count:
         total = total + strlen(load_ptr(parts, index * C_POINTER_SIZE))
         index = index + 1
     message = malloc(total + 1)
@@ -615,7 +620,7 @@ def _cannot_import_name_message(module_name, name, location):
         return null()
     at: int = 0
     index = 0
-    while index < 7:
+    while index < count:
         part = load_ptr(parts, index * C_POINTER_SIZE)
         length: int = strlen(part)
         memcpy(ptr_add(message, at), part, length)
@@ -623,6 +628,43 @@ def _cannot_import_name_message(module_name, name, location):
         index = index + 1
     store_i8(message, at, 0)
     return message
+
+
+@c_abi_export("py_raise_module_not_found")
+def py_raise_module_not_found(name, parent) -> None:
+    """Raise ModuleNotFoundError for the module ``name``, a C string.
+    ``parent`` is NULL, or the module that would hold it and is not a
+    package."""
+    parts = stack_alloc(6 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("No module named '"))
+    store_ptr(parts, C_POINTER_SIZE, name)
+    store_ptr(parts, 2 * C_POINTER_SIZE, cstr("'"))
+    count: int = 3
+    if not ptr_is_null(parent):
+        store_ptr(parts, 3 * C_POINTER_SIZE, cstr("; '"))
+        store_ptr(parts, 4 * C_POINTER_SIZE, parent)
+        store_ptr(parts, 5 * C_POINTER_SIZE, cstr("' is not a package"))
+        count = 6
+    message = _joined_text(parts, count)
+    if ptr_is_null(message):
+        py_raise_owned(py_exc_new(19, cstr("out of memory importing module")))
+        return
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_exc_new(21, message))
+    free(message)
+    raised = null()
+    if not ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)):
+        if _import_error_attribute(slots, cstr("name"), name) == 0:
+            raised = pcc_gc_take_slot(ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE))
+    index: int = 0
+    while index < _MI_COUNT:
+        py_sys_modules_owner_drop(slots, index)
+        index = index + 1
+    pcc_gc_frame_leave(slots)
+    if not ptr_is_null(raised):
+        py_raise_owned(raised)
 
 
 @c_abi_export("py_import_from_error")
