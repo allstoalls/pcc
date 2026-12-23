@@ -479,7 +479,8 @@ CPP_REFERENCE_PARTIAL_OWNER_NODES = tuple(
     for name in ("reference-kind", "remove-reference",
                  "pointer-pattern", "nested-const-pointer", "const-removal", "repeated-nested-parameter",
                  "repeated-type-identity", "pointer-typedef-identity", "bool-partial-type-alias",
-                 "disjoint-fixed-nttp-partials", "qualified-value-as-nttp", "member-alias-primary")
+                 "disjoint-fixed-nttp-partials", "qualified-value-as-nttp", "member-alias-primary",
+                 "aliased-rvalue-lifetime")
 )
 
 

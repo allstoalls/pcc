@@ -3024,12 +3024,6 @@
         "reason": [
           "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
         ]
-      },
-      "test_deferred_template_id_members_remain_valid_cpp17": {
-        "activity": "external-reference",
-        "reason": [
-          "Uses syntax_reference for unchanged valid sources outside this bounded template-id call slice."
-        ]
       }
     },
     "tests/rust/test_rust_try_operator.py": {

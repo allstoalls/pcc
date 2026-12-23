@@ -221,6 +221,7 @@ def test_invalid_conversions_are_rejected(source, code):
 
 
 @pytest.mark.parametrize('source', [row[0] for row in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects(units(source), tmp_path)
