@@ -659,11 +659,10 @@ def _copy_instance(obj, memo, deep: int):
             py_decref(result)
         return out
     n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
-    # A source whose marked dict holds its fields has empty slots: the
-    # copied dict carries the fields, marked the same way.
+    # A source whose marked dict holds its fields has empty slots, except for
+    # the __slots__ of its bases: the copied dict carries the fields, marked
+    # the same way.
     fields_in_dict: int = py_instance_fields_in_dict(obj)
-    if fields_in_dict != 0:
-        n_fields = 0
     field_out = stack_alloc(C_POINTER_SIZE)
     i: int = 0
     while i < n_fields:

@@ -2150,6 +2150,28 @@ def _instance_fields_dict(inst, cls):
     return dyn
 
 
+def _field_is_base_slot(cls, idx: int) -> int:
+    """1 when a base's ``__slots__`` lays out field ``idx`` of ``cls``, whose
+    own instances have a ``__dict__``: the slot keeps the value, and the
+    dict never shows it. Asked only once an instance's fields moved to its
+    dict, or are about to."""
+    name = load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE)
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 1
+    while index < count:
+        base = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if (load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_CLASS_SLOTS_ONLY | _SLOT_FIELDS_CLASS_FLAG)) != 0:
+            names = load_ptr(base, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+            position: int = 0
+            while position < load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET):
+                if _strs_eq(load_ptr(names, position * C_POINTER_SIZE), name) != 0:
+                    return 1
+                position = position + 1
+        index = index + 1
+    return 0
+
+
 def _field_name_key(cls, idx: int):
     """A new reference to the str naming field `idx` of `cls`, or NULL."""
     names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
@@ -2169,7 +2191,7 @@ def _instance_fields_dict_load(fields_dict, cls, idx: int):
     """Field `idx` from the dict holding the fields (a new reference), or
     NULL when the dict has no such key (an unbound field)."""
     names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
-    if ptr_is_null(names) != 0:
+    if ptr_is_null(names) != 0 or _field_is_base_slot(cls, idx) != 0:
         return null()
     name = load_ptr(names, idx * C_POINTER_SIZE)
     if ptr_is_null(name) != 0:
@@ -2205,6 +2227,22 @@ def _instance_fields_dict_store(fields_dict, cls, idx: int, value) -> int:
             rc = -1
     py_decref(key)
     return rc
+
+
+def _instance_moved_field_store(inst, fields_dict, cls, idx: int, value) -> int:
+    """Store field ``idx`` of an instance whose fields moved to
+    ``fields_dict``, or with NULL ``value`` delete it. A base's slot stays
+    where it is."""
+    if _field_is_base_slot(cls, idx) == 0:
+        return _instance_fields_dict_store(fields_dict, cls, idx, value)
+    offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE
+    if ptr_is_null(value) == 0:
+        pcc_gc_store_field_ptr(inst, ptr_add(inst, offset), value)
+        return 0
+    if _instance_field_clear(inst, offset) != 1:
+        py_raise_owned(py_exc_new(6, load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE)))
+        return -1
+    return 0
 
 
 def _class_keeps_fields_out_of_dict(cls) -> int:
@@ -2247,7 +2285,7 @@ def _instance_materialize_dict(inst):
     i: int = 0
     while i < n_fields:
         value = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + i * C_POINTER_SIZE))
-        if ptr_is_null(value) == 0:
+        if ptr_is_null(value) == 0 and _field_is_base_slot(cls, i) == 0:
             if _instance_fields_dict_store(target, cls, i, value) != 0:
                 if ptr_eq(target, dyn) == 0:
                     py_decref(target)
@@ -2262,11 +2300,13 @@ def _instance_materialize_dict(inst):
             return null()
     if marked == 0:
         atomic_rmw_i32("or", dyn, PYOBJECTHEADER_FLAGS_OFFSET, _DICT_INSTANCE_FIELDS_FLAG, "release")
-    # The dict holds every bound field; empty the slots.
+    # The dict holds every bound field but the slots of the bases; empty
+    # the others.
     i = 0
     while i < n_fields:
         offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + i * C_POINTER_SIZE
-        if ptr_is_null(pcc_gc_load_ptr(inst, ptr_add(inst, offset))) == 0:
+        if (ptr_is_null(pcc_gc_load_ptr(inst, ptr_add(inst, offset))) == 0
+                and _field_is_base_slot(cls, i) == 0):
             if _instance_field_clear(inst, offset) < 0:
                 return null()
         i = i + 1
@@ -4150,7 +4190,7 @@ def py_instance_set_field(inst, idx: int, value) -> None:
         return
     fields_dict = _instance_fields_dict(inst, cls)
     if ptr_is_null(fields_dict) == 0:
-        _instance_fields_dict_store(fields_dict, cls, idx, value)
+        _instance_moved_field_store(inst, fields_dict, cls, idx, value)
         return
     fields_base = ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET)
     pcc_gc_store_field_ptr(inst, ptr_add(fields_base, idx * C_POINTER_SIZE), value)
@@ -4193,7 +4233,7 @@ def py_instance_assign_field(inst, idx: int, value) -> int:
                 return hooked
     fields_dict = _instance_fields_dict(inst, cls)
     if ptr_is_null(fields_dict) == 0:
-        return _instance_fields_dict_store(fields_dict, cls, idx, value)
+        return _instance_moved_field_store(inst, fields_dict, cls, idx, value)
     pcc_gc_store_field_ptr(
         inst, ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE), value,
     )
@@ -4840,7 +4880,8 @@ def _instance_assign_dict(inst, cls, value) -> int:
     i: int = 0
     while i < n_fields:
         offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + i * C_POINTER_SIZE
-        if ptr_is_null(pcc_gc_load_ptr(inst, ptr_add(inst, offset))) == 0:
+        if (ptr_is_null(pcc_gc_load_ptr(inst, ptr_add(inst, offset))) == 0
+                and _field_is_base_slot(cls, i) == 0):
             if _instance_field_clear(inst, offset) < 0:
                 return -1
         i = i + 1
@@ -4960,7 +5001,7 @@ def py_instance_setattr(inst, name, value) -> int:
     if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_FIELD:
         fields_dict = _instance_fields_dict(inst, cls)
         if ptr_is_null(fields_dict) == 0:
-            return _instance_fields_dict_store(fields_dict, cls, load_i64(entry, 16), value)
+            return _instance_moved_field_store(inst, fields_dict, cls, load_i64(entry, 16), value)
         pcc_gc_store_field_ptr(
             inst,
             ptr_add(
@@ -4995,7 +5036,7 @@ def py_instance_setattr(inst, name, value) -> int:
             _attr_res_store(cls, name, _ATTR_RES_FIELD, idx, outcome_epoch)
         fields_dict = _instance_fields_dict(inst, cls)
         if ptr_is_null(fields_dict) == 0:
-            return _instance_fields_dict_store(fields_dict, cls, idx, value)
+            return _instance_moved_field_store(inst, fields_dict, cls, idx, value)
         fields_base = ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET)
         pcc_gc_store_field_ptr(
             inst,
@@ -5041,7 +5082,7 @@ def py_instance_delattr(inst, name) -> int:
             return -1
         fields_dict = _instance_fields_dict(inst, cls)
         if ptr_is_null(fields_dict) == 0:
-            return _instance_fields_dict_store(fields_dict, cls, idx, null())
+            return _instance_moved_field_store(inst, fields_dict, cls, idx, null())
         if _instance_field_clear(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE) != 1:
             # An unset __slots__ slot: its member descriptor's AttributeError
             # carries the bare name. py_obj_delattr words any other miss.
