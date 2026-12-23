@@ -2439,7 +2439,7 @@ class ClassLowering:
         for index, base in enumerate(cd.bases):
             if _is_ast_node(base, Subscript) and self._typing_base_marker(base.obj):
                 continue
-            if is_computed_class_base(base, value_names, self.classes):
+            if is_computed_class_base(base, value_names, self.classes) or self._subscript_is_custom(base):
                 return True
             if (index < len(local_flags) and local_flags[index] and class_base_root(base) is not None
                     and _is_ast_node(base, Subscript)):
@@ -2625,13 +2625,7 @@ class ClassLowering:
             return target
         ident = target.ident
         if ident in self.classes:
-            kind = self._class_subscription_kind(ident, set())
-            if kind == "custom":
-                raise _classgen_subscripted_base_error(
-                    cd.name, "subscripts " + repr(ident)
-                    + ", whose __class_getitem__ result and __mro_entries__ are not lowered"
-                )
-            if kind == "":
+            if self._class_subscription_kind(ident, set()) == "":
                 raise _classgen_subscripted_base_error(
                     cd.name, "subscripts " + repr(ident)
                     + ", which is not subscriptable (CPython raises TypeError)"
@@ -2648,10 +2642,24 @@ class ClassLowering:
             )
         return target
 
+    def _subscript_is_custom(self, base) -> bool:
+        """Whether a ``__class_getitem__`` of the program answers the
+        subscripted base ``X[...]``: the class it returns is the base then."""
+        if not _is_ast_node(base, Subscript):
+            return False
+        target = base.obj
+        if _is_ast_node(target, Name):
+            return (target.ident in self.classes
+                    and self._class_subscription_kind(target.ident, set()) == "custom")
+        if not _is_ast_node(target, Attr):
+            return False
+        export = self.parent._native_module_expr_export_info(target.obj, target.name)
+        return export is not None and bool(export[1].get("custom_subscription", False))
+
     def _class_subscription_kind(self, ident: str, seen: set) -> str:
         """How CPython subscribes this module's class ``ident``.
 
-        "custom" when it or a base of this module defines __class_getitem__,
+        "custom" when it or a base of the program defines __class_getitem__,
         "" when nothing in its bases provides subscription, else "generic":
         a typing generic base, a builtin generic container, or a base only
         known elsewhere (an import or a run-time value).
@@ -2663,6 +2671,10 @@ class ClassLowering:
         if info.owning_module is not None and info.owning_module != self.parent.ast_module.name:
             # An imported class: its export lists base names without the
             # typing markers, so its own module decides its subscription.
+            exports = (self.parent._native_module_exports or {}).get(info.owning_module, {})
+            exported = exports.get(info.export_class_name)
+            if isinstance(exported, dict) and exported.get("custom_subscription", False):
+                return "custom"
             return "generic"
         if self._find_method_def(info.name, "__class_getitem__") is not None:
             return "custom"

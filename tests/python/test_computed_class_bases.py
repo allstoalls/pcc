@@ -229,6 +229,66 @@ def local(space, items):
 P, Q, R, S, Color, V = local(types.SimpleNamespace(base=dict), [Box])
 print([names(c) for c in (P, Q, R, S, Color, V)], P(a=1).own(), Q(b=2).own(), Color.RED.value, V.ONE + 1)
 ''',
+    "class_getitem": r'''
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+
+class Custom:
+    made = []
+
+    def __class_getitem__(cls, item):
+        cls.made.append(item)
+        return type(f"{cls.__name__}_{item.__name__}", (cls,), {"item": item})
+
+
+class Alias:
+    def __class_getitem__(cls, item):
+        return cls
+
+
+class X(Custom[int]):
+    def kind(self):
+        return self.item
+
+
+class Y(Alias[int, str]):
+    pass
+
+
+class Box(Generic[T]):
+    pass
+
+
+class IntBox(Box[int]):
+    pass
+
+
+print(X.__mro__, X().kind(), Custom.made, X.__bases__)
+print(Y.__mro__)
+print(IntBox.__mro__[1] is Box, IntBox.__orig_bases__ if hasattr(IntBox, "__orig_bases__") else None)
+
+
+def local(n):
+    class Z(Custom[str]):
+        value = n
+    return Z
+
+
+print(local(3).item, local(4).value, Custom.made)
+
+
+class Child(Custom):
+    pass
+
+
+class W(Child[float]):
+    pass
+
+
+print(W.__mro__)
+''',
 }
 
 HELPER = r'''
@@ -283,6 +343,82 @@ class D(Holder.make()):
 print([[b.__name__ for b in c.__mro__] for c in (A, B, C, D)], A().hi(), B().n, C(a=1), D().hi())
 '''
 
+HOOKED_HELPER = r'''
+class Custom:
+    made = []
+
+    def __class_getitem__(cls, item):
+        cls.made.append(item)
+        return type(f"{cls.__name__}_{item.__name__}", (cls,), {"item": item})
+
+
+class Child(Custom):
+    pass
+'''
+
+HOOKED = r'''
+import helper
+from helper import Custom, Child
+
+
+class X(Custom[int]):
+    pass
+
+
+class W(Child[float]):
+    pass
+
+
+class Q(helper.Child[str]):
+    pass
+
+
+print(X.__mro__)
+print(W.__mro__)
+print(Q.__mro__, Custom.made)
+'''
+
+GENERIC_HELPER = r'''
+from typing import Generic, TypeVar
+T = TypeVar("T")
+
+
+class Box(Generic[T]):
+    def __init__(self, v, w=2):
+        self.v = v
+        self.w = w
+
+    def total(self):
+        return self.v + self.w
+
+
+class IntBox(Box[int]):
+    extra = 1
+
+    def more(self):
+        self.z = 9
+        return self.total() + self.z
+'''
+
+GENERIC = r'''
+from helper import IntBox
+
+
+class Sub(IntBox):
+    def __init__(self, v):
+        super().__init__(v, 5)
+        self.own = v * 2
+
+    def all(self):
+        return self.v, self.w, self.own, self.more(), self.z
+
+
+b = IntBox(3)
+print(b.v, b.w, b.total(), b.more(), b.z)
+s = Sub(4)
+print(s.all(), s.v, sorted(s.__dict__.items()), Sub.__mro__)
+'''
+
 INHERITED = r'''
 from helper import Sub, Table
 
@@ -308,3 +444,10 @@ def test_computed_bases_match_cpython(tmp_path, threaded_pcc_runtime_archive, na
 @pytest.mark.parametrize("program", (IMPORTED, INHERITED), ids=("imported", "inherited"))
 def test_bases_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_archive, program):
     _run_both(tmp_path, _write(tmp_path, "helper", program, HELPER), threaded_pcc_runtime_archive)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("program,helper", ((HOOKED, HOOKED_HELPER), (GENERIC, GENERIC_HELPER)),
+                         ids=("own-class-getitem", "generic"))
+def test_subscripted_classes_of_another_module_match_cpython(tmp_path, threaded_pcc_runtime_archive, program, helper):
+    _run_both(tmp_path, _write(tmp_path, "helper", program, helper), threaded_pcc_runtime_archive)

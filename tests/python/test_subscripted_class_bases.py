@@ -11,9 +11,10 @@ has the bases of ``class G(B)``: G inherits B's methods and fields,
 
 pcc used to drop every subscripted base from the native class, so a subclass
 of a user generic class had no inherited attribute at all. A subscripted
-base pcc does not lower -- a computed value, a class with its own
-``__class_getitem__``, a class or builtin that is not subscriptable -- is
-rejected with PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED instead of dropped.
+class or builtin that is not subscriptable is rejected with
+PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED instead of dropped. What a class's own
+``__class_getitem__`` returns is the base
+(tests/python/test_computed_class_bases.py).
 
 The program also reads ``__bases__``, which classes did not provide, and
 instantiates an abstract generic subclass without ``__init__`` inside
@@ -250,8 +251,6 @@ def test_builtin_generic_alias_base_lowers_as_its_origin(subscripted, bare, coun
 
 
 @pytest.mark.parametrize("source,detail", [
-    ("class Box:\n    def __class_getitem__(cls, item):\n        return cls\n\n\nclass Sub(Box[int]):\n    pass\n",
-     "subscripts 'Box', whose __class_getitem__ result and __mro_entries__ are not lowered"),
     ("class Box:\n    pass\n\n\nclass Sub(Box[int]):\n    pass\n",
      "subscripts 'Box', which is not subscriptable (CPython raises TypeError)"),
     ("class Sub(int[str]):\n    pass\n",
@@ -261,15 +260,6 @@ def test_unlowered_subscripted_base_is_rejected(source, detail):
     with pytest.raises(ClassLoweringError) as raised:
         _generate(source)
     assert str(raised.value) == "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED: class 'Sub' " + detail
-
-
-def test_inherited_custom_class_getitem_is_rejected():
-    source = (
-        "class Root:\n    def __class_getitem__(cls, item):\n        return cls\n\n\n"
-        "class Box(Root):\n    pass\n\n\nclass Sub(Box[int]):\n    pass\n"
-    )
-    with pytest.raises(ClassLoweringError, match="whose __class_getitem__ result"):
-        _generate(source)
 
 
 def test_typing_generic_and_protocol_are_class_bases():

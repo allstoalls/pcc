@@ -31,7 +31,7 @@ from pcc.frontends.python.pipeline_freestanding import (
     source_declares_runtime_port_module,
 )
 from pcc.frontends.python.pipeline_ast_wire import _PY_AST_BASE_NAME_OVERRIDES, _PY_AST_FIELD_NAME_OVERRIDES, _py_ast_field_type_override
-from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_assignable_scalar_globals, _closed_world_publish_assigned_scalar_globals, _closed_world_raw_module_attribute_writes, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners
+from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_assignable_scalar_globals, _closed_world_publish_assigned_scalar_globals, _closed_world_raw_module_attribute_writes, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners, subscripted_class_base_origin
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
 from pcc.frontends.python.pipeline_exports import (
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
@@ -694,7 +694,11 @@ def build_closed_world_context(
                 continue
 
             stmt_name = str(_py_ast_field_value(stmt, "name", ""))
-            stmt_bases = _py_ast_field_value(stmt, "bases", ())
+            written_bases = _py_ast_field_value(stmt, "bases", ())
+            stmt_bases = tuple(
+                subscripted_class_base_origin(base, module_value_names, ast_body, stmt, mod_name, src) or base
+                for base in written_bases
+            )
             stmt_body = _py_ast_field_value(stmt, "body", ())
             class_is_dataclass = _class_is_dataclass(stmt)
             class_is_valueclass = _class_is_valueclass(stmt)
@@ -1228,7 +1232,9 @@ def build_closed_world_context(
                         )
             base_names = []
             base_origins = []
-            for base in stmt_bases:
+            subscripted_bases = []
+            for base_index, base in enumerate(stmt_bases):
+                base_count = len(base_names)
                 base_ident = _py_ast_field_value(base, "ident", "")
                 if _closed_world_is_node(base, _Name) and base_ident != "object":
                     base_names.append(base_ident)
@@ -1240,6 +1246,8 @@ def build_closed_world_context(
                     qualified_base = qualified_class_base_name(base, ast_body, stmt, mod_name, src)
                     if qualified_base:
                         base_names.append(qualified_base)
+                if base is not written_bases[base_index]:
+                    subscripted_bases.extend(base_names[base_count:])
             if mod_name == "pcc.frontends.python.py_ast":
                 override_bases = _PY_AST_BASE_NAME_OVERRIDES.get(str(stmt_name))
                 if override_bases is not None and tuple(base_names) != tuple(
@@ -1255,7 +1263,7 @@ def build_closed_world_context(
             # A run-time base value, or a base built from one, gives the
             # class an instance layout known only when its statement runs.
             runtime_layout = False
-            for runtime_base in runtime_base_flags(stmt_bases, module_value_names, top_level_class_names):
+            for runtime_base in runtime_base_flags(written_bases, module_value_names, top_level_class_names):
                 if runtime_base:
                     runtime_layout = True
             for base in stmt_bases:
@@ -1284,6 +1292,8 @@ def build_closed_world_context(
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
             }
+            if subscripted_bases:
+                exports[stmt_name]["subscripted_bases"] = tuple(subscripted_bases)
             attribute_names = class_attribute_names(stmt_name, stmt_body)
             if attribute_names:
                 exports[stmt_name][CLASS_ATTRIBUTE_NAMES] = attribute_names
@@ -1342,14 +1352,16 @@ def build_closed_world_context(
             for class_info in owner_exports.values():
                 if not isinstance(class_info, dict) or class_info.get("kind") != "class":
                     continue
-                canonical_bases = []
-                for base_name in class_info.get("base_names", ()):
-                    resolved_base = resolve_class_base_export(native_exports, owner_module, base_name)
-                    if "." in base_name and resolved_base is not None:
-                        base_module, base_info = resolved_base
-                        base_name = base_info.get("owning_module", base_module) + "." + base_info["class_name"]
-                    canonical_bases.append(base_name)
-                class_info["base_names"] = tuple(canonical_bases)
+                for names_key in ("base_names", "subscripted_bases"):
+                    canonical_bases = []
+                    for base_name in class_info.get(names_key, ()):
+                        resolved_base = resolve_class_base_export(native_exports, owner_module, base_name)
+                        if "." in base_name and resolved_base is not None:
+                            base_module, base_info = resolved_base
+                            base_name = base_info.get("owning_module", base_module) + "." + base_info["class_name"]
+                        canonical_bases.append(base_name)
+                    if canonical_bases or names_key == "base_names":
+                        class_info[names_key] = tuple(canonical_bases)
         _flatten_closed_world_class_export_fields(native_exports)
         _repair_closed_world_default_global_owners(native_exports)
         _merge_l1_mixin_stack_methods(native_exports)

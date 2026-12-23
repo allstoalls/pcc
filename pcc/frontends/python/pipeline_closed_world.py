@@ -71,6 +71,27 @@ def qualified_class_base_name(base, body, before, mod_name: str, src_path: str) 
     return owner + "." + ".".join(parts)
 
 
+def subscripted_class_base_origin(base, value_names, body, before, mod_name: str, src_path: str):
+    """The class a subscripted base (``Base[int]``) stands for, or None when
+    ``base`` is something else: another expression, a value of the module, or
+    one of typing's own forms, which class lowering replaces."""
+    from pcc.frontends.python.pipeline_exports import class_base_root
+    from pcc.frontends.python.py_ast import Name, Subscript
+
+    root = class_base_root(base)
+    if root is None or not _closed_world_is_node(base, Subscript):
+        return None
+    ident = _py_ast_field_value(root, "ident", "")
+    if ident in value_names:
+        return None
+    origin = _py_ast_field_value(base, "obj", None)
+    if _closed_world_is_node(origin, Name):
+        qualified = imported_class_base_name(ident, body, before, mod_name, src_path)
+    else:
+        qualified = qualified_class_base_name(origin, body, before, mod_name, src_path)
+    return None if qualified.startswith("typing.") or qualified.startswith("typing_extensions.") else origin
+
+
 def imported_class_base_name(name: str, body, before, mod_name: str, src_path: str) -> str:
     """The module.name a bare base name denotes when an import of the module
     body binds it ahead of the class statement ``before``, else "".
@@ -338,6 +359,14 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         dynamic_field_layout = bool(info.get("dynamic_field_layout", False))
         runtime_layout = bool(info.get("runtime_layout", False))
         base_inits = []
+        # A class whose own __class_getitem__ answers ``Base[int]`` is no base
+        # of that statement: what the hook returns is, known when it runs.
+        custom_subscription = False
+        for method in info.get("methods", ()):
+            if method["name"] == "__class_getitem__" and owning_module not in ("typing", "_typing"):
+                custom_subscription = True
+        subscripted_bases = info.pop("subscripted_bases", ())
+        value_bases = []
         base_origins = dict(info.get("base_origins", ()))
         for base_name in info.get("base_names", ()):
             resolved_base = resolve_class_base_export(native_exports, owning_module, base_name)
@@ -347,6 +376,12 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 continue
             _base_module, base_info = resolved_base
             base_init = resolve(base_info)
+            if base_info.get("custom_subscription", False):
+                custom_subscription = True
+                if base_name in subscripted_bases:
+                    runtime_layout = True
+                    value_bases.append(base_name)
+                    continue
             if base_init is not None:
                 base_inits.append(base_init)
             if base_info.get("dynamic_field_layout", False):
@@ -382,6 +417,10 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 break
         info["field_names"] = tuple(names)
         info["field_types"] = tuple(types.items())
+        if custom_subscription:
+            info["custom_subscription"] = True
+        if value_bases:
+            info["base_names"] = tuple(name for name in info["base_names"] if name not in value_bases)
         info["dynamic_field_layout"] = dynamic_field_layout or runtime_layout
         info["runtime_layout"] = runtime_layout
         visiting.remove(marker)
