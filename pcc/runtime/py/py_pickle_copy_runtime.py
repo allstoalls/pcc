@@ -1,8 +1,4 @@
-"""No-libpython copy/deepcopy and process-local pickle protocol.
-
-This keeps the intentionally narrow ABI of the removed ``src/py_pickle_copy.c``.
-The pickle payload is a process-local registry token, not CPython pickle wire
-compatibility.
+"""No-libpython copy and deepcopy.
 
 An object of a C extension type, and one whose class defines a reduction, is
 rebuilt as ``copyreg`` and ``copy._reconstruct`` rebuild it: from the callable,
@@ -20,28 +16,15 @@ from pcc.unsafe import (
     call_ptr3,
     call_ptr4,
     cstr,
-    define_global_i64,
-    define_global_ptr_null,
-    global_addr,
     global_load_ptr,
-    global_store_ptr,
     is_tagged_int,
-    load_i8,
     load_i32,
-    load_i64,
     load_ptr,
-    malloc,
-    memcpy,
     null,
     ptr_add,
     ptr_eq,
     ptr_is_null,
-    ptr_to_int,
     stack_alloc,
-    store_i8,
-    store_i64,
-    store_ptr,
-    untag_int,
 )
 
 
@@ -115,19 +98,14 @@ py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_os_error_get_field = extern("py_os_error_get_field", (c_ptr, c_int64), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
-py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
-py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_value_is_frozendict = extern("py_value_is_frozendict", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
-py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 pcc_gc_retain = extern("pcc_gc_retain", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 
 
-define_global_ptr_null("pcc_pickle_entries")
-define_global_i64("pcc_pickle_next_id", 1)
 
 
 def _type_of(obj) -> int:
@@ -871,9 +849,8 @@ def _add_items(out, items, memo, deep: int, pairs: int) -> int:
     return failed
 
 
-def _reconstruct(obj, reduced, memo, deep: int, loading: int):
-    """The object a reduction tuple describes, as copy._reconstruct builds it;
-    ``loading`` stores the items before the state, as pickle.loads does."""
+def _reconstruct(obj, reduced, memo, deep: int):
+    """The object a reduction tuple describes, as copy._reconstruct builds it."""
     function = py_tuple_get(reduced, 0)
     if ptr_is_null(function) != 0:
         return null()
@@ -891,8 +868,14 @@ def _reconstruct(obj, reduced, memo, deep: int, loading: int):
     failed: int = 0
     if deep != 0:
         failed = _memo_set(memo, obj, out)
-    if failed == 0 and loading == 0:
-        failed = _reconstruct_state(out, reduced, memo, deep)
+    if failed == 0:
+        state = _reduction_item(reduced, 2, memo, deep)
+        if ptr_is_null(state) != 0:
+            failed = -1
+        else:
+            if _is_none(state) == 0:
+                failed = _apply_state(out, state)
+            py_decref(state)
     index: int = 3
     while failed == 0 and index < 5:
         items = _reduction_item(reduced, index, memo, 0)
@@ -902,24 +885,10 @@ def _reconstruct(obj, reduced, memo, deep: int, loading: int):
             failed = _add_items(out, items, memo, deep, index - 3)
             py_decref(items)
         index = index + 1
-    if failed == 0 and loading != 0:
-        failed = _reconstruct_state(out, reduced, memo, deep)
     if failed != 0:
         py_decref(out)
         return null()
     return out
-
-
-def _reconstruct_state(out, reduced, memo, deep: int) -> int:
-    """Give ``out`` the state in a reduction; -1 on failure."""
-    state = _reduction_item(reduced, 2, memo, deep)
-    if ptr_is_null(state) != 0:
-        return -1
-    failed: int = 0
-    if _is_none(state) == 0:
-        failed = _apply_state(out, state)
-    py_decref(state)
-    return failed
 
 
 def _copy_by_reduction(obj, memo, deep: int):
@@ -932,183 +901,23 @@ def _copy_by_reduction(obj, memo, deep: int):
         py_decref(reduced)
         py_incref(obj)
         return obj
-    if _check_reduction(reduced) != 0:
+    if _is_tuple(reduced) == 0 or py_tuple_len(reduced) < 2 or py_tuple_len(reduced) > 5:
         py_decref(reduced)
+        py_raise_owned(py_exc_new(3, cstr("invalid __reduce__ result")))
         return null()
-    out = _reconstruct(obj, reduced, memo, deep, 0)
+    out = _reconstruct(obj, reduced, memo, deep)
     py_decref(reduced)
     return out
 
 
-def _check_reduction(reduced) -> int:
-    """0 for a tuple of two to five items, else -1 with TypeError set."""
-    if _is_tuple(reduced) != 0 and py_tuple_len(reduced) >= 2 and py_tuple_len(reduced) <= 5:
+def _has_registered_reducer(obj) -> int:
+    """Whether ``copyreg.pickle()`` registered a reducer for the object's
+    class. The error state tells a failure apart."""
+    reducer = _registered_reducer(obj)
+    if ptr_is_null(reducer) != 0:
         return 0
-    py_raise_owned(py_exc_new(3, cstr("invalid __reduce__ result")))
-    return -1
-
-
-# --- pickling -------------------------------------------------------------
-#
-# pickle.dumps makes a deep copy that pickle.loads copies again. What the
-# object's own methods say about it is asked for once, by dumps: the state
-# __getstate__ returns, or a whole reduction, is kept in a record beside the
-# copy and only loads builds the object from it. ``memo[None]`` holds the
-# records of the pickle a memo belongs to, by the id of the copy; their None
-# entry marks a finished dumps.
-
-
-def _pickle_records(memo):
-    """NEW the records of the pickle ``memo`` belongs to; NULL for copy.deepcopy."""
-    return py_dict_get(memo, global_load_ptr("py_None"))
-
-
-def _pickle_is_loading(records) -> int:
-    if ptr_is_null(records) != 0:
-        return 0
-    done = py_dict_get(records, global_load_ptr("py_None"))
-    if ptr_is_null(done) != 0:
-        return 0
-    py_decref(done)
+    py_decref(reducer)
     return 1
-
-
-def _pickle_record(records, copy):
-    """NEW record of ``copy``, a tuple (copy, reduction or None, state), or
-    NULL; the error state tells a failure apart."""
-    key = py_int_from_i64(py_obj_id(copy))
-    if ptr_is_null(key) != 0:
-        return null()
-    found = py_dict_get(records, key)
-    py_decref(key)
-    return found
-
-
-def _pickle_keep(records, copy, reduction, state) -> int:
-    """Store the record of ``copy``; -1 on failure."""
-    record = py_tuple_new(3)
-    if ptr_is_null(record) != 0:
-        return -1
-    py_tuple_set_item(record, 0, copy)
-    py_tuple_set_item(record, 1, reduction)
-    py_tuple_set_item(record, 2, state)
-    key = py_int_from_i64(py_obj_id(copy))
-    if ptr_is_null(key) == 0:
-        py_dict_set(records, key, record)
-        py_decref(key)
-    py_decref(record)
-    return -1 if py_err_occurred() != 0 else 0
-
-
-def _set_reduction(obj, items, cls):
-    """NEW set.__reduce__ result of a set subclass instance: its class, a
-    list of the items, and the state."""
-    state = _call_without_arguments(obj, cstr("__getstate__"))
-    if ptr_is_null(state) != 0:
-        return null()
-    listed = py_set_items(items)
-    args = py_tuple_new(1)
-    reduced = py_tuple_new(3)
-    if ptr_is_null(listed) == 0 and ptr_is_null(args) == 0 and ptr_is_null(reduced) == 0:
-        py_tuple_set_item(args, 0, listed)
-        py_tuple_set_item(reduced, 0, cls)
-        py_tuple_set_item(reduced, 1, args)
-        py_tuple_set_item(reduced, 2, state)
-    elif ptr_is_null(reduced) == 0:
-        py_decref(reduced)
-        reduced = null()
-    if ptr_is_null(args) == 0:
-        py_decref(args)
-    if ptr_is_null(listed) == 0:
-        py_decref(listed)
-    py_decref(state)
-    return reduced
-
-
-def _pickle_reduction(obj, reduced, cls, memo, records):
-    """The copy that stands for ``obj`` in a pickle: an empty instance whose
-    record holds a copy of the reduction, the items of its iterators in lists."""
-    out = py_instance_new(cls)
-    if ptr_is_null(out) != 0:
-        return null()
-    count: int = py_tuple_len(reduced)
-    kept = null()
-    if _memo_set(memo, obj, out) == 0:
-        kept = py_tuple_new(count)
-    failed: int = -1 if ptr_is_null(kept) != 0 else 0
-    index: int = 0
-    while failed == 0 and index < count:
-        item = _reduction_item(reduced, index, memo, 1 if index == 1 or index == 2 else 0)
-        if ptr_is_null(item) == 0 and index >= 3 and _is_none(item) == 0:
-            source = item
-            item = py_list_new(0)
-            if ptr_is_null(item) == 0 and _add_items(item, source, memo, 1, 0) != 0:
-                failed = -1
-            py_decref(source)
-        if ptr_is_null(item) != 0:
-            failed = -1
-        else:
-            py_tuple_set_item(kept, index, item)
-            py_decref(item)
-        index = index + 1
-    if failed == 0:
-        failed = _pickle_keep(records, out, kept, global_load_ptr("py_None"))
-    if ptr_is_null(kept) == 0:
-        py_decref(kept)
-    if failed != 0:
-        py_decref(out)
-        return null()
-    return out
-
-
-def _pickle_own_reduction(obj, cls, memo, records):
-    """What stands in a pickle for ``obj``, whose class defines a reduction."""
-    reduced = _reduction(obj)
-    if ptr_is_null(reduced) != 0:
-        return null()
-    if _is_heap_obj(reduced) != 0 and _type_of(reduced) == PY_TYPE_STR:
-        py_decref(reduced)
-        py_incref(obj)
-        return obj
-    out = null()
-    if _check_reduction(reduced) == 0:
-        out = _pickle_reduction(obj, reduced, cls, memo, records)
-    py_decref(reduced)
-    return out
-
-
-def _saved_state(obj):
-    """NEW ``obj.__getstate__()``; an exception's state is its ``__dict__``."""
-    if _is_exception_instance(obj) != 0:
-        return py_obj_vars(obj)
-    return _call_without_arguments(obj, cstr("__getstate__"))
-
-
-def _pickle_state(obj, out, memo, records) -> int:
-    """Keep a copy of the state of ``obj`` in the record of ``out``; -1 on
-    failure."""
-    source = _saved_state(obj)
-    if ptr_is_null(source) != 0:
-        return -1
-    state = _copy_object_deep(source, memo)
-    py_decref(source)
-    if ptr_is_null(state) != 0:
-        return -1
-    failed: int = _pickle_keep(records, out, global_load_ptr("py_None"), state)
-    py_decref(state)
-    return failed
-
-
-def _unpickle_state(record, out, memo) -> int:
-    """Give ``out`` a copy of the state in ``record``; -1 on failure."""
-    state = _reduction_item(record, 2, memo, 1)
-    if ptr_is_null(state) != 0:
-        return -1
-    failed: int = 0
-    if _is_none(state) == 0:
-        failed = _apply_state(out, state)
-    py_decref(state)
-    return failed
 
 
 def _defines_reduction(obj) -> int:
@@ -1160,12 +969,10 @@ def _copy_set_instance(obj, items, cls, memo, deep: int):
     return out
 
 
-def _copy_held_items(obj, out, memo, deep: int, records) -> int:
+def _copy_held_items(obj, out, memo, deep: int) -> int:
     """Give ``out`` the items of a dict or list subclass instance ``obj``, as
     copy._reconstruct does: through ``out[key] = value`` or ``out.append``
-    where a class of the program defines them. pickle.dumps only asks the
-    class for the items; pickle.loads stores them, a list's through
-    ``out.extend``. -1 on failure."""
+    where a class of the program defines them. -1 on failure."""
     source = py_dict_payload(obj)
     pairs: int = 1
     if ptr_is_null(source) != 0:
@@ -1173,32 +980,16 @@ def _copy_held_items(obj, out, memo, deep: int, records) -> int:
         pairs = 0
     if ptr_is_null(source) != 0:
         return 0
-    loading: int = _pickle_is_loading(records)
-    if loading != 0 and pairs == 0:
-        if py_list_len(source) == 0:
-            return 0
-        listed = _copy_list(source, memo, 1)
-        if ptr_is_null(listed) != 0:
-            return -1
-        failed: int = _call_method_with(out, cstr("extend"), listed)
-        py_decref(listed)
-        return failed
-    target = out
-    if ptr_is_null(records) == 0 and loading == 0:
-        target = py_list_payload(out) if pairs == 0 else py_dict_payload(out)
     if py_class_keeps_builtin_items(_instance_class(obj), pairs) != 0:
         if pairs != 0:
             return _fill_dict(py_dict_payload(out), source, memo, deep)
         return _fill_list(py_list_payload(out), source, memo, deep)
     if pairs == 0:
-        return _add_items(target, obj, memo, deep, 0)
-    if loading != 0:
-        items = _call_without_arguments(source, cstr("items"))
-    else:
-        items = _call_without_arguments(obj, cstr("items"))
+        return _add_items(out, obj, memo, deep, 0)
+    items = _call_without_arguments(obj, cstr("items"))
     if ptr_is_null(items) != 0:
         return -1
-    failed = _add_items(target, items, memo, deep, 1)
+    failed: int = _add_items(out, items, memo, deep, 1)
     py_decref(items)
     return failed
 
@@ -1219,8 +1010,12 @@ def _call_without_arguments(obj, name):
 
 def _copy_saved_state(obj, out, memo, deep: int) -> int:
     """Give ``out`` the state ``obj.__getstate__()`` returns, through its
-    ``__setstate__`` if it has one. -1 on failure."""
-    state = _saved_state(obj)
+    ``__setstate__`` if it has one. An exception's state is its ``__dict__``.
+    -1 on failure."""
+    if _is_exception_instance(obj) != 0:
+        state = py_obj_vars(obj)
+    else:
+        state = _call_without_arguments(obj, cstr("__getstate__"))
     if deep != 0 and ptr_is_null(state) == 0:
         source = state
         state = _copy_object_deep(source, memo)
@@ -1244,50 +1039,19 @@ def _copy_instance(obj, memo, deep: int):
         copy_method = _lookup_method(obj, cstr("__copy__"))
         if ptr_is_null(copy_method) == 0:
             return _call_unary(copy_method, obj)
-        return _copy_instance_parts(obj, cls, memo, 0, null(), null())
-    records = _pickle_records(memo)
-    if ptr_is_null(records) != 0:
-        # pickle asks for the reduction and never for __deepcopy__.
+    else:
         deepcopy_method = _lookup_method(obj, cstr("__deepcopy__"))
-        if ptr_is_null(deepcopy_method) != 0:
-            return _copy_instance_parts(obj, cls, memo, 1, null(), null())
-        copied = _call_binary(deepcopy_method, obj, memo)
-        if ptr_is_null(copied) == 0 and ptr_eq(copied, obj) == 0:
-            if _memo_set(memo, obj, copied) != 0:
-                py_decref(copied)
-                return null()
-        return copied
-    record = null()
-    if _pickle_is_loading(records) != 0:
-        record = _pickle_record(records, obj)
-    out = null()
-    if py_err_occurred() == 0:
-        out = _copy_instance_parts(obj, cls, memo, 1, records, record)
-    if ptr_is_null(record) == 0:
-        py_decref(record)
-    py_decref(records)
-    return out
-
-
-def _copy_instance_parts(obj, cls, memo, deep: int, records, record):
-    """Copy ``obj``, an instance of ``cls`` without a copy method of its own.
-    ``records`` holds the records of a pickle, NULL for a plain copy, and
-    ``record`` the one of ``obj`` when pickle.loads meets an object with one."""
-    loading: int = _pickle_is_loading(records)
-    dumping: int = 0
-    if ptr_is_null(records) == 0 and loading == 0:
-        dumping = 1
-    if ptr_is_null(record) == 0:
-        reduced = py_tuple_get(record, 1)
-        if _is_tuple(reduced) != 0:
-            out = _reconstruct(obj, reduced, memo, 1, 1)
-            py_decref(reduced)
-            return out
-        py_decref(reduced)
-    if _defines_reduction(obj) != 0:
-        if dumping != 0:
-            return _pickle_own_reduction(obj, cls, memo, records)
+        if ptr_is_null(deepcopy_method) == 0:
+            copied = _call_binary(deepcopy_method, obj, memo)
+            if ptr_is_null(copied) == 0 and ptr_eq(copied, obj) == 0:
+                if _memo_set(memo, obj, copied) != 0:
+                    py_decref(copied)
+                    return null()
+            return copied
+    if _has_registered_reducer(obj) != 0:
         return _copy_by_reduction(obj, memo, deep)
+    if py_err_occurred() != 0:
+        return null()
     if _is_exception_instance(obj) != 0:
         out = _copy_exception_new(obj, cls, memo, deep)
         if ptr_is_null(out) != 0:
@@ -1295,14 +1059,9 @@ def _copy_instance_parts(obj, cls, memo, deep: int, records, record):
         if _copy_exception_members(obj, out, memo, deep) != 0:
             py_decref(out)
             return null()
+    elif _defines_reduction(obj) != 0:
+        return _copy_by_reduction(obj, memo, deep)
     elif ptr_is_null(py_set_payload(obj)) == 0:
-        if dumping != 0:
-            reduced = _set_reduction(obj, py_set_payload(obj), cls)
-            if ptr_is_null(reduced) != 0:
-                return null()
-            out = _pickle_reduction(obj, reduced, cls, memo, records)
-            py_decref(reduced)
-            return out
         out = _copy_set_instance(obj, py_set_payload(obj), cls, memo, deep)
         if ptr_is_null(out) != 0:
             return null()
@@ -1311,37 +1070,22 @@ def _copy_instance_parts(obj, cls, memo, deep: int, records, record):
         if ptr_is_null(out) != 0:
             return null()
         py_instance_copy_builtin_payload(obj, out)
-    failed: int = 0
-    if deep != 0:
-        failed = _memo_set(memo, obj, out)
-    if failed == 0 and loading != 0:
-        # pickle.loads stores the items before the state.
-        failed = _copy_held_items(obj, out, memo, deep, records)
-    if failed == 0:
-        if ptr_is_null(record) == 0:
-            failed = _unpickle_state(record, out, memo)
-        elif _has_own_state(obj) == 0:
-            failed = _copy_stored_state(obj, out, cls, memo, deep)
-        elif dumping != 0:
-            failed = _pickle_state(obj, out, memo, records)
-        else:
-            failed = _copy_saved_state(obj, out, memo, deep)
-    if failed == 0 and loading == 0:
-        failed = _copy_held_items(obj, out, memo, deep, records)
-    if failed != 0:
+    if deep != 0 and _memo_set(memo, obj, out) != 0:
+        py_decref(out)
+        return null()
+    own_state: int = 0
+    if ptr_is_null(_lookup_method(obj, cstr("__setstate__"))) == 0:
+        own_state = 1
+    elif ptr_is_null(_lookup_method(obj, cstr("__getstate__"))) == 0 and _is_exception_instance(obj) == 0:
+        own_state = 1
+    if own_state != 0:
+        failed: int = _copy_saved_state(obj, out, memo, deep)
+    else:
+        failed = _copy_stored_state(obj, out, cls, memo, deep)
+    if failed != 0 or _copy_held_items(obj, out, memo, deep) != 0:
         py_decref(out)
         return null()
     return out
-
-
-def _has_own_state(obj) -> int:
-    """Whether a class of the program defines the state of ``obj``, through
-    ``__setstate__`` or ``__getstate__``."""
-    if ptr_is_null(_lookup_method(obj, cstr("__setstate__"))) == 0:
-        return 1
-    if ptr_is_null(_lookup_method(obj, cstr("__getstate__"))) == 0 and _is_exception_instance(obj) == 0:
-        return 1
-    return 0
 
 
 def _copy_stored_state(obj, out, cls, memo, deep: int) -> int:
@@ -1485,156 +1229,3 @@ def py_copy_deepcopy_memo(obj, memo):
         py_raise_owned(py_exc_new(3, cstr("deepcopy memo must be a dict")))
         return null()
     return _copy_object_deep(obj, memo)
-
-
-def _pickle_memo(records):
-    """NEW memo of the pickle whose records are ``records``, or NULL."""
-    memo = py_dict_new()
-    if ptr_is_null(memo) != 0:
-        return null()
-    py_dict_set(memo, global_load_ptr("py_None"), records)
-    if py_err_occurred() != 0:
-        py_decref(memo)
-        return null()
-    return memo
-
-
-def _pickle_clone_payload(obj):
-    """NEW tuple of a copy of ``obj`` and the records that go with it."""
-    records = py_dict_new()
-    if ptr_is_null(records) != 0:
-        return null()
-    memo = _pickle_memo(records)
-    copied = null()
-    if ptr_is_null(memo) == 0:
-        copied = _copy_object_deep(obj, memo)
-        py_decref(memo)
-    payload = null()
-    if ptr_is_null(copied) == 0:
-        none = global_load_ptr("py_None")
-        py_dict_set(records, none, none)
-        if py_err_occurred() == 0:
-            payload = py_tuple_new(2)
-        if ptr_is_null(payload) == 0:
-            py_tuple_set_item(payload, 0, copied)
-            py_tuple_set_item(payload, 1, records)
-        py_decref(copied)
-    py_decref(records)
-    return payload
-
-
-def _pickle_store_payload(payload) -> int:
-    if ptr_is_null(payload) != 0:
-        return 0
-    node = malloc(24)
-    if ptr_is_null(node) != 0:
-        return 0
-    identifier: int = load_i64(global_addr("pcc_pickle_next_id"), 0)
-    store_i64(global_addr("pcc_pickle_next_id"), 0, identifier + 1)
-    store_i64(node, 0, identifier)
-    store_ptr(node, 8, payload)
-    py_incref(payload)
-    store_ptr(node, 16, global_load_ptr("pcc_pickle_entries"))
-    global_store_ptr("pcc_pickle_entries", node)
-    return identifier
-
-
-def _pickle_find_payload(identifier: int):
-    node = global_load_ptr("pcc_pickle_entries")
-    while ptr_is_null(node) == 0:
-        if load_i64(node, 0) == identifier:
-            return node
-        node = load_ptr(node, 16)
-    return null()
-
-
-def _write_decimal(buffer, value: int) -> int:
-    reverse = stack_alloc(32)
-    if value <= 0:
-        store_i8(buffer, 0, 48)
-        return 1
-    n: int = 0
-    while value > 0 and n < 32:
-        digit: int = value % 10
-        store_i8(reverse, n, 48 + digit)
-        n = n + 1
-        value = value // 10
-    i: int = 0
-    while i < n:
-        store_i8(buffer, i, load_i8(reverse, n - 1 - i))
-        i = i + 1
-    return n
-
-
-@c_abi_export("py_pickle_dumps")
-def py_pickle_dumps(obj, protocol):
-    payload = _pickle_clone_payload(obj)
-    if ptr_is_null(payload) != 0:
-        return null()
-    identifier: int = _pickle_store_payload(payload)
-    py_decref(payload)
-    if identifier == 0:
-        py_raise_owned(py_exc_new(7, cstr("pickle registry allocation failed")))
-        return null()
-    buffer = stack_alloc(80)
-    memcpy(buffer, cstr("PCCPICKLE:"), 10)
-    digits: int = _write_decimal(ptr_add(buffer, 10), identifier)
-    return py_bytes_new(buffer, 10 + digits)
-
-
-def _pickle_parse_id(data, id_out) -> int:
-    if ptr_is_null(data) != 0 or ptr_is_null(id_out) != 0 or _is_heap_obj(data) == 0:
-        return -1
-    tag: int = _type_of(data)
-    text = null()
-    length: int = 0
-    if tag == PY_TYPE_BYTES:
-        text = ptr_add(data, 24)
-        length = py_bytes_len(data)
-    elif tag == PY_TYPE_STR:
-        text = py_str_utf8(data)
-        length = py_str_byte_len(data)
-    else:
-        return -1
-    if length <= 10:
-        return -1
-    prefix = cstr("PCCPICKLE:")
-    i: int = 0
-    while i < 10:
-        if (load_i8(text, i) & 255) != (load_i8(prefix, i) & 255):
-            return -1
-        i = i + 1
-    identifier: int = 0
-    i = 10
-    while i < length:
-        ch: int = load_i8(text, i) & 255
-        if ch < 48 or ch > 57:
-            return -1
-        identifier = identifier * 10 + ch - 48
-        i = i + 1
-    store_i64(id_out, 0, identifier)
-    return 0
-
-
-@c_abi_export("py_pickle_loads")
-def py_pickle_loads(data):
-    id_out = stack_alloc(8)
-    store_i64(id_out, 0, 0)
-    if _pickle_parse_id(data, id_out) != 0:
-        py_raise_owned(py_exc_new(2, cstr("unsupported pickle payload")))
-        return null()
-    node = _pickle_find_payload(load_i64(id_out, 0))
-    if ptr_is_null(node) != 0 or ptr_is_null(load_ptr(node, 8)) != 0:
-        py_raise_owned(py_exc_new(2, cstr("unknown pickle payload")))
-        return null()
-    payload = load_ptr(node, 8)
-    records = py_tuple_get(payload, 1)
-    memo = _pickle_memo(records)
-    py_decref(records)
-    if ptr_is_null(memo) != 0:
-        return null()
-    copied = py_tuple_get(payload, 0)
-    result = _copy_object_deep(copied, memo)
-    py_decref(copied)
-    py_decref(memo)
-    return result

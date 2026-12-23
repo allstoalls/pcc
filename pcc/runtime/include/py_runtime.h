@@ -1173,8 +1173,6 @@ PyObject *py_json_dumps(PyObject *obj);
 PyObject *py_json_dumps_ex(PyObject *obj, int64_t sort_keys);
 PyObject *py_copy_copy(PyObject *o);
 PyObject *py_copy_deepcopy(PyObject *o);
-PyObject *py_pickle_dumps(PyObject *o, PyObject *protocol);
-PyObject *py_pickle_loads(PyObject *data);
 PyObject *py_os_urandom(PyObject *n);
 
 /* ---- List -------------------------------------------------------------- */
@@ -1532,6 +1530,10 @@ int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,
                                            void *init_fn);
+/* Make the program's module, whose namespace is named storage,
+ * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
+int64_t   py_main_module_publish(const char *storage);
+PyObject *py_main_module(void);
 PyObject *py_compiled_module_import_by_name(const char *module_name);
 /* Run the guarded top-init of each '.'-prefix parent package of module_name
  * (CPython imports parents before the child; in-progress parents return

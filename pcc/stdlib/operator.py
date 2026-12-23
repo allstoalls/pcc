@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import sys as _native_sys
-from builtins import abs as _abs
 
 from pcc.extern import c_obj, c_ptr, extern
 
 _index_c: "extern" = extern("py_obj_index", (c_ptr,), c_obj)
+_abs_c: "extern" = extern("py_obj_abs", (c_ptr,), c_obj)
 
 
 def lt(a, b, /): return a < b
@@ -23,7 +23,14 @@ def is_not(a, b, /): return a is not b
 def is_none(a, /): return a is None
 def is_not_none(a, /): return a is not None
 
-def abs(a, /): return _abs(a)
+def abs(a, /):
+    # Importing the builtin would bring in the builtins module, and with it
+    # the parser that eval() needs.
+    if _native_sys.implementation.name != "pcc":
+        import operator as host_operator
+
+        return host_operator.abs(a)
+    return _abs_c(a)
 def add(a, b, /): return a + b
 def and_(a, b, /): return a & b
 def floordiv(a, b, /): return a // b

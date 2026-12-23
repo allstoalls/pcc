@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from pcc.stdlib import copy
 from pcc.stdlib import pickle
 
@@ -34,14 +36,26 @@ def test_pickle_dump_load_file_like():
     class File:
         def __init__(self):
             self.data = b""
+            self.at = 0
         def write(self, data):
             self.data += data
-        def read(self):
-            return self.data
+        def read(self, size):
+            self.at += size
+            return self.data[self.at - size : self.at]
+        def readline(self):
+            return self.read(self.data.index(b"\n", self.at) + 1 - self.at)
 
-    f = File()
-    pickle.dump({"x": 1}, f)
-    assert pickle.load(f) == {"x": 1}
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        f = File()
+        pickle.dump({"x": 1}, f, protocol)
+        assert pickle.load(f) == {"x": 1}
+
+    class Unreadable:
+        def read(self, size):
+            return b""
+
+    with pytest.raises(TypeError, match="'read' and 'readline' attributes"):
+        pickle.load(Unreadable())
 
 
 def test_copy_user_object_and_deepcopy_cycle():

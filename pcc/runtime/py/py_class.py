@@ -6854,6 +6854,30 @@ def _object_sizeof_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _reduction_call(name, slots, count: int) -> c_ptr:
+    """NEW result of ``name`` in the _pcc_reduce module with the first
+    ``count`` objects of ``slots``. NULL without an exception when the program
+    does not hold the module."""
+    module = py_compiled_module_import_by_name(cstr("_pcc_reduce"))
+    if ptr_is_null(module) != 0:
+        return null()
+    function = py_obj_getattr(module, name)
+    py_decref(module)
+    if ptr_is_null(function) != 0:
+        return null()
+    result = null()
+    args = py_tuple_new(count)
+    if ptr_is_null(args) == 0:
+        index: int = 0
+        while index < count:
+            py_tuple_set_item(args, index, load_ptr(slots, index * C_POINTER_SIZE))
+            index = index + 1
+        result = py_obj_call(function, args, null())
+        py_decref(args)
+    py_decref(function)
+    return result
+
+
 def _slot_state(receiver, cls):
     """A NEW dict of the bound ``__slots__`` of an instance, those of the most
     derived class first, as copyreg._slotnames lists them; NULL when none is
@@ -6956,8 +6980,30 @@ def _object_gap_entry(args, name, why):
     return _super_raise_message(11, parts, 3)
 
 
+def _object_reduction(args, slots, protocol, label) -> c_ptr:
+    """NEW reduction of the receiver in ``slots`` for the owned ``protocol``,
+    which it releases."""
+    if ptr_is_null(protocol) != 0:
+        return null()
+    operands = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(operands, 0, load_ptr(slots, 0))
+    store_ptr(operands, C_POINTER_SIZE, protocol)
+    result = _reduction_call(cstr("object_reduce"), operands, 2)
+    py_decref(protocol)
+    if ptr_is_null(result) != 0 and py_err_occurred() == 0:
+        return _object_gap_entry(args, label, cstr("it needs pickle"))
+    return result
+
+
 def _object_reduce_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    return _object_gap_entry(args, cstr("object.__reduce__()"), cstr("it needs copyreg"))
+    """object.__reduce__(): the reduction of protocol 0."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _object_call_check(slots, cstr("__reduce__"), 1, 0) == 0:
+        result = _object_reduction(args, slots, py_int_from_i64(0), cstr("object.__reduce__()"))
+    _object_call_release(slots)
+    return result
 
 
 def _object_overrides_reduce(receiver) -> int:
@@ -6982,11 +7028,12 @@ def _object_overrides_reduce(receiver) -> int:
 
 def _object_reduce_ex_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     """object.__reduce_ex__(protocol): the ``__reduce__`` of a type that has
-    its own. An object of a C type without one cannot be pickled."""
+    its own, else the reduction of _pcc_reduce. An object of a C type without
+    a reduction cannot be pickled."""
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
     result = null()
-    if _object_call_check(slots, cstr("__reduce_ex__"), 0, 1) == 0:
+    if _object_call_check(slots, cstr("__reduce_ex__"), 1, 1) == 0:
         receiver = load_ptr(slots, 0)
         overridden: int = _object_overrides_reduce(receiver)
         if overridden > 0:
@@ -7002,7 +7049,7 @@ def _object_reduce_ex_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             _object_type_error(cstr("cannot pickle '"), load_ptr(pcc_capi_cext_type_for_object(receiver), 32),
                                cstr("' object"))
         elif overridden == 0:
-            result = _object_gap_entry(args, cstr("object.__reduce_ex__()"), cstr("it needs copyreg"))
+            result = _object_reduction(args, slots, _object_call_arg(slots, 0), cstr("object.__reduce_ex__()"))
     _object_call_release(slots)
     return result
 

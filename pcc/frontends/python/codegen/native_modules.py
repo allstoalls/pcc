@@ -438,13 +438,6 @@ class NativeModuleAliasMixin:
         if (
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
-            and self._native_builtin_module_for_name(expr.obj.ident) == "pickle"
-            and expr.name in ("dumps", "loads")
-        ):
-            return "pickle." + expr.name
-        if (
-            isinstance(expr, Attr)
-            and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "traceback"
             and expr.name in ("format_exc", "print_exc")
         ):
@@ -562,13 +555,8 @@ class NativeModuleAliasMixin:
             return self._emit_native_os_urandom_call(args, kwargs)
         if builtin_value == "textwrap.dedent":
             return self._emit_native_textwrap_dedent_call(args, kwargs, expr)
-        if builtin_value in (
-            "copy.copy",
-            "copy.deepcopy",
-            "pickle.dumps",
-            "pickle.loads",
-        ):
-            return self._emit_native_copy_pickle_call(
+        if builtin_value in ("copy.copy", "copy.deepcopy"):
+            return self._emit_native_copy_call(
                 builtin_value,
                 args,
                 kwargs,
@@ -631,15 +619,8 @@ class NativeModuleAliasMixin:
         if module_name == "os" and attr.name == "urandom":
             return self._emit_native_os_urandom_call(expr.args, expr.kwargs)
         if module_name == "copy" and attr.name in ("copy", "deepcopy"):
-            return self._emit_native_copy_pickle_call(
+            return self._emit_native_copy_call(
                 "copy." + attr.name,
-                expr.args,
-                expr.kwargs,
-                expr,
-            )
-        if module_name == "pickle" and attr.name in ("dumps", "loads"):
-            return self._emit_native_copy_pickle_call(
-                "pickle." + attr.name,
                 expr.args,
                 expr.kwargs,
                 expr,
@@ -877,7 +858,7 @@ class NativeModuleAliasMixin:
         self._emit_post_call_err_check(getattr(args[0], "span", None))
         return result
 
-    def _emit_native_copy_pickle_call(
+    def _emit_native_copy_call(
         self,
         kind: str,
         args: tuple[Expr, ...],
@@ -900,15 +881,6 @@ class NativeModuleAliasMixin:
             return self._emit_owned_unary_runtime_call(expr, "py_copy_copy")
         if kind == "copy.deepcopy" and len(args) == 1:
             return self._emit_owned_unary_runtime_call(expr, "py_copy_deepcopy")
-        if kind == "pickle.dumps" and 1 <= len(args) <= 2:
-            # Owned operands and the NEW result published before cleanup, as
-            # copy.copy: ``"".join(pickle.loads(pickle.dumps(it, proto)))``.
-            protocol = args[1] if len(args) == 2 else NoneLit(span=expr.span, ty=NoneType(name="None"))
-            return self._emit_owned_operand_runtime_call(
-                expr, "py_pickle_dumps", 2, operand_exprs=(args[0], protocol),
-            )
-        if kind == "pickle.loads" and len(args) == 1:
-            return self._emit_owned_unary_runtime_call(expr, "py_pickle_loads")
         return None
 
     def _emit_native_time_call(
@@ -1262,10 +1234,6 @@ class NativeModuleAliasMixin:
             return all(
                 attr_name in ("copy", "deepcopy") for attr_name, _as_name in stmt.names
             )
-        if import_module == "pickle":
-            return all(
-                attr_name in ("dumps", "loads") for attr_name, _as_name in stmt.names
-            )
         if import_module == "threading":
             return all(
                 attr_name
@@ -1545,12 +1513,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "copy." + attr_name,
-                )
-                continue
-            if attr_name in ("dumps", "loads") and import_module == "pickle":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "pickle." + attr_name,
                 )
                 continue
             if (

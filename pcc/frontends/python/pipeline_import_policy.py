@@ -265,7 +265,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "weakref",
         "copy",
         "functools",
-        "pickle",
         "threading",
         "pcc.virtual_thread",
         "pcc",
@@ -307,10 +306,6 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # ``shlex``: intrinsic dispatch owns the narrow split call, while quote,
     # join and imported callable values belong to the existing source provider.
     # Worker command construction needs those values in the native closure.
-    # ``pickle``: as for json, builtin dispatch owns dumps/loads while
-    # ``HIGHEST_PROTOCOL``, ``DEFAULT_PROTOCOL`` and the error classes are
-    # values of the compiled provider; ``range(pickle.HIGHEST_PROTOCOL + 1)``
-    # stubbed its whole function in the native pipeline.
     # ``weakref``: builtin dispatch owns ref/proxy and the no-argument weak
     # dictionaries; ``WeakSet`` is CPython's pure-Python ``_weakrefset``
     # class compiled from the provider. ``c_gnu_attributes`` keeps one, so a
@@ -336,7 +331,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # ``for f in (copy.copy, copy.deepcopy)``, ``copy.replace`` and
     # ``copy.Error`` are the provider's.
     {"builtins", "copy", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "json", "math", "time", "shlex", "pickle", "weakref", "shutil", "inspect", "sys"}
+     "json", "math", "time", "shlex", "weakref", "shutil", "inspect", "sys"}
 )
 
 
@@ -371,11 +366,8 @@ _SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
     """Whether builtin dispatch lowers ``module.attribute(...)`` although the
-    module also has a compiled provider binding. pickle's provider keeps a
-    host-CPython fallback for dumps/loads whose flattened format cannot nest
-    (``[1, (2, 3.5)]`` came back as ``[1, (2,), 3.5]``); a provider's other
-    values, and functools.partial, belong to the provider. The weakref
-    runtime owns true weak references; its provider holds only WeakSet.
+    module also has a compiled provider binding. The weakref runtime owns
+    true weak references; its provider holds only WeakSet.
     shutil's runtime owns rmtree and which: the provider's own definitions
     of them only route a first-class use back to that dispatch, so a call
     reaching them would recurse."""
@@ -383,7 +375,7 @@ def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
         return attribute in _WEAKREF_DISPATCH_OWNED
     if module_name == "shutil":
         return attribute in _SHUTIL_DISPATCH_OWNED
-    return module_name == "pickle" and attribute in ("dumps", "loads")
+    return False
 
 
 def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:

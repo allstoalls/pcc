@@ -3,7 +3,7 @@
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    C_POINTER_SIZE, PY_TYPE_STR,
+    C_POINTER_SIZE, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PY_TYPE_STR,
     PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
 )
 
@@ -59,6 +59,9 @@ py_obj_getitem_i64 = extern("py_obj_getitem_i64", (c_ptr, c_int64), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_sys_stream_set = extern("py_sys_stream_set", (c_int64, c_ptr), c_void)
+pcc_runtime_module_class = extern("pcc_runtime_module_class", (), c_ptr)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -687,10 +690,54 @@ def py_module_attrs_dict(module_name, create: int):
     return _module_find(module_name)
 
 
+def _sys_stream_number(module_name, attr_name) -> int:
+    """0, 1 or 2 for sys.stdin, sys.stdout and sys.stderr, else -1."""
+    if ptr_is_null(module_name) or strcmp(module_name, cstr("sys")) != 0:
+        return -1
+    if strcmp(attr_name, cstr("stdin")) == 0:
+        return 0
+    if strcmp(attr_name, cstr("stdout")) == 0:
+        return 1
+    if strcmp(attr_name, cstr("stderr")) == 0:
+        return 2
+    return -1
+
+
+def _sys_stream_assign(stream: int, value) -> int:
+    # The runtime's own reads and writes follow the name too. It stores the
+    # new value back into the module's namespace.
+    py_sys_stream_set(stream, value)
+    if py_err_occurred() != 0:
+        return -1
+    return 0
+
+
+@c_abi_export("py_module_object_stream")
+def py_module_object_stream(module, attr_name) -> int:
+    """0, 1 or 2 when ``attr_name`` of the instance ``module`` is sys.stdin,
+    sys.stdout or sys.stderr, else -1."""
+    stream: int = _sys_stream_number(cstr("sys"), attr_name)
+    if stream < 0 or not ptr_eq(pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET)), pcc_runtime_module_class()):
+        return -1
+    namespace = py_module_attrs_dict(cstr("sys"), 0)
+    if ptr_is_null(namespace) or not ptr_eq(pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_FIELDS_OFFSET)), namespace):
+        return -1
+    return stream
+
+
 @c_abi_export("py_module_attr_set")
 def py_module_attr_set(module_name, attr_name, value) -> int:
     if ptr_is_null(attr_name) or ptr_is_null(value):
         return -1
+    stream: int = _sys_stream_number(module_name, attr_name)
+    if stream >= 0 and not ptr_is_null(_module_ensure(module_name)):
+        return _sys_stream_assign(stream, value)
+    return py_module_attr_store(module_name, attr_name, value)
+
+
+@c_abi_export("py_module_attr_store")
+def py_module_attr_store(module_name, attr_name, value) -> int:
+    """Set an entry of a module's namespace, and only that."""
     attrs = _module_ensure(module_name)
     if ptr_is_null(attrs):
         return -1
@@ -855,6 +902,15 @@ def py_module_attr_value_or_default(slot, default_value):
 def py_module_attr_del(module_name, attr_name) -> int:
     if ptr_is_null(attr_name):
         return -1
+    stream: int = _sys_stream_number(module_name, attr_name)
+    if stream >= 0:
+        return _sys_stream_assign(stream, null())
+    return py_module_attr_remove(module_name, attr_name)
+
+
+@c_abi_export("py_module_attr_remove")
+def py_module_attr_remove(module_name, attr_name) -> int:
+    """Remove an entry of a module's namespace, and only that."""
     attrs = _module_find(module_name)
     if ptr_is_null(attrs):
         return -1

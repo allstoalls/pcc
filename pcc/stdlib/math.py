@@ -13,7 +13,7 @@ own algorithms (Modules/mathmodule.c) in Python.
 
 from __future__ import annotations
 
-from pcc.extern import extern, c_double, c_int, c_int64, c_obj, c_ptr
+from pcc.extern import extern, c_double, c_int, c_int64, c_obj, c_ptr, c_str
 from pcc.unsafe import f64_bits, load_i32, stack_alloc
 
 # Owned binary64 routines (pcc/runtime/py/freestanding_libc_numeric.py).
@@ -52,6 +52,9 @@ ldexp_c: "extern" = extern("ldexp", (c_double, c_int), c_double)
 frexp_c: "extern" = extern("frexp", (c_double, c_ptr), c_double)
 float_from_bits_c: "extern" = extern("pcc_numeric_float_from_bits", (c_int64,), c_double)
 index_c: "extern" = extern("py_obj_index", (c_ptr,), c_obj)
+_real_c: "extern" = extern("py_real_number", (c_ptr,), c_obj)
+# Raises TypeError with the type's full name, as CPython writes it.
+_type_error_c: "extern" = extern("py_raise_type_named_error", (c_str, c_obj, c_str), c_obj)
 
 
 # Constants (IEEE 754 double). The values are the same libm constants
@@ -75,12 +78,7 @@ def _real(x) -> float:
         return x
     if kind is int or kind is bool:
         return float(x)
-    if isinstance(x, float):
-        # A float subclass converts by its value, not its __float__.
-        return float.__float__(x)
-    if hasattr(kind, "__float__") or hasattr(kind, "__index__"):
-        return float(x)
-    raise TypeError("must be real number, not " + kind.__name__)
+    return float(_real_c(x))
 
 
 def _index(x):
@@ -345,7 +343,7 @@ def trunc(x, /):
     kind = type(x)
     if hasattr(kind, "__trunc__"):
         return kind.__trunc__(x)
-    raise TypeError("type " + kind.__name__ + " doesn't define __trunc__ method")
+    return _type_error_c("type ", x, " doesn't define __trunc__ method")
 
 
 def modf(x, /) -> tuple[float, float]:

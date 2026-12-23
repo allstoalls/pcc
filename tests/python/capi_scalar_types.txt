@@ -20,6 +20,26 @@ False (9, 4) 0x1.2000000000000p+1 2.25 2.25 0.0 3.25 -2.25 2.25 2.250
 Double.add(scalarprobe.Double, int) Double.add(float, scalarprobe.Double) Double.add(int, scalarprobe.Double)
 (2.25+1j) complex (-2.25+1j) 2.25j 0.4444444444444444j (-0.9238795325112868-0.38268343236508967j)
 False True True TypeError: '<' not supported between instances of 'complex' and 'scalarprobe.Double'
+abs(scalarprobe.Measure) 1.5 1.224744871391589 TypeError: type scalarprobe.Measure doesn't define __trunc__ method
+text 4 TEXT ['Letters', 'str', 'Measure', 'object']
+TypeError: bad operand type for abs(): 'scalarprobe.Letters'
+ValueError: could not convert string to float: 'text'
+TypeError: must be real number, not scalarprobe.Letters
+TypeError: must be real number, not scalarprobe.Letters
+TypeError: must be real number, not scalarprobe.Letters
+TypeError: type scalarprobe.Letters doesn't define __trunc__ method
+TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
+TypeError: type scalarprobe.Letters doesn't define __round__ method
+TypeError: bad operand type for unary -: 'scalarprobe.Letters'
+TypeError: list indices must be integers or slices, not scalarprobe.Letters
+TypeError: string indices must be integers, not 'scalarprobe.Letters'
+TypeError: tuple indices must be integers or slices, not scalarprobe.Letters
+TypeError: slice indices must be integers or have an __index__ method
+TypeError: unsupported operand type(s) for +: 'int' and 'scalarprobe.Letters'
+TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
+TypeError: must be real number, not scalarprobe.Letters
+TypeError: 'scalarprobe.Letters' object cannot be interpreted as an integer
+TypeError: must be real number, not scalarprobe.Pair TypeError: type scalarprobe.Pair doesn't define __trunc__ method
 (1.5-2j) 1.5 -2.0 (1.5+2j) (1.5-2j) complex
 (2.5-2j) (2.5-2j) (-1.75-6j) (1.5-3j) (0.75-1j) (-1.75-6j) (-1.5+2j) (1.5-2j) 5.0 False True True
 '(1.5-2j)' '(1.5-2j)' '2j'

@@ -590,8 +590,6 @@ def _runtime_signatures_part_15():
     "py_copy_copy": (_PYOBJ, [_PYOBJ], False),
     "py_copy_deepcopy": (_PYOBJ, [_PYOBJ], False),
     "py_copy_deepcopy_memo": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_pickle_dumps": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_pickle_loads": (_PYOBJ, [_PYOBJ], False),
     "py_os_urandom": (_PYOBJ, [_PYOBJ], False),
     # ---- List ------------------------------------------------------
     "py_list_new": (_PYOBJ, [_I64], False),
@@ -872,6 +870,8 @@ def _runtime_signatures_part_20():
     "py_module_attr_get_site": (_PYOBJ, [_PTR, _CSTR, _CSTR], False),
     "py_module_import_star": (_I64, [_CSTR, _PYOBJ], False),
     "py_compiled_module_register_init": (_I64, [_CSTR, _PTR], False),
+    "py_main_module_publish": (_I64, [_CSTR], False),
+    "py_main_module": (_PYOBJ, [], False),
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),

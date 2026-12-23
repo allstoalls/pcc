@@ -437,28 +437,59 @@ def _publish_compiled_module_parent(name, module) -> int:
     return 0
 
 
-def _create_compiled_module_node(name, slots):
+def _create_module_object(storage, name, slots) -> int:
+    """Put a NEW module called ``name`` over the namespace ``storage`` into the
+    creator slot. 0, or -1 with an exception."""
     # Publish each NEW result before the next call can park. Borrowed
     # namespace/class values become explicit references in the same frame.
-    store_ptr(slots, _MI_TEMP * C_POINTER_SIZE, py_module_attrs_dict(name, 1))
+    store_ptr(slots, _MI_TEMP * C_POINTER_SIZE, py_module_attrs_dict(storage, 1))
     py_incref(load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))
     if ptr_is_null(load_ptr(slots, _MI_TEMP * C_POINTER_SIZE)) or py_err_occurred():
-        return null()
+        return -1
     store_ptr(slots, _MI_AUX * C_POINTER_SIZE, pcc_runtime_module_class())
     py_incref(load_ptr(slots, _MI_AUX * C_POINTER_SIZE))
     if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) or py_err_occurred():
-        return null()
+        return -1
     store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_instance_new(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
-        return null()
+        return -1
     pcc_gc_store_ptr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), ptr_add(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), 24), load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))
     py_sys_modules_owner_drop(slots, _MI_AUX)
     store_ptr(slots, _MI_AUX * C_POINTER_SIZE, py_str_new(name, strlen(name)))
     if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) or py_err_occurred():
-        return null()
+        return -1
     if py_instance_setattr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), cstr("__name__"), load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) != 0:
-        return null()
+        return -1
+    return 0
 
+
+@c_abi_export("py_main_module_publish")
+def py_main_module_publish(storage) -> int:
+    """Make the running program's module ``sys.modules["__main__"]``. Its
+    namespace has the name ``storage``. 0, or -1 with an exception."""
+    slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
+    memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
+    pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
+    if _create_module_object(storage, cstr("__main__"), slots) == 0:
+        py_sys_modules_publish(cstr("__main__"), load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
+    py_sys_modules_owner_finish(slots)
+    if py_err_occurred():
+        return -1
+    return 0
+
+
+@c_abi_export("py_main_module")
+def py_main_module():
+    """NEW reference to ``sys.modules["__main__"]``, or NULL with an exception."""
+    module = py_sys_modules_import_cached(cstr("__main__"))
+    if ptr_is_null(module) and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(21, cstr("No module named '__main__'")))
+    return module
+
+
+def _create_compiled_module_node(name, slots):
+    if _create_module_object(name, name, slots) != 0:
+        return null()
     node = malloc(32)
     if ptr_is_null(node):
         return null()

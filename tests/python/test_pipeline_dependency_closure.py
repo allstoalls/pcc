@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 def test_pipeline_dependency_closure_facade_has_single_function_owners():
     from pcc.frontends.python import pipeline
     from pcc.frontends.python import pipeline_dependency_closure as closure
@@ -311,6 +313,25 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
     # The CI build directory sees the enclosing checkout. A package site
     # exposes the same sources without depending on host symlink privileges.
     assert discover(root) == isolated
+
+
+@pytest.mark.parametrize("module", ("operator", "types", "copyreg"))
+def test_small_modules_do_not_bring_in_the_parser(tmp_path, monkeypatch, module):
+    from pcc.frontends.python import pipeline
+
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(tmp_path))
+    (tmp_path / "pyproject.toml").write_text("")
+    entry = tmp_path / "program.py"
+    entry.write_text("import " + module + "\n", encoding="utf-8")
+    paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+        str(entry), "program", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    paths, names = pipeline._prepare_multi_source_compile_closure(
+        paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
+    )
+    assert module in names
+    assert not {"builtins", "_pcc_eval", "re", "os", "functools"} & set(names)
 
 
 def test_stdlib_declarations_preserve_alternate_package_parents(tmp_path):

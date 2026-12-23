@@ -275,6 +275,18 @@ def py_float_to_f64_checked(o) -> float:
     return 0.0
 
 
+@c_abi_export("py_real_number")
+def py_real_number(o):
+    """NEW float with the value CPython's math functions read from ``o``: a
+    float's or int's own, else its type's __float__, then its __index__. NULL
+    with TypeError "must be real number, not T" for any other object, text
+    included, which float() would parse."""
+    value: float = PyFloat_AsDouble(o)
+    if py_err_occurred() != 0:
+        return null()
+    return py_float_from_f64(value)
+
+
 @c_abi_export("py_float_is_integer")
 def py_float_is_integer(o) -> int:
     # float.is_integer(): finite and no fractional part

@@ -333,7 +333,6 @@ class ModuleGlobalLoweringMixin:
                         "gc",
                         "weakref",
                         "copy",
-                        "pickle",
                         "threading",
                         "pcc.virtual_thread",
                         "pcc",

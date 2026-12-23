@@ -121,6 +121,7 @@ def _production_generation():
             self._hoisted_class_capture_params = {}
             self.fail_body = fail_body
             self.class_lowering = SimpleNamespace(
+                classes={},
                 prepare_class_init_outlines=operation("prepare_classes"),
                 declare_class=operation("declare_class"),
                 emit_methods=lambda statement: events.append("class:" + statement.name),

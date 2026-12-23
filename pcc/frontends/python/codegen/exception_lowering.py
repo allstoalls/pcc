@@ -791,7 +791,6 @@ class ExceptionLoweringMixin:
                 "gc",
                 "weakref",
                 "copy",
-                "pickle",
                 "threading",
                 "pcc.virtual_thread",
                 "pcc",

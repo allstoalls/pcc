@@ -166,6 +166,38 @@ static PyTypeObject Complex_Type = {
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
 };
 
+/* A type below str whose second base has numbers. Its tables come from its
+ * first base alone, so it is no number itself. */
+static PyObject *measure_float(PyObject *self)
+{
+    (void)self;
+    return PyFloat_FromDouble(1.5);
+}
+
+static PyObject *measure_absolute(PyObject *self)
+{
+    return PyUnicode_FromFormat("abs(%s)", Py_TYPE(self)->tp_name);
+}
+
+static PyNumberMethods measure_number = {
+    .nb_float = measure_float, .nb_absolute = measure_absolute,
+};
+
+static PyTypeObject Measure_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "scalarprobe.Measure",
+    .tp_basicsize = sizeof(PyObject),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    .tp_new = PyType_GenericNew,
+    .tp_as_number = &measure_number,
+};
+
+static PyTypeObject Letters_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "scalarprobe.Letters",
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+};
+
 static PyObject *rich_compare(PyObject *self, PyObject *args)
 {
     PyObject *left, *right;
@@ -211,7 +243,14 @@ PyMODINIT_FUNC PyInit_scalarprobe(void)
     Double_Type.tp_base = &PyFloat_Type;
     Complex_Type.tp_base = &PyComplex_Type;
     if (PyModule_AddType(made, &Pair_Type) < 0 || PyModule_AddType(made, &Whole_Type) < 0
-        || PyModule_AddType(made, &Double_Type) < 0 || PyModule_AddType(made, &Complex_Type) < 0) {
+        || PyModule_AddType(made, &Double_Type) < 0 || PyModule_AddType(made, &Complex_Type) < 0
+        || PyModule_AddType(made, &Measure_Type) < 0) {
+        Py_DECREF(made);
+        return NULL;
+    }
+    Letters_Type.tp_base = &PyUnicode_Type;
+    Letters_Type.tp_bases = PyTuple_Pack(2, &PyUnicode_Type, &Measure_Type);
+    if (Letters_Type.tp_bases == NULL || PyModule_AddType(made, &Letters_Type) < 0) {
         Py_DECREF(made);
         return NULL;
     }

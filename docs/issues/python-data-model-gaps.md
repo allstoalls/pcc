@@ -50,7 +50,7 @@ A quick map of where pcc currently stands on each data-model area:
 | Context managers (`with`) | focused D4 contract passes, including multi-manager, suppression, `contextmanager`, and `async with` | `async_with_lowering.py`, `tests/python/test_context_manager_full.py` |
 | `async with` | focused contract passes | `async_with_lowering.py`, `tests/python/test_async_await.py`, `tests/python/test_context_manager_full.py` |
 | `__format__` / format-spec mini-language | focused D6 contract passes for builtin specs, user `__format__`, and default rejection | `format_lowering.py`, `py_format.c`, `tests/python/test_format_protocol.py` |
-| `__reduce__` / pickle support | focused D7 contract passes for native pickle/copy round trips | `native_modules.py`, `py_pickle_copy_runtime.py`, `tests/python/test_pickle_copy.py` |
+| `__reduce__` / pickle support | `pickle` is a port of CPython 3.15's module and writes its bytes for protocols 0 to 5 | `pcc/stdlib/pickle.py`, `pcc/stdlib/_pcc_reduce.py`, `tests/python/test_native_pickle_format.py` |
 | `__copy__` / `__deepcopy__` | focused D7 contract covers hooks, unset slots, aliases and cycles | `py_class.py`, `py_pickle_copy_runtime.py`, `tests/python/test_pickle_copy.py` |
 | `importlib.import_module` dynamic | focused D8 contract passes for known native modules and module exports without libpython | `native_modules.py`, `pipeline.py`, `tests/python/test_dynamic_import.py` |
 | `inspect.signature` / introspection | focused D8 contract passes for local user functions, getsource, getmro, isfunction/isclass/ismethod | `native_modules.py`, `tests/python/test_inspect_protocol.py` |
@@ -371,9 +371,8 @@ helper to invoke `__format__`.
 Scope:
 - `__reduce__` / `__reduce_ex__` / `__getstate__` / `__setstate__`
   protocol on user classes.
-- Native dispatch for `pickle.dumps` / `pickle.loads` of basic
-  types (int / str / list / dict / tuple / set / user class via
-  `__reduce__`). Or recursive-stdlib closure compile of `pickle.py`.
+- `pickle` as an ordinary compiled module that reads and writes
+  CPython's wire format.
 - `copy.copy` / `copy.deepcopy` likewise.
 
 Acceptance:
@@ -386,10 +385,9 @@ Acceptance:
   preserve an explicitly stored `None`. A deep copy also preserves shared
   children and redirects a self-reference to the new object.
 
-Risk: pickle protocol is large. The minimum is "round-trip basic
-types"; full opcode coverage (memos, persistent IDs, etc.) is a
-separate follow-up. Document explicitly which protocol versions
-are supported.
+Protocols 0 to 5 are supported, with memos, persistent IDs and
+out-of-band buffers. [The port's notes](../../pcc/stdlib/pickle.README.md)
+list its differences from `Lib/pickle.py`.
 
 ### Phase D8 — dynamic import + introspection (2 weeks)
 

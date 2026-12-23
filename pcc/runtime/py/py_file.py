@@ -81,6 +81,9 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
+py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
+py_module_attr_remove = extern("py_module_attr_remove", (c_ptr, c_ptr), c_int64)
 pcc_platform_ftruncate = extern("pcc_platform_ftruncate", (c_int64, c_int64), c_int64)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 
@@ -2116,6 +2119,26 @@ def py_sys_stream_set(fd: int, value) -> None:
     # The displaced stream may run a finalizer: no lock is held here.
     if not ptr_is_null(old):
         py_decref(old)
+    _sys_stream_publish(fd, state)
+
+
+def _sys_stream_publish(fd: int, state: int) -> None:
+    """Give sys's namespace the value its stream ``fd`` has now. Code that
+    holds the module object reads the name there."""
+    if ptr_is_null(py_module_attrs_dict(cstr("sys"), 0)):
+        return
+    name = cstr("stderr")
+    if fd == 0:
+        name = cstr("stdin")
+    elif fd == 1:
+        name = cstr("stdout")
+    if state == 2:
+        py_module_attr_remove(cstr("sys"), name)
+        return
+    current = py_sys_stream_object(fd)
+    if not ptr_is_null(current):
+        py_module_attr_store(cstr("sys"), name, current)
+        py_decref(current)
 
 
 @c_abi_export("py_sys_stream_object")

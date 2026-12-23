@@ -1234,8 +1234,6 @@ def test_copy_pickle_runtime_is_owned_by_pcc_python(
     expected_owner = {"py_pickle_copy_runtime.o"}
     assert owners["py_copy_copy"] == expected_owner
     assert owners["py_copy_deepcopy"] == expected_owner
-    assert owners["py_pickle_dumps"] == expected_owner
-    assert owners["py_pickle_loads"] == expected_owner
 
 
 def test_user_protocol_runtime_is_owned_by_pcc_python(
@@ -1841,6 +1839,7 @@ def test_compiled_module_symbols_are_owned_by_pcc_python(
     expected_owner = {"py_compiled_module_runtime.o"}
     assert owners["pcc_runtime_module_class"] == expected_owner
     assert owners["py_compiled_module_register_init"] == expected_owner
+    assert owners["py_main_module_publish"] == expected_owner
     assert owners["py_compiled_module_ensure_parent_packages"] == expected_owner
     assert owners["py_compiled_module_import_by_name"] == expected_owner
 

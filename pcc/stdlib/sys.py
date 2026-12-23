@@ -62,11 +62,10 @@ platform = _native_sys.platform
 stdin = _native_sys.stdin
 stdout = _native_sys.stdout
 stderr = _native_sys.stderr
-# The streams sys started with. A native program cannot rebind sys.stdout, so
-# they are the same objects.
-__stdin__ = stdin
-__stdout__ = stdout
-__stderr__ = stderr
+# The streams sys started with, which assigning to the names above leaves.
+__stdin__ = _native_sys.__stdin__
+__stdout__ = _native_sys.__stdout__
+__stderr__ = _native_sys.__stderr__
 path = _native_sys.path
 byteorder: str = "little"
 
