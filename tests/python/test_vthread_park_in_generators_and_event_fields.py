@@ -177,7 +177,7 @@ def test_every_event_wait_in_a_resumable_function_parks(tmp_path):
     source = tmp_path / "park.py"
     source.write_text(PROGRAM, encoding="utf-8")
     llvm = tmp_path / "park.ll"
-    compile_python(str(source), str(llvm), emit_llvm_only=True)
+    compile_python(str(source), str(llvm), emit_llvm_only=True, recursive_stdlib=True)
     text = llvm.read_text(encoding="utf-8")
     waits = {}
     for match in re.finditer(r"^define [^\n]*@user_park_(\w+?)__gen_resume\(.*?^}", text, re.M | re.S):
@@ -185,7 +185,9 @@ def test_every_event_wait_in_a_resumable_function_parks(tmp_path):
         if calls:
             waits[match.group(1)] = calls
     assert waits == {name: {"py_threading_event_wait_vthread"} for name in WAITING_BODIES}
-    assert "@py_threading_event_wait(" not in text.split("\ndefine ", 1)[1]
+    # Thread.start(), compiled from the threading provider, waits for its OS thread.
+    program = re.findall(r"^define [^\n]*@user_park_.*?^}", text, re.M | re.S)
+    assert program and not [body for body in program if "@py_threading_event_wait(" in body]
 
 
 @pytest.fixture(scope="module")

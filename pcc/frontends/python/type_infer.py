@@ -6692,10 +6692,12 @@ def _bind_external_module_exports(
 ) -> None:
     """Bind qualified class spellings without introducing bare leaf names."""
     module_exports = ctx.external_exports.get(module_name)
+    if module_name == "threading":
+        # Native with and without the module's compiled provider, which
+        # exports functions under these names.
+        for name in _NATIVE_THREADING_WAIT_CLASSES:
+            ctx.class_types[local_name + "." + name] = _native_threading_class_type(name)
     if module_exports is None:
-        if module_name == "threading":
-            for name in _NATIVE_THREADING_WAIT_CLASSES:
-                ctx.class_types[local_name + "." + name] = _native_threading_class_type(name)
         return
     memo: dict[tuple[str, str], ClassType] = {}
     for export_name, info in module_exports.items():
@@ -6826,12 +6828,7 @@ def _bind_external_import_exports(
     for attr_name, as_name in names:
         local_name = as_name or attr_name
         info = module_exports.get(attr_name)
-        if (
-            info is None
-            and resolved_module == "threading"
-            and "threading" not in ctx.external_exports
-            and attr_name in _NATIVE_THREADING_WAIT_CLASSES
-        ):
+        if resolved_module == "threading" and attr_name in _NATIVE_THREADING_WAIT_CLASSES:
             cls_ty = _native_threading_class_type(attr_name)
             ctx.class_types[local_name] = cls_ty
             scope.update(local_name, cls_ty)

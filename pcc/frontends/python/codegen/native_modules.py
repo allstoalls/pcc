@@ -11,7 +11,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
-from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_dispatch_owns
+from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
 from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -454,18 +454,7 @@ class NativeModuleAliasMixin:
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "threading"
-            and expr.name
-            in (
-                "Thread",
-                "Lock",
-                "RLock",
-                "Event",
-                "Condition",
-                "Semaphore",
-                "BoundedSemaphore",
-                "current_thread",
-                "get_ident",
-            )
+            and expr.name in THREADING_DISPATCH_OWNED
         ):
             return "threading." + expr.name
         if (
@@ -1240,18 +1229,7 @@ class NativeModuleAliasMixin:
             )
         if import_module == "threading":
             return all(
-                attr_name
-                in (
-                    "Thread",
-                    "Lock",
-                    "RLock",
-                    "Event",
-                    "Condition",
-                    "Semaphore",
-                    "BoundedSemaphore",
-                    "current_thread",
-                    "get_ident",
-                )
+                attr_name in THREADING_DISPATCH_OWNED
                 for attr_name, _as_name in stmt.names
             )
         if import_module == "pcc.virtual_thread":
@@ -1520,18 +1498,7 @@ class NativeModuleAliasMixin:
                 )
                 continue
             if (
-                attr_name
-                in (
-                    "Thread",
-                    "Lock",
-                    "RLock",
-                    "Event",
-                    "Condition",
-                    "Semaphore",
-                    "BoundedSemaphore",
-                    "current_thread",
-                    "get_ident",
-                )
+                attr_name in THREADING_DISPATCH_OWNED
                 and import_module == "threading"
             ):
                 self._register_native_builtin_value_alias(

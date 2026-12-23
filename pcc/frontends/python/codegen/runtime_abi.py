@@ -863,6 +863,7 @@ def _runtime_signatures_part_20():
     ),
     "py_module_attrs_dict": (_PYOBJ, [_CSTR, _I64], False),
     "py_sys_modules": (_PYOBJ, [], False),
+    "py_sys_modules_find": (_PYOBJ, [_CSTR], False),
     "py_module_attr_set": (_I64, [_CSTR, _CSTR, _PYOBJ], False),
     "py_module_attr_get": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_module_attr_get_site": (_PYOBJ, [_PTR, _CSTR, _CSTR], False),

@@ -384,6 +384,8 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_owned_stdlib_module_bindings",
     "_emit_module_teardown",
     "_emit_module_teardown_call",
+    "_emit_program_end_call",
+    "_build_program_end",
     "_emit_module_top_init",
     "_emit_static_literal_init_call",
     "_finalize_static_literal_init",

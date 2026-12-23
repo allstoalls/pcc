@@ -2484,7 +2484,7 @@ class ClassLowering:
     def _reject_owned_module_bases(self, cd: ClassDef, runtime_bases) -> None:
         """Reject a base naming a compiler-owned module's value that has no class.
 
-        Imports from compiler-owned modules (threading, typing, enum, ...)
+        Imports from compiler-owned modules (threading's locks, typing, enum, ...)
         bind names that dedicated lowering implements, mostly without a
         native class. Such a base was dropped from the native class, so the
         class silently lost every inherited attribute. Class lowering itself
@@ -2493,7 +2493,7 @@ class ClassLowering:
         """
         from pcc.frontends.python.pipeline_import_policy import (
             CLASS_LOWERING_OWNED_BASES,
-            owned_base_module,
+            owned_base,
         )
 
         for index, base in enumerate(cd.bases):
@@ -2506,7 +2506,7 @@ class ClassLowering:
             if not qualified or qualified in CLASS_LOWERING_OWNED_BASES:
                 continue
             separator = qualified.rfind(".")
-            if not owned_base_module(qualified[:separator]):
+            if not owned_base(qualified[:separator], qualified[separator + 1:]):
                 continue
             raise _classgen_owned_module_base_error(cd.name, qualified)
 
@@ -2540,11 +2540,11 @@ class ClassLowering:
         return qualified
 
     def _base_is_owned_module_name(self, target) -> bool:
-        from pcc.frontends.python.pipeline_import_policy import owned_base_module
+        from pcc.frontends.python.pipeline_import_policy import owned_base
 
         qualified = self._base_import_qualified(target)
         separator = qualified.rfind(".")
-        return separator > 0 and owned_base_module(qualified[:separator])
+        return separator > 0 and owned_base(qualified[:separator], qualified[separator + 1:])
 
     def _subscripted_base_origin(self, cd: ClassDef, base):
         """The base a subscripted base ``X[...]`` contributes, or None.

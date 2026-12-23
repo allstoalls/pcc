@@ -52,6 +52,8 @@ not rebuilding all of CPython.
 | `xml.etree.ElementTree` | finite port | bounded element construction, parsing, XPath subset, and deterministic XML output |
 | `hashlib` | stub | binds OpenSSL via extern |
 | `time` | stub | binds libc via extern (time, monotonic, sleep); `process_time` and `thread_time` read the CPU clocks |
+| `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. No trace or profile hooks. |
+| `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
 | `resource` | finite port | `getrusage`, `getrlimit`, `setrlimit` and `getpagesize` on macOS and Linux |
 | `string` | skeleton | ascii_lowercase/uppercase/digits constants |
 | `base64` | skeleton | b64encode, b64decode |

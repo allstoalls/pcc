@@ -12,7 +12,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, Call, ClassType, DictExpr, Expr, Import, ImportFrom, ListExpr, ListType, Module, Name, NoneLit, Subscript, Type
+from pcc.frontends.python.py_ast import Attr, Call, ClassType, Expr, Import, ImportFrom, ListExpr, ListType, Module, Name, Subscript, Type
 from pcc.frontends.python.codegen.layer1_support import _import_from_level_or_zero, _import_from_module_or_empty
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name
 
@@ -29,7 +29,6 @@ def _import_names(stmt: Import) -> tuple[tuple[str, str], ...]:
 class NativeThreadingLoweringMixin:
     _THREADING_CONSTRUCTOR_NAMES = frozenset(
         {
-            "Thread",
             "Lock",
             "RLock",
             "Event",
@@ -48,8 +47,6 @@ class NativeThreadingLoweringMixin:
         if kind == "Semaphore" and method == "release":
             return ("n",)
         if kind == "Event" and method == "wait":
-            return ("timeout",)
-        if kind == "Thread" and method == "join":
             return ("timeout",)
         return None
 
@@ -183,46 +180,12 @@ class NativeThreadingLoweringMixin:
             values[key] = value
         return values
 
-    def _emit_threading_callable_object(self, expr: Optional[Expr]) -> ir.Value:
-        if expr is None or isinstance(expr, NoneLit):
-            return self._emit_none_literal()
-        if isinstance(expr, Name):
-            resolved_name = expr.ident
-            fn_ir = self.functions.get(expr.ident)
-            if fn_ir is None:
-                direct_hoist = f"__nested_{expr.ident}"
-                if direct_hoist in self.functions:
-                    resolved_name = direct_hoist
-                    fn_ir = self.functions[direct_hoist]
-                else:
-                    matches = [
-                        name
-                        for name in self.functions
-                        if name.startswith(f"{direct_hoist}_")
-                    ]
-                    if len(matches) == 1:
-                        resolved_name = matches[0]
-                        fn_ir = self.functions[resolved_name]
-            if fn_ir is not None:
-                free_names = getattr(
-                    self,
-                    "_hoisted_capture_params",
-                    {},
-                ).get(resolved_name, ())
-                return self._emit_native_func_value(
-                    expr.ident,
-                    resolved_name,
-                    fn_ir,
-                    tuple(free_names),
-                )
-        return self._emit_as_object(expr)
-
     def _native_threading_new(self, runtime_name, args, label):
         """A threading constructor's NEW reference, recorded with its owner.
 
         Unrecorded, the object could not be a slot-call operand
-        (``items.append(threading.current_thread())``: "slot-call operand has
-        no authoritative source or owned result").
+        (``items.append(threading.Lock())``: "slot-call operand has no
+        authoritative source or owned result").
         """
         value = self.builder.call(self.runtime[runtime_name], args, name=self._fresh(label))
         self._note_owned_object_value(value)
@@ -239,8 +202,6 @@ class NativeThreadingLoweringMixin:
                 [],
                 name=self._fresh("threading.get_ident"),
             )
-        if kind == "threading.current_thread" and not args and not kwargs:
-            return self._native_threading_new("py_threading_current_thread", [], "threading.current_thread")
         if kind == "threading.Lock" and not args and not kwargs:
             return self._native_threading_new("py_threading_lock_new", [], "threading.Lock")
         if kind == "threading.RLock" and not args and not kwargs:
@@ -286,91 +247,6 @@ class NativeThreadingLoweringMixin:
             self.builder.position_at_end(fail_bb)
             self._threading_raise_unless_pending(label + " failed")
             self.builder.position_at_end(ok_bb)
-            self._note_owned_object_value(result)
-            return result
-        if kind == "threading.Thread":
-            values = self._threading_arg_map(
-                args,
-                kwargs,
-                ("group", "target", "name", "args", "kwargs", "daemon"),
-            )
-            if values is None:
-                return None
-            group_expr = values.get("group")
-            if group_expr is not None and not isinstance(group_expr, NoneLit):
-                return None
-            kw_expr = values.get("kwargs")
-            if kw_expr is not None and (
-                isinstance(kw_expr, NoneLit)
-                or (isinstance(kw_expr, DictExpr) and len(kw_expr.pairs) == 0)
-            ):
-                kw_expr = None
-            target_expr = values.get("target")
-            target_obj = self._emit_threading_callable_object(target_expr)
-            target_root = self._enter_container_temp_root(target_obj, self._fresh("thread.target"))
-            target_owned = self._value_is_owned_object(target_obj)
-            if target_expr is not None:
-                target_owned = target_owned or self._owned_release_needed(target_obj, target_expr)
-            roots = ((target_root, target_owned),)
-            args_expr = values.get("args")
-            if args_expr is None:
-                args_obj = self._emit_empty_tuple("thread.args")
-                args_owned = True
-            else:
-                args_obj = self._emit_expr_with_cpy_operand_cleanup(
-                    args_expr, (), as_object=True, rooted_pcc_lifetimes=roots,
-                )
-                args_owned = self._owned_release_needed(args_obj, args_expr)
-            args_root = self._enter_container_temp_root(args_obj, self._fresh("thread.args"))
-            roots = roots + ((args_root, args_owned),)
-            callable_root = target_root
-            if kw_expr is not None:
-                # Thread.run calls target(*args, **kwargs): bind the keywords
-                # to the target, and the thread calls partial(*args).
-                kw_obj = self._emit_expr_with_cpy_operand_cleanup(
-                    kw_expr, (), as_object=True, rooted_pcc_lifetimes=roots,
-                )
-                kw_owned = self._owned_release_needed(kw_obj, kw_expr)
-                kw_root = self._enter_container_temp_root(kw_obj, self._fresh("thread.kwargs"))
-                roots = roots + ((kw_root, kw_owned),)
-                bound = self._emit_empty_tuple("thread.bound.args")
-                bound_root = self._enter_container_temp_root(bound, self._fresh("thread.bound.args"))
-                roots = roots + ((bound_root, True),)
-                bound_target = self.builder.call(
-                    self.runtime["py_functools_partial_kw"],
-                    [
-                        self.builder.call(
-                            self.runtime["pcc_gc_load_ptr"],
-                            [ir.Constant(_CSTR, None), self._as_gc_ptr(slot)],
-                            name=self._fresh("thread.partial.operand"),
-                        )
-                        for slot in (target_root, bound_root, kw_root)
-                    ],
-                    name=self._fresh("thread.target.keywords"),
-                )
-                callable_root = self._enter_container_temp_root(
-                    bound_target, self._fresh("thread.target.bound"),
-                )
-                roots = roots + ((callable_root, True),)
-            operands = []
-            for slot in (callable_root, args_root):
-                operands.append(self.builder.call(
-                    self.runtime["pcc_gc_load_ptr"],
-                    [ir.Constant(_CSTR, None), self._as_gc_ptr(slot)],
-                    name=self._fresh("thread.argument.current"),
-                ))
-            result = self.builder.call(
-                self.runtime["py_threading_thread_new"], operands,
-                name=self._fresh("threading.Thread"),
-            )
-            result_root = self._enter_container_temp_root(result, self._fresh("thread.result"))
-            self._release_rooted_pcc_lifetimes(roots)
-            result = self.builder.call(
-                self.runtime["pcc_gc_load_ptr"],
-                [ir.Constant(_CSTR, None), self._as_gc_ptr(result_root)],
-                name=self._fresh("thread.result.current"),
-            )
-            self._leave_container_temp_root(result_root)
             self._note_owned_object_value(result)
             return result
         return None
@@ -428,7 +304,7 @@ class NativeThreadingLoweringMixin:
         method = attr.name
         parameters = self._threading_method_parameters(kind, method)
         arg_map: Optional[dict[str, Expr]] = None
-        if parameters is not None and (expr.args or expr.kwargs or (kind == "Thread" and method == "join")):
+        if parameters is not None and (expr.args or expr.kwargs):
             # An invalid shape (too many arguments, an unknown keyword) is
             # left to the dynamic bound method, whose signature binder raises
             # CPython's TypeError.
@@ -872,25 +748,6 @@ class NativeThreadingLoweringMixin:
                 return recv
             if method == "__exit__":
                 return _void_call("py_threading_semaphore_release")
-        if kind == "Thread":
-            if method == "start":
-                return _void_call("py_threading_thread_start")
-            if method == "join":
-                _args_call("py_threading_thread_join_args", "threading.thread.join")
-                return self._emit_none_literal()
-            if method == "is_alive":
-                raw = self.builder.call(
-                    self.runtime["py_threading_thread_is_alive"],
-                    [recv],
-                    name=self._fresh("threading.thread.is_alive.rc"),
-                )
-                _release_recv_if_owned()
-                return self.builder.icmp_signed(
-                    "!=",
-                    raw,
-                    ir.Constant(_I64, 0),
-                    name=self._fresh("threading.thread.is_alive"),
-                )
         return None
 
 

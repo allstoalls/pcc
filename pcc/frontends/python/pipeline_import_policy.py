@@ -202,6 +202,59 @@ def native_projections_only(source: str, provider: str) -> bool:
             and source.count(provider) == imports + uses)
 
 
+def uses_only_native_threading(source: str) -> bool:
+    """Whether a module needs ``threading`` only for the runtime's own
+    synchronization objects, so that its import adds no compiled provider.
+
+    Every use is a call such as ``threading.Lock()``, an annotation, or a
+    name ``from threading import Lock`` binds.
+    """
+    if type(source) is not str or "threading" not in source:
+        return False
+    from pcc.frontends.python.py_ast import Attr, Call, Import, ImportFrom, Name, Type
+    from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    try:
+        module = parse_and_lift(source, "<threading-import-scan>", "<scan>")
+    except Exception:
+        return False
+    aliases = set()
+    names = set()
+    pending = list(module.body)
+    while pending:
+        node = pending.pop()
+        if node is None or isinstance(node, (str, int, float, bool, Type)):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if isinstance(node, Import):
+            for name, alias in node.names:
+                if name == "threading":
+                    aliases.add(alias or name)
+            continue
+        if isinstance(node, ImportFrom):
+            if node.module == "threading" and not node.level:
+                for name, _alias in node.names:
+                    if name not in THREADING_DISPATCH_OWNED:
+                        return False
+            continue
+        if isinstance(node, Name):
+            names.add(node.ident)
+            continue
+        if (isinstance(node, Call) and isinstance(node.func, Attr)
+                and isinstance(node.func.obj, Name)
+                and node.func.name in THREADING_DISPATCH_OWNED):
+            pending.extend(node.args)
+            pending.extend(value for _key, value in node.kwargs)
+            continue
+        for field in _py_ast_field_names(node):
+            if field not in ("span", "ty", "annotation", "return_ty"):
+                pending.append(_py_ast_field_value(node, field, None))
+    return aliases.isdisjoint(names)
+
+
 COMPILE_TIME_ONLY_IMPORT_MODULES = frozenset(
     {"__future__", "typing", "click", "abc"}
 )
@@ -319,8 +372,11 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # ``copy.deepcopy(x)``. The functions as values, as in
     # ``for f in (copy.copy, copy.deepcopy)``, ``copy.replace`` and
     # ``copy.Error`` are the provider's.
+    # threading: builtin dispatch owns the locks, events, conditions and
+    # semaphores; Thread, its subclasses and the module functions are the
+    # provider's.
     {"builtins", "copy", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "math", "time", "shlex", "weakref", "shutil", "inspect", "sys"}
+     "math", "time", "shlex", "weakref", "shutil", "inspect", "sys", "threading"}
 )
 
 
@@ -346,11 +402,25 @@ def owned_base_module(module_name: str) -> bool:
             and module_name not in NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER)
 
 
+def owned_base(module_name: str, name: str) -> bool:
+    """owned_base_module for one name: threading has a compiled provider, but
+    its locks, events, conditions and semaphores are runtime objects without
+    a class."""
+    if module_name == "threading":
+        return name in THREADING_DISPATCH_OWNED
+    return owned_base_module(module_name)
+
+
 _WEAKREF_DISPATCH_OWNED = frozenset(
     {"ref", "proxy", "WeakValueDictionary", "WeakKeyDictionary"}
 )
 
 _SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
+
+# The runtime's own synchronization objects.
+THREADING_DISPATCH_OWNED = frozenset(
+    {"Lock", "RLock", "Event", "Condition", "Semaphore", "BoundedSemaphore", "get_ident"}
+)
 
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
@@ -364,7 +434,7 @@ def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
         return attribute in _WEAKREF_DISPATCH_OWNED
     if module_name == "shutil":
         return attribute in _SHUTIL_DISPATCH_OWNED
-    return False
+    return module_name == "threading" and attribute in THREADING_DISPATCH_OWNED
 
 
 def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
@@ -374,6 +444,8 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
     true weak reference, exactly as ``weakref.ref(...)`` does."""
     if module_name == "string":
         return attribute in _STRING_CONSTANTS
+    if module_name == "threading":
+        return attribute in THREADING_DISPATCH_OWNED
     return module_name == "weakref" and attribute in _WEAKREF_DISPATCH_OWNED
 
 
@@ -383,7 +455,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
     {"builtins", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "math", "time", "shlex", "weakref"}
+     "math", "time", "shlex", "weakref", "threading"}
 )
 
 NATIVE_IMPORT_FROMS = {
@@ -456,19 +528,7 @@ NATIVE_IMPORT_FROMS = {
         }
     ),
     "weakref": frozenset({"ref"}),
-    "threading": frozenset(
-        {
-            "Thread",
-            "Lock",
-            "RLock",
-            "Event",
-            "Condition",
-            "Semaphore",
-            "BoundedSemaphore",
-            "current_thread",
-            "get_ident",
-        }
-    ),
+    "threading": THREADING_DISPATCH_OWNED,
     "pcc.virtual_thread": frozenset(
         {
             "OUTCOME_PENDING",

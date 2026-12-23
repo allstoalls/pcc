@@ -2393,6 +2393,7 @@ class ExceptionLoweringMixin:
                     name=self._fresh("unhandled.status"),
                 )
                 self.builder.call(self.runtime["py_clear_exception"], [])
+                self._emit_program_end_call()
                 if ret_ty.width != 64:
                     status = self.builder.trunc(
                         status, ret_ty, name=self._fresh("unhandled.status.trunc")
