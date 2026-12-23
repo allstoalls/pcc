@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.python.test_class_body_name_lookup import _run_both, _write
+from tests.python.cpython_comparison import run_both
 
 PROGRAMS = {
     "classes_two_functions_deep": r'''
@@ -248,4 +248,4 @@ print(outer(True, "hi").text, outer(True, "hi")().get())
 @pytest.mark.integration
 @pytest.mark.parametrize("name", tuple(PROGRAMS))
 def test_enclosing_variables_match_cpython(tmp_path, threaded_pcc_runtime_archive, name):
-    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name], ""), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, PROGRAMS[name])

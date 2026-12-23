@@ -13,7 +13,7 @@ import pytest
 from pcc.frontends.python.class_body_statements import run_call_parts
 from pcc.frontends.python.py_ast import ClassDef
 from pcc.frontends.python.py_lift import parse_and_lift
-from tests.python.test_class_body_name_lookup import _run_both, _write
+from tests.python.cpython_comparison import run_both
 
 PROGRAMS = {
     "sibling_headers": r'''
@@ -334,4 +334,4 @@ def test_a_nested_class_is_made_early_only_when_that_cannot_show(before, nested,
 @pytest.mark.integration
 @pytest.mark.parametrize("name", tuple(PROGRAMS))
 def test_nested_classes_match_cpython(tmp_path, threaded_pcc_runtime_archive, name):
-    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name], ""), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, PROGRAMS[name])

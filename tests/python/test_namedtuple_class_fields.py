@@ -9,8 +9,8 @@ import pytest
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.pipeline_dependency_closure import _source_absolute_imports_for_discovery
 from pcc.frontends.python.py_lift import parse_and_lift
+from tests.python.cpython_comparison import run_both
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
-from tests.python.test_class_body_name_lookup import _run_both, _write
 
 
 SOURCE = """from typing import NamedTuple as NT
@@ -315,12 +315,12 @@ def test_a_type_checking_block_declares_no_field():
 
 @pytest.mark.integration
 def test_namedtuple_class_bodies_match_cpython(tmp_path, threaded_pcc_runtime_archive):
-    _run_both(tmp_path, _write(tmp_path, "same", BODIES, ""), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, BODIES)
 
 
 @pytest.mark.integration
 def test_namedtuple_class_of_another_module_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
-    _run_both(tmp_path, _write(tmp_path, "shapes", CONSUMER, SHAPES), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, CONSUMER, shapes=SHAPES)
 
 
 @pytest.mark.integration

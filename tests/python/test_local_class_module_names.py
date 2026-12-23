@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.python.test_class_body_name_lookup import _run_both, _write
+from tests.python.cpython_comparison import run_both
 
 PROGRAMS = {
     "names": r'''
@@ -97,4 +97,4 @@ print(shadow().kind, list((1, 2)), list.__name__, shadow().__name__)
 @pytest.mark.integration
 @pytest.mark.parametrize("name", tuple(PROGRAMS))
 def test_module_variable_of_a_local_class_name_matches_cpython(tmp_path, threaded_pcc_runtime_archive, name):
-    _run_both(tmp_path, _write(tmp_path, "same", PROGRAMS[name], ""), threaded_pcc_runtime_archive)
+    run_both(tmp_path, threaded_pcc_runtime_archive, PROGRAMS[name])
