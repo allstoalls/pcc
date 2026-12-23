@@ -887,6 +887,16 @@ def _copy_by_reduction(obj, memo, deep: int):
     return out
 
 
+def _has_registered_reducer(obj) -> int:
+    """Whether ``copyreg.pickle()`` registered a reducer for the object's
+    class. The error state tells a failure apart."""
+    reducer = _registered_reducer(obj)
+    if ptr_is_null(reducer) != 0:
+        return 0
+    py_decref(reducer)
+    return 1
+
+
 def _defines_reduction(obj) -> int:
     """Whether a pcc instance's class defines a reduction of its own."""
     if ptr_is_null(_lookup_method(obj, cstr("__reduce_ex__"))) == 0:
@@ -935,6 +945,10 @@ def _copy_instance(obj, memo, deep: int):
                     py_decref(copied)
                     return null()
             return copied
+    if _has_registered_reducer(obj) != 0:
+        return _copy_by_reduction(obj, memo, deep)
+    if py_err_occurred() != 0:
+        return null()
     if _is_exception_instance(obj) != 0:
         out = _copy_exception_new(obj, cls, memo, deep)
         if ptr_is_null(out) != 0:
