@@ -708,6 +708,61 @@ its constructor, matching and induction. A group of families is one family whose
 index says which member is meant. The step from the kernel's syntax to this list
 is made by reading the rule, not by a proof.
 
+### A second kernel: equality as a path
+
+`pcc/proof/paths` is a separate theory in which a proof of `x == y` is a line
+from `x` to `y`, a function on the places from 0 to 1. Three things follow that
+the main kernel cannot have together with its rules for data:
+
+- **Univalence is a theorem and computes.** `ua` makes a path between types from
+  an equivalence, and carrying a value along it applies the equivalence.
+  `univalence` proves that paths between two types are the same as the
+  equivalences between them.
+- **Quotients.** `Quotient[A, R]` has the elements of `A` with a path between
+  related ones. A function out of it has to give related elements equal results.
+  `lift(...)(Cls(a))` is `f(a)` by computation.
+- **Functions that agree everywhere are equal** (`funext`), in one line.
+
+```python
+def ua[A: Type, B: Type](e: Equiv[A, B]) -> Path[Type, A, B]:
+    return lambda i: Glue[B, {i == 0: (A, e), i == 1: (B, id_equiv(B))}]
+```
+
+A type may have constructors that are paths; `sides` says where they end. The
+circle has a point and a loop, and `circle.py` counts how often a path goes
+round it by carrying 0 along the path:
+
+```console
+$ python -m pcc.proof.paths show pcc/proof/paths/circle.py twice back_three
+twice = Pos(2)
+back_three = Neg(2)
+```
+
+`Neg(2)` is minus three. The numbers come out of univalence by computation; an
+axiom would leave them stuck.
+
+What is trusted: `formula.py`, `terms.py`, `values.py` and `kernel.py`.
+`source.py` reads the Python syntax and finds what is left out, and the kernel
+checks the finished terms again. `tests/proof/test_paths.py` holds the theorems
+that are computed and the attacks that are refused: a type that takes itself as
+an argument, a universe inside a small type, a circle whose loop is not closed, a
+quotient that tells related elements apart, boxes whose walls do not meet,
+recursion that does not go down.
+
+Its limits:
+
+- The kernel's own rules are not proved, unlike those of the main kernel.
+- Theorems do not pass between the two kernels.
+- Families have parameters but no indices; a path takes the place of an index.
+- `match` looks at one variable at a time. A type with path constructors is
+  matched only as a parameter.
+- A definition works in every larger universe as a whole; two levels cannot be
+  chosen separately.
+- `linear`, `follows` and holes belong to the main kernel.
+- The files are Python syntax and their functions run on plain data in Python.
+  A numeral stands for `Zero()` and `Suc(...)` in the checker only, so a function
+  that is to run writes these. Boxes and glued types are computed by the checker alone.
+
 ### The checker as a native program
 
 `pcc.proof` compiles with host pcc and the self backend. The program is 42 MB,

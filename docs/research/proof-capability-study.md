@@ -165,9 +165,11 @@ compare a natural number with itself, where uniqueness is provable.
 | --- | --- | --- |
 | A. Keep strict equality everywhere | All set-level mathematics and program proofs. Univalence is refuted once equality of types can be stated | none |
 | B. Allow the deletion step only at first-order data such as `Nat`, `Bool` and syntax trees | Existing proofs keep checking, by the measurement above. A theorem may take univalence as a hypothesis; it would not compute | about 300 kernel lines; index injectivity, descent and solution order must change together; needs capability 5 |
-| C. B, and later a separate kernel whose equality is a path | Univalence that computes, and quotients | 10,000-17,000 further lines and a second theory to keep sound |
+| C. B, and a separate kernel whose equality is a path | Univalence that computes, and quotients | a second theory to keep sound; about 2,100 lines are trusted |
 
-**Decided: B**, with C left open as a separate kernel. B is implemented:
+**Decided: B** on 2026-12-22, and C was added on 2026-12-23 as the
+[path theory](agda-class-proof-checker-exploration.md#a-second-kernel-equality-as-a-path).
+B is implemented:
 
 - The kernel drops `t = t` only at a type it recognizes as first-order data.
 - An indexed constructor is taken apart only if its index types are such data.

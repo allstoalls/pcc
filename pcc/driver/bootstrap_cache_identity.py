@@ -88,9 +88,11 @@ _FRONTEND_IRRELEVANT_FILES = frozenset(MACHO_LINK_SOURCE_PATHS)
 
 # Theorems about the runtime's collector and its threads, the models that they
 # use and the translators that read its source. The compiler loads ``pcc.proof`` to
-# check a loop's certificate, and that proof imports none of them.
+# check a loop's certificate, and that proof imports none of them. The second
+# kernel in ``pcc.proof.paths`` is on its own as well.
 _COLLECTOR_THEOREMS = (
     "pcc/proof/collector_", "pcc/proof/memory.py", "pcc/proof/extract", "pcc/proof/world_", "pcc/proof/order", "pcc/proof/rules_",
+    "pcc/proof/paths/",
 )
 
 
