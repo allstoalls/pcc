@@ -201,6 +201,8 @@ def _reserve_port() -> int:
 
 def _assert_echo(stdout: str) -> None:
     expected_backend = 1 if os.uname().sysname == "Darwin" else 2
+    if os.environ.get("PCC_VTHREAD_IO_BACKEND") == "poll":
+        expected_backend = 0
     assert stdout.strip() == f"SEQUENTIAL_TCP_OK {expected_backend}"
 
 

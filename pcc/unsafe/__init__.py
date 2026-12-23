@@ -1016,6 +1016,15 @@ def windows_full_path(path: Any, output: Any, capacity: int) -> Any:
     _trap("windows_full_path")
 
 
+def poll_many(records: Any, count: int, timeout_ms: int) -> int:
+    """poll(2): how many of ``count`` struct pollfd records are ready, or -errno.
+
+    A record is 8 bytes on every platform, fd@0 (i32), events@4 and revents@6
+    (i16), with the poll(2) bits of Linux. A negative fd is skipped.
+    """
+    _trap("poll_many")
+
+
 def windows_real_path(path: Any, output: Any, capacity: int) -> Any:
     """Windows final-path ABI; returns null on other platforms."""
     _trap("windows_real_path")
@@ -1742,6 +1751,7 @@ __all__ = [
     "socket_peername",
     "poll_fd",
     "poll_readable_pair",
+    "poll_many",
     "getpid",
     "getcwd",
     "readlink",

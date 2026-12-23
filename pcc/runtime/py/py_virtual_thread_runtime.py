@@ -240,17 +240,6 @@ pcc_io_waitset_add = extern(
 pcc_io_waitset_remove = extern(
     "pcc_io_waitset_remove", (c_ptr, c_int64), c_int64
 )
-pcc_io_waitset_set_ready = extern(
-    "pcc_io_waitset_set_ready", (c_ptr, c_int64, c_int64), c_void
-)
-pcc_io_waitset_wait = extern(
-    "pcc_io_waitset_wait", (c_ptr, c_int64, c_ptr), c_int64
-)
-pcc_io_waitset_wait_until = extern(
-    "pcc_io_waitset_wait_until",
-    (c_ptr, c_int64, c_int64, c_ptr),
-    c_int64,
-)
 pcc_io_waitset_interrupt = extern(
     "pcc_io_waitset_interrupt", (c_ptr,), c_int64
 )
@@ -3496,70 +3485,39 @@ def py_virtual_thread_poll_io(timeout_ms: int) -> int:
     if _waitset_init() != 0:
         _scheduler_unlock()
         return -1
-    backend = load_i32(global_addr("pcc_vthread_waitset_backend_py"), 0)
+    if load_i32(global_addr("pcc_vthread_wait_active_py"), 0) != 0:
+        _scheduler_unlock()
+        return 0
     result = stack_alloc(32)
     now = _now_ms()
     # A quiet fd and a pending sleep timer must not turn an outer stepping
     # driver into an infinite kernel wait. Preparation shares this lock with
     # new timers and I/O waits, which wake a prepared later wait.
     wait_deadline = _scheduler_wait_deadline_locked(now, timeout_ms)
-    if backend == 0:
-        waits = global_addr("pcc_vthread_io_waits_py")
-        link = _fd_after(waits, null())
-        used_timeout = 0
-        while ptr_is_null(link) == 0:
-            wait = 0
-            if used_timeout == 0 and timeout_ms > 0:
-                wait = wait_deadline - now
-                if wait < 0:
-                    wait = 0
-                used_timeout = 1
-            fd = load_i64(link, 0)
-            revents = poll_fd(
-                fd, load_i64(link, IO_EVENTS_OFFSET - IO_LINK_OFFSET), wait
-            )
-            if revents < 0:
-                _scheduler_unlock()
-                return -1
-            pcc_io_waitset_set_ready(
-                global_addr("pcc_vthread_waitset_py"), fd, revents
-            )
-            link = _fd_after(waits, link)
-        if pcc_io_waitset_wait_until(
-            global_addr("pcc_vthread_waitset_py"), now, now, result
-        ) != 0:
-            _scheduler_unlock()
-            return -1
-    else:
-        if load_i32(global_addr("pcc_vthread_wait_active_py"), 0) != 0:
-            _scheduler_unlock()
-            return 0
-        batch = stack_alloc(64)
-        if pcc_io_waitset_wait_prepare(
-            global_addr("pcc_vthread_waitset_py"),
-            now,
-            wait_deadline,
-            batch,
-        ) != 0:
-            _scheduler_unlock()
-            return -1
-        store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 1)
+    batch = stack_alloc(64)
+    if pcc_io_waitset_wait_prepare(
+        global_addr("pcc_vthread_waitset_py"),
+        now,
+        wait_deadline,
+        batch,
+    ) != 0:
         _scheduler_unlock()
+        return -1
+    store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 1)
+    _scheduler_unlock()
 
-        pcc_io_waitset_wait_block(
-            global_addr("pcc_vthread_waitset_py"), batch
-        )
+    pcc_io_waitset_wait_block(global_addr("pcc_vthread_waitset_py"), batch)
 
-        if _scheduler_lock() != 0:
-            store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 0)
-            pcc_io_waitset_wait_discard(batch)
-            return -1
+    if _scheduler_lock() != 0:
         store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 0)
-        if pcc_io_waitset_wait_finish(
-            global_addr("pcc_vthread_waitset_py"), batch, result
-        ) != 0:
-            _scheduler_unlock()
-            return -1
+        pcc_io_waitset_wait_discard(batch)
+        return -1
+    store_i32(global_addr("pcc_vthread_wait_active_py"), 0, 0)
+    if pcc_io_waitset_wait_finish(
+        global_addr("pcc_vthread_waitset_py"), batch, result
+    ) != 0:
+        _scheduler_unlock()
+        return -1
     now = _now_ms()
     woken = 0
     failed = 0

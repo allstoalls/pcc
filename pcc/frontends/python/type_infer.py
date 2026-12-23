@@ -808,6 +808,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "socket_peername": TYPE_INT,
     "poll_fd": TYPE_INT,
     "poll_readable_pair": TYPE_INT,
+    "poll_many": TYPE_INT,
     "getcwd": TYPE_DYN,
     "readlink": TYPE_INT,
     "mkdir": TYPE_INT,

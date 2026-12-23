@@ -37,7 +37,7 @@ _SIGNATURES = {
     "file_lock_region": ("i", "iiii"),
     "fd_control": ("i", "iii"), "poll_fd": ("i", "iii"),
     "terminal_window_size": ("i", "ip"),
-    "poll_readable_pair": ("i", "iii"),
+    "poll_readable_pair": ("i", "iii"), "poll_many": ("i", "pii"),
     "dynamic_library_open_global": ("p", "p"),
 }
 

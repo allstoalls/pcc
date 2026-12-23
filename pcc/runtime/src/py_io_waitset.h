@@ -17,9 +17,11 @@
  *     stands in for ``poll(2)``'s revents). On each ``wait`` every registered
  *     fd is checked against its current readiness mask, exactly like the C
  *     ``while (*cur != NULL)`` loop. As long as an fd stays ready and
- *     registered, every wait reports it. This backend does NOT call any
- *     syscall and owns no real fds, so it is deterministic and diffable against
- *     the oracle. It is available on every platform.
+ *     registered, every wait reports it. wait() and wait_until() call no
+ *     syscall here, so they are deterministic and diffable against the oracle.
+ *     The split wait of the scheduler observes live fds instead, with one
+ *     poll(2) (WSAPoll on Windows) for all of them. It is available on every
+ *     platform.
  *
  *   * DARWIN KQUEUE (``PCC_IO_WAITSET_BACKEND_KQUEUE``) - a real
  *     ``kqueue``/``kevent(2)`` readiness notifier over LIVE fds, compiled only
@@ -118,8 +120,9 @@ typedef struct PccIoWaitSet {
     int kq_fd;
     uint32_t next_generation;
 
-    /* epoll's compiler-owned eventfd interrupt channel. kqueue uses an
-     * EVFILT_USER registration on kq_fd instead, so wake_fd stays -1 there. */
+    /* The interrupt channel: an eventfd for epoll; for poll a datagram socket
+     * connected to itself, opened by the first wait that can block. kqueue uses
+     * an EVFILT_USER registration on kq_fd, so wake_fd stays -1 there. */
     int wake_fd;
     int32_t ready_count; /* live slots with undelivered readiness */
 } PccIoWaitSet;
@@ -204,12 +207,13 @@ int pcc_io_waitset_wait_until(
 );
 
 /* Interrupt one live wait without acquiring scheduler-owned state. Repeated
- * calls coalesce. POLL has no blocking kernel wait and treats this as a no-op.
+ * calls coalesce. A POLL waitset that has never blocked has nothing to
+ * interrupt; without a wakeup descriptor its waits last at most 10 ms.
  * Returns 0 on success, -1 on a hard notifier failure. */
 int pcc_io_waitset_interrupt(PccIoWaitSet *ws);
 
 /* Three-phase live wait used by the virtual-thread scheduler to avoid holding
- * its global mutex across kevent/epoll_wait. prepare and finish require the
+ * its global mutex across kevent/epoll_wait/poll. prepare and finish require the
  * caller's waitset-ownership lock; block deliberately runs without it. */
 int pcc_io_waitset_wait_prepare(
     PccIoWaitSet *ws,

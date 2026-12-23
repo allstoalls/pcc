@@ -177,8 +177,10 @@ def test_deadline_snapshot_and_wait_ownership_share_the_scheduler_lock():
     unlocked = poll.index("_scheduler_unlock()", claimed)
     blocked = poll.index("pcc_io_waitset_wait_block(")
     assert snapshot < prepared < claimed < unlocked < blocked
+    # Every backend takes this route: no other one could wait with the lock.
     # Error branches may unlock and return; the successful preparation cannot.
-    assert "wait = wait_deadline - now" in poll[snapshot:prepared]
+    assert poll.count("pcc_io_waitset_wait_prepare(") == 1
+    assert "poll_fd(" not in poll and "backend" not in poll
 
 
 PROBE = '''import pcc.virtual_thread as vt

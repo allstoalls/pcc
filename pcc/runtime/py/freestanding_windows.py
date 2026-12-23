@@ -44,6 +44,7 @@ PeekNamedPipe = extern("PeekNamedPipe", (c_ptr, c_ptr, c_int, c_ptr, c_ptr, c_pt
 GetTickCount64 = extern("GetTickCount64", (), c_int64)
 socket_nonblocking = extern("pcc_win_socket_nonblocking", (c_int64, c_int64), c_int64)
 socket_poll = extern("pcc_win_socket_poll", (c_int64, c_int64, c_int64), c_int64)
+socket_poll_many = extern("pcc_win_socket_poll_many", (c_ptr, c_int64, c_int64), c_int64)
 CreateFileW = extern("CreateFileW", (c_ptr, c_int, c_int, c_ptr, c_int, c_int, c_ptr), c_ptr)
 SetFileTime = extern("SetFileTime", (c_ptr, c_ptr, c_ptr, c_ptr), c_int)
 SetFilePointerEx = extern("SetFilePointerEx", (c_ptr, c_int64, c_ptr, c_int), c_int)
@@ -939,6 +940,76 @@ def poll_fd(fd: i64, events: i64, timeout: i64) -> i64:
         if timeout > 0 and GetTickCount64() - started >= timeout:
             return 0
         Sleep(1)
+
+
+@c_abi_export("pcc_win_poll_many")
+def poll_many(records: c_ptr, count: i64, timeout: i64) -> i64:
+    """poll(2) over pcc descriptors, in 8-byte records like struct pollfd.
+
+    The sockets wait together in one WSAPoll. Windows cannot wait for a pipe
+    to become readable, so a wait that names one looks every millisecond.
+    """
+    if count < 1:
+        return -22
+    sockets = malloc(count * 16)
+    if ptr_is_null(sockets):
+        return -12
+    started: i64 = GetTickCount64()
+    while True:
+        ready: i64 = 0
+        live: i64 = 0
+        others: i64 = 0
+        index: i64 = 0
+        while index < count:
+            record = ptr_add(records, index * 8)
+            fd: i64 = load_i32(record, 0)
+            events: i64 = load_i32(record, 4) & 65535
+            bits: i64 = 0
+            if fd > 2 and descriptor_field(fd, 24) > 0:
+                store_i64(sockets, live * 16, fd)
+                store_i64(sockets, live * 16 + 8, events)
+                live = live + 1
+                # Marks the record until WSAPoll has answered for it.
+                bits = 32768
+            elif fd >= 0:
+                others = others + 1
+                bits = poll_fd(fd, events, 0)
+                if bits < 0:
+                    bits = 8
+                if bits:
+                    ready = ready + 1
+            store_i32(record, 4, events | bits * 65536)
+            index = index + 1
+        wait: i64 = timeout
+        if timeout > 0:
+            wait = timeout - (GetTickCount64() - started)
+            if wait < 0:
+                wait = 0
+        if others and wait:
+            wait = 1
+        if ready:
+            wait = 0
+        if live:
+            result: i64 = socket_poll_many(sockets, live, wait)
+            if result < 0:
+                free(sockets)
+                return result
+            ready = ready + result
+            live = 0
+            index = 0
+            while index < count:
+                record = ptr_add(records, index * 8)
+                events = load_i32(record, 4)
+                if events < 0:
+                    bits = load_i64(sockets, live * 16 + 8)
+                    store_i32(record, 4, (events & 65535) | bits * 65536)
+                    live = live + 1
+                index = index + 1
+        elif wait:
+            Sleep(wait)
+        if ready or wait == 0:
+            free(sockets)
+            return ready
 
 
 @c_abi_export("pcc_win_poll_readable_pair")

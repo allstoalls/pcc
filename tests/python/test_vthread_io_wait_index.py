@@ -102,7 +102,8 @@ class World:
         self.ready, self.kernel = {}, {}
         self.waits, self.threads, self.order = {}, {}, 0
         self.woken, self.roots, self.reservations_left = [], set(), -1
-        self.during_wait = None
+        self.during_wait = self.during_sleep = None
+        self.poll_calls, self.wakeups, self.open_sockets = 0, 0, []
         load = self.memory.loader(8)
         store = self.memory.storer(8)
         self.load, self.store = load, store
@@ -127,12 +128,16 @@ class World:
             "epoll_create1": lambda flags: 7, "eventfd_create": lambda value, flags: 8,
             "epoll_ctl": self.epoll_ctl, "epoll_wait": self.epoll_wait,
             "read": lambda fd, target, size: -11, "write": lambda fd, source, size: 8,
+            "poll_many": self.poll_many, "socket_open": self.socket_open,
+            "socket_bind": self.socket_address, "socket_connect": self.socket_address,
+            "socket_sockname": self.socket_address, "socket_send": self.socket_send,
+            "socket_recv": self.socket_recv, "fd_control": lambda fd, command, value: 0,
             "pcc_thread_blocking_enter": lambda frame: 0,
             "pcc_thread_blocking_leave": lambda entered: None,
         })
         self.waitset.update(_is_darwin=lambda: 1, _has_linux_epoll=lambda: 1)
         selected = lambda name: (name in SCHEDULER_NAMES or name.startswith(("_fd_", "_io_"))
-                                 and name not in {"_io_ready_push", "_io_interrupt_locked"})
+                                 and name != "_io_ready_push")
         self.scheduler = self.execute("py_virtual_thread_runtime.py", selected, {
             **shared,
             **{name: function for name, function in self.waitset.items()
@@ -153,7 +158,7 @@ class World:
             "_scheduler_lock": lambda: 0, "_scheduler_unlock": lambda: None,
             "_checked": lambda thread: thread, "_now_ms": lambda: self.now,
             "_effect": lambda *event: None, "_timer_cancel": lambda thread: 0,
-            "_io_interrupt_locked": lambda: 0, "poll_fd": self.poll_fd,
+            "poll_fd": lambda fd, asked, timeout_ms: self.bits(fd, asked),
             "_ready_reserve": self.reserve, "_ready_commit": self.commit,
             "_ready_release": self.memory.free,
             "py_raise_owned": lambda error: None, "py_exc_new": lambda kind, text: 0,
@@ -199,6 +204,8 @@ class World:
     def close(self, fd):
         if fd == 7:
             self.kernel.clear()
+        elif fd == 9:
+            self.open_sockets.remove(fd)
         return 0
 
     def bits(self, fd, asked):
@@ -215,11 +222,56 @@ class World:
             action, self.during_wait = self.during_wait, None
             action()
 
-    def poll_fd(self, fd, asked, timeout_ms):
-        bits = self.bits(fd, asked)
-        if bits == 0:
+    def poll_many(self, records, count, timeout_ms):
+        load_i16, store_i16 = self.memory.loader(2), self.memory.storer(2)
+        if count > 10240:
+            return -22
+
+        def look():
+            ready = 0
+            for record in range(records, records + count * 8, 8):
+                fd = self.memory.loader(4)(record, 0)
+                bits = 0
+                if fd == 9:
+                    bits = IN if self.wakeups else 0
+                elif fd >= 0:
+                    bits = self.bits(fd, load_i16(record, 4))
+                store_i16(record, 6, bits)
+                ready += bits != 0
+            return ready
+
+        self.poll_calls += 1
+        ready = look()
+        if not ready and timeout_ms != 0 and self.during_sleep is not None:
+            action, self.during_sleep = self.during_sleep, None
+            action()
+            ready = look()
+        if not ready:
             self.sleep(timeout_ms)
-        return bits
+        self.interleave()
+        return ready
+
+    def socket_open(self, family, kind, protocol):
+        if (family, kind) != (2, 2) or self.reservations_left == 0:
+            return -24
+        self.open_sockets.append(9)
+        return 9
+
+    def socket_address(self, fd, address, size):
+        data = self.memory.data[address:address + size]
+        assert (fd, size, bytes(data[:2]), bytes(data[4:8])) == (9, 16, b"\x10\x02", b"\x7f\0\0\x01")
+        return 0
+
+    def socket_send(self, fd, data, size, flags):
+        assert (fd, size) == (9, 1)
+        self.wakeups += 1
+        return 1
+
+    def socket_recv(self, fd, data, size, flags):
+        if self.wakeups == 0:
+            return -35
+        self.wakeups -= 1
+        return 1
 
     def kevent(self, queue, changes, change_count, events, capacity, timeout):
         load_i16, load = self.memory.loader(2), self.load
@@ -415,7 +467,7 @@ def test_random_waits_agree_with_a_dictionary(backend, seed):
             world.check()
 
 
-@pytest.mark.parametrize("backend", ["kqueue", "epoll"])
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("seed", range(6))
 def test_changes_while_a_poll_is_in_the_kernel_lose_no_wakeup(backend, seed):
     """Events collected before a wait was cancelled, replaced or added must not
@@ -571,7 +623,71 @@ def test_a_poll_sleeps_until_the_earliest_deadline(backend):
     assert set(world.waits) == {0, 2}
 
 
-@pytest.mark.parametrize("backend", ["kqueue", "epoll"])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_poll_without_memory_keeps_every_wait(backend):
+    world = World(backend)
+    for name in range(20):
+        world.wait(world.thread(name), 30 + name, IN, 5 if name % 2 else -1)
+    world.ready[30] = IN
+    world.now += 5
+    world.memory.allocations_left = 0
+    assert world.poll() == -1 and world.woken == []
+    world.memory.allocations_left = -1
+    world.check()
+    quiet_poll(world)
+    assert len(world.waits) == 9
+
+
+def test_the_fallback_makes_one_call_for_all_descriptors():
+    world = World("poll")
+    for name in range(300):
+        world.wait(world.thread(name), 20 + name % 100, IN, -1)
+    world.ready[119] = world.ready[20] = IN
+    assert world.poll() == 6 and world.poll_calls == 1
+    world.take_woken()
+    world.check()
+
+
+def test_the_fallback_splits_a_list_that_one_call_does_not_take():
+    world = World("poll")
+    for name in range(10300):
+        world.wait(world.thread(name), 20 + name, IN, -1)
+    world.ready[20 + 10299] = IN
+    assert world.poll() == 1 and world.poll_calls == 2
+    world.take_woken()
+    # Only the first call can sleep, so the wait for the others is short.
+    before = world.now
+    assert world.poll(-1) == 0
+    assert world.poll_calls == 4 and world.now == before + 10
+
+
+def test_another_thread_ends_a_sleeping_fallback_poll():
+    world = World("poll")
+    world.wait(world.thread("idle"), 30, IN, -1)
+    late = world.thread("late")
+    world.during_sleep = lambda: world.wait(late, 40, IN, 25)
+    # Without the interruption the model would fail: nothing else ends this.
+    assert world.poll(-1) == 0
+    assert world.wakeups == 0 and world.open_sockets == [9]
+    world.check()
+    start = world.now
+    assert world.poll(-1) == 1 and world.woken == ["late"] and world.now == start + 25
+    world.take_woken()
+    assert world.scheduler["_waitset_dispose_locked"]() == 0 and world.open_sockets == []
+
+
+def test_a_fallback_without_a_wakeup_only_naps():
+    world = World("poll")
+    world.wait(world.thread("idle"), 30, IN, -1)
+    world.wait(world.thread("late"), 40, IN, 25)
+    world.reservations_left = 0  # Also stands for the lack of descriptors.
+    start = world.now
+    assert [world.poll(-1), world.now, world.poll(-1), world.now] == [0, start + 10, 0, start + 20]
+    world.reservations_left = -1
+    assert world.poll(-1) == 1 and world.now == start + 25
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_a_large_burst_is_drained_by_repeated_polls(backend):
     world = World(backend)
     for name in range(1000):

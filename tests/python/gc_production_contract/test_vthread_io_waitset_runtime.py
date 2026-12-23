@@ -242,7 +242,6 @@ static int wait_until_live_wait_active(void) {
 }
 
 static int check_live_wait_registration_and_cancel_interrupt(void) {
-    if (py_virtual_thread_io_backend() == PCC_VTHREAD_IO_BACKEND_POLL) return 1;
     if (!pcc_threads_enabled()) return 1;
     int first_pipe[2];
     int second_pipe[2];

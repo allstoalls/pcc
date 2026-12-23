@@ -213,6 +213,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "socket_peername": ("getpeername", "__error"),
         "poll_fd": ("poll", "__error"),
         "poll_readable_pair": ("poll", "__error"),
+        "poll_many": ("poll", "__error"),
         "getpid": ("getpid",),
         "getcwd": ("getcwd",),
         "readlink": ("readlink",),

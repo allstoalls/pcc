@@ -11,6 +11,7 @@ from pcc.unsafe import (
     epoll_ctl,
     epoll_wait,
     eventfd_create,
+    fd_control,
     frame_address,
     free,
     kevent_call,
@@ -23,11 +24,18 @@ from pcc.unsafe import (
     malloc,
     memset,
     null,
+    poll_many,
     ptr_add,
     ptr_eq,
     ptr_is_null,
     read,
     realloc,
+    socket_bind,
+    socket_connect,
+    socket_open,
+    socket_recv,
+    socket_send,
+    socket_sockname,
     stack_alloc,
     store_i8,
     store_i32,
@@ -408,13 +416,58 @@ def pcc_io_waitset_dispose(ws) -> None:
     store_i32(ws, 4, 0)
 
 
+@c_abi_export("pcc_io_waitset_open_wakeup")
+def _open_wakeup(ws) -> None:
+    """Give a poll waitset a datagram socket that is connected to itself.
+
+    A byte sent to it ends the wait of another thread. WSAPoll accepts only
+    sockets, and one kind of wakeup serves every platform. Without memory or
+    descriptors for it the waitset has none, and its waits are kept short.
+    """
+    fd: i64 = socket_open(2, 2, 0)
+    if fd < 0:
+        return
+    address = stack_alloc(16)
+    store_i64(address, 0, 0)
+    store_i64(address, 8, 0)
+    nonblocking: i64 = 2048
+    if _is_darwin() != 0:
+        store_i8(address, 0, 16)
+        store_i8(address, 1, 2)
+        nonblocking = 4
+    else:
+        store_i8(address, 0, 2)
+    store_i8(address, 4, 127)
+    store_i8(address, 7, 1)
+    if (
+        socket_bind(fd, address, 16) < 0
+        or socket_sockname(fd, address, 16) < 0
+        or socket_connect(fd, address, 16) < 0
+        or fd_control(fd, 2, 1) < 0
+        or fd_control(fd, 4, nonblocking) < 0
+    ):
+        close(fd)
+        return
+    store_i32(ws, 80, fd)
+
+
 @c_abi_export("pcc_io_waitset_interrupt")
 def pcc_io_waitset_interrupt(ws) -> i64:
     if ptr_is_null(ws) != 0:
         return -1
     backend: i64 = load_i32(ws, 0)
     if backend == 0:
-        return 0
+        if load_i32(ws, 80) < 0:
+            return 0
+        value = stack_alloc(8)
+        store_i64(value, 0, 1)
+        result: i64 = -4
+        while result == -4:
+            result = socket_send(load_i32(ws, 80), value, 1, 0)
+        # A full socket (EAGAIN: -11, on Darwin -35) wakes the wait as well.
+        if result == 1 or result == -11 or result == -35:
+            return 0
+        return -1
     if backend == 1:
         trigger = stack_alloc(32)
         _write_user_kevent(trigger, 0, 16777216)
@@ -684,6 +737,66 @@ def pcc_io_waitset_wait_discard(batch) -> None:
     memset(batch, 0, 64)
 
 
+@c_abi_export("pcc_io_waitset_poll_deadline")
+def _poll_deadline(ws, count: i64, deadline: i64, now: i64) -> i64:
+    """How long poll(2) may block: 10 ms when nothing can interrupt the wait or
+    it takes several calls, of which only the first one sleeps."""
+    if load_i32(ws, 80) < 0:
+        _open_wakeup(ws)
+    if load_i32(ws, 80) >= 0 and count <= 10240:
+        return deadline
+    if deadline < 0 or deadline > now + 10:
+        return now + 10
+    return deadline
+
+
+@c_abi_export("pcc_io_waitset_write_poll_records")
+def _write_poll_records(ws, records, capacity: i64) -> None:
+    """The wakeup and every live fd as 8-byte struct pollfd records.
+
+    The generation of each slot follows the records, an i32 for each: the fd
+    may have been closed and opened again when the wait returns.
+    """
+    generations = ptr_add(records, capacity * 8)
+    # poll(2) skips a negative fd, so a missing wakeup needs no other form.
+    store_i32(records, 0, load_i32(ws, 80))
+    store_i32(records, 4, 1)
+    count: i64 = 1
+    slots = load_ptr(ws, 8)
+    index: i64 = 0
+    while index < load_i64(ws, 16) and count < capacity:
+        slot = ptr_add(slots, index * 40)
+        if load_i8(slot, 33) == 1:
+            store_i32(records, count * 8, load_i64(slot, 0))
+            store_i32(records, count * 8 + 4, load_i64(slot, 8) & 65535)
+            store_i32(generations, count * 4, load_i32(slot, 36))
+            count = count + 1
+        index = index + 1
+    while count < capacity:
+        store_i32(records, count * 8, -1)
+        store_i32(records, count * 8 + 4, 0)
+        count = count + 1
+
+
+@c_abi_export("pcc_io_waitset_poll_records")
+def _poll_records(records, count: i64, timeout_ms: i64) -> i64:
+    """How many of the records are ready, or a negative errno."""
+    ready: i64 = 0
+    first: i64 = 0
+    while first < count:
+        size: i64 = count - first
+        # Darwin rejects a longer list.
+        if size > 10240:
+            size = 10240
+        result: i64 = poll_many(ptr_add(records, first * 8), size, timeout_ms)
+        if result < 0:
+            return result
+        ready = ready + result
+        timeout_ms = 0
+        first = first + size
+    return ready
+
+
 @c_abi_export("pcc_io_waitset_wait_prepare")
 def pcc_io_waitset_wait_prepare(
     ws, now: i64, wait_deadline: i64, batch
@@ -692,12 +805,17 @@ def pcc_io_waitset_wait_prepare(
         return -1
     memset(batch, 0, 64)
     backend: i64 = load_i32(ws, 0)
-    if backend != 1 and backend != 2:
+    if backend < 0 or backend > 2:
         return -1
-    bounded_live: i64 = load_i64(ws, 32)
+    live_count: i64 = load_i64(ws, 32)
+    # Far beyond any descriptor table, and every size below fits.
+    if live_count > 72057594037927935:
+        return -1
+    bounded_live: i64 = live_count
     if bounded_live < 1:
         bounded_live: i64 = 1
-    if bounded_live > 256:
+    # poll(2) gets every descriptor in each call, the others only report.
+    if bounded_live > 256 and backend != 0:
         bounded_live: i64 = 256
     event_capacity: i64 = bounded_live + 1
     event_size: i64 = 12
@@ -708,20 +826,24 @@ def pcc_io_waitset_wait_prepare(
     # edge or disarm an epoll one-shot registration.  Registrations added
     # during the unlocked block are covered up to the maximum returned batch;
     # any larger timeout burst remains live for an immediate later drain.
-    live_count: i64 = load_i64(ws, 32)
-    if live_count > 9223372036854775807 - event_capacity:
-        return -1
     output_need: i64 = live_count + event_capacity
     if _reserve_output(ws, output_need) != 0:
         return -1
     events = malloc(event_capacity * event_size)
     if ptr_is_null(events) != 0:
         return -1
+    effective_deadline: i64 = _effective_deadline(ws, wait_deadline, now)
+    if backend == 0:
+        if effective_deadline < 0 or effective_deadline > now:
+            effective_deadline = _poll_deadline(
+                ws, event_capacity, effective_deadline, now
+            )
+        _write_poll_records(ws, events, event_capacity)
     store_ptr(batch, 0, events)
     store_i64(batch, 8, event_capacity)
     store_i64(batch, 16, 0)
     store_i64(batch, 24, now)
-    store_i64(batch, 32, _effective_deadline(ws, wait_deadline, now))
+    store_i64(batch, 32, effective_deadline)
     store_i64(batch, 40, wait_deadline)
     store_i64(batch, 48, backend)
     store_i64(batch, 56, 0)
@@ -739,7 +861,7 @@ def pcc_io_waitset_wait_block(ws, batch) -> i64:
             store_i64(batch, 56, -1)
         return -1
     backend: i64 = load_i64(batch, 48)
-    if backend != load_i32(ws, 0) or (backend != 1 and backend != 2):
+    if backend != load_i32(ws, 0):
         store_i64(batch, 56, -1)
         return -1
     timeout = stack_alloc(16)
@@ -765,6 +887,10 @@ def pcc_io_waitset_wait_block(ws, batch) -> i64:
                 load_ptr(batch, 0),
                 load_i64(batch, 8),
                 timeout_pointer,
+            )
+        elif backend == 0:
+            event_count = _poll_records(
+                load_ptr(batch, 0), load_i64(batch, 8), remaining
             )
         else:
             event_count = epoll_wait(
@@ -801,6 +927,14 @@ def _drain_epoll_interrupt(ws) -> None:
     result: i64 = -4
     while result == -4 or result == 8:
         result = read(load_i32(ws, 80), value, 8)
+
+
+@c_abi_export("pcc_io_waitset_drain_wakeup")
+def _drain_wakeup(ws) -> None:
+    value = stack_alloc(8)
+    result: i64 = -4
+    while result == -4 or result == 1:
+        result = socket_recv(load_i32(ws, 80), value, 8, 0)
 
 
 @c_abi_export("pcc_io_waitset_unregister_slot")
@@ -917,8 +1051,25 @@ def pcc_io_waitset_wait_finish(ws, batch, out) -> i64:
             event_index = event_index + 1
         _drain_epoll_interrupt(ws)
     else:
-        pcc_io_waitset_wait_discard(batch)
-        return -1
+        capacity: i64 = load_i64(batch, 8)
+        generations = ptr_add(events, capacity * 8)
+        while event_count > 0 and event_index < capacity:
+            fd = load_i32(events, event_index * 8)
+            bits = logical_shift_right_i64(
+                load_i32(events, event_index * 8 + 4) & 4294967295, 16
+            )
+            if bits != 0:
+                event_count = event_count - 1
+                if event_index == 0:
+                    _drain_wakeup(ws)
+                else:
+                    generation = (
+                        load_i32(generations, event_index * 4) & 2147483647
+                    )
+                    touched_count = _note_event(
+                        ws, fd, generation, bits, events, touched_count
+                    )
+            event_index = event_index + 1
 
     ready_count: i64 = 0
     slots = load_ptr(ws, 8)

@@ -168,6 +168,7 @@ UNSAFE_INTRINSICS = frozenset(
         "socket_peername",
         "poll_fd",
         "poll_readable_pair",
+        "poll_many",
         "getcwd",
         "readlink",
         "mkdir",
@@ -452,6 +453,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'socket_peername',
         'poll_fd',
         'poll_readable_pair',
+        'poll_many',
     ),
     (
         'getpid',
@@ -4339,6 +4341,34 @@ class UnsafeIntrinsicMixin:
                 result,
                 length,
                 name=self._fresh("unsafe." + intrinsic + ".result"),
+            )
+        if intrinsic == "poll_many":
+            self._unsafe_expect_arity(intrinsic, expr, 3)
+            records_ptr = self._unsafe_ptr_arg(expr.args[0])
+            count = self._unsafe_i64_arg(expr.args[1])
+            timeout_ms = self._unsafe_i64_arg(expr.args[2])
+            if self._target_sys_platform_text() == "darwin":
+                fn = self._declare_external_function("poll", _I32, [_CSTR, _I32, _I32])
+                raw_i32 = self.builder.call(
+                    fn,
+                    [records_ptr, self.builder.trunc(count, _I32), self.builder.trunc(timeout_ms, _I32)],
+                    name=self._fresh("unsafe.poll_many.i32"),
+                )
+                return self._unsafe_darwin_errno_result(raw_i32, intrinsic)
+            if self._target_sys_platform_text() == "linux":
+                zero = ir.Constant(_I64, 0)
+                return self._unsafe_linux_syscall6(
+                    ir.Constant(_I64, 7),
+                    self.builder.ptrtoint(records_ptr, _I64),
+                    count,
+                    timeout_ms,
+                    zero,
+                    zero,
+                    zero,
+                    name=self._fresh("unsafe.poll_many.syscall"),
+                )
+            raise NotImplementedError(
+                "pcc.unsafe.poll_many supports Darwin libSystem, Linux raw syscalls and Windows"
             )
         if intrinsic in ("poll_fd", "poll_readable_pair"):
             self._unsafe_expect_arity(intrinsic, expr, 3)

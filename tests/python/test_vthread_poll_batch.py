@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+import struct
 
 import pytest
 
@@ -46,8 +47,6 @@ def test_waitset_target_names_are_exact(platform, machine, epoll, winsock):
 @pytest.mark.parametrize("timeout", [0, 400, -1])
 @pytest.mark.parametrize("status", [0, 2, -1])
 def test_wsapoll_preserves_full_width_handles_and_reenters_on_error(timeout, status):
-    import struct
-
     records = bytearray(32)
     struct.pack_into("<qqqq", records, 0, 12, 1, 21, 5)
     events = []
@@ -81,6 +80,112 @@ def test_wsapoll_preserves_full_width_handles_and_reenters_on_error(timeout, sta
     assert events == ([("enter", 9), "wait", ("leave", 7)] if timeout else ["wait"])
     if status >= 0:
         assert struct.unpack_from("<8xq8xq", records) == ((1, 60) if status else (0, 0))
+
+
+class WindowsPoll:
+    """pcc_win_poll_many over a model of WSAPoll, PeekNamedPipe and the clock."""
+
+    def __init__(self, kinds):
+        self.kinds, self.ready, self.now = kinds, {}, 1000
+        self.waits, self.sleeps, self.buffers, self.arrivals = [], [], [], {}
+
+        def store(form):
+            mask = (1 << 8 * struct.calcsize(form)) - 1
+            return lambda p, i, value: struct.pack_into(form, p, i, value & mask)
+
+        def load(form):
+            return lambda p, i: struct.unpack_from(form, p, i)[0]
+
+        self.run = implementation("freestanding_windows.py", ["poll_many"], {
+            "i64": int, "c_ptr": memoryview, "malloc": self.malloc,
+            "free": self.release, "ptr_is_null": lambda p: p is None,
+            "ptr_add": lambda p, offset: memoryview(p)[offset:],
+            "load_i32": load("<i"), "load_i64": load("<q"),
+            "store_i32": store("<I"), "store_i64": store("<Q"),
+            "GetTickCount64": lambda: self.now, "Sleep": self.sleep,
+            "descriptor_field": lambda fd, offset: kinds.get(fd, -9),
+            "poll_fd": lambda fd, events, timeout: self.bits(fd, events),
+            "socket_poll_many": self.socket_poll_many,
+        })["poll_many"]
+
+    def malloc(self, size):
+        self.buffers.append(bytearray(size))
+        return self.buffers[-1]
+
+    def release(self, buffer):
+        assert self.buffers.pop() is buffer
+
+    def bits(self, fd, events):
+        if fd > 2 and fd not in self.kinds:
+            return 32
+        return self.ready.get(fd, 0) & (events | 56)
+
+    def sleep(self, milliseconds):
+        self.sleeps.append(milliseconds)
+        self.pass_time(milliseconds)
+
+    def pass_time(self, milliseconds):
+        for _ in range(milliseconds):
+            self.now += 1
+            self.ready.update(self.arrivals.pop(self.now, {}))
+
+    def socket_poll_many(self, records, count, timeout):
+        asked = [struct.unpack_from("<qq", records, i * 16) for i in range(count)]
+        assert all(self.kinds[fd] == 1 for fd, _ in asked)
+        self.waits.append((count, timeout))
+
+        def look():
+            return [self.bits(fd, events) for fd, events in asked]
+
+        while not any(look()) and timeout != 0:
+            self.pass_time(1)
+            timeout -= 1
+        for index, bits in enumerate(look()):
+            struct.pack_into("<qq", records, index * 16, 2**40 + index, bits)
+        return sum(bits != 0 for bits in look())
+
+    def poll(self, asked, timeout):
+        records = bytearray(b"".join(struct.pack("<ihh", fd, events, -1) for fd, events in asked))
+        status = self.run(records, len(asked), timeout)
+        assert self.buffers == []
+        found = [struct.unpack_from("<ihh", records, i * 8) for i in range(len(asked))]
+        assert [entry[:2] for entry in found] == asked
+        return status, [entry[2] for entry in found]
+
+
+def test_windows_sockets_wait_in_one_call():
+    world = WindowsPoll({7: 1, 8: 1, 9: 1})
+    world.arrivals = {1040: {8: 5}}
+    assert world.poll([(-1, 1), (7, 1), (8, 1), (9, 4)], -1) == (1, [0, 0, 1, 0])
+    assert world.waits == [(3, -1)] and world.sleeps == [] and world.now == 1040
+    world.ready = {7: 16, 9: 4}
+    assert world.poll([(-1, 1), (7, 1), (8, 1), (9, 4)], 50) == (2, [0, 16, 0, 4])
+    assert world.now == 1040
+
+
+def test_windows_pipes_are_looked_at_between_short_socket_waits():
+    world = WindowsPoll({7: 1, 5: 0})
+    world.arrivals = {1003: {5: 1}}
+    assert world.poll([(7, 1), (5, 1)], 100) == (1, [0, 1])
+    assert world.waits == [(1, 1)] * 3 + [(1, 0)] and world.now == 1003
+    world.ready = {}
+    # Neither is ready: the wait ends at its deadline.
+    assert world.poll([(7, 1), (5, 1)], 4) == (0, [0, 0]) and world.now == 1007
+    world.arrivals = {1012: {5: 16}}
+    assert world.poll([(5, 1)], -1) == (1, [16])
+    assert world.sleeps == [1] * 5
+    # A closed descriptor is reported at once, together with a ready socket.
+    world.ready = {7: 1}
+    assert world.poll([(30, 1), (7, 1)], -1) == (2, [32, 1])
+
+
+def test_a_failed_windows_poll_reports_its_error():
+    world = WindowsPoll({7: 1})
+    assert world.run(bytearray(8), 0, 0) == -22
+    world.run.__globals__["socket_poll_many"] = lambda records, count, timeout: -88
+    assert world.poll([(7, 1)], 5)[0] == -88
+    world.run.__globals__["malloc"] = lambda size: None
+    assert world.run(bytearray(8), 1, 0) == -12
 
 
 def run_carrier(steps, *, live=1, register_at=(), during_poll=False, tick_at=(), failed_at=()):

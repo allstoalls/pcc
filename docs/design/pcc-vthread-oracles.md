@@ -34,8 +34,18 @@ to ~1M parked virtual threads:
    - Larger tables are optional: without memory for them the hash chains get
      longer and nothing fails.
 
-   The fallback for other platforms and `PCC_VTHREAD_IO_BACKEND=poll` still
-   calls `poll(2)` once per wait on every poll.
+   The fallback for other platforms and `PCC_VTHREAD_IO_BACKEND=poll` takes the
+   same route: it lists the fds with the scheduler lock held, waits without it,
+   and drops what belongs to a registration that changed meanwhile. One
+   `poll(2)` observes all fds (`WSAPoll` on Windows), so a poll still costs
+   O(n) there, but one system call:
+   - A datagram socket connected to itself is in the list, and other threads
+     end a wait through it. It is opened by the first wait that can block. If
+     that fails, a wait lasts at most 10 ms.
+   - Darwin takes 10,240 descriptors in one call. Longer lists take several,
+     and a wait for them also lasts at most 10 ms.
+   - Windows cannot wait for a pipe to become readable. A wait that includes
+     one looks every millisecond. Sockets need no such steps.
 
 The Python oracles were deliberately landed before the production route. They
 remain the deterministic executable specification used to diff the C helper;
@@ -53,6 +63,7 @@ retention, and done-thread skip under GC0..4.
 | `pcc/runtime/py/py_virtual_thread_runtime.py` | Production timer heap, ownership, roots, pooling, wake/cancel route |
 | `tests/python/test_vthread_timer_heap.py` | The production heap functions against a sorted-list reference |
 | `tests/python/test_vthread_io_wait_index.py` | The production I/O wait and waitset functions over kernel models, against a dictionary |
+| `tests/python/test_vthread_poll_batch.py` | Carrier polling, the split wait and the Windows `poll` over models |
 | `pcc/diagnostics/contracts/runtime_effects.py` | Shared production-event vocabulary and root/state contract checker |
 | `tests/python/test_vthread_timer_heap_scheduler.py` | Production C + pcc-Python archive ordering gate |
 | `tests/python/gc_production_contract/test_vthread_timer_cancel.py` | Production GC0..4 cancel/root/done-skip gate |
@@ -165,10 +176,10 @@ tests; the selected mode is observable through
 2. **IO waitset — DONE for kqueue, epoll and the poll fallback.** Production
    aggregates same-fd waiters into one kernel registration without merging their
    GC-root nodes or per-wait deadlines. Darwin selects kqueue and Linux epoll
-   automatically; other platforms and the forced test mode use live poll. Pipe,
-   Unix socketpair, deadline timeout, same-fd multi-waiter, early completion, and
-   root transfer pass under GC0..4 on Darwin. This document records no Linux run
-   of those gates.
+   automatically; other platforms and the forced test mode use one live poll
+   for all fds. Pipe, Unix socketpair, deadline timeout, same-fd multi-waiter,
+   early completion, and root transfer pass under GC0..4 on Darwin. This
+   document records no Linux or Windows run of those gates.
 3. **Mirror discipline** — the pcc-Python timer structure mirrors the C helper,
    while both C-runtime and pcc-Python archives use the same C scheduler seam
    and the same slot-based root/update contract. The pure pcc-Python IO class

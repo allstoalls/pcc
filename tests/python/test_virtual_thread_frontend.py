@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -698,7 +699,9 @@ def test_virtual_thread_sequential_readable_writable_use_platform_reactor(
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    if sys.platform == "darwin":
+    if os.environ.get("PCC_VTHREAD_IO_BACKEND") == "poll":
+        expected_backend = "0"
+    elif sys.platform == "darwin":
         expected_backend = "1"
     elif sys.platform == "linux":
         expected_backend = "2"
