@@ -664,6 +664,16 @@ def _encode_symbol_immediate(mnemonic: str, operands: list, pc: int) -> EncodedI
         if mnemonic != "movabs" or dst.width != 64:
             raise X86EncodeError("absolute symbol immediate requires movabs to a 64-bit register")
         width = 8
+    elif src.relocation == R_X86_64_TPOFF32 and mnemonic == "add":
+        if dst.width != 64:
+            raise X86EncodeError("adding a TLS offset immediate requires a 64-bit register")
+        # Group 1 ADD, or the short accumulator form GNU as selects.
+        head = b"\x48\x05" if dst.code == 0 else (
+            _rex(w=True, r=0, x=0, b=dst.high) + bytes((0x81, 0xC0 | dst.low)))
+        return EncodedInstruction(
+            head + b"\0" * 4,
+            (EncodedRelocation(pc + len(head), src.name, src.relocation, 0),),
+        )
     elif src.relocation == R_X86_64_TPOFF32:
         if mnemonic != "mov" or dst.width != 32:
             raise X86EncodeError("TLS offset immediate requires mov to a 32-bit register")
@@ -787,7 +797,7 @@ _BINARY_IMM_GROUP = {
 }
 
 
-def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction:
+def _encode_binary(mnemonic: str, operands: list, pc: int, locked: bool = False) -> EncodedInstruction:
     if len(operands) != 2:
         raise X86EncodeError(f"{mnemonic} expects two operands")
     dst, src = operands
@@ -826,12 +836,13 @@ def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction
             pc=pc, legacy=_legacy_width(width), opcode=bytes((opcode,)),
             width=width, reg=src, rm=dst,
         )
-    # Group 1 CMP (extension /7) has a memory/immediate form. Do not
-    # implicitly admit sibling operations with different flag/write effects.
-    if mnemonic == "cmp" and isinstance(dst, _Mem) and isinstance(src, _Imm):
+    # The group 1 memory/immediate form. Only CMP reaches it unlocked: the
+    # emitters have no other use, and the operations differ in their write
+    # and flag effects. The lock prefix admits the read-modify-write ones.
+    if (mnemonic == "cmp" or locked) and isinstance(dst, _Mem) and isinstance(src, _Imm):
         width = dst.width
         if width not in (8, 16, 32, 64):
-            raise X86EncodeError("cmp memory immediate requires an explicit scalar width")
+            raise X86EncodeError(f"{mnemonic} memory immediate requires an explicit scalar width")
         full_immediate_width = 1 if width == 8 else 2 if width == 16 else 4
         value = src.value
         # A qword source literal can also spell a negative imm32 as its
@@ -839,7 +850,7 @@ def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction
         # 32-bit 0xffffffff, truncate values wider than 64, or change a bit.
         if width == 64 and (1 << 64) - (1 << 31) <= value < (1 << 64):
             value -= 1 << 64
-        _require_immediate_bits(value, full_immediate_width, owner="cmp",
+        _require_immediate_bits(value, full_immediate_width, owner=mnemonic,
                                 signed_only=width == 64)
         # For finite 16/32-bit operands, an unsigned spelling of the same
         # bit pattern can use the canonical sign-extended imm8 as GNU as does.
@@ -851,11 +862,11 @@ def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction
             opcode, immediate_width = b"\x83", 1
         else:
             opcode, immediate_width = b"\x81", 2 if width == 16 else 4
-        _require_immediate_bits(value, immediate_width, owner="cmp",
+        _require_immediate_bits(value, immediate_width, owner=mnemonic,
                                 signed_only=width == 64)
         base = _modrm_instruction(
             pc=pc, legacy=_legacy_width(width), opcode=opcode,
-            width=width, reg=_Reg("group", 7, width), rm=dst,
+            width=width, reg=_Reg("group", _BINARY_IMM_GROUP[mnemonic], width), rm=dst,
         )
         tail = _int_bytes(value, immediate_width)
         # RIP is the end of the entire instruction, including the immediate.
@@ -896,14 +907,40 @@ def _encode_test(operands: list, pc: int) -> EncodedInstruction:
     if len(operands) != 2:
         raise X86EncodeError("test expects two operands")
     left, right = operands
+    if isinstance(right, _Imm) and (
+            isinstance(left, _Mem) or (isinstance(left, _Reg) and left.kind == "gp")):
+        return _encode_test_immediate(left, right.value, pc)
     if not isinstance(right, _Reg) or right.kind != "gp" or not isinstance(left, (_Reg, _Mem)):
-        raise X86EncodeError("test expects r/m, register")
+        raise X86EncodeError("test expects r/m, register or r/m, immediate")
     width = _same_width(left, right, owner="test")
     return _modrm_instruction(
         pc=pc, legacy=_legacy_width(width),
         opcode=b"\x84" if width == 8 else b"\x85",
         width=width, reg=right, rm=left,
     )
+
+
+def _encode_test_immediate(left, value: int, pc: int) -> EncodedInstruction:
+    """TEST r/m, imm: group 3 /0, or the short accumulator form."""
+    width = left.width
+    if width not in (8, 16, 32, 64):
+        raise X86EncodeError("test memory immediate requires an explicit scalar width")
+    immediate_width = 1 if width == 8 else 2 if width == 16 else 4
+    _require_immediate_bits(value, immediate_width, owner="test", signed_only=width == 64)
+    immediate = _int_bytes(value, immediate_width)
+    if isinstance(left, _Reg) and left.code == 0 and not left.needs_byte_rex:
+        # GNU as selects this form for AL/AX/EAX/RAX.
+        prefix = _legacy_width(width) + (b"\x48" if width == 64 else b"")
+        return EncodedInstruction(prefix + (b"\xa8" if width == 8 else b"\xa9") + immediate)
+    base = _modrm_instruction(
+        pc=pc, legacy=_legacy_width(width), opcode=b"\xf6" if width == 8 else b"\xf7",
+        width=width, reg=_Reg("group", 0, width), rm=left,
+        force_rex=isinstance(left, _Reg) and left.needs_byte_rex,
+    )
+    # RIP is the end of the entire instruction, including the immediate.
+    relocations = tuple(EncodedRelocation(rel.offset, rel.symbol, rel.type, rel.addend - immediate_width)
+                        for rel in base.relocations)
+    return EncodedInstruction(base.code + immediate, relocations)
 
 
 def _encode_lea(operands: list, pc: int) -> EncodedInstruction:
@@ -1285,10 +1322,17 @@ def _encode_instruction_uncached(
     if (mnemonic, rest.strip()) in _X87_STACK:
         return EncodedInstruction(_X87_STACK[(mnemonic, rest.strip())])
     if mnemonic == "lock":
-        nested_mnemonic = rest.strip().partition(" ")[0].lower()
+        nested_mnemonic, _space, nested_rest = rest.strip().partition(" ")
+        nested_mnemonic = nested_mnemonic.lower()
+        if nested_mnemonic in ("add", "sub", "and", "or", "xor"):
+            nested_operands = [_parse_encoding_operand(item) for item in _split_operands(nested_rest)]
+            if not nested_operands or not isinstance(nested_operands[0], _Mem):
+                raise X86EncodeError("a locked operation writes memory")
+            nested = _encode_binary(nested_mnemonic, nested_operands, pc + 1, locked=True)
+            return EncodedInstruction(b"\xf0" + nested.code, nested.relocations)
         if nested_mnemonic not in ("xadd", "cmpxchg"):
             raise X86EncodeError(
-                "lock prefix is only proven for xadd/cmpxchg"
+                "lock prefix is only proven for xadd/cmpxchg and add/sub/and/or/xor"
             )
         nested = encode_instruction(
             rest,
@@ -1341,6 +1385,8 @@ def _encode_instruction_uncached(
             return _encode_symbol_immediate(mnemonic, operands, pc)
         return _encode_mov(operands, pc)
     if mnemonic in _BINARY_REG_RM:
+        if mnemonic == "add" and len(operands) == 2 and isinstance(operands[1], _SymbolImmediate):
+            return _encode_symbol_immediate(mnemonic, operands, pc)
         return _encode_binary(mnemonic, operands, pc)
     if mnemonic == "test":
         return _encode_test(operands, pc)

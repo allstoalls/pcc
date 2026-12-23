@@ -13,15 +13,27 @@ from .self_backend_parse import const_int_from_value
 from .self_backend_kernel import get_indexed_function_kernel
 from .self_backend_x86_mir import (
     X86MIRFunction, X86MIRAllocation, build_x86_mir, allocate_x86_mir,
-    _bits, MIRAllocationBudgetExceeded,
+    _bits, MIRAllocationBudgetExceeded, _SYSCALL_OPERANDS, _THREAD_LOCAL_ADDRESS,
+    _instruction_suffixes, SYSV_ABI, WIN64_ABI,
 )
 from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIATE_RANGES
-from .x86_64_frame_registers import saved_area_offset
+from .self_backend_aarch64_darwin_tail_calls import aarch64_tail_call_id_for_block, plan_aarch64_tail_calls
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
 
 
 class MIRUnsupported(Exception):
     pass
+
+
+_CONDITIONS = {"eq":"e","ne":"ne","slt":"l","sle":"le","sgt":"g","sge":"ge",
+               "ult":"b","ule":"be","ugt":"a","uge":"ae"}
+# The registers a stopped thread's scan can read a stale pointer from: those
+# a callee preserves, and RDI/RSI, which the capture also stores. Every other
+# caller-saved register is overwritten or dead before any safepoint.
+_SCANNED_OPERATIONS = (
+    PARSED_INSTRUCTION_KINDS.index("call"), PARSED_INSTRUCTION_KINDS.index("syscall6"),
+)
+_SCANNED_REGISTERS = (3, 6, 7, 12, 13, 14, 15)
 
 
 class Location:
@@ -91,7 +103,8 @@ def _immediate_ok(location: Location) -> bool:
 
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches",
-               "suffix_positions","compact_padding","frame_layout","physical_frame_size","locations",
+               "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
+               "last_calls","calls_ahead",
                "_retire_register_owner","_retire_register_masks")
 
     def __init__(self, func, plan, mir: X86MIRFunction, allocation: X86MIRAllocation, compact_padding=None, frame_layout=None):
@@ -102,18 +115,41 @@ class Lowerer:
         self.kernel = get_indexed_function_kernel(func)
         self.pinned = set(mir.pinned)
         self.flag_branches: dict[int, str] = {}
-        self.suffix_positions=set()
-        if plan.packed_records is not None:
-            packed=plan.packed_records
-            for index in range(len(packed.suffix_routes)//3):
-                route=packed.suffix_routes.get3_unchecked(index)
-                self.suffix_positions.add((route.first,route.second))
-        else:
-            for name,position,_label in plan.instruction_suffix_labels:
-                self.suffix_positions.add((self.kernel.block_id(name),position))
+        self.suffix_positions=_instruction_suffixes(self.kernel,plan)
         self.compact_padding=compact_padding
         self.frame_layout=frame_layout
         self.physical_frame_size=func.frame_size if frame_layout is None else frame_layout.new_size
+        # Only the callee-saved registers this function uses are stored.
+        self.saved_area=x64._align_to(8*len(allocation.saved),16)
+        self.tail_blocks=frozenset(
+            block.block_id for block in mir.blocks
+            if aarch64_tail_call_id_for_block(func,block.block_id)>=0) if func.aarch64_tail_call_ids else frozenset()
+        # Win64 reserves the argument area, with the callee's home space for
+        # four registers, once for the whole function. A tail call leaves the
+        # caller's home space to its callee.
+        self.outgoing_area=0
+        if mir.abi.windows:
+            for block in mir.blocks:
+                operations=block.instructions[:-1] if block.block_id in self.tail_blocks else block.instructions
+                for operation in operations:
+                    if operation.fixed_operands or operation.clobbers==mir.abi.caller_mask:
+                        self.outgoing_area=max(self.outgoing_area,32,x64._align_to(8*len(operation.fixed_operands),16))
+        # A stopped thread is scanned inside a call. Where none can follow in
+        # this function, a dead pointer in a register or slot is never seen.
+        self.last_calls=[]
+        self.calls_ahead=[]
+        for block in mir.blocks:
+            last=-1
+            for position,operation in enumerate(block.instructions):
+                if operation.kind in _SCANNED_OPERATIONS:last=position
+            self.last_calls.append(last)
+            self.calls_ahead.append(last>=0)
+        changed=True
+        while changed:
+            changed=False
+            for block in reversed(mir.blocks):
+                if not self.calls_ahead[block.block_id] and any(self.calls_ahead[item] for item in block.successors):
+                    self.calls_ahead[block.block_id]=changed=True
         # A virtual value has one immutable physical location; every
         # selector use consumes it rather than reconstructing a projection.
         locations=[]
@@ -143,7 +179,7 @@ class Lowerer:
                 raise MIRUnsupported("mismatched machine operand width")
             if fact.addressable and not ty.is_ptr:
                 raise MIRUnsupported("alloca address as scalar")
-            location=self.locations[value_id]
+            location=self.locations[self.mir.selection.aliases.get(value_id,value_id)]
             if location is None:raise MIRUnsupported("missing scalar spill home")
             return location
         if value in ("null", "poison", "undef"):
@@ -272,6 +308,54 @@ class Lowerer:
             lines.extend(self.copy(register, pointer))
         return f"{size} [{_text(register)}]"
 
+    def memory_operand(self, instruction_id: int, pointer, pointer_type, width: int, lines: list[str]) -> str:
+        """The memory operand of one instruction, with the address it absorbed.
+
+        Only r11 is written: the instruction may hold a value in r10.
+        """
+        data = self.mir.selection.addresses.get(instruction_id)
+        if data is None:
+            return self.memory_address(self.location(pointer, pointer_type), width, lines)
+        _name, base_type, base_pointer_type, base_name, indices = data
+        size = {1:"BYTE PTR",2:"WORD PTR",4:"DWORD PTR",8:"QWORD PTR"}[width]
+        base = self.location(base_name, base_pointer_type)
+        scratch = _register(11, 8)
+        offset = x64._gep_constant_byte_offset(base_type, indices)
+        if offset is not None:
+            if base.kind == "address":
+                base_text, offset = "rbp", offset - int(base.payload)
+            else:
+                if base.kind != "reg":
+                    lines.extend(self.copy(scratch, base))
+                    base = scratch
+                base_text = _text(base)
+            if offset == 0:
+                return f"{size} [{base_text}]"
+            return f"{size} [{base_text} {'+' if offset > 0 else '-'} {abs(offset)}]"
+        index = self.location(indices[0][1], indices[0][0])
+        scale = base_type.slot_size
+        # RSP cannot be an index and is never allocated. With one of the two
+        # in memory, r11 carries it; with both, r11 computes the address.
+        if index.kind != "reg":
+            lines.extend(self.copy(scratch, index))
+            if base.kind != "reg":
+                shift = {1:0,2:1,4:2,8:3}[scale]
+                if shift:
+                    lines.append(f"  shl r11, {shift}")
+                if base.kind == "address":
+                    return f"{size} [rbp + r11 - {base.payload}]"
+                lines.append(f"  add r11, {_text(base)}")
+                return f"{size} [r11]"
+            index = scratch
+        elif base.kind == "address":
+            scaled = _text(index) + ("" if scale == 1 else f"*{scale}")
+            return f"{size} [rbp + {scaled} - {base.payload}]"
+        elif base.kind != "reg":
+            lines.extend(self.copy(scratch, base))
+            base = scratch
+        scaled = _text(index) + ("" if scale == 1 else f"*{scale}")
+        return f"{size} [{_text(base)} + {scaled}]"
+
     def binop(self, data):
         op, dest_name, ty, lhs, rhs = data
         dest = self.destination(dest_name, ty)
@@ -333,21 +417,53 @@ class Lowerer:
         result = accumulator if op in ("sdiv","udiv") else _register(2,dest.width)
         return lines + self.copy(dest, result)
 
-    def compare(self, data, fused=False):
+    def compare(self, data, fused=False, instruction_id=-1):
         op, name, ty, lhs, rhs = data
         dest = self.destination(name, TypeDesc("int", 1))
         if dest is None:
             return []
-        predicate = {"eq":"e","ne":"ne","slt":"l","sle":"le","sgt":"g","sge":"ge",
-                     "ult":"b","ule":"be","ugt":"a","uge":"ae"}.get(op)
+        lines=[]
+        mask = self.mir.selection.masks.get(instruction_id)
+        load = self.mir.selection.loads.get(instruction_id)
+        if mask is not None:
+            mask_type, operand, bits, op = mask
+            source = self.location(operand, mask_type)
+            # Only the zero flag is read, so the narrowest form will do.
+            width = 1 if bits < 128 else min(4, source.width) if bits < 1 << 31 or source.width == 4 else 8
+            source = Location(source.kind, source.payload, width)
+            if source.kind not in ("reg", "slot", "incoming"):
+                temporary = _register(10, width)
+                lines.extend(self.copy(temporary, source))
+                source = temporary
+            if width == 8:
+                # No instruction holds a 64-bit immediate operand.
+                constant = _register(11, 8)
+                lines.extend(self.copy(constant, Location("imm", bits, 8)))
+                lines.append(f"  test {_text(source)}, {_text(constant)}")
+            else:
+                lines.append(f"  test {_text(source)}, {bits}")
+        elif load is not None:
+            load_id, load_data = load
+            right = self.location(rhs, ty)
+            if right.kind != "reg" and not (right.kind == "imm" and _immediate_ok(right)):
+                temporary = _register(10, right.width)
+                lines.extend(self.copy(temporary, right))
+                right = temporary
+            address = self.memory_operand(load_id, load_data[3], load_data[2], right.width, lines)
+            lines.append(f"  cmp {address}, {_text(right)}")
+        else:
+            left,right = self.location(lhs,ty),self.location(rhs,ty)
+            if left.kind!="reg":
+                temporary=_register(10,left.width);lines.extend(self.copy(temporary,left));left=temporary
+            if right.kind=="imm" and int(right.payload)==0:
+                # Same flags as a comparison with zero, without the immediate.
+                lines.append(f"  test {_text(left)}, {_text(left)}")
+            else:
+                right=self.right(right,lines)
+                lines.append(f"  cmp {_text(left)}, {_text(right)}")
+        predicate = _CONDITIONS.get(op)
         if predicate is None:
             raise MIRUnsupported("unsupported compare predicate")
-        left,right = self.location(lhs,ty),self.location(rhs,ty)
-        lines=[]
-        if left.kind!="reg":
-            temporary=_register(10,left.width);lines.extend(self.copy(temporary,left));left=temporary
-        right=self.right(right,lines)
-        lines.append(f"  cmp {_text(left)}, {_text(right)}")
         if fused:
             return lines
         result=self.target(dest)
@@ -363,6 +479,10 @@ class Lowerer:
         if op in ("ptrtoint","inttoptr","bitcast") and source.width==dest.width:
             return self.copy(dest,source)
         if op in ("trunc","ptrtoint") and (src_ty.is_int or src_ty.is_ptr) and dst_ty.is_int and source.width>=dest.width:
+            if source.kind=="imm":
+                number=int(source.payload)&((1<<dst_ty.width)-1)
+                if dst_ty.width>1 and number&(1<<(dst_ty.width-1)):number-=1<<dst_ty.width
+                return self.copy(dest,Location("imm",number,dest.width))
             truncated=Location(source.kind,source.payload,dest.width)
             lines=self.copy(target,truncated)
             if dst_ty.width==1:lines.append(f"  and {_text(target)}, 1")
@@ -440,55 +560,85 @@ class Lowerer:
             lines.append(f"  lea {_text(target)}, [{_text(base)} + r10]")
         return lines+self.copy(dest,target)
 
-    def loads_stores(self,kind,data):
+    def loads_stores(self,kind,data,instruction_id):
         load=kind in ("load","load_atomic")
         if load:
             name,ty,ptr_ty,ptr=data[:4]
+            extension=self.mir.selection.extensions.get(instruction_id)
+            if extension is not None:
+                # The loaded value has no other reader than this widening.
+                op,name,_source_type,_source,target_type=extension
+                dest=self.destination(name,target_type)
+                if dest is None:return []
+                target=self.target(dest)
+                lines=[]
+                address=self.memory_operand(instruction_id,ptr,ptr_ty,_width(ty),lines)
+                if op=="sext":
+                    lines.append(f"  {'movsxd' if ty.width==32 else 'movsx'} {_text(target)}, {address}")
+                elif ty.width==32:
+                    lines.append(f"  mov {_text(Location(target.kind,target.payload,4))}, {address}")
+                else:
+                    lines.append(f"  movzx {_text(target)}, {address}")
+                return lines+self.copy(dest,target)
             dest=self.destination(name,ty)
             if dest is None:
                 return []
-            pointer=self.location(ptr,ptr_ty)
             target=self.target(dest)
             lines=[]
-            address=self.memory_address(pointer,dest.width,lines)
+            address=self.memory_operand(instruction_id,ptr,ptr_ty,dest.width,lines)
             lines.append(f"  mov {_text(target)}, {address}")
             return lines+self.copy(dest,target)
         ty,value,ptr_ty,ptr=data[:4]
         source=self.location(value,ty)
-        pointer=self.location(ptr,ptr_ty)
         lines=[]
         seq=kind=="store_atomic" and data[4]=="seq_cst"
         # xchg writes its register operand: keep the original SSA value.
-        if source.kind!="reg" or seq:
+        if seq or not (source.kind=="reg" or source.kind=="imm" and _immediate_ok(source)):
             target=_register(10,source.width);lines.extend(self.copy(target,source));source=target
-        address=self.memory_address(pointer,source.width,lines)
+        address=self.memory_operand(instruction_id,ptr,ptr_ty,source.width,lines)
         lines.append(f"  {'xchg' if seq else 'mov'} {address}, {_text(source)}")
         return lines
 
-    def atomic(self,data):
+    def atomic(self,data,instruction_id):
         dest_name,op,ptr_ty,ptr,ty,value,_ordering=data
-        if op not in ("add","sub","xchg"):
+        if op not in ("add","sub","xchg","and","or","xor"):
             raise MIRUnsupported("atomicrmw operation")
-        dest=self.destination(dest_name,ty)
+        dest_id=self.kernel.value_id(dest_name)
+        dest=self.destination(dest_name,ty) if dest_id>=0 and self.mir.values[dest_id].used else None
         source=self.location(value,ty)
-        pointer=self.location(ptr,ptr_ty)
         temporary=_register(10,source.width)
-        lines=self.copy(temporary,source)
-        address=self.memory_address(pointer,source.width,lines)
+        lines=[]
+        if dest is None and op!="xchg":
+            # Nothing reads the old value: one locked operation on memory.
+            if not (source.kind=="reg" or source.kind=="imm" and _immediate_ok(source)):
+                lines.extend(self.copy(temporary,source));source=temporary
+            address=self.memory_operand(instruction_id,ptr,ptr_ty,source.width,lines)
+            return lines+[f"  lock {op} {address}, {_text(source)}"]
+        if op in ("and","or","xor"):
+            accumulator=_register(0,source.width)
+            address=self.memory_operand(instruction_id,ptr,ptr_ty,source.width,lines)
+            label=x64._value_label(self.func.name,dest_name,"mir_atomic")
+            lines.extend((f"  mov {_text(accumulator)}, {address}",label+":"))
+            lines.extend(self.copy(temporary,source))
+            # A failed exchange reloads the accumulator from memory.
+            lines.extend((f"  {op} {_text(temporary)}, {_text(accumulator)}",
+                          f"  lock cmpxchg {address}, {_text(temporary)}",f"  jne {label}"))
+            return lines+self.copy(dest,accumulator)
+        lines.extend(self.copy(temporary,source))
+        address=self.memory_operand(instruction_id,ptr,ptr_ty,source.width,lines)
         if op=="sub":lines.append(f"  neg {_text(temporary)}")
         lines.append(f"  {'xchg' if op=='xchg' else 'lock xadd'} {address}, {_text(temporary)}")
         if dest is not None:lines.extend(self.copy(dest,temporary))
         return lines
 
-    def compare_exchange(self,data):
+    def compare_exchange(self,data,instruction_id):
         _name,_pair,ptr_ty,ptr,ty,old,new,_success,_failure=data
         expected=self.location(old,ty)
         desired=self.location(new,ty)
-        pointer=self.location(ptr,ptr_ty)
         accumulator=_register(0,expected.width)
         temporary=_register(10,expected.width)
         lines=[]
-        address=self.memory_address(pointer,expected.width,lines)
+        address=self.memory_operand(instruction_id,ptr,ptr_ty,expected.width,lines)
         lines.extend(self.copy(accumulator,expected))
         lines.extend(self.copy(temporary,desired))
         lines.append(f"  lock cmpxchg {address}, {_text(temporary)}")
@@ -524,10 +674,23 @@ class Lowerer:
             if not 0<=n<=65536:raise MIRUnsupported("memset constant size")
             lines.extend(x64._fill_address_with_byte("r11",n,int(byte_value.payload)))
         else:
-            lines.extend(self.copy(_register(1,count.width),count))
+            if count.width==4:
+                # The loops count in RCX: a 32-bit move clears its upper half
+                # even when the count already sits in ECX.
+                lines.append(f"  mov ecx, {_text(count)}")
+            else:
+                lines.extend(self.copy(_register(1,count.width),count))
             tag=x64._value_label(self.func.name,str(operation.instruction_id),"mir_memset")
-            lines.extend(("  test rcx, rcx",f"  je {tag}_end"))
-            lines.extend(self.copy(_register(0,1),byte_value))
+            if byte_value.kind=="imm":
+                # Eight bytes at a time, then the rest.
+                pattern=(int(byte_value.payload)&255)*0x0101010101010101
+                lines.extend(self.copy(_register(0,8),Location("imm",pattern,8)))
+                lines.extend(("  sub rcx, 8",f"  jb {tag}_tail",tag+"_words:",
+                              "  mov QWORD PTR [r11], rax","  add r11, 8","  sub rcx, 8",
+                              f"  jae {tag}_words",tag+"_tail:","  add rcx, 8",f"  je {tag}_end"))
+            else:
+                lines.extend(("  test rcx, rcx",f"  je {tag}_end"))
+                lines.extend(self.copy(_register(0,1),byte_value))
             lines.extend((tag+"_loop:","  mov BYTE PTR [r11], al","  add r11, 1",
                           "  sub rcx, 1",f"  jne {tag}_loop",tag+"_end:"))
         return lines+self.retire(operation.inputs,live_after)
@@ -551,40 +714,66 @@ class Lowerer:
         lines.append(done+":")
         return lines
 
-    def call(self,data,operation,live_after):
+    def call(self,data,operation,live_after,tail=False):
         name,ret_ty,callee,indirect,args,_fixed,vararg,alignments=data
-        if indirect or vararg or any(alignments):raise MIRUnsupported("unsupported call ABI")
-        if callee.startswith("llvm.trap"):
+        if vararg or any(alignments):raise MIRUnsupported("unsupported call ABI")
+        if not indirect and callee in _THREAD_LOCAL_ADDRESS:
+            if len(args)!=1 or not args[0][1].startswith("@") or x64._tls_global(args[0][1]) is None:
+                raise MIRUnsupported("thread-local address operand")
+            dest=self.destination(name,ret_ty) if name is not None else None
+            return [] if dest is None else self.copy(dest,Location("global",args[0][1],8))
+        if not indirect and callee.startswith("llvm.trap"):
             if args:raise MIRUnsupported("trap args")
             return ["  ud2"]
-        if callee.startswith("llvm.memset."):
+        if not indirect and callee.startswith("llvm.memset."):
             return self.memory_intrinsic(callee,args,operation,live_after)
-        locations,total_stack,_fp=x64._iter_arg_locations([ty for ty,_ in args])
-        stack_size=x64._align_to(total_stack,16)
+        locations,stack_size=self.argument_locations([ty for ty,_ in args])
         lines=[f"  sub rsp, {stack_size}"] if stack_size else []
         assignments=[]
         outgoing_regs=set()
         for (ty,value),(kind,payload) in zip(args,locations,strict=True):
             source=self.location(value,ty)
             if kind=="stack_scalar":
-                lines.extend(self.copy(Location("outgoing",int(payload),source.width),source))
+                place=Location("outgoing",int(payload),source.width)
+                if source.kind=="imm" and _immediate_ok(source):
+                    lines.append(f"  mov {_text(place)}, {_text(source)}")
+                else:
+                    lines.extend(self.copy(place,source))
             elif kind=="reg":
                 register=_REG_BASE[str(payload)]
                 outgoing_regs.add(register)
                 assignments.append((_register(register,source.width),source))
             else:
                 raise MIRUnsupported("unsupported scalar ABI location")
+        if indirect:
+            # RAX carries no argument, and no value lives in it across a call.
+            assignments.append((_register(0,8),self.location(callee,TypeDesc("ptr"))))
+            outgoing_regs.add(0)
         lines.extend(self.parallel(assignments))
         # Outgoing ABI registers are now the authoritative machine inputs.
         # Never retire a value into a register containing another argument.
         lines.extend(self.retire(operation.inputs,live_after,outgoing_regs))
-        target=x64._asm_symbol(callee)
-        lines.append("  call "+target)
+        if tail:
+            # The callee returns to this function's caller. The planner allows
+            # it only for a direct call without stack arguments or roots.
+            return lines+self.leave_frame()+["  jmp "+x64._asm_symbol(callee)]
+        lines.append("  call "+("rax" if indirect else x64._asm_symbol(callee)))
         if stack_size:lines.append(f"  add rsp, {stack_size}")
         if name is not None and not ret_ty.is_void:
             dest=self.destination(name,ret_ty)
             if dest is not None:lines.extend(self.copy(dest,_register(0,dest.width)))
         return lines
+
+    def system_call(self,data,operation,live_after):
+        name,arguments=data
+        word=TypeDesc("int",64)
+        assignments=[(_register(register,8),self.location(value,word))
+                     for register,value in zip(_SYSCALL_OPERANDS,arguments,strict=True)]
+        lines=self.parallel(assignments)
+        lines.extend(self.retire(operation.inputs,live_after,set(_SYSCALL_OPERANDS)))
+        lines.extend(("  mov r10, rcx","  syscall"))
+        dest=self.destination(name,word) if name is not None else None
+        return lines if dest is None else lines+self.copy(dest,_register(0,8))
 
     def _register_retirement_masks(self, live_after: int) -> tuple[int, ...] | None:
         if (type(self.mir) is not X86MIRFunction
@@ -620,8 +809,10 @@ class Lowerer:
             if value_id<0 or value_id in self.pinned or live_after&(1<<value_id):continue
             value=self.mir.values[value_id]
             if not value.pointer:continue
+            register=self.allocation.registers[value_id]
+            if register>=0 and register not in _SCANNED_REGISTERS:continue
             dying.append(value_id)
-            if self.allocation.registers[value_id]<0:needs_slots=True
+            if register<0:needs_slots=True
         # Most machine operations do not kill a pointer. No live-set
         # projection, slot overlap list or register membership is needed.
         if not dying:return []
@@ -656,10 +847,14 @@ class Lowerer:
         if operation.instruction_id!=ins or operation.kind!=kind_id:
             raise MIRUnsupported("MIR/IR instruction mismatch")
         if isinstance(data,int):data=kernel.instruction_data_by_id(ins,block_id,position)
+        if ins in self.mir.selection.absorbed:return []
         data=_interned_operands(data);kind=PARSED_INSTRUCTION_KINDS[kind_id]
         live_after=self.allocation.instruction_live_after[block_id][position]
         if kind=="alloca":return []
-        if kind=="call":return self.call(data,operation,live_after)
+        if kind=="call":
+            tail=block_id in self.tail_blocks and position+1==len(self.mir.blocks[block_id].instructions)
+            return self.call(data,operation,None if tail else live_after,tail=tail)
+        if kind=="syscall6":return self.system_call(data,operation,live_after)
         if kind=="binop":lines=self.binop(data)
         elif kind=="icmp":
             if data[2].is_int and data[2].width==1:
@@ -674,17 +869,17 @@ class Lowerer:
                    and (block_id,position) not in self.suffix_positions
                    and not (self.allocation.live_out[block_id] & (1<<operation.result)))
             if fused:
-                self.flag_branches[block_id]={"eq":"e","ne":"ne","slt":"l","sle":"le","sgt":"g","sge":"ge",
-                    "ult":"b","ule":"be","ugt":"a","uge":"ae"}[data[0]]
-            lines=self.compare(data,fused=fused)
+                mask=self.mir.selection.masks.get(ins)
+                self.flag_branches[block_id]=_CONDITIONS[data[0] if mask is None else mask[3]]
+            lines=self.compare(data,fused=fused,instruction_id=ins)
             if fused:
                 # The result lives in FLAGS, not its nominal GPR color.
                 if live_after is not None:live_after &= ~(1<<operation.result)
         elif kind=="cast":lines=self.cast(data)
         elif kind=="gep":lines=self.gep(data)
-        elif kind in ("load","store","load_atomic","store_atomic"):lines=self.loads_stores(kind,data)
-        elif kind=="atomicrmw":lines=self.atomic(data)
-        elif kind=="cmpxchg":lines=self.compare_exchange(data)
+        elif kind in ("load","store","load_atomic","store_atomic"):lines=self.loads_stores(kind,data,ins)
+        elif kind=="atomicrmw":lines=self.atomic(data,ins)
+        elif kind=="cmpxchg":lines=self.compare_exchange(data,ins)
         elif kind=="extractvalue":lines=self.extract_cas(data,ins)
         elif kind=="select":lines=self.select(data)
         elif kind=="freeze":
@@ -694,23 +889,46 @@ class Lowerer:
             lines=x64._emit_memory_instruction(func,kind,data)
             if lines is None:raise MIRUnsupported("fence form")
         else:raise MIRUnsupported("machine operation "+kind)
+        if (position>self.last_calls[block_id]
+                and not any(self.calls_ahead[item] for item in self.mir.blocks[block_id].successors)):
+            return lines
         return lines+self.retire(operation.inputs,live_after)
+
+    def argument_locations(self,types):
+        """Where each scalar argument travels, and the bytes a call pushes."""
+        if not self.mir.abi.windows:
+            locations,total,_fp=x64._iter_arg_locations(types)
+            return locations,x64._align_to(total,16)
+        if any(ty.is_fp or ty.is_struct or ty.is_array for ty in types):
+            raise MIRUnsupported("unsupported scalar ABI location")
+        registers=self.mir.abi.argument_registers
+        return [("reg",_text(_register(registers[index],8))) if index<len(registers) else ("stack_scalar",8*index)
+                for index in range(len(types))],0
 
     def prologue(self):
         from .definition_linkage import checked_function_definition_linkage
-        linkage=checked_function_definition_linkage(self.func,"x86_64-unknown-linux-gnu")
+        linkage=checked_function_definition_linkage(self.func,self.mir.abi.triple)
         symbol=x64._asm_symbol(self.func.name)
         lines=["",".text",".p2align 4, 0x90"]
         if self.func.is_global:lines.append(".globl "+symbol)
         if linkage=="external_odr":lines.append(".weak "+symbol)
-        lines.extend((".type "+symbol+", @function",symbol+":","  push rbp","  mov rbp, rsp"))
-        total=self.physical_frame_size+self.func.platform_frame_extra
-        if total:lines.append(f"  sub rsp, {total}")
-        area=saved_area_offset(self.func.platform_frame_extra)
-        for reg in self.allocation.saved:
-            disp=0 if reg==3 else area+(reg-12)*8
-            lines.append(f"  mov QWORD PTR [rsp + {disp}], {_text(_register(reg,8))}")
-        lines.append("  mov QWORD PTR [rsp + 8], 0")
+        windows=self.mir.abi.windows
+        lines.append(".type "+symbol+", @function")
+        if windows:
+            lines.extend((".seh_proc "+symbol,symbol+":","  push rbp","  .seh_pushreg rbp","  mov rbp, rsp"))
+        else:lines.extend((symbol+":","  push rbp","  mov rbp, rsp"))
+        total=self.physical_frame_size+self.saved_area+self.outgoing_area
+        if windows and total>=4096:
+            lines.extend((f"  mov eax, {total}","  call __pcc_chkstk","  sub rsp, rax"))
+        elif total:lines.append(f"  sub rsp, {total}")
+        if windows and total:lines.append(f"  .seh_stackalloc {total}")
+        for index,reg in enumerate(self.allocation.saved):
+            offset=self.outgoing_area+8*index
+            lines.append(f"  mov QWORD PTR [rsp + {offset}], {_text(_register(reg,8))}")
+            if windows:lines.append(f"  .seh_savereg {_text(_register(reg,8))}, {offset}")
+        if windows:lines.append("  .seh_endprologue")
+        if len(self.allocation.saved)%2:
+            lines.append(f"  mov QWORD PTR [rsp + {self.outgoing_area+self.saved_area-8}], 0")
         if self.compact_padding is not None:
             lines.extend(emit_fixed_frame_padding(self.compact_padding))
         else:
@@ -729,7 +947,7 @@ class Lowerer:
             for home in sorted(omitted):
                 if not any(home-8<high and low<home for low,high in kept):
                     lines.append(f"  mov QWORD PTR [rbp - {home}], 0")
-        locations,_stack,_fp=x64._iter_arg_locations([arg.type for arg in self.func.args])
+        locations,_stack=self.argument_locations([arg.type for arg in self.func.args])
         assignments=[]
         for arg,(kind,payload) in zip(self.func.args,locations,strict=True):
             dest=self.destination(arg.name,arg.type)
@@ -741,16 +959,16 @@ class Lowerer:
         lines.extend(self.parallel(assignments))
         return lines
 
-    def epilogue(self):
-        total=self.physical_frame_size+self.func.platform_frame_extra
-        area=saved_area_offset(self.func.platform_frame_extra)
-        lines=[]
-        for reg in self.allocation.saved:
-            disp=0 if reg==3 else area+(reg-12)*8
-            lines.append(f"  mov {_text(_register(reg,8))}, QWORD PTR [rsp + {disp}]")
+    def leave_frame(self):
+        total=self.physical_frame_size+self.saved_area+self.outgoing_area
+        lines=[f"  mov {_text(_register(reg,8))}, QWORD PTR [rsp + {self.outgoing_area+8*index}]"
+               for index,reg in enumerate(self.allocation.saved)]
         if total:lines.append(f"  add rsp, {total}")
-        lines.extend(("  pop rbp","  ret"))
+        lines.append("  pop rbp")
         return lines
+
+    def epilogue(self):
+        return self.leave_frame()+["  ret"]
 
     def edge(self,source,target):
         src_id=self.kernel.block_id(source);dst_id=self.kernel.block_id(target)
@@ -768,17 +986,19 @@ class Lowerer:
                 incoming=self.location(self.kernel.phi_incoming_value(incoming_ref),ty)
             assignments.append((dest,incoming))
         lines=self.parallel(assignments)
+        if not self.calls_ahead[dst_id]:return lines
         lines.extend(self.retire(self.mir.edge_uses.get((src_id,dst_id),()),self.allocation.block_body_live[dst_id]))
         return lines
 
     def terminator(self,func,block_name,term):
         kind=term.kind;data=term.data
+        if self.tail_blocks and self.kernel.block_id(block_name) in self.tail_blocks:return []
         if kind=="ret_void":return self.epilogue()
         if kind=="ret":
             ty,value=data;source=self.location(value,ty);result=_register(0,source.width)
             lines=self.copy(result,source)
-            value_id=self.kernel.value_id(value)
-            lines.extend(self.retire((value_id,),0,{0}))
+            # Nothing of this frame survives the return, and the caller-saved
+            # registers are dead in the caller.
             return lines+self.epilogue()
         if kind=="br":
             target=data[0]
@@ -872,6 +1092,25 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
     return lines
 
 
+_FRAME_ENTRY=("  push rbp","  .seh_pushreg rbp","  mov rbp, rsp")
+
+
+def _without_unused_frame(lowerer:Lowerer,lines:list[str])->list[str]:
+    """Drop the frame record of a function that stores nothing in its frame
+    and calls nothing: no return address below it is ever looked up. Source
+    debug builds keep the whole frame chain, as on AArch64."""
+    if lowerer.physical_frame_size or lowerer.saved_area or lowerer.outgoing_area:return lines
+    func=lowerer.func
+    if (func.type_context is not None and func.type_context.debug_info is not None
+            and func.name in func.type_context.debug_info.functions):return lines
+    entry=lines.index(_FRAME_ENTRY[0])
+    first=entry
+    while lines[first] in _FRAME_ENTRY:first+=1
+    body=[line for line in lines[first:] if line!="  pop rbp"]
+    if any("rbp" in line or line.startswith("  call ") for line in body):return lines
+    return lines[:entry]+body
+
+
 def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=None,frame_layout=None):
     lowerer=Lowerer(func,plan,mir,allocation,compact_padding,frame_layout)
     original_blocks,original_map=func.blocks,func.block_map
@@ -901,9 +1140,10 @@ def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=N
                 emit_indexed_instruction=lowerer.instruction,
                 _indexed_x86_routes=True,
             ))
-        lines=x64._thread_x86_jumps(x64._thread_x86_jumps(lines))
+        lines=x64._thread_x86_jumps(x64._thread_x86_jumps(_without_unused_frame(lowerer,lines)))
         lines.append(plan.end_label+":")
         lines.append(f".size {x64._asm_symbol(func.name)}, .-{x64._asm_symbol(func.name)}")
+        if mir.abi.windows:lines.append(".seh_endproc")
         return lines
     except MIRUnsupported as error:
         if diagnostic_out is not None:diagnostic_out["reason"]=str(error)
@@ -914,7 +1154,7 @@ def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=N
 
 
 def emit_x86_mir_function(func,plan,diagnostic_out=None):
-    mir=build_x86_mir(func,plan)
+    mir=build_x86_mir(func,plan,WIN64_ABI if x64._WINDOWS_ABI else SYSV_ABI)
     if mir is None:
         if diagnostic_out is not None:diagnostic_out["reason"]="admission"
         return None
@@ -927,11 +1167,31 @@ def emit_x86_mir_function(func,plan,diagnostic_out=None):
 
 
 def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None):
+    """Emit ``func`` with a compact frame, or return None and leave it as it was."""
+    from .self_backend_precise_stackmaps import build_function_stack_map_plan
+    ordinary=plan
+    abi=WIN64_ABI if x64._WINDOWS_ABI else SYSV_ABI
+    plan_aarch64_tail_calls(func,plan,enabled=True,argument_registers=len(abi.argument_registers))
+    if func.aarch64_tail_call_ids:
+        # A tail call leaves no return address here, so it has no record.
+        plan=build_function_stack_map_plan(
+            func,globals_,target="x86_64-linux",identity_name=x64._stack_map_identity(func.name),
+            _globals_index=globals_index,
+        )
+    result=_emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out)
+    if result is None:func.aarch64_tail_call_ids=[]
+    if plan is not ordinary:
+        discarded=plan if result is None else ordinary
+        if discarded.packed_records is not None:discarded.packed_records.close()
+    return result
+
+
+def _emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None):
     from .self_backend_x86_mir_frame import (
         compact_x86_mir_frame,plan_x86_mir_frame,remapped_mir_values,stack_map_remap_is_exact,remap_plain_stack_map,
     )
     from .self_backend_precise_stackmaps import build_function_stack_map_plan
-    mir=build_x86_mir(func,plan)
+    mir=build_x86_mir(func,plan,WIN64_ABI if x64._WINDOWS_ABI else SYSV_ABI)
     if mir is None:
         if diagnostic_out is not None:diagnostic_out["reason"]="admission"
         return None

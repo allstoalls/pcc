@@ -1,0 +1,210 @@
+"""Instruction selection, frames and calls of the typed x86-64 route."""
+
+import re
+
+import pytest
+
+from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
+from pcc.backend.self_backend_x86_64_windows import emit_x86_64_windows_asm
+
+LINUX, WINDOWS = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"
+BOTH = pytest.mark.parametrize("target", (LINUX, WINDOWS))
+DECLARATIONS = """@counter = global i64 0, align 8
+@local = thread_local global i64 0, align 8
+declare ptr @llvm.threadlocal.address.p0(ptr)
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+declare i64 @other(i64)
+declare i64 @many(i64, i64, i64, i64, i64, i64)
+"""
+
+
+@pytest.fixture(autouse=True)
+def _typed_route(monkeypatch):
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "1")
+
+
+def _body(target, function):
+    """The instructions of the only function defined in ``function``."""
+    emit = emit_x86_64_windows_asm if target == WINDOWS else emit_x86_64_linux_asm
+    text = emit(f'target triple = "{target}"\n' + DECLARATIONS + function)
+    name = re.search(r"define \w+ @(\w+)\(", function)[1]
+    lines = text.splitlines()
+    lines = lines[lines.index(name + ":") + 1:]
+    end = next(index for index, line in enumerate(lines) if line.startswith(".size " + name))
+    return [line.strip() for line in lines[:end] if line.startswith("  ") and not line.strip().startswith(".")]
+
+
+@BOTH
+def test_leaf_function_has_no_frame(target):
+    body = _body(target, """define i64 @leaf(i64 %a, i64 %b) {
+entry:
+  %r = add i64 %a, %b
+  ret i64 %r
+}
+""")
+    first, second = ("rcx", "rdx") if target == WINDOWS else ("rdi", "rsi")
+    assert body == [f"mov rax, {first}", f"add rax, {second}", "ret"]
+
+
+@BOTH
+def test_field_access_folds_into_the_memory_operand(target):
+    body = _body(target, """define i64 @field(ptr %object) {
+entry:
+  %slot = getelementptr i8, ptr %object, i64 24
+  %number = ptrtoint ptr %slot to i64
+  %again = inttoptr i64 %number to ptr
+  %value = load i32, ptr %again, align 4
+  %wide = sext i32 %value to i64
+  ret i64 %wide
+}
+""")
+    base = "rcx" if target == WINDOWS else "rdi"
+    assert body == [f"movsxd rax, DWORD PTR [{base} + 24]", "ret"]
+
+
+@BOTH
+def test_bit_test_and_loaded_comparison_need_no_scratch_value(target):
+    base, low, other = ("rcx", "cl", "rdx") if target == WINDOWS else ("rdi", "dil", "rsi")
+    body = _body(target, """define i64 @bit(i64 %flags) {
+entry:
+  %bit = and i64 %flags, 4
+  %clear = icmp eq i64 %bit, 0
+  br i1 %clear, label %no, label %yes
+yes:
+  ret i64 1
+no:
+  ret i64 2
+}
+""")
+    assert body[0] == f"test {low}, 4"
+    assert not any(line.startswith(("and ", "set", "cmp ")) for line in body)
+    body = _body(target, """define i64 @same(ptr %object, i64 %want) {
+entry:
+  %have = load i64, ptr %object, align 8
+  %equal = icmp eq i64 %have, %want
+  br i1 %equal, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 2
+}
+""")
+    assert body[0] == f"cmp QWORD PTR [{base}], {other}"
+
+
+@BOTH
+def test_load_is_not_moved_across_a_call_or_store(target):
+    body = _body(target, """define i64 @reload(ptr %object, i64 %want) {
+entry:
+  %have = load i64, ptr %object, align 8
+  %ignored = call i64 @other(i64 %want)
+  %equal = icmp eq i64 %have, %want
+  br i1 %equal, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 2
+}
+""")
+    call = body.index("call other")
+    loads = [index for index, line in enumerate(body) if re.fullmatch(r"mov r\w+, QWORD PTR \[r(cx|di|bx|si|1\d)\]", line)]
+    assert loads and loads[0] < call
+    body = _body(target, """define i64 @stored(ptr %object, ptr %alias, i64 %want) {
+entry:
+  %have = load i64, ptr %object, align 8
+  store i64 %want, ptr %alias, align 8
+  %equal = icmp eq i64 %have, %want
+  %result = zext i1 %equal to i64
+  ret i64 %result
+}
+""")
+    store = next(index for index, line in enumerate(body) if line.startswith("mov QWORD PTR ["))
+    assert any(re.match(r"mov r\w+, QWORD PTR \[", line) for line in body[:store])
+
+
+@BOTH
+def test_call_in_return_position_is_a_jump(target):
+    body = _body(target, """define i64 @forward(i64 %a, i64 %b) {
+entry:
+  %sum = add i64 %a, %b
+  %result = call i64 @other(i64 %sum)
+  ret i64 %result
+}
+""")
+    assert body[-1] == "jmp other"
+    assert not any(line.startswith(("call ", "push ", "sub rsp")) for line in body)
+
+
+def test_call_with_stack_arguments_keeps_its_frame_on_windows():
+    function = """define i64 @spread(i64 %a) {
+entry:
+  %result = call i64 @many(i64 %a, i64 1, i64 2, i64 3, i64 4, i64 5)
+  ret i64 %result
+}
+"""
+    # Six register arguments on Linux; two of them are on the stack on Windows,
+    # above the 32 bytes of home space the caller owns.
+    assert _body(LINUX, function)[-1] == "jmp many"
+    body = _body(WINDOWS, function)
+    assert "call many" in body and body[-1] == "ret"
+    assert "mov QWORD PTR [rsp + 32], 4" in body and "mov QWORD PTR [rsp + 40], 5" in body
+
+
+@BOTH
+def test_thread_local_address_needs_no_extra_register(target):
+    body = _body(target, """define i64 @bump() {
+entry:
+  %cell = call ptr @llvm.threadlocal.address.p0(ptr @local)
+  %old = load i64, ptr %cell, align 8
+  %new = add i64 %old, 1
+  store i64 %new, ptr %cell, align 8
+  ret i64 %new
+}
+""")
+    assert not any("rsp" in line or "rbp" in line for line in body), body
+    segment = "gs:88" if target == WINDOWS else "fs:0"
+    assert sum(segment in line for line in body) == 1
+
+
+@BOTH
+def test_unused_atomic_result_becomes_a_locked_instruction(target):
+    body = _body(target, """define i64 @count(i64 %by) {
+entry:
+  %old = atomicrmw add ptr @counter, i64 %by seq_cst
+  ret i64 0
+}
+""")
+    register = "rcx" if target == WINDOWS else "rdi"
+    assert f"lock add QWORD PTR counter[rip], {register}" in body
+    assert not any("xadd" in line for line in body)
+
+
+@BOTH
+def test_only_used_registers_are_saved(target):
+    body = _body(target, """define i64 @across(i64 %a) {
+entry:
+  %one = call i64 @other(i64 %a)
+  %two = add i64 %one, %a
+  ret i64 %two
+}
+""")
+    saved = {match[1] for line in body
+             if (match := re.fullmatch(r"mov QWORD PTR \[rsp \+ \d+\], (r\w+)", line))}
+    saved |= {match[1] for line in body if (match := re.fullmatch(r"push (r\w+)", line))} - {"rbp"}
+    assert len(saved) == 1
+
+
+@BOTH
+def test_narrowed_constant_keeps_its_low_bits(target):
+    body = _body(target, """define i64 @narrow(i64 %a) {
+entry:
+  %byte = trunc i64 25116 to i8
+  %wide = zext i8 %byte to i64
+  %half = trunc i64 6993130488659209257 to i16
+  %more = sext i16 %half to i64
+  %sum = add i64 %wide, %more
+  ret i64 %sum
+}
+""")
+    assert not any("25116" in line or "6993130488659209257" in line for line in body)

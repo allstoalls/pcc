@@ -31,6 +31,7 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_SELECT as SELECT,
     PARSED_INSTRUCTION_KIND_STORE as STORE,
     PARSED_INSTRUCTION_KIND_STORE_ATOMIC as STORE_ATOMIC,
+    PARSED_INSTRUCTION_KIND_SYSCALL6 as SYSCALL6,
     PARSED_INSTRUCTION_KIND_BR as BR,
     PARSED_INSTRUCTION_KIND_BR_COND as BR_COND,
     PARSED_INSTRUCTION_KIND_RET as RET,
@@ -46,23 +47,43 @@ from .self_backend_kernel import (
 from .self_backend_precise_stackmaps import FunctionStackMapPlan
 from .self_backend_value_arena import CompilerInt2, CompilerInt4
 from .self_backend_x86_dynamic_stack import has_checked_dynamic_stack
+from .self_backend_x86_mir_select import EMPTY_SELECTION, X86MIRSelection, select_x86_operands
 
 from pcc.unsafe import free, int_to_ptr, load_i32, malloc, ptr_to_int, store_i32
 import struct
 
 # Physical x86 register IDs. rsp/rbp are fixed frame registers; r10/r11
 # belong exclusively to lowering scratch and edge-cycle resolution.
-CALLER_REGISTERS = (0, 1, 2, 6, 7, 8, 9)
-SAVED_REGISTERS = (3, 12, 13, 14, 15)
-SYSV_ARG_REGISTERS = (7, 6, 2, 1, 8, 9)
-ALL_REGISTERS = CALLER_REGISTERS + SAVED_REGISTERS
-CALLER_MASK = sum(1 << register for register in CALLER_REGISTERS)
-ALL_REGISTER_MASK = sum(1 << register for register in ALL_REGISTERS)
+class X86MIRABI:
+    """The register contract of one platform's calls."""
+    __slots__ = ("windows", "triple", "argument_registers", "caller_registers",
+                 "saved_registers", "registers", "caller_mask")
+
+    def __init__(self, windows: bool, triple: str, argument_registers: tuple[int, ...],
+                 caller_registers: tuple[int, ...], saved_registers: tuple[int, ...]) -> None:
+        self.windows = windows
+        self.triple = triple
+        self.argument_registers = argument_registers
+        self.caller_registers = caller_registers
+        self.saved_registers = saved_registers
+        self.registers = caller_registers + saved_registers
+        self.caller_mask = sum(1 << register for register in caller_registers)
+
+
+SYSV_ABI = X86MIRABI(False, "x86_64-unknown-linux-gnu", (7, 6, 2, 1, 8, 9),
+                     (0, 1, 2, 6, 7, 8, 9), (3, 12, 13, 14, 15))
+WIN64_ABI = X86MIRABI(True, "x86_64-pc-windows-msvc", (1, 2, 8, 9),
+                      (0, 1, 2, 8, 9), (3, 6, 7, 12, 13, 14, 15))
+ALL_REGISTER_MASK = sum(1 << register for register in SYSV_ABI.registers)
 
 _OPERATIONS = (
     ALLOCA, ATOMICRMW, BINOP, CALL, CAST, CMPXCHG, EXTRACTVALUE, FENCE, FREEZE, GEP, ICMP,
-    LOAD, LOAD_ATOMIC, SELECT, STORE, STORE_ATOMIC,
+    LOAD, LOAD_ATOMIC, SELECT, STORE, STORE_ATOMIC, SYSCALL6,
 )
+_THREAD_LOCAL_ADDRESS = ("llvm.threadlocal.address", "llvm.threadlocal.address.p0")
+# The raw system call reads RAX, RDI, RSI, RDX, R10, R8 and R9 and writes RAX,
+# RCX and R11. R10 is not allocatable; its operand travels in RCX until then.
+_SYSCALL_OPERANDS = (0, 7, 6, 2, 1, 8, 9)
 _TERMINATORS = (BR, BR_COND, RET, RET_VOID, SWITCH, UNREACHABLE)
 
 
@@ -82,9 +103,9 @@ class X86MIRValue:
 
 class X86MIRInstruction:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('instruction_id', 'kind', 'result', 'inputs', 'clobbers', 'fixed_operands', 'fixed_result', 'local_fixed_clobber', 'volatile')
+    __slots__ = ('instruction_id', 'kind', 'result', 'inputs', 'clobbers', 'fixed_operands', 'fixed_result', 'local_fixed_clobber', 'volatile', 'hints')
 
-    def __init__(self, instruction_id: int, kind: int, result: int, inputs: tuple[int, ...], clobbers: int, fixed_operands: tuple[int, ...], fixed_result: int, local_fixed_clobber: bool, volatile: bool) -> None:
+    def __init__(self, instruction_id: int, kind: int, result: int, inputs: tuple[int, ...], clobbers: int, fixed_operands: tuple[int, ...], fixed_result: int, local_fixed_clobber: bool, volatile: bool, hints: tuple[tuple[int, int], ...] = ()) -> None:
         self.instruction_id = instruction_id
         self.kind = kind
         self.result = result
@@ -94,6 +115,8 @@ class X86MIRInstruction:
         self.fixed_result = fixed_result
         self.local_fixed_clobber = local_fixed_clobber
         self.volatile = volatile
+        # (value ID, register) pairs the machine instruction moves anyway.
+        self.hints = hints
 
 
 class X86MIRBlock:
@@ -111,9 +134,9 @@ class X86MIRBlock:
 
 class X86MIRFunction:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('values', 'blocks', 'arguments', 'edge_uses', 'edge_copies', 'pinned', 'cas_extracts', 'cas_pairs', 'root_offsets')
+    __slots__ = ('values', 'blocks', 'arguments', 'edge_uses', 'edge_copies', 'pinned', 'cas_extracts', 'cas_pairs', 'root_offsets', 'selection', 'returned', 'abi')
 
-    def __init__(self, values: tuple[X86MIRValue, ...], blocks: tuple[X86MIRBlock, ...], arguments: tuple[int, ...], edge_uses: dict[tuple[int, int], tuple[int, ...]], edge_copies: dict[tuple[int, int], tuple[tuple[int, int, int], ...]], pinned: tuple[int, ...], cas_extracts: dict[int, tuple[int, int]], cas_pairs: tuple[int, ...], root_offsets: tuple[int, ...]) -> None:
+    def __init__(self, values: tuple[X86MIRValue, ...], blocks: tuple[X86MIRBlock, ...], arguments: tuple[int, ...], edge_uses: dict[tuple[int, int], tuple[int, ...]], edge_copies: dict[tuple[int, int], tuple[tuple[int, int, int], ...]], pinned: tuple[int, ...], cas_extracts: dict[int, tuple[int, int]], cas_pairs: tuple[int, ...], root_offsets: tuple[int, ...], selection: X86MIRSelection = EMPTY_SELECTION, returned: tuple[int, ...] = (), abi: X86MIRABI = SYSV_ABI) -> None:
         self.values = values
         self.blocks = blocks
         self.arguments = arguments
@@ -123,6 +146,10 @@ class X86MIRFunction:
         self.cas_extracts = cas_extracts
         self.cas_pairs = cas_pairs
         self.root_offsets = root_offsets
+        self.selection = selection
+        # Values some block returns: RAX is their natural register.
+        self.returned = returned
+        self.abi = abi
 
 
 class X86MIRAllocation:
@@ -187,7 +214,7 @@ def _overlaps(offset: int, width: int, root_offsets: set[int],
     return False
 
 
-def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4):
+def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, abi: X86MIRABI):
     kind = metadata.first
     if kind == CALL:
         if metadata.second < 0:
@@ -195,17 +222,20 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4):
         header: CompilerInt4 = kernel.call_header(metadata.second)
         span: CompilerInt4 = kernel.call_span(metadata.second)
         callee = kernel.call_texts[header.second]
-        # Intrinsics, aggregate/variadic and indirect ABI forms require an
-        # explicit typed machine instruction. Never silently mix allocators.
-        if header.third & 3:
+        # Intrinsics and aggregate/variadic ABI forms require an explicit
+        # typed machine instruction. Never silently mix allocators.
+        if header.third & 2:
             return None
-        if callee.startswith("llvm.trap") and span.first==0:
+        indirect = header.third & 1
+        if not indirect and callee in _THREAD_LOCAL_ADDRESS and span.first == 1:
             return 0, (), -1, False
-        if callee.startswith("llvm.memset.") and span.first==4:
+        if not indirect and callee.startswith("llvm.trap") and span.first==0:
+            return 0, (), -1, False
+        if not indirect and callee.startswith("llvm.memset.") and span.first==4:
             # Inline loop/constant fill use fixed RCX and AL/RAX; no
             # ordinary ABI call. Conservatively constrain all operands.
             return (1<<0)|(1<<1), (), -1, True
-        if callee.startswith("llvm."):
+        if not indirect and callee.startswith("llvm."):
             return None
         if _scalar_width(kernel, header.first) < 0:
             return None
@@ -213,9 +243,9 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4):
             argument = kernel.call_arg(header.fourth + index)
             if _scalar_width(kernel, argument.first) <= 0 or argument.fourth:
                 return None
-        fixed = tuple(SYSV_ARG_REGISTERS[index] if index < 6 else -1
+        fixed = tuple(abi.argument_registers[index] if index < len(abi.argument_registers) else -1
                       for index in range(span.first))
-        return CALLER_MASK, fixed, (0 if _scalar_width(kernel, header.first) else -1), False
+        return abi.caller_mask, fixed, (0 if _scalar_width(kernel, header.first) else -1), False
     if kind == BINOP:
         if metadata.second < 0:
             return None
@@ -227,13 +257,50 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4):
             return 1 << 1, (), -1, True
         if op not in ("add", "sub", "mul", "and", "or", "xor", "shl", "lshr", "ashr"):
             return None
+    if kind == SYSCALL6:
+        return None if abi.windows else (abi.caller_mask, _SYSCALL_OPERANDS, 0, False)
     if kind == CMPXCHG:
         return 1 << 0, (), -1, True
     if kind == ATOMICRMW:
-        # Current xadd/locked alternatives may use the implicit accumulator;
-        # reserve it for the entire instruction until lowering specializes.
+        # Only the compare-exchange loop of a bitwise operation whose old
+        # value is used needs the accumulator; the caller drops the rest.
         return 1 << 0, (), -1, True
     return 0, (), -1, False
+
+
+def _instruction_hints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, fixed: tuple[int, ...],
+                       result: int, fixed_result: int, block_id: int, position: int) -> tuple:
+    """The registers a call or system call reads its operands from and writes."""
+    hints = []
+    if metadata.first == CALL:
+        header: CompilerInt4 = kernel.call_header(metadata.second)
+        for index, register in enumerate(fixed):
+            argument: CompilerInt4 = kernel.call_arg(header.fourth + index)
+            if register >= 0 and argument.second >= 0:
+                hints.append((argument.second, register))
+    elif metadata.first == SYSCALL6:
+        _name, arguments = _interned_operands(
+            kernel.instruction_data_by_id(kernel.block_fact(block_id).first + position, block_id, position))
+        for name, register in zip(arguments, fixed, strict=True):
+            value = kernel.value_id(name)
+            if value >= 0:
+                hints.append((value, register))
+    if fixed_result >= 0 and result >= 0:
+        hints.append((result, fixed_result))
+    return tuple(hints)
+
+
+def _instruction_suffixes(kernel: IndexedFunctionKernel, plan: FunctionStackMapPlan) -> set[tuple[int, int]]:
+    suffixes = set()
+    if plan.packed_records is not None:
+        packed = plan.packed_records
+        for index in range(len(packed.suffix_routes) // 3):
+            route = packed.suffix_routes.get3_unchecked(index)
+            suffixes.add((route.first, route.second))
+    else:
+        for name, position, _label in plan.instruction_suffix_labels:
+            suffixes.add((kernel.block_id(name), position))
+    return suffixes
 
 
 def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPlan):
@@ -242,15 +309,7 @@ def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPl
     Old value stays in RAX; success stays in FLAGS. No aggregate home
     may escape, cross a suffix/reload, or be consumed by another operation.
     """
-    suffixes=set()
-    if plan.packed_records is not None:
-        packed=plan.packed_records
-        for index in range(len(packed.suffix_routes)//3):
-            route=packed.suffix_routes.get3_unchecked(index)
-            suffixes.add((route.first,route.second))
-    else:
-        for name,position,_label in plan.instruction_suffix_labels:
-            suffixes.add((kernel.block_id(name),position))
+    suffixes=_instruction_suffixes(kernel,plan)
     pair_ids=set()
     extracts={}
     approved_uses={}
@@ -311,7 +370,8 @@ def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPl
     return pair_ids,extracts
 
 
-def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan) -> X86MIRFunction | None:
+def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
+                  abi: X86MIRABI = SYSV_ABI) -> X86MIRFunction | None:
     """Admit the complete function, or no machine IR at all."""
     kernel = get_indexed_function_kernel(func)
     if (type(func) is not ParsedFunction or type(kernel) is not IndexedFunctionKernel
@@ -408,11 +468,15 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan) -> X86MIRFun
                 return None
             if metadata.first==EXTRACTVALUE and instruction_id not in cas_extracts:
                 return None
-            constraints = _machine_constraints(kernel, metadata)
+            constraints = _machine_constraints(kernel, metadata, abi)
             if constraints is None:
                 return None
             clobbers, fixed, result_reg, local = constraints
             result = kernel.defined_value_id(block_id, position)
+            if metadata.first == ATOMICRMW:
+                atomic = _interned_operands(kernel.instruction_data_by_id(instruction_id, block_id, position))
+                if atomic[1] in ("add", "sub", "xchg") or not (result >= 0 and kernel.value_is_used(result)):
+                    clobbers, local = 0, False
             if metadata.first==CMPXCHG and result not in pair_ids:return None
             inputs = tuple(kernel.instruction_use_id(block_id, position, index)
                            for index in range(kernel.instruction_use_count(block_id, position)))
@@ -420,6 +484,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan) -> X86MIRFun
                 instruction_id, metadata.first, result, inputs, clobbers,
                 fixed, result_reg, local,
                 kernel.instruction_is_volatile_by_id(instruction_id),
+                _instruction_hints(kernel, metadata, fixed, result, result_reg, block_id, position),
             ))
         terminator = kernel.terminator_header(block_id)
         if terminator.first not in _TERMINATORS:
@@ -445,7 +510,11 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan) -> X86MIRFun
             copies=pending_copies.get(edge,[])
             if len(copies)!=len(blocks[successor].phi_defs):return None
             if copies:edge_copies[edge]=tuple(copies)
-    return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), cas_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)))
+    blocks, selection = select_x86_operands(
+        kernel, values, blocks, edge_uses, pinned, _instruction_suffixes(kernel, plan))
+    returned = tuple(value for block in blocks if block.terminator_kind == RET
+                     for value in block.terminator_inputs)
+    return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), cas_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)), selection, returned, abi)
 
 
 def _mask(values: tuple[int, ...]) -> int:
@@ -679,6 +748,7 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
     clobber_unions: dict[int, int] = {}
     weights = [0] * count
     aliases: list[list[int]] = [[] for _ in range(count)]
+    hints: dict[int, list[int]] = {}
     instruction_live_after: list[list[int | None]] = [[None] * len(block.instructions) for block in mir.blocks]
     block_body_live = [0] * len(mir.blocks)
 
@@ -734,6 +804,8 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
                     for value in _bits(affected):
                         allowed[value] &= ~operation.clobbers
             interfere(dest, live)
+            for hinted, register in operation.hints:
+                hints.setdefault(hinted, []).append(register)
             if dest >= 0:
                 weights[dest] += weight
                 # Prefer legal coalescing with a dying input, especially
@@ -755,9 +827,18 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
     # Arguments are simultaneous entry definitions, not pre-colored ABI
     # aliases. The prologue's true parallel copies select their colors.
     entry_live = live_in[0] if mir.blocks else 0
-    for argument in mir.arguments:
+    for index, argument in enumerate(mir.arguments):
         interfere(argument, entry_live)
         weights[argument] += 1
+        if index < len(mir.abi.argument_registers):
+            hints.setdefault(argument, []).append(mir.abi.argument_registers[index])
+    # A phi and its incoming values share a register where their live ranges
+    # allow it: the edge copy between them then disappears.
+    for copies in mir.edge_copies.values():
+        for phi, _type_id, incoming in copies:
+            if incoming >= 0:
+                aliases[phi].append(incoming)
+                aliases[incoming].append(phi)
 
     if packed:
         _apply_packed_clobber_unions(allowed, clobber_unions)
@@ -785,14 +866,20 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
             choices = allowed[value] & ~occupied
             if not choices:
                 continue
-            desired = -1
-            for alias in aliases[value]:
+            # A returned value computed in RAX needs no final move.
+            desired = 0 if choices & 1 and value in mir.returned else -1
+            for alias in aliases[value] if desired < 0 else ():
                 register = registers[alias]
                 if register >= 0 and choices & (1 << register):
                     desired = register
                     break
+            if desired < 0 and value in hints:
+                for register in hints[value]:
+                    if choices & (1 << register):
+                        desired = register
+                        break
             if desired < 0:
-                for register in ALL_REGISTERS:
+                for register in mir.abi.registers:
                     if choices & (1 << register):
                         desired = register
                         break
@@ -809,7 +896,7 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
     finally:
         if arena is not None:
             arena.close()
-    saved = tuple(register for register in SAVED_REGISTERS if register in registers)
+    saved = tuple(register for register in mir.abi.saved_registers if register in registers)
     return X86MIRAllocation(tuple(registers), tuple(interference) if keep_diagnostics else (),
                             tuple(allowed) if keep_diagnostics else (),
                             tuple(live_in) if keep_diagnostics else (), tuple(live_out), saved,

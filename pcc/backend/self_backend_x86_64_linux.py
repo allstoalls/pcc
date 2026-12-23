@@ -93,26 +93,12 @@ from .x86_64_symbol_names import assembly_symbol_name, object_symbol_name
 
 _WINDOWS_ABI = False
 _PIC_OBJECT = False
-_WINDOWS_SCRATCH_BASE = 0
 # Instruction-selection tests read the selector's own text with this off;
 # emission always runs the register, jump and copy passes over it.
 _POST_SELECTION_PASSES = True
 _X86_TYPED_MIR = False
 _X86_TYPED_MIR_COMPACT = False
 _X86_EMISSION_ACTIVE = False
-
-
-def _x86_typed_mir_compiler_name() -> str:
-    import sys
-    return sys.implementation.name
-
-
-def _require_x86_typed_mir_host() -> None:
-    # The owned output and runtime semantics are qualified using the host
-    # compiler. Native pcc1 executing this allocator, including its wide
-    # liveness masks, is not yet qualified. Fail before cache or emission.
-    if _x86_typed_mir_compiler_name() == "pcc":
-        raise BackendUnavailable("x64 typed MIR is currently host compiler only")
 
 
 _MODULE_SYMBOLS = PreparedModuleSymbols(
@@ -788,11 +774,9 @@ def _tls_global(name: str) -> GlobalDef | None:
 def _materialize_global_symbol_address(name: str, reg: str) -> list[str]:
     if _WINDOWS_ABI and _tls_global(name) is not None:
         from .self_backend_win64_abi import tls_address
-        return tls_address(_asm_symbol(name), reg, _WINDOWS_SCRATCH_BASE)
+        return tls_address(_asm_symbol(name), reg)
     global_ = _tls_global(name)
     if global_ is None:
-        if _WINDOWS_ABI:
-            return [f"  movabs {reg}, OFFSET FLAT:{_asm_symbol(name)}"]
         if _PIC_OBJECT:
             return [f"  mov {reg}, QWORD PTR {_asm_symbol(name)}@GOTPCREL[rip]"]
         return [f"  lea {reg}, {_global_symbol_addr(name)}"]
@@ -832,9 +816,6 @@ def _value_label(func_name: str, value_name: str, suffix: str) -> str:
 
 
 def _load_global_to_reg(name: str, reg: str, type_desc: TypeDesc) -> list[str]:
-    if _WINDOWS_ABI and _tls_global(name) is None:
-        from .self_backend_win64_abi import global_memory_access
-        return global_memory_access(name, reg, type_desc, _WINDOWS_SCRATCH_BASE, False)
     if _PIC_OBJECT or _tls_global(name) is not None:
         address_reg = "r11"
         lines = _materialize_global_address(name, address_reg)
@@ -847,9 +828,6 @@ def _load_global_to_reg(name: str, reg: str, type_desc: TypeDesc) -> list[str]:
 
 
 def _store_reg_to_global(name: str, reg: str, type_desc: TypeDesc) -> list[str]:
-    if _WINDOWS_ABI and _tls_global(name) is None:
-        from .self_backend_win64_abi import global_memory_access
-        return global_memory_access(name, reg, type_desc, _WINDOWS_SCRATCH_BASE, True)
     if _PIC_OBJECT or _tls_global(name) is not None:
         address_reg = (
             "r10" if reg in {"r11", "r11d", "r11w", "r11b"} else "r11"
@@ -2286,7 +2264,7 @@ def _emit_memory_instruction(func: ParsedFunction, kind: str, data: tuple) -> li
         # x86-TSO: every aligned mov load is already an acquire load; a
         # seq_cst load needs no fence because seq_cst stores lower to
         # the implicitly locked xchg below.
-        if ptr_name.startswith("@") and not _WINDOWS_ABI and _tls_global(ptr_name) is None:
+        if ptr_name.startswith("@") and _tls_global(ptr_name) is None:
             # Use the same RIP-relative access as an ordinary global load.
             # TLS and other pointer forms retain their address lowering.
             lines = _load_global_to_reg(ptr_name, _reg_name(value_type, 10), value_type)
@@ -4229,14 +4207,10 @@ def _emit_function(
     phase_timing=None,
     _detail: _X86FunctionEmitDetail | None = None,
 ) -> list[str]:
-    global _WINDOWS_SCRATCH_BASE
     if _detail is not None:
         detail_started = _detail.start()
     if phase_timing is not None:
         phase_start = phase_timing.start()
-    if _WINDOWS_ABI:
-        from .self_backend_win64_abi import outgoing_size
-        _WINDOWS_SCRATCH_BASE = outgoing_size(func)
     kernel = get_indexed_function_kernel(func)
     func.x86_dynamic_stack = not _WINDOWS_ABI and has_checked_dynamic_stack(func, kernel)
     if _detail is not None:
@@ -4419,11 +4393,9 @@ def _emit_x86_64_module(
     _X86_EMISSION_ACTIVE = True
     _WINDOWS_ABI = windows
     _PIC_OBJECT = pic
-    _X86_TYPED_MIR = not windows and not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
+    _X86_TYPED_MIR = not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
     _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
-        if _X86_TYPED_MIR:
-            _require_x86_typed_mir_host()
         if module is None:
             prepared = prepare_module_for_target(
                 ir_text,

@@ -252,14 +252,47 @@ work:
     assert _outline(text) == (text, False)
 
 
-def test_only_aarch64_modules_are_outlined():
-    # The x86-64 backends make no sibling call: an outlined slow path would
-    # add a call while the fast path kept its frame.
-    for triple in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):
-        text = SIMPLE.replace("arm64-apple-darwin", triple)
-        assert _outline(text) == (text, False)
-    linux = SIMPLE.replace("arm64-apple-darwin", "aarch64-unknown-linux-gnu")
-    assert _outline(linux)[1]
+def _probe_with_extra_parameters(triple: str, extra: int) -> str:
+    """SIMPLE for a target, whose slow path also adds ``extra`` parameters."""
+    names = [f"%x{index}" for index in range(extra)]
+    parameters = "".join(f", i64 {name}" for name in names)
+    sums = [f"  %s{index} = add i64 %{'v' if index == 0 else f's{index - 1}'}, {name}\n"
+            for index, name in enumerate(names)]
+    last = f"%s{extra - 1}" if extra else "%v"
+    text = SIMPLE.replace("arm64-apple-darwin", triple).replace("i64 %n)", f"i64 %n{parameters})")
+    return text.replace("  %r = add i64 %v, %n", "".join(sums) + f"  %r = add i64 {last}, %n")
+
+
+@pytest.mark.parametrize("triple, registers", (
+    ("arm64-apple-darwin", 8), ("aarch64-unknown-linux-gnu", 8),
+    ("x86_64-unknown-linux-gnu", 6), ("x86_64-pc-windows-msvc", 4),
+))
+def test_slow_path_parameters_fit_the_target_argument_registers(triple, registers):
+    # %o and %n are parameters too; one more than fits leaves the module alone.
+    assert _outline(_probe_with_extra_parameters(triple, registers - 2))[1]
+    assert not _outline(_probe_with_extra_parameters(triple, registers - 1))[1]
+
+
+def test_unknown_architectures_are_left_alone():
+    text = SIMPLE.replace("arm64-apple-darwin", "riscv64-unknown-linux-gnu")
+    assert _outline(text) == (text, False)
+
+
+@pytest.mark.parametrize("triple, inline", (
+    ("arm64-apple-darwin", False), ("aarch64-unknown-linux-gnu", True),
+    ("x86_64-unknown-linux-gnu", True), ("x86_64-pc-windows-msvc", True),
+))
+def test_thread_local_address_needs_a_frame_only_on_darwin(triple, inline):
+    # Darwin resolves the address with a call, so the fast path would need a
+    # frame anyway and nothing is moved out of it.
+    text = SIMPLE.replace("arm64-apple-darwin", triple).replace(
+        "@sink = global", "@sink = thread_local global").replace(
+        "  %k = load i64, ptr @sink, align 8\n",
+        "  %own = call ptr @llvm.threadlocal.address.p0(ptr @sink)\n  %k = load i64, ptr %own, align 8\n")
+    outlined, changed = _outline(text)
+    assert changed is inline
+    if inline:
+        assert "@llvm.threadlocal.address" in _function(outlined, "probe")
 
 
 def test_small_functions_stay_cross_module_inline_candidates():

@@ -254,7 +254,7 @@ entry:
         assert emit_owned_object(text, TARGET)
 
 
-def test_windows_direct_atomic_load_keeps_absolute_address(monkeypatch):
+def test_windows_direct_atomic_load_uses_rip_relative_access(monkeypatch):
     monkeypatch.setattr(x86, "_POST_SELECTION_PASSES", False)
     target = "x86_64-pc-windows-msvc"
     text = f'''target triple = "{target}"
@@ -268,8 +268,8 @@ entry:
     with monkeypatch.context() as guard:
         guard.setattr(subprocess, "Popen", _forbid_process)
         assembly = emit_self_asm(text, target)
-        assert "  movabs r11, OFFSET FLAT:cell" in assembly
-        assert "  mov r10, QWORD PTR [r11]" in assembly
+        assert "  mov r10, QWORD PTR cell[rip]" in assembly
+        assert "movabs" not in assembly
         assert emit_owned_object(text, target)
 
 

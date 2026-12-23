@@ -21,7 +21,10 @@ def _scalar_register_type(header: CompilerInt4) -> bool:
     )
 
 
-def plan_aarch64_tail_calls(func: ParsedFunction, plan: FunctionStackMapPlan, *, enabled: bool) -> None:
+def plan_aarch64_tail_calls(func: ParsedFunction, plan: FunctionStackMapPlan, *, enabled: bool,
+                            argument_registers: int = 8) -> None:
+    """Plan the calls that leave the frame. The x86-64 typed MIR shares this
+    plan with its own count of argument registers."""
     func.aarch64_tail_call_ids = []
     if not enabled or func.is_vararg or func.hidden_sret_slot is not None:
         return
@@ -60,7 +63,7 @@ def plan_aarch64_tail_calls(func: ParsedFunction, plan: FunctionStackMapPlan, *,
         # Exception polls, continuation/loop safepoints and frame protocols
         # have distinct metadata contracts; only ordinary direct calls enter
         # this first sibling-call tier.
-        if header.third or span.first > 8:
+        if header.third or span.first > argument_registers:
             continue
         result: CompilerInt4 = kernel.type_header(header.first)
         if result.first != TYPE_KIND_VOID and not _scalar_register_type(result):

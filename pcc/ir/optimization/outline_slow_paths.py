@@ -13,18 +13,18 @@ that made no call and touched no stack slot).
 This pass gets the same effect in the IR, for every target: it keeps the
 blocks that need no frame and moves the rest of the function into internal
 functions entered by tail calls. What stays is a body of loads, stores,
-atomics, arithmetic and tail calls, which the AArch64 backend emits without
-a frame (its sibling calls are a plain branch).
+atomics, arithmetic and tail calls, which the backend emits without a frame
+(its sibling calls are a plain branch).
 
 * A block is heavy when it holds an ``alloca``, an ``invoke``, or a call that
   is not in tail position: a tail call is the instruction before a ``ret``
   of its own result (or ``ret void`` after a void call), calls a function
-  directly with at most eight pointer, ``i32`` or ``i64`` arguments, and
-  returns the function's own type. A few pure intrinsics are light; every
-  other intrinsic (memory copies, thread-local addresses, frame addresses)
-  is heavy. A block that only branches to a block returning a constant,
-  an argument or a phi is first given that return, so a call before it
-  becomes a tail call.
+  directly with pointer, ``i32`` or ``i64`` arguments that all fit the
+  target's argument registers, and returns the function's own type. A few
+  pure intrinsics are light; every other intrinsic (memory copies, frame
+  addresses, and on Darwin thread-local addresses) is heavy. A block that
+  only branches to a block returning a constant, an argument or a phi is
+  first given that return, so a call before it becomes a tail call.
 * The kept region is what entry reaches through light blocks outside any
   cycle that holds a heavy block. Each edge leaving it enters a slow
   path. That entry must lie on no cycle; when it does, the edge's source
@@ -41,14 +41,14 @@ a frame (its sibling calls are a plain branch).
   widened to ``i64`` across the call and truncated back.
 * The outlined functions are ``noinline``: the definition inliner must not
   put a slow path back.
-* Only AArch64 modules are outlined: their backend emits a function whose
-  calls are all sibling calls without a frame; the x86-64 backends make no
-  sibling calls yet.
+* Only AArch64 and x86-64 modules are outlined: their backends emit a
+  function whose calls are all sibling calls without a frame. On x86-64
+  that is the typed MIR route, which the runtime archive uses.
 * The function must have more than 64 instructions (smaller ones are
   cross-module inline candidates, which an internal reference would end),
   a return type of ``void``, ``ptr``, ``i32`` or ``i64``, and each slow
-  path at most eight parameters. At most four slow paths and 4000 copied
-  instructions are made per function.
+  path no more parameters than the target has argument registers. At most
+  four slow paths and 4000 copied instructions are made per function.
 
 The kept region and the slow paths may share blocks (a slow path that
 rejoins the fast code copies the rest of the function). Removing the
@@ -74,7 +74,6 @@ _RET_RE = re.compile(r"^\s*ret\s+(?P<ty>\S+)(?:\s+(?P<value>\S+))?\s*$")
 _UNCOND_BR_RE = re.compile(r"^\s*br\s+label\s+%(?P<target>[\w.$-]+)\s*$")
 
 _MIN_INSTRUCTIONS = 64
-_MAX_PARAMETERS = 8
 _MAX_SLOW_PATHS = 4
 _MAX_COPIED_INSTRUCTIONS = 4000
 _RETURN_TYPES = ("void", "ptr", "i32", "i64")
@@ -224,7 +223,8 @@ def _call_arguments(match) -> list[tuple[str, str]] | None:
     return out
 
 
-def _is_light_call(block: BasicBlock, index: int, return_type: str) -> bool:
+def _is_light_call(block: BasicBlock, index: int, return_type: str, registers: int,
+                   inline_tls: bool) -> bool:
     inst = block.instructions[index]
     match = _CALL_RE.match(inst.text)
     if match is None:
@@ -232,6 +232,8 @@ def _is_light_call(block: BasicBlock, index: int, return_type: str) -> bool:
     callee = match.group("callee")
     if callee.startswith("@llvm."):
         name = callee[1:]
+        if name.startswith("llvm.threadlocal.address"):
+            return inline_tls
         for prefix in _LIGHT_INTRINSICS:
             if name.startswith(prefix):
                 return True
@@ -250,7 +252,7 @@ def _is_light_call(block: BasicBlock, index: int, return_type: str) -> bool:
     elif ret.group("value") != "%" + str(match.group("result")):
         return False
     arguments = _call_arguments(match)
-    if arguments is None or len(arguments) > _MAX_PARAMETERS:
+    if arguments is None or len(arguments) > registers:
         return False
     for ty, _value in arguments:
         if ty not in _REGISTER_TYPES:
@@ -258,13 +260,13 @@ def _is_light_call(block: BasicBlock, index: int, return_type: str) -> bool:
     return True
 
 
-def _is_heavy(block: BasicBlock, return_type: str) -> bool:
+def _is_heavy(block: BasicBlock, return_type: str, registers: int, inline_tls: bool) -> bool:
     index = 0
     while index < len(block.instructions):
         inst = block.instructions[index]
         if inst.opcode in ("alloca", "invoke", "landingpad", "va_arg"):
             return True
-        if inst.opcode == "call" and not _is_light_call(block, index, return_type):
+        if inst.opcode == "call" and not _is_light_call(block, index, return_type, registers, inline_tls):
             return True
         index += 1
     return False
@@ -441,7 +443,8 @@ def _has_working_fast_exit(entry: str, kept: set[str], by_name, successors) -> b
     return False
 
 
-def _outline_function(fn: Function, taken: set[str], min_instructions: int) -> list[Function]:
+def _outline_function(fn: Function, taken: set[str], min_instructions: int, registers: int,
+                      inline_tls: bool) -> list[Function]:
     return_type = _return_type(fn)
     if return_type not in _RETURN_TYPES or not fn.blocks:
         return []
@@ -465,7 +468,7 @@ def _outline_function(fn: Function, taken: set[str], min_instructions: int) -> l
         for target in targets:
             if target in predecessors and block.name not in predecessors[target]:
                 predecessors[target].append(block.name)
-    heavy = {block.name for block in fn.blocks if _is_heavy(block, return_type)}
+    heavy = {block.name for block in fn.blocks if _is_heavy(block, return_type, registers, inline_tls)}
     if not heavy:
         return []
     components = _cyclic_components(names, successors)
@@ -553,7 +556,7 @@ def _outline_function(fn: Function, taken: set[str], min_instructions: int) -> l
             if match is None:
                 return []
             parameters.append((str(phi.result_name), match.group("ty")))
-        if len(parameters) > _MAX_PARAMETERS:
+        if len(parameters) > registers:
             return []
         for _value, ty in parameters:
             if ty not in _REGISTER_TYPES and ty not in _NARROW_TYPES:
@@ -683,18 +686,28 @@ def outline_slow_paths_text(ir_text: str) -> tuple[str, bool]:
 
 
 _TRIPLE_RE = re.compile(r'^target triple = "(?P<triple>[^"]*)"', re.M)
-# Targets whose backend runs a function with only sibling calls without a
-# frame. Elsewhere (the x86-64 backends make no sibling call) an outlined
-# slow path would cost a call and return while the fast path kept its
-# frame.
-_OUTLINING_ARCHITECTURES = ("aarch64", "arm64")
+
+
+def _argument_registers(triple: str) -> int:
+    """The integer argument registers of a target whose runtime backend runs
+    a function with only sibling calls without a frame, else 0."""
+    architecture = triple.split("-", 1)[0]
+    if architecture in ("aarch64", "arm64"):
+        return 8
+    if architecture == "x86_64":
+        return 4 if "windows" in triple else 6
+    return 0
 
 
 def outline_slow_paths_sized(text: str, min_instructions: int) -> tuple[str, bool]:
     """outline_slow_paths_text with an explicit size floor (tests use 0)."""
     triple = _TRIPLE_RE.search(text)
-    if triple is None or triple.group("triple").split("-", 1)[0] not in _OUTLINING_ARCHITECTURES:
+    registers = 0 if triple is None else _argument_registers(triple.group("triple"))
+    if registers == 0:
         return text, False
+    # Darwin resolves a thread-local address with a call; ELF and Windows
+    # images add an offset to the thread pointer.
+    inline_tls = "apple" not in triple.group("triple")
     module = MutableModule.parse(text)
     taken = {fn.name for fn in module.functions}
     for line in module.declarations:
@@ -709,7 +722,7 @@ def outline_slow_paths_sized(text: str, min_instructions: int) -> tuple[str, boo
         # returns into call blocks).
         if _return_type(fn) in _RETURN_TYPES and _return_into_calls(fn):
             returned = True
-        added.extend(_outline_function(fn, taken, min_instructions))
+        added.extend(_outline_function(fn, taken, min_instructions, registers, inline_tls))
     if not added and not returned:
         return text, False
     module.functions.extend(added)

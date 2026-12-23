@@ -1,4 +1,4 @@
-"""Scratch ownership of the Win64 global-memory helper.
+"""Win64 global and thread-local addresses, and the platform frame area.
 
 Exercise real lowering helpers and the owned encoder/COFF writer. These
 checks do not execute native instructions or qualify the Windows ABI.
@@ -18,24 +18,19 @@ from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.x86_64_frame_registers import saved_area_offset
 
 
-# Expected scratch is explicit, independently of the helper's alias test.
 CASES = (
-    ("r10", "int", 64, "QWORD PTR", "mov", "r11", 64),
-    ("r10d", "int", 32, "DWORD PTR", "mov", "r11", 64),
-    ("r10w", "int", 16, "WORD PTR", "mov", "r11", 64),
-    ("r10b", "int", 8, "BYTE PTR", "mov", "r11", 64),
-    ("r11", "int", 64, "QWORD PTR", "mov", "r10", 24),
-    ("r11d", "int", 32, "DWORD PTR", "mov", "r10", 24),
-    ("r11w", "int", 16, "WORD PTR", "mov", "r10", 24),
-    ("r11b", "int", 8, "BYTE PTR", "mov", "r10", 24),
-    ("xmm0", "fp", 32, "DWORD PTR", "movss", "r11", 64),
-    ("xmm0", "fp", 64, "QWORD PTR", "movsd", "r11", 64),
-    ("xmm1", "fp", 32, "DWORD PTR", "movss", "r11", 64),
-    ("xmm1", "fp", 64, "QWORD PTR", "movsd", "r11", 64),
-    ("xmm10", "fp", 32, "DWORD PTR", "movss", "r11", 64),
-    ("xmm10", "fp", 64, "QWORD PTR", "movsd", "r11", 64),
-    ("xmm11", "fp", 32, "DWORD PTR", "movss", "r11", 64),
-    ("xmm11", "fp", 64, "QWORD PTR", "movsd", "r11", 64),
+    ("r10", "int", 64, "QWORD PTR", "mov"),
+    ("r10d", "int", 32, "DWORD PTR", "mov"),
+    ("r10w", "int", 16, "WORD PTR", "mov"),
+    ("r10b", "int", 8, "BYTE PTR", "mov"),
+    ("r11", "int", 64, "QWORD PTR", "mov"),
+    ("r11d", "int", 32, "DWORD PTR", "mov"),
+    ("r11w", "int", 16, "WORD PTR", "mov"),
+    ("r11b", "int", 8, "BYTE PTR", "mov"),
+    ("xmm0", "fp", 32, "DWORD PTR", "movss"),
+    ("xmm1", "fp", 64, "QWORD PTR", "movsd"),
+    ("xmm10", "fp", 32, "DWORD PTR", "movss"),
+    ("xmm11", "fp", 64, "QWORD PTR", "movsd"),
 )
 
 
@@ -71,62 +66,56 @@ def _frame(local_bytes, arguments):
     return function
 
 
-@pytest.mark.parametrize("store", (False, True), ids=("load", "store"))
-@pytest.mark.parametrize(
-    "register, kind, width, memory, opcode, scratch, relative_slot", CASES,
-)
-def test_global_access_keeps_value_and_scratch_owners(
-    monkeypatch, register, kind, width, memory, opcode, scratch, relative_slot, store,
-):
-    function = _frame(160, 9)
-    base = win64.outgoing_size(function)
-    monkeypatch.setattr(emitter, "_WINDOWS_SCRATCH_BASE", base)
-    type_desc = TypeDesc(kind, width)
-    entry = emitter._store_reg_to_global if store else emitter._load_global_to_reg
-    lines = entry("@global_value", register, type_desc)
-    slot = base + relative_slot
-    access = (
-        f"  {opcode} {memory} [{scratch}], {register}"
-        if store else f"  {opcode} {register}, {memory} [{scratch}]"
-    )
-    assert lines == [
-        f"  mov QWORD PTR [rsp + {slot}], {scratch}",
-        f"  movabs {scratch}, OFFSET FLAT:global_value",
-        access,
-        f"  mov {scratch}, QWORD PTR [rsp + {slot}]",
-    ]
-    assert lines == win64.global_memory_access(
-        "@global_value", register, type_desc, base, store,
-    )
-
-    # Full physical-register aliases must differ: restoring r11 after an
-    # r11d/r11w/r11b load would also overwrite the newly loaded value.
-    value_parent = (
-        "r10" if register in ("r10", "r10d", "r10w", "r10b")
-        else "r11" if register in ("r11", "r11d", "r11w", "r11b")
-        else register
-    )
-    assert scratch != value_parent
-    assert all(not line.strip().startswith(("call ", "push ", "pop ", "sub rsp", "add rsp"))
-               for line in lines)
-
-    # Encode the complete real sequence, including each integer/XMM width.
+def _text_section(lines, extra=""):
     source = (
         ".intel_syntax noprefix\n.text\n.globl probe\n"
         ".type probe, @function\nprobe:\n"
         + "\n".join(lines)
         + "\nret\n.size probe, .-probe\n"
         ".data\n.p2align 3\n.globl global_value\n"
-        ".type global_value, @object\nglobal_value:\n.quad 7\n"
+        ".type global_value, @object\nglobal_value:\n.quad 7\n" + extra
     )
     obj = coff.parse_object(coff.assemble_object(source))
-    text = next(section for section in obj.sections if section.name == ".text")
+    return obj, next(section for section in obj.sections if section.name == ".text")
+
+
+@pytest.mark.parametrize("store", (False, True), ids=("load", "store"))
+@pytest.mark.parametrize("register, kind, width, memory, opcode", CASES)
+def test_global_access_is_one_rip_relative_instruction(register, kind, width, memory, opcode, store):
+    type_desc = TypeDesc(kind, width)
+    entry = emitter._store_reg_to_global if store else emitter._load_global_to_reg
+    lines = entry("@global_value", register, type_desc)
+    place = f"{memory} global_value[rip]"
+    assert lines == [
+        f"  {opcode} {place}, {register}" if store else f"  {opcode} {register}, {place}"
+    ]
+    obj, text = _text_section(lines)
     assert text.data[-1:] == b"\xc3"
     assert len(text.relocations) == 1
     relocation = text.relocations[0]
-    assert relocation.kind == coff.ADDR64
+    assert relocation.kind == coff.REL32
     assert obj.symbols[relocation.symbol].name == "global_value"
-    assert text.data[relocation.offset:relocation.offset + 8] == b"\0" * 8
+    # The displacement ends the instruction, right before the return.
+    assert relocation.offset + 4 == len(text.data) - 1
+
+
+@pytest.mark.parametrize("register, low", (("rax", "eax"), ("rbx", "ebx"), ("rsi", "esi"), ("r11", "r11d"), ("r15", "r15d")))
+def test_thread_local_address_uses_only_its_result_register(register, low):
+    lines = win64.tls_address("tls_value", register)
+    assert lines == [
+        f"  mov {low}, DWORD PTR _tls_index[rip]",
+        f"  shl {register}, 3",
+        f"  add {register}, QWORD PTR gs:88",
+        f"  mov {register}, QWORD PTR [{register}]",
+        f"  add {register}, OFFSET FLAT:tls_value@TPOFF",
+    ]
+    obj, text = _text_section(
+        lines,
+        '.section .tbss,"awT",@nobits\n.p2align 3\n.globl tls_value\n'
+        ".type tls_value, @object\n.size tls_value, 8\ntls_value:\n.zero 8\n",
+    )
+    kinds = {obj.symbols[row.symbol].name: row.kind for row in text.relocations}
+    assert kinds == {"_tls_index": coff.REL32, "tls_value": coff.SECREL}
 
 
 @pytest.mark.parametrize("local_bytes, arguments, expected_outgoing", (
@@ -134,7 +123,7 @@ def test_global_access_keeps_value_and_scratch_owners(
     (0, 9, 80),
     (160, 9, 160),
 ))
-def test_global_scratch_is_outside_arguments_saved_registers_and_locals(
+def test_platform_area_keeps_saved_registers_apart(
     local_bytes, arguments, expected_outgoing,
 ):
     function = _frame(local_bytes, arguments)
@@ -163,16 +152,12 @@ def test_global_scratch_is_outside_arguments_saved_registers_and_locals(
         opcode, size = ("movdqu", "XMMWORD") if width == 16 else ("mov", "QWORD")
         assert f"  {opcode} {register}, {size} PTR [rsp + {offset}]" in epilogue
 
-    first = set(range(base + 24, base + 32))
-    second = set(range(base + 64, base + 72))
-    assert first.isdisjoint(second)
-    occupied = set(range(base))  # outgoing arguments and parallel-phi scratch
-    occupied.update(range(total - local_bytes, total))
+    # Outgoing arguments, locals, the saved registers, the nearbyint MXCSR pair
+    # and the r12-r15 save area share no byte.
+    occupied = list(range(base)) + list(range(total - local_bytes, total))
     for _register, offset, width in saved:
-        occupied.update(range(offset, offset + width))
-    # The nearbyint MXCSR pair and the r12-r15 save area.
-    occupied.update(range(base + win64.MXCSR_OFFSET, base + win64.MXCSR_OFFSET + 8))
-    occupied.update(range(saved_area_offset(function.platform_frame_extra), base + area))
-    assert first.isdisjoint(occupied)
-    assert second.isdisjoint(occupied)
-    assert max(first | second) < base + area
+        occupied.extend(range(offset, offset + width))
+    occupied.extend(range(base + win64.MXCSR_OFFSET, base + win64.MXCSR_OFFSET + 8))
+    occupied.extend(range(saved_area_offset(function.platform_frame_extra), base + area))
+    assert len(occupied) == len(set(occupied))
+    assert set(occupied) == set(range(total))

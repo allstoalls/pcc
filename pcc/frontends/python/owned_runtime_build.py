@@ -8,7 +8,9 @@ lowering and object emission. Existing provenance receipts remain authoritative.
 import os
 import json
 from pathlib import Path
-from pcc.backend.self_backend_target_match import target_os_name, is_x86_64_linux_triple
+from pcc.backend.self_backend_target_match import (
+    is_x86_64_linux_triple, is_x86_64_windows_triple, target_os_name,
+)
 from pcc.driver.native_provisioning import require_native_provisioning_allowed
 from pcc.frontends.python.worker_process_pool import run_worker_processes
 from pcc.frontends.python.thread_runtime_config import reject_single_thread_runtime_request
@@ -32,18 +34,11 @@ _RUNTIME_IR_OUTPUT_ENV = (
 )
 
 
-def _runtime_only_compact_mir_requested() -> bool:
-    value = str(os.environ.get("PCC_RUNTIME_X86_TYPED_MIR_COMPACT", "") or "").strip().lower()
-    if value in ("", "0", "false", "no", "off"):
-        return False
-    if value in ("1", "true", "yes", "on"):
-        return True
-    raise ValueError("invalid runtime-only x64 compact MIR request")
-
-
-def _require_runtime_only_compact_mir_target(target: str) -> None:
-    if _runtime_only_compact_mir_requested() and not is_x86_64_linux_triple(target):
-        raise ValueError("runtime-only compact MIR requires Linux x64")
+def typed_mir_runtime_target(target: str) -> bool:
+    """Targets whose runtime objects come from the graph-colouring x86-64
+    route. It is a property of the target, so receipts and cache paths carry
+    no key for it."""
+    return is_x86_64_linux_triple(target) or is_x86_64_windows_triple(target)
 
 
 def runtime_build_config() -> dict:
@@ -64,18 +59,6 @@ def runtime_build_config() -> dict:
         config["gc_stress_every"] = pressure_every
     if boolean_register_lowering_enabled():
         config["boolean_register_lowering"] = True
-    if str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on"):
-        from pcc.backend.self_backend_x86_64_linux import _require_x86_typed_mir_host
-        _require_x86_typed_mir_host()
-        config["x86_typed_mir"] = True
-        if str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on"):
-            config["x86_typed_mir_compact"] = True
-    if _runtime_only_compact_mir_requested():
-        # A native compiler may consume the already-qualified archive with
-        # this exact configuration without executing the host-only allocator.
-        # The build boundary below still rejects a native MIR request.
-        config["x86_typed_mir"] = True
-        config["x86_typed_mir_compact"] = True
     return config
 
 
@@ -509,26 +492,13 @@ def _emit_runtime_module_object(name, source, ir_path, object_path, ir_text, tar
             # The receipt hashes the IR the object was emitted from.
             with open(ir_path, "w", encoding="utf-8") as stream:
                 stream.write(ir_text)
-    # The receipt configuration is authoritative at the object boundary.
-    # Runtime-only mode changes these flags only during runtime object
-    # emission, and ordinary/default mode keeps the untouched fast path.
-    typed = bool(config.get("x86_typed_mir", False))
-    compact = typed and bool(config.get("x86_typed_mir_compact", False))
-    keys = ("PCC_SELF_X86_TYPED_MIR", "PCC_SELF_X86_TYPED_MIR_COMPACT")
-    if is_x86_64_linux_triple(target):
-        current_typed = str(os.environ.get(keys[0], "") or "").strip().lower() in ("1", "true", "yes", "on")
-        current_compact = current_typed and str(os.environ.get(keys[1], "") or "").strip().lower() in ("1", "true", "yes", "on")
-    else:
-        current_typed, current_compact = typed, compact
-    if (current_typed, current_compact) != (typed, compact):
-        if typed:
-            from pcc.backend.self_backend_x86_64_linux import _require_x86_typed_mir_host
-
-            _require_x86_typed_mir_host()
+    if typed_mir_runtime_target(target):
+        # An application's own selection must not reach its runtime objects.
+        keys = ("PCC_SELF_X86_TYPED_MIR", "PCC_SELF_X86_TYPED_MIR_COMPACT")
         previous = {key: os.environ.get(key) for key in keys}
         try:
-            os.environ[keys[0]] = "1" if typed else "0"
-            os.environ[keys[1]] = "1" if compact else "0"
+            for key in keys:
+                os.environ[key] = "1"
             data = emit_owned_object(ir_text, target)
         finally:
             for key in keys:
@@ -626,11 +596,6 @@ def build_runtime_archive(runtime_dir: str, archive: str, target: str) -> None:
     resolve_self_backend_target(target)
     if target_os_name(target) not in ("darwin", "linux", "win32"):
         raise ValueError("owned platform runtime builder target is unsupported: " + target)
-    _require_runtime_only_compact_mir_target(target)
-    if _runtime_only_compact_mir_requested():
-        from pcc.backend.self_backend_x86_64_linux import _require_x86_typed_mir_host
-
-        _require_x86_typed_mir_host()
     # Production objects cannot be consumed with an unknown compiler identity.
     # Validate the complete source closure before creating outputs or locking:
     # a partial source copy must fail here, not after building the archive.
@@ -759,7 +724,6 @@ def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: st
     resolve_self_backend_target(target)
     if target_os_name(target) not in ("darwin", "linux", "win32"):
         raise ValueError("owned platform runtime builder target is unsupported: " + target)
-    _require_runtime_only_compact_mir_target(target)
     override = str(os.environ.get("PCC_RUNTIME_DIR", "") or "").strip()
     if override:
         runtime_dir = os.path.abspath(override)
@@ -773,10 +737,6 @@ def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: st
     configuration_name = ("threads-" if threads else "single-") + refcount
     if config.get("gc_stress_every", 0):
         configuration_name += "-gc-stress-" + str(config["gc_stress_every"])
-    if config.get("x86_typed_mir", False):
-        configuration_name += "-x64-mir"
-        if config.get("x86_typed_mir_compact", False):
-            configuration_name += "-compact"
     output = os.path.join(runtime_dir, "build_owned", target,
                           configuration_name,
                           "libpy_runtime_pcc_py.a")

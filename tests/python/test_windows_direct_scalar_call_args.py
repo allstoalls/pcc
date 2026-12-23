@@ -477,8 +477,8 @@ def test_precise_root_retirement_oracle_accepts_only_the_returned_home(home, ret
     pytest.param(("  mov ebx, 0",), ("  xor ebx, ebx",), id="clobbered-flags"),
     pytest.param(("  mov ebx, 0",), ("  mov ebx, 0", "  mov ebx, 0"), id="duplicate-retirement"),
     pytest.param(("  mov ebx, 0",), ("  mov ebx, 0", "  nop"), id="arbitrary-prefix"),
-    pytest.param(("  mov rbx, QWORD PTR [rsp + 128]", "  mov rsi, QWORD PTR [rsp + 136]"),
-                 ("  mov rsi, QWORD PTR [rsp + 136]", "  mov rbx, QWORD PTR [rsp + 128]"),
+    pytest.param(("  mov rbx, QWORD PTR [rsp + 144]", "  mov rsi, QWORD PTR [rsp + 152]"),
+                 ("  mov rsi, QWORD PTR [rsp + 152]", "  mov rbx, QWORD PTR [rsp + 144]"),
                  id="reordered-epilogue"),
     pytest.param(("  pop rbp",), (), id="incomplete-epilogue"),
 ))
@@ -568,13 +568,13 @@ entry:
         post_call, root_slot, after_slot, win64.epilogue(function),
     ), post_call
     assert any(section.name == ".xdata" and section.data for section in obj.sections)
-    # This fixture saves RBP, allocates 176 bytes, and saves RBX/RSI/RDI and
+    # This fixture saves RBP, allocates 160 bytes, and saves RBX/RSI/RDI and
     # XMM10/XMM11 at rsp+32/40/48 and rsp+64/80. The 40-byte prologue owns
     # 13 unwind slots; pointer retirement must not change those operations.
-    assert win64.frame_size(function) == 176 and win64.outgoing_size(function) == 32
+    assert win64.frame_size(function) == 160 and win64.outgoing_size(function) == 32
     assert [section.data for section in obj.sections if section.name == ".xdata"] == [
         bytes.fromhex("01 28 0d 00 28 b8 05 00 21 a8 04 00 1a 74 06 00 "
-                      "15 64 05 00 10 34 04 00 0b 01 16 00 01 50 00 00"),
+                      "15 64 05 00 10 34 04 00 0b 01 14 00 01 50 00 00"),
     ]
 
 

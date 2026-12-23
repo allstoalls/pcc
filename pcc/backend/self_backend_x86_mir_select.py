@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+"""Machine operand selection over the typed x64 MIR, before allocation.
+
+An x86-64 instruction reads one operand from memory and computes its address.
+The indexed IR spells the address, the load, the widening and the comparison
+as separate values, so each used to take its own instruction and register.
+This pass gives such a value to the instruction that reads it. An absorbed
+instruction defines nothing and emits nothing; its operands become operands
+of the reader, so the allocator sees the live ranges the machine code has.
+
+Everything stays inside one block and keeps the order of memory accesses:
+
+* An address moves only past instructions that are not calls. A pointer that
+  was not live across a safepoint must not become live there, because the
+  stack map has no location for it.
+* A load moves down to its comparison only past instructions that neither
+  write memory nor order it.
+* A pointer reinterpreted as an integer, or the reverse, stays the same
+  bits: its readers read the original, again without crossing a call.
+* Values with a mapped, reloaded or addressable home are left alone.
+"""
+
+from .self_backend_ir import (
+    PARSED_INSTRUCTION_KIND_ATOMICRMW as ATOMICRMW,
+    PARSED_INSTRUCTION_KIND_BINOP as BINOP,
+    PARSED_INSTRUCTION_KIND_CALL as CALL,
+    PARSED_INSTRUCTION_KIND_CAST as CAST,
+    PARSED_INSTRUCTION_KIND_CMPXCHG as CMPXCHG,
+    PARSED_INSTRUCTION_KIND_FENCE as FENCE,
+    PARSED_INSTRUCTION_KIND_GEP as GEP,
+    PARSED_INSTRUCTION_KIND_ICMP as ICMP,
+    PARSED_INSTRUCTION_KIND_LOAD as LOAD,
+    PARSED_INSTRUCTION_KIND_LOAD_ATOMIC as LOAD_ATOMIC,
+    PARSED_INSTRUCTION_KIND_STORE as STORE,
+    PARSED_INSTRUCTION_KIND_STORE_ATOMIC as STORE_ATOMIC,
+    PARSED_INSTRUCTION_KIND_SYSCALL6 as SYSCALL6,
+    TypeDesc,
+    _interned_operands,
+)
+from .self_backend_parse import const_int_from_value
+
+_LOADS = (LOAD, LOAD_ATOMIC)
+_STORES = (STORE, STORE_ATOMIC)
+_WRITES = (STORE, STORE_ATOMIC, ATOMICRMW, CMPXCHG, FENCE, CALL, SYSCALL6)
+
+
+class X86MIRSelection:
+    """Private typed machine record, immutable under its function owner."""
+    __slots__ = ("absorbed", "addresses", "extensions", "masks", "loads", "aliases")
+
+    def __init__(self, absorbed=frozenset(), addresses=None, extensions=None, masks=None, loads=None,
+                 aliases=None) -> None:
+        # Instruction IDs that emit nothing.
+        self.absorbed = absorbed
+        # Memory instruction ID -> data of the address computation it absorbed.
+        self.addresses = {} if addresses is None else addresses
+        # Load instruction ID -> data of the widening cast it performs.
+        self.extensions = {} if extensions is None else extensions
+        # Comparison ID -> (operand type, operand, mask, predicate) of a bit test.
+        self.masks = {} if masks is None else masks
+        # Comparison ID -> (load instruction ID, load data) of its left operand.
+        self.loads = {} if loads is None else loads
+        # Value ID -> the value ID holding the same bits.
+        self.aliases = {} if aliases is None else aliases
+
+
+EMPTY_SELECTION = X86MIRSelection()
+
+
+def _constant_offset(base_type, indices):
+    from . import self_backend_x86_64_linux as x64
+    offset = x64._gep_constant_byte_offset(base_type, indices)
+    return offset if offset is not None and -2147483648 <= offset <= 2147483647 else None
+
+
+def _address_operand(kind: int, data) -> tuple[str, tuple[str, ...]] | None:
+    """The pointer a memory instruction reads, and its other value operands."""
+    if kind in _LOADS:
+        return data[3], ()
+    if kind in _STORES:
+        return data[3], (data[1],)
+    if kind == ATOMICRMW:
+        return data[3], (data[5],)
+    if kind == CMPXCHG:
+        return data[3], (data[5], data[6])
+    return None
+
+
+def _use_counts(blocks, edge_uses) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    for block in blocks:
+        for operation in block.instructions:
+            for value in operation.inputs:
+                counts[value] = counts.get(value, 0) + 1
+        for value in block.terminator_inputs:
+            counts[value] = counts.get(value, 0) + 1
+    for uses in edge_uses.values():
+        for value in uses:
+            counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
+def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes):
+    """Return the blocks with absorbed operands and the selection record."""
+    from .self_backend_x86_mir import X86MIRBlock, X86MIRInstruction
+
+    counts = _use_counts(blocks, edge_uses)
+    fixed = set(pinned)
+    absorbed: set[int] = set()
+    addresses: dict[int, tuple] = {}
+    extensions: dict[int, tuple] = {}
+    masks: dict[int, tuple] = {}
+    loads: dict[int, tuple] = {}
+    aliases: dict[int, int] = {}
+    selected_blocks = []
+    for block in blocks:
+        operations = list(block.instructions)
+
+        def read(position):
+            operation = operations[position]
+            return _interned_operands(kernel.instruction_data_by_id(
+                operation.instruction_id, block.block_id, position))
+
+        def rewrite(position, *, result=None, inputs=None, hints=None):
+            old = operations[position]
+            operations[position] = X86MIRInstruction(
+                old.instruction_id, old.kind, old.result if result is None else result,
+                old.inputs if inputs is None else inputs, old.clobbers, old.fixed_operands,
+                old.fixed_result, old.local_fixed_clobber, old.volatile,
+                old.hints if hints is None else hints)
+
+        def absorb(position):
+            old = operations[position]
+            absorbed.add(old.instruction_id)
+            operations[position] = X86MIRInstruction(
+                old.instruction_id, old.kind, -1, (), 0, (), -1, False, False, ())
+
+        free = lambda position: (block.block_id, position) not in suffixes
+
+        # Same bits under another type: position of the cast, its operand,
+        # and how many uses this block has met before any call.
+        casts: dict[int, tuple[int, int, int]] = {}
+        call = -1
+        for position, operation in enumerate(operations):
+            for value in set(operation.inputs):
+                if value in casts and call < casts[value][0]:
+                    cast, source, seen = casts[value]
+                    casts[value] = (cast, source, seen + operation.inputs.count(value))
+            if operation.kind in (CALL, SYSCALL6):
+                call = position
+            elif operation.kind == CAST and operation.result >= 0 and operation.result not in fixed and free(position):
+                op, _name, source_type, source, target_type = read(position)
+                source_id = kernel.value_id(source)
+                if (op in ("ptrtoint", "inttoptr") and source_id >= 0 and source_id not in fixed
+                        and not values[source_id].addressable
+                        and values[source_id].width == 8 and values[operation.result].width == 8):
+                    casts[operation.result] = (position, source_id, 0)
+        renamed: dict[int, int] = {}
+        for value, (position, source, seen) in casts.items():
+            if seen and seen == counts.get(value, 0):
+                source = renamed.get(source, source)
+                renamed[value] = source
+                aliases[value] = source
+                counts[source] = counts.get(source, 0) + seen - 1
+                absorb(position)
+        if renamed:
+            for position, operation in enumerate(operations):
+                if any(value in renamed for value in operation.inputs):
+                    rewrite(position, inputs=tuple(renamed.get(value, value) for value in operation.inputs),
+                            hints=tuple((renamed.get(value, value), register) for value, register in operation.hints))
+        resolve = lambda name: aliases.get(kernel.value_id(name), kernel.value_id(name))
+        # value ID -> position of its definition, for the kinds this pass moves.
+        geps: dict[int, tuple] = {}
+        gep_uses: dict[int, list[int]] = {}
+        loaded: dict[int, int] = {}
+        masked: dict[int, tuple] = {}
+        last_call = -1
+        for position, operation in enumerate(operations):
+            kind = operation.kind
+            result = operation.result
+            for value in operation.inputs:
+                if value in geps:
+                    data = read(position)
+                    operand = _address_operand(kind, data)
+                    if (operand is not None and last_call < geps[value][0] and free(position)
+                            and resolve(operand[0]) == value
+                            and all(resolve(other) != value for other in operand[1])):
+                        gep_uses.setdefault(value, []).append(position)
+            if kind in (CALL, SYSCALL6):
+                last_call = position
+            elif kind == GEP and result >= 0 and result not in fixed and free(position):
+                data = read(position)
+                _name, base_type, _pointer_type, pointer, indices = data
+                base = resolve(pointer)
+                if base >= 0 and base != result and values[base].width == 8:
+                    if _constant_offset(base_type, indices) is not None:
+                        geps[result] = (position, data, (base,))
+                    elif (len(indices) == 1 and indices[0][0].is_int and indices[0][0].width == 64
+                            and base_type.slot_size in (1, 2, 4, 8)):
+                        index = resolve(indices[0][1])
+                        if index >= 0:
+                            geps[result] = (position, data, (base, index))
+        for value, positions in gep_uses.items():
+            if len(positions) != counts.get(value, 0):
+                continue
+            position, data, operands = geps[value]
+            for use in positions:
+                inputs = []
+                for old in operations[use].inputs:
+                    inputs.extend(operands if old == value else (old,))
+                rewrite(use, inputs=tuple(inputs))
+                addresses[operations[use].instruction_id] = data
+            for operand in operands:
+                counts[operand] = counts.get(operand, 0) + len(positions) - 1
+            absorb(position)
+
+        for position, operation in enumerate(operations):
+            kind = operation.kind
+            result = operation.result
+            if kind in _LOADS:
+                if result >= 0 and result not in fixed and counts.get(result, 0) == 1 and free(position):
+                    loaded[result] = position
+                continue
+            if kind == CAST and result >= 0 and result not in fixed and free(position):
+                data = read(position)
+                op, _name, source_type, source, target_type = data
+                source_id = resolve(source)
+                if (op in ("zext", "sext") and source_id in loaded and source_type.is_int
+                        and source_type.width in (8, 16, 32) and target_type.is_int
+                        and target_type.width in (32, 64) and source_type.width < target_type.width):
+                    load = loaded.pop(source_id)
+                    extensions[operations[load].instruction_id] = data
+                    rewrite(load, result=result)
+                    absorb(position)
+                continue
+            if kind == BINOP and result >= 0 and result not in fixed and counts.get(result, 0) == 1:
+                data = read(position)
+                op, _name, value_type, left, right = data
+                mask = const_int_from_value(right)
+                if (op == "and" and value_type.is_int and value_type.width in (8, 16, 32, 64)
+                        and mask is not None and free(position) and kernel.value_id(left) >= 0):
+                    mask &= (1 << value_type.width) - 1
+                    if mask:
+                        masked[result] = (position, value_type, left, mask)
+                continue
+            if kind != ICMP or result < 0:
+                continue
+            data = read(position)
+            predicate, _name, value_type, left, right = data
+            left_id = resolve(left)
+            if left_id in masked and predicate in ("eq", "ne"):
+                source, mask_type, operand, mask = masked[left_id]
+                compared = const_int_from_value(right)
+                if compared is not None:
+                    compared &= (1 << value_type.width) - 1
+                    # One bit: equal to the bit is the same as not zero.
+                    if compared == mask and mask & (mask - 1) == 0:
+                        predicate = "ne" if predicate == "eq" else "eq"
+                        compared = 0
+                    if compared == 0:
+                        masks[operation.instruction_id] = (mask_type, operand, mask, predicate)
+                        rewrite(position, inputs=(resolve(operand),))
+                        absorb(source)
+                continue
+            if (left_id in loaded and left_id != resolve(right)
+                    and (value_type.is_ptr or value_type.width in (8, 16, 32, 64))):
+                load = loaded[left_id]
+                # An acquiring load also stays before every later read.
+                barriers = _WRITES if operations[load].kind == LOAD else _WRITES + _LOADS
+                if operations[load].volatile or any(
+                        operations[index].kind in barriers for index in range(load + 1, position)):
+                    continue
+                del loaded[left_id]
+                other = tuple(value for value in operation.inputs if value != left_id)
+                loads[operation.instruction_id] = (operations[load].instruction_id, _interned_operands(
+                    kernel.instruction_data_by_id(operations[load].instruction_id, block.block_id, load)))
+                rewrite(position, inputs=operations[load].inputs + other)
+                absorb(load)
+        selected_blocks.append(X86MIRBlock(
+            block.block_id, tuple(operations), block.phi_defs, block.terminator_kind,
+            block.terminator_inputs, block.successors))
+    if not absorbed:
+        return blocks, EMPTY_SELECTION
+    return selected_blocks, X86MIRSelection(
+        frozenset(absorbed), addresses, extensions, masks, loads, aliases)

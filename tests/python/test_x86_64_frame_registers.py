@@ -26,6 +26,7 @@ from pcc.backend.self_backend_precise_stackmaps import (
     PlannedRootLocation,
     PlannedSafepoint,
 )
+from pcc.backend.self_backend_win64_abi import PLATFORM_AREA_SIZE
 from pcc.backend.x86_64_frame_registers import (
     expand_pointer_retirements, keep_frame_slots_in_registers,
 )
@@ -42,7 +43,7 @@ EPILOGUE = ["  mov rbx, QWORD PTR [rsp + 0]", "  add rsp, 80", "  pop rbp", "  r
 def _func(*slots, windows=False):
     value_slots = {f"%v{index}": SlotInfo(offset, ty) for index, (offset, ty) in enumerate(slots)}
     return SimpleNamespace(value_slots=value_slots, is_vararg=False,
-                           platform_frame_extra=(32 + 112 if windows else 48),
+                           platform_frame_extra=(32 + PLATFORM_AREA_SIZE if windows else 48),
                            alloca_slots={}, hidden_sret_slot=None,
                            frame_size=max([32] + [offset for offset, _ in slots]))
 
@@ -271,14 +272,14 @@ def test_windows_saves_are_described_for_unwinding():
     epilogue = [f"  mov rbx, QWORD PTR [rsp + {outgoing}]", f"  mov rsi, QWORD PTR [rsp + {outgoing + 8}]",
                 f"  mov rdi, QWORD PTR [rsp + {outgoing + 16}]", "  add rsp, 176", "  pop rbp", "  ret"]
     # Four values live across the call: rbx, rsi and rdi are already saved;
-    # the fourth takes r12, saved at the top of the 112-byte platform area.
+    # the fourth takes r12, saved at the top of the platform area.
     body = [f"  mov QWORD PTR [rbp - {8 * index}], rcx" for index in range(1, 5)]
     body += ["  call g"]
     body += [f"  mov rdx, QWORD PTR [rbp - {8 * index}]" for index in range(1, 5)]
     slots = [(8 * index, I64) for index in range(1, 5)]
     out = keep_frame_slots_in_registers(prologue + body + epilogue, _func(*slots, windows=True),
                                         _plan(), windows=True)
-    area = outgoing + 80
+    area = outgoing + PLATFORM_AREA_SIZE - 32
     registers = ("rbx", "rsi", "rdi", "r12")
     assert out == prologue[:-1] + [
         f"  mov QWORD PTR [rsp + {area}], r12", f"  .seh_savereg r12, {area}", "  .seh_endprologue",

@@ -77,7 +77,23 @@ def test_tls_symbol_immediate_exact_bytes_and_relocation(register, head, pc):
     )
 
 
+@pytest.mark.parametrize("pc", (0, 0x1234))
+@pytest.mark.parametrize("register, head", (
+    ("rax", "4805"), ("rcx", "4881c1"), ("rbx", "4881c3"), ("rsi", "4881c6"),
+    ("r8", "4981c0"), ("r15", "4981c7"),
+))
+def test_tls_symbol_addend_exact_bytes_and_relocation(register, head, pc):
+    encoded = _encode(f"add {register}, OFFSET FLAT:tls_symbol@TPOFF", pc)
+    _assert_immediate(
+        encoded, pc=pc, head=head, width=4, kind=R_X86_64_TPOFF32,
+        symbol="tls_symbol",
+    )
+
+
 @pytest.mark.parametrize("instruction", (
+    "add eax, OFFSET FLAT:tls_symbol@TPOFF",
+    "add rax, OFFSET FLAT:data_symbol",
+    "sub rax, OFFSET FLAT:tls_symbol@TPOFF",
     "movabs eax, OFFSET FLAT:data_symbol",
     "movabs ax, OFFSET FLAT:data_symbol",
     "movabs al, OFFSET FLAT:data_symbol",

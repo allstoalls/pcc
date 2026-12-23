@@ -139,7 +139,8 @@ def remapped_mir_values(mir:X86MIRFunction,layout:X86MIRFrame,allocation:X86MIRA
         values.append(value if home==value.home else X86MIRValue(
             value.value_id,value.type_id,value.width,value.pointer,home,value.addressable,value.used))
     return X86MIRFunction(tuple(values),mir.blocks,mir.arguments,mir.edge_uses,mir.edge_copies,
-                          mir.pinned,mir.cas_extracts,mir.cas_pairs,mir.root_offsets)
+                          mir.pinned,mir.cas_extracts,mir.cas_pairs,mir.root_offsets,
+                          mir.selection,mir.returned,mir.abi)
 
 
 def _remap_location_group(layout, original, group_memo, element_memo, memoize):

@@ -51,7 +51,7 @@ NATIVE_LINUX_X86_64 = pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_
 
 
 def test_mir_call_constraints_and_phi_edges():
-    from pcc.backend.self_backend_x86_mir import build_x86_mir, allocate_x86_mir, CALLER_REGISTERS
+    from pcc.backend.self_backend_x86_mir import build_x86_mir, allocate_x86_mir, SYSV_ABI
     func, plan = _prepare(CALL_LOOP)
     kernel = get_indexed_function_kernel(func)
     mir = build_x86_mir(func, plan)
@@ -60,10 +60,10 @@ def test_mir_call_constraints_and_phi_edges():
     x = kernel.value_id("x")
     n = kernel.value_id("n")
     r = kernel.value_id("r")
-    assert allocation.registers[x] not in CALLER_REGISTERS
-    assert allocation.registers[n] not in CALLER_REGISTERS
+    assert allocation.registers[x] not in SYSV_ABI.caller_registers
+    assert allocation.registers[n] not in SYSV_ABI.caller_registers
     assert allocation.registers[x] != allocation.registers[n]
-    assert allocation.registers[r] in CALLER_REGISTERS
+    assert allocation.registers[r] in SYSV_ABI.caller_registers
     loop = kernel.block_id("loop")
     body = kernel.block_id("body")
     assert kernel.value_id("w") in mir.edge_uses[(body, loop)]
@@ -631,24 +631,24 @@ def test_mir_pure_frame_plan_matches_mutating_stackmap_rebuild():
     assert {name:slot.offset for name,slot in func.value_slots.items()}==original_slots
 
 
-def test_mir_windows_and_raw_syscall_fallback_byte_exact(monkeypatch):
+def test_mir_emits_raw_system_calls_and_windows_functions(monkeypatch):
     from pcc.backend.self_backend_x86_64_windows import emit_x86_64_windows_asm
     from tests.python.test_unsafe_syscall6 import _build_syscall6_module
-    linux=_build_syscall6_module()
-    windows=TRIPLE.replace("x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc")+"""define i64 @f(i64 %a,i64 %b) {
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR","1")
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT","1")
+    lines=x64.emit_x86_64_linux_asm(_build_syscall6_module()).splitlines()
+    assert lines.count("  syscall")==1
+    # Operands reach their registers directly: no value has a frame home.
+    assert not any("[rbp -" in line for line in lines)
+    windows=emit_x86_64_windows_asm(TRIPLE.replace("x86_64-unknown-linux-gnu","x86_64-pc-windows-msvc")+"""define i64 @f(i64 %a,i64 %b) {
 entry:
   %r = add i64 %a,%b
   ret i64 %r
 }
-"""
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR","0")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT","0")
-    sys_base=x64.emit_x86_64_linux_asm(linux)
-    win_base=emit_x86_64_windows_asm(windows)
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR","1")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT","1")
-    assert x64.emit_x86_64_linux_asm(linux)==sys_base
-    assert emit_x86_64_windows_asm(windows)==win_base
+""")
+    assert "  mov rax, rcx\n  add rax, rdx\n  ret\n" in "\n".join(
+        line for line in windows.splitlines() if not line.startswith(".L"))
+
 
 def test_mir_packed_adjacency_and_sparse_deaths_match_dense_oracle():
     from pcc.backend.self_backend_x86_mir import build_x86_mir, allocate_x86_mir
@@ -734,30 +734,6 @@ def test_worker_object_cache_binds_opt_in_mir_and_compaction(monkeypatch):
     monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "true")
     assert _effective_backend_configuration() == compact
     assert len({default, mir, compact}) == 3
-
-def test_unqualified_native_compiler_rejects_explicit_mir_before_cache(monkeypatch):
-    import pytest
-    from pcc.backend import BackendUnavailable
-    from pcc.frontends.python.owned_runtime_build import runtime_build_config
-    from pcc.frontends.python.pipeline_self_backend_cache import _effective_backend_configuration
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "0")
-    base = x64.emit_x86_64_linux_asm(CALL_LOOP)
-    config = runtime_build_config()
-    key = _effective_backend_configuration()
-    monkeypatch.setattr(x64, "_x86_typed_mir_compiler_name", lambda: "pcc")
-    assert x64.emit_x86_64_linux_asm(CALL_LOOP) == base
-    assert runtime_build_config() == config
-    assert _effective_backend_configuration() == key
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "1")
-    for operation in (lambda: x64.emit_x86_64_linux_asm(CALL_LOOP),
-                      runtime_build_config, _effective_backend_configuration):
-        with pytest.raises(BackendUnavailable, match="host compiler only"):
-            operation()
-    # Rejected explicit native mode cannot poison module-global emitter state.
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
-    assert x64.emit_x86_64_linux_asm(CALL_LOOP) == base
 
 def test_mir_plain_stackmap_remap_preserves_original_tuple_sharing():
     from pcc.backend.self_backend_x86_mir_frame import X86MIRFrame, remap_plain_stack_map
@@ -861,7 +837,7 @@ def test_mir_packed_clobber_union_deduplicates_repeated_allowed_updates(monkeypa
     assert packed.interference == dense.interference
     assert packed.registers == dense.registers and packed.saved == dense.saved
     for name in ("a", "b"):
-        assert packed.allowed[kernel.value_id(name)] & planner.CALLER_MASK == 0
+        assert packed.allowed[kernel.value_id(name)] & planner.SYSV_ABI.caller_mask == 0
 
 
 def test_mir_packed_clobber_union_matches_fixed_operand_and_call_masks():
@@ -1039,73 +1015,44 @@ def test_mir_register_only_retirement_custom_lowerer_never_calls_new_helper():
     assert custom.retire((0,1,2,3,4,1), live, {15}) == ['  mov r13d, 0']
 
 
-def test_runtime_only_compact_mir_does_not_enable_native_application_allocator(monkeypatch):
-    import pytest
-    from pcc.frontends.python.owned_runtime_build import runtime_build_config
-    from pcc.frontends.python.pipeline_self_backend_cache import _effective_backend_configuration
-    from pcc.backend import BackendUnavailable
-    monkeypatch.delenv('PCC_RUNTIME_X86_TYPED_MIR_COMPACT', raising=False)
-    monkeypatch.setenv('PCC_SELF_X86_TYPED_MIR', '0')
-    monkeypatch.setenv('PCC_SELF_X86_TYPED_MIR_COMPACT', '0')
-    original = runtime_build_config()
-    key = _effective_backend_configuration()
-    base = x64.emit_x86_64_linux_asm(CALL_LOOP)
-    monkeypatch.setenv('PCC_RUNTIME_X86_TYPED_MIR_COMPACT', '1')
-    monkeypatch.setattr(x64, '_x86_typed_mir_compiler_name', lambda: 'pcc')
-    assert runtime_build_config() == dict(original, x86_typed_mir=True, x86_typed_mir_compact=True)
-    assert _effective_backend_configuration() == key
-    assert x64.emit_x86_64_linux_asm(CALL_LOOP) == base
-    monkeypatch.setenv('PCC_SELF_X86_TYPED_MIR', '1')
-    with pytest.raises(BackendUnavailable, match='host compiler only'):
-        runtime_build_config()
-
-
-def test_runtime_only_compact_mir_emitter_flags_are_local_and_restored(tmp_path, monkeypatch):
-    import pytest
+@pytest.mark.parametrize("target, typed", (
+    ("x86_64-unknown-linux-gnu", True), ("x86_64-pc-windows-msvc", True),
+    ("aarch64-unknown-linux-gnu", False), ("arm64-apple-darwin", False),
+))
+@pytest.mark.parametrize("application", (None, "0", "1"))
+def test_runtime_objects_use_the_typed_route_on_every_x86_64_target(tmp_path, monkeypatch, target, typed, application):
     import os
     from pcc.frontends.python import owned_runtime_build as build
     from pcc.backend import owned_object_emit
     from pcc.tools import runtime_archive_provenance
-    monkeypatch.setenv('PCC_RUNTIME_X86_TYPED_MIR_COMPACT', '1')
-    monkeypatch.setenv('PCC_SELF_X86_TYPED_MIR', '0')
-    monkeypatch.delenv('PCC_SELF_X86_TYPED_MIR_COMPACT', raising=False)
+    keys = ("PCC_SELF_X86_TYPED_MIR", "PCC_SELF_X86_TYPED_MIR_COMPACT")
+    for key in keys:
+        if application is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, application)
+    before = {key: os.environ.get(key) for key in keys}
+    # The application's own choice names neither another archive nor another receipt.
     config = build.runtime_build_config()
+    assert set(config) == {"threads", "refcount"}
     seen = []
-    def emit(ir, target):
-        seen.append((ir, target, os.environ.get('PCC_SELF_X86_TYPED_MIR'),
-                     os.environ.get('PCC_SELF_X86_TYPED_MIR_COMPACT')))
-        return b'owned-object'
-    monkeypatch.setattr(owned_object_emit, 'emit_owned_object', emit)
-    monkeypatch.setattr(runtime_archive_provenance, 'write_pcc_python_receipt', lambda **kw: seen.append(kw['runtime_build_config']))
-    src = tmp_path/'unit.py';ir = tmp_path/'unit.ll';obj = tmp_path/'unit.o';src.write_text('');ir.write_text('test')
-    assert build._emit_runtime_module_object('unit', str(src), str(ir), str(obj), 'test',
-                                            'x86_64-unknown-linux-gnu', str(tmp_path), config, None, None) == b'owned-object'
-    assert seen == [('test', 'x86_64-unknown-linux-gnu', '1', '1'), config]
-    assert os.environ.get('PCC_SELF_X86_TYPED_MIR') == '0'
-    assert 'PCC_SELF_X86_TYPED_MIR_COMPACT' not in os.environ
-    def failed(*args):
-        assert os.environ['PCC_SELF_X86_TYPED_MIR'] == '1'
-        raise ValueError('emitter failure')
-    monkeypatch.setattr(owned_object_emit, 'emit_owned_object', failed)
-    with pytest.raises(ValueError, match='emitter failure'):
-        build._emit_runtime_module_object('unit', str(src), str(ir), str(obj), 'test',
-                                         'x86_64-unknown-linux-gnu', str(tmp_path), config, None, None)
-    assert os.environ.get('PCC_SELF_X86_TYPED_MIR') == '0'
-    assert 'PCC_SELF_X86_TYPED_MIR_COMPACT' not in os.environ
-
-
-def test_runtime_only_compact_mir_native_build_and_foreign_target_fail_closed(tmp_path, monkeypatch):
-    import pytest
-    from pcc.backend import BackendUnavailable
-    from pcc.frontends.python import owned_runtime_build as build
-    monkeypatch.setenv('PCC_RUNTIME_X86_TYPED_MIR_COMPACT', '1')
-    monkeypatch.setenv('PCC_SELF_X86_TYPED_MIR', '0')
-    monkeypatch.setattr(build, 'require_native_provisioning_allowed', lambda: None)
-    monkeypatch.setattr(x64, '_x86_typed_mir_compiler_name', lambda: 'pcc')
-    archive = tmp_path/'out.a'
-    with pytest.raises(BackendUnavailable, match='host compiler only'):
-        build.build_runtime_archive(str(tmp_path), str(archive), 'x86_64-unknown-linux-gnu')
-    assert not archive.exists() and not (tmp_path/'out.a.objects').exists()
-    with pytest.raises(ValueError, match='requires Linux x64'):
-        build.ensure_target_runtime(str(tmp_path), 'aarch64-unknown-linux-gnu', explicit_archive=str(archive))
-    assert not archive.exists()
+    def emit(_ir, _target):
+        seen.append({key: os.environ.get(key) for key in keys})
+        return b"owned-object"
+    monkeypatch.setattr(owned_object_emit, "emit_owned_object", emit)
+    monkeypatch.setattr(runtime_archive_provenance, "write_pcc_python_receipt", lambda **kw: None)
+    source, ir, obj = tmp_path / "unit.py", tmp_path / "unit.ll", tmp_path / "unit.o"
+    source.write_text("")
+    ir.write_text("test")
+    def run():
+        return build._emit_runtime_module_object(
+            "unit", str(source), str(ir), str(obj), "test", target, str(tmp_path), config, None, None)
+    assert run() == b"owned-object"
+    assert seen == [dict.fromkeys(keys, "1") if typed else before]
+    assert {key: os.environ.get(key) for key in keys} == before
+    def failed(_ir, _target):
+        raise ValueError("emitter failure")
+    monkeypatch.setattr(owned_object_emit, "emit_owned_object", failed)
+    with pytest.raises(ValueError, match="emitter failure"):
+        run()
+    assert {key: os.environ.get(key) for key in keys} == before

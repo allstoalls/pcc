@@ -10,13 +10,10 @@ from .self_backend_literals import const_int_from_value
 GPRS = ("rcx", "rdx", "r8", "r9")
 
 # The platform frame area above the outgoing arguments: saved rbx/rsi/rdi
-# (0..23), transient r10 (24), saved xmm10/xmm11 (32..63), transient r11 (64),
-# the nearbyint MXCSR pair (72..79) and the r12-r15 that
-# x86_64_frame_registers keeps values in (80..111).
-_TRANSIENT_R10_OFFSET = 24
-_TRANSIENT_R11_OFFSET = 64
-MXCSR_OFFSET = 72
-PLATFORM_AREA_SIZE = 112
+# (0..23), the nearbyint MXCSR pair (24..31), saved xmm10/xmm11 (32..63) and
+# the r12-r15 that x86_64_frame_registers keeps values in (64..95).
+MXCSR_OFFSET = 24
+PLATFORM_AREA_SIZE = 96
 
 
 def indirect(ty) -> bool:
@@ -74,8 +71,7 @@ def prologue(func, *, padding=()):
     lines.append("  .seh_endprologue")
     from .self_backend_x86_frame import emit_fixed_frame_padding
     lines.extend(emit_fixed_frame_padding(padding))
-    # Preserve saved registers, outgoing home space and transient register
-    # spills. Only the write-before-read MXCSR scratch starts at zero.
+    # Preserve saved registers and outgoing home space. Only the write-before-read MXCSR scratch starts at zero.
     lines.append(f"  mov QWORD PTR [rsp + {saved + MXCSR_OFFSET}], 0")
     if func.is_vararg:
         for index, reg in enumerate(GPRS):
@@ -245,38 +241,12 @@ def vararg_start(func, ap):
     return lines
 
 
-def global_memory_access(name, reg, type_desc, scratch_base, store):
-    from .self_backend_x86_64_linux import (
-        _materialize_global_address, _load_from_address, _store_to_address,
-    )
-
-    # Unlike RIP-relative loads/stores, address materialization needs a GP
-    # scratch. Preserve it, including when the value itself is an r11 alias.
-    address_reg = "r10" if reg in ("r11", "r11d", "r11w", "r11b") else "r11"
-    offset = _TRANSIENT_R10_OFFSET if address_reg == "r10" else _TRANSIENT_R11_OFFSET
-    slot = scratch_base + offset
-    lines = [f"  mov QWORD PTR [rsp + {slot}], {address_reg}"]
-    lines.extend(_materialize_global_address(name, address_reg))
-    if store:
-        lines.extend(_store_to_address(address_reg, reg, type_desc))
-    else:
-        lines.extend(_load_from_address(address_reg, reg, type_desc))
-    lines.append(f"  mov {address_reg}, QWORD PTR [rsp + {slot}]")
-    return lines
-
-
-def tls_address(symbol, reg, scratch_base):
-    first = scratch_base + _TRANSIENT_R10_OFFSET
-    second = scratch_base + _TRANSIENT_R11_OFFSET
-    lines = [f"  mov QWORD PTR [rsp + {first}], r10", f"  mov QWORD PTR [rsp + {second}], r11",
-             "  mov r10, QWORD PTR gs:88", "  movabs r11, OFFSET FLAT:_tls_index",
-             "  mov r11d, DWORD PTR [r11]", "  mov r10, QWORD PTR [r10 + r11*8]",
-             f"  mov r11d, OFFSET FLAT:{symbol}@TPOFF",
-             "  add r10, r11"]
-    if reg != "r10":
-        lines.append(f"  mov {reg}, r10")
-    if reg != "r10":
-        lines.append(f"  mov r10, QWORD PTR [rsp + {first}]")
-    if reg != "r11":
-        lines.append(f"  mov r11, QWORD PTR [rsp + {second}]")
-    return lines
+def tls_address(symbol, reg):
+    """This thread's address of a variable in the image's TLS block, using no
+    register but ``reg``."""
+    from .x86_64_register_copies import _GP_NAMES, _REG_BASE
+    return [f"  mov {_GP_NAMES[_REG_BASE[reg]][2]}, DWORD PTR _tls_index[rip]",
+            f"  shl {reg}, 3",
+            f"  add {reg}, QWORD PTR gs:88",
+            f"  mov {reg}, QWORD PTR [{reg}]",
+            f"  add {reg}, OFFSET FLAT:{symbol}@TPOFF"]
