@@ -99,8 +99,12 @@ def _metaclass_has_hook(lowering, metaclass_name, hooks) -> bool:
 def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
     """Whether the class statement ``cd`` must run as this module does.
 
-    ``metaclass_name`` is the metaclass class_gen resolved, or None.
+    ``metaclass_name`` is the metaclass class_gen resolved, or None. Every
+    metaclass, type too, takes the header's keywords with its call.
     """
+    for key, _value in cd.keywords:
+        if key == "**" or not lowering._class_keyword_is_noop(cd, key):
+            return True
     if metaclass_name is not None:
         metaclass = lowering.classes.get(metaclass_name)
         if metaclass is None:
@@ -109,9 +113,6 @@ def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
             return True
         return (metaclass.metaclass_name is not None
                 and _metaclass_has_hook(lowering, metaclass.metaclass_name, ("__call__",)))
-    for key, _value in cd.keywords:
-        if key == "**":
-            return True
     value = lowering._class_metaclass_expr(cd)
     if value is None or lowering._abc_marker(value):
         return False

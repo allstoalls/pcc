@@ -9,10 +9,12 @@ from pcc.frontends.python.type_infer import infer_module
 
 
 # type.__new__ also passes its metatype, which the runtime checks and
-# stamps on the class it makes.
+# stamps on the class it makes. The keywords go to __init_subclass__.
 @pytest.mark.parametrize('call, runtime, operands', (
     ('type(name, bases, namespace)', 'py_class_new_from_objects', 3),
+    ('type(name, bases, namespace, tag=name)', 'py_class_new_from_objects', 3),
     ('type.__new__(type, name, bases, namespace)', 'py_type_new_from_objects', 4),
+    ('type.__new__(type, name, bases, namespace, **namespace)', 'py_type_new_from_objects', 4),
 ))
 def test_dynamic_type_arguments_and_result_have_owning_slots(call, runtime, operands):
     source = 'def build(name, bases, namespace):\n    return ' + call + '\n'
@@ -29,6 +31,7 @@ def test_dynamic_type_arguments_and_result_have_owning_slots(call, runtime, oper
     # One collector: no address lease is taken (item 2 (d)).
     assert '@pcc_gc_foreign_lease_acquire(' not in previous
     assert previous.count('type.argument') >= operands
+    assert 'type.keywords' in previous
     after = body[call_match.end():]
     assert after.splitlines()[0].strip().startswith('store ptr ' + call_match.group(1) + ', ptr ')
     # One collector: no address lease is taken (item 2 (d)).

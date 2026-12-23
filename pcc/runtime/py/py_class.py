@@ -3803,12 +3803,13 @@ def _type_new_message_append(message, length: int, text) -> int:
 
 
 @c_abi_export("py_type_new_from_objects")
-def py_type_new_from_objects(metatype, name_obj, bases_obj, namespace):
-    """``type.__new__(metatype, name, bases, namespace)``.
+def py_type_new_from_objects(metatype, name_obj, bases_obj, namespace, keywords):
+    """``type.__new__(metatype, name, bases, namespace, **keywords)``.
 
     The new class records ``metatype`` as its metaclass, so ``type(cls)``,
     ``isinstance(cls, metatype)`` and metaclass attributes see it; type
-    itself leaves the default.
+    itself leaves the default. ``keywords``, a dict, None or NULL, goes to
+    ``__init_subclass__``.
     """
     if py_class_derives_type(metatype) == 0:
         message = stack_alloc(200)
@@ -3826,8 +3827,41 @@ def py_type_new_from_objects(metatype, name_obj, bases_obj, namespace):
         py_raise_owned(py_exc_new(3, message))
         return null()
     if py_builtin_type_class_tag(metatype) == PY_TYPE_CLASS:
-        return _class_new_from_objects(null(), name_obj, bases_obj, namespace)
-    return _class_new_from_objects(metatype, name_obj, bases_obj, namespace)
+        return _class_new_from_objects(null(), name_obj, bases_obj, namespace, keywords)
+    return _class_new_from_objects(metatype, name_obj, bases_obj, namespace, keywords)
+
+
+@c_abi_export("py_type_new_from_call")
+def py_type_new_from_call(args, keywords):
+    """``type.__new__(*args, **keywords)`` for the tuple ``args``, whose first
+    item is the metatype. ``keywords`` is a dict or None."""
+    given: int = py_tuple_len(args)
+    if given == 0:
+        py_raise_owned(py_exc_new(3, cstr("type.__new__(): not enough arguments")))
+        return null()
+    metatype = py_tuple_get(args, 0)
+    made = null()
+    if given == 4:
+        name = py_tuple_get(args, 1)
+        bases = py_tuple_get(args, 2)
+        namespace = py_tuple_get(args, 3)
+        made = py_type_new_from_objects(metatype, name, bases, namespace, keywords)
+        py_decref(namespace)
+        py_decref(bases)
+        py_decref(name)
+    elif py_class_derives_type(metatype) == 0:
+        # That is the first thing it checks, and all it does then.
+        made = py_type_new_from_objects(metatype, null(), null(), null(), null())
+    else:
+        count = stack_alloc(24)
+        _member_decimal(count, given - 1)
+        parts = stack_alloc(3 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("type.__new__() takes exactly 3 arguments ("))
+        store_ptr(parts, C_POINTER_SIZE, count)
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" given)"))
+        _super_raise_message(3, parts, 3)
+    py_decref(metatype)
+    return made
 
 
 def _check_prepared_namespace(metaclass, namespace) -> int:
@@ -10048,13 +10082,14 @@ _CLASS_OBJECTS_ATTRS = 7
 _CLASS_OBJECTS_KEY = 8
 _CLASS_OBJECTS_MODULE = 9
 _CLASS_OBJECTS_ABSENT = 10
+_CLASS_OBJECTS_KEYWORDS = 11
 _CLASS_OBJECTS_RESULT = 12
 
 # py_recursion_runtime's native activation and static code descriptor.
 _CLASS_OBJECTS_RECORD_DESC = 8
 _CLASS_OBJECTS_DESC_MODULE = 0
 
-define_global_i32("pcc_class_objects_borrowed_map", -4)
+define_global_i32("pcc_class_objects_borrowed_map", -5)
 define_global_i32("pcc_class_objects_result_map", 1)
 
 
@@ -10306,7 +10341,8 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     # the class intact.
     status = py_class_set_names(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
     if status == 0:
-        status = py_class_init_subclass(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
+        status = py_class_init_subclass(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE),
+                                        load_ptr(slots, _CLASS_OBJECTS_KEYWORDS * C_POINTER_SIZE))
     if status == 0:
         # type(name, bases, ns) over an ABCMeta-managed base runs
         # ABCMeta.__new__, so the new class gets its __abstractmethods__.
@@ -10381,30 +10417,36 @@ def _bases_hooked_metaclass(bases):
 
 
 @c_abi_export("py_class_new_from_objects")
-def py_class_new_from_objects(name_obj, bases_obj, namespace):
-    """``type(name, bases, namespace)``. The metaclass the bases supply makes
-    the class, as its own ``__new__`` and ``__init__`` may have work to do."""
+def py_class_new_from_objects(name_obj, bases_obj, namespace, keywords):
+    """``type(name, bases, namespace, **keywords)``. The metaclass the bases
+    supply makes the class, as its own ``__new__`` and ``__init__`` may have
+    work to do. ``keywords`` is a dict, None or NULL."""
     metaclass = _bases_hooked_metaclass(bases_obj)
     if ptr_is_null(metaclass) != 0:
-        return _class_new_from_objects(null(), name_obj, bases_obj, namespace)
+        return _class_new_from_objects(null(), name_obj, bases_obj, namespace, keywords)
     made = null()
     args = py_tuple_new(3)
     if ptr_is_null(args) == 0:
         py_tuple_set_item(args, 0, name_obj)
         py_tuple_set_item(args, 1, bases_obj)
         py_tuple_set_item(args, 2, namespace)
-        made = py_obj_call(metaclass, args, global_load_ptr("py_None"))
+        if ptr_is_null(keywords) != 0:
+            keywords = global_load_ptr("py_None")
+        made = py_obj_call(metaclass, args, keywords)
         py_decref(args)
     py_decref(metaclass)
     return made
 
 
-def _class_new_from_objects(metatype, name_obj, bases_obj, namespace):
-    borrowed = stack_alloc(4 * C_POINTER_SIZE)
+def _class_new_from_objects(metatype, name_obj, bases_obj, namespace, keywords):
+    borrowed = stack_alloc(5 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, name_obj)
     store_ptr(borrowed, C_POINTER_SIZE, bases_obj)
     store_ptr(borrowed, 2 * C_POINTER_SIZE, namespace)
     store_ptr(borrowed, 3 * C_POINTER_SIZE, metatype)
+    if ptr_is_null(keywords) == 0 and ptr_eq(keywords, global_load_ptr("py_None")) != 0:
+        keywords = null()
+    store_ptr(borrowed, 4 * C_POINTER_SIZE, keywords)
     pcc_gc_frame_enter(global_addr("pcc_class_objects_borrowed_map"), borrowed)
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
@@ -10425,6 +10467,8 @@ def _class_new_from_objects(metatype, name_obj, bases_obj, namespace):
             status = _special_copy(slots, tokens, _CLASS_OBJECTS_NAMESPACE, ptr_add(borrowed, 2 * C_POINTER_SIZE), 1)
         if status == 0 and ptr_is_null(load_ptr(borrowed, 3 * C_POINTER_SIZE)) == 0:
             status = _special_copy(slots, tokens, _CLASS_OBJECTS_METACLASS, ptr_add(borrowed, 3 * C_POINTER_SIZE), 1)
+        if status == 0 and ptr_is_null(load_ptr(borrowed, 4 * C_POINTER_SIZE)) == 0:
+            status = _special_copy(slots, tokens, _CLASS_OBJECTS_KEYWORDS, ptr_add(borrowed, 4 * C_POINTER_SIZE), 1)
         if status == 0:
             status = _class_new_from_objects_body(slots, tokens)
         if status == 0:
@@ -11372,12 +11416,13 @@ def py_class_set_names(cls) -> int:
 
 
 @c_abi_export("py_class_init_subclass")
-def py_class_init_subclass(cls) -> int:
-    """type.__new__'s last step: ``super(cls, cls).__init_subclass__()``.
+def py_class_init_subclass(cls, keywords) -> int:
+    """type.__new__'s last step: ``super(cls, cls).__init_subclass__(**keywords)``.
 
     Language Reference 3.3.3.2: the parent's hook is the first
-    ``__init_subclass__`` in the MRO after ``cls``. object's does nothing
-    without keywords, so reaching the root returns without a call. The hook
+    ``__init_subclass__`` in the MRO after ``cls``. ``keywords`` is a dict or
+    NULL. object's hook refuses keywords and otherwise does nothing, so
+    without any, reaching the root returns without a call. The hook
     is implicitly a class method; a plain function that a three-argument
     type() namespace installed binds to ``cls`` the same way. 0, or -1 with
     the hook's exception set.
@@ -11413,7 +11458,7 @@ def py_class_init_subclass(cls) -> int:
         py_decref(key)
     if failed != 0:
         return -1
-    if found == 0:
+    if found == 0 and (ptr_is_null(keywords) != 0 or py_dict_len(keywords) == 0):
         return 0
     hook = _implicit_classmethod_bind(
         py_super_getattr(cls, cls, cls, cstr("__init_subclass__")), cls, cstr("__init_subclass__"))
@@ -11423,7 +11468,7 @@ def py_class_init_subclass(cls) -> int:
     if ptr_is_null(args) != 0:
         py_decref(hook)
         return -1
-    result = py_obj_call(hook, args, null())
+    result = py_obj_call(hook, args, keywords)
     py_decref(args)
     py_decref(hook)
     if ptr_is_null(result) != 0:

@@ -30,6 +30,7 @@ class NamespaceMemory(DictMemory):
         self.abc_inits = []
         self.named = []
         self.subclass_inits = []
+        self.subclass_keywords = []
         self.ns.update({
             'c_ptr': object,
             'strlen': self.strlen,
@@ -294,13 +295,15 @@ class NamespaceMemory(DictMemory):
         self.named.append(cls)
         return 0
 
-    def init_subclass(self, cls):
+    def init_subclass(self, cls, keywords):
         # type.__new__ calls the parent's __init_subclass__ once the
         # namespace is published and before ABCMeta's step.
         assert cls.alive and cls not in self.abc_inits
         assert self.named[-1:] == [cls]
         assert self.read(cls, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields
         self.subclass_inits.append(cls)
+        assert keywords is None or keywords.alive and keywords.leases > 0
+        self.subclass_keywords.append(None if keywords is None else self.unwrap(keywords))
         return 0
 
     def init_abc(self, cls, names, count, root):
@@ -356,7 +359,7 @@ def test_namespace_copy_owns_storage_snapshot_and_each_child(phase, subclass, ra
 def test_type_constructor_keeps_name_bases_namespace_and_result(phase):
     memory = NamespaceMemory(phase)
     caller = memory.input_roots((memory.wrap('Created'), memory.wrap(()), memory.source({'value': ('kept',)}, True)))
-    output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16))
+    output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16), None)
     assert output.alive and memory.error is None and memory.subclass_inits == memory.abc_inits == [output]
     assert memory.unwrap(memory.read(output, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields['value']) == ('kept',)
     assert len(memory.roots) == 3 and not memory.frames and memory.depth == 0
@@ -366,8 +369,9 @@ def test_type_constructor_keeps_name_bases_namespace_and_result(phase):
 @pytest.mark.parametrize('phase', PHASES)
 def test_explicit_metaclass_is_owned_before_the_namespace_and_hooks(phase):
     memory = NamespaceMemory(phase)
-    caller = memory.input_roots((memory.make_class('Meta'), memory.wrap('Created'),
-                                 memory.wrap(()), memory.source({'value': 1}, False)))
+    keywords = {'tag': ('kept',)}
+    caller = memory.input_roots((memory.make_class('Meta'), memory.wrap('Created'), memory.wrap(()),
+                                 memory.source({'value': 1}, False), memory.wrap(keywords)))
 
     def set_meta(cls, meta):
         assert not memory.writes and not memory.subclass_inits
@@ -378,10 +382,11 @@ def test_explicit_metaclass_is_owned_before_the_namespace_and_hooks(phase):
         memory.write(cls, abi.PYCLASSOBJECT_METACLASS_OFFSET, meta)
 
     memory.ns['py_class_set_metaclass'] = set_meta
-    output = memory.ns['_class_new_from_objects'](*(memory.read(caller, i * 8) for i in range(4)))
+    output = memory.ns['_class_new_from_objects'](*(memory.read(caller, i * 8) for i in range(5)))
     assert output.alive and memory.error is None and memory.subclass_inits == memory.abc_inits == [output]
     assert memory.read(output, abi.PYCLASSOBJECT_METACLASS_OFFSET) is memory.read(caller, 0)
-    assert len(memory.roots) == 4 and not memory.frames and memory.depth == 0
+    assert memory.subclass_keywords == [keywords]
+    assert len(memory.roots) == 5 and not memory.frames and memory.depth == 0
     assert all(obj.leases == (1000 if obj is memory.none else 0) for obj in memory.objects if obj.alive)
 
 
@@ -389,7 +394,7 @@ def test_explicit_metaclass_is_owned_before_the_namespace_and_hooks(phase):
 def test_type_constructor_rejects_a_name_with_nul_before_creating_a_class(phase):
     memory = NamespaceMemory(phase)
     caller = memory.input_roots((memory.wrap('A\0B'), memory.wrap(()), memory.source({'value': ('kept',)}, True)))
-    output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16))
+    output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16), None)
     assert output is None and memory.error[0] == 2 and not memory.abc_inits
     assert not memory.subclass_inits
     assert not any(obj.tag == abi.PY_TYPE_CLASS and obj.value == 'A\0B' for obj in memory.objects)
@@ -461,7 +466,7 @@ def test_type_constructor_copies_owned_nonempty_base_snapshot(phase):
     memory.set_tuple(bases, 0, memory.make_class('left'))
     memory.set_tuple(bases, 1, memory.make_class('right'))
     caller = memory.input_roots((memory.wrap('Created'), bases, memory.source({'value': ('kept',)}, False)))
-    output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16))
+    output = memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16), None)
     assert output.alive and memory.error is None and memory.subclass_inits == memory.abc_inits == [output]
     assert memory.unwrap(memory.read(output, abi.PYCLASSOBJECT_ATTRS_OFFSET).fields['value']) == ('kept',)
     assert len(memory.roots) == 3 and not memory.frames
@@ -471,7 +476,7 @@ def test_type_constructor_rolls_back_unexposed_partial_namespace():
     memory = NamespaceMemory('release')
     memory.fail_write = True
     caller = memory.input_roots((memory.wrap('Created'), memory.wrap(()), memory.source({'value': ('kept',)}, True)))
-    assert memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16)) is None
+    assert memory.ns['py_class_new_from_objects'](memory.read(caller, 0), memory.read(caller, 8), memory.read(caller, 16), None) is None
     assert memory.error == (2, 'publication failed')
     assert len(memory.roots) == 3 and not memory.frames
     for obj in memory.objects:

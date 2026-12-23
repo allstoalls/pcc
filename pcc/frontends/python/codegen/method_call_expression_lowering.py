@@ -1398,21 +1398,13 @@ class MethodCallExpressionLoweringMixin:
             and _method_is_name(attr.obj)
             and _method_ident(attr.obj) == "type"
         ):
-            if len(expr.args) >= 4:
-                return self._emit_owned_dynamic_type_constructor(
-                    expr, expr.args[0:4], "py_type_new_from_objects",
-                )
-            return self._emit_none_literal()
+            return self._emit_type_new_call(expr)
         if (
             attr.name == "__new__"
-            and len(expr.args) == 4
-            and not expr.kwargs
             and self.class_lowering._abc_marker(attr.obj) == "abc.ABCMeta"
         ):
             # The runtime's type.__new__ does ABCMeta's own work.
-            return self._emit_owned_dynamic_type_constructor(
-                expr, expr.args, "py_type_new_from_objects",
-            )
+            return self._emit_type_new_call(expr)
         if (
             attr.name == "__getattribute__"
             and _method_is_name(attr.obj)
@@ -1968,19 +1960,15 @@ class MethodCallExpressionLoweringMixin:
                 from_class is not None
                 and attr.name == "__new__"
                 and _super_new_is_type_new(self, from_class)
-                and len(expr.args) >= 4
-                and not expr.kwargs
             ):
-                # ``super().__new__(mcls, name, bases, ns)`` in a
+                # ``super().__new__(mcls, name, bases, ns, **kw)`` in a
                 # metaclass subclass is ``type.__new__``.  Builtin ``type``
                 # has no ClassInfo entry, so the ordinary super lookup below
                 # cannot resolve it and historically returned NULL.  Route
                 # the builtin base through the same native class constructor
                 # used for an explicit ``type.__new__`` call, which records
                 # ``mcls`` as the new class's metaclass.
-                return self._emit_owned_dynamic_type_constructor(
-                    expr, expr.args[0:4], "py_type_new_from_objects",
-                )
+                return self._emit_type_new_call(expr)
             if (from_class is not None and attr.name == "__new__"
                     and self._class_has_runtime_new_base(from_class)):
                 return self._emit_runtime_super_new_slots(expr, from_class, super_args)
@@ -2210,7 +2198,7 @@ class MethodCallExpressionLoweringMixin:
                             value = self._emit_as_object(argument)
                             self._gc_release_if_owned(value, argument)
                         return self._emit_none_literal()
-                    if base == "object" or self._super_mro_is_runtime_complete(from_class):
+                    if base in ("object", "type") or self._super_mro_is_runtime_complete(from_class):
                         # Even a class with no explicit bases can precede a
                         # mixin in the receiver's MRO. Resolve zero-argument
                         # initializers there too, including object.__init__.

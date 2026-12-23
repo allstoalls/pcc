@@ -2285,11 +2285,12 @@ class CallExpressionLoweringMixin:
             return self._emit_delattr_builtin(expr)
         if name == "getattr" and 2 <= len(expr.args) <= 3:
             return self._emit_getattr_builtin(expr)
-        if name == "type" and len(expr.args) == 3:
+        if name == "type" and len(expr.args) >= 3:
             dynamic_type = self._maybe_emit_dynamic_type_constructor(expr)
             if dynamic_type is not None:
                 return dynamic_type
-        if name == "type" and len(expr.args) == 1:
+        if (name == "type" and len(expr.args) == 1
+                and not self._has_unpacked_operands(expr.args, expr.kwargs) and not expr.kwargs):
             return self._emit_type_builtin(expr)
 
         # Extern-C direct call (P6C.1): name bound to extern("symbol"...).

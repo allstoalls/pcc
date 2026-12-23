@@ -2894,7 +2894,7 @@ class ClassLowering:
             builder.store(ir.Constant(ir.IntType(1), 0), abort_flag)
         current_class = builder.load(class_root, name=self._fresh("init_subclass.class.current"))
         status = builder.call(
-            self.parent.runtime["py_class_init_subclass"], [current_class],
+            self.parent.runtime["py_class_init_subclass"], [current_class, ir.Constant(_PTR, None)],
             name=self._fresh("init_subclass.status"),
         )
         self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
@@ -3239,13 +3239,6 @@ class ClassLowering:
             )
         metaclass_name = self._resolve_metaclass_name_for_class(cd)
         calls_metaclass = statement_calls_metaclass(self, cd, metaclass_name)
-        if not calls_metaclass and any(
-            not self._class_keyword_is_noop(cd, k) for k, _ in cd.keywords
-        ):
-            raise NotImplementedError(
-                f"Layer 1 does not handle class keyword arguments on {cd.name!r} "
-                "(metaclass / kw-based class bases are out of scope)"
-            )
 
         module = self.parent.module
         g_name = self._class_global_name(cd.name)

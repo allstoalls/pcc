@@ -281,7 +281,7 @@ py_set_symmetric_difference = extern(
 )
 
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
-py_class_new_from_objects = extern("py_class_new_from_objects", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_class_new_from_objects = extern("py_class_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_exception_subclass_init_slots = extern(
     "py_exception_subclass_init_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
 )
@@ -454,7 +454,7 @@ py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, c_ptr), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
-py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
     "py_user_ternary_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -7617,7 +7617,7 @@ def _exception_new_args(inst, args):
     return result
 
 
-def _type_object_call(args, nargs: int, nkwargs: int):
+def _type_object_call(args, kwargs, nargs: int, nkwargs: int):
     # ``type`` reached as a value (``kind = type``, ``type(cls)(...)``) shares
     # the owners of the direct type(x) and type(name, bases, namespace)
     # spellings; the generic class path built an instance of type instead.
@@ -7632,14 +7632,10 @@ def _type_object_call(args, nargs: int, nkwargs: int):
     if nargs != 3:
         py_raise_owned(py_exc_new(3, cstr("type() takes 1 or 3 arguments")))
         return null()
-    if nkwargs != 0:
-        # CPython hands class keywords to __init_subclass__; this entry has none.
-        py_raise_owned(py_exc_new(11, cstr("pcc type(name, bases, namespace) does not take class keywords")))
-        return null()
     name = py_tuple_get(args, 0)
     bases = py_tuple_get(args, 1)
     namespace = py_tuple_get(args, 2)
-    out = py_class_new_from_objects(name, bases, namespace)
+    out = py_class_new_from_objects(name, bases, namespace, kwargs)
     py_decref(namespace)
     py_decref(bases)
     py_decref(name)
@@ -7706,23 +7702,18 @@ def py_builtin_type_construct(tag: int, args, kwargs):
 
 
 def _metaclass_type_new(metatype, args, kwargs):
-    """``type.__new__(metatype, name, bases, namespace)`` for a call of a
-    metaclass: the new class records ``metatype`` as its metaclass."""
+    """``type.__new__(metatype, name, bases, namespace, **kwargs)`` for a
+    call of a metaclass: the new class records ``metatype`` as its metaclass."""
     nargs: int = 0
     if ptr_is_null(args) == 0:
         nargs = py_tuple_len(args)
-    if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
-        if _type_of(kwargs) == PY_TYPE_DICT and py_dict_len(kwargs) != 0:
-            # CPython hands class keywords to __init_subclass__; this entry has none.
-            py_raise_owned(py_exc_new(11, cstr("pcc metaclass(name, bases, namespace) does not take class keywords")))
-            return null()
     if nargs != 3:
         py_raise_owned(py_exc_new(3, cstr("type.__new__() takes exactly 3 arguments")))
         return null()
     name = py_tuple_get(args, 0)
     bases = py_tuple_get(args, 1)
     namespace = py_tuple_get(args, 2)
-    out = py_type_new_from_objects(metatype, name, bases, namespace)
+    out = py_type_new_from_objects(metatype, name, bases, namespace, kwargs)
     py_decref(namespace)
     py_decref(bases)
     py_decref(name)
@@ -7902,7 +7893,7 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                 or descriptor_tag == PY_TYPE_PROPERTY):
             return _descriptor_type_call(args, kwargs, descriptor_tag)
         if descriptor_tag == PY_TYPE_CLASS:
-            return _type_object_call(args, nargs, nkwargs)
+            return _type_object_call(args, kwargs, nargs, nkwargs)
         # int, float, str, dict, bytes, bytearray and complex parse their
         # arguments in the leased constructor frame; bool, list, tuple and
         # set take at most one positional argument.
