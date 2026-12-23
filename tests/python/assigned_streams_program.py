@@ -90,7 +90,22 @@ sys.stdout = sys.__stdout__
 print(missing)
 
 sys.stdin = io.StringIO("first line\nsecond line\nthird")
-print(repr(sys.stdin.readline()), [line for line in sys.stdin])
+print(repr(sys.stdin.readline()), input(), [line for line in sys.stdin])
+
+
+def assigned_in_function():
+    import sys as own
+
+    captured = io.StringIO()
+    own.stdout = captured
+    print("to the function's stream")
+    own.stdout.write("and again\n")
+    same = own.stdout is captured
+    own.stdout = own.__stdout__
+    return same, captured.getvalue()
+
+
+print(assigned_in_function(), sys.stdout is sys.__stdout__)
 sys.stdin = sys.__stdin__
 
 captured = io.StringIO()
