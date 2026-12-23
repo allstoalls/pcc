@@ -201,7 +201,7 @@ def test_call_boundaries_set_or_preserve_the_callee_owned_exception():
     contract_message = "py_obj_call returned NULL without setting an exception"
     for source in (capi_py,):
         assert contract_message in source
-        call_pos = source.index("result = py_obj_call(callable, call_args, kwargs)")
+        call_pos = source.index("result = py_obj_call(pcc_capi_type_to_value(callable), call_args, kwargs)")
         guard_pos = source.index("py_runtime_error_if_unset(", call_pos)
         cleanup_pos = source.index("py_decref(call_args)", call_pos)
         assert call_pos < guard_pos < cleanup_pos
@@ -252,10 +252,13 @@ def test_c_extension_pointer_slots_guard_silent_null_at_the_callback_boundary():
         "mp_subscript returned NULL without setting an exception",
         "sq_item returned NULL without setting an exception",
         "tp_getattro returned NULL without setting an exception",
-        "nb_absolute returned NULL without setting an exception",
+        "unary number slot returned NULL without setting an exception",
         "tp_new returned NULL without setting an exception",
-        "getset getter returned NULL without setting an exception",
     )
+    descriptor_port = Path(
+        "pcc/runtime/py/py_capi_type_descriptor_runtime.py"
+    ).read_text(encoding="utf-8")
+    assert "getset getter returned NULL without setting an exception" in descriptor_port
     for source in (port,):
         assert "py_runtime_error_if_unset" in source
         for message in callback_contracts:
@@ -301,16 +304,19 @@ def test_c_extension_status_slots_guard_failure_before_owned_cleanup():
         "mp_length returned a negative result without setting an exception",
         "sq_length returned a negative result without setting an exception",
         "tp_setattro returned failure without setting an exception",
-        "getset setter returned failure without setting an exception",
         "tp_init returned failure without setting an exception",
     )
+    descriptor_port = Path(
+        "pcc/runtime/py/py_capi_type_descriptor_runtime.py"
+    ).read_text(encoding="utf-8")
+    assert "getset setter returned failure without setting an exception" in descriptor_port
     for source in (port,):
         for message in messages:
             assert message in source
 
     for source, call, guard, cleanup in ((
             port,
-            "call_ptr3(setattro, o, name_obj, value)",
+            "call_ptr3(setattro, o, name_obj, pcc_capi_class_to_type(value))",
             "tp_setattro returned failure without setting an exception",
             "py_decref(name_obj)",
         ), (
