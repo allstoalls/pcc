@@ -22,11 +22,11 @@ gate (`.github/workflows/workflow.yml`). A platform without a published wheel
 falls back to the sdist, whose build fails within hatch's 10-minute pcc1
 self-compile unless `PCC_BUILD_PCC1` names an already verified pcc1.
 
-The macOS arm64 source installer in
-[`scripts/install_pcc1_toolchain.py`](../scripts/install_pcc1_toolchain.py) stages
-and validates a toolchain before activation. Its help was checked on the host;
-an installation was not executed in this audit. Do not treat historical
-installation receipts as a qualified compiler for the current source.
+The source installer in
+[`scripts/install_pcc1_toolchain.py`](../scripts/install_pcc1_toolchain.py) builds,
+stages and validates a toolchain on macOS and Linux before it activates one. On
+Windows, install the wheel. An installation receipt describes the source it was
+built from, not the current checkout.
 
 ### One installed compiler for multiple projects
 
@@ -45,9 +45,6 @@ Only use this shared entry after its source, runtime and native execution
 have been qualified. An arbitrary existing `pcc1` on PATH is not evidence of
 a current installation. The source-based quick start below does not use it.
 
-The September 6 installation receipt records the **v84 historical baseline**,
-not the 0.1.8 release candidate. It does not establish today's installed compiler.
-See [historical investigation context](status.md).
 `scripts/install_pcc1_toolchain.py` implements staged initial installation and
 refuses to replace an
 existing entry. Use `--stage-only` to prepare a later candidate. The same tool's
@@ -70,15 +67,14 @@ Use the same package command for local framework checkouts and registry
 packages; manually copying folders into site-packages is not the normal
 installation workflow.
 
-The native package-install command surface exists, but clean acquisition,
-installation and native application execution are separate gates and were not
-rerun for this README audit. A successful install alone does not qualify an
-application. Environment selection is implemented with these rules:
+A successful install alone does not qualify an application: acquiring a package,
+installing it and running a native program that imports it are separate checks.
+The environment is selected by these rules:
 
 | Environment | Package installation and import location |
 |---|---|
 | Ordinary shell, no virtual environment | `~/.local/share/pcc/environments/<compatibility-tag>/site-packages` |
-| Active `VIRTUAL_ENV` | That virtual environment's pcc overlay; inspect `selected_site_packages` with `python3.15 -m pcc env info --json`. |
+| Active `VIRTUAL_ENV` | That virtual environment's pcc overlay; inspect `selected_site_packages` with `pcc1 env info --json`. |
 | Explicit `PCC_ENVIRONMENT` / data-root override | The explicitly selected pcc environment, reported by `env info`. |
 
 Run installation and compilation in the same environment. `uv run` or an
