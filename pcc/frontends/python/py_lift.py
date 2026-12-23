@@ -42,6 +42,7 @@ from pcc.frontends.python.intenum_classes import lower_intenum_classes
 from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
 from pcc.frontends.python.class_body_statements import (
     lower_class_body_statements,
+    refuse_conditional_fields,
     with_static_attributes,
 )
 from pcc.frontends.python.function_annotations import (
@@ -631,6 +632,7 @@ class _Lifter:
             )
             self.dataclass_scopes.append(len(self.marker_scopes))
             class_body = self._lift_stmt_list(s.body)
+            refuse_conditional_fields(class_body)
             self.dataclass_scopes.pop()
             span = self._span(s.line)
             class_body = class_body + (pa.Assign(
@@ -639,6 +641,9 @@ class _Lifter:
             ),)
         else:
             class_body = self._lift_stmt_list(s.body)
+            for base in s.bases:
+                if self.dataclass_imports.member(base) == ("typing", "NamedTuple"):
+                    refuse_conditional_fields(class_body)
         self.exit_marker_scope()
         return pa.ClassDef(
             self._span(s.line),

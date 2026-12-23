@@ -36,8 +36,8 @@ def _generate(source):
     ("from threading import Lock as Base\n", "Base", "threading.Lock"),
     ("import threading\n", "threading.Thread", "threading.Thread"),
     ("import threading as th\n", "th.Thread", "threading.Thread"),
-    ("from typing import NamedTuple\n", "NamedTuple", "typing.NamedTuple"),
-    ("import typing\n", "typing.NamedTuple", "typing.NamedTuple"),
+    ("from typing import SupportsInt\n", "SupportsInt", "typing.SupportsInt"),
+    ("import typing\n", "typing.SupportsInt", "typing.SupportsInt"),
     # typing's collections.abc aliases need the module's own import of
     # collections.abc to reach the class.
     ("from typing import Sequence\n", "Sequence", "typing.Sequence"),
@@ -124,8 +124,8 @@ def test_qualified_owned_markers_run_natively(tmp_path, pcc_runtime_archive):
 @pytest.mark.integration
 def test_compile_time_only_provider_class_base_is_rejected(tmp_path, pcc_runtime_archive):
     source = tmp_path / "meta.py"
-    source.write_text("import typing\n\n\nclass Meta(typing.NamedTuple):\n    pass\n\n\nprint(Meta)\n")
-    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.NamedTuple"):
+    source.write_text("import typing\n\n\nclass Meta(typing.SupportsInt):\n    pass\n\n\nprint(Meta)\n")
+    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.SupportsInt"):
         compile_python(str(source), str(tmp_path / "meta"), backend="self", ir_scaffold_mode="on",
                        runtime_archive=str(pcc_runtime_archive))
 

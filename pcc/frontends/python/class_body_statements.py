@@ -464,6 +464,9 @@ def _statement(block, statement):
     if isinstance(statement, FuncDef):
         return _definition(block, statement)
     if isinstance(statement, Assign):
+        if not statement.has_value and isinstance(statement.targets[0], Name):
+            # ``x: int`` binds nothing.
+            return ()
         value = _read(block, statement.value)
         if len(statement.targets) == 1 and isinstance(statement.targets[0], Name):
             return (block.store(span, statement.targets[0].ident, value),)
@@ -1006,6 +1009,37 @@ def lower_class_body_statements(class_name, body, in_function):
             rewritten = head + rewritten
         out.extend(_run_statement(block, statement, rewritten))
     return tuple(out)
+
+
+def refuse_conditional_fields(body):
+    """Refuse an annotated name in a compound statement of a dataclass or a
+    NamedTuple. It is a field only when the statement runs, and the compiler
+    lists the fields before that."""
+    for statement in body:
+        blocks = []
+        if isinstance(statement, If):
+            if not _asks_type_checking(statement.cond):
+                blocks.append(statement.body)
+            blocks.append(statement.else_body)
+        elif isinstance(statement, (While, For)):
+            blocks = [statement.body, statement.else_body]
+        elif isinstance(statement, With):
+            blocks.append(statement.body)
+        elif isinstance(statement, Try):
+            blocks = [statement.body, statement.else_body, statement.finally_body]
+            for handler in statement.handlers:
+                blocks.append(handler.body)
+        for block in blocks:
+            for inner in block:
+                if isinstance(inner, Assign) and inner.annotation is not None:
+                    _unsupported(inner, "annotates a field that the class has only when it runs")
+            refuse_conditional_fields(block)
+
+
+def _asks_type_checking(condition) -> bool:
+    if isinstance(condition, Attr):
+        return condition.name == "TYPE_CHECKING"
+    return isinstance(condition, Name) and condition.ident == "TYPE_CHECKING"
 
 
 def class_scope_reads(statements) -> tuple:

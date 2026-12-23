@@ -602,7 +602,7 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Thread, threading.local, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. A typing.NamedTuple base with an unsupported class body retains this diagnostic. Field-only named tuples use the tuple factory. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers or the runtime classes abc.ABC and abc.ABCMeta.",
+      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Thread, threading.local, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. A typing.NamedTuple base next to another base retains this diagnostic. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers or the runtime classes abc.ABC and abc.ABCMeta.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_owned_module_class_bases.py::test_owned_module_name_without_a_native_class_is_rejected",
@@ -2538,12 +2538,12 @@
     },
     {
       "id": "python.typing.namedtuple-fields",
-      "title": "Field-only NamedTuple classes",
+      "title": "NamedTuple classes",
       "chapter_ids": [
         "compound.class-definitions",
         "library.typing-namedtuple"
       ],
-      "scope": "A module-level class with one unambiguously imported typing.NamedTuple base and an ordered list of field annotations binds a real tuple subclass. Positional and keyword construction, field access, unpacking, replacement and argument errors use collections.namedtuple. This scope excludes defaults, additional class statements, decorators, generic parameters and annotation introspection.",
+      "scope": "A class with one unambiguously imported typing.NamedTuple base binds a real tuple subclass, at module level and inside a function or a class. Its fields may have defaults, and its body may define methods, other class attributes and a docstring. Positional and keyword construction, field access, unpacking, replacement and argument errors use collections.namedtuple. A field annotated in a compound statement of the body is rejected. This scope excludes further bases such as Generic, type parameters and annotation introspection.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:640db74cc4f42dd287222dcd9217678269c742197a6b3c9a9c60c08f6c2adf7e",

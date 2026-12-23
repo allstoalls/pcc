@@ -23,6 +23,7 @@ PROVIDERS = (
     ("dataclass_bodies", "annotation_texts", ("class_name", "body", "imports", "lifter", "classes")),
     ("builtin_function_values", "inject_builtin_function_values", ("module",)),
     ("class_body_statements", "lower_class_body_statements", ("class_name", "body", "in_function")),
+    ("class_body_statements", "refuse_conditional_fields", ("body",)),
     ("method_decorators", "split_general_method_decorators", ("body",)),
     ("method_decorators", "drop_superseded_overloads", ("body", "overload_names", "typing_aliases")),
     # Private-name mangling of class bodies (3b36fd736) is a lifter transform too.

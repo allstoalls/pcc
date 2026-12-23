@@ -904,6 +904,9 @@ def _populate_static_native_exports_2(out):
             (_export_arg("class_name", ("dyn",)), _export_arg("body", ("dyn",)),
              _export_arg("in_function", ("dyn",))),
         ),
+        "refuse_conditional_fields": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("body", ("dyn",)),),
+        ),
     }
     out["pcc.frontends.python.private_names"] = {
         "mangle_class_body": _function_export(

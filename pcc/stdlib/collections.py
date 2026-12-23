@@ -419,3 +419,46 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
     for index, name in enumerate(field_names):
         class_namespace[name] = _field_getter(index)
     return type(typename, (tuple,), class_namespace)
+
+
+# Attributes a typing.NamedTuple class body must not bind, and those that the
+# namespace holds for the class statement alone.
+_NAMEDTUPLE_PROHIBITED = ('__init__', '__new__', '__slots__', '__getnewargs__',
+                          '_fields', '_field_defaults', '_make', '_replace', '_asdict', '_source')
+_NAMEDTUPLE_SPECIAL = ('__name__', '__module__', '__annotations__', '__annotate__',
+                       '__annotate_func__', '__annotations_cache__')
+
+
+def _namedtuple_class(typename, bases, ns, *, fields):
+    """The class of a ``class typename(typing.NamedTuple)`` statement that ran
+    its body in ``ns``, which annotates ``fields``: typing.NamedTupleMeta."""
+    if '__classcell__' in ns:
+        raise TypeError(
+            "uses of super() and __class__ are unsupported in methods of NamedTuple subclasses")
+    default_names = []
+    for field_name in fields:
+        if field_name in ns:
+            default_names.append(field_name)
+        elif default_names:
+            raise TypeError(f"Non-default namedtuple field {field_name} "
+                            f"cannot follow default field"
+                            f"{'s' if len(default_names) > 1 else ''} "
+                            f"{', '.join(default_names)}")
+    nm_tpl = namedtuple(typename, fields, defaults=[ns[n] for n in default_names],
+                        module=ns['__module__'])
+    for key, val in ns.items():
+        if key in _NAMEDTUPLE_PROHIBITED:
+            raise AttributeError("Cannot overwrite NamedTuple attribute " + key)
+        if key in _NAMEDTUPLE_SPECIAL:
+            continue
+        if key not in fields:
+            setattr(nm_tpl, key, val)
+        set_name = getattr(type(val), '__set_name__', None)
+        if set_name is not None:
+            try:
+                set_name(val, nm_tpl, key)
+            except BaseException as error:
+                error.add_note(f"Error calling __set_name__ on {type(val).__name__!r} "
+                               f"instance {key!r} in {typename!r}")
+                raise
+    return nm_tpl
