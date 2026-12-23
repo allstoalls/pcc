@@ -10,6 +10,7 @@ the compilation pipeline.
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import time
 from typing import Optional
@@ -321,6 +322,25 @@ def pcc_dir_has_source_files(path: str) -> bool:
     )
 
 
+def native_executable_paths() -> list[str]:
+    """The files this native compiler was started from; empty on CPython.
+
+    A shell passes the bare command name of a program that it found on PATH,
+    and tool installers link the command from another directory. The package
+    lies beside the real file, so report the found path and then its target.
+    """
+    paths: list[str] = []
+    if sys.implementation.name != "pcc" or len(sys.argv) == 0:
+        return paths
+    launched = str(sys.argv[0] or "")
+    if launched and not os.path.dirname(launched):
+        launched = str(shutil.which(launched) or "")
+    if launched and os.path.isfile(launched):
+        bootstrap_append_unique_path(paths, launched)
+        bootstrap_append_unique_path(paths, os.path.realpath(launched))
+    return paths
+
+
 def resolve_pcc_dir_from_environment(pipeline_file: str) -> str:
     """Resolve the pcc package root from explicit and installed anchors."""
 
@@ -334,6 +354,12 @@ def resolve_pcc_dir_from_environment(pipeline_file: str) -> str:
     bootstrap_append_pcc_dir_candidate(
         candidates, os.environ.get("PCC_PY_STDLIB_ROOT")
     )
+    # An installed compiler uses the package it came with, even inside an
+    # active environment that holds another version.
+    for executable in native_executable_paths():
+        bootstrap_append_install_prefix_candidates(
+            candidates, os.path.dirname(os.path.dirname(executable))
+        )
     bootstrap_append_install_prefix_candidates(
         candidates, os.environ.get("VIRTUAL_ENV")
     )
@@ -425,6 +451,7 @@ __all__ = [
     "pcc_dir_has_source_files",
     "pcc_source_root_for_host_subprocess",
     "host_python_command",
+    "native_executable_paths",
     "resolve_pcc_dir_from_environment",
     "resolve_runtime_paths",
     "runtime_dir_has_runtime_files",

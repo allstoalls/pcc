@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import inspect
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from pcc.frontends.python import pipeline
 from pcc.driver import paths as pipeline_paths
@@ -75,6 +77,36 @@ def test_installed_prefix_candidates_are_stable_and_duplicate_free(tmp_path):
 
     assert len(candidates) == len(set(candidates))
     assert str(versioned) in candidates
+
+
+def test_an_installed_native_compiler_finds_its_own_package(tmp_path, monkeypatch):
+    """However a shell starts it, and whatever environment is active."""
+    prefix, active = tmp_path / "tool", tmp_path / "active"
+    package = _make_pcc_package(prefix / "lib" / "python3.15" / "site-packages")
+    _make_pcc_package(active / "lib" / "python3.15" / "site-packages")
+    executable = prefix / "bin" / "pcc1"
+    executable.parent.mkdir()
+    executable.write_text("", encoding="utf-8")
+    executable.chmod(0o755)
+    links = tmp_path / "links"
+    links.mkdir()
+    (links / "pcc1").symlink_to(executable)
+    for name in ("PCC_SOURCE_ROOT", "PCC_REPO_ROOT", "PCC_PY_STDLIB_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("VIRTUAL_ENV", str(active))
+    monkeypatch.chdir(tmp_path)
+    built_elsewhere = "/builder/pcc/frontends/python/pipeline.py"
+
+    monkeypatch.setattr(sys, "argv", ["pcc1"])
+    assert pipeline_paths.native_executable_paths() == []
+    monkeypatch.setattr(sys, "implementation", SimpleNamespace(name="pcc"))
+    for path, launched in (
+        (executable.parent, "pcc1"), (links, "pcc1"), ("/nowhere", str(links / "pcc1")),
+        ("/nowhere", "links/pcc1"), ("/nowhere", str(executable)),
+    ):
+        monkeypatch.setenv("PATH", str(path))
+        monkeypatch.setattr(sys, "argv", [launched])
+        assert pipeline_paths.resolve_pcc_dir_from_environment(built_elsewhere) == str(package)
 
 
 def test_pipeline_facade_reexports_path_helpers_without_copying_logic():

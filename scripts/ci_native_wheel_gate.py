@@ -71,9 +71,11 @@ def _verify_release_wheel(archive: zipfile.ZipFile, platform: str, version: str,
         raise RuntimeError(f"wheel runtime does not target {target}")
 
 
-def _run(command: list[str], *, cwd: Path, env: dict[str, str], timeout: int) -> str:
+def _run(command: list[str], *, cwd: Path, env: dict[str, str], timeout: int,
+         executable: Path | None = None) -> str:
     result = subprocess.run(
         command,
+        executable=None if executable is None else str(executable),
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -246,23 +248,29 @@ def main() -> None:
             "print(sys.version_info)\n",
             encoding="utf-8",
         )
-        output = root / ("program.exe" if os.name == "nt" else "program")
         environment["PCC_HOST_PYTHON"] = str(root / "no-host-python")
         environment["PCC_RUNTIME_CC"] = str(root / "no-host-compiler")
-        _run(
-            [str(native), str(source), "-o", str(output)],
-            cwd=root,
-            env=environment,
-            timeout=600,
-        )
-        if not output.is_file():
-            raise RuntimeError(
-                "installed pcc1 returned success without a native output"
-            )
-        stdout = _run([str(output)], cwd=root, env=environment, timeout=30)
         expected = "42\n" + str(target_version) + "\n"
-        if stdout != expected:
-            raise RuntimeError(f"native program printed {stdout!r}, expected {expected!r}")
+        # By its path, by its bare name as a shell passes it for a command on
+        # PATH, and through the link that a tool installer creates elsewhere.
+        launches = [(native, str(native)), (native, native.name)]
+        if os.name != "nt":
+            links = root / "links"
+            links.mkdir()
+            (links / native.name).symlink_to(native)
+            launches.append((links / native.name, native.name))
+        for number, (executable, name) in enumerate(launches):
+            output = root / f"program{number}{'.exe' if os.name == 'nt' else ''}"
+            path = os.pathsep.join([str(executable.parent), environment.get("PATH", "")])
+            _run([name, str(source), "-o", str(output)], cwd=root, executable=executable,
+                 env={**environment, "PATH": path}, timeout=600)
+            if not output.is_file():
+                raise RuntimeError(
+                    "installed pcc1 returned success without a native output"
+                )
+            stdout = _run([str(output)], cwd=root, env=environment, timeout=30)
+            if stdout != expected:
+                raise RuntimeError(f"native program printed {stdout!r}, expected {expected!r}")
     print("installed pcc and pcc1: native compile and execution passed", flush=True)
 
 

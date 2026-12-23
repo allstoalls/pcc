@@ -5,6 +5,7 @@ import sys
 
 from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES, IR_SCAFFOLD_CHOICES, cli_input_path
 
+from pcc.driver.paths import resolve_pcc_dir_from_environment
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
 from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
 from pcc.package.metadata_paths import package_metadata_paths
@@ -3916,9 +3917,7 @@ def _native_pcc_header_roots():
         candidates.append(os.path.abspath(explicit))
     candidates.append(os.path.abspath(os.getcwd()))
     try:
-        candidates.append(
-            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        )
+        candidates.append(os.path.dirname(resolve_pcc_dir_from_environment(__file__)))
     except Exception:
         pass
     i = 0
@@ -8473,7 +8472,7 @@ def _native_owned_build_exec_entry():
     )
     try:
         candidates.append(
-            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "package", "build_exec.py")
+            os.path.join(resolve_pcc_dir_from_environment(__file__), "package", "build_exec.py")
         )
     except Exception:
         pass
