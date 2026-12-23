@@ -488,7 +488,9 @@ def _admitted_runtime_view(explicit: str) -> Path:
         source = _REPO_ROOT / "pcc" / "runtime"
         links = {name: source / name for name in ("include", "py", "src")}
         links.update((path.name, path) for path in archive.parent.glob(archive.name + "*"))
-        links["build_py"] = archive.with_name(archive.name + ".objects")
+        # A cached build keeps its objects and IR in build_py beside the archive.
+        objects = archive.with_name(archive.name + ".objects")
+        links["build_py"] = objects if objects.exists() else archive.with_name("build_py")
         for name, target in links.items():
             (root / name).symlink_to(target)
         _ADMITTED_VIEWS[explicit] = view
