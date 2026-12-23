@@ -2347,6 +2347,12 @@ def _populate_owned_optimizer_exports(out):
     }
     # The provider accepts a Python int, not a fixed-width machine integer.
     out[owner]["inline_module"]["box_int_abi"] = True
+    owner = "pcc.frontends.python.pipeline_pass_config"
+    out[owner] = {
+        "owns_passes": _native_function_object_export(
+            owner, "owns_passes", flag, (text_list,), (_export_arg("names", text_list),),
+        ),
+    }
     owner = "pcc.frontends.python.compiled_default_passes"
     out[owner] = {
         "_has_py_cpy_call": _native_function_object_export(

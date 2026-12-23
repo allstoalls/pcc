@@ -11,7 +11,7 @@ from typing import Optional
 from pcc.frontends.python.compiled_default_passes import is_compiled_default_tier, run_compiled_default_tier
 from pcc.frontends.python.pipeline_ir_split import split_python_ir_module_for_pass_shards
 from pcc.frontends.python.pipeline_modes import normalize_native_backend_name
-from pcc.frontends.python.pipeline_pass_config import default_python_ir_pass_transport, effective_python_ir_pass_transport_is_memory, python_ir_pass_batch_size_summary, python_ir_pass_jobs, python_ir_pass_names_allow_module_sharding, python_ir_pass_should_skip_module, python_ir_pass_skip_modules_for_batch, python_ir_pass_split_large_modules_enabled, python_ir_pass_split_shard_bytes, python_ir_pass_split_threshold_bytes, python_ir_pass_timeout_seconds, python_ir_pass_transport_is_memory, resolve_python_ir_pass_names, seconds_debug_text, small_int_decimal
+from pcc.frontends.python.pipeline_pass_config import default_python_ir_pass_transport, effective_python_ir_pass_transport_is_memory, owns_passes, python_ir_pass_batch_size_summary, python_ir_pass_jobs, python_ir_pass_names_allow_module_sharding, python_ir_pass_should_skip_module, python_ir_pass_skip_modules_for_batch, python_ir_pass_split_large_modules_enabled, python_ir_pass_split_shard_bytes, python_ir_pass_split_threshold_bytes, python_ir_pass_timeout_seconds, python_ir_pass_transport_is_memory, resolve_python_ir_pass_names, seconds_debug_text, small_int_decimal
 from pcc.driver.paths import join_strings
 
 
@@ -419,7 +419,7 @@ def apply_passes(
         return str(ir_text)
     # The optimizer compiles about ninety regular expressions when it is
     # loaded, which was half of every native compiler process's startup.
-    from pcc.frontends.python.compiled_owned_passes import owns_passes, run_module_passes
+    from pcc.frontends.python.compiled_owned_passes import run_module_passes
 
     if _compiled_default_requested(pass_names, default_raw):
         if verbose and logger is not None:
@@ -501,7 +501,7 @@ def apply_passes_many(
         return [(name, str(text)) for name, text in module_ir_texts]
     if not module_ir_texts:
         return []
-    from pcc.frontends.python.compiled_owned_passes import owns_passes, run_module_passes
+    from pcc.frontends.python.compiled_owned_passes import run_module_passes
 
     if _compiled_default_requested(pass_names, default_raw):
         parallel = run_owned_passes_parallel(

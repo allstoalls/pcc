@@ -350,8 +350,7 @@ class _temporary_env:
 
 
 def _python_ir_pass_env_overrides(enabled_passes, disabled_passes):
-    from pcc.frontends.python.pipeline_pass_config import resolve_python_ir_pass_names
-    from pcc.frontends.python.compiled_owned_passes import owns_passes
+    from pcc.frontends.python.pipeline_pass_config import owns_passes, resolve_python_ir_pass_names
 
     enabled = _normalize_pass_names(enabled_passes)
     disabled = _normalize_pass_names(disabled_passes)

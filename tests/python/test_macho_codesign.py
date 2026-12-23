@@ -15,6 +15,7 @@ Three oracles, strongest first:
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import struct
@@ -249,3 +250,33 @@ def test_build_signature_rejects_unverified_version_and_flags():
         )
     with pytest.raises(CodesignError, match="16-byte aligned"):
         build_signature(b"unaligned", **kwargs)
+
+
+def test_threads_hash_the_same_pages_in_the_same_order(monkeypatch):
+    """A native linker hashes page ranges on several threads."""
+    from pcc.backend import macho_codesign as signing
+
+    params = dict(identifier=b"a.out", exec_seg_base=0, exec_seg_limit=0x4000, exec_seg_flags=1)
+    span = signing._HASH_SPAN
+    pages = b"".join(
+        index.to_bytes(4, "little") * 1024 for index in range(3 * span // 4096 + 2)
+    )
+    image = pages + b"trailing bytes after the signed prefix"
+    # The last signed page is partial, so its digest must stop at the limit.
+    limit = 3 * span + 4096 + 16
+    results = []
+    for jobs in (1, 3):
+        monkeypatch.setattr(signing, "cpu_bound_link_jobs", lambda jobs=jobs: jobs)
+        results.append((
+            signing.build_signature(image[:limit], **params),
+            signing._build_signature_prefix(image, limit, **params),
+        ))
+    assert results[0] == results[1]
+    assert results[0][0] == results[0][1]
+    count = (limit + 4095) // 4096
+    digests = b"".join(
+        hashlib.sha256(image[start:min(start + 4096, limit)]).digest()
+        for start in range(0, limit, 4096)
+    )
+    assert len(digests) == 32 * count
+    assert digests in results[1][0]
