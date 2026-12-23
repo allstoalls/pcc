@@ -67,7 +67,6 @@ def test_provider_export_uses_the_same_owner_as_symbol_emission():
     ("from pcc.ir.compat import ir\ndef probe():\n    return lambda: ir\n", "on"),
     ("from pcc.ir.compat import ir\ndef probe():\n    return lambda: ir.missing\n", "on"),
     ("from pcc.ir import ir\ndef probe():\n    return lambda: ir.Constant\n", "off"),
-    ("def probe():\n    return lambda: ir.Constant\n", "on"),
     ("from pcc.extern import ir\ndef probe():\n    return lambda: ir.Constant\n", "on"),
     ("from pcc.ir.compat import ir as other\ndef probe():\n    return lambda: other.Constant\n", "on"),
 ])

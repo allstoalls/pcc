@@ -91,9 +91,13 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
     "threading": StdlibModuleStatus(
         "threading",
         MODE_NATIVE_DYNAMIC,
-        "native Thread/Lock/Event/Condition/Semaphore subset",
-        ("tests/test_threading_module_native.py",),
-        ("threading.local still tracked separately",),
+        "CPython's Thread, Timer, Barrier, local and iterators compiled over "
+        "native threads; Lock, RLock, Event, Condition and semaphores are runtime objects",
+        ("tests/python/test_threading_provider.py",
+         "tests/python/test_threading_module_native.py"),
+        ("Lock, Event, Condition and semaphores have no class to subclass",
+         "Condition takes only a Lock or an RLock as its lock",
+         "trace and profile hooks"),
     ),
     "dataclasses": StdlibModuleStatus(
         "dataclasses",

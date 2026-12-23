@@ -370,6 +370,14 @@ def module_value_binding_names(body) -> set:
     return out
 
 
+def function_bound_module_names(body) -> set:
+    """Module names that only a function binds, after a ``global`` statement."""
+    counts: dict = {}
+    _count_nested_declarations(body, counts, True)
+    bindings = scope_binding_counts(body)
+    return {name for name in counts if bindings.get(name, 0) == counts[name]}
+
+
 _TYPING_RUNTIME_NAMES = ("Generic", "Protocol", "TypeVar")
 
 

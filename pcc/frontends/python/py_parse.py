@@ -19,7 +19,7 @@ import os
 import sys
 
 import pcc.frontends.python.py_lex as _py_lex
-from pcc.frontends.python.py_lex import Lexer, Token
+from pcc.frontends.python.py_lex import LexError, Lexer, Token
 
 # Keep these token-kind strings local to avoid pulling sibling-module
 # constant imports through the multi-file CPython fallback path.
@@ -600,7 +600,7 @@ class _FString:
 class _FStringFormat:
     expr: object
     conversion: "str | None"
-    spec: "str | None"
+    spec: object  # None, the text, or an _FString with fields or escapes
     line: int
 
 
@@ -710,6 +710,7 @@ class Parser:
         # The names in _SELF_MATCHING_TYPES that a parameter has taken.
         self._builtin_parameters: list = []
         self._with_counter = 0
+        self._star_counter = 0
         # Entered while parsing single-line suites produced by
         # ``_parse_block`` (for example ``if x: a(); b()``). In this
         # mode, semicolons stay available for the block parser to consume
@@ -921,7 +922,6 @@ class Parser:
             "@=",
             "<<=",
             ">>=",
-            ":=",
         )
         while True:
             tok = self._peek(i)
@@ -945,7 +945,7 @@ class Parser:
     def _parse_del(self) -> _Del:
         kw = self._expect(TK_KEYWORD, "del")
         targets = [self._parse_expr()]
-        while self._accept(TK_OP, ","):
+        while self._accept(TK_OP, ",") and self._peek().kind != TK_NEWLINE:
             targets.append(self._parse_expr())
         self._expect(TK_NEWLINE)
         return _Del(targets=targets, line=kw.line)
@@ -1954,15 +1954,34 @@ class Parser:
         handlers: list = []
         else_body: list = []
         finally_body: list = []
+        star = False
         while self._peek().kind == TK_KEYWORD and self._peek().text == "except":
-            self._advance()
+            except_line = self._advance().line
+            is_star = bool(self._accept(TK_OP, "*"))
+            if handlers and is_star != star:
+                raise ParseError(
+                    f"{self.filename}:{except_line}: cannot have both 'except' and "
+                    "'except*' on the same 'try'"
+                )
+            star = is_star
             exc_type = None
             as_name = None
             if self._peek().kind != TK_OP or self._peek().text != ":":
+                start = self.pos
                 exc_type = self._parse_expr()
+                if self._peek().kind == TK_OP and self._peek().text == ",":
+                    # ``except A, B:`` lists types without parentheses (PEP 758).
+                    types = [exc_type]
+                    while self._accept(TK_OP, ",") and self._peek().text != ":":
+                        types.append(self._parse_expr())
+                    exc_type = self._pos(_Tuple(elems=types, line=kw.line), start)
                 if self._accept(TK_KEYWORD, "as"):
                     as_tok = self._expect(TK_NAME)
                     as_name = as_tok.text
+            elif star:
+                raise ParseError(
+                    f"{self.filename}:{except_line}: expected one or more exception types"
+                )
             self._expect(TK_OP, ":")
             handlers.append((exc_type, as_name, self._parse_block()))
         if self._peek().kind == TK_KEYWORD and self._peek().text == "else":
@@ -1973,6 +1992,17 @@ class Parser:
             self._advance()
             self._expect(TK_OP, ":")
             finally_body = self._parse_block()
+        if star:
+            from pcc.frontends.python.except_star import except_star_handlers, leaves_block
+
+            for handler in handlers:
+                if leaves_block(handler[2]):
+                    raise ParseError(
+                        f"{self.filename}:{kw.line}: 'break', 'continue' and 'return' "
+                        "cannot appear in an except* block"
+                    )
+            handlers = except_star_handlers(handlers, kw.line, self._star_counter)
+            self._star_counter += 1
         return _Try(
             body=body,
             handlers=handlers,
@@ -1986,7 +2016,8 @@ class Parser:
         while self._accept(TK_OP, "@"):
             decorators.append(self._parse_expr())
             self._expect(TK_NEWLINE)
-        self._skip_newlines()
+            # Blank lines and comments can stand between decorators.
+            self._skip_newlines()
         t = self._peek()
         if t.kind == TK_KEYWORD and t.text == "def":
             return self._parse_funcdef(decorators=list(decorators))
@@ -2722,78 +2753,35 @@ class Parser:
     def _split_fstring_expr_parts(
         text: str,
     ) -> _FStringExprParts:
-        depth = 0
-        quote = ""
-        triple = False
-        i = 0
-        while i < len(text):
-            ch = text[i]
-            if quote:
-                if ch == "\\":
-                    i += 2
-                    continue
-                if triple:
-                    if (
-                        ch == quote
-                        and i + 2 < len(text)
-                        and text[i + 1] == quote
-                        and text[i + 2] == quote
-                    ):
-                        quote = ""
-                        triple = False
-                        i += 3
-                        continue
-                elif ch == quote:
-                    quote = ""
-                    i += 1
-                    continue
-                i += 1
-                continue
-            if ch in ("'", '"'):
-                quote = ch
-                triple = i + 2 < len(text) and text[i + 1] == ch and text[i + 2] == ch
-                i += 3 if triple else 1
-                continue
-            if ch in "([{":
-                depth += 1
-            elif ch in ")]}":
-                if depth > 0:
-                    depth -= 1
-            elif depth == 0 and ch == "!" and not text.startswith("!=", i):
-                # A comparison can precede a conversion in the same field.
-                expr = text[:i].strip()
-                if i + 1 >= len(text):
-                    return _FStringExprParts(expr, "", None)
-                conversion = text[i + 1]
-                spec = None
-                if i + 2 < len(text) and text[i + 2] == ":":
-                    # The format spec is taken literally (CPython does NOT strip
-                    # it): a leading space is the space-sign option, e.g.
-                    # f"{x: d}". Only the expr part is stripped.
-                    spec = text[i + 3 :]
-                return _FStringExprParts(expr, conversion, spec)
-            elif depth == 0 and ch == ":":
-                return _FStringExprParts(text[:i].strip(), None, text[i + 1 :])
-            i += 1
-        return _FStringExprParts(text.strip(), None, None)
+        expression, conversion, spec = Lexer(text + "}").split_replacement_field()
+        return _FStringExprParts(expression, conversion, spec)
 
-    @classmethod
-    def _split_fstring_expr(cls, text: str) -> str:
-        return cls._split_fstring_expr_parts(text).expr
-
-    def _parse_fstring_expr(self, text: str, line: int):
-        parts = Parser._split_fstring_expr_parts(text)
-        expr_text = parts.expr
+    def _fstring_field_parts(self, text: str, is_raw: bool, line: int) -> list:
+        """The replacement field ``{text}`` as f-string parts: the source text
+        that ``{name=}`` shows, when there is one, and the value."""
+        try:
+            parts = Parser._split_fstring_expr_parts(text)
+        except LexError:
+            raise ParseError(
+                self.filename + ":" + str(line) + ": unterminated f-string expression"
+            )
+        expr_text = parts.expr.strip()
         conversion = parts.conversion
         format_spec = parts.spec
-        debug_prefix = None
+        out = []
         if expr_text.endswith("="):
-            debug_prefix = expr_text
+            out.append(_FStringText(parts.expr, True, line))
             expr_text = expr_text[:-1].rstrip()
+            if conversion is None and format_spec is None:
+                conversion = "r"
         if not expr_text:
             raise ParseError(
                 self.filename + ":" + str(line) + ": empty f-string expression"
             )
+        if "," in expr_text or "\n" in expr_text:
+            # A tuple needs no parentheses here, and a line break does not
+            # end the expression.
+            expr_text = "(" + expr_text + ")"
         parser = Parser(expr_text, self.filename)
         parser._track_positions = False
         # Use explicit unbound calls for the nested parser. In self-hosted
@@ -2811,7 +2799,8 @@ class Parser:
                 + ": trailing f-string expression input near "
                 + repr(t.text)
             )
-        if conversion is not None and conversion != "":
+        if conversion is not None:
+            conversion = conversion.rstrip()
             if conversion != "r" and conversion != "s" and conversion != "a":
                 raise ParseError(
                     self.filename
@@ -2820,120 +2809,35 @@ class Parser:
                     + ": unsupported f-string conversion !"
                     + conversion
                 )
-        if debug_prefix is None and conversion is None and format_spec is None:
-            return expr
-        if debug_prefix is not None and conversion is None and format_spec is None:
-            # CPython: ``f"{x=}"`` defaults to repr (``f"x={x!r}"``), but
-            # ``f"{x=:spec}"`` / ``f"{x=!s}"`` keep their explicit spec/conversion.
-            conversion = "r"
-        formatted = _FStringFormat(
-            expr=expr,
-            conversion=conversion,
-            spec=format_spec,
-            line=line,
-        )
-        if debug_prefix is None:
-            return formatted
-        return _BinOp(
-            op="+",
-            lhs=_Str(parts=((debug_prefix, False),), line=line),
-            rhs=formatted,
-            line=line,
-        )
+        if conversion is None and format_spec is None:
+            out.append(expr)
+            return out
+        spec = format_spec
+        if spec is not None and ("{" in spec or ("\\" in spec and not is_raw)):
+            spec = _FString(self._fstring_body_parts(spec, is_raw, line, True), line)
+        out.append(_FStringFormat(expr=expr, conversion=conversion, spec=spec, line=line))
+        return out
 
     def _fstring_source_parts(self, raw: str, line: int) -> list:
-        body = self._string_body(raw)
+        is_raw = "r" in self._string_prefix(raw).lower()
+        return Lexer(self._string_body(raw), self.filename).split_fstring_body(is_raw, False)
+
+    def _fstring_body_parts(self, body: str, is_raw: bool, line: int, in_spec: bool) -> list:
         out = []
-        literal = []
-        i = 0
-        while i < len(body):
-            ch = body[i]
-            if ch == "{" and i + 1 < len(body) and body[i + 1] == "{":
-                literal.append("{")
-                i += 2
-                continue
-            if ch == "}" and i + 1 < len(body) and body[i + 1] == "}":
-                literal.append("}")
-                i += 2
-                continue
-            if ch == "{":
-                if literal:
-                    literal_text = "".join(literal)
-                    out.append((literal_text, False))
-                    literal = []
-                start = i + 1
-                depth = 0
-                quote = ""
-                triple = False
-                i = start
-                while i < len(body):
-                    c = body[i]
-                    if quote:
-                        if c == "\\":
-                            i += 2
-                            continue
-                        if triple:
-                            if (
-                                c == quote
-                                and i + 2 < len(body)
-                                and body[i + 1] == quote
-                                and body[i + 2] == quote
-                            ):
-                                quote = ""
-                                triple = False
-                                i += 3
-                                continue
-                        elif c == quote:
-                            quote = ""
-                            i += 1
-                            continue
-                        i += 1
-                        continue
-                    if c in ("'", '"'):
-                        quote = c
-                        triple = (
-                            i + 2 < len(body) and body[i + 1] == c and body[i + 2] == c
-                        )
-                        i += 3 if triple else 1
-                        continue
-                    if c in "([{":
-                        depth += 1
-                    elif c in ")]}":
-                        if c == "}" and depth == 0:
-                            out.append((body[start:i], True))
-                            i += 1
-                            break
-                        if depth > 0:
-                            depth -= 1
-                    i += 1
-                else:
-                    raise ParseError(
-                        self.filename
-                        + ":"
-                        + str(line)
-                        + ": unterminated f-string expression"
-                    )
-                continue
-            if ch == "}":
-                raise ParseError(
-                    self.filename + ":" + str(line) + ": single '}' in f-string"
-                )
-            literal.append(ch)
-            i += 1
-        if literal:
-            literal_text = "".join(literal)
-            out.append((literal_text, False))
+        try:
+            source_parts = Lexer(body, self.filename).split_fstring_body(is_raw, in_spec)
+        except LexError as error:
+            raise ParseError(self.filename + ":" + str(line) + ": " + str(error).split(": ", 1)[-1])
+        for text, is_expression in source_parts:
+            if is_expression:
+                out.extend(self._fstring_field_parts(text, is_raw, line))
+            else:
+                out.append(_FStringText(text, is_raw, line))
         return out
 
     def _parse_fstring_parts(self, raw: str, line: int) -> list:
         is_raw = "r" in self._string_prefix(raw).lower()
-        out = []
-        for text, is_expression in self._fstring_source_parts(raw, line):
-            if is_expression:
-                out.append(self._parse_fstring_expr(text, line))
-            else:
-                out.append(_FStringText(text, is_raw, line))
-        return out
+        return self._fstring_body_parts(self._string_body(raw), is_raw, line, False)
 
     def _parse_subscript(self):
         """``expr``, ``a:b``, ``a:b:c`` or tuple of subscripts."""

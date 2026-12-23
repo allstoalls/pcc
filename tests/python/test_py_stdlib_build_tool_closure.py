@@ -55,10 +55,7 @@ from pcc.stdlib import posixpath as port_posixpath
 from pcc.stdlib import pprint as port_pprint
 from pcc.stdlib import pwd as port_pwd
 from pcc.stdlib import runpy as port_runpy
-if sys.platform.startswith(("darwin", "linux")):
-    from pcc.stdlib import signal as port_signal
-else:
-    port_signal = None
+from pcc.stdlib import signal as port_signal
 from pcc.stdlib import stat as port_stat
 from pcc.stdlib import sysconfig as port_sysconfig
 from pcc.stdlib import textwrap as port_textwrap
@@ -996,17 +993,7 @@ def test_sysconfig_unowned_cpython_build_metadata_fails_closed():
         port_sysconfig.is_python_build(check_home=True)
 
 
-def _assert_signal_target_unsupported():
-    import importlib
-
-    with pytest.raises(NotImplementedError, match="only Darwin and Linux ABIs"):
-        importlib.import_module("pcc.stdlib.signal")
-
-
 def test_signal_constants_names_and_valid_set_match_cpython():
-    if port_signal is None:
-        _assert_signal_target_unsupported()
-        return
     names = ("SIGINT", "SIGTERM", "SIGKILL", "SIGABRT", "SIGSEGV")
     for name in names:
         port_value = getattr(port_signal, name)
@@ -1021,15 +1008,12 @@ def test_signal_constants_names_and_valid_set_match_cpython():
     }
 
 
-def test_signal_unowned_python_callback_boundary_fails_closed():
-    if port_signal is None:
-        _assert_signal_target_unsupported()
-        return
-    def callback(signalnum, frame):
-        return None
-
-    with pytest.raises(NotImplementedError, match="Python signal callbacks"):
-        port_signal.signal(port_signal.SIGINT, callback)
+def test_signal_names_and_descriptions_match_the_platform():
+    for number in range(1, port_signal.NSIG):
+        if number in host_signal.valid_signals() and number < 32:
+            assert port_signal.strsignal(number) == host_signal.strsignal(number)
+    with pytest.raises(TypeError, match="must be signal.SIG_IGN"):
+        port_signal.signal(port_signal.SIGINT, "handler")
     with pytest.raises(KeyboardInterrupt):
         port_signal.default_int_handler(port_signal.SIGINT, None)
 

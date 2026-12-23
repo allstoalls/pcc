@@ -254,6 +254,14 @@ class OwnershipLoweringMixin:
     def _value_is_never_gc_object(self, value: ir.Value) -> bool:
         return value in getattr(self, "_never_gc_object_values", ())
 
+    def _emit_bit_as_bool_object(self, bit: ir.Value, label: str) -> ir.Value:
+        """The immortal ``True`` or ``False`` for a runtime's i32 answer."""
+        value = self.builder.call(
+            self.runtime["py_bool_from_bit"], [bit], name=self._fresh(label),
+        )
+        self._note_never_gc_object(value)
+        return value
+
     def _note_scalar_box(self, scalar: ir.Value, value: ir.Value) -> ir.Value:
         """Record ``value``, made from ``scalar``, as an owner if it is a box.
 

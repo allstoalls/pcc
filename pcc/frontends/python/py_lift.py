@@ -196,6 +196,17 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     return module
 
 
+def _defaults_move_freely(args) -> bool:
+    """Whether evaluating the defaults of ``args`` earlier changes nothing."""
+    for arg in args:
+        if arg.default is not None and not isinstance(
+            arg.default,
+            (pa.Name, pa.NoneLit, pa.BoolLit, pa.IntLit, pa.FloatLit, pa.StrLit),
+        ):
+            return False
+    return True
+
+
 def _with_package_path_binding(
     flat: list, filename: str, has_docstring: bool,
 ) -> list:
@@ -256,14 +267,17 @@ class _Lifter:
         self.dataclass_imports = DataclassImports()
         self.module_classes: set[str] = set()
         self.dataclass_scopes: list[int] = []
-        # Generator functions made for the generator expressions of the
-        # statement being lifted, to be placed in front of it. None where no
+        # Generator functions made for the generator expressions and the
+        # yielding lambdas of the statement being lifted, to be placed in
+        # front of it. None where no
         # definition can be placed: a lambda or comprehension body and the
         # class scope.
         self.generator_functions = None
         self.generator_count = 0
         # Walruses and awaits lifted so far (_generator_call).
         self.scope_escapes = 0
+        # Yields lifted so far in the current lambda or function body.
+        self.yields = 0
 
     def enter_marker_scope(self, statements, is_class: bool, params) -> None:
         """Record the names that one scope binds before lifting its body.
@@ -980,87 +994,6 @@ class _Lifter:
             i += 1
         return out
 
-    def _spec_field_is_ident(self, s: str) -> bool:
-        # Manual identifier test (avoid str.isidentifier so this stays
-        # self-host-safe in pcc-py). Non-empty; first char alpha/_, rest
-        # alphanumeric/_.
-        if not s:
-            return False
-        c0 = s[0]
-        if not (c0 == "_" or ("a" <= c0 <= "z") or ("A" <= c0 <= "Z")):
-            return False
-        k = 1
-        while k < len(s):
-            c = s[k]
-            ok = c == "_" or ("a" <= c <= "z") or ("A" <= c <= "Z") or ("0" <= c <= "9")
-            if not ok:
-                return False
-            k += 1
-        return True
-
-    def _fstring_spec_to_expr(self, spec_text: str, span):
-        """Build the format-spec argument for ``f"{value:SPEC}"``. A static SPEC
-        is a StrLit (unchanged). A SPEC with a nested replacement field that is a
-        bare identifier — ``f"{v:>{w}}"`` (dynamic width), ``f"{v:.{p}f}"``
-        (dynamic precision) — becomes a runtime concatenation ``">" + str(w)`` so
-        the final spec string is assembled before formatting. ``{{``/``}}`` are
-        literal braces. Returns None when a field is not a bare identifier (the
-        caller then keeps the static spec)."""
-        if "{" not in spec_text and "}" not in spec_text:
-            return pa.StrLit(span, pa.StrType("str"), spec_text)
-        parts = []
-        lit = []
-        i = 0
-        n = len(spec_text)
-        while i < n:
-            ch = spec_text[i]
-            if ch == "{" and i + 1 < n and spec_text[i + 1] == "{":
-                lit.append("{")
-                i += 2
-                continue
-            if ch == "}" and i + 1 < n and spec_text[i + 1] == "}":
-                lit.append("}")
-                i += 2
-                continue
-            if ch == "}":
-                return None
-            if ch == "{":
-                j = i + 1
-                while j < n and spec_text[j] != "}":
-                    j += 1
-                if j >= n:
-                    return None
-                field = spec_text[i + 1 : j].strip()
-                if not self._spec_field_is_ident(field):
-                    return None
-                if lit:
-                    parts.append(pa.StrLit(span, pa.StrType("str"), "".join(lit)))
-                    lit = []
-                parts.append(
-                    pa.Call(
-                        span,
-                        pa.StrType("str"),
-                        pa.Name(span, _DYN, "str"),
-                        (pa.Name(span, _DYN, field),),
-                        (),
-                        builtin_callee=True,
-                    )
-                )
-                i = j + 1
-                continue
-            lit.append(ch)
-            i += 1
-        if lit:
-            parts.append(pa.StrLit(span, pa.StrType("str"), "".join(lit)))
-        if not parts:
-            return pa.StrLit(span, pa.StrType("str"), "")
-        expr = parts[0]
-        k = 1
-        while k < len(parts):
-            expr = pa.BinOp(span, _DYN, "+", expr, parts[k])
-            k += 1
-        return expr
-
     def _e_FStringFormat(self, e: pp._FStringFormat) -> pa.Expr:
         span = self._span(e.line)
         inner = self.lift_expr(e.expr)
@@ -1080,10 +1013,8 @@ class _Lifter:
                 span, pa.StrType("str"), pa.Name(span, _DYN, "ascii"), (inner,), (),
                 builtin_callee=True,
             )
-        spec_text = ""
-        if e.spec is not None:
-            spec_text = e.spec
-        if not spec_text:
+        spec = e.spec
+        if spec is None or spec == "":
             if conversion is None:
                 # CPython semantics: ``f"{x}"`` is ``format(x, "")``,
                 # which dispatches to ``x.__format__("")`` and only
@@ -1105,11 +1036,10 @@ class _Lifter:
                     builtin_callee=True,
                 )
             return inner
-        spec_arg = self._fstring_spec_to_expr(spec_text, span)
-        if spec_arg is None:
-            # A nested field too complex for the inline builder: keep the
-            # literal spec (matches the prior behaviour).
-            spec_arg = pa.StrLit(span, pa.StrType("str"), spec_text)
+        if type(spec) is pp._FString:
+            spec_arg = self._e_FString(spec)
+        else:
+            spec_arg = pa.StrLit(span, pa.StrType("str"), spec)
         inner = pa.Call(
             span,
             pa.StrType("str"),
@@ -1315,10 +1245,28 @@ class _Lifter:
             arg_list.append(self._lift_arg(p))
         args = tuple(arg_list)
         enclosing_functions = self.generator_functions
+        enclosing_yields = self.yields
         self.generator_functions = None
+        self.yields = 0
         body = self.lift_expr(e.body)
+        yields = self.yields
+        self.yields = enclosing_yields
         self.generator_functions = enclosing_functions
-        return pa.Lambda(self._espan(e), _DYN, args, body)
+        span = self._espan(e)
+        if yields and enclosing_functions is not None and _defaults_move_freely(args):
+            # ``lambda: (yield)`` is a generator function without a name. Only
+            # a ``def`` gets a generator's body, so define one in front of the
+            # statement, as for a generator expression.
+            self.generator_count += 1
+            name = "__pcc_lambda" + str(self.generator_count) + "__"
+            self.generator_functions.append(
+                pa.FuncDef(
+                    span, name, args, None, (pa.Return(span, body),),
+                    source_name="<lambda>",
+                )
+            )
+            return pa.Name(span, _DYN, name)
+        return pa.Lambda(span, _DYN, args, body)
 
     def _e_Comp(self, e: pp._Comp, consumed: bool = False) -> pa.Call:
         # No first-class comprehension node — lower to a sentinel Call
@@ -1468,6 +1416,7 @@ class _Lifter:
         return pa.Call(span, _DYN, pa.Name(span, _DYN, sym), (elt, *gens), ())
 
     def _e_Yield(self, e: pp._Yield) -> pa.Call:
+        self.yields += 1
         # No yield node — sentinel call.
         span = self._espan(e)
         sym = "_yield_from" if e.is_from else "_yield"

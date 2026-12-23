@@ -68,6 +68,7 @@ from pcc.frontends.python.codegen.generator_lowering import (
     emit_function_auto_park_role,
     function_auto_park_role,
 )
+from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.literal_lowering import emit_static_aggregate_descriptor
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_ref
 from pcc.frontends.python.codegen.exact_int_lowering import (
@@ -1510,9 +1511,7 @@ class UserFunctionLoweringMixin:
                 current_param_names.add(a.name)
             self._current_param_names = current_param_names
             self._lambda_lexical_shadow_names = set(current_param_names)
-            boxed_param_names = set(
-                getattr(self, "_closure_boxed_params", {}).get(fd.name, ())
-            )
+            boxed_param_names = set(closure_boxed_parameters(self, fd))
             fn_arg_types = fn.function_type.args
             param_index = 0
             runtime_arg_count = len(runtime_args)

@@ -931,7 +931,7 @@ class ControlFlowLoweringMixin:
         self.loop_stack.pop()
 
         self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)

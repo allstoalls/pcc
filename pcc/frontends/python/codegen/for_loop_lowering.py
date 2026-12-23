@@ -1221,7 +1221,7 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(step)
         current = self.builder.load(index_slot)
         self.builder.store(self.builder.add(current, ir.Constant(_I64, 1)), index_slot)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(condition)
         self.builder.position_at_end(done)
         self._release_slot_call_roots(cleanup_roots)
@@ -1621,7 +1621,7 @@ class ForLoopLoweringMixin:
             name=self._fresh("for.idx.next"),
         )
         self.builder.store(nxt, idx_slot)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
@@ -1906,7 +1906,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.cbranch(by_entries, advance_bb, next_bb)
 
         self.builder.position_at_end(advance_bb)
@@ -2024,7 +2024,7 @@ class ForLoopLoweringMixin:
             name=self._fresh("for.obj.next"),
         )
         self.builder.store(nxt, idx_slot)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
@@ -2186,7 +2186,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(latch_bb)
 
         self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(header_bb)
 
         self.builder.position_at_end(maybe_end_bb)
@@ -2326,7 +2326,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(step_bb)
 
         self.builder.position_at_end(step_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self._try_err_block = outer_err
@@ -2522,7 +2522,7 @@ class ForLoopLoweringMixin:
             self.builder.branch(latch_bb)
 
         self.builder.position_at_end(latch_bb)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(header_bb)
 
         self.builder.position_at_end(err_bb)
@@ -2960,7 +2960,7 @@ class ForLoopLoweringMixin:
         cur2 = self.builder.load(counter_alloca, name=self._fresh(target_name))
         next_val = self.builder.add(cur2, step_val, name=self._fresh("next"))
         self.builder.store(next_val, counter_alloca)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)
@@ -3064,7 +3064,7 @@ class ForLoopLoweringMixin:
         cur2 = self.builder.load(alloca, name=self._fresh(target_name))
         next_val = self.builder.add(cur2, step_val, name=self._fresh("next"))
         self.builder.store(next_val, alloca)
-        self._emit_application_safepoint()
+        self._emit_application_safepoint(runs_signal_handlers=True)
         self.builder.branch(cond_bb)
 
         self.builder.position_at_end(end_bb)

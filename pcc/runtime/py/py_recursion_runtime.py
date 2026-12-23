@@ -4,6 +4,7 @@ The shared limit is enforced against thread-local active depth. Frontends must
 pair each successful enter with exactly one leave, including exceptional exits.
 Suspended generators do not consume active depth; resume activations do.
 Runtime substrate functions must not recursively enter this guard themselves.
+An entry is also where the main thread runs waiting signal handlers.
 
 The same pair keeps the thread's chain of active Python frames, which
 ``sys._getframe`` walks. A compiled activation passes a two-word record in
@@ -41,8 +42,12 @@ from pcc.unsafe import (
 
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 
 define_global_i32("pcc_py_recursion_limit", 1000)
+# What a function entry compares its depth with: the limit, or 0 while a
+# signal waits for its Python handler (freestanding_signal_flags).
+define_global_i32("pcc_py_recursion_entry_limit", 1000)
 define_thread_local_i32("pcc_py_recursion_depth", 0)
 define_thread_local_ptr_null("pcc_py_frame_top")
 
@@ -148,16 +153,37 @@ def py_recursion_depth() -> int:
     return load_i32(global_addr("pcc_py_recursion_depth"), 0)
 
 
+@c_abi_export("py_recursion_entry_limit_publish")
+def py_recursion_entry_limit_publish() -> None:
+    """Let function entries compare with the limit unless a signal waits."""
+    entry_limit = global_addr("pcc_py_recursion_entry_limit")
+    limit: int = atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire")
+    atomic_store_i32(entry_limit, 0, limit, "release")
+    # A signal that arrived before the store set the entry limit to 0.
+    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
+        atomic_store_i32(entry_limit, 0, 0, "release")
+
+
+def _entry_refused(depth: int) -> int:
+    """Run waiting signal handlers; 1 with an exception when entry must fail."""
+    if py_signal_poll() != 0:
+        return 1
+    if depth < atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire"):
+        return 0
+    # 56 is the owned exception ABI's RecursionError code.
+    py_raise_owned(py_exc_new(56, cstr("maximum recursion depth exceeded")))
+    return 1
+
+
 @c_abi_export("py_recursion_enter")
 def py_recursion_enter(record, descriptor) -> int:
     """Enter one Python activation; a NULL record only counts depth."""
     depth_address = global_addr("pcc_py_recursion_depth")
     depth: int = load_i32(depth_address, 0)
-    limit: int = atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire")
+    limit: int = atomic_load_i32(global_addr("pcc_py_recursion_entry_limit"), 0, "acquire")
     if depth >= limit:
-        # 56 is the owned exception ABI's RecursionError code.
-        py_raise_owned(py_exc_new(56, cstr("maximum recursion depth exceeded")))
-        return 0
+        if _entry_refused(depth) != 0:
+            return 0
     store_i32(depth_address, 0, depth + 1)
     if not ptr_is_null(record):
         _frame_link(record, descriptor)
@@ -192,4 +218,5 @@ def py_sys_setrecursionlimit(limit: int) -> int:
         py_raise_owned(py_exc_new(56, cstr("cannot set the recursion limit below the current recursion depth")))
         return 0
     atomic_store_i32(global_addr("pcc_py_recursion_limit"), 0, limit, "release")
+    py_recursion_entry_limit_publish()
     return 1

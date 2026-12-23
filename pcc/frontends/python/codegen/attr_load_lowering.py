@@ -1393,11 +1393,13 @@ class AttrLoadLoweringMixin:
                 if builtin_module == "gc" and expr.name == "garbage":
                     return self._emit_gc_garbage()
                 if builtin_module == "gc" and expr.name == "callbacks":
-                    return self.builder.call(
+                    callbacks = self.builder.call(
                         self.runtime["py_gc_callbacks_list"],
                         [],
                         name=self._fresh("gc.callbacks"),
                     )
+                    self._note_owned_object_value(callbacks)
+                    return callbacks
                 if builtin_module == "os":
                     # POSIX access(2) mode constants — same on every
                     # platform pcc supports (F_OK=0, X_OK=1, W_OK=2,

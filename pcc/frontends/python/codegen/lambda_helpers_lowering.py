@@ -38,6 +38,7 @@ from pcc.frontends.python.codegen.class_body_scope import (
     leave_class_nested_scope,
 )
 from pcc.frontends.python.codegen.generator_lowering import function_qualname
+from pcc.frontends.python.codegen.hoist_predicates import _YIELD_SENTINELS
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
@@ -437,6 +438,21 @@ class LambdaHelperLoweringMixin:
             return output
         return None
 
+    def _names_unbound_global(self, name) -> bool:
+        """Whether ``name`` is a global that no statement of the source binds.
+
+        As in a function body, reading it consults the module's namespace when
+        the lambda runs and raises NameError when it is absent. A name the
+        source does bind, but that has no value here, is a variable or a
+        compile-time namespace the lambda cannot read.
+        """
+        if name in _YIELD_SENTINELS:
+            return False
+        if (self.current_func_def is not None
+                and name in function_local_bindings(self.current_func_def)):
+            return False
+        return not self.class_lowering.module_binding_counts().get(name)
+
     def _maybe_emit_native_lambda_func(
         self, expr: Lambda, rejection: Optional[list] = None,
     ) -> Optional[ir.Value]:
@@ -479,7 +495,8 @@ class LambdaHelperLoweringMixin:
             getattr(self, "_native_builtin_value_aliases", {}).keys()
         )
         for fv in free_vars:
-            if fv not in capture_env and fv not in module_names:
+            if (fv not in capture_env and fv not in module_names
+                    and not self._names_unbound_global(fv)):
                 _record_native_lambda_rejection(rejection, "free-variable")
                 return None
         free_var_names = tuple(sorted(fv for fv in free_vars if fv in capture_env))

@@ -522,6 +522,12 @@ def _package_import_targets(
                 if package_attribute_needed:
                     candidate_mods.insert(0, _join_dotted_parts(base_pkg))
         elif module_name and include_same_package_absolute:
+            if module_name == "pcc.extern" and _native_stdlib_root_for_path(src_path) is not None:
+                # The compiler consumes a stdlib port's extern declarations,
+                # as _top_level_import_targets does. pcc.stdlib._structseq
+                # shares the compiler's package, so every program importing
+                # time compiled pcc.extern, and with it types, re and os.
+                continue
             mod_parts = module_name.split(".")
             if mod_parts and mod_parts[0] == package_root:
                 candidate_mods.append(module_name)
@@ -2540,6 +2546,9 @@ def _expand_recursive_stdlib(
                         ordered_srcs, ordered_mods, cur_src, source, import_name,
                     )):
                 continue
+            if (import_name == "threading" and import_name not in seen
+                    and _pipeline_import_policy.uses_only_native_threading(source)):
+                continue
             if top == "pcc" and _is_pcc_owned_component_module(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
                 if component_source is not None:
@@ -2645,6 +2654,9 @@ def _expand_required_native_builtin_providers(
                     )
                 if projected[provider_name]:
                     continue
+            if (provider_name == "threading"
+                    and _pipeline_import_policy.uses_only_native_threading(source)):
+                continue
             provider = component
             if provider is None:
                 provider = _locate_stdlib_module_source(provider_name)

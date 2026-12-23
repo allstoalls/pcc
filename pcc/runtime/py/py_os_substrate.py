@@ -74,7 +74,10 @@ pcc_runtime_now_us = extern("pcc_platform_wall_time_us", (), c_int64)
 pcc_runtime_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
 pcc_platform_monotonic_ns = extern("pcc_platform_monotonic_ns", (), c_int64)
 pcc_platform_wall_time_ns = extern("pcc_platform_wall_time_ns", (), c_int64)
-pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
+pcc_platform_sleep_interruptible_ns = extern(
+    "pcc_platform_sleep_interruptible_ns", (c_int64,), c_int64
+)
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
 pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
@@ -284,9 +287,14 @@ def py_time_sleep(delay):
     if seconds > 0.0:
         # The sleep runs exited (Go's entersyscall): a collector walks this
         # thread's stack from this frame instead of waiting until it wakes.
-        entered: int = pcc_thread_blocking_enter(frame_address())
-        pcc_platform_sleep_ns(int(seconds * 1000000000.0))
-        pcc_thread_blocking_leave(entered)
+        remaining: int = int(seconds * 1000000000.0)
+        while remaining > 0:
+            entered: int = pcc_thread_blocking_enter(frame_address())
+            remaining = pcc_platform_sleep_interruptible_ns(remaining)
+            pcc_thread_blocking_leave(entered)
+            # A signal ends the sleep only if its handler raises.
+            if py_signal_poll() != 0:
+                return null()
     return global_load_ptr("py_None")
 
 

@@ -1,7 +1,6 @@
-"""Exercise the stdlib provider, not the frontend's intrinsic threading.Event."""
+"""Event.wait takes the timeouts CPython takes."""
 
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
@@ -9,9 +8,7 @@ import sys
 import pytest
 
 
-PROVIDER = Path(__file__).resolve().parents[2] / "pcc" / "stdlib" / "threading.py"
-PROGRAM = '''from pcc.stdlib.threading import Event
-from threading import Thread
+PROGRAM = '''from threading import Event, Thread
 import time
 
 
@@ -45,42 +42,31 @@ exercise()
 
 
 def _compile(tmp_path, out, *, ir_only=False):
-    from pcc.frontends.python.pipeline import compile_python_multi
+    from pcc.frontends.python.pipeline import compile_python
 
     entry = tmp_path / "event_probe.py"
     entry.write_text(PROGRAM, encoding="utf-8")
-    compile_python_multi(
-        [str(entry), str(PROVIDER)], str(out), backend="self", ir_scaffold_mode="on",
-        module_names=["event_probe", "pcc.stdlib.threading"], entry_module="event_probe",
-        emit_llvm_only=ir_only,
-    )
+    compile_python(str(entry), str(out), backend="self", ir_scaffold_mode="on",
+                   emit_llvm_only=ir_only, recursive_stdlib=True)
 
 
-def test_event_wait_provider_uses_deadline_only_for_timed_calls(tmp_path):
+def test_event_wait_uses_deadline_only_for_timed_calls(tmp_path):
     ir = tmp_path / "event_probe.ll"
     _compile(tmp_path, ir, ir_only=True)
     text = ir.read_text(encoding="utf-8")
-    symbol = "user_pcc_stdlib_threading_Event_wait"
-
-    def calls(function):
-        body = re.search(r"^define [^\n]+@" + function + r"\([^\n]*\n(.*?)^}",
-                         text, re.MULTILINE | re.DOTALL)
-        assert body is not None, function
-        return set(re.findall(r"\bcall [^\n]*?@([\w.]+)\(", body[1]))
-
-    # The test program actually calls the shim method, which must in turn
-    # select the timed and indefinite runtime entries. Declarations don't count.
-    entries = {"py_threading_event_wait", "py_threading_event_wait_args"}
-    caller = calls("user_event_probe_exercise")
-    assert symbol in caller and caller.isdisjoint(entries)
-    assert entries <= calls(symbol)
+    body = re.search(r"^define [^\n]+@user_event_probe_exercise__gen_resume\([^\n]*\n(.*?)^}",
+                     text, re.MULTILINE | re.DOTALL)
+    assert body is not None
+    calls = re.findall(r"\bcall [^\n]*?@(py_threading_event_wait\w*)\(", body[1])
+    # The one call without an argument may park a virtual thread.
+    assert calls.count("py_threading_event_wait_vthread") == 1
+    assert calls.count("py_threading_event_wait_args") == 9
 
 
 @pytest.mark.integration
 def test_event_wait_provider_matches_cpython(tmp_path):
     exe = tmp_path / "event_probe"
-    reference = PROGRAM.replace("from pcc.stdlib.threading import Event", "from threading import Event")
-    expected = subprocess.run([sys.executable, "-c", reference], capture_output=True, timeout=10, check=True)
+    expected = subprocess.run([sys.executable, "-c", PROGRAM], capture_output=True, timeout=10, check=True)
     _compile(tmp_path, exe)
     for backend in (0,):
         run = subprocess.run([str(exe)], capture_output=True, timeout=10,

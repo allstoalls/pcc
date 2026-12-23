@@ -11,8 +11,8 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
-from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_dispatch_owns
-from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Lambda, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
+from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
+from pcc.frontends.python.py_ast import Attr, Call, ClassDef, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import (
@@ -467,18 +467,7 @@ class NativeModuleAliasMixin:
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "threading"
-            and expr.name
-            in (
-                "Thread",
-                "Lock",
-                "RLock",
-                "Event",
-                "Condition",
-                "Semaphore",
-                "BoundedSemaphore",
-                "current_thread",
-                "get_ident",
-            )
+            and expr.name in THREADING_DISPATCH_OWNED
         ):
             return "threading." + expr.name
         if (
@@ -612,6 +601,7 @@ class NativeModuleAliasMixin:
             name=self._fresh("contextvars.ContextVar"),
         )
         self._emit_post_call_err_check(args[0].span)
+        self._note_owned_object_value(result)
         return result
 
     def _emit_native_builtin_module_call(self, expr: Call) -> Optional[ir.Value]:
@@ -844,31 +834,34 @@ class NativeModuleAliasMixin:
                 kwargs_expr,
                 arg_exprs[0].span,
             )
-            result = self.builder.call(
-                self.runtime["py_functools_partial_kw"],
-                [fn, bound, kwargs_obj],
-                name=self._fresh("functools.partial.kw"),
+            result = self._call_releasing_operands(
+                "py_functools_partial_kw", [fn, bound, kwargs_obj],
+                ((fn, arg_exprs[0]), (bound, None), (kwargs_obj, None)),
+                arg_exprs[0].span, "functools.partial.kw",
             )
-            if kwargs:
-                self._gc_release(kwargs_obj)
         else:
-            result = self.builder.call(
-                self.runtime["py_functools_partial"],
-                [fn, bound],
-                name=self._fresh("functools.partial"),
+            result = self._call_releasing_operands(
+                "py_functools_partial", [fn, bound],
+                ((fn, arg_exprs[0]), (bound, None)),
+                arg_exprs[0].span, "functools.partial",
             )
-        self._gc_release(bound)
+        # Both runtime calls build a new callable that holds its own
+        # references to the function and the bound arguments.
+        self._note_owned_object_value(result)
         return result
 
     def _emit_native_functools_update_wrapper_call(self, args, kwargs):
         if kwargs or len(args) != 2:
             return None
-        result = self.builder.call(
-            self.runtime["py_functools_update_wrapper"],
-            [self._emit_as_object(args[0]), self._emit_as_object(args[1])],
-            name=self._fresh("functools.update_wrapper"),
+        wrapper = self._emit_as_object(args[0])
+        wrapped = self._emit_as_object(args[1])
+        result = self._call_releasing_operands(
+            "py_functools_update_wrapper", [wrapper, wrapped],
+            ((wrapper, args[0]), (wrapped, args[1])),
+            getattr(args[0], "span", None), "functools.update_wrapper",
         )
-        self._emit_post_call_err_check(getattr(args[0], "span", None))
+        # The runtime returns the wrapper with a reference of its own.
+        self._note_owned_object_value(result)
         return result
 
     def _emit_native_copy_call(
@@ -915,9 +908,9 @@ class NativeModuleAliasMixin:
             # A negative delay raises ValueError, so the error gate is load
             # bearing rather than defensive.
             self._emit_post_call_err_check(args[0].span)
-            # `py_time_sleep` hands back the immortal None; it is borrowed, so
-            # this must NOT be recorded as an owned value the way the three
-            # clock reads below are.
+            # `py_time_sleep` hands back the immortal None, which needs no
+            # owner; the three clock reads below return new objects.
+            self._note_never_gc_object(result)
             return result
         if builtin_value == "time.strftime":
             if len(args) != 1 or kwargs:
@@ -1249,18 +1242,7 @@ class NativeModuleAliasMixin:
             )
         if import_module == "threading":
             return all(
-                attr_name
-                in (
-                    "Thread",
-                    "Lock",
-                    "RLock",
-                    "Event",
-                    "Condition",
-                    "Semaphore",
-                    "BoundedSemaphore",
-                    "current_thread",
-                    "get_ident",
-                )
+                attr_name in THREADING_DISPATCH_OWNED
                 for attr_name, _as_name in stmt.names
             )
         if import_module == "pcc.virtual_thread":
@@ -1529,18 +1511,7 @@ class NativeModuleAliasMixin:
                 )
                 continue
             if (
-                attr_name
-                in (
-                    "Thread",
-                    "Lock",
-                    "RLock",
-                    "Event",
-                    "Condition",
-                    "Semaphore",
-                    "BoundedSemaphore",
-                    "current_thread",
-                    "get_ident",
-                )
+                attr_name in THREADING_DISPATCH_OWNED
                 and import_module == "threading"
             ):
                 self._register_native_builtin_value_alias(
@@ -2814,41 +2785,9 @@ class NativeModuleAliasMixin:
                 return None
             return None
         if not isinstance(expr.args[1], StrLit):
-            module_name_ptr = self._ptr_to_cstr(
-                self._cstr_global(
-                    module_name,
-                    f".getattr.module.{module_name}",
-                )
-            )
-            attr_name_ptr = self._emit_attr_name_ptr_arg(
-                expr.args[1],
-                "getattr.module.name",
-            )
-            value = self.builder.call(
-                self.runtime["py_module_attr_get"],
-                [module_name_ptr, attr_name_ptr],
-                name=self._fresh("getattr.module.value"),
-            )
-            if len(expr.args) == 2:
-                self._emit_attribute_error_if_null(
-                    value,
-                    "dynamic module attribute",
-                    expr.span,
-                )
-                return value
-            default_obj = self._emit_as_object(expr.args[2])
-            is_missing = self.builder.icmp_signed(
-                "==",
-                value,
-                ir.Constant(_CSTR, None),
-                name=self._fresh("getattr.module.missing"),
-            )
-            return self.builder.select(
-                is_missing,
-                default_obj,
-                value,
-                name=self._fresh("getattr.module.default"),
-            )
+            # The ordinary path owns the result, keeps the default separate
+            # and names the module in its AttributeError.
+            return None
         native_table = self._native_module_exports or {}
         info = native_table.get(module_name, {}).get(expr.args[1].value)
         if info is None:
@@ -3021,18 +2960,18 @@ class NativeModuleAliasMixin:
             marshal.note_boxed_i64_constant(boxed, constant)
             return boxed
         if value_kind == "bool":
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [ir.Constant(_I32, 1 if info.get("value") else 0)],
-                name=self._fresh("native.const.bool"),
+            return self._emit_bit_as_bool_object(
+                ir.Constant(_I32, 1 if info.get("value") else 0), "native.const.bool",
             )
         if value_kind == "float":
             value = info.get("value", 0.0)
-            return self.builder.call(
+            boxed = self.builder.call(
                 self.runtime["py_float_from_f64"],
                 [ir.Constant(_DOUBLE, float(value))],
                 name=self._fresh("native.const.float"),
             )
+            self._note_owned_object_value(boxed)
+            return boxed
         if value_kind == "none":
             return self._emit_none_literal()
         raise NotImplementedError(

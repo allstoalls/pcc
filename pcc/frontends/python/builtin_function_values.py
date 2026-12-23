@@ -326,6 +326,8 @@ SITE_BUILTIN_NAMES = ("exit", "quit")
 # The builtin classes that are written in Python and the module of each: a
 # module that names one without binding it imports it from there.
 PYTHON_BUILTIN_CLASSES = {
+    "BaseExceptionGroup": "_pcc_exception_groups",
+    "ExceptionGroup": "_pcc_exception_groups",
     "frozendict": "_pcc_frozendict",
 }
 

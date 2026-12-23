@@ -120,7 +120,7 @@ def test_two_unprovided_bases_take_the_run_time_super():
 
 
 def test_owned_module_base_stays_an_explicit_error():
-    source = ("from threading import Thread as Base\nclass Derived(Base):\n"
+    source = ("from threading import Event as Base\nclass Derived(Base):\n"
               "    def __init__(self, x):\n        super().__init__(x)\n")
     with pytest.raises(ClassLoweringError, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED"):
         _emit(source)

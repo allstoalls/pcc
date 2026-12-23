@@ -10,19 +10,16 @@ one pcc1 worker could not be read by the next (run 38411293966).
 
 from __future__ import annotations
 
-import importlib.util
 import json as host_json
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
 
 import pytest
 
+from tests.python.owned_json import owned_json
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PROVIDER = REPO_ROOT / "pcc" / "stdlib" / "json.py"
 
 _DOCUMENTS = [
     "NaN", "Infinity", "-Infinity",
@@ -33,10 +30,7 @@ _DOCUMENTS = [
 
 
 def _provider():
-    spec = importlib.util.spec_from_file_location("pcc_stdlib_json", PROVIDER)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return owned_json()
 
 
 def _same(left, right) -> bool:

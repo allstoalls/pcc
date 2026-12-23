@@ -1,4 +1,4 @@
-"""Native ``json`` and ``textwrap`` module lowering helpers."""
+"""Native ``textwrap`` module lowering helpers."""
 
 from __future__ import annotations
 
@@ -7,12 +7,8 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
-    Attr,
-    BoolLit,
-    Call,
     Expr,
     IntType,
-    Name,
     StrLit,
 )
 
@@ -109,106 +105,5 @@ class NativeTextModulesLoweringMixin:
             expr, "py_textwrap_dedent", 1, operand_exprs=(arg,),
         )
 
-    def _emit_native_json_call(self, expr: Call) -> Optional[ir.Value]:
-        attr = expr.func
-        assert isinstance(attr, Attr)
-        if (
-            not isinstance(attr.obj, Name)
-            or self._native_builtin_module_for_name(attr.obj.ident) != "json"
-            or len(expr.args) != 1
-        ):
-            return None
-        if attr.name == "load":
-            if expr.kwargs:
-                return None
-            source = expr.args[0]
-            if (
-                not isinstance(source, Name)
-                or not getattr(self, "_native_file_env_flags", {}).get(
-                    (self.current_function.name, source.ident),
-                    False,
-                )
-            ):
-                return None
-            file_obj = self._emit_expr(source)
-            text_obj = self.builder.call(
-                self.runtime["py_file_read_all"],
-                [file_obj],
-                name=self._fresh("json.load.read"),
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            result = self.builder.call(
-                self.runtime["py_json_loads"],
-                [text_obj],
-                name=self._fresh("json.load"),
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            # `py_file_read_all` returns a new string that nothing else owns
-            # and `py_json_loads` borrows it, so this frame has to release it.
-            self._gc_release(text_obj, "json.load.text")
-            # Both json ABIs return a NEW reference. Record the owner at
-            # emission: the shape classifier sees only a DynType Call for a
-            # module-level function and answers "not owned", so no release was
-            # ever emitted and every parsed document leaked whole.
-            self._note_owned_object_value(result)
-            return result
-        # Native strings are emitted as UTF-8, so literal
-        # `ensure_ascii=False` selects the existing native behavior. Literal
-        # `sort_keys` can be combined with it. Other keyword forms stay on the
-        # general path until the runtime can implement their exact semantics.
-        sort_keys = False
-        seen_sort_keys = False
-        seen_ensure_ascii = False
-        if len(expr.kwargs) > 0 and attr.name != "dumps":
-            return None
-        for key, value in expr.kwargs:
-            if key == "sort_keys" and not seen_sort_keys:
-                if not isinstance(value, BoolLit):
-                    return None
-                sort_keys = value.value
-                seen_sort_keys = True
-                continue
-            if key == "ensure_ascii" and not seen_ensure_ascii:
-                if not isinstance(value, BoolLit) or value.value:
-                    return None
-                seen_ensure_ascii = True
-                continue
-            if key != "sort_keys" and key != "ensure_ascii":
-                return None
-            return None
-        # Every py_json_* ABI below returns a NEW reference. The shape
-        # classifier sees only a DynType Call on a module-level function and
-        # answers "not owned", so no release was ever emitted: `json.dumps`
-        # leaked its whole result string on every call (measured at length + 41
-        # bytes per call, so a 200k-request gateway run leaked ~25 MB), and
-        # `json.loads` leaked the whole parsed document (907 bytes and two
-        # tracked containers per call on a small object). Recording the owner
-        # at emission is exact, because only this emitter knows whether its
-        # keyword gates fired or the call fell through to generic dispatch.
-        if attr.name == "loads":
-            result = self.builder.call(
-                self.runtime["py_json_loads"],
-                [self._emit_as_object(expr.args[0])],
-                name=self._fresh("json.loads"),
-            )
-            self._note_owned_object_value(result)
-            return result
-        if attr.name == "dumps":
-            if sort_keys:
-                result = self.builder.call(
-                    self.runtime["py_json_dumps_ex"],
-                    [self._emit_as_object(expr.args[0]), ir.Constant(_I64, 1)],
-                    name=self._fresh("json.dumps"),
-                )
-                self._note_owned_object_value(result)
-                return result
-            result = self.builder.call(
-                self.runtime["py_json_dumps"],
-                [self._emit_as_object(expr.args[0])],
-                name=self._fresh("json.dumps"),
-            )
-            self._note_owned_object_value(result)
-            return result
-        return None
 
 __all__ = ["NativeTextModulesLoweringMixin"]

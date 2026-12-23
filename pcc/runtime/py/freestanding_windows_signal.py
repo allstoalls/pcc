@@ -57,6 +57,13 @@ def ensure_handler() -> i64:
     return -1
 
 
+@c_abi_export("alarm")
+def alarm(seconds: i64) -> i64:
+    # Windows has no SIGALRM; signal.alarm raises before calling this.
+    set_errno(38)
+    return 0
+
+
 @c_abi_export("sigemptyset")
 def sigemptyset(mask: c_ptr) -> i64:
     if ptr_is_null(mask):

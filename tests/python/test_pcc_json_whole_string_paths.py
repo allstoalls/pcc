@@ -1,6 +1,6 @@
 """pcc's json provider appends and slices strings whole when nothing needs escaping.
 
-``pcc/stdlib/json.py`` is what compiled ``json`` code runs (pcc1's AST and
+``pcc/stdlib/json`` is what compiled ``json`` code runs (pcc1's AST and
 export wires).  Its encoder emitted every string one character at a time and
 its decoder rebuilt every string one character at a time; under pcc1 that was
 22% of a Stage2 export worker.  A string whose characters are all in
@@ -11,18 +11,15 @@ bytes and values exactly, including at the edges of those conditions.
 
 from __future__ import annotations
 
-import importlib.util
 import json as host_json
 import os
-from pathlib import Path
 import subprocess
 import sys
 
 import pytest
 
+from tests.python.owned_json import owned_json
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-PROVIDER = REPO_ROOT / "pcc" / "stdlib" / "json.py"
 
 # Strings at and around the whole-string condition.
 _STRINGS = [
@@ -64,10 +61,7 @@ _DOCUMENTS.append(host_json.dumps(_STRINGS))
 
 
 def _provider():
-    spec = importlib.util.spec_from_file_location("pcc_stdlib_json", PROVIDER)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return owned_json()
 
 
 def test_dumps_matches_cpython_around_the_whole_string_condition():
