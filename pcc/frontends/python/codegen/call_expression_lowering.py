@@ -1059,6 +1059,31 @@ class CallExpressionLoweringMixin:
             return True
         return not (arity[0] <= len(expr.args) <= arity[1])
 
+    def _positional_dunder_import(self, expr: Call) -> Call:
+        """``__import__`` with its keywords in their positions, without the
+        trailing arguments that only repeat the defaults."""
+        parameters = ("name", "globals", "locals", "fromlist", "level")
+        values = {parameters[index]: argument for index, argument in enumerate(expr.args[:5])}
+        given = len(expr.args)
+        last = given - 1
+        for keyword, argument in expr.kwargs:
+            position = parameters.index(keyword) if keyword in parameters else -1
+            simple = isinstance(argument, (IntLit, StrLit, NoneLit, Name))
+            if position < given or (position < last and not simple):
+                raise NotImplementedError("Layer 1 builtin __import__() keywords must follow the parameter order")
+            last = max(last, position)
+            values[keyword] = argument
+        none = NoneLit(span=expr.span, ty=NoneType(name="None"))
+        level = values.get("level")
+        if isinstance(level, IntLit) and level.value == 0:
+            del values["level"]
+        count = 0
+        for position, parameter in enumerate(parameters):
+            if parameter in values and not isinstance(values[parameter], NoneLit):
+                count = position + 1
+        positional = tuple(values.get(parameter, none) for parameter in parameters[:count])
+        return Call(span=expr.span, ty=expr.ty, func=expr.func, args=positional, kwargs=())
+
     def _dead_dunder_import_value(self):
         """The value of ``__import__("name")`` after its unconditional raise.
 
@@ -1392,6 +1417,10 @@ class CallExpressionLoweringMixin:
         if name == "print":
             self._emit_print_call(expr)
             return ir.Constant(_I1, 0)
+        # A consumer's result slot belongs to the call as it was written.
+        written = expr
+        if name == "__import__" and expr.kwargs:
+            expr = self._positional_dunder_import(expr)
         if name == "__import__" and len(expr.args) == 1 and not expr.kwargs:
             imported = self._native_literal_dunder_import_module(expr)
             if imported is not None:
@@ -1427,7 +1456,7 @@ class CallExpressionLoweringMixin:
                     raise NotImplementedError(
                         "Layer 1 builtin __import__() supports only absolute level 0"
                     )
-            sink = self._slot_call_result_sink(expr)
+            sink = self._slot_call_result_sink(written)
             output = sink if sink is not None else self._new_slot_call_root("builtin.import.result")
             previous = self._current_try_err_block()
             target = previous if previous is not None else self._ensure_fn_err_exit()
