@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+from tests.owned_c_execution import run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -47,7 +48,7 @@ def _build(tmp_path: Path, name: str, archive: Path) -> Path:
     source = tmp_path / (name + ".c")
     executable = tmp_path / name
     source.write_text(_SOURCE, encoding="utf-8")
-    result = subprocess.run(
+    result = run_c_build(
         [
             "clang",
             "-std=c11",

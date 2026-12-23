@@ -736,3 +736,25 @@ def cached_threaded_pcc_python_runtime(*, runtime_source: Path | None = None) ->
     """Build/reuse one immutable threaded pcc-Python runtime source tree."""
 
     return _cached_pcc_python_runtime(threaded=True, runtime_source=runtime_source)
+
+
+def runtime_module_ir(archive, name: str) -> str:
+    """The IR of one runtime member: what the archive's builder kept, or a compile of its source.
+
+    A downloaded archive has its objects only.
+    """
+    kept = Path(str(archive) + ".objects") / (name + ".ll")
+    if kept.is_file():
+        return kept.read_text(encoding="utf-8")
+    from pcc.frontends.python import owned_runtime_build
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.ir.optimization.driver import optimize_ir
+
+    runtime = _REPO_ROOT / "pcc" / "runtime"
+    with tempfile.TemporaryDirectory(prefix="pcc-runtime-ir-") as directory:
+        output = Path(directory) / (name + ".ll")
+        owned_runtime_build._compile_runtime_module(
+            name, str(runtime / "py" / (name + ".py")), str(output), host_target_triple(),
+            runtime_dir=str(runtime))
+        return optimize_ir(output.read_text(encoding="utf-8"),
+                           owned_runtime_build.runtime_ir_passes(str(runtime)))

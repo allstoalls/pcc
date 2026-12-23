@@ -908,6 +908,446 @@
       }
     },
     {
+      "id": "cpp.hint-attributes",
+      "title": "Standard attributes that advise only",
+      "chapter_ids": [
+        "dcl.dcl",
+        "stmt"
+      ],
+      "scope": "nodiscard, maybe_unused, deprecated, fallthrough, carries_dependency, C++20 likely and unlikely, and clang::lifetimebound, wherever an attribute list can stand. They are accepted without the diagnostics that they recommend. Every other attribute keeps its own rule. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_hint_attributes.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:11ce9f12706e8beab6550a6055481b797adadc617cee4939346a9309a8c51a5a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/attributes.py",
+            "sha256": "7cf60ab0580fddf6437b28c565141f9a854aec86a797af8279474aa5b918b34b"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "8e8a0dcd54ff6773e3b14702365e05162cd5999f79c2be81a0ee6b65f83582a7"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.inline-members-after-class",
+      "title": "Inline members defined after their class",
+      "chapter_ids": [
+        "class.mfct",
+        "dcl.inline"
+      ],
+      "scope": "Member functions, static ones, constructors, destructors and conversion functions whose declaration in the class, definition after it or both say inline. A unit that uses one has a weak definition. Not virtual functions, or constexpr members without a body in the class. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_inline_members_after_class.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1557bd082e35e5f4169a25f016d71084651f23b29ef766ce555daaf7b563099f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "b92a78a65f30bd0c9aea7dd06cb7669c22a00edea35af2c52eebc45e0eb427c4"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "c8e94b4e7c2a37765da9dd0c4cc0933884550d4ac03805a1cc990f4fe8046336"
+          },
+          {
+            "path": "pcc/frontends/cpp/conversion_functions.py",
+            "sha256": "375e2407c8914bd8740dccad0c95e204fb9743de9dff37f5dfa4f4dd2091a3a5"
+          },
+          {
+            "path": "pcc/frontends/cpp/destructors.py",
+            "sha256": "3b04af810025ab6c6a899e63c3b042ec04a8fa2a77252813bee6971564da9829"
+          },
+          {
+            "path": "pcc/frontends/cpp/inline_methods.py",
+            "sha256": "17a2c266c43f9e2c864b982710e164c1f1ac8888004bfb577173ff134c360cad"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "8e8a0dcd54ff6773e3b14702365e05162cd5999f79c2be81a0ee6b65f83582a7"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.thread-local-scalars",
+      "title": "Internal thread_local scalars of a namespace",
+      "chapter_ids": [
+        "basic.start.static"
+      ],
+      "scope": "Arithmetic, enumeration and pointer objects with internal linkage, with a constant initializer or none. static, thread_local and C++20 constinit stand in any order. Not external linkage, arrays, dynamic initialization, or class objects without constinit. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_thread_local_scalars.py",
+        "tests/cpp/test_cpp_constinit_thread_local.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:39e7d1eab879349725c0d15b012f07718ebc6df05152d2ae5e984aa0df3c0d2e",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "5dca1fbf24dfc9e8587eeb4222fd9036e8ae696b4555565cc3e367957c78b528"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.numeric-limits",
+      "title": "Numeric limits, infinities and NaNs",
+      "chapter_ids": [
+        "dcl.constexpr"
+      ],
+      "scope": "The owned <limits>, <cfloat> and <float.h>, with values of the target, and __builtin_huge_val, __builtin_inf and __builtin_nan with an empty payload, as constants of each floating type. Not signaling_NaN(), extended integer types, the functions of a binary128 long double, or numeric_limits on Windows, which lacks weak definitions. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_limits_headers.py"
+      ],
+      "diagnostics": [
+        "cpp.unsupported.nan-payload"
+      ],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6ecec053a18c4075194d466f6279073bfb8b512accb6ee6e84c1554e4a901aea",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "896a83338f66988252944423eaeb77a17abbadc5dca0a65f93adb78b9a8f7f04"
+          },
+          {
+            "path": "pcc/frontends/cpp/floating_constants.py",
+            "sha256": "c5e72b3873817d71b05b590f62dc917b89b48e2e1bf71eb312fc4eb2baf52e73"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/cfloat",
+            "sha256": "b11c5a05e149a4a77109387d09a3a47534ae8524fe390c39e267d7ab0e2c1424"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/float.h",
+            "sha256": "27d14116f39245ce2e00d43227940e261e926cd38929368b8ce9a477126a7971"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/limits",
+            "sha256": "0da27f6955b7e5066d6093a7186627a69824e9b5412d3512ffc656a9bf0ab585"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.templates.nondeduced-partial-arguments",
+      "title": "Non-deduced arguments of partial specializations",
+      "chapter_ids": [
+        "temp"
+      ],
+      "scope": "A type argument of a class partial specialization that has `typename`, `decltype` or an alias template and names a parameter. The other arguments give the parameters. The specialization matches if the substituted type-id equals the actual argument, and does not if it is ill-formed ([temp.deduct]/8). Not a pack in such an argument, deduction through an alias template, or the ordering of two matching specializations of which one has such an argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_nondeduced_specializations.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d142683c7c37db0995b3a624af1b3ea03ef28502a203d4d1ca278542ea3b8219",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "c680a93abdf94a3e890b521aae23f8de1103b94e5d83528c2c8257ff186c8832"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_types.py",
+            "sha256": "8da5d038445f422b77c2f2ff962ebcec1f15c84c6cee9002ccecb4801cc604f0"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_id_members.py",
+            "sha256": "b2afbf174663ce874b4e6ad9f9a6d3aa768b7d34f1cf0e10a58f664c6c5eef63"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.array-references",
+      "title": "References to arrays",
+      "chapter_ids": [
+        "dcl.array",
+        "dcl.init.ref",
+        "over.ics.rank",
+        "temp"
+      ],
+      "scope": "Lvalue references to arrays as parameters and local objects, with array arguments and string literals. Function, constructor and member templates deduce the element type and an integral bound from `T (&)[N]`, and partial ordering compares such parameters. Not references to functions, results that are references to arrays, array members of an xvalue, or arrays in a template of the older lane. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_array_references.py",
+        "tests/cpp/test_cpp_utility_swap.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0616901f7084decb1c2388a79b03658455e4bed4622f7cda8ff89b44aa2a2f79",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/array_references.py",
+            "sha256": "496e2a80059a948e18c2e03d5ec1943167b318d58730a847f615ae1b372a6cf0"
+          },
+          {
+            "path": "pcc/frontends/cpp/arrays.py",
+            "sha256": "fbb4ae8c22b65caefca0afbbb8fa394a5d736b954a92e892a622572c9c9a16d7"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
+          },
+          {
+            "path": "pcc/frontends/cpp/references.py",
+            "sha256": "62c865a4a2091c89da9b0d0f90a2afe15a094aa5e58b0408b8f60a80ca547e50"
+          },
+          {
+            "path": "pcc/frontends/cpp/sema.py",
+            "sha256": "3d452537c81a0faf1fa34529cb24bbd1c452d58b24b7109f62b1a62342585305"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "04fc6bc051319b3dd28e66e0fc31ff48e096e49c869e11d9bfbe9e9801133ddf"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "b89a823e9c55a1494fa8ad7f5e64c54bd4652ce7e927a112c3477f37a0759630"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "4399aca08347a5b17aa53361e111791311c33316d6b76f37cd3de77c0167f8cb"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.iterators",
+      "title": "Iterators and std::addressof",
+      "chapter_ids": [
+        "expr.call",
+        "temp"
+      ],
+      "scope": "The owned <iterator>: tags, iterator_traits, advance, distance, next, prev, reverse, move and back-insert iterators, range and container access. std::addressof, the constructor of std::vector from a range, and the conversion `typename X<T>::type(value)`. Not stream iterators, front_insert_iterator, insert_iterator or an overloaded unary &. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_iterator_header.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:81ebc55d69b034f066d5e3a9c68bcc6c2e45adb0a809f908ec704b5468c290c1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "896a83338f66988252944423eaeb77a17abbadc5dca0a65f93adb78b9a8f7f04"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_addressof.h",
+            "sha256": "2184d7e6d3e762c86ae27ca5fb8d87a0f0449befa7d86c0958232f2bae0e828c"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/iterator",
+            "sha256": "304cca8a1766085e4fe9a0c721830009509b9b5e729f7c8e080bbe3f4c24b8a2"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/vector",
+            "sha256": "84af6668834556530f1b151484b069a8a3254bee052e0a578bdc560a72827843"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_defaults.py",
+            "sha256": "79e92c69a640f80dacaa74df25066ef507522e7375ebcb8b12b594fc8516b426"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.class-casts-and-queries",
+      "title": "Conversions to classes, using-declarations of operators and class queries",
+      "chapter_ids": [
+        "expr.static.cast",
+        "over.match.oper",
+        "temp.inst"
+      ],
+      "scope": "static_cast<T>(x) and (T)x for a class T as T(x). Using-declarations that name operator functions. `~T() = default` in class templates, also virtual. __is_standard_layout and std::is_standard_layout. An empty base that would share its address with a leading subobject of its own type is diagnosed at every depth. Not conversions to empty classes or classes without constructors, delete through a base class pointer, or array types as arguments of variable templates. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_casts_and_queries.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:83c0d08fafef54e2815bf4769b052fa6cd7b99844806f1724cbe90b192564dbb",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_result_prvalues.py",
+            "sha256": "c4a4ad7da58a5458b586447415e44fbaf09e24c90c4f6b32eacd65cea19f3aa1"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "313bbddde988a6efc32b9c3a34b20090ef738bff0a94fb48b50808c655e3af2a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/type_traits",
+            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
+          },
+          {
+            "path": "pcc/frontends/cpp/inheritance.py",
+            "sha256": "9cfa05d3ed7414cbac131005c7a045245ca075a4ada1bd076695ad04e4da686d"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "f80139bd5f0b62a09d34cc0a91749056e37e0629a62c44b867a160cdcfb28d5a"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "133f678faf0fb2ac066c7f918aed6d3df43251b50fe5ed78d6b10e6ba79676ad"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "15d400bc1d09c42ab5321430aaa01f7dd6c5e5dc44a9944949c24dabe329410f"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_traits_queries.py",
+            "sha256": "f880449fd351bc3bd1fbddf73e7969a51af5732a98358b425c17c207e201ab49"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.external-variable-templates",
+      "title": "Constexpr variable templates with external linkage and parameter packs",
+      "chapter_ids": [
+        "temp",
+        "temp.inst",
+        "dcl.constexpr"
+      ],
+      "scope": "`constexpr T v = e;` templates at namespace scope, with or without inline: value parameters, default arguments, arithmetic and enumeration types that can depend on a parameter, and a last parameter that is a pack. Used by value, with one weak object shared by all units where an address needs it, on targets with such definitions. Internal variable templates can have a pack as well. Not partial specializations, class types, pointers, member variable templates, or a pack anywhere but last. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_external_variable_templates.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d95874611467ee315a1632ca8569ee52cc12bb1f33302d692d7c1b53598da58b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "15d400bc1d09c42ab5321430aaa01f7dd6c5e5dc44a9944949c24dabe329410f"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "13424e024b24c2120dc5248e652c6bf032f31b7206b73f0cf118debf295d7117"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "9456e4e863833ea9775888c96f6dcc1e61a365fa2c07b9d202c2f2500454968e"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_data_members.py",
+            "sha256": "512c827640277791876b5baeb710e8754da7f5c9b10d4f75996805cddd5da8ba"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "fbb9cd1cdba2561a70c5d6274f4c9a47eb35884f88151db85817627b7d9860ab"
+          },
+          {
+            "path": "pcc/frontends/cpp/variable_templates.py",
+            "sha256": "fa1dd3388ae3a95cf1575b9421b038434b3b680d24d7f875ba003bea7f836c48"
+          },
+          {
+            "path": "pcc/frontends/cpp/variadic_templates.py",
+            "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.function-parameter-packs",
+      "title": "Function templates with a parameter pack",
+      "chapter_ids": [
+        "temp",
+        "over"
+      ],
+      "scope": "One pack of types or constants in a free function, member or constructor template. A call gives the number of elements, and the declaration is written out for it: function parameters, expansions in calls, braced lists and template arguments, fold expressions and sizeof... . Includes overloads, partial ordering, explicit arguments, declarations before definitions and the ABI's symbol names. Not two packs in one template, a pack in the type of a function pointer parameter, or friend templates. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_function_parameter_packs.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b81b15d2b876e35ee6103f6caf980de01ce9e038a02d03604eb615bf000be5f1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/pack_expansion.py",
+            "sha256": "776404c8e19a18146472e83805de778bc7b10cf7c59f3a40a3eb36708434e553"
+          },
+          {
+            "path": "pcc/frontends/cpp/parameter_packs.py",
+            "sha256": "237d8df12761a82ce55aff4644e5fb225e812816bad2e72f69b9cf3e1f961325"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.class-parameter-packs",
+      "title": "Parameter packs of class templates and partial specializations",
+      "chapter_ids": [
+        "temp"
+      ],
+      "scope": "One pack of types or constants, also of the type of an earlier parameter, in a class, variable or alias template, and any number in a class partial specialization, whose arguments give the lengths: function types, pointers to functions and member functions, and template-ids. Includes expansions in class bodies, bases and alias templates, ordering of partial specializations, deduction of constant packs in function templates, the ABI's symbol names and <utility>'s integer_sequence. Not several bases from one pack, template-template parameters, member class templates with a pack, an expansion that mixes the packs of a class and of its member template, or members defined outside a class template. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_parameter_packs.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:cd467ff0d4304aa31ef226befe6b93cbad13dcb9b55940f6494699fe7d514009",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "a1e45a76a448fec91c0fb59ca4e5997c0e2487751da62a584d3fa1f17f1a2813"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/utility",
+            "sha256": "b4ccf93b0d20cca07b78ecdf5d344f6d9883997e2574b1c89d4b4fa99160c7d2"
+          },
+          {
+            "path": "pcc/frontends/cpp/pack_expansion.py",
+            "sha256": "776404c8e19a18146472e83805de778bc7b10cf7c59f3a40a3eb36708434e553"
+          },
+          {
+            "path": "pcc/frontends/cpp/partial_packs.py",
+            "sha256": "419961bfb06dd6155024c236c0de28e962665b0caca64da21aaa32f4e8b9b30b"
+          },
+          {
+            "path": "pcc/frontends/cpp/variadic_templates.py",
+            "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.half-storage",
       "title": "The binary16 storage type __fp16 on AArch64",
       "chapter_ids": [
@@ -1491,7 +1931,7 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Patterns that name a class template-id, also nested, qualified and repeated, their ordering, and their members. Not a pack inside such a template-id or an omitted default argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Patterns that name a class template-id, also nested, qualified and repeated, their ordering, and their members. Not an omitted default argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_partial_template_ids.py"
       ],
@@ -1609,7 +2049,7 @@
         "temp",
         "special"
       ],
-      "scope": "Deduction from each kind of initialization, conversion and base or member initializer, also from function names and closures, deleted and explicit templates, and the rule that a template is never a copy constructor. Not definitions outside the class. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Deduction from each kind of initialization, conversion and base or member initializer, also from function names and closures, deleted and explicit templates, and the rule that a template is never a copy constructor but can fit an object of the class better than the implicit copy. Not definitions outside the class, nor by-value arguments, results and captures that such a template would initialize. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_constructor_templates.py"
       ],
@@ -1617,19 +2057,64 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fe6d297b6980fa931c68834a536bc62d3f54ee38cc0cc955057a01d9eae6ad6b",
+        "source_revision": "sha256:210516777d1e0ea6d891440d1f3b2be8c51d9f29d57c8f0809d9a32009436b96",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_temporaries.py",
-            "sha256": "c079115c545d67f40ae263bc73eb3f03bbc00e2b758a9866073f31a6dd831a1b"
+            "sha256": "2a7247c1676114583d91def036caac5d74609eb75626f316ea055c81de5a13fd"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "313bbddde988a6efc32b9c3a34b20090ef738bff0a94fb48b50808c655e3af2a"
           },
           {
             "path": "pcc/frontends/cpp/constructor_templates.py",
-            "sha256": "a64331c883c94d175890826102ad40e29069a9d3635d088fdfb2ed85857185c5"
+            "sha256": "bb7148244dc76496ea8263ae0365da3e80f707d64d6a91268a93c5f37231c73a"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "e37a8a27b0a2ee8b3dfacb615f516199d6246a8f484783d3c5249c68130b989f"
+            "sha256": "4012943312ce9fb9ae5623700e1d1d3ac27088be1504bb73269cbc019d13338d"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "d261ebc019e8e42927c8c1645ba2e90408490e44f40e0fb54096e7937f858761"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.type-traits",
+      "title": "Compiler type queries and <type_traits>",
+      "chapter_ids": [
+        "class",
+        "special",
+        "temp"
+      ],
+      "scope": "Categories, properties, relations and transformations of types, and whether an object can be constructed, assigned, converted or destroyed, without throwing or trivially. Not common_type, invoke_result, is_invocable, aligned_storage, the swappable traits, the member pointer categories nor has_virtual_destructor. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_type_traits.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3e991378ba21a065b32eba1b5496158237a5e6d422d89e96019fed7c60ca84e1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/type_traits",
+            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/utility",
+            "sha256": "b4ccf93b0d20cca07b78ecdf5d344f6d9883997e2574b1c89d4b4fa99160c7d2"
+          },
+          {
+            "path": "pcc/frontends/cpp/initialization_queries.py",
+            "sha256": "e3e989071245a0e81db07dd172199ad76cc3f177ad82572b6932331d6894e245"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_traits_queries.py",
+            "sha256": "f880449fd351bc3bd1fbddf73e7969a51af5732a98358b425c17c207e201ab49"
           }
         ]
       }
@@ -2166,7 +2651,7 @@
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_rows_declare_an_implicit_constructor",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_rows_link_with_their_virtual_definitions",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_inline_virtual_destructor_row_compiles",
-        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_eagerly_emitted_tables_still_need_their_virtual_definitions",
+        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_only_objects_need_the_virtual_definitions",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_polymorphic_classes_without_user_constructors_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_polymorphic_classes_without_user_constructors_execute_against_real_cpp17_reference",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_the_implicit_constructor_stores_the_table_pointer_in_its_c1",
@@ -2760,6 +3245,35 @@
           {
             "path": "pcc/frontends/cpp/lifetimes.py",
             "sha256": "7ee3b63c45eaacd837233ad62c2e38ea36ce68b96df40e3e059b7115b8289cbd"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.exceptions.noexcept",
+      "title": "The noexcept operator and dependent exception specifications",
+      "chapter_ids": [
+        "expr",
+        "except.spec",
+        "temp"
+      ],
+      "scope": "The operator counts calls, constructors, conversions and the destructor of the value. Conditions of function templates are bound per specialization and those of member functions in the complete class. Not in template definitions that keep no tokens, nor the later members of a class in the condition of its constructor, destructor or conversion function. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_noexcept_operator.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0d3bbeab0f7d7e524117574cc7181281157694c5d09de8895b5b8bd6401e38ed",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/exception_specifications.py",
+            "sha256": "bdc7a4ac9d327de9a694644d75ac473fcb307b96025a2d5026c3e68e440be1af"
+          },
+          {
+            "path": "pcc/frontends/cpp/exceptions.py",
+            "sha256": "30e46bc41ee7223ec9a9b1a2fb5a731a2303d088f3a1abb8bae9982bb60a8373"
           }
         ]
       }
@@ -5710,7 +6224,8 @@
         "cpp.unsupported.atomic-objects",
         "cpp.unsupported.builtin-overflow",
         "cpp.unsupported.const-cast",
-        "cpp.unsupported.trivially-copyable-query"
+        "cpp.unsupported.initialization-query",
+        "cpp.unsupported.type-query"
       ],
       "evidence": []
     },
@@ -7263,11 +7778,19 @@
         }
       },
       {
-        "code": "cpp.unsupported.trivially-copyable-query",
+        "code": "cpp.unsupported.initialization-query",
+        "feature_id": "cpp.expression-gaps",
+        "source": {
+          "path": "pcc/frontends/cpp/initialization_queries.py",
+          "sha256": "e3e989071245a0e81db07dd172199ad76cc3f177ad82572b6932331d6894e245"
+        }
+      },
+      {
+        "code": "cpp.unsupported.type-query",
         "feature_id": "cpp.expression-gaps",
         "source": {
           "path": "pcc/frontends/cpp/type_traits_queries.py",
-          "sha256": "bb3538e254ea4aeaf8d80ca185e67924460a4430b18887604a3570b73cabfa19"
+          "sha256": "505d6284d18670a73bf50acdea906f8e45ac31c1a0d45b0bb9279af82d0a108c"
         }
       },
       {
@@ -7276,6 +7799,14 @@
         "source": {
           "path": "pcc/frontends/cpp/variadic_templates.py",
           "sha256": "66c0a4e2e43fb0c0fd04f21a4f08ee48cd92d1f257b8ea7544940159b7582bfd"
+        }
+      },
+      {
+        "code": "cpp.unsupported.nan-payload",
+        "feature_id": "cpp.standard-library.numeric-limits",
+        "source": {
+          "path": "pcc/frontends/cpp/builtins.py",
+          "sha256": "4ec8256e35046c19d7de33a2afe8037b58caa9978dbf241b49ed069d1ba28f3a"
         }
       }
     ],

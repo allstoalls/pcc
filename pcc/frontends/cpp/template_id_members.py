@@ -16,7 +16,7 @@ rejects dependent template-ids.
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
-from pcc.frontends.cpp.types import unqualified
+from pcc.frontends.cpp.types import is_enum_type, unqualified
 
 
 def member_expression(parser, symbol, coord):
@@ -161,6 +161,17 @@ def names_member_type(owner, name, coord):
     from pcc.frontends.cpp.inheritance import find_member
     symbol, _declaring = find_member(owner, name)
     return symbol is not None and symbol.kind == 'type'
+
+
+def names_member(owner, name, coord):
+    """Whether lookup finds a member `name`, of any kind and access, in `owner`."""
+    if is_enum_type(owner):
+        return name in owner.scope.names
+    if not is_class_type(owner):
+        return False
+    require_complete(owner, coord)
+    from pcc.frontends.cpp.inheritance import find_member
+    return find_member(owner, name)[0] is not None
 
 
 def select_member_type(owner, name, scope, coord):

@@ -26,6 +26,7 @@ def test_direct_phi_still_rejects_an_unrelated_live_nonpredecessor(monkeypatch):
         verify_parsed_module(module.direct_indexed_module())
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))  # runs a Mach-O program
 @pytest.mark.parametrize("condition", [False, True])
 def test_folded_conditional_edge_is_removed_from_a_live_join_phi(tmp_path, monkeypatch, condition):
     import subprocess

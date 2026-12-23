@@ -9,11 +9,12 @@ linkage contract before emission. Constructors that the class does not define
 belong to implicit_members.py and default_constructors.py.
 """
 
+from pcc.frontends.cpp.array_references import argument_types
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.declarators import DeclaratorParser, QualifiedName, parse_qualified_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.inline_methods import own_definition, static_definitions
+from pcc.frontends.cpp.inline_methods import define_outside, own_definition, static_definitions
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
@@ -84,7 +85,7 @@ def declare_constructor(definition, signature, coord, *, explicit, constexpr, ex
     return symbol
 
 
-def parse_constructor(parser, definition=None, *, explicit=False, constexpr=False):
+def parse_constructor(parser, definition=None, *, explicit=False, constexpr=False, inline=False):
     parent = parser.scope
     outside = definition is None
     name = parse_qualified_name(parser.cursor, parser._identifier)
@@ -200,6 +201,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         symbol.constructor_defaulted = defaulted
         symbol.constructor_defaulted_on_first_declaration = defaulted
         symbol.c_name = _complete_name(owner, signature)
+        symbol.explicit_inline = inline
         group.overloads.append(symbol)
     from pcc.frontends.cpp.default_arguments import merge
     merge(parser, symbol, default_arguments, definition.scope)
@@ -230,6 +232,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     if not outside:
         parser._expect(";")
         return declaration
+    define_outside(parser, symbol, declaration, inline, name.coord)
     return bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, name.coord)
 
 
@@ -744,7 +747,7 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
         selected, arguments = select(dtype, group, arguments, parser.types, coord)
     else:
         selected = resolve_overload(group,
-                                    [arg.dtype for arg in arguments], parser.types, coord,
+                                    argument_types(arguments), parser.types, coord,
                                     [arg.null_pointer for arg in arguments],
                                     [arg.lvalue or arg.assignment_result for arg in arguments],
                                     user_conversions=direct_list or not copy_initialization)

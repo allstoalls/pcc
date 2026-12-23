@@ -12,7 +12,7 @@ from copy import deepcopy
 
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
 from pcc.frontends.cpp.declarators import _scope_separator
-from pcc.frontends.cpp.sema import Scope, declaration_serial
+from pcc.frontends.cpp.sema import Scope, retained_serial
 from pcc.frontends.cpp.types import ReferenceType, unqualified
 
 
@@ -77,7 +77,7 @@ def collect(parser, dtype):
     record = DefaultArgument(tokens, dtype, scope, tuple(scope.names.values()), token.coord)
     if signature is not None:
         record.template_parameters, record.scope = signature
-        record.serial = declaration_serial()
+        record.serial = retained_serial(scope)
     elif scope.parent.kind != 'class':
         # This also precedes introduction of the function's own declarator name.
         bind(parser, record)
@@ -161,8 +161,8 @@ def merge(parser, symbol, records, scope):
         merged[index] = record
         record.function = symbol
     seen = False
-    for record in merged:
-        if record is None and seen:
+    for index, record in enumerate(merged):
+        if record is None and seen and index not in symbol.pack_elements:
             raise CppDiagnostic('cpp.default-argument-trailing',
                                 'a parameter after a default argument requires a default', symbol.coord)
         if record is not None:

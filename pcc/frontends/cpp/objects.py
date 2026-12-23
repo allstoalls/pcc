@@ -9,9 +9,9 @@ scalars, or an array of either, takes explicit braces, which can complete its
 bound. dynamic_initialization.py owns a value that is proven not to be constant.
 Pure C++-linkage extern declarations of complete ordinary classes and external
 array declarations without initializers create no storage.
-Internal constinit thread_local definitions use a constant template
-with no dynamic initialization or thread-exit cleanup. Other TLS, inline
-objects, block extern/static and dependent declarations stay explicit gaps.
+Internal thread_local definitions of scalars, and constinit ones of classes, use a
+constant template with no dynamic initialization or thread-exit cleanup. Other TLS,
+inline objects, block extern/static and dependent declarations stay explicit gaps.
 
 Rules: N4659 [basic.def], [basic.link], [basic.start.static], [dcl.init].
 ABI: https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling
@@ -142,11 +142,11 @@ def static_array_initializer(parser, dtype, coord, element=None):
 def braced_clauses(parser, owner, coord):
     """`= {...}`, `{...}` or `= T{...}` as the list that initializes the class `owner`."""
     from pcc.frontends.cpp.initializers import parse_initializer_list
-    from pcc.frontends.cpp.variadic_templates import constant_call, constant_call_ahead
+    from pcc.frontends.cpp.constant_calls import returned_list, returns_list_ahead
     parser._accept("=")
     if parser._peek().value == "{":
         return parse_initializer_list(parser)
-    expression = constant_call(parser) if constant_call_ahead(parser) else parser._expression()
+    expression = returned_list(parser) if returns_list_ahead(parser) else parser._expression()
     if unqualified(expression.dtype) is not owner or expression.list_value is None:
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                             "this initializer of a static class object is not implemented", coord)
@@ -341,38 +341,63 @@ def _constant_class_initializer(parser, owner, coord):
     return c_ast.InitList(values, coord)
 
 
-def parse_constinit_thread_local(parser):
-    """[dcl.constinit] and [basic.stc.thread] for internal namespace definitions.
+_THREAD_SPECIFIERS = ("constinit", "static", "thread_local")
+
+
+def thread_local_ahead(parser):
+    """Whether `thread_local` is among the specifiers that start this declaration."""
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    while tokens[index].value in _THREAD_SPECIFIERS:
+        if tokens[index].value == "thread_local":
+            return True
+        index += 1
+    return False
+
+
+def parse_thread_local(parser):
+    """[basic.stc.thread], [dcl.constinit]: a definition with internal linkage in a namespace.
 
     Other TUs may require an ABI-specific initialization wrapper for a TLS
     name. Only admit internal definitions with constant data and no exit
     action, and keep thread duration distinct from ordinary static storage.
+    Without an initializer a scalar is zero ([basic.start.static]/2).
     """
-    first = parser.cursor.take()
-    parser._expect("thread_local" if first.value == "constinit" else "constinit")
-    if not parser.scope.internal_linkage or parser.language_linkage == "C":
+    first, specifiers = parser._peek(), set()
+    while parser._peek().value in _THREAD_SPECIFIERS:
+        specifier = parser.cursor.take()
+        if specifier.value in specifiers:
+            raise CppDiagnostic("cpp.duplicate-specifier", "duplicate " + specifier.value, specifier.coord)
+        specifiers.add(specifier.value)
+    if not (parser.scope.internal_linkage or "static" in specifiers) or parser.language_linkage == "C":
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "constinit thread_local requires an internal namespace", first.coord)
+                            "a thread_local object requires internal linkage", first.coord)
     dtype = parser._type(check_lowering=False)
     name, dtype = parser._declarator(dtype)
     coord = name.coord
     if is_class_type(dtype):
         require_complete(dtype, coord)
-    elif not parser.types.integral(dtype):
+        if "constinit" not in specifiers:
+            raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                                "a thread_local class object requires constinit", coord)
+    elif array_type(dtype):
         raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
-                            "thread storage needs an integral or constant class initializer", coord)
+                            "a thread_local array is not implemented", coord)
+    else:
+        parser._check_object_type(dtype, coord)
     symbol = Symbol(name.value, "value", coord, dtype=dtype)
     symbol.thread_local = True
     symbol.requested_language_linkage = parser.language_linkage
-    parser.scope.declare_namespace_object(symbol, True)
+    parser.scope.declare_namespace_object(symbol, True, "static" if "static" in specifiers else None)
     declaration = parser._decl(symbol.c_name, dtype, coord)
     symbol.object_declaration = declaration
     parser.namespace_objects.append(symbol)
-    if parser._peek().value != "=":
-        raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
-                            "constinit thread_local requires an explicit initializer", coord)
     if is_class_type(dtype):
+        if parser._peek().value != "=":
+            raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
+                                "a thread_local class object requires an explicit initializer", coord)
         declaration.init = _constant_class_initializer(parser, unqualified(dtype), coord)
+    elif parser._peek().value == ";":
+        declaration.init = zero_initializer(parser, dtype, coord)
     else:
         declaration.init, _ = static_initializer(parser, dtype, coord)
     parser._expect(";")

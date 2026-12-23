@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import subprocess
 import textwrap
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -124,7 +125,7 @@ def test_object_cells_use_side_words_and_foreign_keys_use_the_hash(
     source = tmp_path / "side_slots.c"
     output = tmp_path / "side_slots"
     source.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    built = subprocess.run(
+    built = run_c_build(
         [os.environ.get("CC", "cc"), "-std=c11", "-pthread",
          f"-I{RUNTIME_DIR / 'include'}", f"-I{RUNTIME_DIR / 'src'}",
          str(source), str(pcc_runtime_archive), "-lm", "-o", str(output)],

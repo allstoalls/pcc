@@ -29,6 +29,46 @@ def own_definition(symbol):
         symbol.definition_linkage = 'external_odr'
 
 
+def define_outside(parser, symbol, declaration, inline, coord):
+    """Give an out-of-class definition the linkage of an inline function if it is one.
+
+    [class.mfct]/1, [dcl.inline]: `inline` stands in the class, at the definition
+    or at both. Each unit that uses such a function has its own weak definition.
+    Call this before the body is bound: its static objects follow the linkage.
+    """
+    if not (inline or symbol.explicit_inline) or symbol.internal_linkage:
+        return
+    if getattr(symbol, 'method_virtual', False):
+        raise CppDiagnostic('cpp.unsupported.inline-declarations',
+                            'an inline definition of a virtual function after its class is not implemented', coord)
+    from pcc.backend.definition_linkage import supports_external_odr_function_definitions
+    if not supports_external_odr_function_definitions(parser.types.target_triple):
+        raise CppDiagnostic('cpp.unsupported.inline-declarations',
+                            'external inline functions require external-ODR definition linkage', coord)
+    symbol.explicit_inline = True
+    symbol.definition_linkage = declaration.definition_linkage = 'external_odr'
+
+
+def parse_special_definition(parser):
+    """`inline` and the definition of a destructor, conversion function or constructor after its class.
+
+    Returns (whether one stands here, its declaration).
+    """
+    from pcc.frontends.cpp.constructors import constructor_ahead, parse_constructor
+    from pcc.frontends.cpp.conversion_functions import definition_ahead, parse_definition
+    from pcc.frontends.cpp.destructors import destructor_ahead, parse_destructor
+    start = parser.cursor.position
+    inline = parser._accept('inline') is not None
+    if inline:
+        parser._inert_attributes()
+    for ahead, parse in ((destructor_ahead, parse_destructor), (definition_ahead, parse_definition),
+                         (constructor_ahead, parse_constructor)):
+        if ahead(parser):
+            return True, parse(parser, inline=inline)
+    parser.cursor.position = start
+    return False, None
+
+
 class DeferredMethod:
     def __init__(self, symbol, result_type, parameter_scope, parameter_symbols, declaration,
                  this, tokens, coord):

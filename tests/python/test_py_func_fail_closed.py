@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from pcc.runtime.py.py_abi_constants import PY_TYPE_FUNC, PY_TYPE_INT, PY_TYPE_NONE, PY_TYPE_TUPLE
+from tests.owned_c_execution import run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -224,7 +225,7 @@ def _compile_and_run(tmp_path: Path, archive: Path) -> subprocess.CompletedProce
     if sys.platform.startswith("linux"):
         command.append("-ldl")
     command.extend(["-o", str(exe)])
-    built = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    built = run_c_build(command, capture_output=True, text=True, timeout=30)
     assert built.returncode == 0, built.stdout + built.stderr
     return subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
 

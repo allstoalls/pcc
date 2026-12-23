@@ -404,6 +404,8 @@ def explicit_destructor(parser, expression, operator):
         # [class.dtor]/14: an unqualified explicit call invokes the final overrider.
         from pcc.frontends.cpp.virtual_functions import callee
         function = callee(destructor, c_ast.ID(saved, coord), coord)
+        if parser.unevaluated_depth and destructor.nonthrowing:
+            parser.nonthrowing_entries.append(function)
     effect = (c_ast.FuncCall(function, c_ast.ExprList([pointer], coord), coord)
               if destructor is not None else _cast(parser, c_ast.ID(saved, coord), 'void', coord))
     node = c_ast.StmtExpr(c_ast.Compound([temporary, effect], coord), coord)

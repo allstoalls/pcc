@@ -109,7 +109,8 @@ def has_inline_definitions(parser):
 
 def _constant_object(parser, symbol, declarations):
     """[dcl.constexpr]/1, [class.static.data]/3: a constexpr member is inline, so each unit can define it."""
-    if getattr(symbol, "constexpr_member", False) is False or symbol.constant_node is not None or (
+    if not (getattr(symbol, "constexpr_member", False) or getattr(symbol, "constexpr_variable", False)) or (
+            symbol.constant_node is not None) or (
             not has_inline_definitions(parser) or symbol.constant_fact.status == floating_constants.FLOATING):
         return False
     if symbol.object_declaration is None:

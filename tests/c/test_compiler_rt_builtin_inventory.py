@@ -11,6 +11,7 @@ from pcc.backend.self_backend_targets import classify_self_backend_target_triple
 from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
 from pcc.frontends.python.pipeline_targets import host_target_triple
 from tests.c_testsuite_cases import _host_cc, subprocess_env
+from tests.owned_c_execution import run_assembler
 
 
 _MASK64 = (1 << 64) - 1
@@ -195,8 +196,14 @@ def test_self_backend_i64_divmod_matches_compiler_rt_rows(tmp_path: Path) -> Non
     asm_path.write_text(
         emit_self_asm(_division_ir(_HOST_TRIPLE)), encoding="utf-8"
     )
+    obj_path = asm_path.with_suffix(".o")
+    assembled = run_assembler(
+        [_host_cc(), "-c", str(asm_path), "-o", str(obj_path)],
+        env=subprocess_env(), capture_output=True, text=True, timeout=30,
+    )
+    assert assembled.returncode == 0, assembled.stderr
     compiled = subprocess.run(
-        [_host_cc(), str(asm_path), "-o", str(exe_path)],
+        [_host_cc(), str(obj_path), "-o", str(exe_path)],
         env=subprocess_env(),
         capture_output=True,
         text=True,

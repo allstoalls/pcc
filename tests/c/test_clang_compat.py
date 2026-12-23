@@ -512,8 +512,13 @@ def test_alignof_extension_uses_alignment_not_size():
                 return 1;
             if (__alignof__(double) != 8)
                 return 2;
+#ifdef __linux__
+            if (__alignof__(long double) != 16)
+                return 3;
+#else
             if (__alignof__(long double) != 8)
                 return 3;
+#endif
             if (__alignof__(void (*)()) != 8)
                 return 4;
             return 0;
@@ -584,6 +589,7 @@ def test_floating_increment_and_decrement_lower_with_fadd_fsub():
     ), f"floating inc/dec compat failed:\n{result.stdout}\n{result.stderr}"
 
 
+@pytest.mark.pcc_gate(platforms=("darwin", "win32"))  # where a va_list is a char pointer
 def test_builtin_va_arg_gnu_syntax_parses_and_runs():
     source = r"""
         typedef char *__builtin_va_list;
@@ -610,6 +616,7 @@ def test_builtin_va_arg_gnu_syntax_parses_and_runs():
     ), f"builtin va_arg GNU syntax failed:\n{result.stdout}\n{result.stderr}"
 
 
+@pytest.mark.pcc_gate(platforms=("darwin", "win32"))  # where a va_list is a char pointer
 def test_builtin_va_arg_lowered_shape_parses_and_runs():
     source = r"""
         typedef char *__builtin_va_list;

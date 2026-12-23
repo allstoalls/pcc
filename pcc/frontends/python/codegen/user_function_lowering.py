@@ -7,7 +7,7 @@ import sys
 from typing import Optional
 
 from pcc.ir.compat import ir
-from pcc.ir.optimization.inline import SAFEPOINT_POLL_LOAD_ORDERING
+from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYTUPLEOBJECT_ITEMS_OFFSET
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_call_effects import (

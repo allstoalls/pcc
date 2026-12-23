@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from tests.peak_memory import run_with_peak_memory
 
 
 _PROGRAM = """\
@@ -135,18 +136,9 @@ def test_hasattr_probe_releases_fabricated_attributes(tmp_path):
     exe = _build(tmp_path, _LEAK_PROGRAM)
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    run = subprocess.run(
-        ["/usr/bin/time", "-l", str(exe)],
-        text=True, capture_output=True, timeout=120, env=env,
-    )
+    run, max_rss = run_with_peak_memory(exe, timeout=120, env=env)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == "4000000", run.stdout
-    max_rss = 0
-    for line in run.stderr.splitlines():
-        parts = line.strip().split()
-        if len(parts) >= 2 and parts[1] == "maximum" and parts[0].isdigit():
-            max_rss = int(parts[0])
-    assert max_rss > 0, run.stderr
     assert max_rss < 160 * 1024 * 1024, (
         f"hasattr probe leaked: max RSS {max_rss / 1e6:.0f}MB"
     )
@@ -210,18 +202,9 @@ def test_getattr_pop_fabrication_result_is_released(tmp_path):
     exe = _build(tmp_path, _GETATTR_POP_FABRICATION_PROGRAM)
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    run = subprocess.run(
-        ["/usr/bin/time", "-l", str(exe)],
-        text=True, capture_output=True, timeout=120, env=env,
-    )
+    run, max_rss = run_with_peak_memory(exe, timeout=120, env=env)
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == "done 4000000", run.stdout
-    max_rss = 0
-    for line in run.stderr.splitlines():
-        parts = line.strip().split()
-        if len(parts) >= 2 and parts[1] == "maximum" and parts[0].isdigit():
-            max_rss = int(parts[0])
-    assert max_rss > 0, run.stderr
     assert max_rss < 160 * 1024 * 1024, (
         f"getattr pop fabrication leaked: max RSS {max_rss / 1e6:.0f}MB"
     )

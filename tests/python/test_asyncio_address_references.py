@@ -8,6 +8,7 @@ import os
 import subprocess
 
 import pytest
+from tests.owned_c_execution import run_c_build
 
 
 PROBE = r"""
@@ -73,7 +74,7 @@ int main(void) {
 def test_socket_address_strings_have_one_owner(tmp_path, pcc_runtime_archive):
     source, binary = tmp_path / "address.c", tmp_path / "address"
     source.write_text(PROBE)
-    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-D_DEFAULT_SOURCE", "-D_DARWIN_C_SOURCE",
+    run_c_build([os.environ.get("CC", "cc"), "-std=c11", "-D_DEFAULT_SOURCE", "-D_DARWIN_C_SOURCE",
                     str(source), str(pcc_runtime_archive), "-lm", "-o", str(binary)], check=True, timeout=60)
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", "")

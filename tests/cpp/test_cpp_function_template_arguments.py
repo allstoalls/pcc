@@ -153,6 +153,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'template<class T> void v(T){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v<int>>(); }',
     'int g(int x)noexcept{return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<g>(1)-2; }',
     'int g(int x){return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<g>(1)-2+h<&g>(2)-3; }',
     'int g(int x){return x+1;} template<int f(int)> int h(int x){return (f)(x);} int main(){ return h<g>(1)-2; }',
@@ -217,9 +218,8 @@ GAPS = (
     ('template<int (&p)(int)> int h(){return p(1);} int x(int a){return a-1;} int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int (*)(int)> int h(){return 0;} int x(int a){return a-1;} int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int (*f)(int), int (*k)(int)=f> static int h(int x){return k(x);} int g(int x){return x;} int main(){ return h<g>(0); }', 'cpp.unsupported.template-default-arguments'),
-    ('template<class T> void v(T){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v<int>>(); }', 'cpp.unsupported.syntax'),
-    ('template<class T> void v(T){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v>(); }', 'cpp.unsupported.syntax'),
-    ('template<class T> void v(T){} template<class T> void v(T*){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v<int>>(); }', 'cpp.unsupported.syntax'),
+    ('template<class T> void v(T){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v>(); }', 'cpp.unsupported.non-type-template-parameters'),
+    ('template<class T> void v(T){} template<class T> void v(T*){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v<int>>(); }', 'cpp.unsupported.template-id-values'),
     ('template<void (*f)(int[2])> static int h(){ int a[2]={1,2}; f(a); return a[1];} void g(int *p){p[1]=0;} int main(){ return h<g>(); }', 'cpp.unsupported.arrays-or-lambdas'),
     ('template<class T,class U> static U f(T x){return x;} template<int (*g)(int)> static int h(int x){return g(x);} int main(){ return h<f<int>>(0); }', 'cpp.unsupported.template-id-values'),
     ('template<class T,class U=long> static U f(T x){return x;} int main(){ long (*p)(int)=f<int>; return p(0); }', 'cpp.unsupported.template-id-values'),

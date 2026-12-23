@@ -7,11 +7,11 @@ specialization parses them as an ordinary class whose template parameters are
 declared as the argument types and constants. It owns the forms that the
 Pattern lane has no rules for: operators other than `[]` and `=`, member
 templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
-deleted members, template-ids with an expression over the parameters,
-members with reference parameters, bodies with `try` or `throw`, subobjects
-whose type is a class template-id, uses of alias templates, non-type
-parameters of enumeration type, and partial or explicit specializations with
-storage or member functions.
+deleted members, defaulted destructors, template-ids with an expression over
+the parameters, members with reference parameters, bodies with `try` or
+`throw`, subobjects whose type is a class template-id, uses of alias
+templates, non-type parameters of enumeration type, and partial or explicit
+specializations with storage or member functions.
 
 [temp.inst]/2: completing a class instantiates its member declarations. A
 member function body is bound when a use requests it, as for the Pattern lane.
@@ -167,14 +167,37 @@ def _reference_parameter_ahead(tokens, index, name):
     return parameters[:2] != [name, "&"] or "," in parameters or tokens[end + 1].value != ";"
 
 
-def _deleted_ahead(tokens, index):
+def _deleted_ahead(tokens, index, defaulted=False):
     clause = _parameters_ahead(tokens, index)
     if clause is None:
         return False
     index = clause[1]
     while tokens[index].value not in (";", "{", "=") and tokens[index].kind != "EOF":
         index += 1
-    return tokens[index].value == "=" and tokens[index + 1].value == "delete"
+    return tokens[index].value == "=" and tokens[index + 1].value == ("default" if defaulted else "delete")
+
+
+def _exception_specification_ahead(tokens, index, name):
+    """Whether the member at `index` has one that no typed Pattern has.
+
+    A constructor and a destructor can have one there that does not depend on a parameter.
+    """
+    clause = _parameters_ahead(tokens, index)
+    if clause is None:
+        return False
+    special, index = tokens[clause[0] - 2].value == name, clause[1]
+    while tokens[index].value not in (";", "{", "=", ":") and tokens[index].kind != "EOF":
+        if tokens[index].value == "noexcept" and (not special or tokens[index + 1].value == "("
+                                                  and tokens[index + 3].value != ")"):
+            return True
+        index += 1
+    return False
+
+
+def _defaulted_destructor_ahead(tokens, index):
+    while tokens[index].value in ("virtual", "inline"):
+        index += 1
+    return tokens[index].value == "~" and _deleted_ahead(tokens, index, defaulted=True)
 
 
 def _function_ahead(tokens, index):
@@ -182,6 +205,15 @@ def _function_ahead(tokens, index):
     while tokens[index].value not in ("(", "=", "{", ";"):
         index += 1
     return tokens[index].value == "("
+
+
+def _alias_needs_binding(tokens, index, partial):
+    """Whether the member alias at `index` names a type that has no typed Pattern."""
+    while tokens[index].value != ";" and tokens[index].kind != "EOF":
+        if tokens[index].value in ("&", "&&", "*", "__underlying_type") or partial and tokens[index].value == "typename":
+            return True
+        index += 1
+    return False
 
 
 def _handles_exceptions(tokens, index):
@@ -215,7 +247,8 @@ def belongs(parser, pattern, partial):
         end += 1
     for at in range(index, end - 1):
         named = named_symbol(parser, at) if tokens[at + 1].value == "<" else None
-        if named is not None and named.kind == "alias-template":
+        if named is not None and (named.kind == "alias-template"
+                                  or getattr(named, "retained_variable", None) is not None):
             return True
     from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
@@ -229,11 +262,16 @@ def belongs(parser, pattern, partial):
             return True
         if "constexpr" in (value, following) and _function_ahead(tokens, start):
             return True
+        if value == "using" and _alias_needs_binding(tokens, start, partial):
+            return True
         if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
         if _class_result_ahead(parser, tokens, start):
             return True
-        if _deleted_ahead(tokens, start) or _reference_parameter_ahead(tokens, start, pattern.name):
+        if _exception_specification_ahead(tokens, start, pattern.name):
+            return True
+        if (_deleted_ahead(tokens, start) or _defaulted_destructor_ahead(tokens, start)
+                or _reference_parameter_ahead(tokens, start, pattern.name)):
             return True
         if partial and value not in ("using", "enum"):
             return True
@@ -404,7 +442,8 @@ class DeferredMember:
 # Parser state that belongs to the declaration being parsed, and its value
 # where a separately bound definition starts. Lists are created afresh.
 _CONTEXT = (
-    ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False),
+    ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False), ("pack_variant", None),
+    ("partial_variant", None),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
     ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),
@@ -514,9 +553,8 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     """Complete the specialization `dtype` from the tokens of its definition."""
     from pcc.frontends.cpp.classes import _parse_class_definition, project_class_declarations
     from pcc.frontends.cpp.parser import CppToken
-    from pcc.frontends.cpp.variadic_templates import declare_pack
+    from pcc.frontends.cpp.variadic_templates import bind_pack
     parameters = parameter_scope(pattern.scope, pattern.parameters, arguments)
-    declare_pack(parameters, pattern, arguments)
     scope = Scope(parameters)
     # [temp.local]/1: the injected-class-name, which also names the template.
     injected = scope.declare(Symbol(pattern.name, "type", pattern.coord, dtype=dtype))
@@ -525,7 +563,8 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     dtype.declaration_symbol = injected
     dtype.instantiation = Instantiation(dtype, pattern, parameters)
     parser.retained_class_records = True
-    saved = enter(parser, pattern.retained_body, scope, parameters, pattern.definition_serial)
+    tokens = bind_pack(parser, parameters, pattern, arguments, pattern.retained_body, pattern.definition_serial, "class")
+    saved = enter(parser, tokens, scope, parameters, pattern.definition_serial)
     try:
         declaration = _parse_class_definition(
             parser, CppToken(pattern.class_key, pattern.class_key, pattern.coord), dtype)

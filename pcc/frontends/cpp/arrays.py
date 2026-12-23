@@ -52,15 +52,23 @@ def make_array_type(element, bound_expression, types, coord, allow_class_element
     return ArrayType(element, fact.value)
 
 
+def bound_parameter(bound, types):
+    """The ArrayBoundParameter of a bound that is one integral template parameter `N`, or None."""
+    from pcc.frontends.cpp.templates import ArrayBoundParameter, Pattern, ValueParameter
+    node = bound.node
+    parameter = node.value if isinstance(node, Pattern) and node.kind == "template-value" else None
+    if not isinstance(parameter, ValueParameter) or not types.integral(parameter.dtype):
+        return None
+    return ArrayBoundParameter(parameter, types.width(parameter.dtype), types.unsigned(parameter.dtype))
+
+
 def array_type_argument(parser, dtype, partial_pattern):
     """The array type-id `T[]`, `T[4]` or, in a partial specialization, `T[N]`.
 
     It names a type and creates no object, so a class element needs neither
     completeness nor lifetime rules here.
     """
-    from pcc.frontends.cpp.templates import (
-        ArrayBoundParameter, Pattern, TypeParameter, ValueParameter, dependent, value_dependent,
-    )
+    from pcc.frontends.cpp.templates import TypeParameter, dependent, value_dependent
     bounds = []
     while parser._peek().value == "[":
         coord = parser.cursor.take().coord
@@ -77,13 +85,11 @@ def array_type_argument(parser, dtype, partial_pattern):
             else:
                 dtype = make_array_type(dtype, bound, parser.types, coord, PARAMETER)
             continue
-        node = bound.node
-        parameter = node.value if isinstance(node, Pattern) and node.kind == "template-value" else None
-        if not partial_pattern or not isinstance(parameter, ValueParameter) or not parser.types.integral(parameter.dtype):
+        parameter = bound_parameter(bound, parser.types) if partial_pattern else None
+        if parameter is None:
             raise CppDiagnostic("cpp.unsupported.template-type-arguments",
                                 "this dependent array bound is not implemented in a template argument", coord)
-        dtype = ArrayType(dtype, ArrayBoundParameter(
-            parameter, parser.types.width(parameter.dtype), parser.types.unsigned(parameter.dtype)))
+        dtype = ArrayType(dtype, parameter)
     return dtype
 
 

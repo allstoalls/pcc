@@ -13,6 +13,7 @@ Explicit gaps: lists of such elements that outlive their full-expression,
 aggregates whose subaggregates have no braces of their own as arguments,
 arrays by reference, and templates that bind their body once.
 """
+from pcc.frontends.cpp.array_references import argument_types
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -212,7 +213,7 @@ def listed_again(arguments, coord):
 
 
 def _resolve(group, arguments, types, coord):
-    return resolve_overload(group, [item.dtype for item in arguments], types, coord,
+    return resolve_overload(group, argument_types(arguments), types, coord,
                             [item.null_pointer for item in arguments],
                             [item.lvalue or item.assignment_result for item in arguments])
 

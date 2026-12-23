@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.pipeline_targets import host_target_triple
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -97,7 +98,7 @@ def _build_object(tmp_path: Path, emitter: str) -> Path:
             encoding="utf-8",
         )
     obj = tmp_path / ("freestanding_gc_index_table_" + emitter + ".o")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -497,7 +498,7 @@ def _build_and_run_harness(
     harness = tmp_path / (name + ".c")
     executable = tmp_path / name
     harness.write_text(_harness_source(), encoding="utf-8")
-    build = subprocess.run(
+    build = (subprocess.run if standalone else run_c_build)(
         [
             "clang",
             "-std=c11",

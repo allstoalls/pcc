@@ -105,5 +105,5 @@ def test_cli_keeps_reference_link_arguments_explicit(tmp_path, monkeypatch, mode
     source.write_text('print(42)\n')
     assert main(['--backend', 'self', '--link-arg', 'foreign.o', '--link-arg=-lm',
                  str(source), '-o', str(tmp_path / 'output')]) == 0
-    assert calls[0]['object_inputs'] == objects
+    assert list(calls[0]['object_inputs']) == objects
     assert calls[0]['link_args'] == link_args

@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.peak_memory import run_with_peak_memory
 
 LIMIT = 90 * 1024 * 1024
 
@@ -80,17 +81,8 @@ def _max_rss_of(tmp_path: Path, name: str, source: str) -> tuple[int, str]:
         text=True, capture_output=True, timeout=420, env=env,
     )
     assert build.returncode == 0, build.stderr
-    run = subprocess.run(
-        ["/usr/bin/time", "-l", str(exe)],
-        text=True, capture_output=True, timeout=120, env=env,
-    )
+    run, max_rss = run_with_peak_memory(exe, timeout=120, env=env)
     assert run.returncode == 0, run.stderr
-    max_rss = 0
-    for line in run.stderr.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and "maximum resident set size" in line:
-            max_rss = int(parts[0])
-    assert max_rss > 0, run.stderr
     return max_rss, run.stdout.strip()
 
 

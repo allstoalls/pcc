@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import C_SYMBOL_PREFIX, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +34,7 @@ def _compile_platform_ir(tmp_path: Path, target: str | None = None) -> Path:
 def _build_platform_object(tmp_path: Path) -> Path:
     llvm_ir = _compile_platform_ir(tmp_path)
     obj = tmp_path / "freestanding_platform_io.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -50,7 +51,7 @@ def _build_platform_self_object(tmp_path: Path) -> Path:
     asm = tmp_path / "freestanding_platform_io.s"
     obj = tmp_path / "freestanding_platform_io_self.o"
     asm.write_text(emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -115,7 +116,7 @@ def test_platform_io_object_has_only_named_darwin_boundary(tmp_path):
     )
     assert symbols.returncode == 0, symbols.stdout + symbols.stderr
     for symbol in PLATFORM_SYMBOLS:
-        assert "_" + symbol in symbols.stdout
+        assert C_SYMBOL_PREFIX + symbol in symbols.stdout
     undefined = subprocess.run(
         ["nm", "-u", str(obj)],
         capture_output=True,
@@ -124,11 +125,11 @@ def test_platform_io_object_has_only_named_darwin_boundary(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {
+        assert set(undefined.stdout.split()) - {"U"} == {
             "___error", "_close", "_ftruncate", "_getpid", "_pwrite", "_read", "_write",
         }
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
         assert undefined.stdout.strip() == ""
     _run_platform_harness(tmp_path, "platform_io_llvm", obj)
 
@@ -192,8 +193,10 @@ def test_default_runtime_routes_sys_write_and_getpid_through_platform_object(
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
+    # A Linux executable has no symbol table; its runtime archive does.
+    defining = executable if sys.platform == "darwin" else pcc_runtime_archive
     symbols = subprocess.run(
-        ["nm", "-g", str(executable)],
+        ["nm", "-g", str(defining)],
         capture_output=True,
         text=True,
         timeout=30,

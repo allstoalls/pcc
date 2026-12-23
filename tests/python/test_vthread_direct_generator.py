@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import re
+from tests.owned_c_execution import run_c_build
 
 
 def test_direct_generator_spawn_omits_only_its_redundant_continuation(tmp_path, monkeypatch):
@@ -92,7 +93,7 @@ int main(void) {
 }
 ''')
     executable = tmp_path / "direct_generator"
-    built = subprocess.run(["clang", "-I" + str(root / "pcc/runtime/include"),
+    built = run_c_build(["clang", "-I" + str(root / "pcc/runtime/include"),
         str(source), str(archive), "-pthread", "-o", str(executable)],
         capture_output=True, text=True, timeout=30)
     assert built.returncode == 0, built.stdout + built.stderr

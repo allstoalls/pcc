@@ -5,6 +5,7 @@ import os
 import subprocess
 import textwrap
 from pathlib import Path
+from tests.owned_c_execution import run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -160,7 +161,7 @@ def _link_descriptor_harness(tmp_path: Path, archive: Path, name: str) -> Path:
     source = tmp_path / (name + ".c")
     executable = tmp_path / name
     source.write_text(_descriptor_harness(), encoding="utf-8")
-    result = subprocess.run(
+    result = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",

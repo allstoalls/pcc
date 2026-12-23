@@ -3,9 +3,8 @@
 One declaration-bound Pattern, one shared InstanceRegistry specialization per
 concrete type argument tuple, one real readonly ODR object if evaluated. A
 target without weak data uses the value only and rejects the address.
-Explicit inline is required in this initial slice; other storage, partial
-specializations, non-type parameters and defaults remain explicit gaps. Static
-variable templates are those of retained_variable_templates.py.
+The template says `inline`, and each parameter is a type without a default. The
+others are those of retained_variable_templates.py.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, converted_fact
@@ -72,8 +71,12 @@ def mangle_variable(origin, arguments):
                      for i in range(len(path)) if path[:i + 1] != ("std",)]
     substitutions.append(("variable-template-prefix", origin))
     from pcc.frontends.cpp.template_abi import mangle_function_arguments
+    fixed = len(origin.template_parameters)
+    variadic = getattr(getattr(origin, "retained_variable", None), "variadic", False)
     name = (str(len(origin.name)) + origin.name + "I"
-            + mangle_function_arguments(origin.template_parameters, arguments, substitutions) + "E")
+            + mangle_function_arguments(origin.template_parameters, arguments, substitutions,
+                                        pack=(fixed, len(arguments) - fixed, None) if variadic else None,
+                                        overloadable=False) + "E")
     if path == ("std",):
         name = "St" + name
     elif path:
@@ -82,11 +85,20 @@ def mangle_variable(origin, arguments):
     return "_Z" + name
 
 
+def explicit_arguments(parser, origin):
+    """The `<...>` after the name of a variable template."""
+    pattern = getattr(origin, "retained_variable", None)
+    variadic = pattern is not None and pattern.variadic
+    return parser._explicit_template_arguments(
+        allow_class_types=True, class_argument=True, class_parameters=origin.template_parameters,
+        type_pack=variadic and pattern.pack_type is None, value_pack=variadic and pattern.pack_type is not None)
+
+
 def parse_use(parser, origin, coord):
     from pcc.frontends.cpp.parser import Expression
     if parser._peek().value != "<":
         unsupported(coord, "a variable template requires explicit type arguments")
-    explicit = parser._explicit_template_arguments(allow_class_types=True)
+    explicit = explicit_arguments(parser, origin)
     if len(explicit) != len(origin.template_parameters) or any(a.kind != "type" for a in explicit):
         raise CppDiagnostic("cpp.template-argument-kind", "variable template requires its complete type argument list", coord)
     arguments = tuple(a.value for a in explicit)

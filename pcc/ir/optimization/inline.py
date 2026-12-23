@@ -35,7 +35,7 @@ import re
 from .ir_mutator import BasicBlock, MutableModule
 from .instsimplify import simplify_module_text
 from .simplifycfg import _split_functions
-from .text_tokens import global_name_counts, replace_local_names
+from .text_tokens import SAFEPOINT_POLL_LOAD_ORDERING, global_name_counts, replace_local_names
 
 
 
@@ -560,14 +560,6 @@ def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict]) -> 
             changed = True
     return module.serialize() if changed else ir_text
 
-
-# Ordering of the two request-flag loads in every emitted thread poll. The
-# fast path only decides whether to enter pcc_thread_safepoint; that slow path
-# re-reads the stop request with acquire (or takes the world lock) and
-# publishes gray batches with a release CAS. Reading 0 performs no action, so
-# it needs no acquire edge. On AArch64 a monotonic load is LDR; LDAR would wait
-# for every earlier STLR/CASL (refcount and unlock releases) on each poll.
-SAFEPOINT_POLL_LOAD_ORDERING = "monotonic"
 
 _POLL_FLAG_RE = re.compile(
     r"^\s*%(?P<flag>[\w.$-]+) = load atomic i32, ptr @pcc_thread_stop_requested "

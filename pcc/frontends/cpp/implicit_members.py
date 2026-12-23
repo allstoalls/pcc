@@ -118,7 +118,7 @@ def _implicit(parser, definition, assignment):
     found = []
     if copy not in user:
         found.append(make(parser, definition, False, deleted))
-    if move not in user and (move in declared or not declared and not _declares_destructor(definition)):
+    if move not in user and _moves(definition, move):
         moving = make(parser, definition, True, False)
         if moving is not None:
             found.append(moving)
@@ -440,10 +440,19 @@ def copying_constructors(parser, dtype, argument, coord):
     candidates = copy_candidates(parser, owner)
     if candidates is not None or not any(_takes_class(item) for item in owner.definition.constructors.overloads):
         return candidates
-    copy = Symbol(owner.name, "function", coord, dtype="void", parameters=(ReferenceType(ConstType(owner)),))
-    selected = resolve_overload(_merged(owner.definition.constructors, [copy]), [argument.dtype], parser.types, coord,
+    operands = [ReferenceType(ConstType(owner))]
+    if _moves(owner.definition, names.MOVE_CONSTRUCTOR):
+        operands.append(RvalueReferenceType(owner))
+    copies = [Symbol(owner.name, "function", coord, dtype="void", parameters=(operand,)) for operand in operands]
+    selected = resolve_overload(_merged(owner.definition.constructors, copies), [argument.dtype], parser.types, coord,
                                 [False], [argument.lvalue or argument.assignment_result])
-    return None if selected is copy else owner.definition.constructors
+    return None if any(selected is copy for copy in copies) else owner.definition.constructors
+
+
+def _moves(definition, move):
+    """[class.copy.ctor]/8, [class.copy.assign]/4: whether the class has this move without a definition of its own."""
+    declared = _declared(definition)
+    return move in definition.defaulted_copies or not declared and not _declares_destructor(definition)
 
 
 def _takes_class(constructor):

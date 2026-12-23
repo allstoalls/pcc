@@ -158,6 +158,48 @@ at each level. Each executable linked only libSystem.
 | `-O0` | 5/5 | 5/5 | `9c216411be002a5940187cd1d1ea6bcf626c675bfbd3c1ea2e37d582c696e467` |
 | `-O2` | 5/5 | 5/5 | `cf316cca472700437f91afe9850b782fe631f62c23ee9b573e268988c8c3e09c` |
 
+### Strict-native c10 census
+
+The four directories below hold the 90 C++ sources of c10's CPU core. On macOS
+arm64, host pcc0 at `39b8bfbc2` emits objects for **10 of 90** with the
+configured headers above. pcc1 has not been run on this set. With `CFG`,
+`SRC`, `PCC` and `OUT` as above, run this from the PCC checkout.
+
+```sh
+(cd "$SRC" && find c10/core c10/mobile c10/util -maxdepth 2 -name '*.cpp') |
+    sort >"$OUT/units.txt"
+xargs -P 4 -I UNIT sh -c '
+    log="$OUT/$(echo "$1" | tr / _)"
+    if uv run python -m pcc --backend self --no-cache --target arm64-apple-darwin \
+        "--cpp-arg=-I$CFG" "--cpp-arg=-I$PCC/pcc/frontends/cpp/include" \
+        "--cpp-arg=-I$SRC" --cpp-arg=-DC10_BUILD_MAIN_LIB \
+        "$SRC/$1" "--emit-obj=$log.o" >"$log.log" 2>&1
+    then echo "ok $1"; else echo "FAIL $1 $(grep -m 1 -i error "$log.log")"; fi
+' sh UNIT <"$OUT/units.txt"
+```
+
+Export the four variables first. The ten are `AutogradState.cpp`,
+`GradMode.cpp`, `ParallelGuard.cpp`, `Type_no_demangle.cpp`, `Unicode.cpp`,
+`flags_use_gflags.cpp` and the four `Float8_*.cpp`. The other 80 stop first at:
+
+| Sources | First missing piece |
+| ---: | --- |
+| 60 | `<variant>`, included by `c10/util/Exception.h` |
+| 3 | `arm_neon.h` |
+| 2 | `<chrono>` |
+| 2 | A member of a class template that is defined outside its class, in `SmallVector.h:490` |
+| 5 | One each: `<condition_variable>`, `<iostream>`, `<thread>`, `<tuple>`, `<cxxabi.h>` |
+| 8 | One each, in the language or an existing header |
+
+A stand-in for `<variant>` shows what follows it. It is a measurement, not a build,
+and the same ten sources compile with it. The other 80 then stop at `<compare>` (15),
+`<tuple>` (15), `<chrono>` (10), `<iostream>` (8), the using-declarations of
+`std::stod` and its relatives in `string_utils.h:10` (8), `arm_neon.h` (4),
+`SmallVector.h:490` (3) and 17 others.
+
+Next come `<tuple>`, `<compare>` and `<variant>`. The constructors of a tuple expand
+the pack of the class together with their own, which is not implemented yet.
+
 Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,
 strides, view aliasing, reductions, matrix multiplication, gradients,

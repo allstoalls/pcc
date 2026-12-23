@@ -5,6 +5,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from tests.owned_c_execution import run_c_build
 
 
 
@@ -38,7 +39,7 @@ def _compile_and_run(
     ]
     if sys.platform.startswith("linux"):
         command.insert(-2, "-ldl")
-    built = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    built = run_c_build(command, capture_output=True, text=True, timeout=60)
     assert built.returncode == 0, built.stdout + built.stderr
     return subprocess.run(
         [str(exe)],

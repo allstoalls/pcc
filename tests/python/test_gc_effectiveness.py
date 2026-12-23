@@ -22,6 +22,7 @@ import subprocess
 import textwrap
 
 import pytest
+from tests.peak_memory import run_with_peak_memory
 
 BACKEND_TRICOLOR = 1
 BACKEND_CONCURRENT = 2
@@ -44,12 +45,7 @@ def _compile_and_run(tmp_path, source: str) -> subprocess.CompletedProcess[str]:
 def _compile_and_run_capture_rss(
     tmp_path, source: str,
 ) -> tuple[subprocess.CompletedProcess[str], int]:
-    """Run the compiled program and capture its peak RSS in KiB.
-
-    Uses ``/usr/bin/time -l`` (macOS) / ``time -v`` (Linux) to
-    extract maximum-resident-set-size. Returns (proc_result, rss_kib).
-    On platforms where time-l isn't available, returns (-1) for rss.
-    """
+    """Run the compiled program and return its result and peak RSS in KiB."""
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "prog.py"
@@ -57,30 +53,8 @@ def _compile_and_run_capture_rss(
     src.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
 
-    cmd = ["/usr/bin/time", "-l", str(exe)]
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=300,
-    )
-    rss_kib = -1
-    for line in proc.stderr.splitlines():
-        line = line.strip()
-        if "maximum resident set size" in line.lower():
-            try:
-                rss_bytes = int(line.split()[0])
-                # macOS reports bytes; Linux reports kilobytes.
-                rss_kib = rss_bytes // 1024 if rss_bytes > 1_000_000 else rss_bytes
-            except (ValueError, IndexError):
-                pass
-            break
-    # Re-package as a CompletedProcess on the binary's stdout/stderr,
-    # not /usr/bin/time's wrapper output.
-    main_proc = subprocess.CompletedProcess(
-        args=[str(exe)],
-        returncode=proc.returncode,
-        stdout=proc.stdout,
-        stderr="",
-    )
-    return main_proc, rss_kib
+    proc, peak = run_with_peak_memory(exe, timeout=300)
+    return proc, peak // 1024
 
 
 # ---------------------------------------------------------------------------
@@ -115,11 +89,6 @@ def test_non_cyclic_releases_correctly(tmp_path):
     assert result.stdout.strip() == "ok"
 
 
-@pytest.mark.pcc_gate(
-    unavailable=None
-    if os.path.exists("/usr/bin/time")
-    else "needs /usr/bin/time -l for RSS measurement"
-)
 def test_non_cyclic_rss_plateaus(tmp_path):
     """100k iterations of build + drop a 100-string list. Scope exit
     should release every string; peak RSS should plateau around the
@@ -610,11 +579,6 @@ def test_collect_preserves_root_reachable_subgraph(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.pcc_gate(
-    unavailable=None
-    if os.path.exists("/usr/bin/time")
-    else "needs /usr/bin/time -l for RSS measurement"
-)
 def test_steady_state_cycle_workload_rss_plateaus(tmp_path):
     """100k iterations of "make 1 cycle, drop, optionally collect()".
     Without G1: RSS grows unbounded. With G1: RSS plateaus.

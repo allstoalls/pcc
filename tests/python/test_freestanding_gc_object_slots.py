@@ -10,6 +10,7 @@ from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.frontends.python.codegen.runtime_abi import FREESTANDING_GC_RUNTIME_GLOBALS
 from pcc.runtime.py import py_abi_constants
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -106,7 +107,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8"
         )
     obj = tmp_path / ("freestanding_gc_object_slots_" + emitter + ".o")
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,

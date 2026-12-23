@@ -5,6 +5,7 @@ import re
 import subprocess
 import textwrap
 from pathlib import Path
+from tests.owned_c_execution import run_c_build
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -200,7 +201,7 @@ def _link_harness(tmp_path: Path, archive: Path, label: str) -> Path:
     source = tmp_path / f"pointer_provenance_{label}.c"
     executable = tmp_path / f"pointer_provenance_{label}"
     source.write_text(_harness_source(), encoding="utf-8")
-    result = subprocess.run(
+    result = run_c_build(
         [
             "clang",
             "-std=c11",

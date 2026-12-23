@@ -43,11 +43,20 @@ int access(const char *path, int amode);
 #ifndef R_OK
 #define R_OK 4
 #endif
+/* The numbers belong to each system's C library. */
 #ifndef _SC_PAGESIZE
+#if defined(__linux__)
+#define _SC_PAGESIZE 30
+#else
 #define _SC_PAGESIZE 29
 #endif
+#endif
 #ifndef _SC_NPROCESSORS_ONLN
+#if defined(__linux__)
+#define _SC_NPROCESSORS_ONLN 84
+#else
 #define _SC_NPROCESSORS_ONLN 58
+#endif
 #endif
 
 #endif

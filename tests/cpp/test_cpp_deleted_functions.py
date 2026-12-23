@@ -179,7 +179,6 @@ GAPS = (
     ('struct S{virtual void f()=delete;};int main(){return 0;}', 'cpp.unsupported.virtual-functions'),
     ('struct R{~R()=delete;int x;};int main(){R*p=new R;return p==nullptr;}', 'cpp.unsupported.destructor-subobjects'),
     ('struct R{~R()=delete;int x;};void f(R){}int main(){return 0;}', 'cpp.unsupported.class-value-abi'),
-    ('struct R{int x;R()=default;R(const R&)=delete;};int main(){return __is_trivially_copyable(R);}', 'cpp.unsupported.trivially-copyable-query'),
     ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
 )
 

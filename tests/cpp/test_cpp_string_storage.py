@@ -111,6 +111,18 @@ int cpp_test_entry() {
     return other.size();
 }
 """,
+    "comparison": HEADER + r"""
+int cpp_test_entry() {
+    std::string a("abc"), b("abd"), high("\xff"), low("a");
+    const char *p = "abc";
+    if (!(a == p) || a == b || !(p == a) || a != "abc" || !(a != b)) return 1;
+    if (!(a < b) || b < a || !(a <= p) || !(b > a) || !(a >= p) || !("abcd" > a) || !("ab" < a)) return 2;
+    if (!(high > low) || a.compare("ab") <= 0 || a.compare("abcd") >= 0 || a.compare(b) >= 0) return 3;
+    const wchar_t xy[3] = {120, 121, 0}, xz[3] = {120, 122, 0};
+    std::wstring w(xy);
+    return w == xy && w < std::wstring(xz) ? 42 : 4;
+}
+""",
     "wide": HEADER + """
 int cpp_test_entry() {
     std::wstring w;

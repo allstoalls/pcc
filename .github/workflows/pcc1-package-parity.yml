@@ -2279,6 +2279,15 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      # tests/ds4 compiles units of this C program and compares its GPU API.
+      - uses: actions/checkout@v5
+        if: ${{ matrix.partition != 'pressure' }}
+        with:
+          repository: antirez/ds4
+          ref: 80ebbc396aee40eedc1d829222f3362d10fa4c6c
+          path: build/ds4-reference
+          persist-credentials: false
+
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
@@ -2302,6 +2311,7 @@ jobs:
 
       - name: Execute the complete marker selection with default six workers
         env:
+          PCC_DS4_ROOT: ${{ github.workspace }}/build/ds4-reference
           PCC_BUILD_BACKEND: self
           PCC_RUNTIME_CC: pcc
           PCC_RUNTIME_HIGH: py

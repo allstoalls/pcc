@@ -53,6 +53,7 @@ py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+py_bigint_to_pyobject = extern("py_bigint_to_pyobject", (c_ptr,), c_ptr)
 # An int or float subclass instance holds its exact int or float in a
 # payload slot; py_number_payload borrows it (the value itself for an exact
 # int, bool or float; NULL for anything else).
@@ -167,7 +168,7 @@ def _unsigned_object(value: int):
     store_i32(result, 20, 2)
     store_i32(result, 24, low)
     store_i32(result, 28, high)
-    return result
+    return py_bigint_to_pyobject(result)
 
 
 def _unsigned_i64_into(obj, output, mask: int, negative, too_large) -> int:

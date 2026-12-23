@@ -24,8 +24,9 @@ def _unsupported(coord, message):
 
 
 def matching_specializations(parser, group, parameters, result, explicit):
+    from pcc.frontends.cpp.parameter_packs import expanded
     found = []
-    for origin in group.overloads:
+    for origin in expanded(group, parameters, explicit).overloads:
         if not origin.template_parameters:
             continue
         bindings = deduce(origin, parameters, explicit, parser.types, unbound_is_nonviable=True)

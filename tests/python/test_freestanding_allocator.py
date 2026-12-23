@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import C_SYMBOL_PREFIX, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,7 +45,7 @@ def _compile_allocator_ir(tmp_path: Path) -> Path:
 def _build_allocator_object(tmp_path: Path) -> Path:
     llvm_ir = _compile_allocator_ir(tmp_path)
     obj = tmp_path / "freestanding_allocator.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -62,8 +63,8 @@ def _build_allocator_self_object(tmp_path: Path) -> Path:
     obj = tmp_path / "freestanding_allocator_self.o"
     if sys.platform == "darwin" and platform.machine() == "arm64":
         target_triple = "arm64-apple-darwin"
-    elif sys.platform.startswith("linux") and platform.machine() == "x86_64":
-        target_triple = "x86_64-unknown-linux-gnu"
+    elif sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64"):
+        target_triple = platform.machine() + "-unknown-linux-gnu"
     else:
         raise AssertionError("unsupported allocator self-backend host")
     ir_text = "\n".join(
@@ -76,7 +77,7 @@ def _build_allocator_self_object(tmp_path: Path) -> Path:
         emit_self_asm(ir_text, target_triple),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -376,7 +377,22 @@ static void *worker(void *raw) {
     return (void *)0;
 }
 
+static long together;
+
+static void *meet(void *unused) {
+    (void)unused;
+    __atomic_add_fetch(&together, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&together, __ATOMIC_SEQ_CST) < THREADS) {}
+    return (void *)0;
+}
+
 int main(void) {
+    /* glibc keeps a joined thread's tables, allocated through this malloc, for
+       the next thread. Have it make them before the first measurement. */
+    pthread_t first[THREADS];
+    for (long t = 0; t < THREADS; t++)
+        if (pthread_create(&first[t], 0, meet, 0) != 0) return 1;
+    for (long t = 0; t < THREADS; t++) pthread_join(first[t], 0);
     long requested_before = pcc_allocator_live_requested_bytes();
     long usable_before = pcc_allocator_live_usable_bytes();
     long count_before = pcc_gc_metric_allocation_count();
@@ -451,7 +467,7 @@ def test_thread_cache_pages_keep_exact_live_bytes_and_allocation_count(tmp_path)
 # storage, __tlv_bootstrap), and the double-free audit's report and abort
 # (write; kill, getpid and _exit with errno): the owned platform intrinsics.
 # Nothing of the managed runtime, the collector or a libc allocator.
-DARWIN_PLATFORM_IMPORTS = {
+PLATFORM_IMPORTS = set() if sys.platform != "darwin" else {
     "_mmap", "_munmap", "__tlv_bootstrap",
     "_write", "_kill", "_getpid", "__exit", "___error",
 }
@@ -467,7 +483,7 @@ def test_freestanding_allocator_compiles_to_closed_platform_abi_object(tmp_path)
     )
     assert symbols.returncode == 0, symbols.stdout + symbols.stderr
     for symbol in ALLOCATOR_SYMBOLS:
-        assert "_" + symbol in symbols.stdout
+        assert C_SYMBOL_PREFIX + symbol in symbols.stdout
 
     undefined = subprocess.run(
         ["nm", "-u", str(obj)],
@@ -476,7 +492,7 @@ def test_freestanding_allocator_compiles_to_closed_platform_abi_object(tmp_path)
         timeout=30,
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
-    assert set(undefined.stdout.split()) == DARWIN_PLATFORM_IMPORTS
+    assert set(undefined.stdout.split()) - {"U"} == PLATFORM_IMPORTS
     for forbidden in ("malloc", "calloc", "realloc", "free"):
         assert forbidden not in undefined.stdout.replace("munmap", "")
 
@@ -487,7 +503,7 @@ def test_freestanding_allocator_c_abi_size_alignment_and_realloc_matrix(tmp_path
 
 def test_freestanding_allocator_self_backend_uses_same_c_abi(tmp_path):
     supported_darwin = sys.platform == "darwin" and platform.machine() == "arm64"
-    supported_linux = sys.platform.startswith("linux") and platform.machine() == "x86_64"
+    supported_linux = sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
     assert supported_darwin or supported_linux
     obj = _build_allocator_self_object(tmp_path)
     undefined = subprocess.run(
@@ -498,7 +514,7 @@ def test_freestanding_allocator_self_backend_uses_same_c_abi(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if supported_darwin:
-        assert set(undefined.stdout.split()) == DARWIN_PLATFORM_IMPORTS
+        assert set(undefined.stdout.split()) - {"U"} == PLATFORM_IMPORTS
     else:
         assert undefined.stdout.strip() == ""
     _run_allocator_harness(tmp_path, "allocator_self_harness", obj)
@@ -599,8 +615,9 @@ def test_default_pcc_python_runtime_uses_allocator_under_all_gc_backends(
         runtime_archive=str(pcc_runtime_archive),
     )
 
+    # A Linux program that pcc links has no symbol table; its archive has one.
     symbols = subprocess.run(
-        ["nm", "-g", str(executable)],
+        ["nm", "-g", str(executable if sys.platform == "darwin" else pcc_runtime_archive)],
         capture_output=True,
         text=True,
         timeout=30,

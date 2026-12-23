@@ -153,8 +153,8 @@ INVALID = (
     ('constexpr int c=3;namespace A{template<class T,int N>struct S{T a[N];};template<class T>using F=S<T,c>;constexpr int c=5;template<class T>using F=S<T,c>;}', 'cpp.redeclaration'),
 )
 GAPS = (
-    ('template<class T>constexpr int k=3;int main(){return k<int>;}', 'cpp.unsupported.constexpr-templates'),
-    ('template<class R,class...A>R mk(R(*f)(A...),A...a){return f(a...);}static int two(int x){return 2*x;}int main(){return mk(two,4);}', 'cpp.unsupported.variadic-templates'),
+    ('template<class T>constexpr int k=3;template<class T>constexpr int k<T*> =4;int main(){return k<int>;}', 'cpp.unsupported.template-id-declarators'),
+    ('template<class R,class...A>R mk(R(*f)(A...),A...a){return f(a...);}static int two(int x){return 2*x;}int main(){return mk(two,4);}', 'cpp.unsupported.function-pointers'),
 )
 
 
@@ -191,6 +191,7 @@ def test_rejected_programs_name_their_diagnostic(source, code):
 
 
 @pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)

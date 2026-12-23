@@ -3,6 +3,9 @@
 IR types have no signedness, so the C type of each read decides whether a
 narrow value is zero-extended. The expected values are the ones Clang produces.
 """
+import platform
+import sys
+
 import pytest
 
 from tests.owned_c_execution import compile_and_run_owned_c
@@ -139,7 +142,8 @@ READS = {
     "plain-char": (
         'char s[2]={-5,7};typedef char*CB2;CB2 g(void){return s;}\n'
         'int main(void){CB2 b=s;printf("%d %d %d\\n",*b,b[1],*g());return 0;}',
-        '-5 7 -5\n'),
+        # char is unsigned on Linux arm64.
+        '251 7 251\n' if sys.platform == "linux" and platform.machine() == "aarch64" else '-5 7 -5\n'),
     "bool-ptr": (
         '_Bool x[2]={1,0};typedef _Bool*BP;BP g(void){return x;}\n'
         'int main(void){BP b=x;printf("%d %d %d\\n",*b,b[1],*g()+1);return 0;}',

@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +28,7 @@ def _compile_platform_ir(tmp_path: Path) -> Path:
 def _build_platform_object(tmp_path: Path) -> Path:
     llvm_ir = _compile_platform_ir(tmp_path)
     obj = tmp_path / "freestanding_platform_env.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -44,7 +45,7 @@ def _build_platform_self_object(tmp_path: Path) -> Path:
     asm = tmp_path / "freestanding_platform_env.s"
     obj = tmp_path / "freestanding_platform_env_self.o"
     asm.write_text(emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -145,10 +146,10 @@ def test_platform_env_object_has_only_allocator_and_initial_env_boundary(tmp_pat
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {"_environ", "_free", "_malloc"}
+        assert set(undefined.stdout.split()) - {"U"} == {"_environ", "_free", "_malloc"}
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
-        assert set(undefined.stdout.split()) == {"free", "malloc"}
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
+        assert set(undefined.stdout.split()) - {"U"} == {"free", "malloc"}
 
 
 def test_linux_platform_env_reads_compiler_owned_initial_envp(tmp_path, monkeypatch):
@@ -254,8 +255,10 @@ def test_default_runtime_routes_os_environment_through_owned_platform_table(
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
+    # A Linux executable has no symbol table; its runtime archive does.
+    defining = executable if sys.platform == "darwin" else pcc_runtime_archive
     symbols = subprocess.run(
-        ["nm", "-g", str(executable)],
+        ["nm", "-g", str(defining)],
         capture_output=True,
         text=True,
         timeout=30,

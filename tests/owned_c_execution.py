@@ -2,8 +2,11 @@
 
 import builtins
 import os
+import platform
 import subprocess
+import sys
 import tempfile
+import traceback
 from pathlib import Path
 from unittest.mock import patch
 
@@ -89,3 +92,126 @@ def compile_owned_c_with_runtime(
         ) else [str(archive)]
         evaluator.emit_executable(units, str(executable), link_args=link_args)
     return executable
+
+
+# How ``nm`` prints a C function's name on this host.
+C_SYMBOL_PREFIX = "_" if sys.platform == "darwin" else ""
+
+
+def run_c_build(command, *, check=False, **options):
+    """Build a C program that links the runtime archive, like ``subprocess.run``.
+
+    macOS runs the given ``cc`` command. A Linux or Windows runtime brings its
+    own startup code, threads and C library, which cannot share an image with
+    the host's, so pcc compiles the same sources and links them there.
+    """
+    if sys.platform == "darwin":
+        return subprocess.run(command, check=check, **options)
+    result = _run_owned_c_build([str(part) for part in command])
+    if check:
+        result.check_returncode()
+    return result
+
+
+def _run_owned_c_build(command):
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from tests.runtime_fixture_provenance import _verified_test_runtime_archive
+
+    root = Path(pcc.__file__).resolve().parents[1]
+    includes, defines, sources, objects, output, archive = [], [], [], [], None, None
+    parts = iter(command[1:])
+    for part in parts:
+        if part == "-o":
+            output = next(parts)
+        elif part == "-I":
+            includes.append(next(parts))
+        elif part.startswith("-I"):
+            includes.append(part[2:])
+        elif part.startswith("-D"):
+            defines.append(part)
+        elif part.endswith(".c"):
+            sources.append(part)
+        elif part.endswith(".o"):
+            objects.append(part)
+        elif part.endswith(".a"):
+            assert archive is None, "one runtime archive: " + repr(command)
+            archive = part
+        else:
+            # Libraries the owned link always has, and compiler settings
+            # that do not change the program.
+            assert part in {"-lm", "-ldl", "-pthread", "-g", "-O0", "-O2", "-fno-builtin"} or part.startswith(
+                ("-std=", "-W")
+            ) and not part.startswith("-Wl,"), "unsupported C build option " + part
+    if archive is None:
+        archive = os.environ["PCC_RUNTIME_ARCHIVE"]
+    # A cached runtime sits inside its own copy of the sources.
+    runtime_root = Path(archive).resolve().parent
+    if not (runtime_root / "py").is_dir():
+        runtime_root = root / "pcc/runtime"
+    admitted, _manifest = _verified_test_runtime_archive(archive, runtime_root=runtime_root)
+    evaluator = CEvaluator(backend="self", target_triple=host_target_triple())
+    try:
+        with patch.dict(os.environ, {
+            "PCC_RUNTIME_ARCHIVE": str(admitted), "PCC_TEST_NO_NATIVE_PROVISIONING": "1",
+        }):
+            units = evaluator.compile_translation_units(
+                [TranslationUnit(os.path.basename(name), name, Path(name).read_text(encoding="utf-8"))
+                 for name in sources],
+                use_system_cpp=False, use_compile_cache=False,
+                include_dirs=includes + [str(root / "utils/fake_libc_include")],
+                cpp_args=defines,
+            )
+            evaluator.emit_executable(units, output, link_args=objects)
+    except Exception as error:
+        detail = "".join(traceback.format_exception(error))
+        return subprocess.CompletedProcess(command, 1, "", detail)
+    return subprocess.CompletedProcess(command, 0, "", "")
+
+
+def run_assembler(command, **options):
+    """Run a ``clang -c`` command over the self backend's output or its IR.
+
+    Its arm64 assembly is written for pcc's own assembler, whose directives
+    match Darwin's; on Linux that assembler writes the ELF object. There clang
+    must also inline atomics instead of calling libgcc's helpers.
+    """
+    if sys.platform != "linux" or platform.machine() not in ("aarch64", "arm64"):
+        return subprocess.run(command, **options)
+    source = next(part for part in command if part.endswith((".s", ".ll", ".c")))
+    output = command[command.index("-o") + 1]
+    if source.endswith(".ll") and " va_arg " in Path(source).read_text(encoding="utf-8"):
+        # LLVM reads every AArch64 va_list as a plain pointer; ELF's is a structure.
+        from pcc.backend.owned_object_emit import emit_owned_object
+        from pcc.frontends.python.pipeline_targets import host_target_triple
+
+        Path(output).write_bytes(emit_owned_object(Path(source).read_text(encoding="utf-8"), host_target_triple()))
+        return subprocess.CompletedProcess(command, 0, "", "")
+    if not source.endswith(".s"):
+        return subprocess.run([*command, "-mno-outline-atomics"], **options)
+    from pcc.backend.arm64_elf_driver import assemble_file
+    from pcc.backend.elf_x86_64 import emit_relocatable
+
+    Path(output).write_bytes(emit_relocatable(assemble_file(Path(source).read_text(encoding="utf-8"))))
+    return subprocess.CompletedProcess(command, 0, "", "")
+
+
+def linux_runtime_objects(directory, *modules):
+    """Objects of runtime modules that a program linked by the system linker still needs.
+
+    macOS's C library and linker provide the same functions, so the list is empty there.
+    """
+    if sys.platform != "linux":
+        return []
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from tests.runtime_build_cache import runtime_module_ir
+
+    objects = []
+    for name in modules:
+        path = Path(directory) / (name + ".o")
+        path.write_bytes(emit_owned_object(
+            runtime_module_ir(os.environ.get("PCC_RUNTIME_ARCHIVE", ""), name), host_target_triple()))
+        objects.append(str(path))
+    return objects

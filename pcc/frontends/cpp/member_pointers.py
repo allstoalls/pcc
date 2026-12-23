@@ -22,6 +22,7 @@ from pcc.frontends.cpp.constants import not_constant
 from pcc.frontends.cpp.declarators import DeclaratorChunk, parse_cv_qualifiers
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.templates import TypeParameter
 from pcc.frontends.cpp.types import (
     ConstType, FunctionType, MemberPointerType, PointerType, function_type, member_pointer_type,
     qualify_const, unqualified,
@@ -121,7 +122,7 @@ class OwnerReader:
         owner = _naming_type(parser, end)
         parser.cursor.position = after
         parser._expect("*")
-        if not is_class_type(owner):
+        if not is_class_type(owner) and not (parser.partial_template_patterns and isinstance(owner, TypeParameter)):
             raise CppDiagnostic("cpp.not-a-class", "a member pointer requires a class", start.coord)
         chunk = DeclaratorChunk("member-pointer", start, parse_cv_qualifiers(parser.cursor))
         chunk.owner = owner
@@ -130,7 +131,8 @@ class OwnerReader:
 
 def apply(parser, chunk, dtype, const):
     """The type `dtype (owner::*)(...)`, `const` as the function's qualifier."""
-    if (parser.parsing_template or parser.template_function is not None or parser.instantiating_template):
+    if (parser.parsing_template and not parser.partial_template_patterns
+            or parser.template_function is not None or parser.instantiating_template):
         unsupported(chunk.coord, "member pointers in this template definition are not implemented")
     if "volatile" in chunk.qualifiers:
         raise CppDiagnostic("cpp.unsupported.volatile", "volatile access lowering is not implemented", chunk.coord)

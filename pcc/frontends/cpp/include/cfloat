@@ -1,0 +1,5 @@
+// PCC-owned C++17 floating-point characteristics; N4659 [cfloat.syn].
+#ifndef _PCC_CXX_CFLOAT
+#define _PCC_CXX_CFLOAT
+#include <float.h>
+#endif

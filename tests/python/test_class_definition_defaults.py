@@ -416,7 +416,8 @@ def captured(builder: Builder):
     return builder.opaque()
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     text = output.read_text()
     direct = _body(text, "user_direct_defaults_direct")
     assert "@user_direct_defaults_Builder_publish" in direct
@@ -441,7 +442,8 @@ def test_definition_default_leases_reach_owned_object_emitter(tmp_path, monkeypa
     output = tmp_path / "lease_joins.ll"
     source.write_text(source_text)
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     object_bytes = emit_owned_object(output.read_text(), "arm64-apple-darwin23.6.0")
     assert object_bytes[:4] == b"\xcf\xfa\xed\xfe"
 
@@ -472,7 +474,8 @@ except ValueError:
     print("DEFAULT_FAILED")
 ''')
     compile_python(str(source), str(output), emit_llvm_only=True,
-                   backend="self", ir_scaffold_mode="on")
+                   backend="self", ir_scaffold_mode="on",
+                   target_triple="arm64-apple-darwin23.6.0")
     ir_text = output.read_text()
     # The partial signature tuples and the class body unwind before the
     # handler joins. Only a prepared namespace still pins its method objects;

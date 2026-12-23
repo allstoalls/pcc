@@ -53,6 +53,24 @@ int cpp_test_entry() {
     return input.sputc('x') == -1 && input.sgetc() == -1 ? 42 : 3;
 }
 """,
+    "contents": HEADER + """
+struct Half { float v; operator float() const { return v; } };
+std::ostream &operator<<(std::ostream &out, const Half &h) { return out << (float)h; }
+int cpp_test_entry() {
+    std::ostringstream out;
+    if (out.str().size() != 0) return 1;
+    out << Half{7} << ' ' << 0.1f << ' ' << 1.0 / 3 << ' ' << 1e100 << ' ' << -2.5L << ' ' << true
+        << ' ' << (short)-3 << ' ' << (unsigned short)65535 << ' ' << 1234567.0 << ' ' << 100000.0
+        << ' ' << 0.0001 << ' ' << 0.00001 << ' ' << 1e308 * 10;
+    std::string text = out.str();
+    out << "more";
+    if (text != "7 0.1 0.333333 1e+100 -2.5 1 -3 65535 1.23457e+06 100000 0.0001 1e-05 inf") return 2;
+    if (out.str() != text.append("more")) return 3;
+    std::ostringstream address;
+    address << static_cast<const void *>(&out);
+    return address.str().size() > 2 ? 42 : 4;
+}
+""",
     "get-area": HEADER + """
 struct Feed : std::streambuf {
     char data[2];

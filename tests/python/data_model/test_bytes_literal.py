@@ -9,6 +9,7 @@ from pcc.frontends.python.py_ast import Assign, BytesLit, BytesType, Name
 from pcc.frontends.python.pipeline import compile_python
 
 from tests.runtime_build_cache import runtime_source_root
+from tests.owned_c_execution import run_c_build
 
 
 def test_parser_preserves_bytes_literal_as_byteslit():
@@ -78,7 +79,7 @@ def test_runtime_bytes_len_getitem_and_slice_native(tmp_path, pcc_runtime_archiv
         ),
         encoding="utf-8",
     )
-    subprocess.run(
+    run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-I",

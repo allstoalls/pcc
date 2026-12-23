@@ -15,11 +15,11 @@ from pcc.kernel_ir.metal_source_runtime import (
 from pcc.kernel_ir.tilelang_import import import_tilelang_source
 
 
+pytestmark = pytest.mark.pcc_gate(probe="metal")
+
 TILELANG_STATIC_FILL = """
 import tilelang
 import tilelang.language as T
-
-pytestmark = pytest.mark.pcc_gate(probe="metal")
 
 
 @tilelang.jit

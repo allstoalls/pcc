@@ -71,6 +71,16 @@ def available(parser, dtype):
 
 def same_class_value(parser, expression, dtype):
     """The C value that copy-initializes a `dtype` object, or None."""
+    value = _same_class(parser, expression, dtype)
+    if value is not None and (expression.lvalue or expression.xvalue_object is not None or expression.assignment_result):
+        # A constructor such as `template<class U> T(U &&)` can fit the operand better than the implicit copy.
+        from pcc.frontends.cpp.implicit_members import copying_constructors
+        if copying_constructors(parser, dtype, expression, expression.node.coord) is not None:
+            return None
+    return value
+
+
+def _same_class(parser, expression, dtype):
     if (not is_class_type(expression.dtype) or unqualified(expression.dtype) is not unqualified(dtype)
             or not available(parser, dtype)):
         return None
@@ -148,25 +158,51 @@ def temporary(parser, dtype, coord):
 
     A class that is not copied trivially gives a pending prvalue instead.
     """
-    from pcc.frontends.cpp.constructors import constructor_call, parse_constructor_argument
-    from pcc.frontends.cpp.parser import Expression
-    owner = unqualified(dtype)
-    complete_layout = getattr(owner, "complete_layout", None)
-    if complete_layout is not None and not owner.complete:
-        complete_layout(coord)
+    from pcc.frontends.cpp.constructors import parse_constructor_argument
+    owner = _completed(dtype, coord)
     if not available(parser, owner):
         from pcc.frontends.cpp.class_result_prvalues import parse_prvalue
         from pcc.frontends.cpp.empty_values import temporary as empty_temporary
         return empty_temporary(parser, owner, coord) or parse_prvalue(parser, owner, coord)
-    definition = owner.definition
-    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
-    braced = parser._peek().value == "{"
-    initializer, statements = None, []
-    if braced:
+    if parser._peek().value == "{":
         from pcc.frontends.cpp.initializers import parse_initializer_list
         return listed(parser, owner, parse_initializer_list(parser), coord)
+    return _from_arguments(parser, owner, parse_call_arguments(parser, parse_constructor_argument), coord)
+
+
+def _completed(dtype, coord):
+    owner = unqualified(dtype)
+    complete_layout = getattr(owner, "complete_layout", None)
+    if complete_layout is not None and not owner.complete:
+        complete_layout(coord)
+    return owner
+
+
+def explicit_conversion(parser, dtype, expression, coord):
+    """`static_cast<T>(expression)` or `(T)expression`: the value of `T(expression)` ([expr.static.cast]/4)."""
+    from pcc.frontends.cpp.class_result_prvalues import construct
+    from pcc.frontends.cpp.classes import require_complete
+    from pcc.frontends.cpp.empty_values import empty_value
+    owner = _completed(dtype, coord)
+    require_complete(owner, coord)
+    parser._require_value(expression, allow_class=True, object_address=is_class_type(expression.dtype))
+    arguments = [parser._decay_array(expression)]
+    if available(parser, owner):
+        return _from_arguments(parser, owner, arguments, coord)
+    if empty_value(owner) and (unqualified(expression.dtype) is not owner or expression.lvalue
+                               or expression.xvalue_object is not None):
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "a conversion to an empty class is not implemented", coord)
+    return construct(parser, owner, arguments, coord)
+
+
+def _from_arguments(parser, owner, arguments, coord):
+    """`owner(arguments)` of a class that is copied trivially."""
+    from pcc.frontends.cpp.constructors import constructor_call
+    definition = owner.definition
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    initializer, statements = None, []
     if definition.constructors.overloads:
-        arguments = parse_call_arguments(parser, parse_constructor_argument)
         copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None
         if copied is not None:
             return value(arguments[0].node, owner, coord)
@@ -175,7 +211,6 @@ def temporary(parser, dtype, coord):
                                        initialization_kind="default" if arguments else "value",
                                        object_type=owner, temporaries=True, prvalue=True)]
     else:
-        arguments = parse_call_arguments(parser, parse_constructor_argument)
         if arguments:
             copied = same_class_value(parser, arguments[0], owner) if len(arguments) == 1 else None
             if copied is None:
@@ -515,7 +550,7 @@ def assign(parser, lhs, rhs, coord):
         from pcc.frontends.cpp.references import xvalue
         return through_temporary(parser, rhs, coord, lambda held: assign(
             parser, lhs, held if rhs.assignment_result else xvalue(held, coord), coord))
-    value = same_class_value(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
+    value = _same_class(parser, rhs, lhs.dtype) if is_class_type(lhs.dtype) else None
     if value is None and is_class_type(lhs.dtype) and is_class_type(rhs.dtype):
         value = _memory_operand(parser, rhs, unqualified(lhs.dtype), coord)
     if value is None and is_class_type(lhs.dtype):

@@ -114,7 +114,7 @@ def test_namespace_graph_retains_identity_and_internal_linkage():
     parser = CppParser()
     ast = parser.parse("namespace A {inline namespace V {int f(){return 1;}}}"
                        "namespace A {namespace V {int g(){return f();}}}"
-                       "namespace {int local(){return 2;}}", "namespace.cpp")
+                       "namespace {int local(){return 2;}}int use(){return local();}", "namespace.cpp")
     a = parser.scope.lookup("A").namespace_scope
     v = a.lookup("V").namespace_scope
     assert v.parent is a and a.parent is parser.scope

@@ -4674,9 +4674,6 @@ class ClassLowering:
             for body_stmt in stmt.body:
                 if not _is_ast_node(body_stmt, FuncDef):
                     continue
-                if body_stmt.name == "__prepare__":
-                    self._declare_prepare_literal_namespace_attrs(info, body_stmt)
-                    continue
                 if body_stmt.name != "__new__":
                     continue
                 for inner in body_stmt.body:
@@ -4696,37 +4693,6 @@ class ClassLowering:
                             target.idx.value,
                             inner.value,
                         )
-            return
-
-    def _declare_prepare_literal_namespace_attrs(
-        self,
-        info: ClassInfo,
-        fd: FuncDef,
-    ) -> None:
-        for stmt in fd.body:
-            if not _is_ast_node(stmt, Return):
-                continue
-            value = stmt.value
-            if not _is_ast_node(value, DictExpr):
-                continue
-            for key_expr, value_expr in value.pairs:
-                if not _is_ast_node(key_expr, StrLit):
-                    continue
-                attr_name = key_expr.value
-                if attr_name in info.methods or attr_name in info.class_attr_values:
-                    continue
-                if _is_ast_node(value_expr, Name):
-                    fn = self.parent.functions.get(value_expr.ident)
-                    if fn is not None:
-                        info.methods[attr_name] = fn
-                        info.method_refs[attr_name] = ir.Value(
-                            fn.type,
-                            "@" + str(fn.name),
-                        )
-                        info.method_kinds[attr_name] = "instance"
-                        continue
-                if _is_ast_node(value_expr, (StrLit, IntLit, BoolLit, NoneLit)):
-                    self._declare_class_attr(info, attr_name, value_expr)
             return
 
     def _resolve_preceding_class_literal_defaults(
@@ -9006,15 +8972,15 @@ class ClassLowering:
         info: ClassInfo,
         method_objects: dict[str, ir.Value],
     ) -> Optional[tuple[ir.Value, dict[str, ir.Value]]]:
-        """Run the class body into the namespace its metaclass's ``__new__``
-        receives, or None when that metaclass has no ``__new__`` here."""
+        """Run the class body into the namespace that the class is built from,
+        or None when its metaclass here has neither ``__prepare__`` nor ``__new__``."""
         if self._class_header_kwargs(cd):
             return None
         metaclass_name = info.metaclass_name
         if metaclass_name is None:
             return None
         meta_info = self.classes.get(metaclass_name)
-        if meta_info is None or "__new__" not in meta_info.methods:
+        if meta_info is None or not ("__new__" in meta_info.methods or "__prepare__" in meta_info.methods):
             return None
         ns_info = None
         if "__prepare__" in meta_info.methods:
@@ -9045,6 +9011,15 @@ class ClassLowering:
                     "__prepare__", (name_expr, bases_expr), kwargs=(),
                     result_slot=namespace_root,
                 )
+                parent._guard_cpy_value_not_null(parent.builder.load(namespace_root))
+                parent._slot_call_check_status(
+                    parent.builder.call(
+                        parent.runtime["py_class_check_prepared_namespace"],
+                        [meta_cls_ptr, parent.builder.load(namespace_root)],
+                        name=self._fresh("namespace.prepared.check"),
+                    ),
+                    "prepared namespace", cd.span,
+                )
             else:
                 # type.__prepare__ returns an empty dict.
                 parent.builder.store(
@@ -9070,11 +9045,24 @@ class ClassLowering:
             parent._cpy_operand_cleanup_block = parent._current_try_err_block()
             name_obj = parent._emit_str_literal(cd.name)
             bases_obj = parent._emit_as_object(bases_expr)
-            parent._call_user(
-                meta_info.methods["__new__"], [meta_cls_ptr, name_obj, bases_obj, ns_obj],
-                self._fresh(f"{meta_info.name}.__new__.ret"), cd.span,
-                result_slot=result_root,
-            )
+            arguments = [meta_cls_ptr, name_obj, bases_obj, ns_obj]
+            new_owner = parent._resolve_method_mro(meta_info.name, "__new__")
+            if new_owner is not None:
+                parent._call_user(
+                    new_owner.methods["__new__"], arguments,
+                    self._fresh(f"{meta_info.name}.__new__.ret"), cd.span,
+                    result_slot=result_root,
+                )
+            else:
+                # type.__new__, which the metaclass inherits.
+                parent.builder.store(
+                    parent.builder.call(
+                        parent.runtime["py_type_new_from_objects"], arguments,
+                        name=self._fresh(f"{meta_info.name}.type.new.ret"),
+                    ),
+                    result_root,
+                )
+                parent._guard_cpy_value_not_null(parent.builder.load(result_root))
             # The class result stays owned while retiring the mapping lease
             # and namespace root can dispose user objects.
             # One collector: an address lease is token 0 and its release answers 0.

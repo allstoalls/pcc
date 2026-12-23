@@ -4,6 +4,7 @@ import subprocess
 from pcc.frontends.python import pipeline
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 from pcc.driver.project import TranslationUnit
+from tests.owned_c_execution import C_SYMBOL_PREFIX, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +42,7 @@ def _compile_mem_str_ir(tmp_path: Path) -> Path:
 def _build_mem_str_object(tmp_path: Path) -> Path:
     llvm_ir = _compile_mem_str_ir(tmp_path)
     obj = tmp_path / "freestanding_mem_str.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -58,7 +59,7 @@ def _build_mem_str_self_object(tmp_path: Path) -> Path:
     asm = tmp_path / "freestanding_mem_str.s"
     obj = tmp_path / "freestanding_mem_str_self.o"
     asm.write_text(emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -129,7 +130,7 @@ def test_freestanding_mem_str_compiles_to_closed_c_abi_object(tmp_path):
     )
     assert symbols.returncode == 0, symbols.stdout + symbols.stderr
     for symbol in MEM_STR_SYMBOLS:
-        assert "_" + symbol in symbols.stdout
+        assert C_SYMBOL_PREFIX + symbol in symbols.stdout
 
     undefined = subprocess.run(
         ["nm", "-u", str(obj)],
@@ -333,10 +334,10 @@ def test_pcc_c_frontend_object_resolves_mem_str_to_pcc_python_object(tmp_path):
         timeout=30,
     )
     assert unresolved.returncode == 0, unresolved.stdout + unresolved.stderr
-    assert "_memcpy" in unresolved.stdout
-    assert "_memmove" in unresolved.stdout
-    assert "_memcmp" in unresolved.stdout
-    assert "_strlen" in unresolved.stdout
+    assert C_SYMBOL_PREFIX + "memcpy" in unresolved.stdout
+    assert C_SYMBOL_PREFIX + "memmove" in unresolved.stdout
+    assert C_SYMBOL_PREFIX + "memcmp" in unresolved.stdout
+    assert C_SYMBOL_PREFIX + "strlen" in unresolved.stdout
 
     executable = tmp_path / "pcc_c_with_pcc_python_mem_str"
     link = subprocess.run(
@@ -368,7 +369,7 @@ def test_pcc_c_frontend_object_resolves_mem_str_to_pcc_python_object(tmp_path):
     )
     assert linked_symbols.returncode == 0, linked_symbols.stdout + linked_symbols.stderr
     for symbol in ("memcpy", "memmove", "memcmp", "strlen"):
-        assert " T _" + symbol in linked_symbols.stdout
+        assert " T " + C_SYMBOL_PREFIX + symbol in linked_symbols.stdout
 
 
 def test_freestanding_mem_str_matches_host_across_size_alignment_overlap_matrix(

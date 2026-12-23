@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 import subprocess
+from tests.owned_c_execution import run_c_build
 
 
 def _fake_execution(monkeypatch, tmp_path: Path):
@@ -171,7 +172,7 @@ def test_runtime_strips_private_logical_argv_envelope(tmp_path, pcc_runtime_arch
         "}\n",
         encoding="utf-8",
     )
-    subprocess.run(
+    run_c_build(
         [
             "cc",
             "-std=c11",

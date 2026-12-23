@@ -4,6 +4,7 @@ The implicit object participates in overload ranking, not in deduction of the
 source template's explicit parameter list. Do not register or emit a body while
 forming candidates. The selected concrete member reuses the ordinary call path.
 """
+from pcc.frontends.cpp.array_references import argument_types, separate
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import deduce, names_member_types
@@ -27,10 +28,12 @@ def active_instance(parser):
 def select(parser, group, receiver, arguments, coord, explicit=None):
     from pcc.frontends.cpp.member_template_instances import make_candidate
     from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.parameter_packs import expanded
     actuals = [receiver] + arguments
     survey = Symbol(group.name, 'function', coord)
+    _types, arrays = separate(argument_types(arguments))
     binding_errors = []
-    for origin in group.overloads:
+    for origin in expanded(group, _types, explicit).overloads:
         method = origin
         defaults = tuple(getattr(origin, 'default_arguments', (None,) * len(origin.parameters)))
         if origin.template_parameters:
@@ -39,7 +42,7 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
                 continue
             try:
                 bindings = deduce(origin, [a.dtype for a in arguments], explicit, parser.types,
-                                 unbound_is_nonviable=True, omitted_arguments=omitted,
+                                 unbound_is_nonviable=True, omitted_arguments=omitted, arrays=arrays,
                                  lvalues=([a.lvalue or a.assignment_result for a in arguments]
                                           if origin.bind_signature_type is not None else ()))
             except SubstitutionFailure:
@@ -75,7 +78,7 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
     if not survey.overloads and binding_errors and all(
             exc.code == binding_errors[0].code for exc in binding_errors):
         raise binding_errors[0]
-    selected = resolve_overload(survey, [a.dtype for a in actuals], parser.types, coord,
+    selected = resolve_overload(survey, argument_types(actuals), parser.types, coord,
                                 [a.null_pointer for a in actuals],
                                 [a.lvalue or a.assignment_result for a in actuals])
     return selected.member_origin

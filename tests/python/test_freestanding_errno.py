@@ -11,6 +11,7 @@ import pytest
 
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin
+from tests.owned_c_execution import run_assembler
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 ERRNO_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_errno.py"
@@ -67,7 +68,7 @@ def _build_errno_object(tmp_path: Path, emitter: str) -> Path:
         # This is the actual owned object, not host-assembled self text.
         output.write_bytes(emit_owned_object(ir_text, host_target_triple()))
         return output
-    result = subprocess.run(
+    result = run_assembler(
         ["clang", "-c", str(source), "-o", str(output)],
         capture_output=True,
         text=True,
@@ -82,7 +83,7 @@ def test_errno_message_and_native_tls_are_thread_isolated(
     tmp_path: Path, emitter: str
 ) -> None:
     supported = (sys.platform == "darwin" and platform.machine() == "arm64") or (
-        sys.platform.startswith("linux") and platform.machine() == "x86_64"
+        sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
     )
     assert supported
 

@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import C_SYMBOL_PREFIX, linux_runtime_objects, run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ def _compile_platform_ir(tmp_path: Path) -> Path:
 def _build_platform_object(tmp_path: Path) -> Path:
     llvm_ir = _compile_platform_ir(tmp_path)
     obj = tmp_path / "freestanding_platform_fs.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -53,7 +54,7 @@ def _build_platform_self_object(tmp_path: Path) -> Path:
     asm = tmp_path / "freestanding_platform_fs.s"
     obj = tmp_path / "freestanding_platform_fs_self.o"
     asm.write_text(emit_self_asm(llvm_ir.read_text(encoding="utf-8")), encoding="utf-8")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(asm), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -97,7 +98,8 @@ int main(int argc, char **argv) {
         encoding="utf-8",
     )
     link = subprocess.run(
-        ["clang", "-fno-builtin", str(harness), str(obj), "-o", str(executable)],
+        ["clang", "-fno-builtin", str(harness), str(obj),
+         *linux_runtime_objects(tmp_path, "freestanding_linux_directory", "freestanding_errno"), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -141,7 +143,8 @@ int main(int argc, char **argv) {
         encoding="utf-8",
     )
     link = subprocess.run(
-        ["clang", "-fno-builtin", str(harness), str(obj), "-o", str(executable)],
+        ["clang", "-fno-builtin", str(harness), str(obj),
+         *linux_runtime_objects(tmp_path, "freestanding_linux_directory", "freestanding_errno"), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -188,7 +191,8 @@ int main(int argc, char **argv) {
         encoding="utf-8",
     )
     link = subprocess.run(
-        ["clang", "-fno-builtin", str(harness), str(obj), "-o", str(executable)],
+        ["clang", "-fno-builtin", str(harness), str(obj),
+         *linux_runtime_objects(tmp_path, "freestanding_linux_directory", "freestanding_errno"), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -213,7 +217,7 @@ def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
     )
     assert symbols.returncode == 0, symbols.stdout + symbols.stderr
     for symbol in PLATFORM_SYMBOLS:
-        assert "_" + symbol in symbols.stdout
+        assert C_SYMBOL_PREFIX + symbol in symbols.stdout
     undefined = subprocess.run(
         ["nm", "-u", str(obj)],
         capture_output=True,
@@ -222,7 +226,7 @@ def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {
+        assert set(undefined.stdout.split()) - {"U"} == {
             # path queries
             "_access",
             "_getcwd",
@@ -242,8 +246,12 @@ def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
             "_free",
         }
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
-        assert undefined.stdout.strip() == ""
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
+        assert set(undefined.stdout.split()) - {"U"} == {
+            "getcwd", "malloc", "free",
+            "pcc_linux_directory_open", "pcc_linux_directory_next",
+            "pcc_linux_directory_error", "pcc_linux_directory_close",
+        }
     _run_platform_harness(tmp_path, "platform_fs_llvm", obj)
 
 
@@ -354,8 +362,10 @@ def test_default_runtime_routes_path_queries_through_platform_fs_object(
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
+    # A Linux executable has no symbol table; its runtime archive does.
+    defining = executable if sys.platform == "darwin" else pcc_runtime_archive
     symbols = subprocess.run(
-        ["nm", "-g", str(executable)],
+        ["nm", "-g", str(defining)],
         capture_output=True,
         text=True,
         timeout=30,

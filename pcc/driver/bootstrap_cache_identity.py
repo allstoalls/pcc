@@ -22,12 +22,16 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
+import sys
+import time
 from pathlib import Path
 
 from pcc.backend.self_backend_cache_identity import (
     MACHO_LINK_SOURCE_PATHS,
     self_backend_emitter_source_identity,
 )
+from pcc.driver import source_closure
 from pcc.driver.source_closure import SourceTree, import_closure, loaded_modules
 
 _SOURCE_SUFFIXES = (".py", ".c", ".h", ".sh")
@@ -238,6 +242,104 @@ def runtime_compiler_sha256(root: str | Path | None = None) -> str:
 
     tree = SourceTree(repo_root() if root is None else Path(root).resolve())
     return tree.framed_sha256(runtime_compiler_files(tree, "", True))
+
+
+_IDENTITY_RECORD_SCHEMA = "pcc.runtime-compiler-identity.v1"
+_IDENTITY_RECORD_DIRECTORY = "pcc/runtime/build_owned"
+# A file written while its timestamp still equals an earlier write's would keep
+# its state. Only trust states that were already this old when they were read.
+_SETTLED_NS = 2_000_000_000
+
+
+def _scanner_files() -> list[str]:
+    """The files that decide what the scan answers for given sources."""
+    if sys.implementation.name == "cpython":
+        return [str(Path(__file__).resolve()), str(Path(source_closure.__file__).resolve())]
+    launched = str(sys.executable or "")
+    if launched and not os.path.dirname(launched):
+        launched = str(shutil.which(launched) or "")
+    return [launched] if launched else []
+
+
+def _state_text(state) -> str:
+    return ",".join([str(value) for value in state])
+
+
+def _identity_record_header() -> str:
+    files = _scanner_files()
+    if not files:
+        return ""
+    fields = [_IDENTITY_RECORD_SCHEMA, sys.implementation.name]
+    for path in files:
+        fields.append(path)
+        fields.append(_state_text(source_closure._file_state(path)))
+    return "\t".join(fields)
+
+
+def _recorded_identity(tree: SourceTree, path: str, header: str) -> str:
+    """The recorded identity while nothing it was computed from changed."""
+    with open(path, encoding="utf-8") as stream:
+        lines = stream.read().split("\n")
+    if len(lines) < 4 or lines[0] != header or lines[-1] != "end":
+        return ""
+    value = lines[1]
+    if len(value) != 64 or value.strip("0123456789abcdef"):
+        return ""
+    for line in lines[2:-1]:
+        kind, state, relative = line.split("\t")
+        if kind not in ("d", "f"):
+            return ""
+        fields = tuple([int(field) for field in state.split(",")]) if state else ()
+        if not tree.still_observes(kind, relative, fields):
+            return ""
+    return value
+
+
+def _record_identity(tree: SourceTree, path: str, header: str, value: str, started: int) -> None:
+    lines = [header, value]
+    for kind, relative, state in tree.observed():
+        if state and max(state[2], state[3]) > started - _SETTLED_NS:
+            return
+        lines.append(kind + "\t" + _state_text(state) + "\t" + relative)
+    lines.append("end")
+    temporary = path + "." + str(os.getpid()) + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        stream.write("\n".join(lines))
+    os.replace(temporary, path)
+
+
+def current_runtime_compiler_sha256(root: str | Path | None = None) -> str:
+    """``runtime_compiler_sha256`` without reading unchanged sources again.
+
+    Every compile in a checkout asks whether the runtime archive is still this
+    compiler's. The answer depends on some 520 files and the directories that
+    name them, so it is recorded beside the archives with the inode, size and
+    write and change times of each. An edit, a new or removed module, another
+    compiler or an unreadable record computes it again. Without the archive
+    directory, as in an installed tree, nothing is written.
+    """
+    directory = Path(repo_root() if root is None else root).resolve()
+    record = os.path.join(str(directory), *_IDENTITY_RECORD_DIRECTORY.split("/"))
+    if not os.path.isdir(record):
+        return runtime_compiler_sha256(directory)
+    record = os.path.join(record, "compiler-identity-" + sys.implementation.name + ".txt")
+    header = ""
+    try:
+        header = _identity_record_header()
+        known = _recorded_identity(SourceTree(directory), record, header) if header else ""
+        if known:
+            return known
+    except (OSError, ValueError):
+        pass
+    started = int(time.time()) * 1_000_000_000
+    tree = SourceTree(directory)
+    value = tree.framed_sha256(runtime_compiler_files(tree, "", True))
+    if header:
+        try:
+            _record_identity(tree, record, header, value, started)
+        except OSError:
+            pass
+    return value
 
 
 def bootstrap_object_cache_identity(root: str | Path | None = None) -> str:

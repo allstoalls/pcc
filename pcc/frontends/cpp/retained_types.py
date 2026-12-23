@@ -22,10 +22,16 @@ operand that is not valid for them removes the candidate ([temp.deduct]/8).
 A class template-id such as `Vec<T, sizeof(T) * 2>` is a pattern with one
 argument that keeps its tokens. `T` is still deduced from the first argument.
 The second one is a non-deduced context: the call checks the substituted type.
+
+A type argument of a class partial specialization keeps its tokens as a whole
+where nothing can be deduced from it, as in `D<T, void_t<typename T::type>>`. The
+other arguments give the parameters. The specialization then matches if its
+tokens form the actual argument, and does not if they form no type.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure, noted
-from pcc.frontends.cpp.sema import Symbol, declaration_serial
+from pcc.frontends.cpp.sema import Symbol, retained_serial
 from pcc.frontends.cpp.template_defaults import named_symbol, names_template
+from pcc.frontends.cpp.types import unqualified
 
 _OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "||", "?", "|", "^", "<<", ".", "->",
                         "sizeof", "alignof", "noexcept", "decltype", "static_cast", "const_cast",
@@ -55,13 +61,14 @@ class _Retained:
     """Tokens of a signature and the parameters that they can name."""
 
     cpp_dependent_type = True
+    note = "in the signature of a function template"
 
     def __init__(self, parser, tokens, parameters, scope, operands=()):
         self.parser, self.tokens, self.scope = parser, tuple(tokens), scope
         self.parameters = tuple(parameters)
         # The parameters of the function that a trailing result type can name.
         self.operands = tuple(operands)
-        self.serial = declaration_serial()
+        self.serial = retained_serial(scope)
         self.coord = self.tokens[0].coord
         # What expression_abi.py reads from the tokens, and where it looks up their names.
         self.encoding = self.encoding_scope = None
@@ -92,6 +99,10 @@ class _Retained:
             digest = ((digest ^ byte) * 0x100000001b3) & 0xffffffffffffffff
         return "pcc_type_" + format(digest, "016x")
 
+    def _names_operands(self):
+        """Whether an invalid expression removes a candidate instead of ending the compilation."""
+        return bool(self.operands)
+
     def _parse(self, arguments, parse):
         """What the tokens give for these template arguments, or None while one that they name is unknown."""
         from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
@@ -120,9 +131,10 @@ class _Retained:
                                     parser._peek().coord)
             return result
         except CppDiagnostic as error:
-            if self.operands and error.code in _INVALID_OPERANDS and "while instantiating" not in error.message:
+            if (self._names_operands() and error.code in _INVALID_OPERANDS
+                    and "while instantiating" not in error.message):
                 raise SubstitutionFailure(error.code, error.message, error.coord)
-            raise noted(error, "in the signature of a function template")
+            raise noted(error, self.note)
         finally:
             leave(parser, saved)
 
@@ -136,6 +148,45 @@ class RetainedType(_Retained):
         """The type for these template arguments, or this type while one that it names is unknown."""
         dtype = self._parse(arguments, lambda parser: parser._type(check_lowering=False))
         return self if dtype is None else dtype
+
+
+class NonDeducedArgument(_Retained):
+    """One type argument of a class partial specialization, as a whole type-id."""
+
+    cpp_retained_type = cpp_nondeduced_argument = True
+    note = "in an argument of a partial specialization"
+
+    def _names_operands(self):
+        return True
+
+    def bind(self, arguments):
+        """The type for these template arguments, or None if they form none ([temp.deduct]/8)."""
+        try:
+            self._require_members(arguments)
+            return self._parse(arguments, lambda parser: parser._template_type_argument(
+                partial_pattern=False, class_argument=True, function_type_allowed=True))
+        except SubstitutionFailure:
+            return None
+
+    def _require_members(self, arguments):
+        """`T::name` needs a class T with that member, whatever uses the name."""
+        from pcc.frontends.cpp.template_id_members import _select_member, names_member
+        names = {parameter.name: arguments[parameter.index] for parameter in self.parameters if parameter.name}
+        values = [token.value for token in self.tokens] + ["", "", ""]
+        for index, token in enumerate(self.tokens):
+            after = index + (1 if values[index + 1] == "::" else 2)
+            if (token.kind != "ID" or token.value not in names or index and values[index - 1] in (":", "::", ".", "->")
+                    or values[index + 1] != "::" and values[index + 1:index + 3] != [":", ":"]):
+                continue
+            member = after + 1 + (values[after + 1] == "template")
+            if member >= len(self.tokens) or self.tokens[member].kind != "ID":
+                continue
+            owner = unqualified(names[token.value])
+            if index and values[index - 1] == "typename" and values[member + 1] not in ("<", ":", "::"):
+                _select_member(owner, values[member], self.scope, token.coord)
+            elif not names_member(owner, values[member], token.coord):
+                raise SubstitutionFailure(
+                    "cpp.no-member", "'" + token.value + "' has no member '" + values[member] + "'", token.coord)
 
 
 class RetainedArgument(_Retained):
@@ -214,6 +265,45 @@ def argument_here(parser):
     parser.cursor.position = after if half else after - 1
     kept = RetainedArgument(parser, parser.cursor.tokens[start:parser.cursor.position], parameters, scope)
     return _in_encoding(parser, kept, scope)
+
+
+def partial_argument_here(parser):
+    """The non-deduced type argument at the cursor of a partial specialization, or None.
+
+    [temp.deduct.type]/5: nothing is deduced from `typename T::name` or a
+    `decltype`. An alias template names its type-id, which can hold either.
+    """
+    patterns = parser.partial_template_patterns
+    if not patterns:
+        return None
+    parameters, scope = patterns
+    reader = _Reader(parser, parameters)
+    start, tokens = parser.cursor.position, parser.cursor.tokens
+    after, _, named = reader._argument((start, 0))
+    # The token that ends the argument, which can be a half of `>>`.
+    end = after[0] - (0 if after[1] else 1)
+    argument = tokens[start:end]
+    if not named or not any(
+            token.value in ("typename", "decltype") or token.kind == "ID" and tokens[index + 1].value == "<"
+            and _hides_parameters(named_symbol(parser, index))
+            for index, token in enumerate(argument, start)):
+        return None
+    parser.cursor.position = end
+    if not after[1] and tokens[end].value == ">>":
+        from pcc.frontends.cpp.parser import CppToken
+        argument = [*argument, CppToken(tokens[end].kind, ">", tokens[end].coord)]
+        parser.cursor.take_half()
+    return NonDeducedArgument(parser, argument, parameters, scope)
+
+
+def _hides_parameters(symbol):
+    """Whether this alias template can name a type from which its arguments are not deduced."""
+    if symbol is None or symbol.kind != "alias-template":
+        return False
+    type_id = symbol.dtype.type_id
+    return symbol.dtype.names_expression or any([
+        token.value in ("typename", "decltype") or token.kind == "ID"
+        and _hides_parameters(symbol.dtype.scope.lookup(token.value)) for token in type_id])
 
 
 def _in_encoding(parser, kept, scope):
@@ -380,9 +470,12 @@ class _Reader:
             return tokens[index + 2].value != ")"  # `(N)` is the parameter itself.
         if tokens[index - 1].kind == "ID" and self._operand(index - 1, first):
             return True
+        from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
+        if tokens[index + 1].value in (")", "*", "&", "&&") or member_pointer_ahead(self.parser, index + 1):
+            return False
         with self.parser.cursor.tentative():
             self.parser.cursor.position = index + 1
-            return tokens[index + 1].value not in (")", "*", "&", "&&") and not self.parser._is_type(tokens[index + 1])
+            return not self.parser._is_type(tokens[index + 1])
 
     def _operand(self, index, first):
         """Whether the token at `index` ends an operand, so that an operator follows."""

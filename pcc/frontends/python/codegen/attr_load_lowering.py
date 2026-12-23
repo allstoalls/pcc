@@ -471,6 +471,9 @@ class AttrLoadLoweringMixin:
         if desc is None:
             return None
         owner_info, desc_info = desc
+        # Only the runtime can read an attribute that lives in the class alone.
+        if self.class_lowering.uses_live_class_attribute(owner_info, attr_name):
+            return None
         if "__get__" not in desc_info.methods:
             return None
         if "__set__" not in desc_info.methods and "__delete__" not in desc_info.methods:

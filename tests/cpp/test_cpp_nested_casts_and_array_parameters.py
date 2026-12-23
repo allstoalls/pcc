@@ -97,6 +97,7 @@ ADMITTED = (
     'enum E{A,B}; template<E e> static int f(int *a[2], int){ return *a[1]; } int g(){ int x=1; int *a[2]={&x,&x}; return f<B>(a,1); }',
     'const int N=4; template<typename T> static T f(T a[N]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }',
     'template<typename T> static T f(T a[sizeof(int)]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }',
+    'template<typename T,int N> static T f(T a[N]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f<int,4>(a); }',
     'template<typename T> static int f(T a, int b[2]){ return b[1]; } int g(){ int b[2]={1,2}; return f(1.5,b); }',
     'struct G{ int s; G():s(3){} G(const G&)=delete; G(G&&)=delete; G&operator=(const G&)=delete; }; int f(){ G g{}; return g.s; }',
     'struct G{ int s; explicit G():s(3){} G(const G&)=delete; }; int f(){ G g{}; return g.s; }',
@@ -117,7 +118,6 @@ INVALID = (
 )
 GAPS = (
     ('template<typename T> static T f(T a[sizeof(T)]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }', 'cpp.unsupported.sizeof-types'),
-    ('template<typename T,int N> static T f(T a[N]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f<int,4>(a); }', 'cpp.unsupported.array-templates'),
     ('template<typename T> static T f(T a[2][3]){ return a[1][2]; } int g(){ int a[2][3]={{1,2,3},{4,5,6}}; return f(a); }', 'cpp.unsupported.array-templates'),
     ('template<typename T> T f(T a, int b[2]){ return a; } int g(){ int b[2]={1,2}; return f(1,b); }', 'cpp.unsupported.array-templates'),
 )

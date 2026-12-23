@@ -74,10 +74,7 @@ INVALID = (
     ('const-write', 'struct S{int n;inline int f()const{n=1;return n;}};', 'cpp.const-assignment'),
 )
 DEFERRED = (
-    ('in-class-prototype-only', 'struct S{inline int f();};', 'cpp.unsupported.inline-member-declarations'),
-    ('static-prototype-only', 'struct S{static inline int f();};', 'cpp.unsupported.inline-member-declarations'),
     ('inline-static-variable', 'struct S{inline static int n=42;};', 'cpp.unsupported.inline-declarations'),
-    ('out-of-class-inline-definition', 'struct S{int f();};inline int S::f(){return 42;}', 'cpp.unsupported.inline-declarations'),
 )
 
 
@@ -90,7 +87,8 @@ def test_inline_member_tinyxml_method_is_complete_unchanged_source():
 def test_explicit_inline_keeps_original_tokens_and_existing_odr_owner():
     parser = CppParser(TARGET)
     tree = parser.parse('struct S{inline int get(int n){return n+1;}'
-                        'static inline int answer(){return 42;}};', 'inline-original.cpp')
+                        'static inline int answer(){return 42;}};'
+                        'int use(S*p){return p->get(S::answer());}', 'inline-original.cpp')
     definition = parser.scope.names['S'].dtype.definition
     methods = definition.inline_methods
     assert [method.symbol.explicit_inline for method in methods] == [True, True]

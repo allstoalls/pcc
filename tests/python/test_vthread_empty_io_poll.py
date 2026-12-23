@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from tests.owned_c_execution import run_c_build
 
 
 # interposes Darwin kevent
@@ -32,7 +33,7 @@ int main(void) {
 }
 ''')
     executable = tmp_path / "empty_io"
-    built = subprocess.run([
+    built = run_c_build([
         "clang", "-std=c11", "-I" + str(root / "pcc/runtime/include"),
         str(source), str(archive), "-pthread", "-o", str(executable),
     ], capture_output=True, text=True, timeout=30)

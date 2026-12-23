@@ -10,6 +10,7 @@ import pytest
 from tests.runtime_build_cache import (
     cached_threaded_pcc_python_runtime,
 )
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -91,7 +92,7 @@ def _compile_probe(tmp_path: Path, kind: str, backend: int) -> Path:
         ).lstrip(),
         encoding="utf-8",
     )
-    build = subprocess.run(
+    build = run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",

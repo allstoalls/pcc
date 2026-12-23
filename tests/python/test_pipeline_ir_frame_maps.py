@@ -207,7 +207,8 @@ def test_reserved_mutable_global_is_never_pruned_or_duplicated():
     assert sum("= global i32 7" in shard for shard in shards) == 1
 
 
-def test_missing_referenced_descriptor_still_fails_closed():
+def test_missing_referenced_descriptor_still_fails_closed(monkeypatch):
+    monkeypatch.setenv("PCC_PRECISE_STACKMAP_TABLES", "1")  # only the tables read the maps
     from pcc.backend import BackendUnavailable
     from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
 

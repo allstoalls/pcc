@@ -158,14 +158,14 @@ def function_body(ir, name):
     "struct B{B(){} virtual ~B(){}};struct D:B{D(){} ~D()=default;};",
 ])
 def test_virtual_table_owns_defaulted_d1_without_direct_use(source):
-    ir = lower(source)
+    ir = lower(source + "void use(){D d;}")
     assert table_object(ir, "1D") == ["@_ZN1DD1Ev", "null"]
     body = function_body(ir, "_ZN1DD1Ev")
     assert body.index("vtable_object") < body.index("@_ZN1BD1Ev")
 
 
 def test_derived_table_extends_the_primary_base_table_in_place():
-    ir = lower(TABLES)
+    ir = lower(TABLES + "void use(){D d;}")
     record = [line for line in ir.splitlines() if " = type {" in line and line.split(" =")[0].endswith("class_1D")]
     assert record and record[0].split(" = type ")[1].endswith("__pcc_cpp_class_1B, i32 }")
     assert table_object(ir, "1B") == ["@_ZN1B1fEv", "@_ZN1B1gEv", "@_ZN1BD1Ev", "null"]
@@ -173,7 +173,7 @@ def test_derived_table_extends_the_primary_base_table_in_place():
 
 
 def test_construction_and_destruction_store_the_class_table():
-    ir = lower(TABLES)
+    ir = lower(TABLES + "void use(){D d;}")
     base_table = "@__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1B"
     derived_table = "@__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1D"
     constructor = function_body(ir, "_ZN1DC1Ev")

@@ -2,6 +2,8 @@ import os
 import sys
 import tempfile
 
+import pytest
+
 this_dir = os.path.dirname(os.path.abspath(__file__))
 # tests/{c,python}/<file>.py -> repo root is two levels up. This used to
 # rely on tests/conftest.py's global Path.resolve/dirname shim.
@@ -192,6 +194,7 @@ def test_variadic_string_literal_argument_decays_to_pointer():
     assert r.returncode == 0, r.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("darwin", "win32"))  # where a va_list is a char pointer
 def test_direct_builtin_va_start_and_va_copy_work_with_system_style_va_list():
     code = r'''
         typedef __builtin_va_list va_list;

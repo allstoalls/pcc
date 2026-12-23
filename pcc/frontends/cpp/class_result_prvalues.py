@@ -61,7 +61,12 @@ def parse_prvalue(parser, dtype, coord):
         return list_prvalue(parser, dtype, parse_initializer_list(parser), coord)
     from pcc.frontends.cpp.class_values import parse_call_arguments
     from pcc.frontends.cpp.constructors import parse_constructor_argument
-    arguments = parse_call_arguments(parser, parse_constructor_argument)
+    return construct(parser, dtype, parse_call_arguments(parser, parse_constructor_argument), coord)
+
+
+def construct(parser, dtype, arguments, coord):
+    """The value of `S(arguments)`."""
+    require_context(parser, dtype, coord)
     if (len(arguments) == 1 and unqualified(arguments[0].dtype) is dtype and not arguments[0].lvalue
             and arguments[0].xvalue_object is None):
         return arguments[0]  # [dcl.init]/17.6.1: the prvalue itself.

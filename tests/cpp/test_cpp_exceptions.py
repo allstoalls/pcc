@@ -485,7 +485,6 @@ INVALID = [
 GAPS = [
     ('int f()try{ return 1; }catch(...){ return 2; }\nint main(){ return f(); }', 'cpp.unsupported.exceptions'),
     ('struct S{ int n; S()try:n(1){}catch(...){} };\nint main(){ return 0; }', 'cpp.unsupported.exceptions'),
-    ('int f()noexcept; int main(){ return noexcept(f())?0:1; }', 'cpp.unsupported.exceptions'),
     ('void f()throw(); void f()throw(){ } int main(){ f(); return 0; }', 'cpp.unsupported.exceptions'),
     ('struct alignas(32) A{ int n; }; void f(){ A a; a.n=1; throw a; }\nint main(){ return 0; }', 'cpp.unsupported.extended-alignment'),
 ]
@@ -566,6 +565,7 @@ def test_rejected_programs_name_their_diagnostic(source, code):
 
 
 @pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)

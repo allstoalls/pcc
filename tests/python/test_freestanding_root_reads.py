@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from tests.owned_c_execution import compile_owned_c_with_runtime
+from tests.runtime_build_cache import runtime_module_ir
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = ("pcc_gc_load_ptr", "pcc_gc_load_borrowed_ptr")
@@ -68,11 +69,7 @@ def test_native_root_reads_preserve_immediates_and_tracked_objects(tmp_path, pcc
 
 def _reader_module_ir(pcc_runtime_archive):
     """Keep the real compiled readers and turn unrelated bodies into externs."""
-    archive = Path(str(pcc_runtime_archive))
-    # The owned builder keeps module IR beside the archive.
-    path = archive.parent / (archive.name + ".objects") / "py_obj.ll"
-    assert path.is_file(), f"no py_obj.ll beside {archive}"
-    text = path.read_text()
+    text = runtime_module_ir(pcc_runtime_archive, "py_obj")
 
     def keep_reader(match):
         body = match.group(0)
@@ -88,7 +85,8 @@ def _reader_module_ir(pcc_runtime_archive):
 def test_compiled_read_entries_preserve_stop_poll_and_protection(pcc_runtime_archive, branch_protection_on):
     from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 
-    text = _reader_module_ir(pcc_runtime_archive)
+    text = re.sub(r'^target triple = "[^"\n]*"', 'target triple = "arm64-apple-darwin"',
+                  _reader_module_ir(pcc_runtime_archive), flags=re.M)
     assembly = emit_aarch64_darwin_asm(text, optimize=True)
     for name in NAMES:
         ir_body = re.search(r"^define [^\n]*@" + name + r"\([^\n]*\{\n.*?^}",

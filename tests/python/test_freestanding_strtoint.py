@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +27,7 @@ def test_freestanding_strtoint_matches_lp64_c_locale_edges(tmp_path: Path) -> No
     assert "define external i64 @strtoul(" in ir_text
     assert "@pcc_errno_set" in ir_text
 
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(object_path)],
         capture_output=True,
         text=True,
@@ -137,7 +138,7 @@ def test_strtoint_prefix_lookahead_stays_within_the_c_string(
         emit_llvm_only=True,
         python_library=True,
     )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_ir), "-o", str(object_path)],
         capture_output=True,
         text=True,

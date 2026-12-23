@@ -142,7 +142,6 @@ def test_lua_artifact_lock_uses_windows_owner_without_fcntl(monkeypatch, tmp_pat
     calls = []
 
     def locking(fd, operation, length):
-        assert os.fstat(fd).st_size >= 1
         calls.append((fd, operation, length))
 
     monkeypatch.setitem(
@@ -154,9 +153,9 @@ def test_lua_artifact_lock_uses_windows_owner_without_fcntl(monkeypatch, tmp_pat
     monkeypatch.setattr(file_lock, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(lua, "_test_cache_root", lambda: str(tmp_path))
     lock = lua._artifact_lock("shared")
-    assert len(calls) == 1 and calls[0][1:] == (1, 1)
+    assert len(calls) == 1 and calls[0][1:] == (2, 1)
     fd = calls[0][0]
     lua._release_artifact_lock(lock)
-    assert calls == [(fd, 1, 1), (fd, 3, 1)]
+    assert calls == [(fd, 2, 1), (fd, 3, 1)]
     with pytest.raises(OSError):
         os.fstat(fd)

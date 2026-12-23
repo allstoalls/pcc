@@ -13,12 +13,12 @@ other modules.
 
 The body is bound in the scope of the complete class, with the template
 parameters declared between the class and the function parameters. One that no
-call instantiates is not checked ([temp.res]/8). Definitions outside the class
-are not implemented here.
+call instantiates is not checked ([temp.res]/8). A definition outside the class
+belongs here only if the template has a pack (parameter_packs.py).
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
+from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 
 
 def ahead(parser, definition, parameters):
@@ -30,14 +30,14 @@ def ahead(parser, definition, parameters):
     if specifiers is None or parser.cursor.tokens[index].value != "{":
         return False
     return (getattr(definition.dtype, "instantiation", None) is not None
-            or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&"})
+            or bool(specifiers & {"constexpr", "typename", "default argument", "&", "&&", "array reference", "noexcept"})
             or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))
             or body_ahead(parser, index, parameters))
 
 
-def retain(parser, definition, symbol, parameter_symbols):
+def retain(parser, definition, symbol, parameter_symbols, outside=False):
     from pcc.frontends.cpp.inline_constructors import collect_body
-    if symbol.defined:
+    if symbol.defined and not outside:  # declare_member_template() has checked a definition outside the class.
         raise CppDiagnostic("cpp.redefinition", "member template already defined", symbol.coord)
     symbol.defined = True
     retain_tokens(parser, definition, symbol, parameter_symbols, collect_body(parser))
@@ -46,7 +46,7 @@ def retain(parser, definition, symbol, parameter_symbols):
 def retain_tokens(parser, definition, symbol, parameter_symbols, tokens):
     from pcc.frontends.cpp.retained_templates import declare
     instantiation = getattr(definition.dtype, "instantiation", None)
-    symbol.definition_serial = (declaration_serial() if instantiation is None
+    symbol.definition_serial = (retained_serial(definition.scope) if instantiation is None
                                 else instantiation.pattern.definition_serial)
     symbol.parameter_symbols, symbol.class_definition = parameter_symbols, definition
     symbol.definition_scope = definition.scope

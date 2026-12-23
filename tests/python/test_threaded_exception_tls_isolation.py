@@ -8,6 +8,7 @@ import textwrap
 from tests.runtime_build_cache import (
     cached_threaded_pcc_python_runtime,
 )
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -229,7 +230,7 @@ def _link_harness(
         ),
         encoding="utf-8",
     )
-    result = subprocess.run(
+    result = run_c_build(
         [
             os.environ.get("CC", "clang"),
             "-std=c11",

@@ -448,7 +448,9 @@ class CpyCallLoweringMixin:
             if as_pcc_object:
                 return self._emit_expr_as_pcc_object(expr)
             if keep_object:
-                return self._emit_expr_keeping_object(expr)
+                # The container holds the object: an int may exceed 64 bits.
+                exact = self._maybe_emit_exact_int_object(expr)
+                return self._emit_expr_keeping_object(expr) if exact is None else exact
             return self._emit_expr(expr)
         previous_cpy_cleanup = getattr(
             self,
@@ -495,7 +497,9 @@ class CpyCallLoweringMixin:
             if as_pcc_object:
                 return self._emit_expr_as_pcc_object(expr)
             if keep_object:
-                return self._emit_expr_keeping_object(expr)
+                # The container holds the object: an int may exceed 64 bits.
+                exact = self._maybe_emit_exact_int_object(expr)
+                return self._emit_expr_keeping_object(expr) if exact is None else exact
             return self._emit_expr(expr)
         finally:
             self._try_err_block = previous_pcc_target

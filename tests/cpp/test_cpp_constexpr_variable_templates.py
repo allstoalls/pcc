@@ -102,10 +102,7 @@ def test_dependent_access_is_checked_at_instantiation():
      "int f(){return v<int>;}", "cpp.member-access"),
     ("template<int N> class P{static constexpr int n=N;};template<class T> struct D:P<42>{};"
      "template<class T> inline constexpr int v=D<T>::n;int f(){return v<int>;}", "cpp.member-access"),
-    ("template<class T> inline constexpr bool v=__is_trivially_copyable(T);struct C{C(){}};int f(){return v<C>;}",
-     "cpp.unsupported.trivially-copyable-query"),
-    ("struct C{C(){}};template<class T> inline constexpr bool v=__is_trivially_copyable(C);",
-     "cpp.unsupported.trivially-copyable-query"),
+    ("struct C;template<class T> inline constexpr bool v=__is_trivially_copyable(C);", "cpp.incomplete-class"),
 ])
 def test_clear_bounds_and_invalid_cases(source,code):
     with pytest.raises(CppDiagnostic) as caught:

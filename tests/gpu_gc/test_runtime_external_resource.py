@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import os
 import subprocess
 import sys
@@ -13,6 +14,8 @@ REPO_ROOT = Path(__file__).absolute().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
 
 
+# A static Linux program cannot load the driver library, and Metal exists only on macOS.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_external_device_resources_use_the_fused_runtime_registry(
     tmp_path: Path, pcc_runtime_archive: Path,
 ):

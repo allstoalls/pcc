@@ -109,6 +109,7 @@ def batch_worker(tmp_path, monkeypatch):
                 "functions", "runtime", "env", "_module_globals",
                 "_module_global_init_flags", "_funcdef_functions",
                 "_native_symbol_funcdefs", "_fn_err_exit_blocks",
+                "_native_adapter_bodies", "_declared_method_adapters",
             ):
                 setattr(self, name, {})
             self._direct_indexed_module = Node(index, "capture")

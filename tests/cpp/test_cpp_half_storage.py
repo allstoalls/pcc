@@ -95,6 +95,7 @@ def test_invalid_programs_name_their_diagnostic(source, code):
 
 
 @pytest.mark.parametrize('source', [source for source, _ in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_rejects_invalid_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)

@@ -20,10 +20,17 @@ bits, and have a value in a constant expression. `__builtin_clz(0)` and the
 other counts of a zero bit pattern are undefined, so they have none.
 `__builtin_prefetch` evaluates its address and requires constant options.
 `__builtin_trap` and `__builtin_unreachable` take nothing and do not return.
+`__builtin_addressof(x)` is the address of the object x, never a call of an `operator&`.
+
+`__builtin_huge_val`, `__builtin_inf` and `__builtin_nan`, with `f` for float
+and `l` for long double, are constants. The payload of a NaN must be empty.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, c_size_type_name
-from pcc.frontends.cpp.constants import KNOWN, converted_fact, known, not_constant, operands_fact, unmodeled
+from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp.constants import (
+    KNOWN, converted_fact, floating, known, not_constant, operands_fact, unmodeled,
+)
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import FLOAT_RANKS, ConstType, PointerType, pointer_type, unqualified
 
@@ -58,9 +65,15 @@ MEMORY = {
     "__builtin_memcmp": "memcmp",
 }
 ENDS = frozenset(("__builtin_trap", "__builtin_unreachable"))
-FUNCTIONS = (ENDS | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
+# The value and the type of the result.
+SPECIALS = {
+    "__builtin_" + name + suffix: (value, dtype)
+    for name, value in (("huge_val", "inf"), ("inf", "inf"), ("nan", "nan"))
+    for suffix, dtype in (("", "double"), ("f", "float"), ("l", "long double"))
+}
+FUNCTIONS = (ENDS | frozenset(SPECIALS) | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
              | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
-             | {"__builtin_expect", "__builtin_prefetch"})
+             | {"__builtin_expect", "__builtin_prefetch", "__builtin_addressof"})
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
 
 
@@ -77,9 +90,16 @@ def parse(parser, token):
         return _atomic(parser, token, arguments, ATOMIC[name])
     if name == "__builtin_prefetch":
         return _prefetch(parser, token, arguments)
+    if name == "__builtin_addressof":
+        _require_count(token, arguments, 1)
+        if not arguments[0].lvalue:
+            raise CppDiagnostic("cpp.not-lvalue", "'__builtin_addressof' requires an lvalue", token.coord)
+        return parser._unary_expression("&", arguments[0], token.coord)
     if name in ENDS:
         _require_count(token, arguments, 0)
         return _call(parser, name, [], "void", token.coord)
+    if name in SPECIALS:
+        return _special(parser, token, arguments)
     _require_count(token, arguments, 1 if name in ONE_ARGUMENT else 3 if name in OVERFLOW else 2)
     if name in OVERFLOW:
         return _overflow(parser, token, arguments)
@@ -130,6 +150,17 @@ def _bits(parser, token, argument):
     else:
         fact = known(result, (source.value & -source.value).bit_length() - 1, coord)
     return Expression(_cast(parser, call.node, result, coord), result, constant_fact=fact)
+
+
+def _special(parser, token, arguments):
+    from pcc.frontends.cpp.parser import Expression
+    coord, (value, dtype) = token.coord, SPECIALS[token.value]
+    _require_count(token, arguments, 1 if value == "nan" else 0)
+    if arguments and not (isinstance(arguments[0].node, c_ast.Constant) and arguments[0].node.value == '""'):
+        raise CppDiagnostic("cpp.unsupported.nan-payload",
+                            "'" + token.value + "' is implemented for an empty payload only", coord)
+    fact = floating(dtype, floating_constants.special(value, dtype, parser.types), coord)
+    return Expression(floating_constants.special_node(value, dtype, coord), dtype, constant_fact=fact)
 
 
 def _prefetch(parser, token, arguments):

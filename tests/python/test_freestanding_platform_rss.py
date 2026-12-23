@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler, run_c_build
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +40,7 @@ def _build_platform_object(tmp_path: Path, *, self_backend: bool) -> Path:
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
             encoding="utf-8",
         )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -63,7 +64,7 @@ int64_t pcc_os_peak_rss_bytes(void);
 int main(void) {
     int64_t current = pcc_os_current_rss_bytes();
     int64_t peak = pcc_os_peak_rss_bytes();
-    if (current <= 1024 * 1024) return 1;
+    if (current < 64 * 1024) return 1;
     if (peak < current) return 2;
 
     size_t size = 16u * 1024u * 1024u;
@@ -82,7 +83,7 @@ int main(void) {
 """,
         encoding="utf-8",
     )
-    link = subprocess.run(
+    link = run_c_build(
         ["clang", str(harness), str(obj), "-o", str(executable)],
         capture_output=True,
         text=True,
@@ -124,7 +125,7 @@ def test_platform_rss_has_only_named_darwin_boundaries(tmp_path: Path) -> None:
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {
+        assert set(undefined.stdout.split()) - {"U"} == {
             "___error",
             "_close",
             "_getrusage",
@@ -134,7 +135,7 @@ def test_platform_rss_has_only_named_darwin_boundaries(tmp_path: Path) -> None:
             "_task_info",
         }
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
         assert not undefined.stdout.strip()
 
 

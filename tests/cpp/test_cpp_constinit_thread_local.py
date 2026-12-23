@@ -72,11 +72,19 @@ def test_native_thread_storage_matches_cpp20(tmp_path, monkeypatch, source):
     ("", "constinit thread_local State x=State(0,1);extern State x;"),
     ("", "constinit thread_local int x=1;constinit thread_local int x=2;"),
     ("", "constinit thread_local int x=1;constinit thread_local int y=x;"),
-    ("", "constinit thread_local int *ptr=0;"),
+    ("", "thread_local State x=State(true,true);"),
+    ("", "thread_local int x[2];"),
+    ("int load();", "thread_local int x=load();"),
+    ("", "thread_local static thread_local int x;"),
 ))
 def test_unproved_initializers_never_turn_into_zero_or_dynamic_storage(prefix, definition):
     with pytest.raises(CppDiagnostic):
         CppParser().parse(STATE + prefix + " namespace { " + definition + " }")
+
+
+def test_external_linkage_needs_a_wrapper_that_is_not_implemented():
+    with pytest.raises(CppDiagnostic):
+        CppParser().parse("thread_local int x;")
 
 
 def test_thread_object_address_cannot_be_static_initialization():

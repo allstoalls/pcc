@@ -63,7 +63,8 @@ def walk(node):
 
 def test_in_class_method_definition_metadata_and_all_prototypes_precede_bodies():
     parser = CppParser()
-    tree = parser.parse('struct S{S():n(answer()){} int get(){return n;}static unsigned int answer(){return 42U;}int n;};')
+    tree = parser.parse('struct S{S():n(answer()){} int get(){return n;}static unsigned int answer(){return 42U;}int n;};'
+                        'int use(){S s;return s.get();}')
     definition = parser.scope.names['S'].dtype.definition
     prototypes = [item for item in definition.method_declarations if isinstance(item, c_ast.Decl)]
     bodies = [item for item in definition.method_declarations if isinstance(item, c_ast.FuncDef)]
@@ -136,7 +137,7 @@ def test_inline_method_invalid_or_unimplemented_originals_remain_explicit(source
 def test_original_inline_destructor_retains_definition_and_owned_artifact(owned_only):
     source = 'struct S{~S(){}};'
     parser = CppParser()
-    tree = parser.parse(source)
+    tree = parser.parse(source + 'void use(){S s;}')
     symbol = parser.scope.names['S'].dtype.definition.destructor
     assert symbol.defined
     destructor, = (item for item in tree.ext if isinstance(item, c_ast.FuncDef)
@@ -151,8 +152,13 @@ def test_original_inline_destructor_retains_definition_and_owned_artifact(owned_
 @pytest.mark.parametrize('name,source,entry', ORIGINAL_METHOD_DECLARATIONS,
                          ids=[item[0] for item in ORIGINAL_METHOD_DECLARATIONS])
 def test_exact_formerly_unsupported_inline_method_original_has_definition_metadata(name,source,entry):
+    # A unit that does not use the function defines nothing ([dcl.inline]).
     parser = CppParser()
     tree = parser.parse(source)
+    pending, = parser.scope.names['S'].dtype.definition.inline_methods
+    assert pending.symbol.defined and pending.function not in tree.ext
+    parser = CppParser()
+    tree = parser.parse(source + entry)
     pending, = parser.scope.names['S'].dtype.definition.inline_methods
     assert pending.symbol.defined
     assert pending.function.decl.definition_linkage == 'external_odr'
@@ -162,7 +168,8 @@ def test_exact_formerly_unsupported_inline_method_original_has_definition_metada
 
 def test_inline_method_body_needs_no_extra_semicolon_before_next_member():
     parser = CppParser()
-    tree = parser.parse('struct S{int get(){if(1){return n;}return 0;}int n;public:int other;};')
+    tree = parser.parse('struct S{int get(){if(1){return n;}return 0;}int n;public:int other;};'
+                        'int use(S*p){return p->get();}')
     definition = parser.scope.names['S'].dtype.definition
     assert [field.name for field in definition.members] == ['n', 'other']
     assert len(definition.inline_methods) == 1

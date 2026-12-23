@@ -24,6 +24,12 @@ def declaration_serial():
     return _serials[0]
 
 
+def retained_serial(scope):
+    """What the tokens of a signature or a body that is kept now can name later ([temp.nondep]/1)."""
+    horizon = scope.global_scope().definition_horizon
+    return declaration_serial() if horizon is None else horizon
+
+
 def _next_declaration_serial():
     # A namespace using-declaration or using-directive changes lookup
     # even if it reuses existing symbols without allocating a new one.
@@ -55,7 +61,11 @@ class Symbol:
         self.evaluated_value = None
         # Whether this is `this` in the evaluation of a call.
         self.evaluated_object = False
-        self.nonthrowing = False
+        self._nonthrowing = False
+        # What decides `nonthrowing` when it is first needed, and what does so
+        # for the specializations of a template (exception_specifications.py).
+        self.nonthrowing_condition = None
+        self.bind_condition = None
         self.noreturn = False
         self.overloads = []
         self.template_parameters = ()
@@ -69,6 +79,14 @@ class Symbol:
         # Substitutes template arguments into the signature. Only function
         # templates of that kind have it, defined or not.
         self.bind_signature_type = None
+        # For a function template with a parameter pack (parameter_packs.py):
+        # its declarations and the position of the pack, or, for the
+        # template that a number of elements gives, that number and the
+        # function parameters from the pack.
+        self.pack_template = self.pack_position = self.pack_variant = None
+        # Why another such template cannot be called.
+        self.pack_gap = None
+        self.pack_elements, self.pack_placeholder = (), False
         self.parameter_symbols = []
         # Objects of the body for named parameters that the C function lacks.
         self.parameter_objects = ()
@@ -80,6 +98,8 @@ class Symbol:
         self.internal_linkage = False
         # A member function that is static in this unit whatever its class is.
         self.static_definition = False
+        # Whether a declaration of this function says `inline`.
+        self.explicit_inline = False
         # The names of the block statics that the units defining this function share.
         self.shared_statics = set()
         # Function type/name and external object-name language linkage belong
@@ -97,6 +117,28 @@ class Symbol:
         # initializer of an object that its first use defines.
         self.constant_node = None
         self.inline_object = None
+
+    @property
+    def nonthrowing(self):
+        """Whether the function is declared not to throw."""
+        condition = self.nonthrowing_condition
+        if condition is not None:
+            self.nonthrowing_condition = self._recursive_condition
+            try:
+                self._nonthrowing = condition()
+                self.nonthrowing_condition = None
+            except CppDiagnostic:
+                self.nonthrowing_condition = condition
+                raise
+        return self._nonthrowing
+
+    def _recursive_condition(self):
+        raise CppDiagnostic("cpp.recursive-exception-specification",
+                            "the exception specification of '" + self.name + "' depends on itself", self.coord)
+
+    @nonthrowing.setter
+    def nonthrowing(self, value):
+        self._nonthrowing = value
 
 
 class Scope:
@@ -777,7 +819,8 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     specialization.template_arguments = bindings
     specialization.explicit_template_arguments = explicit_arguments
     specialization.constexpr = origin.constexpr
-    specialization.nonthrowing = origin.nonthrowing
+    from pcc.frontends.cpp.exception_specifications import specialize as specialize_exceptions
+    specialize_exceptions(specialization, origin)
     # A specialization belongs to its declaration's namespace, not the scope
     # importing or calling the template. In particular, unnamed-namespace
     # instances remain TU-local.
@@ -797,8 +840,11 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
     admitted by the parser. Without `user_conversions` the arguments are those
     of a converting constructor ([over.best.ics]/4).
     """
-    source_arguments = list(arguments)
-    arguments = [unqualified(argument) for argument in arguments]
+    from pcc.frontends.cpp import array_references
+    from pcc.frontends.cpp.parameter_packs import expanded
+    source_arguments, arrays = array_references.separate(arguments)
+    group = expanded(group, source_arguments, explicit_arguments)
+    arguments = [unqualified(argument) for argument in source_arguments]
     if lvalues is None and any(isinstance(t, ReferenceType)
                                for candidate in group.overloads for t in candidate.parameters):
         raise CppDiagnostic("cpp.unsupported.references",
@@ -850,7 +896,7 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
                 bindings = deduce(candidate, source_arguments if cv_sources else arguments,
                                   explicit_arguments, types, lvalues=lvalues,
-                                  omitted_arguments=len(arguments) < count)
+                                  omitted_arguments=len(arguments) < count, arrays=arrays)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
                         if isinstance(formal, ReferenceType):
@@ -878,7 +924,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 continue
             if isinstance(destination, ReferenceType):
                 from pcc.frontends.cpp.references import conversion_rank
-                rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null,
+                source = array_references.source_type(source_arguments[index], arrays[index], destination)
+                rank = conversion_rank(source, destination, lvalues[index] or source is arrays[index], types, null,
                                        user_conversions=user_conversions)
             else:
                 from pcc.frontends.cpp.references import value_conversion_rank
@@ -917,7 +964,11 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                     comparisons.append(0)
                 else:
                     first, second = candidate.parameters[index], other.parameters[index]
-                    if (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
+                    order = (None if arrays[index] is None else
+                             array_references.compare(source, arrays[index], first, second, types))
+                    if order is not None:
+                        comparisons.append(order)
+                    elif (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
                             or getattr(source, "cpp_braced_list", False)
                             or any(getattr(dtype, "cpp_class_type", False)
                                    for dtype in (source, unqualified(first), unqualified(second)))):

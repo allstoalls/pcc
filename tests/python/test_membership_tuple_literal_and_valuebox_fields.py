@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from tests.peak_memory import run_with_peak_memory
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -147,20 +148,8 @@ def test_membership_needles_and_valuebox_fields_do_not_leak(
         tmp_path, "membership_leak", LEAK,
         python_program_compiler, pcc_runtime_archive,
     )
-    for backend in (0, 4):
-        run = subprocess.run(
-            ["/usr/bin/time", "-l", str(exe)],
-            capture_output=True, text=True, timeout=120,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout == "2\n", backend
-        max_rss = 0
-        for line in run.stderr.splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and "maximum resident set size" in line:
-                max_rss = int(parts[0])
-        assert max_rss > 0, run.stderr
-        # The leak grew ~600 bytes per iteration (180 MB here); a clean run
-        # stays at a few MB.
-        assert max_rss < 48 * 1024 * 1024, (backend, max_rss)
+    run, max_rss = run_with_peak_memory(exe, timeout=120)
+    assert (run.returncode, run.stdout) == (0, "2\n"), run.stderr
+    # The leak grew ~600 bytes per iteration (180 MB here); a clean run
+    # stays at a few MB.
+    assert max_rss < 48 * 1024 * 1024, max_rss

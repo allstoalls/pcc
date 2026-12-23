@@ -3968,6 +3968,31 @@ def py_type_new_from_objects(metatype, name_obj, bases_obj, namespace):
     return _class_new_from_objects(metatype, name_obj, bases_obj, namespace)
 
 
+@c_abi_export("py_class_check_prepared_namespace")
+def py_class_check_prepared_namespace(metaclass, namespace) -> int:
+    """0 when ``namespace``, which ``metaclass.__prepare__()`` returned, has
+    subscripts as a class body needs, or -1 with TypeError set."""
+    if _ptr_is_instance(namespace):
+        owner = pcc_gc_load_ptr(namespace, ptr_add(namespace, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(py_class_lookup(owner, cstr("__getitem__"))) == 0:
+            return 0
+    else:
+        tag: int = PY_TYPE_INT if is_tagged_int(namespace) else load_i32(namespace, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if not (tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
+                or tag == PY_TYPE_SET or tag == PY_TYPE_FUNC or tag == PY_TYPE_CLASS or tag == PY_TYPE_EXC):
+            return 0
+    shown = py_obj_type_name(namespace)
+    if ptr_is_null(shown) != 0:
+        return -1
+    parts = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(parts, 0, load_ptr(metaclass, PYCLASSOBJECT_NAME_OFFSET))
+    store_ptr(parts, C_POINTER_SIZE, cstr(".__prepare__() must return a mapping, not "))
+    store_ptr(parts, 2 * C_POINTER_SIZE, py_str_utf8(shown))
+    _super_raise_message(3, parts, 3)
+    py_decref(shown)
+    return -1
+
+
 def _metaclass_hook_was_skipped(cls, metaclass) -> int:
     """1, with NotImplementedError set, when ``metaclass`` has a Python
     ``__new__`` or ``__prepare__`` that should have made ``cls``."""

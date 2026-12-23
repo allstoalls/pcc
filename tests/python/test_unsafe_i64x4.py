@@ -7,6 +7,7 @@ from pathlib import Path
 from pcc1_gate import find_current_pcc1, skip_or_fail_no_current_pcc1
 from pcc.backend.self_backend_dispatch import emit_self_asm
 from pcc.frontends.python.pipeline import compile_python
+from tests.owned_c_execution import run_assembler
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -86,6 +87,8 @@ def test_i64x4_intrinsic_type_survives_closed_world_stub_exports() -> None:
 
 
 def test_unsafe_load_i64x4_is_an_unboxed_callsite_aggregate(tmp_path: Path) -> None:
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
     source = tmp_path / "i64x4.py"
     llvm_ir = tmp_path / "i64x4.ll"
     assembly = tmp_path / "i64x4.s"
@@ -100,7 +103,7 @@ def test_unsafe_load_i64x4_is_an_unboxed_callsite_aggregate(tmp_path: Path) -> N
         emit_llvm_only=True,
         ir_scaffold_mode="on",
         backend="self",
-        target_triple="arm64-apple-darwin23.6.0",
+        target_triple=host_target_triple(),
         python_library=True,
         recursive_stdlib=False,
     )
@@ -108,7 +111,7 @@ def test_unsafe_load_i64x4_is_an_unboxed_callsite_aggregate(tmp_path: Path) -> N
     _assert_i64x4_ir(ir_text)
 
     assembly.write_text(emit_self_asm(ir_text), encoding="utf-8")
-    assembled = subprocess.run(
+    assembled = run_assembler(
         ["clang", "-c", str(assembly), "-o", str(obj)],
         capture_output=True,
         text=True,

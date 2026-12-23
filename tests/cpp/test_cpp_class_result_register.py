@@ -89,6 +89,7 @@ def test_only_aarch64_marks_the_result_address(target, marked):
 
 @pytest.mark.parametrize('owned', ((0, 1), (0,), (1,)), ids=('both', 'callee-and-caller', 'caller-and-callee'))
 @pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_units_of_two_compilers_exchange_class_results(owned, tmp_path):
     from pcc.backend.owned_object_emit import emit_owned_object

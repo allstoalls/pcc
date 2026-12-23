@@ -28,6 +28,7 @@ __pcc_freestanding__ = True
 
 abort = extern("pcc_platform_abort", (), c_void)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
+pcc_platform_cpu_count = extern("pcc_platform_cpu_count", (), c_int64)
 pcc_errno_location = extern("pcc_errno_location", (), c_ptr)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 c_fflush = extern("fflush", (c_ptr,), c_int32)
@@ -109,6 +110,90 @@ def madvise_c(address: c_ptr, length: i64, advice: i64) -> i64:
         pcc_errno_set(0 - result)
         return -1
     return result
+
+
+@c_abi_typed_export("mmap", "ptr", ("ptr", "u64", "i32", "i32", "i32", "i64"))
+def mmap_c(address: c_ptr, length: i64, protection: i64, flags: i64,
+           fd: i64, offset: i64) -> c_ptr:
+    machine = target_platform_machine()
+    number: i64 = 222 if load_i8(machine, 0) == 97 else 9
+    result: i64 = syscall6(number, address, length, protection, flags, fd, offset)
+    if result < 0 and result >= -4095:
+        pcc_errno_set(0 - result)
+        result = -1  # MAP_FAILED
+    return ptr_add(null(), result)
+
+
+@c_abi_typed_export("munmap", "i32", ("ptr", "u64"))
+def munmap_c(address: c_ptr, length: i64) -> i64:
+    machine = target_platform_machine()
+    number: i64 = 215 if load_i8(machine, 0) == 97 else 11
+    result: i64 = syscall6(number, address, length, 0, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("mprotect", "i32", ("ptr", "u64", "i32"))
+def mprotect_c(address: c_ptr, length: i64, protection: i64) -> i64:
+    machine = target_platform_machine()
+    number: i64 = 226 if load_i8(machine, 0) == 97 else 10
+    result: i64 = syscall6(number, address, length, protection, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("setitimer", "i32", ("i32", "ptr", "ptr"))
+def setitimer_c(which: i64, value: c_ptr, previous: c_ptr) -> i64:
+    machine = target_platform_machine()
+    number: i64 = 103 if load_i8(machine, 0) == 97 else 38
+    result: i64 = syscall6(number, which, value, previous, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("nanosleep", "i32", ("ptr", "ptr"))
+def nanosleep_c(duration: c_ptr, remaining: c_ptr) -> i64:
+    machine = target_platform_machine()
+    number: i64 = 101 if load_i8(machine, 0) == 97 else 35
+    result: i64 = syscall6(number, duration, remaining, 0, 0, 0, 0)
+    if result < 0:
+        pcc_errno_set(0 - result)
+        return -1
+    return result
+
+
+@c_abi_typed_export("sysconf", "i64", ("i32",))
+def sysconf_c(name: i64) -> i64:
+    if name == 84:  # _SC_NPROCESSORS_ONLN
+        return pcc_platform_cpu_count()
+    if name == 30:  # _SC_PAGESIZE
+        return _page_size()
+    pcc_errno_set(22)
+    return -1
+
+
+@c_abi_export("pcc_linux_page_size")
+def _page_size() -> i64:
+    # AT_PAGESZ from the auxiliary vector: 4096 on x86-64, while arm64
+    # kernels also use 16384 and 65536.
+    vector = stack_alloc(1024)
+    fd: i64 = open_file_flags(cstr("/proc/self/auxv"), 0, 0, -100)
+    if fd < 0:
+        return 4096
+    size: i64 = read(fd, vector, 1024)
+    close(fd)
+    offset: i64 = 0
+    while offset + 16 <= size:
+        if load_i64(vector, offset) == 6:
+            return load_i64(vector, offset + 8)
+        offset = offset + 16
+    return 4096
 
 
 @c_abi_export("isatty")

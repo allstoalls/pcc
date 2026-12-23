@@ -55,6 +55,7 @@ def _assemble_and_run(asm_text, tmp_path, name):
     )
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))  # runs Darwin assembly
 def test_self_backend_gep_pointer_typed_index_uses_bit_pattern(tmp_path):
     """A pointer-typed SSA value used as a GEP index is its own 64-bit index.
 
@@ -77,6 +78,7 @@ def test_self_backend_gep_pointer_typed_index_uses_bit_pattern(tmp_path):
     assert run.returncode == 30
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))  # runs Darwin assembly
 def test_self_backend_gep_symbol_valued_index_is_symbol_address(tmp_path):
     """A symbol used as a GEP index means ``ptrtoint(symbol)`` (its address).
 

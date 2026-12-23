@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 def _compile_probe(tmp_path: Path) -> str:
@@ -177,7 +178,7 @@ def test_dynamic_loader_platform_guard_links_without_non_target_imports(
 
     llvm_path = tmp_path / "unsafe_platform_guarded_loader.ll"
     obj = tmp_path / "unsafe_platform_guarded_loader.o"
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(llvm_path), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -228,7 +229,7 @@ def _build_object(tmp_path: Path, emitter: str) -> Path:
         source = tmp_path / "unsafe_runtime_boundaries.s"
         source.write_text(emit_self_asm(llvm_ir), encoding="utf-8")
     obj = tmp_path / ("unsafe_runtime_boundaries_" + emitter + ".o")
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -244,7 +245,7 @@ def test_raw_callback_dynamic_loader_and_runtime_boundaries_roundtrip(
 ):
     supported = (
         sys.platform == "darwin" and platform.machine() == "arm64"
-    ) or (sys.platform.startswith("linux") and platform.machine() == "x86_64")
+    ) or (sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64"))
     assert supported
 
     obj = _build_object(tmp_path, emitter)

@@ -6,6 +6,7 @@ import textwrap
 from pathlib import Path
 
 from tests.runtime_build_cache import runtime_source_root
+from tests.owned_c_execution import run_c_build
 
 
 def test_generator_next_send_finish_and_stop_value_native(
@@ -82,7 +83,7 @@ def test_generator_next_send_finish_and_stop_value_native(
         ),
         encoding="utf-8",
     )
-    subprocess.run(
+    run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-I",

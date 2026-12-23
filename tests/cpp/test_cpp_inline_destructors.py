@@ -123,7 +123,8 @@ def test_inline_destructor_keeps_original_tokens_and_completed_class_context():
 
 def test_d1_prototype_precedes_all_odr_bodies_without_static_internalization():
     parser = CppParser()
-    tree = parser.parse("struct S{~S(){store();}void store(){*p=42;}int*p;};")
+    tree = parser.parse("struct S{~S(){store();}void store(){*p=42;}int*p;};"
+                        "void use(int*p){S s{p};}")
     definition = parser.scope.names["S"].dtype.definition
     prototypes = [node for node in definition.method_declarations if isinstance(node, c_ast.Decl)]
     bodies = [node for node in definition.method_declarations if isinstance(node, c_ast.FuncDef)]
@@ -136,7 +137,7 @@ def test_d1_prototype_precedes_all_odr_bodies_without_static_internalization():
 
 def test_original_inline_destructor_with_exception_specification():
     parser = CppParser()
-    tree = parser.parse("struct S{~S()noexcept{}};")
+    tree = parser.parse("struct S{~S()noexcept{}};void use(){S s;}")
     symbol = parser.scope.names['S'].dtype.definition.destructor
     assert symbol.nonthrowing and symbol.defined
     assert any(isinstance(node, c_ast.FuncDef) and node.decl.name == symbol.c_name

@@ -1,0 +1,248 @@
+// PCC-owned C++17 numeric limits; N4659 [limits.syn], [numeric.limits].
+//
+// Every value comes from the owned preprocessor's target predefines. long
+// double has the limits of the target's own format. `traps` is true where an
+// integer division by zero stops the program, which it does on x86-64 only.
+// signaling_NaN() is not provided, so a use of it is diagnosed. Other types,
+// such as __int128, have the primary template, as in strict ISO C++.
+#ifndef _PCC_CXX_LIMITS
+#define _PCC_CXX_LIMITS
+
+#pragma GCC system_header
+
+namespace std {
+
+// The Windows ABI gives an enumeration without a fixed type the type int.
+#ifdef _WIN32
+#define _PCC_LIMITS_ENUM_BASE : int
+#else
+#define _PCC_LIMITS_ENUM_BASE
+#endif
+
+enum float_round_style _PCC_LIMITS_ENUM_BASE {
+    round_indeterminate = -1,
+    round_toward_zero = 0,
+    round_to_nearest = 1,
+    round_toward_infinity = 2,
+    round_toward_neg_infinity = 3
+};
+
+enum float_denorm_style _PCC_LIMITS_ENUM_BASE {
+    denorm_indeterminate = -1, denorm_absent = 0, denorm_present = 1
+};
+#undef _PCC_LIMITS_ENUM_BASE
+
+template<class T> class numeric_limits {
+public:
+    static constexpr bool is_specialized = false;
+    static constexpr T min() noexcept { return T(); }
+    static constexpr T max() noexcept { return T(); }
+    static constexpr T lowest() noexcept { return T(); }
+    static constexpr int digits = 0;
+    static constexpr int digits10 = 0;
+    static constexpr int max_digits10 = 0;
+    static constexpr bool is_signed = false;
+    static constexpr bool is_integer = false;
+    static constexpr bool is_exact = false;
+    static constexpr int radix = 0;
+    static constexpr T epsilon() noexcept { return T(); }
+    static constexpr T round_error() noexcept { return T(); }
+    static constexpr int min_exponent = 0;
+    static constexpr int min_exponent10 = 0;
+    static constexpr int max_exponent = 0;
+    static constexpr int max_exponent10 = 0;
+    static constexpr bool has_infinity = false;
+    static constexpr bool has_quiet_NaN = false;
+    static constexpr bool has_signaling_NaN = false;
+    static constexpr float_denorm_style has_denorm = denorm_absent;
+    static constexpr bool has_denorm_loss = false;
+    static constexpr T infinity() noexcept { return T(); }
+    static constexpr T quiet_NaN() noexcept { return T(); }
+    static constexpr T denorm_min() noexcept { return T(); }
+    static constexpr bool is_iec559 = false;
+    static constexpr bool is_bounded = false;
+    static constexpr bool is_modulo = false;
+    static constexpr bool traps = false;
+    static constexpr bool tinyness_before = false;
+    static constexpr float_round_style round_style = round_toward_zero;
+};
+
+#ifdef __x86_64__
+#define _PCC_LIMITS_TRAPS true
+#else
+#define _PCC_LIMITS_TRAPS false
+#endif
+
+// The value bits of an integer type; its sign bit is not one of them.
+#define _PCC_LIMITS_BITS(T, SIGNED) (int(sizeof(T)) * __CHAR_BIT__ - int(SIGNED))
+
+#define _PCC_LIMITS_INTEGER(T, MIN, MAX, SIGNED, DIGITS, MODULO, TRAPS) \
+template<> class numeric_limits<T> { \
+public: \
+    static constexpr bool is_specialized = true; \
+    static constexpr T min() noexcept { return MIN; } \
+    static constexpr T max() noexcept { return MAX; } \
+    static constexpr T lowest() noexcept { return MIN; } \
+    static constexpr int digits = DIGITS; \
+    static constexpr int digits10 = DIGITS * 643 / 2136; \
+    static constexpr int max_digits10 = 0; \
+    static constexpr bool is_signed = SIGNED; \
+    static constexpr bool is_integer = true; \
+    static constexpr bool is_exact = true; \
+    static constexpr int radix = 2; \
+    static constexpr T epsilon() noexcept { return 0; } \
+    static constexpr T round_error() noexcept { return 0; } \
+    static constexpr int min_exponent = 0; \
+    static constexpr int min_exponent10 = 0; \
+    static constexpr int max_exponent = 0; \
+    static constexpr int max_exponent10 = 0; \
+    static constexpr bool has_infinity = false; \
+    static constexpr bool has_quiet_NaN = false; \
+    static constexpr bool has_signaling_NaN = false; \
+    static constexpr float_denorm_style has_denorm = denorm_absent; \
+    static constexpr bool has_denorm_loss = false; \
+    static constexpr T infinity() noexcept { return 0; } \
+    static constexpr T quiet_NaN() noexcept { return 0; } \
+    static constexpr T denorm_min() noexcept { return 0; } \
+    static constexpr bool is_iec559 = false; \
+    static constexpr bool is_bounded = true; \
+    static constexpr bool is_modulo = MODULO; \
+    static constexpr bool traps = TRAPS; \
+    static constexpr bool tinyness_before = false; \
+    static constexpr float_round_style round_style = round_toward_zero; \
+};
+
+#define _PCC_LIMITS_SIGNED(T, MAX) \
+    _PCC_LIMITS_INTEGER(T, -MAX - 1, MAX, true, _PCC_LIMITS_BITS(T, true), false, _PCC_LIMITS_TRAPS)
+#define _PCC_LIMITS_UNSIGNED(T, MAX) \
+    _PCC_LIMITS_INTEGER(T, 0, MAX, false, _PCC_LIMITS_BITS(T, false), true, _PCC_LIMITS_TRAPS)
+
+_PCC_LIMITS_INTEGER(bool, false, true, false, 1, false, false)
+#ifdef __CHAR_UNSIGNED__
+_PCC_LIMITS_UNSIGNED(char, 2 * __SCHAR_MAX__ + 1)
+#else
+_PCC_LIMITS_SIGNED(char, __SCHAR_MAX__)
+#endif
+_PCC_LIMITS_SIGNED(signed char, __SCHAR_MAX__)
+_PCC_LIMITS_UNSIGNED(unsigned char, 2 * __SCHAR_MAX__ + 1)
+_PCC_LIMITS_UNSIGNED(char16_t, 65535)
+_PCC_LIMITS_UNSIGNED(char32_t, 4294967295U)
+#if defined(_WIN32) || defined(__aarch64__) && !defined(__APPLE__)
+_PCC_LIMITS_UNSIGNED(wchar_t, __WCHAR_MAX__)
+#else
+_PCC_LIMITS_SIGNED(wchar_t, __WCHAR_MAX__)
+#endif
+_PCC_LIMITS_SIGNED(short, __SHRT_MAX__)
+_PCC_LIMITS_UNSIGNED(unsigned short, 2 * __SHRT_MAX__ + 1)
+_PCC_LIMITS_SIGNED(int, __INT_MAX__)
+_PCC_LIMITS_UNSIGNED(unsigned int, 2U * __INT_MAX__ + 1U)
+_PCC_LIMITS_SIGNED(long, __LONG_MAX__)
+_PCC_LIMITS_UNSIGNED(unsigned long, 2UL * __LONG_MAX__ + 1UL)
+_PCC_LIMITS_SIGNED(long long, __LONG_LONG_MAX__)
+_PCC_LIMITS_UNSIGNED(unsigned long long, 2ULL * __LONG_LONG_MAX__ + 1ULL)
+
+#define _PCC_LIMITS_FLOATING_CONSTANTS(PREFIX) \
+    static constexpr bool is_specialized = true; \
+    static constexpr int digits = PREFIX##_MANT_DIG__; \
+    static constexpr int digits10 = PREFIX##_DIG__; \
+    static constexpr int max_digits10 = PREFIX##_DECIMAL_DIG__; \
+    static constexpr bool is_signed = true; \
+    static constexpr bool is_integer = false; \
+    static constexpr bool is_exact = false; \
+    static constexpr int radix = __FLT_RADIX__; \
+    static constexpr int min_exponent = PREFIX##_MIN_EXP__; \
+    static constexpr int min_exponent10 = PREFIX##_MIN_10_EXP__; \
+    static constexpr int max_exponent = PREFIX##_MAX_EXP__; \
+    static constexpr int max_exponent10 = PREFIX##_MAX_10_EXP__; \
+    static constexpr bool has_infinity = true; \
+    static constexpr bool has_quiet_NaN = true; \
+    static constexpr bool has_signaling_NaN = true; \
+    static constexpr float_denorm_style has_denorm = denorm_present; \
+    static constexpr bool has_denorm_loss = false; \
+    static constexpr bool is_iec559 = true; \
+    static constexpr bool is_bounded = true; \
+    static constexpr bool is_modulo = false; \
+    static constexpr bool traps = false; \
+    static constexpr bool tinyness_before = false; \
+    static constexpr float_round_style round_style = round_to_nearest;
+
+#define _PCC_LIMITS_FLOATING(T, PREFIX, HALF, INFINITY_VALUE, NAN_VALUE) \
+template<> class numeric_limits<T> { \
+public: \
+    _PCC_LIMITS_FLOATING_CONSTANTS(PREFIX) \
+    static constexpr T min() noexcept { return PREFIX##_MIN__; } \
+    static constexpr T max() noexcept { return PREFIX##_MAX__; } \
+    static constexpr T lowest() noexcept { return -PREFIX##_MAX__; } \
+    static constexpr T epsilon() noexcept { return PREFIX##_EPSILON__; } \
+    static constexpr T round_error() noexcept { return HALF; } \
+    static constexpr T infinity() noexcept { return INFINITY_VALUE; } \
+    static constexpr T quiet_NaN() noexcept { return NAN_VALUE; } \
+    static constexpr T denorm_min() noexcept { return PREFIX##_DENORM_MIN__; } \
+};
+
+_PCC_LIMITS_FLOATING(float, __FLT, 0.5F, __builtin_huge_valf(), __builtin_nanf(""))
+_PCC_LIMITS_FLOATING(double, __DBL, 0.5, __builtin_huge_val(), __builtin_nan(""))
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+_PCC_LIMITS_FLOATING(long double, __LDBL, 0.5L, __builtin_huge_vall(), __builtin_nanl(""))
+#else
+// Member functions cannot use binary128 yet. A use of a missing one is diagnosed.
+template<> class numeric_limits<long double> {
+public:
+    _PCC_LIMITS_FLOATING_CONSTANTS(__LDBL)
+};
+#endif
+
+#undef _PCC_LIMITS_FLOATING
+#undef _PCC_LIMITS_FLOATING_CONSTANTS
+#undef _PCC_LIMITS_UNSIGNED
+#undef _PCC_LIMITS_SIGNED
+#undef _PCC_LIMITS_INTEGER
+#undef _PCC_LIMITS_BITS
+#undef _PCC_LIMITS_TRAPS
+
+// [numeric.limits]/6: the members of a cv-qualified type have the values of
+// the unqualified one.
+#define _PCC_LIMITS_QUALIFIED(QUALIFIERS) \
+template<class T> class numeric_limits<QUALIFIERS T> { \
+public: \
+    static constexpr bool is_specialized = numeric_limits<T>::is_specialized; \
+    static constexpr T min() noexcept { return numeric_limits<T>::min(); } \
+    static constexpr T max() noexcept { return numeric_limits<T>::max(); } \
+    static constexpr T lowest() noexcept { return numeric_limits<T>::lowest(); } \
+    static constexpr int digits = numeric_limits<T>::digits; \
+    static constexpr int digits10 = numeric_limits<T>::digits10; \
+    static constexpr int max_digits10 = numeric_limits<T>::max_digits10; \
+    static constexpr bool is_signed = numeric_limits<T>::is_signed; \
+    static constexpr bool is_integer = numeric_limits<T>::is_integer; \
+    static constexpr bool is_exact = numeric_limits<T>::is_exact; \
+    static constexpr int radix = numeric_limits<T>::radix; \
+    static constexpr T epsilon() noexcept { return numeric_limits<T>::epsilon(); } \
+    static constexpr T round_error() noexcept { return numeric_limits<T>::round_error(); } \
+    static constexpr int min_exponent = numeric_limits<T>::min_exponent; \
+    static constexpr int min_exponent10 = numeric_limits<T>::min_exponent10; \
+    static constexpr int max_exponent = numeric_limits<T>::max_exponent; \
+    static constexpr int max_exponent10 = numeric_limits<T>::max_exponent10; \
+    static constexpr bool has_infinity = numeric_limits<T>::has_infinity; \
+    static constexpr bool has_quiet_NaN = numeric_limits<T>::has_quiet_NaN; \
+    static constexpr bool has_signaling_NaN = numeric_limits<T>::has_signaling_NaN; \
+    static constexpr float_denorm_style has_denorm = numeric_limits<T>::has_denorm; \
+    static constexpr bool has_denorm_loss = numeric_limits<T>::has_denorm_loss; \
+    static constexpr T infinity() noexcept { return numeric_limits<T>::infinity(); } \
+    static constexpr T quiet_NaN() noexcept { return numeric_limits<T>::quiet_NaN(); } \
+    static constexpr T denorm_min() noexcept { return numeric_limits<T>::denorm_min(); } \
+    static constexpr bool is_iec559 = numeric_limits<T>::is_iec559; \
+    static constexpr bool is_bounded = numeric_limits<T>::is_bounded; \
+    static constexpr bool is_modulo = numeric_limits<T>::is_modulo; \
+    static constexpr bool traps = numeric_limits<T>::traps; \
+    static constexpr bool tinyness_before = numeric_limits<T>::tinyness_before; \
+    static constexpr float_round_style round_style = numeric_limits<T>::round_style; \
+};
+
+_PCC_LIMITS_QUALIFIED(const)
+_PCC_LIMITS_QUALIFIED(volatile)
+_PCC_LIMITS_QUALIFIED(const volatile)
+#undef _PCC_LIMITS_QUALIFIED
+
+}
+
+#endif

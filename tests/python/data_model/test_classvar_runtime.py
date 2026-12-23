@@ -6,6 +6,7 @@ import textwrap
 from pathlib import Path
 
 from tests.runtime_build_cache import runtime_source_root
+from tests.owned_c_execution import run_c_build
 
 
 def test_native_class_level_variable_read_write_and_delete(tmp_path, pcc_runtime_archive):
@@ -48,7 +49,7 @@ def test_native_class_level_variable_read_write_and_delete(tmp_path, pcc_runtime
         encoding="utf-8",
     )
 
-    subprocess.run(
+    run_c_build(
         [
             os.environ.get("CC", "cc"),
             "-I",

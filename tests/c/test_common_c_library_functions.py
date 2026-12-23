@@ -64,3 +64,26 @@ int main(void) {
 '''
     assert CEvaluator().evaluate(program, optimize=False) == len("7 ok 1.50|")
     assert output.read_text() == "7 ok 1.50|tail"
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_page_size_and_mapped_pages():
+    program = """
+#include <sys/mman.h>
+#include <unistd.h>
+int main(void) {
+    long page = sysconf(_SC_PAGESIZE);
+    if (page < 4096 || (page & (page - 1)) != 0) return 1;
+    if (sysconf(_SC_NPROCESSORS_ONLN) < 1) return 2;
+    char *pages = mmap(0, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (pages == MAP_FAILED || ((long)pages & (page - 1)) != 0) return 3;
+    pages[0] = 40;
+    pages[2 * page - 1] = 2;
+    if (mprotect(pages, page, PROT_READ) != 0) return 4;
+    int sum = pages[0] + pages[2 * page - 1];
+    if (munmap(pages, 2 * page) != 0) return 5;
+    if (mmap(0, 0, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0) != MAP_FAILED) return 6;
+    return sum;
+}
+"""
+    assert CEvaluator().evaluate(program, optimize=False) == 42

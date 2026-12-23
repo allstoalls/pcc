@@ -208,6 +208,8 @@ ADMITTED = (
     'template<class T> int f(T*p){return 1;} int run(){return (true?f<int>:nullptr)!=nullptr;}',
     'template<class T> T f(T*p); int run(){return f<void>!=nullptr;}',
     'template<class T> int g(T*); template<> int g<int>(int*p){return *p;} int run(){int x=1;return g(&x);}',
+    'struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::f<int>;int x=3;return g(&x);}',
+    'struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::template f<int>;int x=3;return g(&x);}',
 )
 INVALID = (
     ('template<class T> int f(T *p){return *p+1;} int run(){int (*g)(long*)=f<int>;return g!=nullptr;}', 'cpp.invalid-conversion'),
@@ -236,8 +238,6 @@ GAPS = (
     ('template<class T> int f(T p){return p+1;} int run(){int (*g)(int)=f;return g(4);}', 'cpp.unsupported.function-pointers'),
     ('template<class T,class U> int f(T *p,U u){return *p+int(u);} int run(){int (*g)(int*,long)=f<int>;int x=4;return g(&x,3);}', 'cpp.unsupported.template-id-values'),
     ('template<class T> int f(T *p){return *p+1;} template<class T> int f(T *p,int n){return *p+n;} int run(){int (*g)(int*,int)=f<int>;int x=4;return g(&x,7);}', 'cpp.unsupported.template-id-values'),
-    ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
-    ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::template f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),
     ('template<class T> extern int f(T *p); int run(){return 3;}', 'cpp.unsupported.function-storage'),
     ('template<class T>struct H{T v;}; int run(){::template H<int> h;h.v=3;return h.v;}', 'cpp.unsupported.templates'),

@@ -77,7 +77,7 @@ int cpp_test_entry() { return 42 + check(); }
 '''),
 ]
 INVALID = [
-    ('#include <memory>\nint main(){std::shared_ptr<int> p;std::unique_ptr<int> q;q=p;return 0;}', 'cpp.unsupported.class-assignment'),
+    ('#include <memory>\nint main(){std::shared_ptr<int> p;std::unique_ptr<int> q;q=p;return 0;}', 'cpp.no-viable-overload'),
 ]
 GAPS = [
     ('#include <complex>\nint main(){std::complex<double> a(1,2),b(3,4);a=a*b;return 0;}', 'cpp.static-assertion-failed'),
@@ -119,6 +119,7 @@ def test_rejected_programs_name_their_diagnostic(source, code):
 
 
 @pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)

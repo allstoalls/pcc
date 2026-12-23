@@ -18,6 +18,7 @@ from unittest import mock
 from pcc.diagnostics.dependency_verdict import probe_artifact_dependency
 
 import pytest
+from tests.owned_c_execution import run_c_build
 
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -715,6 +716,12 @@ def _module_top_only_globals(name: str, text: str) -> tuple[list[str], int]:
     return offenders, checked
 
 
+def _runtime_ir_kept() -> bool:
+    archive = os.environ.get("PCC_RUNTIME_ARCHIVE")
+    return not archive or any(Path(archive + ".objects").glob("*.ll"))
+
+
+@pytest.mark.pcc_gate(probe=_runtime_ir_kept, unavailable="a downloaded runtime archive carries no module IR")
 def test_pcc_python_runtime_objects_do_not_depend_on_module_main_globals():
     offenders: list[str] = []
     checked = 0
@@ -747,6 +754,7 @@ def test_module_top_only_global_detection_reports_a_top_level_value():
     )
 
 
+@pytest.mark.pcc_gate(probe=_runtime_ir_kept, unavailable="a downloaded runtime archive carries no module IR")
 def test_pcc_python_runtime_library_ir_has_no_program_main():
     offenders = [
         name for name, text in _production_runtime_ir()
@@ -882,7 +890,7 @@ def test_python_library_copied_runtime_source_suppresses_implicit_frame_roots(
     assert "call void @pcc_gc_frame_enter" not in ir_text
 
 
-def _assert_member_compiled_from_source(archive, module: str, tmp_path) -> str:
+def _assert_member_compiled_from_source(archive, module: str, tmp_path) -> set[str]:
     """The archive's ``<module>.o`` is the pcc-Python compilation of its source.
 
     The archive's provenance manifest binds the member's bytes to the current
@@ -931,77 +939,77 @@ def _assert_member_compiled_from_source(archive, module: str, tmp_path) -> str:
     }
     assert exports, module
     assert exports <= defined, sorted(exports - defined)
-    return result.stdout
+    return defined
 
 
 def test_pcc_python_archive_uses_python_py_substrate_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_substrate", tmp_path)
-    assert "_py_None" in out
-    assert "_py_True" in out
-    assert "_py_False" in out
-    assert "_PY_EXC_BUILTIN_NAMES" in out
-    assert "_PY_OBJECT_NAME" in out
-    assert "_py_tls_current_exc_storage" in out
-    assert "_py_tls_exc_get" in out
+    assert "py_None" in out
+    assert "py_True" in out
+    assert "py_False" in out
+    assert "PY_EXC_BUILTIN_NAMES" in out
+    assert "PY_OBJECT_NAME" in out
+    assert "py_tls_current_exc_storage" in out
+    assert "py_tls_exc_get" in out
 
 
 def test_pcc_python_archive_uses_python_py_process_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_process", tmp_path)
-    assert "_py_runtime_program_argc" in out
-    assert "_py_runtime_program_argv" in out
-    assert "_py_runtime_program_args_hook" in out
-    assert "_py_set_program_args" in out
+    assert "py_runtime_program_argc" in out
+    assert "py_runtime_program_argv" in out
+    assert "py_runtime_program_args_hook" in out
+    assert "py_set_program_args" in out
 
 
 def test_pcc_python_archive_uses_python_py_coroutine_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_coroutine", tmp_path)
-    assert "_py_coroutine_run" in out
-    assert "_py_await" in out
+    assert "py_coroutine_run" in out
+    assert "py_await" in out
 
 
 def test_pcc_python_archive_uses_python_py_func_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_func", tmp_path)
-    assert "_py_func_new" in out
-    assert "_py_func_call" in out
-    assert "_py_dealloc_func" in out
+    assert "py_func_new" in out
+    assert "py_func_call" in out
+    assert "py_dealloc_func" in out
 
 
 def test_pcc_python_archive_uses_python_sre_runtime(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_sre_runtime", tmp_path)
-    assert "_pcc_sre_run" in out
+    assert "pcc_sre_run" in out
 
 
 def test_pcc_python_archive_uses_python_py_dunder_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_dunder", tmp_path)
-    assert "_py_int_to_str_obj" in out
-    assert "_py_int_format_hex" in out
-    assert "_py_user_str_dispatch" in out
+    assert "py_int_to_str_obj" in out
+    assert "py_int_format_hex" in out
+    assert "py_user_str_dispatch" in out
 
 
 def test_pcc_python_archive_uses_python_py_file_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_file", tmp_path)
-    assert "_py_file_open" in out
-    assert "_py_file_read_all" in out
-    assert "_py_file_write" in out
+    assert "py_file_open" in out
+    assert "py_file_read_all" in out
+    assert "py_file_write" in out
 
 
 def test_pcc_python_archive_uses_python_py_os_substrate_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_os_substrate", tmp_path)
-    assert "_py_path_stat_kind" in out
-    assert "_py_path_stat_mtime" in out
-    assert "_py_os_getcwd_str" in out
+    assert "py_path_stat_kind" in out
+    assert "py_path_stat_mtime" in out
+    assert "py_os_getcwd_str" in out
 
 
 def test_pcc_python_archive_uses_python_py_process_substrate_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_process_substrate", tmp_path)
-    assert "_py_subprocess_check_output" in out
-    assert "_py_os_listdir" in out
-    assert "_py_tempdir_cleanup" in out
+    assert "py_subprocess_check_output" in out
+    assert "py_os_listdir" in out
+    assert "py_tempdir_cleanup" in out
 
 
 def test_pcc_python_archive_uses_python_py_int_object(tmp_path, pcc_runtime_archive):
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_int", tmp_path)
-    assert "_py_bigint_divmod" in out
+    assert "py_bigint_divmod" in out
 
 
 def test_pcc_python_runtime_bigint_divmod_matches_python(tmp_path, pcc_runtime_archive):
@@ -1057,7 +1065,7 @@ def test_pcc_python_runtime_bigint_divmod_matches_python(tmp_path, pcc_runtime_a
         encoding="utf-8",
     )
     exe = tmp_path / "bigint_divmod_harness"
-    compile_res = subprocess.run(
+    compile_res = run_c_build(
         [
             "cc",
             "-I", str(REPO_ROOT),
@@ -1121,7 +1129,7 @@ def test_pcc_python_traceback_archive_formats_exception(tmp_path, pcc_runtime_ar
         encoding="utf-8",
     )
     exe = tmp_path / "traceback_harness"
-    compile_res = subprocess.run(
+    compile_res = run_c_build(
         [
             "cc",
             "-I", str(REPO_ROOT),

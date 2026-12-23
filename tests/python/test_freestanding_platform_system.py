@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from pcc.frontends.python import pipeline
+from tests.owned_c_execution import run_assembler
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ def _build_platform_object(tmp_path: Path, *, self_backend: bool) -> Path:
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
             encoding="utf-8",
         )
-    build = subprocess.run(
+    build = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
         text=True,
@@ -124,9 +125,9 @@ def test_platform_system_object_has_only_named_darwin_boundary(tmp_path):
     )
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
-        assert set(undefined.stdout.split()) == {"_sysctlbyname", "_uname"}
+        assert set(undefined.stdout.split()) - {"U"} == {"_sysctlbyname", "_uname"}
     else:
-        assert sys.platform.startswith("linux") and platform.machine() == "x86_64"
+        assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
         assert not undefined.stdout.strip()
 
 

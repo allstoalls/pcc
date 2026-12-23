@@ -68,10 +68,11 @@ def parse_initializer_list(parser):
             parser._require_value(clause, allow_class=True, object_address=is_class_type(clause.dtype))
         clauses.append(clause)
 
-    from pcc.frontends.cpp.variadic_templates import expand_clause
+    from pcc.frontends.cpp.variadic_templates import reject_expansion
     while True:
-        if not expand_clause(parser, parse_clause):
-            parse_clause()
+        parse_clause()
+        if parser._peek().value == "...":
+            reject_expansion(parser)
         if parser._accept("}"):
             return ListInitializer(clauses, opening.coord)
         parser._expect(",")

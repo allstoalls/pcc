@@ -135,7 +135,7 @@ def test_tinyxml_mempool_declares_its_virtual_members_in_order():
 def test_table_pointer_is_the_first_field_and_entries_follow_declaration_order():
     parser = CppParser(TARGET)
     ast = parser.parse('struct A{A(){} virtual ~A(){} int x; virtual int f() const {return 1;}'
-                       ' virtual int g()=0;};', 'order.cpp')
+                       ' virtual int g()=0;};struct D:A{int g(){return 2;}};void use(){D d;}', 'order.cpp')
     owner = parser.scope.names['A'].dtype
     assert [decl.name for decl in _record(ast, owner.c_tag).decls] == ['__pcc_cpp_vptr', 'x']
     table = _record(ast, '__pcc_cpp_vtable_' + owner.c_tag)
@@ -152,7 +152,7 @@ def test_only_unqualified_calls_load_the_table():
     parser = CppParser(TARGET)
     ast = parser.parse('struct S{S(){} virtual int f() const {return 1;}'
                        ' int a() const {return f();} int b() const {return S::f();}};'
-                       'int c(const S*s){return s->f();}', 'dispatch.cpp')
+                       'int c(const S*s){return s->f();}int d(){S s;return s.a()+s.b();}', 'dispatch.cpp')
     callees = {}
     for item in ast.ext:
         if isinstance(item, c_ast.FuncDef):
@@ -164,7 +164,7 @@ def test_only_unqualified_calls_load_the_table():
 
 def test_constructor_stores_the_table_before_member_initialization():
     parser = CppParser(TARGET)
-    ast = parser.parse('struct S{S():v(2){} virtual int f(){return v;} int v;};', 'construct.cpp')
+    ast = parser.parse('struct S{S():v(2){} virtual int f(){return v;} int v;};int use(){S s;return s.v;}', 'construct.cpp')
     body = next(item.body for item in ast.ext
                 if isinstance(item, c_ast.FuncDef) and item.decl.name == '_ZN1SC1Ev')
     targets = [item.lvalue.field.name for item in body.block_items if isinstance(item, c_ast.Assignment)]
