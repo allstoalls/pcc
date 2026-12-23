@@ -533,12 +533,18 @@ class Kernel:
     def __init__(self):
         self.sig = Signature()
         self._pending = None  # (kind, names) of the declaration being built
+        self._helpers = []  # functions declared for it that are complete
         #: The names of each accepted declaration, in order, for a certificate.
         self.accepted = []
 
     @property
     def idle(self):
         return self._pending is None
+
+    @property
+    def declaring(self):
+        """The names that are being declared."""
+        return self._pending[1] if self._pending else ()
 
     def _require_idle(self):
         if self._pending is not None:
@@ -554,6 +560,9 @@ class Kernel:
                 del self.sig.functions[name]
             else:
                 del self.sig.datas[name]
+        for name in self._helpers:
+            del self.sig.functions[name]
+        self._helpers = []
         self._pending = None
 
     def machine(self, ctx):
@@ -1055,6 +1064,34 @@ class Kernel:
         self.sig.functions[name] = FunInfo(name, type_term, arity, None, nlevels)
         self._pending = ("function", names + (name,))
 
+    def add_helper(self, name, type_term, arity, tree):
+        """Declare a function while others are being declared, or answer false.
+
+        That is possible only if it does not use them. It computes at once,
+        and :meth:`abort` drops it with the others.
+        """
+        if self._pending is None or self._pending[0] != "function":
+            raise KernelError(f"{name}: no functions are being declared")
+        names = self._pending[1]
+        nlevels = self.sig.functions[names[0]].nlevels
+        type_term = read_term(type_term, nlevels)
+        tree = read_tree(tree, nlevels)
+        _exact(arity, int, "arity")
+        self._fresh_name(name)
+        terms = [type_term, *tree_terms(tree)]
+        if any(mentions_const(term, other) for term in terms for other in names):
+            return False
+        self._closed_type(name, type_term)
+        if arity < 0:
+            raise KernelError(f"{name}: negative arity")
+        # The name is not declared yet, so the body cannot refer to itself.
+        info = FunInfo(name, type_term, arity, None, nlevels)
+        self._check_body(info, tree)
+        info.tree = tree
+        self.sig.functions[name] = info
+        self._helpers.append(name)
+        return True
+
     def finish_functions(self, bodies):
         """Check a case tree for each announced function, in the same order."""
         bodies = tuple(bodies)
@@ -1076,6 +1113,8 @@ class Kernel:
             raise
         for name, tree in bodies:
             self.sig.functions[name].tree = tree
+        self.accepted.extend((name,) for name in self._helpers)
+        self._helpers = []
         self._pending = None
         self.accepted.append(names)
 

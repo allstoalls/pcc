@@ -14,17 +14,31 @@ from __future__ import annotations
 from pcc.proof.terms import App, Lam, Leaf, Pi, Split, Var, With, free_levels, var
 
 
+def raised(term, by, bound=0):
+    """``term`` under ``by`` more variables."""
+    if by == 0:
+        return term
+    if isinstance(term, Var):
+        return Var(term.index + by) if term.index >= bound else term
+    if isinstance(term, App):
+        return App(raised(term.fn, by, bound), raised(term.arg, by, bound))
+    if isinstance(term, Lam):
+        return Lam(term.name, raised(term.domain, by, bound), raised(term.body, by, bound + 1))
+    if isinstance(term, Pi):
+        return Pi(term.name, raised(term.domain, by, bound), raised(term.codomain, by, bound + 1))
+    return term
+
+
 class Lift:
     """Moves a case tree and its context into the context of a new function."""
 
-    def __init__(self, kernel, ctx, outer_size, scrutinees):
+    def __init__(self, kernel, ctx, outer_size, shown=(), passed=None):
         self.kernel = kernel
         self.ctx = ctx
         self.machine = kernel.machine(ctx)
         self.outer_size = outer_size
-        #: The computed values, as terms over the first ``outer_size`` variables
-        #: and the values before them.
-        self.scrutinees = scrutinees
+        self.shown = shown  # variables that the function takes even if it ignores them
+        self.passed = passed  # what the call gives for each variable from outer_size on
         self.place = {}
         self.written = {}
 
@@ -67,7 +81,7 @@ class Lift:
     def _needed(self, tree, goal):
         """The open variables to pass, in order, or ``None`` if none is right."""
         size = self.ctx.size
-        found = set(range(self.outer_size, size))
+        found = set(self.shown)
         self._in_tree(tree, size, found)
         self._in_term(goal, size, found)
         waiting, needed = list(found), set()
@@ -101,7 +115,7 @@ class Lift:
                 return Var(here - 1 - (level - start + target))
             if self._open(level):
                 return Var(here - 1 - self.place[level])
-            return self._term(self._raise(self._written(level), 0, depth - self.ctx.size), depth, start, target)
+            return self._term(raised(self._written(level), depth - self.ctx.size), depth, start, target)
         if isinstance(term, App):
             return App(self._term(term.fn, depth, start, target), self._term(term.arg, depth, start, target))
         if isinstance(term, Lam):
@@ -112,20 +126,6 @@ class Lift:
             return Pi(
                 term.name, self._term(term.domain, depth, start, target), self._term(term.codomain, depth + 1, start, target)
             )
-        return term
-
-    def _raise(self, term, bound, by):
-        """``term`` under ``by`` more variables."""
-        if by == 0:
-            return term
-        if isinstance(term, Var):
-            return Var(term.index + by) if term.index >= bound else term
-        if isinstance(term, App):
-            return App(self._raise(term.fn, bound, by), self._raise(term.arg, bound, by))
-        if isinstance(term, Lam):
-            return Lam(term.name, self._raise(term.domain, bound, by), self._raise(term.body, bound + 1, by))
-        if isinstance(term, Pi):
-            return Pi(term.name, self._raise(term.domain, bound, by), self._raise(term.codomain, bound + 1, by))
         return term
 
     def _tree(self, tree, depth, target):
@@ -155,9 +155,10 @@ class Lift:
         return self.place[level] if level < self.ctx.size else level - self.ctx.size + target
 
     def function(self, tree, goal):
-        """``(type, arity, tree, arguments)`` of the new function, or ``None``.
+        """``(type, arity, tree, levels)`` of the new function, or ``None``.
 
         ``goal`` is the type of the results as a term over the whole context.
+        The function takes the variables ``levels`` of that context.
         """
         order = self._needed(tree, goal)
         if order is None:
@@ -169,21 +170,21 @@ class Lift:
             level = order[position]
             domain = self._term(self.types(level), size, size, position)
             type_term = Pi(self.ctx.names[level], domain, type_term)
+        return type_term, count, self._tree(tree, size, count), order
+
+    def arguments(self, order):
+        """What the call passes for the variables ``order``, or ``None``."""
         arguments = []
         for level in order:
-            if level < self.outer_size:
-                arguments.append(Var(self.outer_size - 1 - level))
-            else:
-                index = level - self.outer_size
-                lowered = self._lowered(self.scrutinees[index], self.outer_size + index)
-                if lowered is None:
-                    return None
-                arguments.append(lowered)
-        return type_term, count, self._tree(tree, size, count), arguments
+            term = Var(self.outer_size - 1 - level) if level < self.outer_size else self.passed[level]
+            if term is None:
+                return None
+            arguments.append(term)
+        return arguments
 
-    def _lowered(self, term, depth):
-        """A computed value over the outer variables alone."""
-        if any(level >= self.outer_size for level in free_levels(term, depth)):
-            return None
-        return self._raise(term, 0, self.outer_size - depth)
 
+def lowered(term, depth, outer_size):
+    """``term`` at ``depth`` over the first ``outer_size`` variables, or ``None``."""
+    if any(level >= outer_size for level in free_levels(term, depth)):
+        return None
+    return raised(term, outer_size - depth)

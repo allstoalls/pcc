@@ -13,7 +13,8 @@ The fragment:
   that use each other are written one after another, before the constructors
   of all of them
 * ``def f[implicit...](explicit...) -> T`` whose body is built from
-  ``return``, ``match``, ``if`` and local names ``x = value`` or ``x: T = value``
+  ``return``, ``match``, ``if``, ``for i in range(n)``, ``while``, ``break``,
+  ``continue`` and assignments to local names
 * ``value.field`` for a family with one constructor
 * ``NAME: T = value`` for a constant and ``type N[...] = T`` for a type alias
 * ``if __name__ == "__main__":`` blocks, which are executed but not checked
@@ -200,6 +201,37 @@ class SIfStmt:
     test: object
     then: tuple
     orelse: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SFor:
+    """``for target in range(start, stop):``; ``start`` is ``None`` for 0."""
+
+    target: str
+    start: object
+    stop: object
+    body: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SWhile:
+    """``while test:`` whose body starts with the call ``measure``."""
+
+    test: object
+    measure: object
+    body: tuple
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SBreak:
+    line: int = 0
+
+
+@dataclass(frozen=True)
+class SContinue:
     line: int = 0
 
 
@@ -506,8 +538,29 @@ class _Reader:
         for statement in statements:
             if self._is_docstring(statement) or isinstance(statement, ast.Pass):
                 continue
-            result.append(self.statement(statement))
+            result.extend(self.statements(statement))
         return tuple(result)
+
+    def statements(self, node):
+        """The statements that ``node`` stands for."""
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Tuple)
+            and isinstance(node.value, ast.Tuple)
+            and len(node.targets[0].elts) == len(node.value.elts)
+            and all(isinstance(target, ast.Name) for target in node.targets[0].elts)
+        ):
+            # Python computes every value before it binds the first name.
+            line = node.lineno
+            hidden = [f"%part{index}" for index in range(len(node.value.elts))]
+            values = [SLet(name, None, self.expression(item), line) for name, item in zip(hidden, node.value.elts)]
+            names = [
+                SLet(target.id, None, SName(name, line), line)
+                for name, target in zip(hidden, node.targets[0].elts)
+            ]
+            return [*values, *names]
+        return [self.statement(node)]
 
     def statement(self, node):
         if isinstance(node, ast.Return):
@@ -527,6 +580,21 @@ class _Reader:
             if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
                 self.fail(node, "a local name is written x = value")
             return SLet(node.targets[0].id, None, self.expression(node.value), node.lineno)
+        if isinstance(node, ast.AugAssign):
+            operator = _BINARY.get(type(node.op))
+            if not isinstance(node.target, ast.Name) or operator is None:
+                self.fail(node, "only x += value, x -= value and x *= value are checked")
+            name, line = node.target.id, node.lineno
+            value = SBin(operator, SName(name, line), self.expression(node.value), line)
+            return SLet(name, None, value, line)
+        if isinstance(node, ast.For):
+            return self.counted_loop(node)
+        if isinstance(node, ast.While):
+            return self.open_loop(node)
+        if isinstance(node, ast.Break):
+            return SBreak(node.lineno)
+        if isinstance(node, ast.Continue):
+            return SContinue(node.lineno)
         if isinstance(node, ast.Match):
             if isinstance(node.subject, ast.Tuple):
                 subjects = tuple(self.expression(item) for item in node.subject.elts)
@@ -542,6 +610,49 @@ class _Reader:
                 node.lineno,
             )
         self.fail(node, f"{type(node).__name__} is outside the checked fragment")
+
+    def counted_loop(self, node):
+        call = node.iter
+        if node.orelse:
+            self.fail(node, "else after a loop is outside the checked fragment")
+        if not (
+            isinstance(node.target, ast.Name)
+            and isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "range"
+            and not call.keywords
+            and len(call.args) in (1, 2)
+            and not any(isinstance(item, ast.Starred) for item in call.args)
+        ):
+            self.fail(node, "a checked loop is written for i in range(n) or range(m, n)")
+        bounds = [self.expression(item) for item in call.args]
+        return SFor(
+            node.target.id,
+            bounds[0] if len(bounds) == 2 else None,
+            bounds[-1],
+            self.block(node.body),
+            node.lineno,
+        )
+
+    def open_loop(self, node):
+        if node.orelse:
+            self.fail(node, "else after a loop is outside the checked fragment")
+        first = node.body[0]
+        if not (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Call)
+            and isinstance(first.value.func, ast.Name)
+        ):
+            self.fail(
+                node,
+                "a while loop starts with decreases(size), a number that shrinks in every round",
+            )
+        return SWhile(
+            self.expression(node.test),
+            self.expression(first.value),
+            self.block(node.body[1:]),
+            node.lineno,
+        )
 
     def case(self, node, width):
         if node.guard is not None:
@@ -654,7 +765,13 @@ class _Reader:
             return SBin(operator, self.expression(node.left), self.expression(node.right), line)
         if isinstance(node, ast.Compare):
             if len(node.ops) != 1:
-                self.fail(node, "chained comparisons are outside the checked fragment")
+                # ``a < b < c`` computes ``b`` once, and that cannot be seen here.
+                sides = [node.left, *node.comparators]
+                parts = [
+                    ast.copy_location(ast.Compare(left, [op], [right]), node)
+                    for left, op, right in zip(sides, node.ops, sides[1:])
+                ]
+                return self.expression(ast.copy_location(ast.BoolOp(ast.And(), parts), node))
             operator = _COMPARE.get(type(node.ops[0]))
             if operator is None:
                 self.fail(node, f"comparison {type(node.ops[0]).__name__} is outside the checked fragment")

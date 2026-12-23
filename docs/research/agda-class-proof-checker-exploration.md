@@ -568,6 +568,32 @@ This makes more functions call each other. Termination checking therefore looks
 only at parameters that can shrink on the way round and claims nothing about the
 others, which can only make it refuse more.
 
+### Loops and assignments
+
+A checked function may assign to a name again, with `=`, `+=`, `-=`, `*=` or
+several names at once, and may use `for i in range(n)`, `while`, `break`,
+`continue` and `return` inside loops. Python runs the source as it is written.
+
+- One round becomes a function from the changing values to their next values. A
+  `for` loop is that function applied `n` times (`repeat` in `pcc/proof/loops.py`),
+  so a proof by recursion on `n` sees the loop unfold.
+- `while` starts with `decreases(size)`. The checker has to show that the number
+  shrinks in every round that goes on. `loops.py` proves that the loop then ends
+  with its condition false, and that it equals its first round followed by the loop.
+- An annotated name keeps its annotation, which is read with the values of the
+  moment. `ok: Eq[2 * s + k, k * k]` is therefore an invariant: each assignment
+  to `ok` has to prove it for the new `s` and `k`. After a loop its invariants
+  and its false condition are what is known about it.
+- Inside `if`, and after `while`, `linear` knows the condition. `given()` is the
+  proof of it.
+- Not allowed: a loop over something other than `range`, `else` after a loop, a
+  `while` loop that calls the function it stands in, a loop name that has a value
+  before the loop, and a lambda that refers to a name which is assigned later.
+
+`tests/proof/test_loops.py` compares random programs with loops against CPython.
+The kernel gained no rule. It can now declare a helper function while another
+function is being declared.
+
 ### The core proves no falsehood
 
 `pcc/proof/rules_consistent.py` reads each type as the terms that belong to it. A

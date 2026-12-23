@@ -72,12 +72,17 @@ UNFOLD_LIMIT = 64
 
 
 class Machine:
-    __slots__ = ("sig", "defs", "metas")
+    __slots__ = ("sig", "defs", "metas", "resolved", "compared")
 
     def __init__(self, signature, defs=None, metas=None):
         self.sig = signature
         self.defs = defs if defs is not None else {}
         self.metas = metas
+        # What this machine already worked out, by the identity of the values,
+        # which are kept so that no other value can get the same identity.
+        # Nothing it depends on changes: definitions belong to one context.
+        self.resolved = {}
+        self.compared = {}
 
     # -- evaluation ----------------------------------------------------------
 
@@ -175,6 +180,16 @@ class Machine:
         """
         if isinstance(value, VNat):
             return self.expose(value)
+        if self.metas is not None or not isinstance(value, VNeutral):
+            return self._resolve(value, opening)
+        # A stuck value is asked for again by every value around it.
+        key = (id(value), opening)
+        found = self.resolved.get(key)
+        if found is None:
+            found = self.resolved[key] = (value, self._resolve(value, opening))
+        return found[1]
+
+    def _resolve(self, value, opening):
         while isinstance(value, VNeutral):
             head = value.head
             if isinstance(head, HVar):
@@ -391,6 +406,17 @@ class Machine:
         """
         if left is right:
             return True
+        if self.metas is not None:
+            return self._conv(left, right, depth)
+        # A comparison that fails is tried again with both sides opened, and
+        # so are those inside it.
+        key = (id(left), id(right), depth)
+        found = self.compared.get(key)
+        if found is None:
+            found = self.compared[key] = (left, right, self._conv(left, right, depth))
+        return found[2]
+
+    def _conv(self, left, right, depth):
         left = self.force(left)
         right = self.force(right)
         if self._conv_forced(left, right, depth):

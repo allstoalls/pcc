@@ -1,6 +1,6 @@
 """The second checker beside the kernel, in every proof test.
 
-``follow`` replaces the kernel's three deciding methods for the length of a
+``follow`` replaces the kernel's deciding methods for the length of a
 test.  Each declaration the kernel decides is written as certificate lines and
 given to :mod:`pcc.proof.recheck`, which must accept or reject it as well.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 from pcc.proof import kernel as kernel_module
 from pcc.proof import recheck
 from pcc.proof.certificate import Writer, certificate_lines
+from pcc.proof.terms import mentions_const, tree_terms
 
 Kernel = kernel_module.Kernel
 
@@ -55,6 +56,7 @@ def follow(monkeypatch):
     """Compare every verdict from here on; returns the shadows made."""
     shadows = {}
     add_families, finish_functions = Kernel.add_families, Kernel.finish_functions
+    add_helper, abort = Kernel.add_helper, Kernel.abort
 
     def shadow(kernel):
         if kernel not in shadows:
@@ -107,6 +109,30 @@ def follow(monkeypatch):
             ),
         )
 
+    def shadowed_helper(self, name, type_term, arity, tree):
+        group = self._pending[1] if self._pending else ()
+        if any(mentions_const(term, other) for term in (type_term, *tree_terms(tree)) for other in group):
+            return add_helper(self, name, type_term, arity, tree)
+        nlevels = self.sig.functions[group[0]].nlevels
+        answers = []
+        decide(
+            self,
+            lambda: answers.append(add_helper(self, name, type_term, arity, tree)),
+            lambda writer: writer.functions(nlevels, [(name, arity, type_term, tree)]),
+        )
+        return answers[0]
+
+    def shadowed_abort(self):
+        dropped = tuple(self._helpers)
+        abort(self)
+        if dropped:
+            checker = shadow(self).reader.checker
+            for name in dropped:
+                del checker.functions[name]
+            checker.forget()
+
+    monkeypatch.setattr(Kernel, "add_helper", shadowed_helper)
+    monkeypatch.setattr(Kernel, "abort", shadowed_abort)
     monkeypatch.setattr(Kernel, "add_families", shadowed_families)
     monkeypatch.setattr(Kernel, "finish_functions", shadowed_functions)
     return shadows

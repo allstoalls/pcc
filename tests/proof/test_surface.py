@@ -191,13 +191,13 @@ def test_reports_the_source_position():
             ZERO: Nat = 0
 
             def f(n: Nat) -> Nat:
-                while n:
+                with n:
                     pass
             """
         )
     assert raised.value.path == "sample.py"
     assert raised.value.line == 5
-    assert "While is outside the checked fragment" in str(raised.value)
+    assert "With is outside the checked fragment" in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -220,7 +220,7 @@ def test_reports_the_source_position():
         ("def f(n: Nat) -> Nat:\n    return g(*n)\n", "starred arguments"),
         ("def f(n: Nat) -> Nat:\n    return +n\n", "UnaryOp is outside"),
         ("def f(n: Nat) -> Nat:\n    return n / 2\n", "operator Div"),
-        ("def f(n: Nat) -> Bool:\n    return 0 < n < 2\n", "chained comparisons"),
+        ("def f(n: Nat) -> Bool:\n    return n is 2\n", "comparison Is"),
         ("def f(n: Nat) -> Nat:\n    return 'text'\n", "literal 'text'"),
         ("def f(n: Nat) -> Nat:\n    return n.__class__\n", "double underscore"),
         (

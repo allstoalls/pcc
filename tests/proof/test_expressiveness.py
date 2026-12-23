@@ -85,7 +85,8 @@ def total(n: Nat) -> Nat:
         # Python would run the call although nothing uses the name.
         ("def f(n: Nat) -> Nat:\n    unused = f(n)\n    return 0\n", "not structurally decreasing"),
         ("def f(n: Nat) -> Nat:\n    m: Bool = n\n    return 0\n", "is required"),
-        ("def f(n: Nat) -> Nat:\n    n = n + 1\n    return n\n", "already has a value"),
+        ("def f(n: Nat) -> Nat:\n    n = True\n    return n\n", "is required"),
+        ("def f[x: Nat](e: Eq[x, x]) -> Nat:\n    x = 3\n    return x\n", "is a type parameter"),
         ("def f(n: Nat) -> Nat:\n    m = n\n", "does not return a value"),
         ("def f(n: Nat) -> Nat:\n    g = lambda x: x\n    return g(n)\n", "needs its type"),
         ("def f[x: Nat](e: Eq[x, x]) -> Nat:\n    y = x\n    return y\n", "has no value"),

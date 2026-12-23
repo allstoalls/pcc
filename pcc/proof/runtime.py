@@ -30,6 +30,12 @@ name            in the logic                when the module runs
                 arithmetic from its facts
 ``follows``     an equation that follows    the proof ``Refl()``
                 from the given ones
+``decreases``   first in ``while``: a       nothing
+                number that shrinks in
+                every round, and facts
+``given``       what an ``if`` around it    the proof ``Refl()``
+                or a ``while`` above it
+                says about its condition
 ==============  ==========================  =================================
 
 ``...`` may stand for a value that is still to be written.  The checker then
@@ -143,6 +149,16 @@ def linear(*facts):
 
 
 def follows(*facts):
+    from pcc.proof.prelude import Refl
+
+    return Refl()
+
+
+def decreases(size, *facts):
+    return None
+
+
+def given():
     from pcc.proof.prelude import Refl
 
     return Refl()
