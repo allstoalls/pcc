@@ -28,6 +28,8 @@ not rebuilding all of CPython.
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
 | `heapq` | port | The functions of CPython 3.15 `Lib/heapq.py`, `merge`, `nsmallest`, `nlargest` and the max-heap ones included |
+| `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
+| `logging` | finite port | Loggers, levels, `basicConfig` and `disable`; every record goes to standard error. No handlers, filters or `logging.config`. |
 | `json` | stub | loads/dumps for JSON subset used by pcc |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
 | `functools` | skeleton | lru_cache, wraps, partial |
