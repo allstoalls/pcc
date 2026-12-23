@@ -7,6 +7,8 @@ same slot and width is forwarded.
 """
 from __future__ import annotations
 
+import pytest
+
 from pcc.backend.self_backend_x86_64_linux import (
     _forward_adjacent_frame_store_load,
     _parse_frame_transfer,
@@ -36,7 +38,38 @@ def test_adjacent_reload_becomes_register_move_or_disappears():
         "  mov QWORD PTR [rbp - 16], rax",
         "  mov rcx, rax",
         "  mov DWORD PTR [rbp - 20], edx",
+        "  mov edx, edx",
     ]
+
+
+@pytest.mark.parametrize("before, move", (
+    ("  mov rdx, rax", ["  mov edx, edx"]),
+    ("  mov ecx, eax", ["  mov edx, edx"]),
+    ("  cmp edx, eax", ["  mov edx, edx"]),
+    ("  shl edx, cl", ["  mov edx, edx"]),
+    ("  imul edx", ["  mov edx, edx"]),
+    ("  imul edx, eax", []),
+    ("  mov edx, eax", []),
+    ("  add edx, eax", []),
+    ("  movzx edx, al", []),
+))
+def test_forwarded_32_bit_reload_still_clears_the_upper_half(before, move):
+    store, load = "  mov DWORD PTR [rbp - 20], edx", "  mov edx, DWORD PTR [rbp - 20]"
+    assert _forward_adjacent_frame_store_load([before, store, load]) == [before, store, *move]
+
+
+def test_zero_extension_of_a_truncated_argument_clears_the_upper_half():
+    from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
+
+    assembly = emit_x86_64_linux_asm('''target triple = "x86_64-unknown-linux-gnu"
+define i64 @low(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g) {
+entry:
+  %low = trunc i64 %g to i32
+  %wide = zext i32 %low to i64
+  ret i64 %wide
+}
+''')
+    assert any(line.startswith("  mov r10d, e") for line in assembly.splitlines()), assembly
 
 
 def test_reload_is_kept_unless_adjacent_same_slot_and_width():
@@ -136,7 +169,6 @@ def test_canonical_frame_transfer_never_strips_generated_lines():
 
 
 # The production module, rather than a copied parser, is compiled and run.
-import pytest
 
 
 @pytest.mark.integration
@@ -206,7 +238,9 @@ def test_scalar_frame_transfer_exact_all_aliases_and_boundaries():
                 assert packed > 0 if offset < 2**50 else packed == -1
                 assert owner._parse_frame_transfer(line) == (is_store,width,offset,reg)
             lines=[f"  mov {memory}, {reg}",f"  mov {reg}, {memory}"]
-            assert owner._forward_adjacent_frame_store_load(lines)==lines[:1]
+            # A 32-bit reload also clears the upper half of its register.
+            clear=[f"  mov {reg}, {reg}"] if width==4 else []
+            assert owner._forward_adjacent_frame_store_load(lines)==lines[:1]+clear
 
 
 def test_owned_forward_never_constructs_diagnostic_tuples(monkeypatch):
@@ -218,4 +252,4 @@ def test_owned_forward_never_constructs_diagnostic_tuples(monkeypatch):
            "  mov rcx, QWORD PTR [rbp - 16]",
            "  mov DWORD PTR [rbp - 20], edx",
            "  mov edx, DWORD PTR [rbp - 20]"]
-    assert owner._forward_adjacent_frame_store_load(lines)==[lines[0],"  mov rcx, rax",lines[2]]
+    assert owner._forward_adjacent_frame_store_load(lines)==[lines[0],"  mov rcx, rax",lines[2],"  mov edx, edx"]

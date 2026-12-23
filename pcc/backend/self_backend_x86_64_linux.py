@@ -258,15 +258,39 @@ def _parse_frame_transfer(line: str):
     return bool(code & 1), _FRAME_TRANSFER_CODE_WIDTHS[reg], code >> 7, _FRAME_TRANSFER_CODE_REGS[reg]
 
 
+_CLEARING_WRITES = frozenset((
+    "mov", "movzx", "movsx", "movsxd", "add", "sub", "and", "or", "xor", "imul", "neg", "not", "lea",
+))
+
+
+def _forwarded_reload(loaded: str, stored: str, before: str) -> str:
+    """The register move that replaces a reload, or ``""`` when none is needed.
+
+    A 32-bit reload also clears the upper half of its register, which a later
+    zero extension relies on. Without a move, the instruction before the store
+    must have cleared it: any 32-bit result does.
+    """
+    if loaded != stored:
+        return "  mov " + loaded + ", " + stored
+    if _FRAME_TRANSFER_REG_SIZES[loaded] != 4:
+        return ""
+    # A one-operand imul names a source, not its result.
+    words = before.split(None, 2)
+    if len(words) > 1 and words[0] in _CLEARING_WRITES and words[1].rstrip(",") == loaded:
+        if words[0] != "imul" or words[1].endswith(","):
+            return ""
+    return "  mov " + loaded + ", " + loaded
+
+
 def _forward_adjacent_frame_store_load(lines: list[str]) -> list[str]:
     """Reuse a value just stored to its frame slot instead of reloading it.
 
     Every SSA value lives in a stack slot, so a definition is stored and its
     next use usually reloads the same slot on the following line. The store
     stays (the slot remains the value's home for stack maps and later uses);
-    the reload becomes a register move, or disappears when the register is
-    the same. Only adjacent lines qualify, so no label, call or other write
-    sits between them.
+    the reload becomes a register move, or disappears when the register
+    already holds exactly what it would load. Only adjacent lines qualify, so
+    no label, call or other write sits between them.
     """
     out: list[str] = []
     index = 0
@@ -283,8 +307,11 @@ def _forward_adjacent_frame_store_load(lines: list[str]) -> list[str]:
                     load_reg = (load_code >> 1) & 63
                     if (store_code >> 7 == load_code >> 7
                             and _FRAME_TRANSFER_CODE_WIDTHS[store_reg] == _FRAME_TRANSFER_CODE_WIDTHS[load_reg]):
-                        if store_reg != load_reg:
-                            out.append("  mov " + _FRAME_TRANSFER_CODE_REGS[load_reg] + ", " + _FRAME_TRANSFER_CODE_REGS[store_reg])
+                        move = _forwarded_reload(
+                            _FRAME_TRANSFER_CODE_REGS[load_reg], _FRAME_TRANSFER_CODE_REGS[store_reg],
+                            lines[index - 1] if index else "")
+                        if move:
+                            out.append(move)
                         index += 2
                         continue
                 elif load_code < 0:
@@ -293,8 +320,9 @@ def _forward_adjacent_frame_store_load(lines: list[str]) -> list[str]:
                     if (load is not None and not load[0] and load[1] == _FRAME_TRANSFER_CODE_WIDTHS[store_reg]
                             and load[2] == store_code >> 7):
                         store_name = _FRAME_TRANSFER_CODE_REGS[store_reg]
-                        if load[3] != store_name:
-                            out.append("  mov " + load[3] + ", " + store_name)
+                        move = _forwarded_reload(load[3], store_name, lines[index - 1] if index else "")
+                        if move:
+                            out.append(move)
                         index += 2
                         continue
             elif store_code < 0:
@@ -302,8 +330,9 @@ def _forward_adjacent_frame_store_load(lines: list[str]) -> list[str]:
                 if store is not None and store[0]:
                     load = _parse_frame_transfer(lines[index + 1])
                     if load is not None and not load[0] and load[1] == store[1] and load[2] == store[2]:
-                        if load[3] != store[3]:
-                            out.append("  mov " + load[3] + ", " + store[3])
+                        move = _forwarded_reload(load[3], store[3], lines[index - 1] if index else "")
+                        if move:
+                            out.append(move)
                         index += 2
                         continue
         index += 1
