@@ -14,7 +14,9 @@ _lock_new = extern("py_threading_lock_new", (), c_obj)
 _rlock_new = extern("py_threading_rlock_new", (), c_obj)
 _event_new = extern("py_threading_event_new", (), c_obj)
 _event_wait = extern("py_threading_event_wait", (c_ptr,), c_int64)
-_thread_new = extern("py_threading_thread_new", (c_ptr, c_ptr), c_obj)
+# The target is an object: a function named in a c_ptr place is passed as
+# the address of its code.
+_thread_new = extern("py_threading_thread_new", (c_obj, c_obj), c_obj)
 _thread_start = extern("py_threading_thread_start", (c_ptr,), c_int64)
 _thread_join = extern("py_threading_thread_join_args", (c_ptr, c_ptr), c_int64)
 _thread_is_alive = extern("py_threading_thread_is_alive", (c_ptr,), c_int64)
