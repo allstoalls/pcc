@@ -129,19 +129,13 @@ def test_int_object_consumers_emit_object_runtime_calls(tmp_path):
         ir_scaffold_mode="on", emit_llvm_only=True,
     )
     emitted = output.read_text()
-    for name, runtime_name in (
-        ("object_local", "py_obj_as_int_object"),
-        ("object_return", "py_obj_as_int_object"),
-        ("object_reassign", "py_obj_as_int_object"),
-        ("string_local", "py_int_from_cstr_or_raise"),
-        ("string_return", "py_int_from_cstr_or_raise"),
-    ):
+    for name in ("object_local", "object_return", "object_reassign", "string_local", "string_return"):
         body = re.search(
             r'define [^\n]*@"?[^\n"(]*' + name + r'"?\([^\n]*\)[^{]*\{(.*?)^\}',
             emitted, re.M | re.S,
         )
         assert body is not None, name
-        assert runtime_name in body.group(1), name
+        assert "py_obj_as_int_object" in body.group(1), name
         assert "py_int_to_i64" not in body.group(1), name
 
 

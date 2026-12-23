@@ -165,7 +165,7 @@ def test_non_freestanding_module_keeps_its_global():
     assert type(module.body[-1].body[-1].value).__name__ == "Name"
 
 
-def test_non_literal_module_scope_assignment_is_still_rejected(tmp_path):
+def test_module_scope_assignment_that_must_run_is_rejected(tmp_path):
     src = tmp_path / "computed.py"
     src.write_text(
         textwrap.dedent(
@@ -175,7 +175,7 @@ def test_non_literal_module_scope_assignment_is_still_rejected(tmp_path):
 
             __pcc_freestanding__ = True
 
-            LIMIT = 3 + 4
+            LIMIT = 3 / 4
 
 
             @c_abi_export("noop")

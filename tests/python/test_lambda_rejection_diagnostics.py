@@ -271,6 +271,9 @@ class NativeHost(LambdaHelperLoweringMixin, dispatch.ExprDispatchLoweringMixin):
     def _is_valueclass_payload_type(self, ty):
         return False
 
+    def _int_expr_needs_exact_object_boundary(self, expr):
+        return False
+
     def _module_symbol_suffix(self, name):
         return name
 
