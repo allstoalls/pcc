@@ -1769,7 +1769,19 @@ def py_exc_handle_uncaught(exc) -> int:
     system_exit = py_exc_builtin_class(53)  # PY_EXC_SYSTEMEXIT
     if ptr_is_null(exc) == 0 and ptr_is_null(system_exit) == 0:
         if py_exc_matches(exc, system_exit) != 0:
+            # An attribute read answers nothing while an exception is
+            # pending, so the exception leaves the thread state first, held
+            # by a root of this frame.
+            slots = stack_alloc(_TB_SLOT_COUNT * C_POINTER_SIZE)
+            memset(slots, 0, _TB_SLOT_COUNT * C_POINTER_SIZE)
+            pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
+            held = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+            py_incref(exc)
+            pcc_gc_store_root(held, exc)
+            py_clear_exception()
             code = py_obj_getattr(exc, cstr("code"))
+            py_cleanup_one_root_preserving_exception(held)
+            pcc_gc_frame_leave(slots)
             if ptr_is_null(code) != 0:
                 py_clear_exception()
                 return 0

@@ -303,14 +303,6 @@ class deque:
             del self._back[index - front]
         self._changes += 1
 
-    def __getitem__(self, index):
-        if not hasattr(type(index), "__index__"):
-            raise TypeError("sequence index must be integer, not '" + type(index).__name__ + "'")
-        try:
-            return self._data[index]
-        except IndexError:
-            raise IndexError("deque index out of range") from None
-
     def __iter__(self):
         changes = self._changes
         for index in range(len(self)):
@@ -399,7 +391,17 @@ class deque:
         return self.copy()
 
     def __reduce__(self):
-        return self.__class__, (list(self), self._maxlen)
+        # As CPython's: the items follow as an iterator, and only a subclass
+        # instance's own attributes are state.
+        state = None
+        if type(self) is not deque:
+            own = {name: value for name, value in self.__dict__.items()
+                   if name not in ("_front", "_back", "_changes", "_maxlen")}
+            if own:
+                state = own
+        if self._maxlen is None:
+            return type(self), (), state, iter(self)
+        return type(self), ((), self._maxlen), state, iter(self)
 
     def __add__(self, other):
         if not isinstance(other, deque):

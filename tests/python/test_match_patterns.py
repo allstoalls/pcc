@@ -116,7 +116,12 @@ def test_patterns_agree_with_cpython(tmp_path):
     assert _native(tmp_path, PROGRAM) == expected
 
 
-@pytest.mark.parametrize("pattern", ["*a", "[*a, *b]", "(*a, 1, *b)"])
-def test_misplaced_stars_are_refused(pattern):
-    with pytest.raises(py_parse.ParseError, match="star"):
+@pytest.mark.parametrize("pattern, message", [
+    ("*a", "invalid syntax"),
+    ("[*a, *b]", "multiple starred names in sequence pattern"),
+    ("(*a, 1, *b)", "multiple starred names in sequence pattern"),
+])
+def test_misplaced_stars_are_refused(pattern, message):
+    # CPython's own messages.
+    with pytest.raises(py_parse.ParseError, match=message):
         py_parse.parse(f"match x:\n    case {pattern}:\n        pass\n")

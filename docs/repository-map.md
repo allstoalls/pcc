@@ -173,5 +173,3 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
   `projects/test_readline_history_main.c`, `projects/test_sqlite_main.c`,
   `projects/test_zlib_main.c`, `projects/test_zstd_main.c` are the `main`
   programs of the tests named above.
-- No consumer found: `projects/_tmp_sqlite_stage.c`,
-  `projects/test_postgres_version_main.c`.
