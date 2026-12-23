@@ -125,7 +125,8 @@ def native_projections_only(source: str, provider: str) -> bool:
         module = parse_and_lift(source, "<builtin-import-scan>", "<scan>")
     except Exception:
         return False
-    types = NATIVE_IMPORT_FROMS["builtins"]
+    # A builtin function's value is the runtime's own object as well.
+    types = NATIVE_IMPORT_FROMS["builtins"] | {"abs", "open"}
     imports = 0
     uses = 0
     direct_import = False

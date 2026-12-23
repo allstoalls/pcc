@@ -2422,12 +2422,13 @@ def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
 def _entry_uses_native_projections(paths, modules, source_path, source, provider):
     # A second application module can inspect the first one's globals,
     # including an otherwise unused module binding, through an import.
-    if not paths or source_path != paths[0]:
-        return False
-    for index in range(1, len(paths)):
-        if (not _is_pcc_owned_component_module(modules[index])
-                and _native_stdlib_root_for_path(paths[index]) is None):
+    if _native_stdlib_root_for_path(source_path) is None:
+        if not paths or source_path != paths[0]:
             return False
+        for index in range(1, len(paths)):
+            if (not _is_pcc_owned_component_module(modules[index])
+                    and _native_stdlib_root_for_path(paths[index]) is None):
+                return False
     return _pipeline_import_policy.native_projections_only(source, provider)
 
 

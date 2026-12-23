@@ -7,7 +7,7 @@ build scripts and package tooling (``pcc -m pcc.package``) touch.
 from __future__ import annotations
 
 # ``Path`` defines ``open``; inside a provider module a bare ``open`` would
-# bind to it, so the builtin is spelled ``builtins.open`` (as zipfile does).
+# bind to it, so the builtin is spelled with its module (as zipfile does).
 import builtins
 import os
 import sys

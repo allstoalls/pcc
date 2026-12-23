@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+
 def test_pipeline_dependency_closure_facade_has_single_function_owners():
     from pcc.frontends.python import pipeline
     from pcc.frontends.python import pipeline_dependency_closure as closure
@@ -229,11 +230,13 @@ def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
     direct = "def root(x):\n    cls = builtins.object\n    return isinstance(x, builtins.object) and cls is Root\n"
     assert selected(imports + direct) == {"consumer"}
     assert selected("from builtins import int as Number\nprint(Number(3))\n") == {"consumer"}
+    assert selected("from builtins import abs, open\nprint(abs(-3), open)\n") == {"consumer"}
+    assert selected("import builtins\nprint(builtins.open is open, builtins.abs(-3))\n") == {"consumer"}
     for use in (
         "value = builtins", "value = getattr(builtins, 'object')",
         "builtins.object = int", "del builtins.object", "builtins.object, x = int, 1",
         "value = builtins.eval", "value = globals()['builtins']", "value = vars()",
-        "print(f'{builtins.__name__}')", "from builtins import open", "import builtins as ns",
+        "print(f'{builtins.__name__}')", "from builtins import eval", "import builtins as ns",
         "import sys\nprint(sys.modules)", "import builtins\nprint(builtins)",
     ):
         assert {"builtins", "_pcc_eval"} <= selected(imports + direct + use + "\n"), use
@@ -245,6 +248,25 @@ def test_builtin_type_projections_keep_dynamic_namespace_observers(tmp_path):
         recursive_stdlib=False, ir_scaffold_mode="on",
     )
     assert {"builtins", "_pcc_eval"} <= set(closure[1])
+
+
+@pytest.mark.parametrize("module", ("io", "json", "operator", "os", "pathlib", "re", "zipfile"))
+def test_library_modules_do_not_bring_the_compiler_for_a_builtin(tmp_path, module):
+    """These modules name ``builtins`` for ``open`` or ``abs`` alone. The
+    provider of that module holds eval(), and with it pcc's whole parser."""
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "consumer.py"
+    entry.write_text("import " + module + "\nprint(" + module + ")\n", encoding="utf-8")
+    paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+        str(entry), "consumer", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    closure = pipeline._prepare_multi_source_compile_closure(
+        paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on",
+    )[1]
+    assert module in closure
+    assert [name for name in closure if name in ("builtins", "_pcc_eval") or name.startswith("pcc.parse")] == []
 
 
 def test_only_direct_weak_reference_calls_can_omit_the_container_provider(tmp_path):
