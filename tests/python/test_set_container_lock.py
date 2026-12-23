@@ -76,7 +76,7 @@ class Heap:
     def set(self, keys, capacity=8, tombstones=()):
         """keys: (position, key, hash) triples placed as the probe finds them."""
         s = self.alloc(48)
-        entries = self.alloc(capacity * 16 + 8)
+        entries = self.alloc(capacity * 16 + 16)
         for position, key, hash_value in keys:
             self.store(entries, position * 16, hash_value)
             self.store(entries, position * 16 + 8, key)
@@ -456,7 +456,7 @@ def test_growth_finishes_while_other_carriers_change_the_set():
     present = [False]
 
     def toggle(size):
-        if size == 16 * 16 + 8:  # once for each new table
+        if size == 16 * 16 + 16:  # once for each new table
             key_field = old_entries + 7 * 16 + 8
             if not heap.load(key_field):
                 heap.store(s, FILL, 7)
@@ -494,7 +494,7 @@ def test_growth_keeps_the_table_another_carrier_installed():
     assert heap.state(s) == before and not freed
 
 
-@pytest.mark.parametrize("failing", [16 * 16 + 8, 8 * 16])
+@pytest.mark.parametrize("failing", [16 * 16 + 16, 8 * 16])
 def test_growth_reports_a_failed_allocation_and_changes_nothing(failing):
     heap = Heap()
     s = heap.set([(position, heap.tagged(position), position) for position in range(8)])

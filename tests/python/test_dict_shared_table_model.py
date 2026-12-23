@@ -60,6 +60,7 @@ class Heap:
         self.plans = {}
         self.refused = set()
         self.steps = 0
+        self.reads = 0
         self.other = None
         self.on_equal = None
         self.on_release = None
@@ -111,6 +112,7 @@ class Heap:
     def load(self, address, offset=0, *_):
         if isinstance(address, str):
             return self.flags[address]
+        self.reads += 1
         self.step()
         field = address + offset
         assert field >= STACK or field - field % 8 in self.blocks, "read of freed memory"
@@ -265,6 +267,9 @@ class Heap:
             base = entries + entry * abi.DICTENTRY_SIZE
             if load(base + abi.DICTENTRY_KEY_OFFSET):
                 items[entry] = (load(base + abi.DICTENTRY_KEY_OFFSET), load(base + abi.DICTENTRY_VALUE_OFFSET))
+            else:
+                start = load(base + abi.DICTENTRY_HASH_OFFSET)
+                assert 0 <= start <= entry and not any(e in items for e in range(start, entry)), "a wrong run"
         named = [load(indices + slot * 8) for slot in range(capacity)]
         assert sorted(entry for entry in named if entry >= 0) == sorted(items), "index and entries differ"
         assert load(d + abi.PYDICTOBJECT_ITEM_COUNT_OFFSET) == len(items)
@@ -539,6 +544,46 @@ def test_a_popped_value_is_the_one_the_entry_had(kind, container_mode):
             assert left[shared.keys[1]] == shared.values[0]
         else:
             assert value == shared.values[0] and shared.keys[1] not in left
+
+
+@modes
+def test_popitem_steps_over_removed_entries_at_once(container_mode):
+    """A dict used as a stack, or emptied from its end, takes about as many
+    reads for each popitem, however many entries were removed before."""
+    heap = Heap(container_mode)
+    d = heap.dict([])
+    model = {}
+    reads = []
+
+    def push(number):
+        heap.call("py_dict_set", d, number * 2 + 1, 1)
+        model[number * 2 + 1] = 1
+
+    def pop():
+        heap.reads = 0
+        pair = heap.call("py_dict_popitem", d)
+        reads.append(heap.reads)
+        assert heap.words[pair + abi.PYTUPLEOBJECT_ITEMS_OFFSET] == model.popitem()[0]
+
+    for number in range(0, 800, 2):
+        push(number)
+        push(number + 1)
+        pop()
+        if number % 8:
+            pop()
+    for number in range(1000, 1400):
+        push(number)
+    for number in [*range(1100, 1200), *reversed(range(1250, 1350)), 1000, 1002, 1001]:
+        heap.call("py_dict_del", d, number * 2 + 1)
+        del model[number * 2 + 1]
+    heap.pairs(d)
+    longest = max(reads)
+    while model:
+        pop()
+    heap.pairs(d)
+    # One popitem steps over the hundred entries that were removed from the
+    # end down, which are a hundred runs, and leaves one run of them.
+    assert longest < 100 and sorted(reads)[-2] < 100 < max(reads) < 400
 
 
 @modes

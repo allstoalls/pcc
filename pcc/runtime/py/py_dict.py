@@ -672,6 +672,8 @@ def _dict_del_rooted_slot(
                 ptr_add(entries, entry_off + DICTENTRY_VALUE_OFFSET),
                 null(),
             )
+            if key_ok != 0:
+                _dict_mark_removed_locked(entries, ix)
             if key_ok != 0 and value_ok != 0:
                 store_i64(indices, slot * 8, -2)  # PY_DICT_TOMBSTONE
                 size: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET)
@@ -770,6 +772,18 @@ def _dict_plain_key_eq_locked(a, b) -> int:
     return 1
 
 
+def _dict_mark_removed_locked(entries, ix: int) -> None:
+    """Note in the hash field of the removed entry ``ix`` where its run of
+    removed entries begins, as far as known, so that popitem can step over the
+    run at once. Every removed entry has such a note."""
+    start: int = ix
+    if ix > 0:
+        before = ptr_add(entries, (ix - 1) * DICTENTRY_SIZE)
+        if ptr_is_null(load_ptr(before, DICTENTRY_KEY_OFFSET)) != 0:
+            start = load_i64(before, DICTENTRY_HASH_OFFSET)
+    store_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET, start)
+
+
 def _dict_take_entry_locked(d, ix: int, taken) -> None:
     """Remove entry ``ix`` from ``d``.
 
@@ -778,7 +792,8 @@ def _dict_take_entry_locked(d, ix: int, taken) -> None:
     says so. It releases the two references after the unlock, where a
     finalizer may run.
     """
-    entry = ptr_add(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), ix * DICTENTRY_SIZE)
+    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    entry = ptr_add(entries, ix * DICTENTRY_SIZE)
     # The stored hash leads to the index slot that names the entry.
     indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
     mask: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) - 1
@@ -792,6 +807,7 @@ def _dict_take_entry_locked(d, ix: int, taken) -> None:
     store_ptr(taken, C_POINTER_SIZE, load_ptr(entry, DICTENTRY_VALUE_OFFSET))
     store_ptr(entry, DICTENTRY_KEY_OFFSET, null())
     store_ptr(entry, DICTENTRY_VALUE_OFFSET, null())
+    _dict_mark_removed_locked(entries, ix)
     store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) - 1)
 
 
@@ -1788,12 +1804,16 @@ def _dict_take_last_locked(d, taken) -> int:
     """Remove the last entry in one transaction: 1 with its key and value in
     ``taken`` (_dict_take_entry_locked), 0 when the dict is empty."""
     entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
-    ix: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) - 1
+    top: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) - 1
+    ix: int = top
     while ix >= 0 and ptr_is_null(load_ptr(entries, ix * DICTENTRY_SIZE + DICTENTRY_KEY_OFFSET)) != 0:
-        ix = ix - 1
+        ix = load_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET) - 1
     if ix < 0:
         return 0
     _dict_take_entry_locked(d, ix, taken)
+    # The next call starts at the top again and steps over all of it.
+    store_i64(entries, top * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET,
+              load_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET))
     return 1
 
 

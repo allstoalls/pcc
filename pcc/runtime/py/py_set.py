@@ -346,7 +346,7 @@ def _alloc_entries(capacity: int):
     # from allocator reuse, without altering the public 48-byte set layout.
     if capacity <= 0 or capacity > 576460752303423486:
         return null()
-    total = capacity * 16 + 8
+    total = capacity * 16 + 16
     entries = malloc(total)
     if ptr_is_null(entries) != 0:
         return entries
@@ -2004,8 +2004,13 @@ def _set_pop_owned(s):
         dummy = global_load_ptr("py_set_dummy")
         entries = load_ptr(s, 40)
         capacity: int = load_i64(s, 24)
-        i = 0
-        while i < capacity:
+        # Start after the slot of the last pop: a search from the first slot
+        # would step over everything popped before.
+        i = load_i64(entries, capacity * 16 + 8) if capacity > 0 else 0
+        probes: int = 0
+        while probes < capacity:
+            if i >= capacity:
+                i = 0
             field = ptr_add(entries, i * 16 + 8)
             key = load_ptr(field, 0)
             if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
@@ -2022,8 +2027,10 @@ def _set_pop_owned(s):
                     if committed != 0:
                         atomic_store_i64(s, 16, load_i64(s, 16) - 1, "release")
                         _set_call_bump_version(entries, capacity)
+                        store_i64(entries, capacity * 16 + 8, i + 1)
                 break
             i = i + 1
+            probes = probes + 1
         _set_graph_table_unlock(s)
         if selected == 0:
             _set_call_error(4, cstr("pop from an empty set"))
