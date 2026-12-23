@@ -172,11 +172,41 @@ def read_ir(path: str) -> str:
         return stream.read().decode("utf-8").replace("\r\n", "\n")
 
 
+_MODULE_INITIALIZER = "@_pcc_py_module_top_"
+
+
+def without_module_initializer(ir_text: str) -> str:
+    """``ir_text`` without the function that runs the module's top level.
+
+    A program's entry calls the initializer of each module it imports. A
+    member of the runtime archive is compiled alone and no program imports
+    it, so nothing calls its ``_pcc_py_module_top_<module>``: the constants
+    its functions read are static initializers
+    (tests/python/test_runtime_substrate_spike.py checks that on the
+    optimized IR, which keeps the function). Left in, it takes a copy of
+    every imported definition at each of its calls and is emitted into the
+    archive and every program. A module that refers to its initializer
+    keeps it.
+    """
+    at = ir_text.find(_MODULE_INITIALIZER)
+    if at < 0 or ir_text.find(_MODULE_INITIALIZER, at + 1) >= 0:
+        return ir_text
+    start = ir_text.rfind("\n", 0, at) + 1
+    if not ir_text.startswith("define ", start):
+        return ir_text
+    end = ir_text.find("\n}\n", at)
+    if end < 0:
+        return ir_text
+    return ir_text[:start] + ir_text[end + 3:]
+
+
 def link_time_ir(ir_text: str, name: str, imports_definitions: bool, deferred: bool,
                  inline_table: dict | None) -> str:
-    """``ir_text`` after the cross-module import and the outlining it defers."""
+    """``ir_text`` without its initializer, after the cross-module import and
+    the outlining it defers."""
     from pcc.ir.optimization.driver import optimize_ir
 
+    ir_text = without_module_initializer(ir_text)
     if inline_table and imports_definitions:
         from pcc.frontends.python.runtime_cross_module_inline import (
             IMPORT_PASSES,

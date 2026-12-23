@@ -220,3 +220,22 @@ def test_importing_modules_outline_after_the_object_phase_import(tmp_path):
     assert names.index("outline-slow-paths") == len(names) - 2 and names[-1] == "dce"
     assert names.index("outline-slow-paths") > max(
         index for index, name in enumerate(names) if name.startswith("inline"))
+
+
+def test_the_object_phase_drops_an_initializer_that_nothing_calls():
+    """A runtime archive member's top-level function has no caller: the
+    object phase emits the module without it, on every target. A module
+    that refers to its initializer keeps it."""
+    from pcc.frontends.python import runtime_object_step as step
+
+    kept = "define i64 @reader() {\nentry:\n  ret i64 7\n}\n"
+    top = (
+        'define external void @_pcc_py_module_top_m() "no-builtins" {\nentry:\n'
+        "  %x = call i64 @reader()\n  ret void\n}\n"
+    )
+    text = "@g = global i64 7\n\n" + top + "\n" + kept
+    assert step.without_module_initializer(text) == "@g = global i64 7\n\n\n" + kept
+    assert step.link_time_ir(text, "m", False, False, None) == "@g = global i64 7\n\n\n" + kept
+    called = text + "define void @again() {\nentry:\n  call void @_pcc_py_module_top_m()\n  ret void\n}\n"
+    assert step.without_module_initializer(called) == called
+    assert step.without_module_initializer(kept) == kept
