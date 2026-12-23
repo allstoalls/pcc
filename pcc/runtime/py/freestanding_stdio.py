@@ -537,17 +537,28 @@ def fwrite(input_buffer, size: i64, count: i64, stream) -> i64:
     return count
 
 
-@c_abi_typed_export("puts", "i32", ("ptr",))
-def puts(text) -> i64:
-    # stdout is an owned FILE. Reuse fwrite's short-write/EINTR handling and
-    # error flag; successful puts returns a nonnegative value, not a length.
-    stream = load_ptr(global_addr("stdout"), 0)
+@c_abi_export("pcc_stdio_standard_output")
+def _standard_output():
+    # The public Darwin C header spells stdout as __stdoutp.
     if load_i8(target_sys_platform(), 0) == 100:
-        stream = load_ptr(global_addr("__stdoutp"), 0)
+        return load_ptr(global_addr("__stdoutp"), 0)
+    return load_ptr(global_addr("stdout"), 0)
+
+
+@c_abi_typed_export("fputs", "i32", ("ptr", "ptr"))
+def fputs(text, stream) -> i64:
+    # Reuse fwrite's short-write/EINTR handling and error flag.
     length: i64 = 0
     while load_i8(text, length) != 0:
         length = length + 1
-    if fwrite(text, 1, length, stream) != length:
+    return 0 if fwrite(text, 1, length, stream) == length else -1
+
+
+@c_abi_typed_export("puts", "i32", ("ptr",))
+def puts(text) -> i64:
+    # A successful puts returns a nonnegative value, not a length.
+    stream = _standard_output()
+    if fputs(text, stream) != 0:
         return -1
     if fwrite(cstr("\n"), 1, 1, stream) != 1:
         return -1
@@ -1739,15 +1750,21 @@ def fprintf(stream, format) -> i64:
     return result
 
 
+@c_abi_typed_export("vfprintf", "i32", ("ptr", "ptr", "ptr"))
+def vfprintf(stream, format, ap) -> i64:
+    return _format_core(null(), 0, stream, format, va_cursor(ap))
+
+
+@c_abi_typed_export("vprintf", "i32", ("ptr", "ptr"))
+def vprintf(format, ap) -> i64:
+    return _format_core(null(), 0, _standard_output(), format, va_cursor(ap))
+
+
 @c_abi_typed_export("printf", "i32", ("ptr",))
 @c_abi_variadic_export("printf")
 def printf(format) -> i64:
     cursor = va_start()
-    stream = load_ptr(global_addr("stdout"), 0)
-    # The public Darwin C header spells stdout as __stdoutp.
-    if load_i8(target_sys_platform(), 0) == 100:
-        stream = load_ptr(global_addr("__stdoutp"), 0)
-    result = _format_core(null(), 0, stream, format, cursor)
+    result = _format_core(null(), 0, _standard_output(), format, cursor)
     va_end(cursor)
     return result
 

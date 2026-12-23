@@ -14,12 +14,18 @@ them to atomic instructions, and an order that is not a constant to the
 sequentially consistent one. Its compare-exchange takes integers only, so the
 one for pointers acts on their integer representation. A signal fence is
 lowered as a thread fence, which orders more.
+
+The bit builtins convert their operand to an unsigned type of 16, 32 or 64
+bits, and have a value in a constant expression. `__builtin_clz(0)` and the
+other counts of a zero bit pattern are undefined, so they have none.
+`__builtin_prefetch` evaluates its address and requires constant options.
+`__builtin_trap` and `__builtin_unreachable` take nothing and do not return.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.c_abi_layout import c_size_type_name
-from pcc.frontends.cpp.constants import not_constant, unmodeled
+from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, c_size_type_name
+from pcc.frontends.cpp.constants import KNOWN, converted_fact, known, not_constant, operands_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ConstType, PointerType, pointer_type, unqualified
+from pcc.frontends.cpp.types import FLOAT_RANKS, ConstType, PointerType, pointer_type, unqualified
 
 CLASSIFICATION = frozenset(("__builtin_isnan", "__builtin_isinf", "__builtin_isfinite"))
 OVERFLOW = frozenset(("__builtin_add_overflow", "__builtin_sub_overflow", "__builtin_mul_overflow"))
@@ -32,15 +38,30 @@ ATOMIC = {
     "__atomic_fetch_or": "vo", "__atomic_fetch_xor": "vo",
 }
 FENCES = frozenset(("__atomic_thread_fence", "__atomic_signal_fence"))
+# The operand's type and width.
+SWAPS = {
+    "__builtin_bswap16": ("unsigned short", 16),
+    "__builtin_bswap32": ("unsigned int", 32),
+    "__builtin_bswap64": ("unsigned long long", 64),
+}
+# The operand's type. The width of long depends on the target.
+COUNTS = {
+    "__builtin_clz": "unsigned int", "__builtin_clzl": "unsigned long", "__builtin_clzll": "unsigned long long",
+    "__builtin_ctz": "unsigned int", "__builtin_ctzl": "unsigned long", "__builtin_ctzll": "unsigned long long",
+    "__builtin_popcount": "unsigned int", "__builtin_popcountl": "unsigned long",
+    "__builtin_popcountll": "unsigned long long",
+}
 MEMORY = {
     "__builtin_memcpy": "memcpy",
     "__builtin_memmove": "memmove",
     "__builtin_memset": "memset",
     "__builtin_memcmp": "memcmp",
 }
-FUNCTIONS = (CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
-             | frozenset(MEMORY) | {"__builtin_expect"})
-_FLOATING = ("float", "double", "long double")
+ENDS = frozenset(("__builtin_trap", "__builtin_unreachable"))
+FUNCTIONS = (ENDS | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
+             | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
+             | {"__builtin_expect", "__builtin_prefetch"})
+ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
 
 
 def parse(parser, token):
@@ -54,17 +75,25 @@ def parse(parser, token):
         return _memory(parser, token, arguments)
     if name in ATOMIC:
         return _atomic(parser, token, arguments, ATOMIC[name])
-    _require_count(token, arguments, 1 if name in CLASSIFICATION | FENCES else 3 if name in OVERFLOW else 2)
+    if name == "__builtin_prefetch":
+        return _prefetch(parser, token, arguments)
+    if name in ENDS:
+        _require_count(token, arguments, 0)
+        return _call(parser, name, [], "void", token.coord)
+    _require_count(token, arguments, 1 if name in ONE_ARGUMENT else 3 if name in OVERFLOW else 2)
     if name in OVERFLOW:
         return _overflow(parser, token, arguments)
+    if name in SWAPS or name in COUNTS:
+        return _bits(parser, token, arguments[0])
     if name in FENCES:
         order = parser._convert(arguments[0], "int", token.coord)
         return _call(parser, "__atomic_thread_fence", [order], "void", token.coord)
     if name in CLASSIFICATION:
         dtype, result = unqualified(arguments[0].dtype), "int"
-        if dtype not in _FLOATING:
+        if dtype not in FLOAT_RANKS:
             raise CppDiagnostic("cpp.invalid-conversion",
                                 "'" + name + "' requires a floating-point argument", token.coord)
+        dtype = parser.types.promote(dtype)
     else:
         dtype = result = "long"
     return _call(parser, name, [parser._convert(argument, dtype, token.coord) for argument in arguments],
@@ -75,6 +104,46 @@ def _require_count(token, arguments, expected):
     if len(arguments) != expected:
         raise CppDiagnostic("cpp.no-matching-function",
                             "'" + token.value + "' takes " + str(expected) + " argument(s)", token.coord)
+
+
+def _bits(parser, token, argument):
+    from pcc.frontends.cpp.parser import Expression
+    coord, name = token.coord, token.value
+    if name in SWAPS:
+        dtype, width = SWAPS[name]
+    else:
+        dtype = COUNTS[name]
+        width = builtin_scalar_layout(dtype.split(), parser.types.target_triple).size * 8
+    result = dtype if name in SWAPS else "int"
+    call = _call(parser, name, [parser._convert(argument, dtype, coord)], result, coord)
+    source = converted_fact(parser._constant_fact(argument), dtype, parser.types, coord)
+    if source.status != KNOWN:
+        fact = operands_fact(result, [source], source.reason, coord)
+    elif name in SWAPS:
+        fact = known(result, int.from_bytes(source.value.to_bytes(width // 8, "little"), "big"), coord)
+    elif name.startswith("__builtin_popcount"):
+        fact = known(result, bin(source.value).count("1"), coord)
+    elif source.value == 0:
+        fact = not_constant(result, "the count of a zero bit pattern is undefined", coord)
+    elif name.startswith("__builtin_clz"):
+        fact = known(result, width - source.value.bit_length(), coord)
+    else:
+        fact = known(result, (source.value & -source.value).bit_length() - 1, coord)
+    return Expression(_cast(parser, call.node, result, coord), result, constant_fact=fact)
+
+
+def _prefetch(parser, token, arguments):
+    coord = token.coord
+    if not 1 <= len(arguments) <= 3:
+        raise CppDiagnostic("cpp.no-matching-function", "'__builtin_prefetch' takes 1 to 3 arguments", coord)
+    nodes = [parser._convert(arguments[0], PointerType(ConstType("void")), coord)]
+    for argument, limit in zip(arguments[1:], (1, 3)):
+        fact = converted_fact(parser._constant_fact(argument), "int", parser.types, coord)
+        if fact.status != KNOWN or not 0 <= fact.value <= limit:
+            raise CppDiagnostic("cpp.invalid-conversion",
+                                "this option of '__builtin_prefetch' requires a constant from 0 to " + str(limit), coord)
+        nodes.append(c_ast.Constant("int", str(fact.value), coord))
+    return _call(parser, token.value, nodes, "void", coord)
 
 
 def _memory(parser, token, arguments):
@@ -91,19 +160,13 @@ def _memory(parser, token, arguments):
     nodes = [parser._convert(arg, target, token.coord)
              for arg, target in zip(arguments, parameters)]
     result = "int" if callee == "memcmp" else writable
-    expression = _call(parser, callee, nodes, result, token.coord)
-    parser.nonthrowing_calls.add(expression.node)
-    return expression
+    return _call(parser, callee, nodes, result, token.coord)
 
 
 def _call(parser, name, nodes, result, coord):
     from pcc.frontends.cpp.parser import Expression
     call = c_ast.FuncCall(c_ast.ID(name, coord), c_ast.ExprList(nodes, coord), coord)
-    if name in ATOMIC or name in FENCES:
-        # These validated builtins lower to owned atomic IR. Their operands
-        # are visited independently by the constructor effect check.
-        parser.nonthrowing_calls.add(call)
-    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_")
+    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_") or name in ENDS
             else unmodeled(result, "builtin constant evaluation is not implemented", coord))
     return Expression(call, result, constant_fact=fact)
 

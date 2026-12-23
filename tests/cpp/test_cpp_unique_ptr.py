@@ -142,13 +142,13 @@ def test_reference_lifetime(name, tmp_path):
 
 @pytest.mark.parametrize(("body", "code"), [
     ("std::unique_ptr<int> p; std::unique_ptr<int> q(p);", "cpp.use-of-deleted-function"),
-    ("std::unique_ptr<int> p; std::unique_ptr<int> q; q = p;", "cpp.unsupported.class-assignment"),
-    ("std::unique_ptr<int[]> a(new int[5]);", "cpp.unsupported.template-type-arguments"),
+    ("std::unique_ptr<int> p; std::unique_ptr<int> q; q = p;", "cpp.use-of-deleted-function"),
+    ("std::unique_ptr<int[]> a(new int[5]);", "cpp.unsupported.unknown-bound-array-pointers"),
     ("std::unique_ptr<int, long> p;", "cpp.static-assertion-failed"),
-    ("std::unique_ptr<int> p = new int(1);", "cpp.unsupported.constructor-list-initialization"),
+    ("std::unique_ptr<int> p = new int(1);", "cpp.no-viable-overload"),
     ("std::unique_ptr<void> p;", "cpp.invalid-reference-type"),
     ("std::unique_ptr<int> p; bool b = p;", "cpp.unsupported.class-values"),
-    ("std::shared_ptr<int> p;", "cpp.incomplete-class"),
+    ("std::weak_ptr<int> p;", "cpp.incomplete-class"),
 ])
 def test_unsupported_or_copying_owners_are_rejected(body, code):
     source = "#include <memory>\nvoid bad(){" + body + "}"

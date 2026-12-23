@@ -112,9 +112,8 @@ class CppParserTests(unittest.TestCase):
         ast = self.parse("using T=int; int f(int T); int g(T x){return x;}")
         self.assertEqual(ast.ext[1].decl.type.args.params[0].type.type.names, ["int"])
 
-    def test_cpp_main_use_and_assignment_result_lvalue_are_not_silently_c(self):
+    def test_cpp_main_use_is_not_silently_c(self):
         self.diagnostic("int main(){return main();}", "cpp.main-use")
-        self.diagnostic("int main(){int x=1;(x=2)=3;return x;}", "cpp.unsupported.syntax")
 
     def test_semantic_errors_are_not_forwarded_to_c(self):
         self.diagnostic("int f(int x){int x=3;return x;}", "cpp.redeclaration")
@@ -140,12 +139,10 @@ class CppParserTests(unittest.TestCase):
         self.assertEqual(parser.instance_registry.entries, {})
         self.assertEqual(ast.ext, [])
 
-    def test_lifetimes_and_exceptions_are_never_dropped(self):
+    def test_lifetimes_are_never_dropped(self):
         ast = self.parse("struct Guard { ~Guard(); };")
         self.assertEqual(ast.ext[1].name, "_ZN5GuardD1Ev")
-        self.diagnostic("int main(){throw 1;}", "cpp.unsupported.exceptions")
-        self.diagnostic("int main(){try{return 1;}catch(...){return 0;}}",
-                        "cpp.unsupported.exceptions")
+        self.diagnostic("int main()try{return 1;}catch(...){return 0;}", "cpp.unsupported.exceptions")
 
     def test_references_and_function_pointer_conversions_are_explicit(self):
         ast = self.parse("int f(int &x){return x;}")

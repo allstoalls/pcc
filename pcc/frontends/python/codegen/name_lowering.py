@@ -677,7 +677,7 @@ class NameLoweringMixin:
         if isinstance(ty, ClassType):
             # Class types (including exceptions) are subclassable; their dynamic type at
             # runtime can differ from the static type. We return None so that
-            # type(obj).__name__ resolves dynamically via py_obj_type_name.
+            # type(obj).__name__ resolves dynamically at run time.
             return None
         return None
 
@@ -1000,6 +1000,14 @@ class NameLoweringMixin:
                 if "." in module_name:
                     return self._emit_str_literal(module_name.rsplit(".", 1)[0])
                 return self._emit_str_literal("")
+            if (expr.ident == "__path__" and self._skip_program_main and self.ast_module.name
+                    and os.path.basename(getattr(self, "_module_source_path", "") or "") == "__init__.py"):
+                return self._emit_owned_namespace_runtime_value(
+                    "py_module_attr_get",
+                    (self._pooled_cstr_ptr(self.ast_module.name, ".package.path.module"),
+                     self._attr_name_ptr("__path__")),
+                    expr,
+                )
             if expr.ident == "__doc__":
                 module_global = self._module_globals.get("__doc__")
                 if module_global is not None:
@@ -1141,6 +1149,7 @@ class NameLoweringMixin:
                 return self._emit_cpython_module_value(builtin_module)
             star_val = self._load_from_native_extension_star_imports(expr.ident)
             if star_val is not None:
+                self._note_owned_object_value(star_val)
                 return star_val
             if (expr.ident in self.functions
                     and self._module_def_binds_decorated_value(expr.ident)):

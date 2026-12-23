@@ -106,7 +106,6 @@ INVALID = (
 )
 DEFERRED = (
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
-    ('class-value-return', 'struct S{};S f(){S s;return s;}', 'cpp.unsupported.class-value-abi'),
     ('template-class-reference-result', 'struct S{};template<class T>struct Box{S&get();};', 'cpp.unsupported.references'),
     ('dependent-class-reference-result', 'struct S{};template<class T>struct Box{T*p;T&get(){return *p;}};'
      'S&f(Box<S>*p){return p->get();}', 'cpp.unsupported.references'),

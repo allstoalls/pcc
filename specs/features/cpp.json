@@ -510,6 +510,21 @@
       "id": "std.exceptions",
       "title": "Standard exception classes",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/std.exceptions"
+    },
+    {
+      "id": "func.wrap",
+      "title": "23.14.13 Polymorphic function wrappers",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
+      "id": "unord",
+      "title": "26.5 Unordered associative containers",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
+      "id": "cstdlib.syn",
+      "title": "21.2.2 Header <cstdlib> synopsis",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
     }
   ],
   "features": [
@@ -799,6 +814,137 @@
       "evidence": []
     },
     {
+      "id": "cpp.gnu-attributes",
+      "title": "GNU attributes without a C++ meaning",
+      "chapter_ids": [
+        "dcl.dcl",
+        "dcl.decl",
+        "stmt"
+      ],
+      "scope": "Attributes that the C frontend can ignore, before and after the declarators of functions, parameters, variables, data members, constructors and destructors, in classes and class templates, and the fallthrough statement. Not attributes that change layout, alignment or linkage, or attributes after a class-key. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_attributes.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0c0f3c9f11545322d2034f890a3c90d59f7d998fa7b7874ac28c199c1c513bc4",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_templates.py",
+            "sha256": "2bf6abc223f00cc4bef564fd7e61e04a2fcb233318197977c93f0caf8bfa2f95"
+          },
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "f6e6d299aa3d7f51fa37b21f73d79fe4c9f5fd6e98754b726dd6ca796f1e3e4e"
+          },
+          {
+            "path": "pcc/frontends/cpp/exception_specifications.py",
+            "sha256": "08d6a0d9d6e55d9ebf1968cdd09a4abc59747ff386273c9acc5fd339f0eb5101"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "8a1cde294852eafbdf7760f2adbf46d38a38ef7029188894234636b55d440f3a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.shared-definitions",
+      "title": "Weak definitions of inline functions and template instances",
+      "chapter_ids": [
+        "temp.inst",
+        "dcl.inline"
+      ],
+      "scope": "Inline functions, functions defined in a class and implicit instantiations are weak and emitted only where they are used. Explicit instantiations are always emitted. The branch that a constant if condition never takes is not emitted. Not on Windows. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_shared_definitions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a71607015c87cfa418f08df9e48dfde12326abcc6bd5ba589a1d3a909fe83a45",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/inline_functions.py",
+            "sha256": "1a7e2c3df40a4952eda7d8f090c94e70bb356968971348ed3103acd900330cbd"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.conversion-functions",
+      "title": "Conversion functions to scalar types",
+      "chapter_ids": [
+        "conv",
+        "over",
+        "over.match.oper"
+      ],
+      "scope": "Implicit and explicit functions to arithmetic, enumeration and object pointer types, defined in the class or outside it, in initializers, arguments, results, assignments, conditions, casts, built-in operators and constant expressions. Not conversions to references or classes, conversion function templates, deleted ones, or a built-in operator without a single choice. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_conversion_functions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4008c8cf4dbf9f759e1080ce0682cd7dfbd704da2dc5bc681df19c661dbb7bdd",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/conversion_functions.py",
+            "sha256": "c0fd885f3f9611037c4df05f61b06806c6fdffbf37e916cb7fdd988ed303db1e"
+          },
+          {
+            "path": "pcc/frontends/cpp/dependent_template_values.py",
+            "sha256": "a7fa5ae97541636262a66026eaa5257a3f7aeba0feefdd492af4ce15f53e6b77"
+          },
+          {
+            "path": "pcc/frontends/cpp/function_names.py",
+            "sha256": "11c0c5c05c1f61a5f0498c3063304ca0ebcf078509a147ee9a327bcb12f959f9"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.half-storage",
+      "title": "The binary16 storage type __fp16 on AArch64",
+      "chapter_ids": [
+        "basic",
+        "conv",
+        "expr"
+      ],
+      "scope": "A distinct type of two bytes that each operation promotes to float, in objects, arrays, classes, templates, constants and up to eight floating arguments. Not a class of one to four such members by value, or an argument on the macOS stack, in a call that can leave the object; both are rejected. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_half_storage.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:90dc1edb42cc002355d5679adeb7916c15dd5997ba204599adacaf0706a467ea",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_half.py",
+            "sha256": "2d1c311243b82b91a7121a931d9daf3f4593a6a51568e8823bd3f465450e74f6"
+          },
+          {
+            "path": "pcc/frontends/cpp/floating_constants.py",
+            "sha256": "7f52ddfbc624590184aad32b409aac18e143c7d4833a9d0197ab104146dca26d"
+          },
+          {
+            "path": "pcc/frontends/cpp/initializers.py",
+            "sha256": "449aa61261039f21d30067b7bf2c727fec8ed238ae02d707b80aaf66a54ab61b"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "f7d80e849b38a7ad2c0ae04fcc4d8067da87870128d257d1af6ef875b320e9c5"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.attributes",
       "title": "Attributes \u2014 remaining capability boundary",
       "chapter_ids": [
@@ -825,20 +971,6 @@
       "tests": [],
       "diagnostics": [
         "cpp.unsupported.block-storage"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "cpp.c-linkage-internal",
-      "title": "C linkage internal \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "basic"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.c-linkage-internal in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.c-linkage-internal"
       ],
       "evidence": []
     },
@@ -1041,7 +1173,7 @@
         "special",
         "stmt"
       ],
-      "scope": "Authored, execution-unrun obligations for primary destructor MethodPatterns, concrete D1 declarations, access-checked automatic destruction-use requests, FIFO external-ODR emission and the shared normal-exit cleanup/proof owner. Dependent delete retains typed syntax and fails at actual use without owned deallocation. Explicit D1 without a bound proof, nested unbound template cleanup, local class/reference/array replay, allocating new/delete and original DynArray/TinyXML2 acceptance remain unqualified.",
+      "scope": "Authored, execution-unrun obligations for primary destructor MethodPatterns, concrete D1 declarations, access-checked automatic destruction-use requests, FIFO external-ODR emission and the shared cleanup owner. Dependent delete retains typed syntax and fails at actual use without owned deallocation. Nested unbound template cleanup, local class/reference/array replay, allocating new/delete and original DynArray/TinyXML2 acceptance remain unqualified.",
       "status": "missing",
       "tests": [
         "tests/cpp/test_cpp_template_destructors.py",
@@ -1120,7 +1252,7 @@
         "class",
         "expr.pseudo"
       ],
-      "scope": "Authored, execution-unrun obligations for non-template first-declaration defaulted D1s, independent deletion/triviality/user-provided identity, recursive implicit-member deletion and access checks, and lazy emitted bodies through the existing exact member-cleanup proof and external-ODR worklist. Class completion classifies deletion before deferred default arguments and DMIs, including the unchanged deleted-D1 unevaluated default-argument counterexample. Unused declarations and valid unevaluated calls request no member body. Ordinary, placement, reverse-order, return, loop, nested-member, body-local and cross-TU original programs have authored owned-native/reference rows; no observed pass is claimed. The exact formerly rejected defaulted declaration is preserved unchanged as a positive original. Implicit nontrivial D1 synthesis, template/later defaulting, class-array lifetimes, unknown potentially-throwing destructor effects, unavailable evaluated-use bodies, bases/virtual dispatch, internal-linkage ownership and unwinding remain explicit boundaries. Native pcc1 frontend and unchanged TinyXML2 project acceptance remain unqualified. No local tests, imports, compilers or collection were run; CI must establish these outcomes.",
+      "scope": "Authored, execution-unrun obligations for non-template first-declaration defaulted D1s, independent deletion/triviality/user-provided identity, recursive implicit-member deletion and access checks, and lazy emitted bodies through the existing exact member cleanup and external-ODR worklist. Class completion classifies deletion before deferred default arguments and DMIs, including the unchanged deleted-D1 unevaluated default-argument counterexample. Unused declarations and valid unevaluated calls request no member body. Ordinary, placement, reverse-order, return, loop, nested-member, body-local and cross-TU original programs have authored owned-native/reference rows; no observed pass is claimed. The exact formerly rejected defaulted declaration is preserved unchanged as a positive original. Template/later defaulting, class-array lifetimes, unavailable evaluated-use bodies, bases/virtual dispatch, internal-linkage ownership remain explicit boundaries. Native pcc1 frontend and unchanged TinyXML2 project acceptance remain unqualified. No local tests, imports, compilers or collection were run; CI must establish these outcomes.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:769fab815555cf9f146851b6450d2d9654e22702569ab8fdd9d85cf23c9a5442",
@@ -1202,6 +1334,394 @@
       ],
       "diagnostics": [],
       "evidence": []
+    },
+    {
+      "id": "cpp.implicit-members",
+      "title": "Special members that a class does not define",
+      "chapter_ids": [
+        "special"
+      ],
+      "scope": "Implicit default constructors, copy and move constructors, copy and move assignments and destructors of classes whose base or members have such functions, and copies and moves defaulted in the class. Each works on the base and then on the members in declaration order, with the function that overload resolution selects, and is deleted when one has no usable function. A copy that calls nothing stays a C structure copy. A function is emitted on use, once per program. Not aggregate lists with clauses for such members, A(A &) = default, a class whose only constructors are defaulted copies, arrays of such classes, or class templates bound once. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_implicit_members.py",
+        "tests/cpp/test_cpp_primary_default_base.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7bc394284a4d4add0b6233e8c81f4c51a1cb18798c5ad6a26255c39c044bdd5c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "1b8e7c9c8286568ae8deba6ddc626d36dbf20ec9e0993ff8ca5387c51397ea93"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "e37a8a27b0a2ee8b3dfacb615f516199d6246a8f484783d3c5249c68130b989f"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_constructors.py",
+            "sha256": "8e881309f8cf175d08ea99955556dffcc86d50b2aee0d49b870dc83ab2f9d9a9"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_destructors.py",
+            "sha256": "70a31da4c7bc660bb4eaded142f5fdde2c0c68866a898a322822bee8ecf70644"
+          },
+          {
+            "path": "pcc/frontends/cpp/defaulted_copies.py",
+            "sha256": "d6949b72846fb6d61cbf517ce14dbd857239bb33baadd3565cc0b51f76487ec4"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "2cc3b9eebc6cf5f71ad558eb0adecd3e5b72b069f2a0f16efc1b5a998f00605d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.class-results-in-memory",
+      "title": "Functions that return classes with a destructor or copy of their own",
+      "chapter_ids": [
+        "dcl.fct",
+        "special",
+        "stmt"
+      ],
+      "scope": "Functions, static and non-virtual member functions and closures that return a class with a nontrivial copy, move or destructor. The caller provides the storage and the callee constructs the result there, without a copy where every return names one local object. The storage address is the hidden first argument on x86-64 and x8 on AArch64, so that objects of pcc and of another Itanium C++ compiler can call each other. Not virtual functions, calls through function pointers, or class parameters by value with a destructor or copy of their own. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_result_abi_owner.py",
+        "tests/cpp/test_cpp_class_result_objects.py",
+        "tests/cpp/test_cpp_class_result_register.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:dc9890d078c8d8f21cea22709581a0e99065e3a97e853679ae3c3a9d05a0c59e",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_aarch64_darwin_abi.py",
+            "sha256": "a4d6b69435976244b58715e1f2c83b6cfc1e44c1437f0edcefe9ebf5dad516ab"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_result_abi.py",
+            "sha256": "b55ba69656448ed79cfd38f10af4f3a2ff1ffa9ed01161c7b88f31f088daacf8"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_result_objects.py",
+            "sha256": "2ec87e0583a951df3fbb4fccc7b843bae429489f01c525bb016a411499f3a1da"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.reference-members",
+      "title": "Reference data members and mem-initializers",
+      "chapter_ids": [
+        "class.base.init",
+        "class.mem",
+        "dcl.init.ref",
+        "dcl.init.aggr"
+      ],
+      "scope": "Lvalue reference members bound by a mem-initializer or an aggregate list, their copies, their size, classes that they leave without a default constructor or an assignment, and access through namespace-qualified and template-id bases. Each mem-initializer is a full-expression. Not rvalue reference members, references to functions, default member initializers of references, or class templates bound once. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_reference_members.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:15149b293c9c92349b7ecd2d29ce0caa7914cb21f47e2312cf07946449884fbb",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "548129bb8000579de7637700e29bc435e7ed3ce8c133b26e86606635a1cdd80d"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_initialization.py",
+            "sha256": "59061e81e88cffcf90efad0ec515dbaec381718a1fe0542c7fde21fcfb201e0c"
+          },
+          {
+            "path": "pcc/frontends/cpp/reference_members.py",
+            "sha256": "bb7950d3a3d5c532f3d839b221eb540b1d035fe4cb08da2ac66688d6e557f6a9"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.template-class-results",
+      "title": "Class results of function templates and template members",
+      "chapter_ids": [
+        "dcl.fct",
+        "special",
+        "stmt"
+      ],
+      "scope": "Function templates, members of class templates, member templates and explicit specializations whose result is a class with a nontrivial copy, move or destructor. The result is classified after substitution. Not pointers to such functions, or templates bound once with explicit class arguments. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_template_class_results.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ef9b0d7bbfef52f5548eb161ed9f3d8885b4d282349c3dc8a2cd0d9115db8457",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_result_declarations.py",
+            "sha256": "769014c92cb89a906ef0f98a681e2b800160a5683ebaf7c25e38f6808fffa60d"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "c77678cde57a5b92222a64a17f4e214de39e47a5aebc7ac93950190e83e66ff9"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_member_templates.py",
+            "sha256": "bf022b9b1b3bb4ee5ec450cf6b4f9d3ca72a2bd1623b4c993e5e19cf47c5b94a"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "e5c02846cec151efddc76cf42f6710e9adfe3b4e28e9f32198f4f7951c360e85"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.partial-template-ids",
+      "title": "Partial specializations that match class template-ids",
+      "chapter_ids": [
+        "temp"
+      ],
+      "scope": "Patterns that name a class template-id, also nested, qualified and repeated, their ordering, and their members. Not a pack inside such a template-id or an omitted default argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_partial_template_ids.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f68d47813b3df37a4c9ab1e57da8c6d0fbf86b92cdbfd3d06cb210d35f7b6cbf",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "ddb8b485bd7bf1b260570abca395ab3c40e61f21d69606f43b628f0c6266c186"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "2fe455d44ee607c1b6c7eb63f1ebe137f9761ada54bcfbada3239b5882369a48"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.assignment-functions",
+      "title": "Assignment through operator= functions",
+      "chapter_ids": [
+        "special",
+        "class.mfct.non-static"
+      ],
+      "scope": "Assignment to a class object from a value of any type with the operator= that overload resolution selects among the declared and the implicit functions. The right operand is evaluated first, and a class prvalue gets an object. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_assignment_functions.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1bb418fa727bdb232035828614f04cae7312e094813c5ec64c2116fd2f91a088",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "1b8e7c9c8286568ae8deba6ddc626d36dbf20ec9e0993ff8ca5387c51397ea93"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "2cc3b9eebc6cf5f71ad558eb0adecd3e5b72b069f2a0f16efc1b5a998f00605d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.values",
+      "title": "Owned smart pointers, vector moves and complex objects",
+      "chapter_ids": [
+        "cmplx.over",
+        "special"
+      ],
+      "scope": "std::unique_ptr with the default deleter, std::shared_ptr with atomic owner counts, make_unique and make_shared with up to three arguments, moves, swap and comparisons of std::vector, and the three specializations of std::complex without the product and quotient of two complex values. Deleters, arrays, weak_ptr, conversions between owners, range constructors, insertion and allocators are diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_library_values.py",
+        "tests/cpp/test_cpp_unique_ptr.py",
+        "tests/cpp/test_cpp_mutex_and_vector_headers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bad623950f4c172d688a7e70044300798b7c5e7585cae176bed7536524ceb084",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/complex",
+            "sha256": "9844e41a95697dedfc9a3db043afef476652076f41a7816d51fd16fd5e82c5cc"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/memory",
+            "sha256": "d0e173f2ee26ac5bff47bcbccdb7788ce25c25879479ce200f2b399a9745759f"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/vector",
+            "sha256": "9aa4f7b9d11e31acd038c1bb6e58860e80ff04ba5b2df11353635524db947008"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.namespace-class-objects",
+      "title": "Namespace objects of classes with constructors or destructors",
+      "chapter_ids": [
+        "basic",
+        "dcl.init"
+      ],
+      "scope": "Construction before main in the order of the unit, destruction at exit in the reverse order together with atexit functions, temporaries that end with each initializer, and parenthesized initializers told from function declarators. Not arrays of such classes, constexpr constructors without a constant value, reference objects, or an object declared after the class body in one declaration. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_namespace_class_objects.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ae0140a3d1613886df59ecf162c0f65d3baf9c364d9d7edbe3b374a871ff73c0",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/dynamic_initialization.py",
+            "sha256": "be748adccbb7fee8a2ca9c5fe9f926ffe0a804af0d6e5a3c1f717deddbbe151b"
+          },
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "e8d945f4313165523bf41e220712db4c66476fa2a86de5813d2ab88ad3fb1d46"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.constructor-templates",
+      "title": "Constructor templates defined in their class",
+      "chapter_ids": [
+        "temp",
+        "special"
+      ],
+      "scope": "Deduction from each kind of initialization, conversion and base or member initializer, also from function names and closures, deleted and explicit templates, and the rule that a template is never a copy constructor. Not definitions outside the class. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_constructor_templates.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fe6d297b6980fa931c68834a536bc62d3f54ee38cc0cc955057a01d9eae6ad6b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_temporaries.py",
+            "sha256": "c079115c545d67f40ae263bc73eb3f03bbc00e2b758a9866073f31a6dd831a1b"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructor_templates.py",
+            "sha256": "a64331c883c94d175890826102ad40e29069a9d3635d088fdfb2ed85857185c5"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "e37a8a27b0a2ee8b3dfacb615f516199d6246a8f484783d3c5249c68130b989f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.function",
+      "title": "Owned std::function",
+      "chapter_ids": [
+        "func.wrap"
+      ],
+      "scope": "Zero to five parameters, copies, moves, swap, comparison with nullptr and bad_function_call, for functions, closures and classes with a call operator. Not constraints on the constructor, target, target_type, allocators or deduction guides. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_std_function.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e60d55cf1b975bd14cccee75eddd3d71a694ff79289a863aaa2c983c4043450d",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_function.h",
+            "sha256": "293f50bbbb3285e9c94468e63085264219c994e699c3a3fe38ad7e6377b76eb4"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_function_arity.h",
+            "sha256": "960f31e26d8d94c5edc32c2252b6d5dfb2e4e983d96a0e4f40d31800411aa410"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/functional",
+            "sha256": "bb28f6a35f40b19159ddd0bceb20f9642c1de0628319c5ced28fea12f620759d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.unordered-containers",
+      "title": "Owned std::unordered_map and std::unordered_set",
+      "chapter_ids": [
+        "unord"
+      ],
+      "scope": "One hash table with a node per element. Constructors, assignment, insertion, erasure, lookup, comparison and rehashing with any copyable hash and comparison. Not emplace, allocators, node handles, the bucket interface or the multi-containers. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_unordered_containers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d7427fe8487e83f72e77614fd8a084b212f0f254d6e606765853a22733ebd640",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_hash_table.h",
+            "sha256": "a4966a67f3a07d044bf1874963d5876ee0efc03436d76a128fc8e28d940e4a4a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/unordered_map",
+            "sha256": "e8f434951dcd93f8f11a34a355ab95b3d531e71f0b31d62685af23c37bf687ff"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/unordered_set",
+            "sha256": "efd512ca657708bd5b0d8dcca68f2b077bdd10f571bd2ea97b91e8f89d0eb6ba"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.standard-library.cstdlib-callbacks",
+      "title": "Callbacks and overloads of the owned <cstdlib>",
+      "chapter_ids": [
+        "cstdlib.syn"
+      ],
+      "scope": "qsort, bsearch, atexit and at_quick_exit with callbacks of C or C++ linkage, and every overload of std::abs and std::div. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_cstdlib_callbacks.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ee1367735f9d186a63a25cbe1785cb9570a005a8bebb2708294f92257bb5f402",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_abs.h",
+            "sha256": "7d53f517928c6512f17928f0c0a6f90318f2350000f8805fa6d80e51c5e72945"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/cstdlib",
+            "sha256": "97ed072d665f269cfabdf7629638b11bca664dffe15c4bd15ca82883bf3a1938"
+          }
+        ]
+      }
     },
     {
       "id": "cpp.classes.trivial-array-members",
@@ -1311,7 +1831,6 @@
         "cpp.unsupported.class-result-construction",
         "cpp.unsupported.class-result-context",
         "cpp.unsupported.class-result-control-flow",
-        "cpp.unsupported.class-result-effects",
         "cpp.unsupported.class-result-fallthrough",
         "cpp.unsupported.class-result-lifetime",
         "cpp.unsupported.class-result-prvalue",
@@ -1547,7 +2066,7 @@
         "dcl.init.ref",
         "over.ics.rank"
       ],
-      "scope": "One direct non-virtual base per class (public, protected or private), at offset 0 as a leading C field or, when empty, with no storage (Itanium empty-base optimization). Member lookup, unqualified names in member functions and C::m qualified lookup follow the base chain; access follows [class.access.base]/5 and [class.protected]. Derived-to-base pointer conversion and direct reference binding to the base subobject are admitted, ranked by [over.ics.rank]/4.4. sizeof includes the base field. A declared derived constructor constructs the base first (a Base(args) mem-initializer or default construction through a declared base constructor); that base constructor is access-checked as a member named through *this ([class.access.base]/5, [class.protected]), so a protected constructor, or one inherited through a private base, is accessible there while a separate base object in a derived member still is not (TinyXML2's XMLText : XMLNode(doc); five programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang, which also rejects the three inaccessible uses; Linux execution unrun). a declared derived destructor destroys it after the members. Only layouts the natural C record reproduces exactly are admitted (a POD base, a base without tail padding, or a derived class without data members). Source revision is sha256 of the sorted compact JSON source list. A member-owning constructor called before its out-of-line definition in the same unit (TinyXML2's XMLText : XMLNode(doc)) defers its closed-construction proof to that body, as a class template instance does: the body proves or rejects it, and a unit that never binds it fails at the call. Three programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang (Linux execution unrun), moving tinyxml2.cpp from tinyxml2.h:993:25 to 1695:17.",
+      "scope": "One direct non-virtual base per class (public, protected or private), at offset 0 as a leading C field or, when empty, with no storage (Itanium empty-base optimization). Member lookup, unqualified names in member functions and C::m qualified lookup follow the base chain; access follows [class.access.base]/5 and [class.protected]. Derived-to-base pointer conversion and direct reference binding to the base subobject are admitted, ranked by [over.ics.rank]/4.4. sizeof includes the base field. A declared derived constructor constructs the base first (a Base(args) mem-initializer or default construction through a declared base constructor); that base constructor is access-checked as a member named through *this ([class.access.base]/5, [class.protected]), so a protected constructor, or one inherited through a private base, is accessible there while a separate base object in a derived member still is not (TinyXML2's XMLText : XMLNode(doc); five programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang, which also rejects the three inaccessible uses; Linux execution unrun). a declared derived destructor destroys it after the members. Only layouts the natural C record reproduces exactly are admitted (a POD base, a base without tail padding, or a derived class without data members). Source revision is sha256 of the sorted compact JSON source list. A member-owning constructor called before its out-of-line definition in the same unit (TinyXML2's XMLText : XMLNode(doc)) needs no body: the caller destroys the complete parts if the call throws. Three programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang (Linux execution unrun), moving tinyxml2.cpp from tinyxml2.h:993:25 to 1695:17.",
       "tests": [
         "tests/cpp/test_cpp_single_inheritance.py::test_inheritance_originals_lower_to_ir",
         "tests/cpp/test_cpp_single_inheritance.py::test_nonempty_base_is_the_leading_field_and_empty_base_has_no_storage",
@@ -1565,7 +2084,7 @@
         "tests/cpp/test_cpp_deferred_construction_proofs.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_deferred_construction_proofs.py::test_reference_compiler_returns_the_same_value",
         "tests/cpp/test_cpp_deferred_construction_proofs.py::test_programs_execute_against_real_cpp17_reference_on_linux",
-        "tests/cpp/test_cpp_deferred_construction_proofs.py::test_unproven_construction_stays_explicit"
+        "tests/cpp/test_cpp_deferred_construction_proofs.py::test_construction_before_the_definition_needs_no_body"
       ],
       "diagnostics": [],
       "evidence": [],
@@ -1713,7 +2232,7 @@
         "conv.ptr",
         "class.access.base"
       ],
-      "scope": "A class template may name one complete nondependent class as its non-virtual base ([temp.dep]/3 binds it at the definition). Every specialization shares it: the base is the leading C field or an empty base with no storage, implicit and declared constructors construct it first and destructors destroy it last, and member access, access checks and derived-to-base conversions use inheritance.py. Naming base members inside member bodies (unqualified or through this), mem-initializers naming the base, and dependent and template-id bases remain explicit gaps; a base that needs destruction is constructed under the closed-construction proof and polymorphic bases are covered by cpp.class-template-virtuals. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A class template may name one complete nondependent class as its non-virtual base ([temp.dep]/3 binds it at the definition). Every specialization shares it: the base is the leading C field or an empty base with no storage, implicit and declared constructors construct it first and destructors destroy it last, and member access, access checks and derived-to-base conversions use inheritance.py. Naming base members inside member bodies (unqualified or through this), mem-initializers naming the base, and dependent and template-id bases remain explicit gaps; a base that needs destruction is destroyed when a later part throws and polymorphic bases are covered by cpp.class-template-virtuals. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_bases.py::test_class_template_base_originals_lower_to_ir",
         "tests/cpp/test_cpp_class_template_bases.py::test_specialization_record_leads_with_the_shared_base",
@@ -1758,7 +2277,7 @@
         "class.base.init",
         "class.dtor"
       ],
-      "scope": "Class template members may be declared virtual, override or final (including destructors and pure members) and may implicitly override a virtual member of a nondependent polymorphic base. A nondependent signature's override rules (target, final, return type, static) are checked at the definition, a dependent one by each specialization. Each specialization declares its overriders, owns its own table of final overriders (all of which are ODR-used) and stores it in its constructors and destructors; unqualified calls dispatch through it. Specialization constructors construct a base that needs destruction under the closed-construction proof. Defaulted and implicit virtual destructors, virtual operators and base members named inside member bodies remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Class template members may be declared virtual, override or final (including destructors and pure members) and may implicitly override a virtual member of a nondependent polymorphic base. A nondependent signature's override rules (target, final, return type, static) are checked at the definition, a dependent one by each specialization. Each specialization declares its overriders, owns its own table of final overriders (all of which are ODR-used) and stores it in its constructors and destructors; unqualified calls dispatch through it. Specialization constructors destroy the base when a later part throws. Defaulted and implicit virtual destructors, virtual operators and base members named inside member bodies remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_virtuals.py::test_virtual_class_template_originals_lower_to_ir",
         "tests/cpp/test_cpp_class_template_virtuals.py::test_each_specialization_owns_a_table_of_its_final_overriders",
@@ -2190,17 +2709,60 @@
       "chapter_ids": [
         "except"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.exceptions in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
+      "scope": "Function-try-blocks, the noexcept operator, throw() on a free function, exception objects aligned to more than 16 bytes, and all exceptions on Windows are routed to cpp.unsupported.exceptions; not a claim that the entire corresponding language feature is absent or complete.",
       "status": "explicitly_unimplemented",
       "tests": [
-        "tests/cpp/test_cpp_declarators.py",
-        "tests/cpp/test_cpp_frontend.py",
-        "tests/cpp/test_cpp_owned_execution.py"
+        "tests/cpp/test_cpp_exceptions.py"
       ],
       "diagnostics": [
         "cpp.unsupported.exceptions"
       ],
       "evidence": []
+    },
+    {
+      "id": "cpp.exceptions.unwinding",
+      "title": "throw, try, catch, rethrow and cleanup on the exceptional path",
+      "chapter_ids": [
+        "except"
+      ],
+      "scope": "Exceptions between functions that pcc compiled from C++, on macOS arm64, Linux x86-64 and Linux arm64. An exception destroys automatic objects, temporaries, bases, members and new-expression storage in reverse order of construction. Handlers match by type, public unambiguous base and pointer conversion. An exception that leaves a noexcept function or a cleanup destructor aborts. A C function or a function of another compiler on the way terminates the program. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_exceptions.py",
+        "tests/c/test_self_backend_unwind.py",
+        "tests/c/test_owned_shared_api.py::test_cpp_shared_library_handles_its_own_exceptions_in_every_thread"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fe9eb341c474c7d842c89fa701e0a334504f6b04afc20e330dc2a9b43b86632e",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_unwind.py",
+            "sha256": "169edbfe72a48401b3dd18eec4cbc54599d4d70905f4595fe8646432a244517b"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_unwind.py",
+            "sha256": "c74891e4fb41b3b911107a8239ef63df58596bb9127aaf291f7b876b670fbe31"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_temporaries.py",
+            "sha256": "03401e8957645877ebbeef78f2c59d6f79e36139bce0e4ce33835d097f432803"
+          },
+          {
+            "path": "pcc/frontends/cpp/exception_runtime.py",
+            "sha256": "fe6d14df45595102aae8dc9d671a9cc90f2faf9e36143b38c715bbaf459e8885"
+          },
+          {
+            "path": "pcc/frontends/cpp/exceptions.py",
+            "sha256": "d935926015bd3af932908ed1800d0c2fe8e85402bb36cec231ff1ffefa327658"
+          },
+          {
+            "path": "pcc/frontends/cpp/lifetimes.py",
+            "sha256": "7ee3b63c45eaacd837233ad62c2e38ea36ce68b96df40e3e059b7115b8289cbd"
+          }
+        ]
+      }
     },
     {
       "id": "cpp.extended-float",
@@ -3441,7 +4003,7 @@
         "special",
         "class"
       ],
-      "scope": "Non-inline complete-object C1, automatic direct/default construction, scalar/pointer fields with declaration-order initialization. Not copy/list/base/nontrivial subobjects/inline or unwind. Only host pcc0/self linux-x86_64 qualification; GC not applicable. Evidence below binds one representative original; tests list retains all actually passing nodes in these scoped test files, not independent feature-completeness claims. Native pcc1, full bootstrap, five-GC, unmodified TinyXML2, NumPy and full C++17 are not qualified.",
+      "scope": "Non-inline complete-object C1, automatic direct/default construction, scalar/pointer fields with declaration-order initialization. Not copy/list/base/nontrivial subobjects/inline. Only host pcc0/self linux-x86_64 qualification; GC not applicable. Evidence below binds one representative original; tests list retains all actually passing nodes in these scoped test files, not independent feature-completeness claims. Native pcc1, full bootstrap, five-GC, unmodified TinyXML2, NumPy and full C++17 are not qualified.",
       "status": "supported",
       "tests": [
         "tests/cpp/test_cpp_constructor_execution.py::test_constructor_complete_object_matches_reference[alias-cast-argument]",
@@ -3787,7 +4349,7 @@
     {
       "id": "cpp.default-member-initializers.scalar",
       "title": "Scalar/pointer default member initialization",
-      "scope": "Completed-class typed binding, constructor override and declaration-order once-only execution. No textual name substitution; no braced DMI/aggregate-list/copy/subobject/global/array or exception-unwind support. Host pcc0/self Linux x86_64 only; not native pcc1/full C++17/TinyXML2/NumPy/five-GC acceptance.",
+      "scope": "Completed-class typed binding, constructor override and declaration-order once-only execution. No textual name substitution; no braced DMI/aggregate-list/copy/subobject/global/array support. Host pcc0/self Linux x86_64 only; not native pcc1/full C++17/TinyXML2/NumPy/five-GC acceptance.",
       "chapter_ids": [
         "class.mem"
       ],
@@ -3806,7 +4368,7 @@
     {
       "id": "cpp.placement.complete-object",
       "title": "Reserved nonallocating placement and complete-object lifetime",
-      "scope": "Exact standard nonallocating placement signature, once-only storage evaluation, C1 initialization, explicit D1/trivial destruction and transparent replacement. No allocating new/delete, general allocation overloads, throwing constructor cleanup, full new header or inline ODR support. Host pcc0/self Linux x86_64 only; not native pcc1/full C++17/TinyXML2/NumPy/five-GC acceptance.",
+      "scope": "Exact standard nonallocating placement signature, once-only storage evaluation, C1 initialization, explicit D1/trivial destruction and transparent replacement. No allocating new/delete, general allocation overloads, full new header or inline ODR support. Host pcc0/self Linux x86_64 only; not native pcc1/full C++17/TinyXML2/NumPy/five-GC acceptance.",
       "chapter_ids": [
         "expr.new"
       ],
@@ -4026,21 +4588,6 @@
       "tests": [],
       "diagnostics": [
         "cpp.unsupported.placement-allocation-overload"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "cpp.placement-constructor-effects",
-      "title": "Placement constructor effects \u2014 remaining capability boundary",
-      "chapter_ids": [
-        "expr.new",
-        "except"
-      ],
-      "scope": "Only inputs routed to cpp.unsupported.placement-constructor-effects in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.placement-constructor-effects"
       ],
       "evidence": []
     },
@@ -4302,7 +4849,7 @@
         "class.dtor",
         "except.spec"
       ],
-      "scope": "A class template data member whose type is a class template-id with dependent type arguments (DynArray<Block*, 10>) is a TemplateIdPattern: each specialization substitutes the arguments and names the shared specialization, which its constructors and destructors construct and destroy like any class member. Member calls and data member access on such an object are looked up in the concrete class when the body is instantiated. Name<P1, ..., Pn>:: with the primary template's own parameter names, and qualified lookup through the injected-class-name, denote the current instantiation, so its member calls are direct calls on this. A template constructor's closed-construction proof becomes an obligation checked when its body is instantiated. Every admitted destructor has the implicit non-throwing exception specification (explicit specifications are rejected), so an unknown call in a destructor body needs no member cleanup path; the unproven body stays recorded as not closed for placement and explicit-destruction owners. Value-dependent value arguments, dependent template-ids in member function signatures and naming other specializations' members remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A class template data member whose type is a class template-id with dependent type arguments (DynArray<Block*, 10>) is a TemplateIdPattern: each specialization substitutes the arguments and names the shared specialization, which its constructors and destructors construct and destroy like any class member. Member calls and data member access on such an object are looked up in the concrete class when the body is instantiated. Name<P1, ..., Pn>:: with the primary template's own parameter names, and qualified lookup through the injected-class-name, denote the current instantiation, so its member calls are direct calls on this. Members that need destruction are destroyed when a later part of the constructor or of the destructor throws. Value-dependent value arguments, dependent template-ids in member function signatures and naming other specializations' members remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_dependent_members.py::test_dependent_member_programs_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_class_template_dependent_members.py::test_template_id_member_names_the_shared_specialization",
@@ -4358,7 +4905,7 @@
         "basic.stc.dynamic",
         "replacement.functions"
       ],
-      "scope": "new T, new T() and new T(args) call operator new(sizeof(T)) (_Znwm) and then initialize: a declared constructor through the shared C1 owner, a class whose special members are all trivial by nothing or by value-initialization, a scalar by nothing, zero or the converted argument. new E[n] for trivially destructible E (no cookie) calls operator new[](n*sizeof(E)), passing SIZE_MAX when the size overflows or n is negative so allocation fails. delete p destroys a non-null complete object through its D1 and calls the sized operator delete (_ZdlPvm, [expr.delete]/10); delete[] p calls the unsized operator delete[] (_ZdaPv). Class template members keep typed new-object/new-array/delete Patterns that lower at instantiation after re-checking the substituted types and counts. Every translation unit implicitly declares the usual functions; programs may replace the usual unaligned forms, and C++ executables link owned weak defaults over malloc/free/abort whose array and sized forms forward as the defaults do (default-allocator execution is unrun: it needs the owned runtime). Allocation failure terminates (no exception support). Class-specific allocation functions, aligned and nothrow forms, braced and initialized-array new-initializers, multidimensional array-new, class elements with lifetimes and deleting a polymorphic object remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "new T, new T() and new T(args) call operator new(sizeof(T)) (_Znwm) and then initialize: a declared constructor through the shared C1 owner, a class whose special members are all trivial by nothing or by value-initialization, a scalar by nothing, zero or the converted argument. new E[n] for trivially destructible E (no cookie) calls operator new[](n*sizeof(E)), passing SIZE_MAX when the size overflows or n is negative so allocation fails. delete p destroys a non-null complete object through its D1 and calls the sized operator delete (_ZdlPvm, [expr.delete]/10); delete[] p calls the unsized operator delete[] (_ZdaPv). Class template members keep typed new-object/new-array/delete Patterns that lower at instantiation after re-checking the substituted types and counts. Every translation unit implicitly declares the usual functions; programs may replace the usual unaligned forms, and C++ executables link owned weak defaults over malloc/free/abort whose array and sized forms forward as the defaults do (default-allocator execution is unrun: it needs the owned runtime). Allocation failure throws std::bad_alloc, and the storage is freed when the initialization or the destructor throws. Class-specific allocation functions, aligned and nothrow forms, braced and initialized-array new-initializers, multidimensional array-new, class elements with lifetimes and deleting a polymorphic object remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_heap_allocation.py::test_heap_allocation_programs_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_heap_allocation.py::test_new_and_delete_call_the_selected_usual_functions",
@@ -4513,7 +5060,7 @@
         "cmath.syn",
         "depr.c.headers"
       ],
-      "scope": "The owned C++17 search path supplies <cmath> and <math.h> for the binary64 fabs, floor, ceil, rint, sqrt, exp, log, log2, log10, sin, cos and tan providers. Global and std floating overloads remain typed; float and long-double calls cannot be silently substituted with binary64. Integral forwarding, other math functions and macros, missing precision-specific providers, full C++17, native pcc1 and NumPy acceptance remain open.",
+      "scope": "The owned C++17 search path supplies <cmath> and <math.h> for the binary64 fabs, floor, ceil, rint, sqrt, exp, log, log2, log10, sin, cos and tan providers. Global and std floating overloads remain typed; the float and long double overloads call the C function of their own type and never the binary64 one. Integral forwarding, other math functions and macros, missing precision-specific providers, full C++17, native pcc1 and NumPy acceptance remain open.",
       "status": "missing",
       "tests": [
         "tests/cpp/test_cpp_cmath_header.py"
@@ -4530,7 +5077,7 @@
         "depr.c.headers",
         "dcl.fct.def.delete"
       ],
-      "scope": "The owned header chain supplies the genuine incomplete std::complex class template and its scalar norm overload set. On targets with the shared external-ODR function definition contract, float and double compute their own squared magnitude and the supported integer types convert to double before multiplication. Program-defined inline functions in named namespaces use the same weak ODR owner; namespace variables, local static storage, separately qualified inline definitions and targets without shared ODR remain gated. The C++ parser does not implement char16_t or char32_t; on a compiler that advertises Unicode character types the header also provides their exact overloads. An unqualified namespace function-template deleted definition is retained as an overload, never a linkable body; selection of it diagnoses even in unevaluated calls. This blocks conversion-only matches to arithmetic overloads. Object storage/construction, complex arithmetic, long-double norm and full C++17/NumPy/native-pcc1 acceptance remain unqualified.",
+      "scope": "The owned header chain supplies the std::complex class template and its scalar norm overload set. On targets with the shared external-ODR function definition contract, float and double compute their own squared magnitude and the supported integer types convert to double before multiplication. Program-defined inline functions in named namespaces use the same weak ODR owner; namespace variables, local static storage, separately qualified inline definitions and targets without shared ODR remain gated. The C++ parser does not implement char16_t or char32_t; on a compiler that advertises Unicode character types the header also provides their exact overloads. An unqualified namespace function-template deleted definition is retained as an overload, never a linkable body; selection of it diagnoses even in unevaluated calls. This blocks conversion-only matches to arithmetic overloads. cpp.standard-library.values owns complex objects. Products and quotients of complex values and full C++17/NumPy/native-pcc1 acceptance remain unqualified.",
       "status": "missing",
       "tests": [
         "tests/cpp/test_cpp_complex_header.py"
@@ -4547,7 +5094,7 @@
         "temp",
         "new.syn"
       ],
-      "scope": "An unqualified non-member declaration of one type parameter, with T*(T*), constexpr and nonthrowing noexcept, retains its canonical declaration without emitting a definition. The unchanged owned <new> can be included in a Linux pcc0 executable. No constexpr evaluation, definition, instantiation, exception enforcement, native pcc1 or full TinyXML2 acceptance.",
+      "scope": "An unqualified non-member declaration of one type parameter, with T*(T*), constexpr and nonthrowing noexcept, retains its canonical declaration without emitting a definition. The unchanged owned <new> can be included in a Linux pcc0 executable. No constexpr evaluation, definition, instantiation, native pcc1 or full TinyXML2 acceptance.",
       "tests": [
         "tests/cpp/test_cpp_placement_new.py::test_constexpr_template_pointer_declaration_preserves_the_contract",
         "tests/cpp/test_cpp_placement_new.py::test_full_new_header_keeps_original_declaration_contracts",
@@ -4718,17 +5265,17 @@
     },
     {
       "id": "cpp.explicit-destruction-local-leaf-effect",
-      "title": "Direct TU-local leaf call effects during nonvirtual and final explicit destruction",
+      "title": "Direct TU-local leaf calls during nonvirtual and final explicit destruction",
       "chapter_ids": [
         "class.dtor",
         "expr.call",
         "basic.link"
       ],
-      "scope": "Destructor closure admits a bound call-free TU-local C++ leaf selected as the exact direct call, for nonvirtual or final virtual destruction. Arguments and generated subobject cleanup still traverse the ordinary effect proof. Open virtual overrides, unresolved, external and recursive calls remain outside this slice. Linux pcc0 native controls match g++; no TinyXML2 or pcc1 qualification. The effect proof is retained for potentially-throwing direct or final D1s; non-throwing D1s are admitted by the separate exception-specification rule, not by assuming a closed effect graph.",
+      "scope": "An explicit call of a nonvirtual or final virtual destructor runs a body that calls a TU-local C++ leaf function, then the generated subobject cleanup. The body may call unknown functions. Linux pcc0 native controls match g++; no TinyXML2 or pcc1 qualification.",
       "tests": [
-        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_explicit_destructor_executes_proved_internal_leaf_call",
-        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_potentially_throwing_explicit_destructor_keeps_unproved_callees_gated",
-        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_virtual_explicit_closed_destructor_executes_final_overrider",
+        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_explicit_destructor_executes_an_internal_leaf_call",
+        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_potentially_throwing_explicit_destructor_with_unknown_callees_executes",
+        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_virtual_explicit_destructor_executes_final_overrider",
         "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_nonthrowing_explicit_destructor_allows_external_callees_and_open_overrides"
       ],
       "diagnostics": [],
@@ -4754,16 +5301,16 @@
     },
     {
       "id": "cpp.explicit-destruction-late-direct-member-leaf",
-      "title": "Late direct nonvirtual member leaf effects in explicit destruction",
+      "title": "Late direct nonvirtual member calls in explicit destruction",
       "chapter_ids": [
         "class.dtor",
         "expr.call",
         "basic.link"
       ],
-      "scope": "An explicit destruction with a nonvirtual or final destructor can carry a same-class, direct, nonvirtual member edge to a TU-final validation. Only a selected canonical member with a call-free bound definition is accepted. Missing/effectful definitions, recursive helpers and open virtual dispatch remain gated. Not an automatic-cleanup certificate, TinyXML2 pass, or pcc1 claim. The effect proof is retained for potentially-throwing direct or final D1s; non-throwing D1s are admitted by the separate exception-specification rule, not by assuming a closed effect graph.",
+      "scope": "An explicit destruction with a nonvirtual or final destructor may call a member that is defined later in the translation unit or in another one. No TinyXML2 pass or pcc1 claim.",
       "tests": [
         "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_late_nonvirtual_member_leaf_effect_has_a_real_definition",
-        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_potentially_throwing_pending_member_effects_never_leave_tu_unproved",
+        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_potentially_throwing_member_effects_can_resolve_across_translation_units",
         "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_nonthrowing_d1_member_effects_can_resolve_across_translation_units"
       ],
       "diagnostics": [],
@@ -4793,16 +5340,16 @@
     },
     {
       "id": "cpp.explicit-destruction-direct-recursive-member-effects",
-      "title": "Bound direct nonvirtual member recursion during explicit destruction",
+      "title": "Direct nonvirtual member recursion during explicit destruction",
       "chapter_ids": [
         "class.dtor",
         "expr.call",
         "basic.link"
       ],
-      "scope": "A same-class direct nonvirtual recursive component is accepted for explicit destruction only when every reachable exact selected member has a bound TU body with no unknown call. Self and mutual cycles retain their runtime semantics, not a termination proof. Missing, escaping and open virtual effects stay outside this slice. The effect proof is retained for potentially-throwing direct or final D1s; non-throwing D1s are admitted by the separate exception-specification rule, not by assuming a closed effect graph.",
+      "scope": "Self and mutual recursion of nonvirtual members that a destructor calls keeps its runtime semantics.",
       "tests": [
         "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_recursive_direct_member_component_matches_cpp17",
-        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_potentially_throwing_recursive_member_component_keeps_unknown_edges_gated",
+        "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_potentially_throwing_recursive_members_can_resolve_outgoing_edges",
         "tests/cpp/test_cpp_virtual_explicit_destruction_effects.py::test_nonthrowing_recursive_member_component_can_resolve_outgoing_edges"
       ],
       "diagnostics": [],
@@ -4834,7 +5381,7 @@
         "class.dtor",
         "class.virtual"
       ],
-      "scope": "Explicit noexcept, supported integral constant-expression noexcept(expr), and throw(), with implicit member/base inference at class completion and concrete template specialization; matching declarations and non-throwing override constraint. Explicit non-throwing D1 uses the declared contract rather than a closed-body proof; virtual dispatch retains the ordinary D1 slot. Potentially-throwing direct destruction retains the proof gate; open potentially-throwing virtual D1s remain gated. Access/deletion and normal member cleanup still apply. Linux host pcc0/self evidence with G++ 14.2; no native pcc1, arbitrary constant-expression/dependent exception specifications, constructor/deallocation noexcept, exception unwinding, runtime terminate execution or upstream TinyXML2 qualification.",
+      "scope": "Explicit noexcept, supported integral constant-expression noexcept(expr), and throw(), with implicit member/base inference at class completion and concrete template specialization; matching declarations and non-throwing override constraint. Explicit D1 calls, automatic objects, members and delete accept a potentially-throwing D1; virtual dispatch retains the ordinary D1 slot. Access/deletion and normal member cleanup still apply. Linux host pcc0/self evidence with G++ 14.2; no native pcc1, arbitrary constant-expression/dependent exception specifications, deallocation noexcept or upstream TinyXML2 qualification.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:17e756479fc651a219f2a7a133616155310a28ff35e23948182eaf5771513846",
@@ -4883,10 +5430,10 @@
         "tests/cpp/test_cpp_destructor_exception_specifications.py::test_destructor_declaration_retains_its_exception_specification",
         "tests/cpp/test_cpp_destructor_exception_specifications.py::test_out_of_class_definition_cannot_change_exception_specification",
         "tests/cpp/test_cpp_destructor_exception_specifications.py::test_virtual_overrider_cannot_have_looser_exception_specification",
-        "tests/cpp/test_cpp_destructor_exception_specifications.py::test_potentially_throwing_explicit_destructor_keeps_cleanup_boundary",
-        "tests/cpp/test_cpp_destructor_exception_specifications.py::test_potentially_throwing_d1_does_not_admit_unknown_automatic_or_heap_cleanup",
+        "tests/cpp/test_cpp_destructor_exception_specifications.py::test_explicit_call_of_a_potentially_throwing_destructor_runs",
+        "tests/cpp/test_cpp_destructor_exception_specifications.py::test_potentially_throwing_destructor_of_an_object_or_of_a_delete_expression",
         "tests/cpp/test_cpp_destructor_exception_specifications.py::test_template_explicit_destructor_requests_the_real_instantiated_body",
-        "tests/cpp/test_cpp_destructor_exception_specifications.py::test_explicit_potentially_throwing_d1_still_accepts_a_proven_direct_body"
+        "tests/cpp/test_cpp_destructor_exception_specifications.py::test_explicit_destructor_call_may_throw_unless_its_declaration_forbids_it"
       ],
       "diagnostics": [],
       "evidence": [
@@ -4955,7 +5502,7 @@
         "except.ctor",
         "class.base.init"
       ],
-      "scope": "Explicit noexcept, supported integral constant-expression noexcept(expr), and throw() on ordinary user-provided and class-template C1 declarations/definitions. No implicit non-throwing promise from a user-written body; out-of-class contracts match and selected overload identity owns the contract. The exact generated C1 may use a non-throwing declaration from another TU, but receiver, arguments and defaults still need the enclosing effect proof. Unknown effects in a new non-throwing PCC definition require unavailable termination support; no new arbitrary call proof. Linux host-pcc0/self evidence with G++14.2 for normal initialization/destruction only. Explicitly defaulted C1 specifications, arbitrary dependent specifications, ordinary function noexcept execution, exception propagation/unwinding/termination, constructor failure cleanup, native pcc1 and unchanged TinyXML2 remain unqualified.",
+      "scope": "Explicit noexcept, supported integral constant-expression noexcept(expr), and throw() on ordinary user-provided and class-template C1 declarations/definitions. No implicit non-throwing promise from a user-written body; out-of-class contracts match and selected overload identity owns the contract. An exception from the body of a non-throwing constructor terminates the program; its arguments and defaults are outside that contract. Linux host-pcc0/self evidence with G++14.2. Explicitly defaulted C1 specifications, arbitrary dependent specifications, native pcc1 and unchanged TinyXML2 remain unqualified.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:4a0c3644c5d01df1804ee76160b3a23224d0917bbfd6c9b205c9cefbf9230ac4",
@@ -4988,8 +5535,8 @@
       },
       "tests": [
         "tests/cpp/test_cpp_constructor_exception_specifications.py::test_user_provided_c1_contract_is_not_implicit",
-        "tests/cpp/test_cpp_constructor_exception_specifications.py::test_matching_c1_definitions_keep_contract_and_independent_body_proof",
-        "tests/cpp/test_cpp_constructor_exception_specifications.py::test_unowned_effects_and_invalid_declarations_fail_closed",
+        "tests/cpp/test_cpp_constructor_exception_specifications.py::test_matching_c1_definitions_keep_contract",
+        "tests/cpp/test_cpp_constructor_exception_specifications.py::test_invalid_declarations_are_errors",
         "tests/cpp/test_cpp_constructor_exception_specifications.py::test_c1_contract_programs_match_cpp17",
         "tests/cpp/test_cpp_constructor_exception_specifications.py::test_c1_contract_programs_match_cpp17[declared-composite-c1-across-tus]",
         "tests/cpp/test_cpp_constructor_exception_specifications.py::test_reserved_placement_can_call_declared_nonthrowing_c1_across_tus"
@@ -5104,7 +5651,7 @@
         "except.ctor",
         "over"
       ],
-      "scope": "Normal construction from a C string, shared ownership, virtual what() and cleanup. A single ordinary same-class copy assignment returning a reference borrows its right operand first. Excludes throwing, unwinding, string constructors and recovery from allocation failure.",
+      "scope": "Normal construction from a C string, shared ownership, virtual what() and cleanup. A single ordinary same-class copy assignment returning a reference borrows its right operand first. Excludes string constructors.",
       "implementation": {
         "status": "supported",
         "source_revision": "192a633678170a81310d81384a455b5ff4242957",
@@ -5143,9 +5690,8 @@
       "tests": [
         "tests/cpp/test_cpp_stdexcept.py::test_owned_execution",
         "tests/cpp/test_cpp_stdexcept.py::test_reference_execution",
-        "tests/cpp/test_cpp_stdexcept.py::test_nonthrowing_invocation_with_closed_arguments",
-        "tests/cpp/test_cpp_stdexcept.py::test_constructor_cannot_hide_unknown_call_effects",
-        "tests/cpp/test_cpp_stdexcept.py::test_throw_still_requires_unwinding"
+        "tests/cpp/test_cpp_stdexcept.py::test_constructor_destroys_its_member_when_a_call_may_throw",
+        "tests/cpp/test_cpp_stdexcept.py::test_standard_exception_can_be_thrown"
       ],
       "diagnostics": [],
       "evidence": []
@@ -5359,14 +5905,6 @@
       {
         "code": "cpp.unsupported.block-storage",
         "feature_id": "cpp.block-storage",
-        "source": {
-          "path": "pcc/frontends/cpp/sema.py",
-          "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
-        }
-      },
-      {
-        "code": "cpp.unsupported.c-linkage-internal",
-        "feature_id": "cpp.c-linkage-internal",
         "source": {
           "path": "pcc/frontends/cpp/sema.py",
           "sha256": "01a2d86924f731f850666dfede3ff3f18dc467b8611917fec4cb81f052a2d9e5"
@@ -6005,14 +6543,6 @@
         }
       },
       {
-        "code": "cpp.unsupported.placement-constructor-effects",
-        "feature_id": "cpp.placement-constructor-effects",
-        "source": {
-          "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
-        }
-      },
-      {
         "code": "cpp.unsupported.placement-implicit-construction",
         "feature_id": "cpp.placement-implicit-construction",
         "source": {
@@ -6434,14 +6964,6 @@
         "source": {
           "path": "pcc/frontends/cpp/class_result_body.py",
           "sha256": "da374e22af381477ab77265da121c2cf7c1510d28fa037ef5e3c3d27395da1f5"
-        }
-      },
-      {
-        "code": "cpp.unsupported.class-result-effects",
-        "feature_id": "cpp.class-values",
-        "source": {
-          "path": "pcc/frontends/cpp/class_result_copy.py",
-          "sha256": "d2135f1a6b1948bb1184adf1789bb9559cf8393bbce78e454ce09d116d25233a"
         }
       },
       {

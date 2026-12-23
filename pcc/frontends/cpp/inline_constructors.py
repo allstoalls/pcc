@@ -3,7 +3,7 @@
 Original lexer tokens and parameter Symbols survive the delayed parse. The C
 projection retains an explicit external-ODR definition requirement; absent the
 shared definition-linkage contract, no translation unit is returned for emission.
-This does not implement base/delegating constructors or exception unwinding.
+This does not implement delegating constructors.
 """
 from copy import deepcopy
 
@@ -38,6 +38,20 @@ def _balanced(parser, opening):
                 raise CppDiagnostic('cpp.unsupported.syntax', 'unbalanced in-class definition', token.coord)
 
 
+def class_name(parser):
+    """Consume the rest of a mem-initializer-id, such as `<T, (N > 1)>::Base`."""
+    depth = 0
+    while depth or parser._peek().value not in ('(', '{'):
+        token = parser._peek()
+        if token.value in ('(', '[', '{'):
+            _balanced(parser, token.value)
+            continue
+        if token.kind == 'EOF' or not depth and token.value not in ('<', ':', '::') and token.kind != 'ID':
+            raise CppDiagnostic('cpp.unsupported.syntax', 'this mem-initializer is not implemented', token.coord)
+        depth += {'<': 1, '>': -1, '>>': -2}.get(token.value, 0)
+        parser.cursor.take()
+
+
 def collect_body(parser):
     """Retain a complete original function body, including its delimiters."""
     start = parser.cursor.position
@@ -60,9 +74,10 @@ def collect_definition(parser, owner):
     if parser._accept(':'):
         while True:
             name = parser._identifier()
-            if name.value == owner.name:
+            if name.value == owner.name and parser._peek().value != '<':
                 raise CppDiagnostic('cpp.unsupported.delegating-constructors',
                                     'delegation requires constructor lifetime integration', name.coord)
+            class_name(parser)
             if parser._peek().value == '{':
                 raise CppDiagnostic('cpp.unsupported.constructor-list-initialization',
                                     'braced member initialization requires direct-list conversion rules',
@@ -98,7 +113,8 @@ def bind_definitions(parser, definition):
 def project_definition(parser, pending):
     """Attach the shared ODR contract to one requested, already-bound body."""
     owner = pending.symbol.class_owner
-    if getattr(owner, 'closure_outer_scope', None) or getattr(owner, 'closure_policy_local', False):
+    from pcc.frontends.cpp.inline_methods import static_definitions
+    if pending.symbol.static_definition or static_definitions(owner):
         pending.declaration.storage = ['static']
         pending.declaration.definition_linkage = 'external'
         pending.function.decl = deepcopy(pending.declaration)
@@ -127,8 +143,5 @@ def project_definition(parser, pending):
 
 def publish_definitions(parser, definition, pending_definitions):
     """Project ordinary inline definitions after all class prototypes."""
-    library = definition.scope.namespace_path()[:1] == ("std",) and not definition.polymorphic
     for pending in pending_definitions:
         definition.method_declarations.append(project_definition(parser, pending))
-        if library:
-            parser.inline_functions.add(pending.declaration.name)

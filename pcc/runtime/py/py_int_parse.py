@@ -72,6 +72,12 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_str_slice = extern("py_str_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -633,6 +639,59 @@ def _needs_counted_parse(s: c_ptr, base: int) -> int:
     return 0
 
 
+def _int_from_text(value, text, base: int):
+    """int() of the str ``text``; an error shows ``value``, the str or the
+    str subclass instance that holds it."""
+    if base != 0 and (base < 2 or base > 36):
+        py_raise_owned(py_exc_new(2, cstr("int() base must be >= 2 and <= 36, or 0")))
+        return null()
+    source = py_str_utf8(text)
+    length: int = py_str_byte_len(text)
+    if _cstr_length(source) == length:
+        if _needs_counted_parse(source, base) != 0:
+            result = _parse_counted_ascii_int(source, length, base)
+        else:
+            result = py_int_from_cstr(source, base)
+        if not ptr_is_null(result) or py_err_occurred() != 0:
+            return result
+    shown = py_obj_repr(value)
+    if ptr_is_null(shown):
+        return null()
+    # The head of the message is the one an empty literal gets.
+    head = _build_bad_literal_message_length(source, 0, base, 0)
+    if ptr_is_null(head):
+        py_decref(shown)
+        py_raise_owned(py_exc_new(19, cstr("integer text conversion allocation failed")))
+        return null()
+    prefix = py_str_new(head, _cstr_length(head) - 2)
+    free(head)
+    # CPython's %.200R: the first 200 characters of the repr.
+    none = global_load_ptr("py_None")
+    limit = py_int_from_i64(200)
+    start = py_str_slice(shown, none, limit, none)
+    message = py_str_concat(prefix, start)
+    py_decref(prefix)
+    py_decref(shown)
+    py_decref(start)
+    if not ptr_is_null(message):
+        py_raise_owned(py_exc_new(2, py_str_utf8(message)))
+        py_decref(message)
+    return null()
+
+
+@c_abi_export("py_int_from_text_value")
+def py_int_from_text_value(value, base: int):
+    """int() of an instance of a str or bytes subclass, C types included: a
+    NEW int, or NULL -- without an exception when ``value`` holds no text."""
+    text = py_str_payload(value)
+    if not ptr_is_null(text):
+        return _int_from_text(value, text, base)
+    data = py_bytes_payload(value)
+    if not ptr_is_null(data):
+        return _int_from_bytes_text(data, base)
+    return null()
+
+
 @c_abi_export("py_int_from_cstr_or_raise")
 def py_int_from_cstr_or_raise(s: c_ptr, base: int):
     # int(str) builtin: parse like py_int_from_cstr but raise ValueError on
@@ -693,7 +752,7 @@ def py_obj_as_int_object(obj, base: int):
         return obj
     tag: int = py_obj_type_tag(obj)
     if tag == PY_TYPE_STR:
-        return py_int_from_cstr_or_raise(py_str_utf8(obj), base)
+        return _int_from_text(obj, obj, base)
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         return _int_from_bytes_text(obj, base)
     if tag == PY_TYPE_MEMORYVIEW and py_memoryview_is_contiguous(obj) != 0:
@@ -716,11 +775,13 @@ def py_obj_as_int_object(obj, base: int):
         # Preserve the owned integer result, including arbitrary precision.
         return PyNumber_Long(obj)
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:  # __int__, then __index__
+        method_text = cstr(".__int__() must return an int, not ")
         method = py_obj_getattr(obj, cstr("__int__"))
         if ptr_is_null(method):
             if py_err_occurred() != 0:
                 py_clear_exception()
             method = py_obj_getattr(obj, cstr("__index__"))
+            method_text = cstr(".__index__() must return an int, not ")
         if not ptr_is_null(method):
             empty = py_tuple_new(0)
             result = py_obj_call(method, empty, global_load_ptr("py_None"))
@@ -736,11 +797,14 @@ def py_obj_as_int_object(obj, base: int):
                 exact = py_obj_as_int_object(result, base)
                 py_decref(result)
                 return exact
-            py_raise_conversion_result_error(obj, cstr(".__int__() must return an int, not "), result)
+            py_raise_conversion_result_error(obj, method_text, result)
             py_decref(result)
             return null()
         if py_err_occurred() != 0:
             py_clear_exception()
+        parsed = py_int_from_text_value(obj, base)
+        if not ptr_is_null(parsed) or py_err_occurred() != 0:
+            return parsed
     # int([1]) is a TypeError; this used to hand the list back as the "int".
     message = stack_alloc(200)
     prefix = cstr("int() argument must be a string, a bytes-like object or a real number, not '")
@@ -802,6 +866,10 @@ def _int_object_rooted_args(slots: c_ptr):
         obj = pcc_gc_load_ptr(null(), slots)
         tag: int = py_obj_type_tag(obj)
         if tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
+            # With a base only the text counts, not a subclass's __int__.
+            parsed = py_int_from_text_value(obj, base)
+            if not ptr_is_null(parsed) or py_err_occurred() != 0:
+                return parsed
             py_raise_owned(py_exc_new(3, cstr("int() can't convert non-string with explicit base")))
             return null()
     return py_obj_as_int_object(pcc_gc_load_ptr(null(), slots), base)

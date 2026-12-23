@@ -3,10 +3,10 @@
 
 By default this measures compilation only. It runs pcc's C and C++ frontends and self
 backend, for the machine it runs on, over every source in an existing Meson
-build's compile_commands.json. On Darwin arm64 --link-runtime also checks
-_multiarray_umath and _umath_linalg using the host pcc linker. It does not import
-or run NumPy. Supply --cython to regenerate selected Cython inputs with
-a native compiler before emitting their objects.
+build's compile_commands.json. On Darwin arm64 --link-runtime also links every
+extension module with the host pcc linker, under the paths that a package has.
+It does not import or run NumPy. Supply --cython to regenerate selected Cython
+inputs with a native compiler before emitting their objects.
 
 The compiler is host pcc on CPython, or the native executable that --compiler
 names, such as pcc1. A native compiler gets an environment without programs to
@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import argparse
 import collections
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -50,8 +50,9 @@ if str(ROOT) not in sys.path:
 CPU_HEADER = "npy_cpu_dispatch_config.h"
 # Drop SIMD selections and compiler-specific flags. Preserve the configured
 # BLAS interface and symbol suffix so the objects match their link provider.
-DROPPED_DEFINE = re.compile(
-    r"-D(NPY_HAVE_|NPY_MTARGETS_CURRENT|_LIBCPP|TOOLCHAIN)")
+# NPY_MTARGETS_CURRENT only names the functions of a dispatched unit, and the
+# generated dispatch headers refer to those names.
+DROPPED_DEFINE = re.compile(r"-D(NPY_HAVE_|_LIBCPP|TOOLCHAIN)")
 IMPLICIT = "warning: implicit declaration of function "
 UNIT_TIMEOUT = 240
 
@@ -190,7 +191,7 @@ def _macos_sdk_defines(tokens, build):
     return [f"-D{macro}={versions.pop()}"] if versions else []
 
 
-def read_units(build, generated):
+def read_units(build, generated, defines=()):
     """Return the recorded C and C++ compilations, reading generated files from the copy."""
     from scripts.numpy_head_gate import _is_historical_core_surface
 
@@ -216,7 +217,7 @@ def read_units(build, generated):
             "includes": [path for path in dict.fromkeys(includes) if "Python.framework" not in path],
             "defines": [token for token in tokens
                         if token.startswith("-D") and not DROPPED_DEFINE.match(token)]
-                       + _macos_sdk_defines(tokens, build),
+                       + _macos_sdk_defines(tokens, build) + ["-D" + define for define in defines],
         })
     return units
 
@@ -305,6 +306,13 @@ def core_inputs(outputs, rows, directory):
     return objects, missing
 
 
+def extension_modules(build):
+    """Return [(Meson's output path, module name)] for every extension of the configured build."""
+    targets = json.loads((build / "meson-info/intro-targets.json").read_text())
+    return [(str(Path(target["filename"][0]).resolve().relative_to(build.resolve())), target["name"].split(".")[0])
+            for target in targets if target.get("type") == "shared module"]
+
+
 def core_framework_args(build, module_target):
     """Read the selected module's explicit framework dependencies from Meson."""
     targets = json.loads((build / "meson-info/intro-targets.json").read_text())
@@ -326,7 +334,7 @@ def core_framework_args(build, module_target):
     return args
 
 
-def check_extension_link(name, objects, missing, target, runtime, capi, out, link_args=()):
+def check_extension_link(name, objects, missing, target, runtime, capi, out, link_args=(), suffix=".dylib"):
     """Compare archive resolution with what a separate extension can import."""
     from pcc.backend.macho_exec import _libsystem_exports_symbol, prepare_executable_object
     from pcc.backend.macho_shared import framework_imports, link_shared_library
@@ -361,7 +369,8 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
         image = link_shared_library([extension], target=target, identity=name,
                                     export_symbols=exports, host_import_symbols=sorted(imports & capi),
                                     link_args=link_args)
-        (out / (name + ".dylib")).write_bytes(image)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / (name + suffix)).write_bytes(image)
         result.update(status="linked", image_sha256=hashlib.sha256(image).hexdigest())
     return result
 
@@ -385,6 +394,9 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--only", action="append", default=[], metavar="TEXT",
                         help="compile only units whose output path contains TEXT")
+    parser.add_argument("--define", action="append", default=[], metavar="NAME[=VALUE]",
+                        help="define a macro in every unit, for example one that NumPy's headers "
+                             "let a build override; the report lists them")
     parser.add_argument("--compiler", type=Path, metavar="PCC1",
                         help="native pcc executable to count instead of host pcc")
     parser.add_argument("--cython", type=Path, metavar="EXECUTABLE",
@@ -394,15 +406,15 @@ def main(argv=None):
     parser.add_argument("--cython-zstd", type=Path, metavar="LIBRARY",
                         help="stage a target libzstd 1.x only for the native Cython process")
     parser.add_argument("--cython-limited-api", metavar="VERSION",
-                        help="add Py_LIMITED_API to regenerated units, for example 0x030e0000")
+                        help="define Py_LIMITED_API in the Cython-generated units, for example 0x030e0000")
     parser.add_argument("--link-runtime", type=Path, metavar="ARCHIVE",
-                        help="check Darwin arm64 core and linalg links using a verified pcc runtime")
+                        help="link every extension on Darwin arm64 using a verified pcc runtime, into <out>/site")
     parser.add_argument("--linux-config-runtime", type=Path, metavar="ARCHIVE",
                         help="replace reference Linux config headers with target-proved stock headers")
     options = parser.parse_args(argv)
     if options.linux_config_runtime and options.link_runtime:
         parser.error("owned Linux configuration and Darwin link validation are separate")
-    if (options.cython_reference or options.cython_limited_api or options.cython_zstd) and not options.cython:
+    if (options.cython_reference or options.cython_zstd) and not options.cython:
         parser.error("Cython replay options require --cython")
     build, out = options.build_dir.resolve(), options.out.resolve()
     source = build.parents[2]
@@ -410,20 +422,18 @@ def main(argv=None):
     if options.link_runtime:
         from pcc.backend.macho_shared import validate_link_args, validate_target
         from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
-        from scripts.numpy_head_gate import MODULE_NAME, build_plan, module_link_inputs, validate_plan
+        from pcc.package.metadata import current_platform_tag
+        from pcc.package.schema import pcc_native_extension_suffix
+        from scripts.numpy_head_gate import build_plan, module_link_inputs, validate_plan
 
         if options.only:
             parser.error("--link-runtime requires the entire census without --only")
         validate_target(target)
-        plan = build_plan(source)
-        validate_plan(plan)
-        extensions = {
-            "link": (MODULE_NAME, plan.module_target, plan.link_closure_outputs),
-            "linalg_link": ("_umath_linalg", *module_link_inputs(build, "_umath_linalg")),
-        }
-        frameworks = {key: core_framework_args(build, module) for key, (_, module, _) in extensions.items()}
-        for args in frameworks.values():
-            validate_link_args(args)
+        validate_plan(build_plan(source))
+        extensions = {module: (name, module_link_inputs(build, name)[1], core_framework_args(build, module))
+                      for module, name in extension_modules(build)}
+        for _, _, arguments in extensions.values():
+            validate_link_args(arguments)
         archive = Path(ensure_target_runtime(str(ROOT / "pcc/runtime"), target,
                                              explicit_archive=str(options.link_runtime)))
         runtime = archive.read_bytes()
@@ -445,13 +455,17 @@ def main(argv=None):
     else:
         use_scalar_configuration(source, generated)
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
-    units = [unit for unit in read_units(build, generated)
+    units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
     if options.cython:
         from scripts.numpy_cython_replay import regenerate
         replay = regenerate(build, generated, units, options.cython,
                             reference=options.cython_reference, limited_api=options.cython_limited_api,
                             zstd=options.cython_zstd)
+    elif options.cython_limited_api:
+        for unit in units:
+            if unit["output"].endswith(".pyx.c.o"):
+                unit["defines"].append("-DPy_LIMITED_API=" + options.cython_limited_api)
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
@@ -460,7 +474,7 @@ def main(argv=None):
     report = {
         "claim": f"{'native' if compiler else 'host'} pcc object emission; no link, import or execution",
         "compiler": compiler and {"path": str(compiler), "sha256": compiler_digest},
-        "revision": revision(), "target": target, "configuration": "scalar",
+        "revision": revision(), "target": target, "configuration": "scalar", "defines": options.define,
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
     if owned_headers:
@@ -473,10 +487,14 @@ def main(argv=None):
     if options.cython:
         report["cython"] = replay
     if options.link_runtime:
-        report["claim"] = "object emission and host pcc core and linalg link checks, no import or execution"
-        for key, (name, _, outputs) in extensions.items():
-            objects, missing = core_inputs(outputs, rows, out / "objects")
-            report[key] = check_extension_link(name, objects, missing, target, runtime, capi, out, frameworks[key])
+        report["claim"] = "object emission and host pcc extension links, no import or execution"
+        suffix = pcc_native_extension_suffix(current_platform_tag())
+        with ProcessPoolExecutor(options.jobs) as pool:
+            links = {module: pool.submit(
+                check_extension_link, name, *core_inputs(outputs, rows, out / "objects"), target, runtime, capi,
+                out / "site" / Path(module).parent, arguments, suffix,
+            ) for module, (name, outputs, arguments) in extensions.items()}
+            report["links"] = {module: link.result() for module, link in links.items()}
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):
@@ -487,13 +505,13 @@ def main(argv=None):
     for reason, count in reasons.most_common():
         print(f"{count:4} {reason[:200]}")
     if options.link_runtime:
-        for key, (name, _, outputs) in extensions.items():
-            link = report[key]
+        for module, (name, outputs, _) in extensions.items():
+            link = report["links"][module]
             print(f"{name} link {link['status']}, {link['objects']}/{len(outputs)} objects, "
                   f"{len(link['framework_imports'])} framework imports, "
                   f"{len(link['archive_unresolved'])} unresolved with runtime, "
                   f"{len(link['unavailable_imports'])} unavailable imports")
-        if any(report[key]["status"] != "linked" for key in extensions):
+        if any(link["status"] != "linked" for link in report["links"].values()):
             raise SystemExit(1)
     if options.cython and any(row["status"] == "generation-failed" for row in rows):
         raise SystemExit(1)

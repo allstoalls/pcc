@@ -73,6 +73,7 @@ class BufferModel:
             _value_error=lambda s: self.errors.append(("value", s)),
             _type_error=lambda s: self.errors.append(("type", s)),
             _runtime_error=lambda s: self.errors.append(("runtime", s)),
+            _not_a_buffer=lambda obj, before: self.errors.append(("type", (before or "") + "a bytes-like object is required")),
         )
         load_functions(RUNTIME / "py_capi_buffer_runtime.py", {
             "PyObject_CheckBuffer", "PyObject_GetBuffer",
@@ -280,7 +281,7 @@ def test_production_buffer_failure_preserves_empty_export(kind):
     assert model.errors == [{
         "malloc": ("runtime", "out of memory creating buffer view"),
         "readonly": ("buffer", "memoryview: underlying buffer is not writable"),
-    }.get(kind, ("type", "object does not support buffer protocol"))]
+    }.get(kind, ("type", "a bytes-like object is required"))]
     if outer and not outer & 1:
         assert model.load(outer, abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET) == 0
     if kind in ("null", "tagged", "unsupported"):

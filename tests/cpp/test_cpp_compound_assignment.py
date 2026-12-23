@@ -74,7 +74,6 @@ DEFERRED = (
     'struct R{int x;};int f(){R a{};R b{};a+=b;return 0;}',
     'int f(){volatile int x=1;x+=2;return x;}',
     'struct R{int x:3;};int f(){R r{};r.x+=1;return 0;}',
-    'int f(){int x=1;((x=2)+=3);return x;}',
 )
 
 

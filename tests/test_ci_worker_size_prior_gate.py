@@ -423,7 +423,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     # The default host phase executes these cases, not their native gates.
     for path, expected_count in zip(
         (*gate.TUPLE_OWNED_ROOT_HOST_TESTS, *gate.AARCH64_STACKMAP_RETIREMENT_HOST_TESTS),
-        (11, 30, 9, 76, 54, 35, 23),
+        (11, 30, 9, 76, 54, 35, 29),
     ):
         assert push_filters.count('      - "' + path + '"') == 1
         assert pull_request_filters.count('      - "' + path + '"') == 1

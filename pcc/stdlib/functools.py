@@ -60,20 +60,34 @@ def reduce(function, iterable, /, initial=_REDUCE_NO_INITIAL):
 
 
 class partial:
-    """Skeleton ``functools.partial`` — binds leading positional args."""
+    """``functools.partial``: ``func`` with leading ``args`` and ``keywords``."""
 
-    def __init__(self, fn, *args, **kwargs) -> None:
-        self._fn = fn
-        self._args = args
-        self._kwargs = kwargs
+    def __init__(self, func, /, *args, **keywords) -> None:
+        if not callable(func):
+            raise TypeError("the first argument must be callable")
+        if isinstance(func, partial):
+            args = func.args + args
+            keywords = {**func.keywords, **keywords}
+            func = func.func
+        self.func = func
+        self.args = args
+        self.keywords = keywords
 
     # Transparent to a deferred caller: pcc.virtual_thread.call(partial(f, x))
     # parks with f, as CPython's C partial calls f directly.
     @transparent_call
     def __call__(self, *more_args, **more_kwargs):
-        kw = dict(self._kwargs)
+        kw = dict(self.keywords)
         kw.update(more_kwargs)
-        return forward_call(self._fn, self._args + more_args, kw)
+        return forward_call(self.func, self.args + more_args, kw)
+
+    def __repr__(self) -> str:
+        shown = [repr(self.func)]
+        for value in self.args:
+            shown.append(repr(value))
+        for name, value in self.keywords.items():
+            shown.append(name + "=" + repr(value))
+        return "functools.partial(" + ", ".join(shown) + ")"
 
 
 def _cache_key(args, kwargs, typed):

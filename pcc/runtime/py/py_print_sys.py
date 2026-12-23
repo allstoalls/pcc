@@ -3,7 +3,8 @@
 sys.stdout.write / sys.stderr.write helpers with TextIOWrapper.write
 semantics: a non-str argument raises TypeError, every UTF-8 byte is written
 through the platform write() intrinsic (a failure raises OSError) and the
-result is the number of characters written.
+result is the number of characters written. After the program assigned another
+object to sys.stdout or sys.stderr, its own method is called instead.
 
 PyStrObject layout (from py_internal.h):
     offset  0   PyObjectHeader   (16 bytes)
@@ -18,6 +19,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
     cstr,
+    global_load_ptr,
     load_i8,
     null,
     ptr_add,
@@ -39,6 +41,16 @@ py_raise_owned       = extern("py_raise_owned",       (c_ptr,),                 
 py_os_raise_errno    = extern("py_os_raise_errno",    (c_int64,),                 c_void)
 pcc_errno_get        = extern("pcc_errno_get",        (),                         c_int32)
 pcc_platform_write   = extern("pcc_platform_write",   (c_int64, c_ptr, c_int64),  c_int64)
+
+
+py_incref            = extern("py_incref",            (c_ptr,),                   c_void)
+py_err_occurred      = extern("py_err_occurred",      (),                         c_int64)
+py_obj_getattr       = extern("py_obj_getattr",       (c_ptr, c_ptr),             c_ptr)
+py_obj_call          = extern("py_obj_call",          (c_ptr, c_ptr, c_ptr),      c_ptr)
+py_tuple_new         = extern("py_tuple_new",         (c_int64,),                 c_ptr)
+py_tuple_set_item    = extern("py_tuple_set_item",    (c_ptr, c_int64, c_ptr),    c_void)
+py_sys_stream_state  = extern("py_sys_stream_state",  (c_int64,),                 c_int64)
+py_sys_stream_object = extern("py_sys_stream_object", (c_int64,),                 c_ptr)
 
 
 def _write_type_error(text):
@@ -98,11 +110,62 @@ def _write_fd(fd: int, text):
     return py_int_from_i64(characters)
 
 
+@c_abi_export("py_sys_stream_call")
+def py_sys_stream_call(fd: int, name, argument):
+    """NEW result of the method ``name`` of the object sys's stream ``fd``
+    names now, with ``argument`` unless it is NULL."""
+    stream = py_sys_stream_object(fd)
+    if ptr_is_null(stream):
+        return null()
+    method = py_obj_getattr(stream, name)
+    py_decref(stream)
+    if ptr_is_null(method):
+        return null()
+    count: int = 1
+    if ptr_is_null(argument):
+        count = 0
+    args = py_tuple_new(count)
+    result = null()
+    if not ptr_is_null(args):
+        if count != 0:
+            py_tuple_set_item(args, 0, argument)
+        result = py_obj_call(method, args, null())
+        py_decref(args)
+    py_decref(method)
+    return result
+
+
 @c_abi_export("py_sys_stdout_write")
 def py_sys_stdout_write(text):
+    if py_sys_stream_state(1) != 0:
+        return py_sys_stream_call(1, cstr("write"), text)
     return _write_fd(1, text)
 
 
 @c_abi_export("py_sys_stderr_write")
 def py_sys_stderr_write(text):
+    if py_sys_stream_state(2) != 0:
+        return py_sys_stream_call(2, cstr("write"), text)
     return _write_fd(2, text)
+
+
+def _flush_stream(fd: int):
+    """``sys.stdout.flush()``. The runtime's own streams keep no text, so only
+    an assigned object has work to do. NULL while an exception is pending."""
+    if py_err_occurred() != 0:
+        return null()
+    if py_sys_stream_state(fd) != 0:
+        return py_sys_stream_call(fd, cstr("flush"), null())
+    none = global_load_ptr("py_None")
+    py_incref(none)
+    return none
+
+
+@c_abi_export("py_sys_stdout_flush")
+def py_sys_stdout_flush():
+    return _flush_stream(1)
+
+
+@c_abi_export("py_sys_stderr_flush")
+def py_sys_stderr_flush():
+    return _flush_stream(2)

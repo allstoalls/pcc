@@ -97,7 +97,6 @@ PROGRAMS = tuple((name, ((name + '.cpp', source),)) for name, source in SINGLE_P
 DEFERRED = (
     ('class-array-lifetime', 'struct M{~M(){}};void f(){M values[2];}', 'cpp.unsupported.class-array-lifetime'),
     ('class-array-member', 'struct M{~M(){}};struct O{M values[2];~O(){}};', 'cpp.unsupported.class-array-members'),
-    ('implicit-enclosing-d1', 'struct M{~M(){}};struct O{M member;};void f(){O o{};}', 'cpp.unsupported.destructor-subobjects'),
     # unknown-d1-effects moved verbatim to test_cpp_member_destruction's
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
 )
@@ -121,9 +120,7 @@ def test_aggregate_d1_access_preserves_caller_and_prototype_controls(name, sourc
     parser = CppParser()
     parser.parse(source)
     for class_name in ('M', 'O'):
-        destructor = parser.scope.names[class_name].dtype.definition.destructor
-        assert not destructor.defined
-        assert not getattr(destructor, 'closed_destruction_body', False)
+        assert not parser.scope.names[class_name].dtype.definition.destructor.defined
 
 
 def test_empty_list_zero_storage_does_not_invent_aggregate_caller_contexts():

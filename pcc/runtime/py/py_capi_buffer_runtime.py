@@ -97,7 +97,10 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
+pcc_capi_raise_joined = extern("pcc_capi_raise_joined", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_void)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
+PyBuffer_Release = extern("PyBuffer_Release", (c_ptr,), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
@@ -136,6 +139,14 @@ define_global_i32("pcc_capi_buffer_get_borrowed_map", -2)
 # The cached Py_buffer; its opaque internal word stays NULL.
 _OWNED_BUFFER_INTERNAL = 72
 _OWNED_BUFFER_BYTES = 80
+
+
+def _not_a_buffer(obj, before) -> None:
+    kind = pcc_capi_type(obj)
+    name = cstr("object")
+    if not ptr_is_null(kind):
+        name = load_ptr(kind, 32)  # tp_name
+    pcc_capi_raise_joined(3, before, cstr("a bytes-like object is required, not '"), name, cstr("'"), null())
 
 
 def _type_error(message) -> None:
@@ -313,10 +324,10 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
                 result = stack_alloc(4)
                 call_c_abi(getbuffer, "i32", ("ptr", "ptr", "i32"), (obj, view, flags), result)
                 return load_i32(result, 0)
-        _type_error(cstr("object does not support buffer protocol"))
+        _not_a_buffer(obj, null())
         return -1
     if registered == _GET_READONLY:
-        _type_error(cstr("object is not writable"))
+        py_raise_owned(py_exc_new(62, cstr("Object is not writable.")))  # PY_EXC_BUFFERERROR
         return -1
     if registered == _GET_NO_ROOTS:
         _runtime_error(cstr("out of memory creating buffer view"))
@@ -381,6 +392,68 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     py_incref(obj)  # The installed record pins the original across this call.
     _buffer_get_close_roots(roots, registered)
     return 0
+
+
+def _copy_in_c_order(target, view) -> None:
+    """The elements of a strided view, last index fastest."""
+    ndim: int = load_i32(view, 36)
+    size: int = load_i64(view, 24)
+    shape = load_ptr(view, 48)
+    strides = load_ptr(view, 56)
+    suboffsets = load_ptr(view, 64)
+    count: int = 1
+    axis: int = 0
+    while axis < ndim:
+        count = count * load_i64(shape, axis * 8)
+        axis = axis + 1
+    index = stack_alloc(64 * 8)
+    memset(index, 0, 64 * 8)
+    done: int = 0
+    while done < count:
+        item = load_ptr(view, 0)
+        axis = 0
+        while axis < ndim:
+            item = ptr_add(item, load_i64(index, axis * 8) * load_i64(strides, axis * 8))
+            if not ptr_is_null(suboffsets) and load_i64(suboffsets, axis * 8) >= 0:
+                item = ptr_add(load_ptr(item, 0), load_i64(suboffsets, axis * 8))
+            axis = axis + 1
+        memcpy(ptr_add(target, done * size), item, size)
+        done = done + 1
+        axis = ndim - 1
+        while axis >= 0:
+            step: int = load_i64(index, axis * 8) + 1
+            if step < load_i64(shape, axis * 8):
+                store_i64(index, axis * 8, step)
+                break
+            store_i64(index, axis * 8, 0)
+            axis = axis - 1
+
+
+@c_abi_typed_export("pcc_capi_exporter_bytes", "ptr", ("ptr",))
+def pcc_capi_exporter_bytes(obj) -> c_ptr:
+    """The memory a C object exports, in C order, as a NEW bytes; NULL --
+    without an exception when its type exports none."""
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return null()
+    actual = pcc_capi_cext_type_for_object(obj)
+    if ptr_is_null(actual) or ptr_is_null(PyType_GetSlot(actual, 1)):  # bf_getbuffer
+        return null()
+    view = stack_alloc(80)
+    memset(view, 0, 80)
+    if PyObject_GetBuffer(obj, view, 0x011C) != 0:  # PyBUF_FULL_RO
+        return null()
+    length: int = load_i64(view, 16)
+    out = null()
+    if load_i32(view, 36) > 64:
+        _value_error(cstr("memoryview: number of dimensions must not exceed 64"))
+    elif ptr_is_null(load_ptr(view, 56)):
+        out = py_bytes_new(load_ptr(view, 0), length)
+    else:
+        out = py_bytes_new(null(), length)
+        if not ptr_is_null(out):
+            _copy_in_c_order(py_bytes_data_ptr(out), view)
+    PyBuffer_Release(view)
+    return out
 
 
 @c_abi_typed_export("PyMemoryView_Check", "i32", ("ptr",))

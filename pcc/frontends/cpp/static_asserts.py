@@ -14,7 +14,13 @@ def parse(parser):
         raise CppDiagnostic("cpp.unsupported.template-static-assert",
                             "dependent static_assert requires replay of its declaration", coord)
     parser._expect("(")
-    expression = parser._expression()
+    parser.constant_manifest += 1
+    try:
+        expression = parser._expression()
+    finally:
+        parser.constant_manifest -= 1
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, "bool", coord, direct=True)
     parser._require_value(expression)
     parser._convert(expression, "bool", coord, contextual=True)
     fact = parser._constant_fact(expression)
@@ -24,7 +30,11 @@ def parse(parser):
         if literal.kind != "STRING_LITERAL":
             raise CppDiagnostic("cpp.invalid-static-assert", "static_assert requires a string literal message",
                                 literal.coord)
-        message = ": " + decode(literal.value, literal.coord).decode("utf-8", "replace")
+        data = decode(literal.value, literal.coord)
+        while parser._peek().kind == "STRING_LITERAL":  # [lex.phases]/6
+            literal = parser.cursor.take()
+            data += decode(literal.value, literal.coord)
+        message = ": " + data.decode("utf-8", "replace")
     parser._expect(")")
     parser._expect(";")
     if fact is not None and fact.status == NOT_CONSTANT:

@@ -30,9 +30,12 @@ import os
 import struct
 import sys
 from dataclasses import dataclass
+from typing import cast
 
+from pcc import i64
+from pcc.extern import c_int64, c_obj, c_ptr, extern
 from pcc.unsafe import (
-    abi_constant, darwin_libsystem_symbol, free, int_to_ptr, load_i8, load_i32,
+    abi_constant, calloc, darwin_libsystem_symbol, free, int_to_ptr, load_i8, load_i32,
     load_i64, load_ptr, malloc, null, ptr_is_null, ptr_to_int, store_i8,
     store_i32, store_i64,
 )
@@ -127,6 +130,7 @@ def _native_patch_words_available() -> bool:
 
 
 _NATIVE_PATCH_WORDS = _native_patch_words_available()
+_py_bytes_new: "extern" = extern("py_bytes_new", (c_ptr, c_int64), c_obj)
 
 
 def _libsystem_exports_symbol(symbol: str) -> bool:
@@ -365,34 +369,47 @@ def _build_seg_info(fixups, seg_vmaddr, seg_size, seg_file_off, _owned_output=No
     """Encode only the file-backed page prefix that contains chained sites."""
     if not fixups:
         raise LinkError("chained-fixup segment has no sites")
-    DYLD_CHAINED_PTR_START_NONE = 0xFFFF
-    last_page = -1
-    by_page: dict[int, list] = {}
-    seen_sites: set[int] = set()
-    for site in sorted(fixups, key=lambda item: item[0]):
-        vmaddr, out, off, _base_word = site
-        if vmaddr in seen_sites:
+    page_size: int = PAGE
+    segment: int = seg_vmaddr
+    last_start: int = segment + seg_size - 8
+    sites = sorted(fixups, key=lambda item: item[0])
+    # Validate the complete order before patching any pointer. Sorting makes
+    # duplicates adjacent.
+    previous: int = -1
+    last_page: int = -1
+    payload_owner = None
+    payload_size: int = 0
+    page_numbers = []
+    page_offsets = []
+    for vmaddr, out, off, _base_word in sites:
+        place: int = vmaddr
+        if place == previous:
             raise LinkError(f"duplicate chained-fixup site at {vmaddr:#x}")
-        seen_sites.add(vmaddr)
-        if not seg_vmaddr <= vmaddr <= seg_vmaddr + seg_size - 8:
+        previous = place
+        if place < segment or place > last_start:
             raise LinkError(
                 f"chained-fixup site {vmaddr:#x} is outside its segment"
             )
-        if vmaddr % 4 or off < 0 or off + 8 > len(out.data):
+        if out is not payload_owner:
+            payload_owner = out
+            payload_size = len(out.data)
+        if place % 4 or off < 0 or off + 8 > payload_size:
             raise LinkError(
                 f"chained-fixup site {vmaddr:#x} is not a complete, "
                 "four-byte-aligned pointer"
             )
-        segment_offset = vmaddr - seg_vmaddr
-        page_offset = segment_offset % PAGE
-        if page_offset > PAGE - 8:
+        segment_offset: int = place - segment
+        page: int = segment_offset // page_size
+        page_offset: int = segment_offset - page * page_size
+        if page_offset > page_size - 8:
             raise LinkError(
                 f"chained-fixup pointer at {vmaddr:#x} crosses a "
                 f"{PAGE:#x}-byte page boundary"
             )
-        page = segment_offset // PAGE
-        by_page.setdefault(page, []).append(site)
-        last_page = max(last_page, page)
+        if page != last_page:
+            page_numbers.append(page)
+            page_offsets.append(page_offset)
+            last_page = page
     # ld64/dyld allow file-backed trailing pages without fixups to be absent
     # from this table. Keep every hole before the last site, and reject an
     # unrepresentable actual site before allocating starts or patching words.
@@ -402,36 +419,40 @@ def _build_seg_info(fixups, seg_vmaddr, seg_size, seg_file_off, _owned_output=No
             f"chained-fixup page count {page_count} exceeds uint16; "
             f"last fixup page {last_page} needs a different segment layout"
         )
-    page_starts = [DYLD_CHAINED_PTR_START_NONE] * page_count
-    for page, plist in by_page.items():
-        page_starts[page] = (plist[0][0] - seg_vmaddr) % PAGE
-        for i, (vmaddr, out, off, base_word) in enumerate(plist):
-            # `next` is the 4-byte stride to the next fixup in this page;
-            # a chained pointer can only reach 4095*4 bytes, so a page
-            # denser than that would need splitting (not hit here).
-            if i + 1 < len(plist):
-                delta = plist[i + 1][0] - vmaddr
-                if delta <= 0 or delta % 4:
-                    raise LinkError(
-                        "chained-fixup sites must increase in four-byte units"
-                    )
-                stride = delta // 4
-                if stride > 0xFFF:
-                    raise LinkError("fixup chain stride exceeds 12 bits")
-                nxt = stride
-            else:
-                nxt = 0
-            import sys as execution_runtime
-            if execution_runtime.implementation.name == "cpython":
-                if _owned_output is not None:
-                    _owned_output.patch_word(out, off, base_word | (nxt << 51))
-                    continue
-            _write_patch_u64(out.data, off, base_word | (nxt << 51))
+    page_starts = [0xFFFF] * page_count  # DYLD_CHAINED_PTR_START_NONE
+    for index in range(len(page_numbers)):
+        page_starts[page_numbers[index]] = page_offsets[index]
+    # `next` is the 4-byte stride to the next fixup in this page, 0 for the
+    # last. Walk from the end, where the following site is already known. A
+    # page holds 4096 four-byte units, so its strides always fit 12 bits.
+    following: int = -1
+    following_page: int = -1
+    strides = []
+    position: int = len(sites)
+    while position > 0:
+        position -= 1
+        place = sites[position][0]
+        page = (place - segment) // page_size
+        stride: int = 0
+        if page == following_page:
+            stride = (following - place) // 4
+        strides.append(stride)
+        following = place
+        following_page = page
+    position = len(sites)
+    for _vmaddr, out, off, base_word in sites:
+        position -= 1
+        word = base_word | (strides[position] << 51)
+        import sys as execution_runtime
+        if execution_runtime.implementation.name == "cpython":
+            if _owned_output is not None:
+                _owned_output.patch_word(out, off, word)
+                continue
+        _write_patch_u64(out.data, off, word)
     info = struct.pack("<IHHQIH", 22 + page_count * 2, PAGE,
                        DYLD_CHAINED_PTR_64_OFFSET, seg_file_off, 0,
                        page_count)
-    info += b"".join(struct.pack("<H", ps) for ps in page_starts)
-    return info
+    return info + struct.pack("<" + str(page_count) + "H", *page_starts)
 
 
 def _adrp_imm(word: int, delta_page: int) -> int:
@@ -485,80 +506,165 @@ def _pageoff12(word: int, byte_off: int) -> int:
     return _addimm12(word, byte_off)
 
 
-def _apply_native_text_rows(rows: bytes, runs, data: bytearray, address: int, names, sym_addr):
+def _patch_native_text_run(
+    rows: bytes, cursor: i64, stop: i64, data: bytearray, base: i64, limit: i64,
+    address: i64, targets: bytes, stubs: bytes, table: i64, symbol_count: i64,
+) -> i64:
+    """Patch rows until one belongs to the general loop; return its cursor.
+
+    ``i64`` words wrap instead of promoting, and carry no overflow check or
+    object slot. Every offset is checked here against the section's ``limit``.
+    ``targets`` and ``stubs`` hold one address per symbol, or -1, from byte
+    ``table`` of their objects.
+    """
+    while cursor < stop:
+        offset: i64 = cast(i64, load_i32(rows, cursor)) & 0xFFFFFFFF
+        symbol: i64 = cast(i64, load_i32(rows, cursor + 4)) & 0xFFFFFFFF
+        kind: i64 = cast(i64, load_i8(rows, cursor + 11)) & 0xFF
+        if symbol >= symbol_count or offset > limit:
+            return cursor
+        target: i64 = cast(i64, load_i64(targets, table + symbol * 8))
+        if target < 0:
+            # A call to an import goes through its stub; its GOT loads need a slot.
+            if kind != 2:
+                return cursor
+            target = cast(i64, load_i64(stubs, table + symbol * 8))
+            if target < 0:
+                return cursor
+        word: i64 = cast(i64, load_i32(data, base + offset)) & 0xFFFFFFFF
+        if kind == 2:  # BRANCH26
+            delta: i64 = target - address - offset
+            if delta < -0x8000000 or delta >= 0x8000000 or (delta & 3) != 0:
+                return cursor
+            word = (word & 0xFC000000) | ((delta >> 2) & 0x03FFFFFF)
+        elif kind == 3 or kind == 5:  # PAGE21, or a GOT page relaxed to it
+            place: i64 = address + offset
+            pages: i64 = (target >> 12) - (place >> 12)
+            word = (word & 0x9F00001F) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5)
+        elif kind == 4:  # PAGEOFF12, scaled by a load or store's width
+            low: i64 = target & 0xFFF
+            scale: i64 = 0
+            if (word & 0x3B000000) == 0x39000000:
+                scale = word >> 30
+                if (word & 0x04800000) == 0x04800000:
+                    scale = 4
+            scaled: i64 = low >> scale
+            if (scaled << scale) != low:
+                return cursor
+            word = (word & 0xFFC003FF) | (scaled << 10)
+        elif kind == 6:  # GOT load relaxed to add xt, xn, #offset
+            word = 0x91000000 | ((target & 0xFFF) << 10) | (word & 0x3FF)
+        else:
+            return cursor
+        store_i32(data, base + offset, word)
+        cursor = cursor + 12
+    return stop
+
+
+def _native_address_table(names, addresses) -> bytes:
+    """One little-endian i64 address per name, or -1 when it has none."""
+    size: int = len(names) * 8
+    table = malloc(size + 1)
+    if ptr_is_null(table):
+        raise MemoryError("relocation target allocation failed")
+    try:
+        at: int = 0
+        for name in names:
+            store_i64(table, at, addresses.get(name, -1))
+            at += 8
+        result = _py_bytes_new(table, size)
+        if ptr_is_null(result):
+            raise MemoryError("relocation target bytes allocation failed")
+        return result
+    finally:
+        free(table)
+
+
+def _native_patch_target(rows, data) -> bool:
+    return (_NATIVE_PATCH_WORDS and sys.byteorder == "little"
+            and type(rows) is bytes and type(data) is bytearray
+            and ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset"))) != 0)
+
+
+def _apply_native_text_rows(rows: bytes, runs, data: bytearray, address: int,
+                            targets: bytes, stubs: bytes):
     """Patch proven text rows with raw word stores; return the rows left over.
 
     The native counterpart of ``macho_host_text.apply_defined_text_rows``. The
     ordered-text proof makes every row name its own aligned word, so patches
     commute. The rows returned keep the general loop's order: it still owns
-    imports, GOT relaxation, thunks and every diagnostic. None means nothing
-    was patched.
+    GOT slots, thunks and every diagnostic. ``targets`` and ``stubs`` come from
+    ``_native_address_table``. The caller checked ``_native_patch_target``.
     """
-    if (not _NATIVE_PATCH_WORDS or sys.byteorder != "little"
-            or type(rows) is not bytes or type(data) is not bytearray
-            or not ptr_is_null(load_ptr(data, abi_constant("object.bytearray.block_offset")))):
-        return None
-    symbol_count: int = len(names)
+    if len(targets) != len(stubs):
+        raise LinkError("text relocation target tables disagree")
     row_count: int = len(rows) // 12
-    size: int = len(data)
     remaining = []
-    table: int = ptr_to_int(malloc(symbol_count * 8 + 8))
-    if table == 0:
-        raise MemoryError("text relocation target allocation failed")
-    try:
-        symbol: int = 0
-        while symbol < symbol_count:
-            target: int = sym_addr.get(names[symbol], -1)
-            store_i64(int_to_ptr(table), symbol * 8, target)
-            symbol += 1
-        rows_base: int = abi_constant("object.bytes.data_offset")
-        data_base: int = abi_constant("object.bytearray.data_offset")
-        position: int = len(runs)
-        while position > 0:
-            position -= 1
-            run = runs[position]
-            index: int = int(run[0])
-            stop: int = index + int(run[1])
-            if index < 0 or stop > row_count:
-                raise LinkError("text relocation run is outside its rows")
-            while index < stop:
-                cursor: int = rows_base + index * 12
-                offset: int = load_i32(rows, cursor) & 0xFFFFFFFF
-                symbol = load_i32(rows, cursor + 4) & 0xFFFFFFFF
-                kind: int = load_i8(rows, cursor + 11) & 0xFF
-                patched: int = 0
-                target = -1
-                if symbol < symbol_count and offset <= size - 4:
-                    target = load_i64(int_to_ptr(table), symbol * 8)
-                if target >= 0:
-                    word: int = load_i32(data, data_base + offset) & 0xFFFFFFFF
-                    if kind == 2:  # BRANCH26
-                        delta: int = target - address - offset
-                        if delta >= -0x8000000 and delta < 0x8000000 and (delta & 3) == 0:
-                            word = (word & 0xFC000000) | ((delta >> 2) & 0x03FFFFFF)
-                            patched = 1
-                    elif kind == 3:  # PAGE21
-                        pages: int = (target >> 12) - ((address + offset) >> 12)
-                        word = (word & 0x9F00001F) | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5)
-                        patched = 1
-                    elif kind == 4:  # PAGEOFF12, scaled by a load or store's width
-                        low: int = target & 0xFFF
-                        scale: int = 0
-                        if (word & 0x3B000000) == 0x39000000:
-                            scale = word >> 30
-                            if (word & 0x04800000) == 0x04800000:
-                                scale = 4
-                        if (low & ((1 << scale) - 1)) == 0:
-                            word = (word & 0xFFC003FF) | ((low >> scale) << 10)
-                            patched = 1
-                    if patched != 0:
-                        store_i32(data, data_base + offset, word)
-                if patched == 0:
-                    remaining.append(index)
-                index += 1
-    finally:
-        free(int_to_ptr(table))
+    limit: i64 = -1
+    if len(data) >= 4:
+        limit = i64(len(data) - 4)
+    rows_base: int = abi_constant("object.bytes.data_offset")
+    first: i64 = i64(rows_base)
+    data_base: i64 = i64(abi_constant("object.bytearray.data_offset"))
+    section_address: i64 = i64(address)
+    symbols: i64 = i64(len(targets) // 8)
+    position: int = len(runs)
+    while position > 0:
+        position -= 1
+        run = runs[position]
+        index: int = int(run[0])
+        finish: int = index + int(run[1])
+        if index < 0 or finish > row_count:
+            raise LinkError("text relocation run is outside its rows")
+        end: i64 = i64(rows_base + finish * 12)
+        cursor: i64 = i64(rows_base + index * 12)
+        while cursor < end:
+            cursor = _patch_native_text_run(
+                rows, cursor, end, data, data_base, limit, section_address,
+                targets, stubs, first, symbols,
+            )
+            if cursor < end:
+                row: i64 = (cursor - first) // 12
+                remaining.append(row)
+                cursor = cursor + 12
     return remaining
+
+
+def _apply_native_data_pointers(rows: bytes, order, out, targets: bytes, sites) -> bool:
+    """Resolve one data section made only of plain pointers to definitions.
+
+    Each field takes its target's image offset plus its own addend and joins
+    ``sites`` for a chained rebase. False means nothing was changed: the
+    general loop must read the section.
+    """
+    data = out.data
+    if not _native_patch_target(rows, data):
+        return False
+    rows_base: int = abi_constant("object.bytes.data_offset")
+    data_base: int = abi_constant("object.bytearray.data_offset")
+    symbol_count: int = len(targets) // 8
+    limit: int = len(data) - 8
+    cursor: int = rows_base
+    end: int = rows_base + len(rows)
+    while cursor < end:
+        # Not pc-relative, eight bytes, extern, UNSIGNED.
+        if load_i32(rows, cursor + 8) != 0x00010300:
+            return False
+        symbol: int = load_i32(rows, cursor + 4) & 0xFFFFFFFF
+        if symbol >= symbol_count or (load_i32(rows, cursor) & 0xFFFFFFFF) > limit:
+            return False
+        if load_i64(targets, rows_base + symbol * 8) < 0:
+            return False
+        cursor += 12
+    for index in order:
+        cursor = rows_base + index * 12
+        offset: int = load_i32(rows, cursor) & 0xFFFFFFFF
+        symbol = load_i32(rows, cursor + 4) & 0xFFFFFFFF
+        image_offset = (load_i64(targets, rows_base + symbol * 8)
+                        + load_i64(data, data_base + offset) - TEXT_BASE)
+        sites.append((out, offset, image_offset))
+        _write_patch_u64(data, offset, image_offset)
+    return True
 
 
 def _ldr_uimm12(word: int, value: int, scale: int) -> int:
@@ -1048,25 +1154,141 @@ def link_prepared_executable(
     )
 
 
-def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches) -> None:
-    """Scan complete compact rows directly without constructing row indices."""
-    branch: int = spec.ARM64_RELOC_BRANCH26
-    got_page: int = spec.ARM64_RELOC_GOT_LOAD_PAGE21
-    got_offset: int = spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12
-    cursor: int = abi_constant("object.bytes.data_offset")
-    end: int = cursor + len(rows)
+def _mark_native_row_symbols(
+    rows: bytes, cursor: i64, end: i64, flags: i64, symbol_count: i64,
+    branch: i64, got_page: i64, got_offset: i64,
+) -> i64:
+    """Record how rows use each symbol: 1 referenced, 2 stub or GOT, 4 called.
+
+    Returns the cursor of the first row that names no symbol, else ``end``.
+    """
     while cursor < end:
-        if load_i8(rows, cursor + 10):
-            index: int = load_i32(rows, cursor + 4) & 0xFFFFFFFF
-            kind: int = load_i8(rows, cursor + 11) & 0xFF
+        if cast(i64, load_i8(rows, cursor + 10)) != 0:
+            index: i64 = cast(i64, load_i32(rows, cursor + 4)) & 0xFFFFFFFF
+            if index >= symbol_count:
+                return cursor
+            kind: i64 = cast(i64, load_i8(rows, cursor + 11)) & 0xFF
+            seen: i64 = cast(i64, load_i8(int_to_ptr(flags), index)) | 1
+            if kind == branch:
+                seen |= 6
+            elif kind == got_page or kind == got_offset:
+                seen |= 2
+            store_i8(int_to_ptr(flags), index, seen)
+        cursor = cursor + 12
+    return end
+
+
+def _next_native_flag(flags: i64, index: i64, count: i64) -> i64:
+    while index < count:
+        if cast(i64, load_i8(int_to_ptr(flags), index)) != 0:
+            return index
+        index = index + 1
+    return count
+
+
+def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches) -> None:
+    """Scan complete compact rows directly without constructing row indices.
+
+    Many rows name one symbol, so the scan only marks symbols; each marked
+    name then enters the sets once.
+    """
+    if not rows:
+        return
+    count: int = len(names)
+    flags = calloc(count + 1, 1)
+    if ptr_is_null(flags):
+        raise MemoryError("relocation symbol flags allocation failed")
+    try:
+        base: int = abi_constant("object.bytes.data_offset")
+        end: i64 = i64(base + len(rows))
+        flags_word: i64 = i64(ptr_to_int(flags))
+        total: i64 = i64(count)
+        stopped: i64 = _mark_native_row_symbols(
+            rows, i64(base), end, flags_word, total,
+            i64(spec.ARM64_RELOC_BRANCH26), i64(spec.ARM64_RELOC_GOT_LOAD_PAGE21),
+            i64(spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12),
+        )
+        if stopped != end:
+            raise LinkError("relocation names a symbol outside the merged object")
+        index: i64 = _next_native_flag(flags_word, 0, total)
+        while index < total:
             name = names[index]
+            seen = load_i8(flags, index)
             if name in imports:
                 relocated.add(name)
-                if kind == branch or kind == got_page or kind == got_offset:
+                if seen & 2:
                     code.add(name)
-            if kind == branch:
+            if seen & 4:
                 branches.add(name)
-        cursor += 12
+            index = _next_native_flag(flags_word, index + 1, total)
+    finally:
+        free(flags)
+
+
+def _in_address_order(items, section_order, sym_addr) -> list:
+    """Sort ``(name, symbol)`` items by address, then name.
+
+    A merge lists each section's symbols by offset, so taking the sections in
+    address order usually needs only a check, not a key call per symbol.
+    """
+    by_section = {index: [] for index in section_order}
+    for item in items:
+        by_section[item[1]["n_sect"]].append(item)
+    result = []
+    for index in section_order:
+        result.extend(by_section[index])
+    previous: int = -1
+    previous_name = ""
+    for item in result:
+        name = item[0]
+        address: int = sym_addr[name]
+        if address < previous or (address == previous and name < previous_name):
+            return sorted(result, key=lambda kv: (sym_addr[kv[0]], kv[0]))
+        previous = address
+        previous_name = name
+    return result
+
+
+def _defined_nlist_rows(ordered, string_offsets, section_addr, section_numbers, sym_addr) -> bytes:
+    """The symbol table rows of the image's definitions, in ``ordered`` order."""
+    external_bit = spec.N_EXT
+    private_bit = spec.N_PEXT
+    defined_type = spec.N_SECT
+    visibility = external_bit | private_bit
+    numbers = {
+        index: section_numbers[id(mapping[0])] for index, mapping in section_addr.items()
+    }
+    if not _NATIVE_PATCH_WORDS or sys.byteorder != "little":
+        pack = spec.NLIST_64_STRUCT.pack
+        return b"".join([
+            pack(string_offsets[name], defined_type | (sym["n_type"] & visibility),
+                 numbers[sym["n_sect"]], 0, sym_addr[name])
+            for name, sym in ordered
+        ])
+    size: int = len(ordered) * 16
+    table = malloc(size + 1)
+    if ptr_is_null(table):
+        raise MemoryError("symbol table allocation failed")
+    try:
+        at: int = 0
+        for name, sym in ordered:
+            string_offset: int = string_offsets[name]
+            if string_offset > 0xFFFFFFFF:
+                raise LinkError("symbol string offset exceeds 32 bits")
+            number: int = numbers[sym["n_sect"]]
+            if number > 0xFF:
+                raise LinkError("symbol section number exceeds 8 bits")
+            # n_strx, then n_type, n_sect and a zero n_desc, then n_value.
+            store_i32(table, at, string_offset)
+            store_i32(table, at + 4, defined_type | (sym["n_type"] & visibility) | (number << 8))
+            store_i64(table, at + 8, sym_addr[name])
+            at += 16
+        result = _py_bytes_new(table, size)
+        if ptr_is_null(result):
+            raise MemoryError("symbol table bytes allocation failed")
+        return result
+    finally:
+        free(table)
 
 
 def _prepare_executable_image(
@@ -1129,17 +1351,22 @@ def _prepare_executable_image(
     else:
         sections = obj.sections()
         symbols = obj.symbols()
-    defined = {
-        s["name"]: s for s in symbols
-        if (s["n_type"] & spec.N_TYPE) == spec.N_SECT
-    }
-    imports = sorted(
-        s["name"] for s in symbols
-        if (s["n_type"] & spec.N_TYPE) == spec.N_UNDF
-    )
+    # Module constants cost an attribute lookup each: read them once for the
+    # walks over every symbol.
+    type_mask = spec.N_TYPE
+    section_type = spec.N_SECT
+    external_bit = spec.N_EXT
+    defined = {}
+    undefined = []
+    for symbol in symbols:
+        kind = symbol["n_type"] & type_mask
+        if kind == section_type:
+            defined[symbol["name"]] = symbol
+        elif kind == spec.N_UNDF:
+            undefined.append(symbol)
+    imports = sorted([symbol["name"] for symbol in undefined])
     weak_imports = {
-        s["name"] for s in symbols
-        if (s["n_type"] & spec.N_TYPE) == spec.N_UNDF and s["n_desc"] & spec.N_WEAK_REF
+        symbol["name"] for symbol in undefined if symbol["n_desc"] & spec.N_WEAK_REF
     }
     # The linker owns the stack-map table's start symbol: the GC runtime
     # references it weakly, and an executable defines it exactly when it has a
@@ -1326,7 +1553,7 @@ def _prepare_executable_image(
             _tblk += sec["size"]
     if thread_bases:
         for sym in symbols:
-            if (sym["n_type"] & spec.N_TYPE) == spec.N_SECT:
+            if (sym["n_type"] & type_mask) == section_type:
                 bias = thread_bases.get(sym["n_sect"])
                 if bias is not None:
                     thread_block_offset[sym["name"]] = bias + sym["n_value"]
@@ -1733,6 +1960,10 @@ def _prepare_executable_image(
     reloc_pageoff12 = spec.ARM64_RELOC_PAGEOFF12
     reloc_got_pageoff12 = spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12
     reloc_unsigned = spec.ARM64_RELOC_UNSIGNED
+    native_targets = native_stubs = None
+    if source_view and _NATIVE_PATCH_WORDS and _owned_output is None:
+        native_targets = _native_address_table(names_all, sym_addr)
+        native_stubs = _native_address_table(names_all, stub_addr)
     for sec_index, sec in enumerate(sections, start=1):
         mapping = section_addr.get(sec_index)
         if mapping is None:
@@ -1768,11 +1999,17 @@ def _prepare_executable_image(
                         relocations = OwnedMergedSourceView._section_relocation_index_list(
                             obj, rows, ordered=True,
                         )
+                        if (native_targets is not None and out.segname == "__DATA"
+                                and (sec["flags"] & spec.SECTION_TYPE) != _S_TLV_VARS
+                                and _apply_native_data_pointers(
+                                    rows, relocations, out, native_targets, rebase_sites)):
+                            relocations = ()
                     else:
-                        relocations = _apply_native_text_rows(
-                            rows, text_runs, out.data, out.addr, names_all, sym_addr,
-                        )
-                        if relocations is None:
+                        if native_targets is not None and _native_patch_target(rows, out.data):
+                            relocations = _apply_native_text_rows(
+                                rows, text_runs, out.data, out.addr, native_targets, native_stubs,
+                            )
+                        else:
                             relocations = OwnedMergedSourceView._text_run_indices(obj, text_runs)
                         import sys as execution_runtime
                         if execution_runtime.implementation.name == "cpython":
@@ -1781,6 +2018,7 @@ def _prepare_executable_image(
                                 rows, out.data, out.addr,
                                 [sym_addr.get(name) for name in names_all],
                                 _pageoff12, LinkError,
+                                stubs=[stub_addr.get(name) for name in names_all],
                             )
                             if remaining is not None:
                                 remaining = set(remaining)
@@ -2067,6 +2305,7 @@ def _prepare_executable_image(
         # Only the direct executable owner transfers these tables. A
         # prepared view provided by a caller retains its row inventory.
         rows = relocations = text_runs = None
+        native_targets = native_stubs = None
         obj._text_runs.clear()
         obj._raw_relocations.clear()
         obj._symbol_index.clear()
@@ -2333,21 +2572,19 @@ def _prepare_executable_image(
     nlist_parts: list[bytes] = []
     # Symbols in dropped unwind sections have no address; they are not in
     # sym_addr and must not appear in the symbol table either.
-    defined_items = [
-        (name, sym) for name, sym in defined.items() if name in sym_addr
+    local_defs = []
+    external_defs = []
+    for name, sym in defined.items():
+        if name in sym_addr:
+            if sym["n_type"] & external_bit:
+                external_defs.append((name, sym))
+            else:
+                local_defs.append((name, sym))
+    section_order = [
+        index for index, mapping in sorted(section_addr.items(), key=lambda item: item[1][0].addr)
     ]
-    order_key = lambda kv: (sym_addr[kv[0]], kv[0])
-    local_defs = sorted(
-        (
-            item for item in defined_items
-            if not (item[1]["n_type"] & spec.N_EXT)
-        ),
-        key=order_key,
-    )
-    external_defs = sorted(
-        (item for item in defined_items if item[1]["n_type"] & spec.N_EXT),
-        key=order_key,
-    )
+    local_defs = _in_address_order(local_defs, section_order, sym_addr)
+    external_defs = _in_address_order(external_defs, section_order, sym_addr)
     # LC_DYSYMTAB describes three contiguous partitions.  Keeping local and
     # external definitions interleaved while claiming nlocalsym == 0 makes
     # the command disagree with the actual nlist entries and confuses tools
@@ -2366,19 +2603,9 @@ def _prepare_executable_image(
             text_sections + ([got] if code_imports else []) + data_out + debug_out, start=1,
         )
     }
-    for name, sym in ordered:
-        strx = string_offsets[name]
-        out, sec_addr = section_addr[sym["n_sect"]]
-        n_sect = section_numbers[id(out)]
-        nlist_parts.append(spec.NLIST_64_STRUCT.pack(
-            strx,
-            (
-                spec.N_SECT
-                | (spec.N_EXT if sym["n_type"] & spec.N_EXT else 0)
-                | (spec.N_PEXT if sym["n_type"] & spec.N_PEXT else 0)
-            ),
-            n_sect, 0, sym_addr[name],
-        ))
+    nlist_parts.append(_defined_nlist_rows(
+        ordered, string_offsets, section_addr, section_numbers, sym_addr,
+    ))
     n_local = len(local_defs)
     n_extdef = len(external_defs)
     n_defined = n_local + n_extdef

@@ -68,7 +68,6 @@ _C_EXTENSION_COMPAT_DEFINES = (
     "-D__builtin_choose_expr(cond,a,b)=((cond)?(a):(b))",
     "-D__builtin_strlen(x)=strlen(x)",
     "-D__builtin_strcmp(a,b)=strcmp(a,b)",
-    "-D__sync_add_and_fetch(ptr,val)=(*(ptr)+=(val))",
     "-D__builtin_object_size(ptr,type)=((size_t)-1)",
     "-D__builtin_fabsf=fabsf",
     "-D__builtin_fabs=fabs",

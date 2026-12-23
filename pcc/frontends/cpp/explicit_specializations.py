@@ -8,8 +8,9 @@ Calls reach it through the instance registry, which holds it in place of the
 specialization that the primary template would give.
 
 A specialization that a use has already requested cannot be declared
-afterwards ([temp.expl.spec]/6). `constexpr`, exception specifications, default
-arguments and members of classes stay explicit gaps.
+afterwards ([temp.expl.spec]/6). It is `constexpr` only if it says so itself
+([temp.expl.spec]/12), and is then implicitly inline. Exception specifications,
+default arguments and members of classes stay explicit gaps.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -30,7 +31,8 @@ class ExplicitSpecialization:
 
 
 def _specifiers(parser):
-    inline = None
+    """Whether the specialization is inline and whether it is constexpr."""
+    inline = constexpr = None
     while parser._peek().value in ("inline", "constexpr", "static", "extern", "__attribute__"):
         token = parser._peek()
         if token.value == "__attribute__":
@@ -40,11 +42,14 @@ def _specifiers(parser):
                 raise CppDiagnostic("cpp.duplicate-specifier", "duplicate inline", token.coord)
             inline = parser.cursor.take()
         elif token.value == "constexpr":
-            _unsupported(token.coord, "a constexpr explicit specialization is not implemented")
+            if constexpr is not None:
+                raise CppDiagnostic("cpp.duplicate-constexpr-specifier",
+                                    "constexpr may occur only once in a declaration", token.coord)
+            constexpr = parser.cursor.take()
         else:
             raise CppDiagnostic("cpp.invalid-storage-specifier",
                                 "an explicit specialization cannot have a storage class", token.coord)
-    return inline is not None
+    return inline is not None or constexpr is not None, constexpr is not None
 
 
 def _check_scope(parser, name, origin):
@@ -65,7 +70,7 @@ def parse(parser):
     start = parser._peek().coord
     if parser.scope.kind != "namespace":
         _unsupported(start, "explicit specializations of members are not implemented")
-    inline = _specifiers(parser)
+    inline, constexpr = _specifiers(parser)
     result = parser._abstract_pointer_type(parser._type(check_lowering=False))
     name = parser._name()
     if parser._peek().value in (":", "::"):
@@ -74,7 +79,11 @@ def parse(parser):
     if group is not None and group.kind in ("class-template", "type"):
         _unsupported(name.coord, "explicit specializations of members are not implemented")
     if group is not None and group.kind == "variable-template":
-        _unsupported(name.coord, "explicit specializations of variable templates are not implemented")
+        from pcc.frontends.cpp.retained_variable_templates import specialize
+        _check_scope(parser, name, group)
+        if inline and not constexpr:
+            _unsupported(name.coord, "an inline specialization of this variable template is not implemented")
+        return specialize(parser, group, name, result, constexpr)
     if group is None or group.kind != "function" or not any(
             candidate.template_parameters for candidate in group.overloads):
         raise CppDiagnostic("cpp.invalid-explicit-specialization",
@@ -102,29 +111,32 @@ def parse(parser):
                             "no specialization of '" + group.name + "' has the declared type", name.coord)
     if len(found) > 1:
         _unsupported(name.coord, "partial ordering of explicitly specialized templates is not implemented")
-    return _declare(parser, found[0], name, inline, parameters, symbols, parameter_scope)
+    return _declare(parser, found[0], name, inline, constexpr, parameters, symbols, parameter_scope)
 
 
-def _declare(parser, selected, name, inline, parameters, symbols, parameter_scope):
+def _declare(parser, selected, name, inline, constexpr, parameters, symbols, parameter_scope):
     origin, coord = selected.template_origin, name.coord
     _check_scope(parser, name, origin)
     if origin.nonthrowing or origin.noreturn or origin.deleted_template:
         _unsupported(coord, "an explicit specialization of a template with a function contract is not implemented")
     key = (origin, selected.template_arguments)
     entry = parser.instance_registry.get(key)
-    if entry is None:
+    if entry is None and key not in parser.constant_calls.used:
         parser._check_call_value_abi(selected, coord)
         if origin.bind_signature_type is not None:
             from pcc.frontends.cpp.retained_templates import require_specialization
             require_specialization(parser, selected, coord)
         entry = parser.instance_registry.request(key, selected, ExplicitSpecialization(coord))
         selected.explicit_inline = inline
+        selected.constexpr_function = constexpr
         selected.coord = coord
         parser.function_projection_names.add(selected.c_name)
-    elif not isinstance(entry.context, ExplicitSpecialization):
+    elif entry is None or not isinstance(entry.context, ExplicitSpecialization):
         raise CppDiagnostic("cpp.specialization-after-instantiation",
                             "this explicit specialization of '" + origin.name + "' follows a use of it", coord)
     selected, state = entry.value, entry.context
+    if selected.constexpr_function != constexpr:
+        raise CppDiagnostic("cpp.conflicting-constexpr", "function declarations must agree on constexpr", coord)
     if parser._peek().value == ";":
         parser.cursor.take()
         if not inline:
@@ -142,12 +154,13 @@ def _declare(parser, selected, name, inline, parameters, symbols, parameter_scop
     if inline and not selected.internal_linkage:
         selected.explicit_inline = True
         selected.definition_linkage = declaration.definition_linkage = "external_odr"
-        parser.inline_functions.add(selected.c_name)
     parsing = parser.parsing_template
     parser.parsing_template = False
     try:
-        return parser._bind_function_body(selected, selected.dtype, parameter_scope, symbols, declaration,
-                                          None, None, coord)
+        from pcc.frontends.cpp.constant_calls import bind_body
+        return bind_body(parser, selected, parameter_scope.parent, symbols,
+                         lambda: parser._bind_function_body(selected, selected.dtype, parameter_scope, symbols,
+                                                            declaration, None, None, coord))
     finally:
         parser.parsing_template = parsing
 
@@ -158,8 +171,8 @@ def _prototype(parser, selected, parameters, symbols, coord):
                                  else "__pcc_cpp_unnamed_" + str(index), dtype, coord)
                     for index, (_, dtype) in enumerate(parameters)]
     declarations, objects = split_parameters(parser, declarations, symbols, [dtype for _, dtype in parameters])
-    declaration = parser._decl(selected.c_name, selected.dtype, coord)
-    declaration.type = c_ast.FuncDecl(c_ast.ParamList(declarations, coord), declaration.type, coord)
+    from pcc.frontends.cpp.class_result_declarations import specialized_declaration
+    declaration = specialized_declaration(parser, selected, declarations, coord)
     if selected.internal_linkage:
         declaration.storage = ["static"]
     return declaration, objects

@@ -100,18 +100,17 @@ ADMITTED = (
     'template<class T>int g(T a,const int&c){return a+c;}int run(){return g(3,4);}',
     'template<class T>void sw(T&a,T&b){T t=a;a=b;b=t;}int run(){int a=1,b=2;sw(a,b);return a*10+b;}',
     'struct E{};template<class T>int f(E,T const&a){return a;}template<>int f<int>(E,int const&a){return a+1;}int run(){return f(E{},3);}',
+    'struct D{using type=int;};template<class G,class T=typename G::type>struct X{T v;};int run(){X<D> x;x.v=3;return x.v;}',
+    'struct E{};template<class T>int g(){return sizeof(T{});}int run(){return g<E>()+g<int>();}',
+    'template<class T>int g(){return T{};}int run(){return g<int>()+g<char>()+3;}',
+    'struct D{using type=int;};template<class G,class T=typename G::type*>int f(T const&a){return *a;}int run(){int x=4;return f<D>(&x);}',
 )
 INVALID = (
     ('struct D{using type=int;};template<class T=typename G::type,class G=int>int f(T const&a){return 1;}int run(){return 1;}', 'cpp.not-a-namespace'),
     ('template<class T>int g(T const&a){return h<T>(a);}template<class T>int h(T const&a){return a+2;}int run(){return g(3);}', 'cpp.undeclared'),
 )
 GAPS = (
-    ('struct D{using type=int;};template<class G,class T=typename G::type*>int f(T const&a){return *a;}int run(){int x=4;return f<D>(&x);}', 'cpp.unsupported.pointer-templates'),
-    ('struct D{using type=int;};template<class G,class T=typename G::type>struct X{T v;};int run(){X<D> x;x.v=3;return x.v;}', 'cpp.unsupported.template-default-arguments'),
     ('struct E{};template<class T>int f(T,int a){return a;}int run(){return f(E{},3);}', 'cpp.unsupported.syntax'),
-    ('struct E{};template<class T>int f(T t,int a){T*p=&t;return p==&t?a:0;}int run(){return f(E{},3);}', 'cpp.unsupported.pointer-templates'),
-    ('struct E{};template<class T>int g(){return sizeof(T{});}int run(){return g<E>()+g<int>();}', 'cpp.unsupported.syntax'),
-    ('template<class T>int g(){return T{};}int run(){return g<int>()+g<char>()+3;}', 'cpp.unsupported.syntax'),
     ('template<class T>int g(T const a){return a;}int run(){return g(4);}', 'cpp.unsupported.pointer-templates'),
     ('template<class T>constexpr int g(T a,const int&c){return a+c;}int run(){int b[g(3,4)];return sizeof b;}', 'cpp.unsupported.array-bound-analysis'),
     ('template<class T>int g(int (&a)[3],T b){return a[1]+b;}int run(){int x[3]={1,2,3};return g(x,4);}', 'cpp.unsupported.references'),

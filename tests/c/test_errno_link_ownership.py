@@ -133,7 +133,7 @@ def errno_translation_unit_api_owner(request, monkeypatch):
     (LINUX_TARGETS[0], "__errno_location"),
     (LINUX_TARGETS[1], "__errno_location"),
     ("aarch64-apple-darwin", "__error"),
-    ("x86_64-pc-windows-msvc", None),
+    ("x86_64-pc-windows-msvc", "_errno"),
 ))
 def test_errno_header_preserves_platform_owner(target, accessor, no_external_processes):
     text = preprocess(
@@ -141,15 +141,10 @@ def test_errno_header_preserves_platform_owner(target, accessor, no_external_pro
         include_dirs=[str(HEADERS)], target_triple=target,
     )
     assert "pcc_errno_location" not in text
-    if accessor is None:
-        # This header does not invent a Windows CRT errno ABI.
-        assert "__errno_location" not in text and "__error" not in text
-        assert re.search(r"return\s*&\s*errno\s*;", text)
-    else:
-        assert re.search(r"int\s*\*\s*" + accessor + r"\s*\(\s*void\s*\)\s*;", text)
-        assert re.search(r"return\s*&\s*\(\s*\*\s*" + accessor + r"\s*\(\s*\)\s*\)", text)
-        other = "__error" if accessor == "__errno_location" else "__errno_location"
-        assert other not in text
+    assert re.search(r"int\s*\*\s*" + accessor + r"\s*\(\s*void\s*\)\s*;", text)
+    assert re.search(r"return\s*&\s*\(\s*\*\s*" + accessor + r"\s*\(\s*\)\s*\)", text)
+    for other in {"__errno_location", "__error", "_errno"} - {accessor}:
+        assert not re.search(r"\b" + other + r"\b", text)
 
 
 @pytest.mark.parametrize("target", LINUX_TARGETS)

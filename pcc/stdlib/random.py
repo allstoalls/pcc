@@ -1,6 +1,8 @@
 """pcc.stdlib.random - deterministic native subset."""
 from __future__ import annotations
 
+from os import urandom
+
 _STATE = 88172645463393265
 _MOD = 1 << 63
 
@@ -66,7 +68,7 @@ def randint(a, b):
 
 def choice(seq):
     if len(seq) == 0:
-        raise IndexError("cannot choose from an empty sequence")
+        raise IndexError("Cannot choose from an empty sequence")
     return seq[randrange(len(seq))]
 
 
@@ -116,7 +118,7 @@ class Random:
 
     def choice(self, seq):
         if len(seq) == 0:
-            raise IndexError("cannot choose from an empty sequence")
+            raise IndexError("Cannot choose from an empty sequence")
         return seq[self.randrange(len(seq))]
 
     def getrandbits(self, k: int):
@@ -131,3 +133,49 @@ class Random:
         if extra:
             out = out >> extra
         return out
+
+
+class SystemRandom(Random):
+    """Random numbers from the operating system. They have no state: seed()
+    does nothing, getstate() and setstate() are not available."""
+
+    def random(self):
+        return (int.from_bytes(urandom(7), "big") >> 3) * 2.0 ** -53
+
+    def getrandbits(self, k: int):
+        if k < 0:
+            raise ValueError("number of bits must be non-negative")
+        size = (k + 7) // 8
+        return int.from_bytes(urandom(size), "big") >> (size * 8 - k)
+
+    def randbytes(self, n):
+        return urandom(n)
+
+    def seed(self, *args, **kwds):
+        return None
+
+    def getstate(self, *args, **kwds):
+        raise NotImplementedError("System entropy source does not have state.")
+
+    def setstate(self, *args, **kwds):
+        raise NotImplementedError("System entropy source does not have state.")
+
+    def _randbelow(self, n):
+        # Rejection keeps every value below n equally likely.
+        k = n.bit_length()
+        r = self.getrandbits(k)
+        while r >= n:
+            r = self.getrandbits(k)
+        return r
+
+    def randrange(self, start, stop=None, step: int = 1):
+        if stop is None:
+            stop = start
+            start = 0
+        if step == 0:
+            raise ValueError("zero step for randrange()")
+        n = len(range(start, stop, step))
+        if n == 0:
+            raise ValueError(f"empty range in randrange({start}, {stop}, {step})"
+                             if step != 1 else f"empty range in randrange({start}, {stop})")
+        return start + step * self._randbelow(n)

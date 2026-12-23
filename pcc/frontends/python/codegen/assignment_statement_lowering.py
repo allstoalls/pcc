@@ -681,6 +681,8 @@ class AssignmentStatementLoweringMixin:
             return None
         if not hasattr(self, "class_lowering"):
             return None
+        if self._local_hides_class(value_expr.func.ident):
+            return None
         class_name = self._resolve_class_alias(value_expr.func.ident)
         info = self.class_lowering.classes.get(class_name)
         if info is None or not bool(getattr(info, "valueclass", False)):
@@ -991,12 +993,6 @@ class AssignmentStatementLoweringMixin:
                 f"Layer 1/2 assignment target must be Name or Subscript; got "
                 f"{type(target).__name__}"
             )
-        if not hasattr(self, "_inspect_signature_aliases"):
-            self._inspect_signature_aliases = {}
-        if not hasattr(self, "_inspect_fullargspec_aliases"):
-            self._inspect_fullargspec_aliases = {}
-        self._inspect_signature_aliases.pop(target.ident, None)
-        self._inspect_fullargspec_aliases.pop(target.ident, None)
         literal_dict_expr = None
         if isinstance(stmt.value, DictExpr):
             literal_dict_expr = stmt.value
@@ -1200,12 +1196,6 @@ class AssignmentStatementLoweringMixin:
             self._weakref_env_flags[target.ident] = True
         else:
             self._weakref_env_flags.pop(target.ident, None)
-        inspect_signature = self._inspect_signature_metadata_for_call(stmt.value)
-        if inspect_signature is not None:
-            self._inspect_signature_aliases[target.ident] = inspect_signature
-        inspect_fullargspec = self._inspect_fullargspec_metadata_for_call(stmt.value)
-        if inspect_fullargspec is not None:
-            self._inspect_fullargspec_aliases[target.ident] = inspect_fullargspec
 
         target_ty = assignment_storage_annotation(stmt.annotation, stmt.value, stmt.has_value) if stmt.annotation is not None else target.ty
         # A later assignment can lose its concrete inferred type while the

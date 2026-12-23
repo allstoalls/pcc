@@ -28,6 +28,7 @@ from pcc.unsafe import (
     va_start,
 )
 
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -67,7 +68,7 @@ def _call_objargs_v(callable, cursor) -> c_ptr:
     index: int = 0
     while index < count:
         item = load_ptr(slots, index * 8)
-        py_tuple_set_item(args, index, item)
+        py_tuple_set_item(args, index, pcc_capi_type_to_value(item))
         index += 1
     result = PyObject_Call(callable, args, null())
     py_decref(args)

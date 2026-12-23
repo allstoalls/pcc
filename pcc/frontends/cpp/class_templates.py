@@ -29,13 +29,14 @@ from pcc.frontends.cpp.classes import ClassDefinition, ClassType
 from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
+from pcc.frontends.cpp.template_defaults import has_default
 from pcc.frontends.cpp.templates import (
     ArrayBoundPattern, IntegralArgument, Pattern, TypeParameter, ValueParameter,
     convert_integral_argument, dependent, substitute, type_key, value_dependent,
 )
 from pcc.frontends.cpp.types import (
-    ArrayType, ConstType, PointerType, ReferenceType, array_type,
-    contains_function, is_enum_type, qualify_const, unqualified,
+    ArrayType, ConstType, PointerType, ReferenceType, VolatileType, array_type,
+    contains_function, is_enum_type, qualify_const, qualify_volatile, unqualified,
 )
 
 
@@ -145,6 +146,7 @@ def parse_nested_class_pattern(parser, owner, access):
                 declaration = DeclaratorParser(parser.cursor, lambda: declaration_name(parser),
                                                parse_array_bound=lambda: parse_array_bound(parser, owner),
                                                parse_functions=False).parse()
+                parser._inert_attributes()
                 member = declaration.name.identifier
                 if declaration.name.global_scope or len(declaration.name.parts) != 1 or member.kind != 'ID':
                     unsupported(declaration.coord, 'member classes of class templates currently hold data members only')
@@ -257,7 +259,7 @@ def validate_type_default(dtype, index, coord):
         return
     if isinstance(dtype, (ValueParameter, IntegralArgument, Pattern, ArrayType, InjectedClassPattern)):
         unsupported(coord, 'unsupported class template type default')
-    if isinstance(dtype, ConstType):
+    if isinstance(dtype, (ConstType, VolatileType)):
         validate_type_default(dtype.base, index, coord)
     elif isinstance(dtype, PointerType):
         validate_type_default(dtype.pointee, index, coord)
@@ -324,11 +326,10 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     elif previous is None:
         seen_default = False
         for parameter in parameters:
-            has_default = isinstance(parameter, TypeParameter) and parameter.default_type is not None
-            if seen_default and not has_default:
+            if seen_default and not has_default(parameter):
                 raise CppDiagnostic('cpp.invalid-template-default-order',
                                     'class template parameters following a default require defaults', parameter.coord)
-            seen_default = seen_default or has_default
+            seen_default = seen_default or has_default(parameter)
         pattern = ClassTemplatePattern(name.value, parameters, parent, keyword.value, name.coord)
         previous = parent.declare(Symbol(name.value, 'class-template', name.coord, dtype=pattern))
     elif previous.kind != 'class-template':
@@ -339,8 +340,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         pattern = previous.dtype
         if parameter_key(pattern.parameters) != parameter_key(parameters):
             raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
-        if any(isinstance(parameter, TypeParameter) and parameter.default_type is not None
-               for parameter in parameters):
+        if any(map(has_default, parameters)):
             raise CppDiagnostic('cpp.unsupported.template-default-arguments',
                                 'class template default redeclarations require a merge owner', name.coord)
     if pattern.variadic:
@@ -408,6 +408,9 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                                'friend', 'template', 'explicit',
                                'constexpr'):
                 unsupported(token.coord, 'class template members currently require scalar/pointer data declarations')
+            if token.value == '__attribute__':
+                parser._leading_member_attributes()
+                continue
             from pcc.frontends.cpp.class_template_members import parse_signature
             pattern.method_definition.access = access
             virtual = None
@@ -427,6 +430,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                 parse_signature(parser, pattern, parser._identifier(), 'void', constructor=True)
                 continue
             static = parser._accept('static') is not None
+            parser._inert_attributes()
             mutable = parser._accept('mutable') is not None
             base = member_declaration_type(parser, member_types=True)
             method = False
@@ -436,6 +440,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
                 declaration = DeclaratorParser(parser.cursor, lambda: declaration_name(parser),
                                                 parse_array_bound=lambda: parse_array_bound(parser, pattern),
                                                 parse_functions=False).parse()
+                parser._inert_attributes()
                 if declaration.name.global_scope or len(declaration.name.parts) != 1:
                     unsupported(declaration.coord, 'qualified class template member declarators are not implemented')
                 member = declaration.name.identifier
@@ -509,13 +514,15 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     if partial:
         # The existing empty-base owner proves offset zero and requires no
         # constructor/destructor actions. Admit just one completed, trivial
-        # concrete template-id base; other partial storage/lifetime shapes
+        # concrete template-id base, or a dependent one that instantiate_base
+        # checks per specialization; other partial storage/lifetime shapes
         # retain the original explicit capability diagnostic.
         if pattern.base is not None:
             from pcc.frontends.cpp.classes import trivial_special_members
             from pcc.frontends.cpp.inheritance import is_empty_class
             base_type = pattern.base.dtype
-            if (getattr(base_type, 'template_origin', None) is None
+            if not getattr(base_type, 'cpp_template_id_pattern', False) and (
+                    getattr(base_type, 'template_origin', None) is None
                     or not is_empty_class(base_type) or not trivial_special_members(base_type)):
                 unsupported(name.coord, 'partial class template base requires a trivial empty template specialization')
         if pattern.members or pattern.methods or pattern.nested_classes:
@@ -572,6 +579,52 @@ class TemplateIdPattern:
         return self.name + '<...>'
 
 
+class OmittedDefault:
+    """The default argument that a dependent template-id omits.
+
+    [temp.arg]/8: it depends on the arguments before it, so each substitution
+    evaluates it. In deduction it is a non-deduced context.
+    """
+    cpp_dependent_type = True
+    cpp_omitted_default = True
+
+    def __init__(self, parser, pattern, index, coord):
+        self.parser, self.pattern, self.index, self.coord = parser, pattern, index, coord
+
+    def value(self, arguments):
+        """The default after these nondependent arguments."""
+        return omitted_default(self.parser, self.pattern, self.index, arguments)
+
+    def private_name(self):
+        return 'pcc_default'
+
+
+def omitted_default(parser, pattern, index, bindings):
+    parameter = pattern.parameters[index]
+    if parameter.retained_default is not None:
+        from pcc.frontends.cpp.template_defaults import bind
+        return bind(parser, parameter, bindings, pattern.coord)
+    if parameter.default_value is not None:
+        return parameter.default_value
+    default = substitute(parameter.default_type, bindings,
+                         lambda symbol, args, at: specialization(parser, symbol, args, at))
+    if dependent(default):
+        unsupported(pattern.coord, 'class template default remains dependent after substitution')
+    return default
+
+
+def _dependent_default(parser, pattern, index, bindings):
+    """[temp.arg]/8 for a template-id of a signature whose earlier arguments are dependent."""
+    from pcc.frontends.cpp.templates import _innermost
+    parameter = pattern.parameters[index]
+    if parameter.retained_default is None:
+        if parameter.default_value is not None:
+            return parameter.default_value
+        if isinstance(_innermost(parameter.default_type), TypeParameter) or not dependent(parameter.default_type):
+            return substitute(parameter.default_type, bindings)
+    return OmittedDefault(parser, pattern, index, pattern.coord)
+
+
 def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patterns=False,
                    allow_default_patterns=False, *, partial_pattern=False):
     alias_owner = getattr(parser, 'class_template_member_alias', False)
@@ -597,8 +650,7 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
 def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dependent, allow_function_patterns,
                    allow_default_patterns):
     if (len(explicit) > len(parameters)
-            or any(not isinstance(parameter, TypeParameter) or parameter.default_type is None
-                   for parameter in parameters[len(explicit):])):
+            or not all(map(has_default, parameters[len(explicit):]))):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
     bindings = []
     for parameter, argument in zip(parameters, explicit):
@@ -614,6 +666,10 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
         else:
             if argument.kind != 'value':
                 raise CppDiagnostic('cpp.template-argument-kind', 'class template parameter requires a value argument', argument.coord)
+            if getattr(argument.value, 'cpp_retained_argument', False):
+                argument.value.destination = parameter.dtype
+                bindings.append(argument.value)
+                continue
             if allow_function_patterns and value_dependent(argument.value):
                 node = argument.value.node
                 # Retain the declaration identity rather than source tokens.
@@ -638,18 +694,15 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
                 unsupported(argument.coord, 'value-dependent class template arguments are not implemented')
             dtype = substitute(parameter.dtype, bindings)
             bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
-    for parameter in parameters[len(explicit):]:
-        if not isinstance(parameter, TypeParameter) or parameter.default_type is None:
-            raise CppDiagnostic('cpp.template-argument-count',
-                                'class template argument count differs from its parameter list', pattern.coord)
-        if any(dependent(binding) for binding in bindings if not isinstance(binding, IntegralArgument)):
+    for index, parameter in enumerate(parameters[len(explicit):], len(explicit)):
+        if any(isinstance(binding, ValueParameter) or dependent(binding)
+               for binding in bindings if not isinstance(binding, IntegralArgument)):
+            if allow_function_patterns and not alias_owner and not pattern.variadic and parameters is pattern.parameters:
+                bindings.append(_dependent_default(parser, pattern, index, bindings))
+                continue
             raise CppDiagnostic('cpp.unsupported.template-default-arguments',
                                 'omitted defaults on a dependent template-id are not implemented', pattern.coord)
-        default = substitute(parameter.default_type, bindings,
-                             lambda symbol, args, at: specialization(parser, symbol, args, at))
-        if dependent(default):
-            unsupported(pattern.coord, 'class template default remains dependent after substitution')
-        bindings.append(default)
+        bindings.append(omitted_default(parser, pattern, pattern.parameters.index(parameter), bindings))
     return tuple(bindings)
 
 
@@ -657,7 +710,8 @@ def specialize(parser, symbol, coord):
     pattern = symbol.dtype
     member_declaration = getattr(parser, 'class_template_member_declaration', False)
     function_patterns = (getattr(parser, 'function_template_type_patterns', False)
-                         or getattr(parser, 'class_template_member_alias', False))
+                         or getattr(parser, 'class_template_member_alias', False)
+                         or getattr(parser, 'partial_template_patterns', False))
     default_patterns = getattr(parser, 'class_template_default_pattern', False)
     if parser.parsing_template and not (member_declaration or function_patterns or default_patterns):
         unsupported(coord, 'dependent/nested template-id member type patterns are not implemented')
@@ -666,6 +720,8 @@ def specialize(parser, symbol, coord):
     arguments = bind_arguments(parser, pattern, allow_dependent=member_declaration or default_patterns,
                                allow_function_patterns=function_patterns,
                                allow_default_patterns=default_patterns)
+    if any(isinstance(argument, Symbol) for argument in arguments):
+        unsupported(coord, 'a pack inside an argument of a partial specialization is not implemented')
     if any(isinstance(argument, ValueParameter) or dependent(argument)
            for argument in arguments if not isinstance(argument, IntegralArgument)):
         return TemplateIdPattern(symbol, arguments, coord)
@@ -682,17 +738,9 @@ def specialization(parser, symbol, arguments, coord):
     from pcc.frontends.cpp.class_template_partials import select
     selected, selected_arguments = select(pattern, arguments, coord)
     from pcc.frontends.cpp.class_template_members import has_tu_local_type
-    closure_local = has_tu_local_type(arguments, closure_only=True)
-    if closure_local and (selected.retained_body is None
-                          or any(has_tu_local_type((arg,)) and not
-                                 getattr(unqualified(arg), 'closure_outer_scope', None)
-                                 for arg in arguments)):
-        raise CppDiagnostic('cpp.unsupported.lambda',
-                            'class template instances with these local closure types require linkage ownership', coord)
     dtype = ClassType(pattern.name, pattern.qualified_name, coord,
-                      internal_linkage=pattern.scope.internal_linkage or closure_local,
+                      internal_linkage=pattern.scope.internal_linkage or has_tu_local_type(arguments),
                       declaration_scope=pattern.scope)
-    dtype.closure_policy_local = closure_local
     dtype.template_origin, dtype.template_arguments = symbol, arguments
     # The ABI encoding is deterministic across TUs and preserves nominal and
     # integral-argument type identity; it is not a source spelling cache key.
@@ -734,6 +782,8 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
         return instance
     if isinstance(dtype, ConstType):
         return qualify_const(substitute_member(dtype.base, arguments, instance, coord, parser))
+    if isinstance(dtype, VolatileType):
+        return qualify_volatile(substitute_member(dtype.base, arguments, instance, coord, parser))
     if isinstance(dtype, ReferenceType):
         from pcc.frontends.cpp.references import substitute_reference
         return substitute_reference(
@@ -774,7 +824,10 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
     if pattern.members is None:
         raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
     dtype.layout_state = 'in-progress'
+    outermost, parser.completing_class = not parser.completing_class, True
     previous_specialization = getattr(parser, 'template_specialization', None)
+    from pcc.frontends.cpp.constant_calls import resume, suspend
+    evaluation = suspend(parser)
     try:
         if pattern.retained_body is not None:
             from pcc.frontends.cpp.retained_class_templates import instantiate
@@ -844,9 +897,16 @@ def complete_layout(parser, dtype, pattern, arguments, coord):
         if dtype.definition is not None:
             dtype.definition.complete = False
         dtype.layout_failure, dtype.layout_state = error, 'failed'
+        if outermost and isinstance(error, RecursionError):
+            # [implimits]: a class can name ever new specializations. The parser uses the host stack.
+            raise CppDiagnostic('cpp.unsupported.instantiation-depth',
+                                'class template specializations are nested too deeply', coord) from error
         raise
     finally:
+        if outermost:
+            parser.completing_class = False
         parser.template_specialization = previous_specialization
+        resume(parser, evaluation)
 
 
 def emit_instance(parser, entry):

@@ -52,6 +52,33 @@ int cpp_test_entry() {
     return c.length() + 37;
 }
 """,
+    "search-and-substring": HEADER + """
+static std::string file_name(const std::string &path) {
+    const size_t slash = path.find_last_of("/\\\\");
+    if (slash == std::string::npos) return path;
+    return path.substr(slash + 1);
+}
+static bool same(const char *a, const std::string &b) {
+    size_t i = 0;
+    for (; a[i]; ++i) if (i >= b.size() || a[i] != b[i]) return false;
+    return i == b.size() && b.c_str()[i] == 0;
+}
+int cpp_test_entry() {
+    if (!same("c.cc", file_name("a/b/c.cc")) || !same("q.cc", file_name("a/w\\\\q.cc"))) return 1;
+    if (!same("plain", file_name("plain")) || !same("", file_name("dir/"))) return 2;
+    const std::string s("abcabc");
+    if (s.find_last_of('b') != 4 || s.find_last_of('b', 3) != 1 || s.find_last_of('z') != s.npos) return 3;
+    if (s.find_last_of("ac", 2) != 2 || s.find_last_of("xyc", 5, 2) != std::string::npos) return 4;
+    if (s.find_last_of(std::string("a"), 100) != 3 || s.find_last_of("") != s.npos) return 5;
+    if (std::string().find_last_of('a') != s.npos || s.find_last_of('a', 0) != 0) return 6;
+    if (!same("cab", s.substr(2, 3)) || !same("bc", s.substr(4, 9)) || !same("abcabc", s.substr())) return 7;
+    if (s.substr(6).size() || s.substr(1, 0).size()) return 8;
+    std::string joined = s.substr(0, 1) += s.substr(5);
+    joined = joined.substr(1);
+    joined = "x" + joined.size();
+    return same("", joined) ? 42 : 9;
+}
+""",
     "alias": HEADER + """
 int cpp_test_entry() {
     std::string a("abc");

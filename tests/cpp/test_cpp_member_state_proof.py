@@ -1,12 +1,12 @@
-"""Bounded exact receiver-state proof; original exception gates unchanged.
+"""Constructor bodies that call member functions of their own subobjects.
 
-Fixed-target source obligations and a separate Linux x86_64 owned/reference
-execution witness. This is not a whole TinyXML2 or general EH qualification.
+The buffer has the form of TinyXML2's DynArray: a member function that may
+grow the storage is called from the constructor of the class that owns it.
 """
 import pytest
-from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp import CppParser
 from tests.cpp.owned_execution import (Execution, assert_exact, compile_host_cpp,
-    compile_reference_cpp, run_executable, write_host_executable)
+    compile_reference_cpp, functions_with_cleanups, run_executable, write_host_executable)
 import os, shutil, struct
 from tests.cpp.test_cpp_owned_execution import _require_linux_x86_64
 
@@ -38,23 +38,24 @@ int cpp_test_entry(){ {Owner o;if(o.buffer.pool[0]!=42)return 1;}
   return trace==0?42:2; }
 '''
 
-NEGATIVE = {
+# The members of Owner are complete in its constructor body, whatever the body
+# calls: an exception from there destroys them (N4659 [except.ctor]/3).
+BODIES = {
     'unknown-size': 'Owner(int n):buffer(){buffer.size=n;buffer.push(42);}',
-    'mutation-proves-growth': 'Owner():buffer(){buffer.size=20;buffer.push(42);}',
+    'mutation': 'Owner():buffer(){buffer.size=20;buffer.push(42);}',
     'escape': 'Owner():buffer(){effect(&buffer.size);buffer.push(42);}',
-    'unknown-direct-call': 'Owner():buffer(){effect(&buffer.size);}',
-    'wrong-member-path': 'Owner():buffer(){*other_pointer=20;buffer.push(42);}',
-    'call-in-subscript-capture': 'Owner():buffer(){buffer.pool[effect_index()]=42;buffer.push(42);}',
-    'mutation-in-subscript-capture': 'Owner():buffer(){buffer.pool[++buffer.size]=42;buffer.push(42);}',
-    'signed-overflow-not-proved': 'Owner():buffer(){buffer.size=2147483647;buffer.push(42);}',
+    'direct-call': 'Owner():buffer(){effect(&buffer.size);}',
+    'other-pointer': 'Owner():buffer(){*other_pointer=20;buffer.push(42);}',
+    'call-in-subscript': 'Owner():buffer(){buffer.pool[effect_index()]=42;buffer.push(42);}',
+    'mutation-in-subscript': 'Owner():buffer(){buffer.pool[++buffer.size]=42;buffer.push(42);}',
 }
 
-@pytest.mark.parametrize('name,body', NEGATIVE.items())
-def test_unknown_or_escaping_state_remains_fail_closed(name,body):
+
+@pytest.mark.parametrize('body', BODIES.values(), ids=BODIES)
+def test_constructor_body_calls_destroy_the_members_on_an_exception(body):
     source=PREFIX+'void effect(int*);int effect_index(); int* other_pointer; struct Owner{Buffer<int,20> buffer;'+body+'~Owner(){}};'
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple=TARGET).parse(source)
-    assert error.value.code=='cpp.unsupported.destructor-subobjects'
+    constructor='_ZN5OwnerC1Ei' if '(int n)' in body else '_ZN5OwnerC1Ev'
+    assert functions_with_cleanups(source + 'void f(){Owner o' + ('(1)' if '(int n)' in body else '') + ';}') >= {constructor}
 
 
 def typed_assertion_source():
@@ -71,29 +72,13 @@ def test_empty_false_do_preserves_exact_unsigned_parameter():
     CppParser(target_triple=TARGET).parse(typed_assertion_source())
 
 
-@pytest.mark.parametrize('change', ('mutation', 'conversion', 'unsigned-overflow'))
-def test_unsigned_condition_does_not_guess_state(change):
-    source=typed_assertion_source()
-    if change == 'mutation':
-        source=source.replace('do{}while(false);\n        if(cap>allocated)',
-                              'do{cap=21;}while(false);\n        if(cap>allocated)')
-    elif change == 'conversion':
-        source=source.replace('buffer.push(42);', 'buffer.size=-1;buffer.push(42);')
-    else:
-        source=source.replace('buffer.push(42);', 'buffer.size=18446744073709551615UL;buffer.push(42);')
-    assert source!=typed_assertion_source()
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple=TARGET).parse(source)
-    assert error.value.code=='cpp.unsupported.destructor-subobjects'
-
-
-def test_generated_polymorphic_base_constructor_is_an_exact_subobject():
+def test_polymorphic_base_with_an_implicit_constructor():
     source=POSITIVE.replace('struct Owner {',
                             'struct Base{virtual ~Base(){}};struct Owner:public Base {')
     CppParser(target_triple=TARGET).parse(source)
 
 
-def test_actual_new_branch_requires_same_state_proof():
+def test_member_function_that_allocates():
     # A full language-level allocation branch, not a synthetic no-op header.
     source=POSITIVE.replace('grow(cap);','T* next=new T[cap];delete[] next;')
     CppParser(target_triple=TARGET).parse(source)

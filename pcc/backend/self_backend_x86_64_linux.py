@@ -85,7 +85,9 @@ from .self_backend_x86_64_linux_data import (
     validate_x86_tls_global,
     validate_x86_tls_globals,
 )
+from .self_backend_unwind import has_landing
 from .x86_64_frame_registers import (
+    saved_area_moves,
     expand_pointer_retirements,
     CALLEE_SAVED_AREA_SIZE,
     keep_frame_slots_in_registers,
@@ -2012,6 +2014,8 @@ def _emit_prologue(func: ParsedFunction, *, padding=()) -> list[str]:
         lines.append(f"  sub rsp, {total_frame}")
     saved_rbx = 176 if func.is_vararg else 0
     lines.append(f"  mov QWORD PTR [rsp + {saved_rbx}], rbx")
+    if has_landing(get_indexed_function_kernel(func)):
+        lines.extend(saved_area_moves(func.platform_frame_extra)[0])
     if func.is_vararg:
         for index, register in enumerate(_ARG_REGS):
             lines.append(f"  mov QWORD PTR [rsp + {index * 8}], {register}")
@@ -3442,6 +3446,9 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             lines.append("  call r11")
         else:
             lines.append(f"  call {_asm_symbol(callee)}")
+        if func.unwind_mark:
+            from .self_backend_x86_intrinsics import unwind_mark_lines
+            lines.extend(unwind_mark_lines(func))
         if call_stack_size:
             lines.append(f"  add rsp, {call_stack_size}")
         if ret_type.is_sysv_complex_x87:
@@ -3562,6 +3569,8 @@ def _emit_epilogue(func: ParsedFunction) -> list[str]:
         # postpass's preserved-register restore anchor and saved RBX.
         lines.append(f"  lea rsp, [rbp - {total_frame}]")
     lines.append(f"  mov rbx, QWORD PTR [rsp + {saved_rbx}]")
+    if has_landing(get_indexed_function_kernel(func)):
+        lines.extend(saved_area_moves(func.platform_frame_extra)[1])
     if total_frame:
         lines.append(f"  add rsp, {total_frame}")
     lines.append("  pop rbp")

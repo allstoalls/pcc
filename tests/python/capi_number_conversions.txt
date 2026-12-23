@@ -1,0 +1,475 @@
+AsInt int 0
+AsInt int -1
+AsInt bool 1
+AsInt int 5
+AsInt int -7
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int -2147483648
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt int OverflowError: Python int too large to convert to C int
+AsInt Own 9
+AsInt Real TypeError: 'Real' object cannot be interpreted as an integer
+AsInt float TypeError: 'float' object cannot be interpreted as an integer
+AsInt float TypeError: 'float' object cannot be interpreted as an integer
+AsInt str TypeError: 'str' object cannot be interpreted as an integer
+AsInt str TypeError: 'str' object cannot be interpreted as an integer
+AsInt str TypeError: 'str' object cannot be interpreted as an integer
+AsInt NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+AsInt bytes TypeError: 'bytes' object cannot be interpreted as an integer
+AsInt list TypeError: 'list' object cannot be interpreted as an integer
+AsInt Seven 7
+AsInt Bad TypeError: Bad.__index__() must return an int, not str
+AsInt Failing KeyError: 'index'
+AsInt Half TypeError: 'Half' object cannot be interpreted as an integer
+AsLong int 0
+AsLong int -1
+AsLong bool 1
+AsLong int 5
+AsLong int -7
+AsLong int 2147483648
+AsLong int -2147483648
+AsLong int 4611686018427387904
+AsLong int 9223372036854775807
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong int -9223372036854775808
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong int OverflowError: Python int too large to convert to C long
+AsLong Own 9
+AsLong Real TypeError: 'Real' object cannot be interpreted as an integer
+AsLong float TypeError: 'float' object cannot be interpreted as an integer
+AsLong float TypeError: 'float' object cannot be interpreted as an integer
+AsLong str TypeError: 'str' object cannot be interpreted as an integer
+AsLong str TypeError: 'str' object cannot be interpreted as an integer
+AsLong str TypeError: 'str' object cannot be interpreted as an integer
+AsLong NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+AsLong bytes TypeError: 'bytes' object cannot be interpreted as an integer
+AsLong list TypeError: 'list' object cannot be interpreted as an integer
+AsLong Seven 7
+AsLong Bad TypeError: Bad.__index__() must return an int, not str
+AsLong Failing KeyError: 'index'
+AsLong Half TypeError: 'Half' object cannot be interpreted as an integer
+AsLongLong int 0
+AsLongLong int -1
+AsLongLong bool 1
+AsLongLong int 5
+AsLongLong int -7
+AsLongLong int 2147483648
+AsLongLong int -2147483648
+AsLongLong int 4611686018427387904
+AsLongLong int 9223372036854775807
+AsLongLong int OverflowError: int too big to convert
+AsLongLong int -9223372036854775808
+AsLongLong int OverflowError: int too big to convert
+AsLongLong int OverflowError: int too big to convert
+AsLongLong int OverflowError: int too big to convert
+AsLongLong int OverflowError: int too big to convert
+AsLongLong int OverflowError: int too big to convert
+AsLongLong int OverflowError: int too big to convert
+AsLongLong Own 9
+AsLongLong Real TypeError: 'Real' object cannot be interpreted as an integer
+AsLongLong float TypeError: 'float' object cannot be interpreted as an integer
+AsLongLong float TypeError: 'float' object cannot be interpreted as an integer
+AsLongLong str TypeError: 'str' object cannot be interpreted as an integer
+AsLongLong str TypeError: 'str' object cannot be interpreted as an integer
+AsLongLong str TypeError: 'str' object cannot be interpreted as an integer
+AsLongLong NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+AsLongLong bytes TypeError: 'bytes' object cannot be interpreted as an integer
+AsLongLong list TypeError: 'list' object cannot be interpreted as an integer
+AsLongLong Seven 7
+AsLongLong Bad TypeError: Bad.__index__() must return an int, not str
+AsLongLong Failing KeyError: 'index'
+AsLongLong Half TypeError: 'Half' object cannot be interpreted as an integer
+AsSsize_t int 0
+AsSsize_t int -1
+AsSsize_t bool 1
+AsSsize_t int 5
+AsSsize_t int -7
+AsSsize_t int 2147483648
+AsSsize_t int -2147483648
+AsSsize_t int 4611686018427387904
+AsSsize_t int 9223372036854775807
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t int -9223372036854775808
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t int OverflowError: Python int too large to convert to C ssize_t
+AsSsize_t Own 9
+AsSsize_t Real TypeError: an integer is required
+AsSsize_t float TypeError: an integer is required
+AsSsize_t float TypeError: an integer is required
+AsSsize_t str TypeError: an integer is required
+AsSsize_t str TypeError: an integer is required
+AsSsize_t str TypeError: an integer is required
+AsSsize_t NoneType TypeError: an integer is required
+AsSsize_t bytes TypeError: an integer is required
+AsSsize_t list TypeError: an integer is required
+AsSsize_t Seven TypeError: an integer is required
+AsSsize_t Bad TypeError: an integer is required
+AsSsize_t Failing TypeError: an integer is required
+AsSsize_t Half TypeError: an integer is required
+AsUnsignedLong int 0
+AsUnsignedLong int OverflowError: can't convert negative value to unsigned int
+AsUnsignedLong bool 1
+AsUnsignedLong int 5
+AsUnsignedLong int OverflowError: can't convert negative value to unsigned int
+AsUnsignedLong int 2147483648
+AsUnsignedLong int OverflowError: can't convert negative value to unsigned int
+AsUnsignedLong int 4611686018427387904
+AsUnsignedLong int 9223372036854775807
+AsUnsignedLong int 9223372036854775808
+AsUnsignedLong int OverflowError: can't convert negative value to unsigned int
+AsUnsignedLong int OverflowError: can't convert negative value to unsigned int
+AsUnsignedLong int 18446744073709551615
+AsUnsignedLong int OverflowError: Python int too large to convert to C unsigned long
+AsUnsignedLong int OverflowError: Python int too large to convert to C unsigned long
+AsUnsignedLong int OverflowError: can't convert negative value to unsigned int
+AsUnsignedLong int OverflowError: Python int too large to convert to C unsigned long
+AsUnsignedLong Own 9
+AsUnsignedLong Real TypeError: an integer is required
+AsUnsignedLong float TypeError: an integer is required
+AsUnsignedLong float TypeError: an integer is required
+AsUnsignedLong str TypeError: an integer is required
+AsUnsignedLong str TypeError: an integer is required
+AsUnsignedLong str TypeError: an integer is required
+AsUnsignedLong NoneType TypeError: an integer is required
+AsUnsignedLong bytes TypeError: an integer is required
+AsUnsignedLong list TypeError: an integer is required
+AsUnsignedLong Seven TypeError: an integer is required
+AsUnsignedLong Bad TypeError: an integer is required
+AsUnsignedLong Failing TypeError: an integer is required
+AsUnsignedLong Half TypeError: an integer is required
+AsUnsignedLongLong int 0
+AsUnsignedLongLong int OverflowError: can't convert negative int to unsigned
+AsUnsignedLongLong bool 1
+AsUnsignedLongLong int 5
+AsUnsignedLongLong int OverflowError: can't convert negative int to unsigned
+AsUnsignedLongLong int 2147483648
+AsUnsignedLongLong int OverflowError: can't convert negative int to unsigned
+AsUnsignedLongLong int 4611686018427387904
+AsUnsignedLongLong int 9223372036854775807
+AsUnsignedLongLong int 9223372036854775808
+AsUnsignedLongLong int OverflowError: can't convert negative int to unsigned
+AsUnsignedLongLong int OverflowError: can't convert negative int to unsigned
+AsUnsignedLongLong int 18446744073709551615
+AsUnsignedLongLong int OverflowError: int too big to convert
+AsUnsignedLongLong int OverflowError: int too big to convert
+AsUnsignedLongLong int OverflowError: can't convert negative int to unsigned
+AsUnsignedLongLong int OverflowError: int too big to convert
+AsUnsignedLongLong Own 9
+AsUnsignedLongLong Real TypeError: an integer is required
+AsUnsignedLongLong float TypeError: an integer is required
+AsUnsignedLongLong float TypeError: an integer is required
+AsUnsignedLongLong str TypeError: an integer is required
+AsUnsignedLongLong str TypeError: an integer is required
+AsUnsignedLongLong str TypeError: an integer is required
+AsUnsignedLongLong NoneType TypeError: an integer is required
+AsUnsignedLongLong bytes TypeError: an integer is required
+AsUnsignedLongLong list TypeError: an integer is required
+AsUnsignedLongLong Seven TypeError: an integer is required
+AsUnsignedLongLong Bad TypeError: an integer is required
+AsUnsignedLongLong Failing TypeError: an integer is required
+AsUnsignedLongLong Half TypeError: an integer is required
+AsSize_t int 0
+AsSize_t int OverflowError: can't convert negative value to size_t
+AsSize_t bool 1
+AsSize_t int 5
+AsSize_t int OverflowError: can't convert negative value to size_t
+AsSize_t int 2147483648
+AsSize_t int OverflowError: can't convert negative value to size_t
+AsSize_t int 4611686018427387904
+AsSize_t int 9223372036854775807
+AsSize_t int 9223372036854775808
+AsSize_t int OverflowError: can't convert negative value to size_t
+AsSize_t int OverflowError: can't convert negative value to size_t
+AsSize_t int 18446744073709551615
+AsSize_t int OverflowError: Python int too large to convert to C size_t
+AsSize_t int OverflowError: Python int too large to convert to C size_t
+AsSize_t int OverflowError: can't convert negative value to size_t
+AsSize_t int OverflowError: Python int too large to convert to C size_t
+AsSize_t Own 9
+AsSize_t Real TypeError: an integer is required
+AsSize_t float TypeError: an integer is required
+AsSize_t float TypeError: an integer is required
+AsSize_t str TypeError: an integer is required
+AsSize_t str TypeError: an integer is required
+AsSize_t str TypeError: an integer is required
+AsSize_t NoneType TypeError: an integer is required
+AsSize_t bytes TypeError: an integer is required
+AsSize_t list TypeError: an integer is required
+AsSize_t Seven TypeError: an integer is required
+AsSize_t Bad TypeError: an integer is required
+AsSize_t Failing TypeError: an integer is required
+AsSize_t Half TypeError: an integer is required
+AsUnsignedLongLongMask int 0
+AsUnsignedLongLongMask int 18446744073709551615
+AsUnsignedLongLongMask bool 1
+AsUnsignedLongLongMask int 5
+AsUnsignedLongLongMask int 18446744073709551609
+AsUnsignedLongLongMask int 2147483648
+AsUnsignedLongLongMask int 18446744071562067968
+AsUnsignedLongLongMask int 4611686018427387904
+AsUnsignedLongLongMask int 9223372036854775807
+AsUnsignedLongLongMask int 9223372036854775808
+AsUnsignedLongLongMask int 9223372036854775808
+AsUnsignedLongLongMask int 9223372036854775807
+AsUnsignedLongLongMask int 18446744073709551615
+AsUnsignedLongLongMask int 0
+AsUnsignedLongLongMask int 0
+AsUnsignedLongLongMask int 0
+AsUnsignedLongLongMask int 0
+AsUnsignedLongLongMask Own 9
+AsUnsignedLongLongMask Real TypeError: 'Real' object cannot be interpreted as an integer
+AsUnsignedLongLongMask float TypeError: 'float' object cannot be interpreted as an integer
+AsUnsignedLongLongMask float TypeError: 'float' object cannot be interpreted as an integer
+AsUnsignedLongLongMask str TypeError: 'str' object cannot be interpreted as an integer
+AsUnsignedLongLongMask str TypeError: 'str' object cannot be interpreted as an integer
+AsUnsignedLongLongMask str TypeError: 'str' object cannot be interpreted as an integer
+AsUnsignedLongLongMask NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+AsUnsignedLongLongMask bytes TypeError: 'bytes' object cannot be interpreted as an integer
+AsUnsignedLongLongMask list TypeError: 'list' object cannot be interpreted as an integer
+AsUnsignedLongLongMask Seven 7
+AsUnsignedLongLongMask Bad TypeError: Bad.__index__() must return an int, not str
+AsUnsignedLongLongMask Failing KeyError: 'index'
+AsUnsignedLongLongMask Half TypeError: 'Half' object cannot be interpreted as an integer
+AsLongAndOverflow int (0, 0)
+AsLongAndOverflow int (-1, 0)
+AsLongAndOverflow bool (1, 0)
+AsLongAndOverflow int (5, 0)
+AsLongAndOverflow int (-7, 0)
+AsLongAndOverflow int (2147483648, 0)
+AsLongAndOverflow int (-2147483648, 0)
+AsLongAndOverflow int (4611686018427387904, 0)
+AsLongAndOverflow int (9223372036854775807, 0)
+AsLongAndOverflow int (-1, 1)
+AsLongAndOverflow int (-9223372036854775808, 0)
+AsLongAndOverflow int (-1, -1)
+AsLongAndOverflow int (-1, 1)
+AsLongAndOverflow int (-1, 1)
+AsLongAndOverflow int (-1, 1)
+AsLongAndOverflow int (-1, -1)
+AsLongAndOverflow int (-1, 1)
+AsLongAndOverflow Own (9, 0)
+AsLongAndOverflow Real TypeError: 'Real' object cannot be interpreted as an integer
+AsLongAndOverflow float TypeError: 'float' object cannot be interpreted as an integer
+AsLongAndOverflow float TypeError: 'float' object cannot be interpreted as an integer
+AsLongAndOverflow str TypeError: 'str' object cannot be interpreted as an integer
+AsLongAndOverflow str TypeError: 'str' object cannot be interpreted as an integer
+AsLongAndOverflow str TypeError: 'str' object cannot be interpreted as an integer
+AsLongAndOverflow NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+AsLongAndOverflow bytes TypeError: 'bytes' object cannot be interpreted as an integer
+AsLongAndOverflow list TypeError: 'list' object cannot be interpreted as an integer
+AsLongAndOverflow Seven (7, 0)
+AsLongAndOverflow Bad TypeError: Bad.__index__() must return an int, not str
+AsLongAndOverflow Failing KeyError: 'index'
+AsLongAndOverflow Half TypeError: 'Half' object cannot be interpreted as an integer
+AsLongLongAndOverflow int (0, 0)
+AsLongLongAndOverflow int (-1, 0)
+AsLongLongAndOverflow bool (1, 0)
+AsLongLongAndOverflow int (5, 0)
+AsLongLongAndOverflow int (-7, 0)
+AsLongLongAndOverflow int (2147483648, 0)
+AsLongLongAndOverflow int (-2147483648, 0)
+AsLongLongAndOverflow int (4611686018427387904, 0)
+AsLongLongAndOverflow int (9223372036854775807, 0)
+AsLongLongAndOverflow int (-1, 1)
+AsLongLongAndOverflow int (-9223372036854775808, 0)
+AsLongLongAndOverflow int (-1, -1)
+AsLongLongAndOverflow int (-1, 1)
+AsLongLongAndOverflow int (-1, 1)
+AsLongLongAndOverflow int (-1, 1)
+AsLongLongAndOverflow int (-1, -1)
+AsLongLongAndOverflow int (-1, 1)
+AsLongLongAndOverflow Own (9, 0)
+AsLongLongAndOverflow Real TypeError: 'Real' object cannot be interpreted as an integer
+AsLongLongAndOverflow float TypeError: 'float' object cannot be interpreted as an integer
+AsLongLongAndOverflow float TypeError: 'float' object cannot be interpreted as an integer
+AsLongLongAndOverflow str TypeError: 'str' object cannot be interpreted as an integer
+AsLongLongAndOverflow str TypeError: 'str' object cannot be interpreted as an integer
+AsLongLongAndOverflow str TypeError: 'str' object cannot be interpreted as an integer
+AsLongLongAndOverflow NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+AsLongLongAndOverflow bytes TypeError: 'bytes' object cannot be interpreted as an integer
+AsLongLongAndOverflow list TypeError: 'list' object cannot be interpreted as an integer
+AsLongLongAndOverflow Seven (7, 0)
+AsLongLongAndOverflow Bad TypeError: Bad.__index__() must return an int, not str
+AsLongLongAndOverflow Failing KeyError: 'index'
+AsLongLongAndOverflow Half TypeError: 'Half' object cannot be interpreted as an integer
+AsDouble int 0.0
+AsDouble int -1.0
+AsDouble bool 1.0
+AsDouble int 5.0
+AsDouble int -7.0
+AsDouble int 2147483648.0
+AsDouble int -2147483648.0
+AsDouble int 4.611686018427388e+18
+AsDouble int 9.223372036854776e+18
+AsDouble int 9.223372036854776e+18
+AsDouble int -9.223372036854776e+18
+AsDouble int -9.223372036854776e+18
+AsDouble int 1.8446744073709552e+19
+AsDouble int 1.8446744073709552e+19
+AsDouble int 1.1805916207174113e+21
+AsDouble int -1.1805916207174113e+21
+AsDouble int OverflowError: int too large to convert to float
+AsDouble Own 9.0
+AsDouble Real TypeError: an integer is required
+AsDouble float TypeError: an integer is required
+AsDouble float TypeError: an integer is required
+AsDouble str TypeError: an integer is required
+AsDouble str TypeError: an integer is required
+AsDouble str TypeError: an integer is required
+AsDouble NoneType TypeError: an integer is required
+AsDouble bytes TypeError: an integer is required
+AsDouble list TypeError: an integer is required
+AsDouble Seven TypeError: an integer is required
+AsDouble Bad TypeError: an integer is required
+AsDouble Failing TypeError: an integer is required
+AsDouble Half TypeError: an integer is required
+FloatAsDouble int 0.0
+FloatAsDouble int -1.0
+FloatAsDouble bool 1.0
+FloatAsDouble int 5.0
+FloatAsDouble int -7.0
+FloatAsDouble int 2147483648.0
+FloatAsDouble int -2147483648.0
+FloatAsDouble int 4.611686018427388e+18
+FloatAsDouble int 9.223372036854776e+18
+FloatAsDouble int 9.223372036854776e+18
+FloatAsDouble int -9.223372036854776e+18
+FloatAsDouble int -9.223372036854776e+18
+FloatAsDouble int 1.8446744073709552e+19
+FloatAsDouble int 1.8446744073709552e+19
+FloatAsDouble int 1.1805916207174113e+21
+FloatAsDouble int -1.1805916207174113e+21
+FloatAsDouble int OverflowError: int too large to convert to float
+FloatAsDouble Own 9.0
+FloatAsDouble Real 2.5
+FloatAsDouble float 1.5
+FloatAsDouble float 1e+30
+FloatAsDouble str TypeError: must be real number, not str
+FloatAsDouble str TypeError: must be real number, not str
+FloatAsDouble str TypeError: must be real number, not str
+FloatAsDouble NoneType TypeError: must be real number, not NoneType
+FloatAsDouble bytes TypeError: must be real number, not bytes
+FloatAsDouble list TypeError: must be real number, not list
+FloatAsDouble Seven 7.0
+FloatAsDouble Bad TypeError: Bad.__float__() must return a float, not str
+FloatAsDouble Failing KeyError: 'float'
+FloatAsDouble Half 0.5
+Index int 0
+Index int -1
+Index bool 1
+Index int 5
+Index int -7
+Index int 2147483648
+Index int -2147483648
+Index int 4611686018427387904
+Index int 9223372036854775807
+Index int 9223372036854775808
+Index int -9223372036854775808
+Index int -9223372036854775809
+Index int 18446744073709551615
+Index int 18446744073709551616
+Index int 1180591620717411303424
+Index int -1180591620717411303424
+Index int 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+Index Own 9
+Index Real TypeError: 'Real' object cannot be interpreted as an integer
+Index float TypeError: 'float' object cannot be interpreted as an integer
+Index float TypeError: 'float' object cannot be interpreted as an integer
+Index str TypeError: 'str' object cannot be interpreted as an integer
+Index str TypeError: 'str' object cannot be interpreted as an integer
+Index str TypeError: 'str' object cannot be interpreted as an integer
+Index NoneType TypeError: 'NoneType' object cannot be interpreted as an integer
+Index bytes TypeError: 'bytes' object cannot be interpreted as an integer
+Index list TypeError: 'list' object cannot be interpreted as an integer
+Index Seven 7
+Index Bad TypeError: Bad.__index__() must return an int, not str
+Index Failing KeyError: 'index'
+Index Half TypeError: 'Half' object cannot be interpreted as an integer
+Long int 0
+Long int -1
+Long bool 1
+Long int 5
+Long int -7
+Long int 2147483648
+Long int -2147483648
+Long int 4611686018427387904
+Long int 9223372036854775807
+Long int 9223372036854775808
+Long int -9223372036854775808
+Long int -9223372036854775809
+Long int 18446744073709551615
+Long int 18446744073709551616
+Long int 1180591620717411303424
+Long int -1180591620717411303424
+Long int 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+Long Own 9
+Long Real 2
+Long float 1
+Long float 1000000000000000019884624838656
+Long str ValueError: invalid literal for int() with base 10: 'a'
+Long str 12
+Long str ValueError: invalid literal for int() with base 10: '1e3'
+Long NoneType TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+Long bytes 1
+Long list TypeError: int() argument must be a string, a bytes-like object or a real number, not 'list'
+Long Seven 7
+Long Bad TypeError: Bad.__index__() must return an int, not str
+Long Failing KeyError: 'index'
+Long Half TypeError: int() argument must be a string, a bytes-like object or a real number, not 'Half'
+Float int 0.0
+Float int -1.0
+Float bool 1.0
+Float int 5.0
+Float int -7.0
+Float int 2147483648.0
+Float int -2147483648.0
+Float int 4.611686018427388e+18
+Float int 9.223372036854776e+18
+Float int 9.223372036854776e+18
+Float int -9.223372036854776e+18
+Float int -9.223372036854776e+18
+Float int 1.8446744073709552e+19
+Float int 1.8446744073709552e+19
+Float int 1.1805916207174113e+21
+Float int -1.1805916207174113e+21
+Float int OverflowError: int too large to convert to float
+Float Own 9.0
+Float Real 2.5
+Float float 1.5
+Float float 1e+30
+Float str ValueError: could not convert string to float: 'a'
+Float str 12.0
+Float str 1000.0
+Float NoneType TypeError: float() argument must be a string or a real number, not 'NoneType'
+Float bytes 1.0
+Float list TypeError: float() argument must be a string or a real number, not 'list'
+Float Seven 7.0
+Float Bad TypeError: Bad.__float__() must return a float, not str
+Float Failing KeyError: 'float'
+Float Half 0.5
+0.0 0
+-2.9 -2
+1099511627776.5 1099511627776
+-9.223372036854776e+18 -9223372036854775808
+9.223372036854776e+18 9223372036854775808
+1e+30 1000000000000000019884624838656
+-1e+300 -1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160
+inf OverflowError: cannot convert float infinity to integer
+-inf OverflowError: cannot convert float infinity to integer
+nan ValueError: cannot convert float NaN to integer

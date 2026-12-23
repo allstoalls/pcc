@@ -220,10 +220,7 @@ def test_valid_remaining_namespace_template_boundaries_are_explicit(name, source
     assert error.value.code == code
 
 
-def test_named_namespace_template_multi_tu_keeps_weak_odr_boundary(owned_only):
-    # [basic.def.odr], Itanium 5.2.6: namespace mangling is not COMDAT support.
-    # Do not hide an external specialization by marking every instance static.
-    from pcc.backend.elf_x86_64 import ElfError
-
-    with pytest.raises(ElfError, match="duplicate strong definition of '_ZN1A1fIiEET_S1_'"):
-        compile_host_cpp(MULTI_TU_NAMED_TEMPLATE)
+def test_named_namespace_template_multi_tu_shares_a_weak_instance(owned_only):
+    # [basic.def.odr]/6: both units define the instance, and neither makes it static.
+    artifact = compile_host_cpp(MULTI_TU_NAMED_TEMPLATE)
+    assert all("define weak_odr i32 @_ZN1A1fIiEET_S1_(" in ir for ir in artifact.ir)

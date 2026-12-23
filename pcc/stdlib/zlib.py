@@ -47,9 +47,18 @@ _py_bytes_data: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 
 MAX_WBITS = 15
 DEF_MEM_LEVEL = 8
+DEF_BUF_SIZE = 16384
+DEFLATED = 8
+Z_NO_COMPRESSION = 0
+Z_BEST_SPEED = 1
+Z_BEST_COMPRESSION = 9
 Z_DEFAULT_COMPRESSION = -1
 Z_DEFLATED = 8
 Z_DEFAULT_STRATEGY = 0
+Z_FILTERED = 1
+Z_HUFFMAN_ONLY = 2
+Z_RLE = 3
+Z_FIXED = 4
 Z_NO_FLUSH = 0
 Z_PARTIAL_FLUSH = 1
 Z_SYNC_FLUSH = 2
@@ -578,6 +587,18 @@ def decompressobj(wbits=MAX_WBITS, zdict=None):
     return Decompress(wbits, zdict)
 
 
+def _input_bytes(data):
+    """``data`` itself when it is bytes or bytearray, else a copy of the
+    buffer it exports."""
+    if isinstance(data, (bytes, bytearray)):
+        return data
+    try:
+        view = memoryview(data)
+    except TypeError:
+        raise TypeError("a bytes-like object is required, not '" + type(data).__name__ + "'") from None
+    return bytes(view)
+
+
 def _decompress_with_consumed(
     data, wbits: int = MAX_WBITS, bufsize: int = 16384
 ):
@@ -587,10 +608,7 @@ def _decompress_with_consumed(
     modules such as :mod:`gzip` need it to process concatenated members, while
     public ``zlib.decompress`` keeps CPython's one-stream return contract.
     """
-    if not isinstance(data, (bytes, bytearray)):
-        raise NotImplementedError(
-            "zlib.decompress currently owns bytes and bytearray inputs"
-        )
+    data = _input_bytes(data)
     if int(bufsize) < 1:
         raise ValueError("bufsize must be positive")
     decoder = Decompress(wbits)
@@ -630,10 +648,7 @@ def compressobj(
 
 
 def compress(data, level: int = -1, wbits: int = MAX_WBITS):
-    if not isinstance(data, (bytes, bytearray)):
-        raise NotImplementedError(
-            "zlib.compress currently owns bytes and bytearray inputs"
-        )
+    data = _input_bytes(data)
     if not isinstance(level, int):
         raise TypeError("level must be an integer")
     if level < Z_DEFAULT_COMPRESSION or level > 9:

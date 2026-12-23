@@ -63,7 +63,8 @@ def test_cmath_global_and_std_floating_entities_are_identical(headers):
             assert len(globals_) == len(imported) == len(expected)
             assert all(a is b for a,b in zip(globals_,imported))
             assert {(f.dtype,f.language_linkage) for f in globals_} == expected
-            assert all(f.parameters == (f.dtype,) and not f.defined for f in globals_)
+            assert all(f.parameters == (f.dtype,) for f in globals_)
+            assert all(f.defined == (f.language_linkage == 'C++') for f in globals_)
             assert all(f.c_name == key for f in globals_ if f.language_linkage == 'C')
 
 
@@ -71,8 +72,14 @@ def test_cmath_global_and_std_floating_entities_are_identical(headers):
 def test_cmath_real_objects_name_the_selected_abi_not_a_double_surrogate(name):
     tail = 'double probe(double x,float y){return std::'+name+'(x)+::'+name+'(y)+std::'+name+'f(y);}'
     defined, undefined = object_symbols(HEAD+tail)
-    assert undefined == {name, '_Z'+str(len(name))+name+'f', name+'f'}
-    assert not (undefined & defined)
+    assert undefined == {name, name+'f'}
+    assert '_Z'+str(len(name))+name+'f' in defined
+
+
+def test_cmath_overloads_call_the_function_of_their_own_type():
+    tail = ('long double probe(long double x,float y,int*n){return std::pow(x,x)+std::cos(x)+std::frexp(x,n)'
+            '+std::ldexp(y,2)+std::hypot(y,y);}')
+    assert object_symbols(HEAD+tail)[1] == {'powl', 'cosl', 'frexpl', 'ldexpf', 'hypotf'}
 
 
 @pytest.mark.parametrize('header', ('math.h','cmath'))

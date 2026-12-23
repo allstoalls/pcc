@@ -13,7 +13,8 @@ registrations or a ``__subclasshook__`` of their own. CPython asks every
 subclass instead, but any other one can only repeat the answer of the MRO, and
 an ABC over many plain subclasses stays cheap to ask. A hook that is assigned
 to a class after its class statement is asked for that class only. The lists
-keep their classes alive, where CPython refers to them weakly.
+hold weak references, so neither a registration nor a hook keeps a class
+alive; a C extension type is held as it is.
 
 CPython remembers answers in weak sets per class, until something is
 registered. Here one table holds them, keyed by the serial numbers of the two
@@ -32,6 +33,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_TYPE_CLASS,
     PY_TYPE_TUPLE,
+    PY_TYPE_WEAKREF,
 )
 from pcc.unsafe import (
     atomic_cas_i32,
@@ -104,6 +106,8 @@ py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
+py_weakref_new = extern("py_weakref_new", (c_ptr, c_ptr), c_ptr)
 
 _EXC_TYPE_ERROR = 3
 _EXC_RUNTIME_ERROR = 7
@@ -194,6 +198,22 @@ def _state_new(cls):
     return made
 
 
+def _entry_of(member):
+    """What a list holds for class ``member``: a NEW reference, or NULL."""
+    if load_i32(member, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
+        return py_weakref_new(member, null())
+    py_incref(member)
+    return member
+
+
+def _class_of(entry):
+    """The class of one list entry, a NEW reference; None when it is gone."""
+    if load_i32(entry, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_WEAKREF:
+        return py_weakref_call(entry)
+    py_incref(entry)
+    return entry
+
+
 def _state_add_locked(cls, part: int, member) -> int:
     state = _state(cls)
     if ptr_is_null(state) != 0 and py_err_occurred() == 0:
@@ -206,12 +226,17 @@ def _state_add_locked(cls, part: int, member) -> int:
     index: int = 0
     present: int = 0
     while index < count and present == 0:
-        item = py_list_get(classes, index)
+        entry = py_list_get(classes, index)
+        item = _class_of(entry)
+        py_decref(entry)
         present = ptr_eq(item, member)
         py_decref(item)
         index = index + 1
     if present == 0:
-        py_list_append(classes, member)
+        entry = _entry_of(member)
+        if ptr_is_null(entry) == 0:
+            py_list_append(classes, entry)
+            py_decref(entry)
     py_decref(classes)
     return -1 if py_err_occurred() != 0 else 0
 
@@ -352,10 +377,13 @@ def _ask_classes(classes, subclass) -> int:
     matched: int = 0
     # The length is read each time: a check can run code that registers more.
     while matched == 0 and index < py_list_len(classes):
-        candidate = py_list_get(classes, index)
-        if ptr_is_null(candidate) != 0:
+        entry = py_list_get(classes, index)
+        if ptr_is_null(entry) != 0:
             return -1 if py_err_occurred() != 0 else 0
-        matched = py_obj_issubclass(subclass, candidate)
+        candidate = _class_of(entry)
+        py_decref(entry)
+        if ptr_eq(candidate, global_load_ptr("py_None")) == 0:
+            matched = py_obj_issubclass(subclass, candidate)
         py_decref(candidate)
         index = index + 1
     return matched

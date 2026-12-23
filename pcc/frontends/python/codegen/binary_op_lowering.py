@@ -240,6 +240,9 @@ class BinaryOpLoweringMixin:
                     continue
             if isinstance(operand, BinOp):
                 if operand.op == "**":
+                    if isinstance(operand.ty, DynType):
+                        # The result is an object: its own tag selects the power.
+                        continue
                     proof = self._slot_call_power_provenance_expr(operand)
                     if not self._slot_call_literal_integer_kind(proof):
                         raise L1CodegenError(

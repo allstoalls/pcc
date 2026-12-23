@@ -7,7 +7,7 @@
  * consistent, which satisfies every weaker order.
  *
  * The overloads for volatile objects, the conversion, assignment and
- * arithmetic operators, pointer arithmetic, constexpr construction,
+ * arithmetic operators, pointer arithmetic,
  * atomic_flag, is_always_lock_free and the specializations for other types
  * are not provided, so a use of them is diagnosed. The exception specifications are
  * absent: the frontend has no noexcept operator that could observe them.
@@ -29,7 +29,7 @@ struct atomic {
   typedef T value_type;
 
   atomic() = default;
-  atomic(T __desired) : __value(__desired) {}
+  constexpr atomic(T __desired) noexcept : __value(__desired) {}
   bool is_lock_free() const { return true; }
   void store(T __desired, memory_order __order = memory_order_seq_cst) { __atomic_store_n(&__value, __desired, __order); }
   T load(memory_order __order = memory_order_seq_cst) const { return __atomic_load_n(&__value, __order); }

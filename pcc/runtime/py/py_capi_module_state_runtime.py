@@ -39,12 +39,14 @@ from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, exte
 from pcc.unsafe import (
     call_i64_ptr1,
     call_i64_ptr3,
+    call_ptr2,
     call_void_ptr2,
     cstr,
     define_global_ptr_null,
     function_addr,
     global_addr,
     global_load_ptr,
+    global_store_ptr,
     load_i32,
     load_i64,
     load_i8,
@@ -82,6 +84,11 @@ PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
 pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
 pcc_capi_cext_type_module_slot = extern("pcc_capi_cext_type_module_slot", (c_int64,), c_ptr)
 pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_ptr)
+PyModule_NewObject = extern("PyModule_NewObject", (c_ptr,), c_ptr)
+py_class_new_builtin = extern(
+    "py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
+)
+py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 
 define_global_ptr_null("pcc_capi_module_states")
 
@@ -99,7 +106,7 @@ def _runtime_error(message) -> None:
 
 
 def _system_error(message) -> None:
-    py_raise_owned(py_exc_new(7, message))  # PY_EXC_SYSTEMERROR
+    py_raise_owned(py_exc_new(64, message))  # PY_EXC_SYSTEMERROR
 
 
 @c_abi_typed_export("pcc_capi_find_module_state", "ptr", ("ptr",))
@@ -178,12 +185,20 @@ def PyModule_Create2(def_obj, api_version: int) -> c_ptr:
     if ptr_is_null(def_obj) or ptr_is_null(load_ptr(def_obj, 32)):  # m_name
         _runtime_error(cstr("invalid module definition"))
         return null()
-    cls = pcc_runtime_module_class()
-    if ptr_is_null(cls):
+    m_name = load_ptr(def_obj, 32)
+    name = py_str_new(m_name, strlen(m_name))
+    if ptr_is_null(name):
         return null()
-    module = py_instance_new(cls)
+    module = PyModule_NewObject(name)
+    py_decref(name)
     if ptr_is_null(module):
         return null()
+    return _attach_definition(module, def_obj)
+
+
+def _attach_definition(module, def_obj) -> c_ptr:
+    """Give ``module`` (consumed on failure) the state, functions and
+    docstring of its definition."""
     m_size: int = load_i64(def_obj, 48)
     state = null()
     if m_size > 0:
@@ -198,11 +213,6 @@ def PyModule_Create2(def_obj, api_version: int) -> c_ptr:
         py_decref(module)
         PyErr_NoMemory()
         return null()
-    m_name = load_ptr(def_obj, 32)
-    name = py_str_new(m_name, strlen(m_name))
-    if not ptr_is_null(name):
-        py_instance_setattr(module, cstr("__name__"), name)
-        py_decref(name)
     methods = load_ptr(def_obj, 56)
     method = methods
     while not ptr_is_null(method) and not ptr_is_null(load_ptr(method, 0)):
@@ -211,6 +221,12 @@ def PyModule_Create2(def_obj, api_version: int) -> c_ptr:
             py_instance_setattr(module, load_ptr(method, 0), fn)
             py_decref(fn)
         method = ptr_add(method, 32)  # sizeof(PyMethodDef)
+    doc = load_ptr(def_obj, 40)
+    if not ptr_is_null(doc):
+        text = py_str_new(doc, strlen(doc))
+        if not ptr_is_null(text):
+            py_instance_setattr(module, cstr("__doc__"), text)
+            py_decref(text)
     return module
 
 
@@ -298,11 +314,107 @@ def PyType_GetModuleByDef(type_obj, def_obj) -> c_ptr:
 # --- module loader exec slots -----------------------------------------
 
 
-@c_abi_typed_export("pcc_capi_module_from_def", "ptr", ("ptr",))
-def pcc_capi_module_from_def(def_as_obj) -> c_ptr:
+def _set_spec_value(spec, name, value) -> int:
+    """Store ``value``, consumed; -1 with an exception."""
+    if ptr_is_null(value):
+        return -1
+    py_instance_setattr(spec, name, value)
+    py_decref(value)
+    return 0 if py_err_occurred() == 0 else -1
+
+
+def _none_reference() -> c_ptr:
+    none = global_load_ptr("py_None")
+    py_incref(none)
+    return none
+
+
+def _parent_length(name) -> int:
+    """The length of the package part of a dotted module name."""
+    index: int = strlen(name) - 1
+    while index > 0:
+        if load_i8(name, index) == 46:
+            return index
+        index -= 1
+    return 0
+
+
+define_global_ptr_null("pcc_capi_module_spec_class")
+
+
+def _module_spec(name, path) -> c_ptr:
+    """NEW object with the attributes of importlib's ModuleSpec that a
+    module's Py_mod_create function reads."""
+    cls = global_load_ptr("pcc_capi_module_spec_class")
+    if ptr_is_null(cls):
+        cls = py_class_new_builtin(cstr("ModuleSpec"), null(), 0, null(), 0)
+        if ptr_is_null(cls):
+            return null()
+        global_store_ptr("pcc_capi_module_spec_class", cls)
+    spec = py_instance_new(cls)
+    if ptr_is_null(spec):
+        return null()
+    origin = null()
+    if ptr_is_null(path):
+        origin = _none_reference()
+    else:
+        origin = py_str_new(path, strlen(path))
+    if (
+        _set_spec_value(spec, cstr("name"), py_str_new(name, strlen(name))) != 0
+        or _set_spec_value(spec, cstr("parent"), py_str_new(name, _parent_length(name))) != 0
+        or _set_spec_value(spec, cstr("loader"), _none_reference()) != 0
+        or _set_spec_value(spec, cstr("submodule_search_locations"), _none_reference()) != 0
+    ):
+        py_decref(origin)
+        py_decref(spec)
+        return null()
+    if _set_spec_value(spec, cstr("origin"), origin) != 0:
+        py_decref(spec)
+        return null()
+    return spec
+
+
+def _module_create_function(def_obj) -> c_ptr:
+    slot = load_ptr(def_obj, 64)  # m_slots
+    while not ptr_is_null(slot) and load_i32(slot, 0) != 0:
+        if load_i32(slot, 0) == 1:  # Py_mod_create
+            return load_ptr(slot, 8)
+        slot = ptr_add(slot, 16)
+    return null()
+
+
+@c_abi_typed_export("pcc_capi_module_from_def", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_module_from_def(def_as_obj, name, path) -> c_ptr:
+    """PyModule_FromDefAndSpec for the module ``name`` loaded from ``path``;
+    a NULL name takes the definition's own."""
     if ptr_is_null(def_as_obj):
         return null()
-    return PyModule_Create2(def_as_obj, 0)
+    if ptr_is_null(name):
+        name = load_ptr(def_as_obj, 32)
+        if ptr_is_null(name):
+            _runtime_error(cstr("invalid module definition"))
+            return null()
+    create = _module_create_function(def_as_obj)
+    if ptr_is_null(create):
+        text = py_str_new(name, strlen(name))
+        if ptr_is_null(text):
+            return null()
+        module = PyModule_NewObject(text)
+        py_decref(text)
+    else:
+        spec = _module_spec(name, path)
+        if ptr_is_null(spec):
+            return null()
+        module = call_ptr2(create, spec, def_as_obj)
+        py_decref(spec)
+        if ptr_is_null(module) and py_err_occurred() == 0:
+            _system_error(cstr("creation of the module failed without setting an exception"))
+        elif not ptr_is_null(module) and py_isinstance(module, pcc_runtime_module_class()) == 0:
+            # Any object may stand for a module; it has no module state.
+            return module
+    if ptr_is_null(module):
+        return null()
+    return _attach_definition(module, def_as_obj)
 
 
 @c_abi_typed_export("pcc_capi_module_run_exec_slots", "i32", ("ptr", "ptr"))
@@ -326,7 +438,7 @@ def pcc_capi_module_run_exec_slots(def_as_obj, module) -> int:
 
 @c_abi_typed_export("pcc_capi_module_exec", "ptr", ("ptr",))
 def pcc_capi_module_exec(def_as_obj) -> c_ptr:
-    module = pcc_capi_module_from_def(def_as_obj)
+    module = pcc_capi_module_from_def(def_as_obj, null(), null())
     if ptr_is_null(module):
         return null()
     if pcc_capi_module_run_exec_slots(def_as_obj, module) != 0:

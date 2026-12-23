@@ -14,6 +14,9 @@ from pcc.backend.self_backend_target_match import (
     is_x86_64_linux_triple, is_x86_64_windows_triple,
 )
 
+# The struct tag of a parameter that AAPCS64 passes in x8, the address of a result in memory.
+AARCH64_RESULT_ADDRESS_TAG = "__pcc_result_address"
+
 
 def c_target_triple(target_triple=None) -> str:
     if not target_triple:

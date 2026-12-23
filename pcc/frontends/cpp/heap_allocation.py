@@ -11,13 +11,12 @@ sized usual function for a complete type) or the unsized `operator delete[]`
 for an array without a cookie. The allocation functions come from the program
 (replacements) or from the owned default definitions linked by the driver.
 
-There is no exception support: an allocation failure terminates inside the
-allocation function, and an array size that overflows (or a negative count) is
-passed as SIZE_MAX so that allocation fails, as the Itanium ABI permits.
-`new (std::nothrow) T` calls the allocation function that returns null
-instead, and then initializes nothing ([expr.new]/16).
-Construction or destruction that could throw would terminate as well, so no
-deallocation cleanup path is generated. Class-specific allocation functions,
+The default allocation function throws std::bad_alloc if it fails, and an array
+size that overflows (or a negative count) is passed as SIZE_MAX so that
+allocation fails, as the Itanium ABI permits. `new (std::nothrow) T` calls the
+allocation function that returns null instead, and then initializes nothing
+([expr.new]/16). An exception from the initialization calls the matching
+deallocation function ([expr.new]/22). Class-specific allocation functions,
 placement forms other than the reserved one, aligned (over-aligned) forms,
 braced initializers, multidimensional and class-element arrays with
 lifetimes, and deleting a polymorphic object remain explicit gaps.
@@ -103,6 +102,17 @@ def _allocate(parser, array, size_type, size, nothrow, coord):
                           c_ast.ExprList([size, argument], coord), coord)
 
 
+def _deallocate(parser, name, size_type, element_size, nothrow, coord):
+    """Free the storage of one object, also when its initialization threw ([expr.new]/22)."""
+    pointer = _cast(parser, c_ast.ID(name, coord), PointerType('void'), coord)
+    if nothrow is None:
+        size = parser._sizeof_result(element_size, coord).node
+        return _call(parser, ALLOCATION_NAMES[('delete', False)], 'void', (PointerType('void'), size_type),
+                     [pointer, size], coord)
+    argument = parser._unary_expression('&', nothrow, coord).node
+    return c_ast.FuncCall(c_ast.ID('_ZdlPvRKSt9nothrow_t', coord), c_ast.ExprList([pointer, argument], coord), coord)
+
+
 def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow=None):
     """`new T`, `new T()`, `new T(args)`, `new E[count]` after Sema of the operands.
 
@@ -152,6 +162,9 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
     pointer = c_ast.ID(name, coord)
     if count is None:
         initialization = _initialize(parser, dtype, kind, arguments, pointer, coord)
+        if arguments or is_class_type(dtype) and initialization:
+            region = c_ast.UnwindRegion(_deallocate(parser, name, size_type, element_size, nothrow, coord), True, coord)
+            initialization = [region, *initialization, c_ast.UnwindLeave(region, None, coord)]
         if nothrow is not None and initialization:
             initialization = [c_ast.If(c_ast.ID(name, coord), c_ast.Compound(initialization, coord), None, coord)]
         items.extend(initialization)
@@ -164,12 +177,21 @@ def _initialize(parser, dtype, kind, arguments, pointer, coord):
     plain = unqualified(dtype)
     if is_class_type(plain):
         definition = plain.definition
-        if definition.constructors.overloads:
+        copied = len(arguments) == 1 and unqualified(arguments[0].dtype) is plain
+        if copied:
+            from pcc.frontends.cpp.class_result_guards import pending_node
+            if pending_node(arguments[0].node):
+                # [dcl.init]/17.6.1: the prvalue constructs the new object itself.
+                from pcc.frontends.cpp.class_result_lifetimes import construct
+                from pcc.frontends.cpp.parser import Expression
+                return [construct(parser, arguments[0], plain, Expression(pointer, PointerType(plain)), coord)]
+        if definition.constructors.overloads or copied:
             from pcc.frontends.cpp.constructors import constructor_call
             # Only value-initialization adds the zeroing phase before C1.
             initialization = 'value' if kind == 'value' else 'default'
             return [constructor_call(parser, plain, list(arguments), pointer, coord,
-                                     initialization_kind=initialization, object_type=dtype)]
+                                     initialization_kind=initialization, object_type=dtype,
+                                     temporaries=True, prvalue=True)]
         if kind == 'direct':
             unsupported(coord, 'parenthesized aggregate initialization of a new object is not implemented')
         from pcc.frontends.cpp.classes import trivial_special_members
@@ -231,22 +253,24 @@ def lower_delete(parser, expression, global_only, array, coord):
                 raise CppDiagnostic('cpp.unsupported.destructor-subobjects',
                                     'implicit member destruction requires special-member synthesis', coord)
             if destructor is not None:
-                from pcc.frontends.cpp.destructors import (
-                    check_usable, request_body, require_direct_cleanup_effects,
-                )
+                from pcc.frontends.cpp.destructors import check_usable, request_body
+                from pcc.frontends.cpp.exceptions import declare_nonthrowing
                 check_usable(parser.scope, destructor, coord)
                 request_body(parser, destructor, coord)
-                require_direct_cleanup_effects(destructor, coord)
+                declare_nonthrowing(parser, destructor)
                 this = _cast(parser, c_ast.ID(name, coord), PointerType(element), coord)
                 body.append(c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([this], coord), coord))
-    void_pointer = _cast(parser, c_ast.ID(name, coord), PointerType('void'), coord)
+                if not destructor.nonthrowing:
+                    # [expr.delete]/7: the storage is freed also when the destructor throws.
+                    freed = _deallocate(parser, name, size_type, sizeof_type(element, parser.types, coord), None, coord)
+                    region = c_ast.UnwindRegion(freed, True, coord)
+                    body = [region, *body, c_ast.UnwindLeave(region, None, coord)]
     if array:
+        void_pointer = _cast(parser, c_ast.ID(name, coord), PointerType('void'), coord)
         body.append(_call(parser, ALLOCATION_NAMES[('delete', True)], 'void', (PointerType('void'),),
                           [void_pointer], coord))
     else:
-        size = parser._sizeof_result(sizeof_type(element, parser.types, coord), coord).node
-        body.append(_call(parser, ALLOCATION_NAMES[('delete', False)], 'void', (PointerType('void'), size_type),
-                          [void_pointer, size], coord))
+        body.append(_deallocate(parser, name, size_type, sizeof_type(element, parser.types, coord), None, coord))
     items.append(c_ast.If(c_ast.BinaryOp('!=', c_ast.ID(name, coord), c_ast.Constant('int', '0', coord), coord),
                           c_ast.Compound(body, coord), None, coord))
     items.append(c_ast.Cast(c_ast.Typename(None, [], c_ast.TypeDecl(None, [], c_ast.IdentifierType(['void'], coord), coord), coord),

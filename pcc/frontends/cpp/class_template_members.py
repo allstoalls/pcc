@@ -61,8 +61,6 @@ def parse_destructor_signature(parser, owner, virtual=None):
     if parser._accept(';'):
         tokens = None
     else:
-        if owner.scope.internal_linkage:
-            unsupported(name.coord, 'internal-linkage class template definitions require separate ownership')
         tokens = collect_body(parser)
     record = MethodPattern(owner, symbol, (), (), parameter_scope, tokens)
     symbol.member_pattern = record
@@ -163,6 +161,7 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
         from pcc.frontends.cpp.class_templates import unsupported as unsupported_class_template
         unsupported_class_template(name.coord, 'only self-reference copy-assignment declarations are implemented')
     const = parser._accept('const') is not None
+    parser._inert_attributes()
     if constructor and const:
         raise CppDiagnostic('cpp.constructor-cv', 'constructors cannot have cv-qualifiers', name.coord)
     from pcc.frontends.cpp.virtual_functions import parse_member_specifiers
@@ -217,8 +216,6 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
     if parser._accept(';'):
         tokens = None
     else:
-        if owner.scope.internal_linkage:
-            unsupported(name.coord, 'internal-linkage class template definitions require separate ownership')
         tokens = collect_definition(parser, owner.injected) if constructor else collect_body(parser)
     record = MethodPattern(owner, symbol, tuple(params), tuple(parameter_symbols), parameter_scope, tokens)
     symbol.member_pattern = record
@@ -372,8 +369,11 @@ def declare_instances(parser, owner, definition, arguments):
 
 
 
-def has_tu_local_type(types, *, closure_only=False):
-    """Inspect type identity only, never instantiate a specialization's layout."""
+def has_tu_local_type(types, *, unnamed_namespaces=True):
+    """Inspect type identity only, never instantiate a specialization's layout.
+
+    Without `unnamed_namespaces`, only types that have no unique name in the unit count.
+    """
     from pcc.frontends.cpp.templates import IntegralArgument
     from pcc.frontends.cpp.types import ArrayType, FunctionType
     pending, seen = list(types), set()
@@ -385,16 +385,12 @@ def has_tu_local_type(types, *, closure_only=False):
         if id(dtype) in seen:
             continue
         seen.add(id(dtype))
-        if closure_only:
-            if (getattr(dtype, 'closure_outer_scope', None) is not None
-                    or getattr(dtype, 'closure_policy_local', False)):
-                return True
-        else:
-            if getattr(dtype, 'internal_linkage', False):
-                return True
-            scope = getattr(dtype, 'declaration_scope', None)
-            if scope is not None and scope.kind not in ('namespace', 'class'):
-                return True
+        if getattr(dtype, 'internal_linkage', False) and unnamed_namespaces:
+            return True
+        scope = getattr(dtype, 'declaration_scope', None)
+        if (scope is not None and scope.kind not in ('namespace', 'class')
+                and getattr(dtype, 'closure', None) is None):
+            return True
         if isinstance(dtype, PointerType):
             pending.append(dtype.pointee)
         elif isinstance(dtype, ReferenceType):
@@ -418,11 +414,14 @@ def request_body(parser, symbol, coord, *, table_use=False):
     context = getattr(symbol, 'class_template_instance', None)
     if context is None or (parser.unevaluated_depth and not table_use):
         return
+    if parser.constant_manifest and symbol.constant_body is not None:
+        return  # The call is evaluated, and nothing emits it.
     from pcc.frontends.cpp.retained_class_templates import DeferredMember
     if isinstance(context, DeferredMember):
         context.request(parser, coord)
         return
-    if has_tu_local_type(context.arguments + (symbol.dtype,) + symbol.parameters):
+    if has_tu_local_type(context.arguments + (symbol.dtype,) + symbol.parameters,
+                         unnamed_namespaces=not symbol.internal_linkage):
         unsupported(coord, 'TU-local nominal arguments/signatures require local specialization identity and linkage')
     if context.record.body is None:
         raise CppDiagnostic('cpp.template-definition', 'selected class template member has no available definition', coord)
@@ -444,7 +443,7 @@ def instantiate_body(parser, context):
     from copy import deepcopy
     from pcc.frontends.c.ast import c_ast
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.constructors import lower_member_initializers, finish_construction_body
+    from pcc.frontends.cpp.constructors import lower_member_initializers
     from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
     record, symbol = context.record, context.symbol
     fields = ('return_type', 'member_function', 'this_symbol', 'current_function', 'scope',
@@ -466,7 +465,6 @@ def instantiate_body(parser, context):
     # Replay is a separate function, never part of a requesting function's
     # lifetime stack. Local class/reference/array Patterns remain rejected.
     parser.lifetimes = AutomaticLifetimes()
-    construction_calls = selected_destructors = None
     try:
         stores = []
         if getattr(symbol, 'constructor', False):
@@ -475,17 +473,12 @@ def instantiate_body(parser, context):
                 None if expression is None else parser._instantiate_expression(expression, context.arguments, environment)
                 for member, expression in record.initializers.items()
             }
-            # The same closed-construction owner as bind_constructor_body:
-            # subobjects needing destruction require a finite proven body.
             from pcc.frontends.cpp.destructors import member_destructors
             definition = symbol.class_owner.definition
-            selected_destructors = member_destructors(definition, parser.scope)
-            if selected_destructors and definition.destructor is None:
+            if member_destructors(definition, parser.scope) and definition.destructor is None:
                 raise CppDiagnostic('cpp.unsupported.destructor-subobjects',
                                     'member construction requires a declared enclosing destructor', symbol.coord)
-            construction_calls = {}
-            stores = lower_member_initializers(parser, definition, context.this, initializers,
-                                               construction_calls=construction_calls)
+            stores = lower_member_initializers(parser, definition, context.this, initializers)
         if getattr(symbol, 'destructor', False):
             from pcc.frontends.cpp.destructors import complete_body
             body = complete_body(
@@ -495,18 +488,17 @@ def instantiate_body(parser, context):
             )
         else:
             body = parser._instantiate_statement(record.body, context.arguments, environment)
-        body.block_items = stores + body.block_items
+        body.block_items = list(symbol.parameter_objects) + stores + body.block_items
     finally:
         parser.class_template_instance = previous
         for field, value in saved.items():
             setattr(parser, field, value)
     declaration = deepcopy(context.declaration)
-    declaration.definition_linkage = 'external_odr'
+    if not symbol.internal_linkage:
+        declaration.definition_linkage = 'external_odr'
     symbol.defined = True
-    from pcc.frontends.cpp.construction_state import record_instance_body
-    record_instance_body(parser, symbol, body, context.this, context.parameter_symbols, construction_calls)
-    if getattr(symbol, 'constructor', False):
-        finish_construction_body(parser, symbol, body, construction_calls, selected_destructors, symbol.coord)
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
+    declare_nonthrowing(parser, symbol)
     return c_ast.FuncDef(declaration, None, body, symbol.coord)
 
 

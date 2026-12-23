@@ -59,12 +59,30 @@ def has_weak_data_linkage(prefix: str) -> bool:
                for word in prefix.split())
 
 
+def _checked_external_odr_thread_data(global_) -> bool:
+    """A thread-local variable that several units define, which code can write.
+
+    Each definition holds the same initial value, and every reference binds to
+    the definition that the linker keeps. The threads never share the object.
+    """
+    linkage = [word for word in global_.ir_prefix.split() if not word.startswith("thread_local")]
+    if global_.tls_model != "default" or linkage != ["weak_odr"] or global_.is_internal:
+        raise BackendUnavailable("unsupported weak TLS definition: " + global_.name)
+    init = global_.initializer
+    if not init or any(word in init for word in ("undef", "poison", "@")):
+        raise BackendUnavailable(
+            "weak TLS data requires a complete initializer without addresses: " + global_.name)
+    return True
+
+
 def checked_external_odr_data(global_, target_triple: str) -> bool:
-    """Only constant ODR storage with a complete initializer, not general weak data."""
+    """Constant or thread-local ODR storage with a complete initializer, not general weak data."""
     if not has_weak_data_linkage(global_.ir_prefix):
         return False
     if not supports_external_odr_data_definitions(target_triple):
         raise BackendUnavailable("external_odr data definitions unavailable for target: " + target_triple)
+    if global_.tls_model:
+        return _checked_external_odr_thread_data(global_)
     if (global_.ir_prefix != "weak_odr" or global_.is_internal or
             not global_.is_constant or global_.tls_model or not (
                 global_.type.is_array or global_.type.is_struct or

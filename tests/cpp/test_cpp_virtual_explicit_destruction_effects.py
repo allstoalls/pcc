@@ -3,7 +3,6 @@ import struct
 
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.owned_execution import (
     Execution, assert_exact, compile_host_cpp, run_executable, write_host_executable,
 )
@@ -19,6 +18,15 @@ SUFFIX = (
 EXPECTED = Execution(42, struct.pack("<i", 42), b"")
 
 
+def assert_both(tmp_path, units):
+    """Both compilers build the program and it does what the standard says."""
+    reference = compile_reference_with_new(units, tmp_path / "reference")
+    binary = tmp_path / "owned"
+    write_host_executable(compile_host_cpp(units), binary)
+    assert_exact(run_executable(reference), EXPECTED)
+    assert_exact(run_executable(binary), EXPECTED)
+
+
 def source_for(base_body, exception_specification=""):
     return (PREFIX + "void mark(int*p){*p=*p*10+2;}"
             "struct Base{Base(int*p):total(p){} int* total; virtual ~Base()"
@@ -27,7 +35,7 @@ def source_for(base_body, exception_specification=""):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
-def test_virtual_explicit_closed_destructor_executes_final_overrider(tmp_path):
+def test_virtual_explicit_destructor_executes_final_overrider(tmp_path):
     units = (("closed.cpp", source_for("*total=*total*10+2;")),)
     binary = tmp_path / "owned"
     write_host_executable(compile_host_cpp(units), binary)
@@ -38,7 +46,7 @@ def test_virtual_explicit_closed_destructor_executes_final_overrider(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
-def test_virtual_explicit_helper_needs_no_effect_proof_for_nonthrowing_d1(tmp_path):
+def test_virtual_explicit_destructor_with_an_external_call_executes(tmp_path):
     units = (("helper.cpp", source_for("mark(total);")),)
     reference = compile_reference_with_new(units, tmp_path / "reference")
     binary = tmp_path / "owned"
@@ -47,11 +55,10 @@ def test_virtual_explicit_helper_needs_no_effect_proof_for_nonthrowing_d1(tmp_pa
     assert_exact(run_executable(binary), EXPECTED)
 
 
-def test_potentially_throwing_open_virtual_helper_remains_gated():
-    units = (("helper.cpp", source_for("mark(total);", "noexcept(false)")),)
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp(units)
-    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
+@pytest.mark.integration
+def test_potentially_throwing_virtual_destructor_with_an_unknown_call_executes(tmp_path):
+    source = source_for("mark(total);", "noexcept(false)")
+    assert_both(tmp_path, (("helper.cpp", source),))
 
 
 def source_for_internal_helper(specifier, effect, exception_specification=""):
@@ -68,10 +75,7 @@ def source_for_internal_helper(specifier, effect, exception_specification=""):
 @pytest.mark.parametrize("specifier", ("", "virtual"))
 @pytest.mark.parametrize("exception_specification", ("", "noexcept(false)"))
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
-def test_explicit_destructor_executes_proved_internal_leaf_call(tmp_path, specifier, exception_specification):
-    # The virtual case names a final destructor, so no unknown override can
-    # acquire the static owner's proof. Nonvirtual destruction is already a
-    # direct D1. The helper is a bound TU-local definition in both cases.
+def test_explicit_destructor_executes_an_internal_leaf_call(tmp_path, specifier, exception_specification):
     source = source_for_internal_helper(
         specifier, "static inline void mark(int*p){*p=42;}", exception_specification)
     if specifier:
@@ -96,7 +100,7 @@ INTERNAL_HELPERS = (
 @pytest.mark.parametrize(("specifier", "effect", "extra"), INTERNAL_HELPERS)
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_explicit_destructor_allows_external_callees_and_open_overrides(tmp_path, specifier, effect, extra):
-    units = (("unproved.cpp", source_for_internal_helper(specifier, effect)),) + extra
+    units = (("internal.cpp", source_for_internal_helper(specifier, effect)),) + extra
     binary = tmp_path / "owned"
     write_host_executable(compile_host_cpp(units), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
@@ -104,12 +108,10 @@ def test_nonthrowing_explicit_destructor_allows_external_callees_and_open_overri
     assert_exact(run_executable(reference), EXPECTED)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize(("specifier", "effect", "extra"), INTERNAL_HELPERS)
-def test_potentially_throwing_explicit_destructor_keeps_unproved_callees_gated(specifier, effect, extra):
-    units = (("unproved.cpp", source_for_internal_helper(specifier, effect, "noexcept(false)")),) + extra
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp(units)
-    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
+def test_potentially_throwing_explicit_destructor_with_unknown_callees_executes(tmp_path, specifier, effect, extra):
+    assert_both(tmp_path, (("unknown.cpp", source_for_internal_helper(specifier, effect, "noexcept(false)")),) + extra)
 
 
 def late_member_header(exception_specification=""):
@@ -130,8 +132,7 @@ def late_member_source(member_body, exception_specification=""):
 @pytest.mark.parametrize("exception_specification", ("", "noexcept(false)"))
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_late_nonvirtual_member_leaf_effect_has_a_real_definition(tmp_path, exception_specification):
-    # Both the destructor definition and its call precede the helper
-    # definition. Admission depends on its exact bound TU identity.
+    # Both the destructor definition and its call precede the helper definition.
     source = late_member_source("void O::cleanup(){*out=42;}", exception_specification)
     units = (("late-member.cpp", source),)
     reference = compile_reference_with_new(units, tmp_path / "reference")
@@ -151,7 +152,7 @@ LATE_MEMBERS = (
 @pytest.mark.parametrize("body,extra", LATE_MEMBERS)
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_d1_member_effects_can_resolve_across_translation_units(tmp_path, body, extra):
-    units = (("no-proof.cpp", late_member_source(body)), ("extra.cpp", extra))
+    units = (("destructor.cpp", late_member_source(body)), ("extra.cpp", extra))
     binary = tmp_path / "owned"
     write_host_executable(compile_host_cpp(units), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
@@ -159,12 +160,11 @@ def test_nonthrowing_d1_member_effects_can_resolve_across_translation_units(tmp_
     assert_exact(run_executable(reference), EXPECTED)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("body,extra", LATE_MEMBERS)
-def test_potentially_throwing_pending_member_effects_never_leave_tu_unproved(body, extra):
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp((("no-proof.cpp", late_member_source(body, "noexcept(false)")),))
-    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
-    assert "bound direct member effect graph" in error.value.message
+def test_potentially_throwing_member_effects_can_resolve_across_translation_units(tmp_path, body, extra):
+    extra = extra.replace(late_member_header(), late_member_header("noexcept(false)"))
+    assert_both(tmp_path, (("destructor.cpp", late_member_source(body, "noexcept(false)")), ("extra.cpp", extra)))
 
 
 def recursive_member_header(exception_specification=""):
@@ -211,7 +211,7 @@ RECURSIVE_MEMBERS = (
 @pytest.mark.parametrize("members,extra", RECURSIVE_MEMBERS)
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_nonthrowing_recursive_member_component_can_resolve_outgoing_edges(tmp_path, members, extra):
-    units = (("unproved-recursion.cpp", recursive_member_source(members)), ("extra.cpp", extra))
+    units = (("recursion.cpp", recursive_member_source(members)), ("extra.cpp", extra))
     binary = tmp_path / "owned"
     write_host_executable(compile_host_cpp(units), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
@@ -219,11 +219,11 @@ def test_nonthrowing_recursive_member_component_can_resolve_outgoing_edges(tmp_p
     assert_exact(run_executable(reference), EXPECTED)
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("members,extra", RECURSIVE_MEMBERS)
-def test_potentially_throwing_recursive_member_component_keeps_unknown_edges_gated(members, extra):
-    with pytest.raises(CppDiagnostic) as error:
-        compile_host_cpp((("unproved-recursion.cpp", recursive_member_source(members, "noexcept(false)")),))
-    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
+def test_potentially_throwing_recursive_members_can_resolve_outgoing_edges(tmp_path, members, extra):
+    extra = extra.replace(recursive_member_header(), recursive_member_header("noexcept(false)"))
+    assert_both(tmp_path, (("recursion.cpp", recursive_member_source(members, "noexcept(false)")), ("extra.cpp", extra)))
 
 
 @pytest.mark.integration

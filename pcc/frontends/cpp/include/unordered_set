@@ -1,0 +1,119 @@
+/* C++17 [unord.set]. __pcc_hash_table.h describes the table.
+ *
+ * There is no allocator parameter. emplace, node handles, the bucket
+ * interface, max_load_factor(float) and unordered_multiset are not provided.
+ */
+#ifndef _PCC_CXX_UNORDERED_SET
+#define _PCC_CXX_UNORDERED_SET
+
+#pragma GCC system_header
+
+#include <functional>
+#include "__pcc_hash_table.h"
+
+namespace std {
+inline namespace __pcc {
+
+template<class _Kp> struct __set_key {
+    static const _Kp &__key(const _Kp &__v) { return __v; }
+};
+
+template<class _Kp, class _Hash = hash<_Kp>, class _Equal = equal_to<_Kp> >
+class unordered_set {
+    __hash_table<_Kp, _Kp, __set_key<_Kp>, _Hash, _Equal> __table;
+public:
+    typedef _Kp key_type;
+    typedef _Kp value_type;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef _Hash hasher;
+    typedef _Equal key_equal;
+    typedef const _Kp &reference;
+    typedef const _Kp &const_reference;
+    typedef __hash_const_iterator<_Kp> iterator;
+    typedef __hash_const_iterator<_Kp> const_iterator;
+
+    unordered_set() : __table(0, _Hash(), _Equal()) {}
+    explicit unordered_set(size_type __n) : __table(__n, _Hash(), _Equal()) {}
+    unordered_set(size_type __n, const _Hash &__h) : __table(__n, __h, _Equal()) {}
+    unordered_set(size_type __n, const _Hash &__h, const _Equal &__e) : __table(__n, __h, __e) {}
+    unordered_set(initializer_list<_Kp> __list) : __table(__list.size(), _Hash(), _Equal()) { insert(__list); }
+    template<class _Ip> unordered_set(_Ip __from, _Ip __to) : __table(0, _Hash(), _Equal()) { insert(__from, __to); }
+    unordered_set(const unordered_set &__other) : __table(__other.__table) {}
+    unordered_set(unordered_set &&__other) : __table(static_cast<unordered_set &&>(__other).__table) {}
+    unordered_set &operator=(const unordered_set &__other) {
+        __table.__assign(__other.__table);
+        return *this;
+    }
+    unordered_set &operator=(unordered_set &&__other) {
+        __table.__move(__other.__table);
+        return *this;
+    }
+
+    iterator begin() const noexcept { return iterator(__table.__first); }
+    iterator end() const noexcept { return iterator(); }
+    iterator cbegin() const noexcept { return iterator(__table.__first); }
+    iterator cend() const noexcept { return iterator(); }
+    bool empty() const noexcept { return !__table.__size; }
+    size_type size() const noexcept { return __table.__size; }
+
+    pair<iterator, bool> insert(const _Kp &__v) {
+        bool __inserted;
+        iterator __at(__table.__insert(__v, __inserted));
+        return pair<iterator, bool>(__at, __inserted);
+    }
+    void insert(initializer_list<_Kp> __list) { insert(__list.begin(), __list.end()); }
+    template<class _Ip> void insert(_Ip __from, _Ip __to) {
+        bool __inserted;
+        for (; __from != __to; ++__from)
+            __table.__insert(*__from, __inserted);
+    }
+    iterator erase(iterator __at) { return iterator(__table.__erase(__at.__get())); }
+    size_type erase(const _Kp &__key) {
+        __hash_node<_Kp> *__n = __table.__find(__key);
+        if (!__n)
+            return 0;
+        __table.__erase(__n);
+        return 1;
+    }
+    void clear() noexcept { __table.__clear(); }
+    void swap(unordered_set &__other) {
+        unordered_set __old(static_cast<unordered_set &&>(__other));
+        __other.__table.__move(__table);
+        __table.__move(__old.__table);
+    }
+
+    iterator find(const _Kp &__key) const { return iterator(__table.__find(__key)); }
+    size_type count(const _Kp &__key) const { return __table.__find(__key) ? 1 : 0; }
+
+    size_type bucket_count() const noexcept { return __table.__count; }
+    float load_factor() const noexcept {
+        return __table.__count ? static_cast<float>(__table.__size) / static_cast<float>(__table.__count) : 0.0f;
+    }
+    float max_load_factor() const noexcept { return 1.0f; }
+    void rehash(size_type __n) { __table.__rehash(__n); }
+    void reserve(size_type __n) { __table.__rehash(__n); }
+    hasher hash_function() const { return __table.__hash; }
+    key_equal key_eq() const { return __table.__equal; }
+};
+
+template<class _Kp, class _Hash, class _Equal>
+bool operator==(const unordered_set<_Kp, _Hash, _Equal> &__x, const unordered_set<_Kp, _Hash, _Equal> &__y) {
+    if (__x.size() != __y.size())
+        return false;
+    for (const _Kp &__key : __x)
+        if (!__y.count(__key))
+            return false;
+    return true;
+}
+template<class _Kp, class _Hash, class _Equal>
+bool operator!=(const unordered_set<_Kp, _Hash, _Equal> &__x, const unordered_set<_Kp, _Hash, _Equal> &__y) {
+    return !(__x == __y);
+}
+template<class _Kp, class _Hash, class _Equal>
+void swap(unordered_set<_Kp, _Hash, _Equal> &__x, unordered_set<_Kp, _Hash, _Equal> &__y) { __x.swap(__y); }
+
+}
+}
+
+#endif

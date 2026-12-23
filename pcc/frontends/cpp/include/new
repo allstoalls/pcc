@@ -3,8 +3,7 @@
 // defaulted, reference, constexpr and inline requirements are not rewritten
 // into weaker declarations merely to make this header parse. Unsupported
 // forms must remain frontend diagnostics until their semantics are supplied.
-// Allocation exception objects can be constructed and copied. Propagating
-// exceptions and target interference constants remain separate capabilities.
+// Target interference constants remain a separate capability.
 #ifndef _PCC_CXX_NEW
 #define _PCC_CXX_NEW
 #include <exception>

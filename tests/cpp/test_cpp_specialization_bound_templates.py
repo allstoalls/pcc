@@ -97,9 +97,6 @@ INVALID = (
 )
 # Valid C++17 that must stay diagnosed, never miscompiled.
 GAPS = (
-    ('unproven-noexcept',
-     'int g(int);template<class T> inline T f(T x) noexcept{return g(x);}int h(){return f(1);}',
-     'cpp.unsupported.exceptions'),
 )
 
 

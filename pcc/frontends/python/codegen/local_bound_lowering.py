@@ -35,7 +35,7 @@ from pcc.frontends.python.codegen.definite_assignment import bound_load_facts, d
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
-from pcc.frontends.python.codegen.hoist_boxing import CELL_UNBOUND, function_local_bindings
+from pcc.frontends.python.codegen.hoist_boxing import CELL_READ, CELL_UNBOUND, function_local_bindings
 
 _I1 = ir.IntType(1)
 
@@ -114,12 +114,65 @@ def module_locals_are_globals(host):
     its prepared namespace is distinct. Nested functions keep their own
     snapshot and binding rules.
     """
+    lambda_scope = getattr(host, "_lambda_locals_scope", None)
+    if lambda_scope is not None and lambda_scope[0] is host.current_function:
+        return False
     return (
         host.current_func_def is None and host.current_class is None
         and getattr(host, "_class_body_scope", None) is None
         and getattr(host, "_class_namespace_context", None) is None
         and not host._generator_ctx_stack
     )
+
+
+def _captured_name_storage(host, root, names) -> dict[str, bool]:
+    """Whether each captured name of one function or lambda holds a cell.
+
+    A read of a cell carries its own marker, and a ``nonlocal`` name always
+    has one. A name the body only passes on to another function says nothing
+    about its storage, and stays out of the answer.
+    """
+    storage: dict[str, bool] = {}
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if isinstance(node, Nonlocal):
+            for name in node.names:
+                storage[name] = True
+            continue
+        if isinstance(node, Name):
+            if node.ident in names:
+                storage.setdefault(node.ident, False)
+            continue
+        if isinstance(node, Call) and isinstance(node.func, Name):
+            if node.func.ident == CELL_READ:
+                storage[node.args[1].value] = True
+                continue
+            if host._hoisted_capture_params.get(node.func.ident):
+                pending.extend(argument for argument in node.args if not isinstance(argument, Name))
+                continue
+        for field in _dataclass_field_names(node):
+            if field not in ("span", "ty", "annotation", "return_ty"):
+                pending.append(_dataclass_field_value(node, field, None))
+    return storage
+
+
+def _exception_handler_names(body) -> set[str]:
+    """Names the ``except ... as name`` clauses of one function body bind."""
+    names: set[str] = set()
+    pending = list(body)
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, (FuncDef, ClassDef)):
+            continue
+        if isinstance(statement, ExceptHandler) and statement.name:
+            names.add(statement.name)
+        for field in ("body", "else_body", "finally_body", "handlers"):
+            pending.extend(getattr(statement, field, ()))
+    return names
 
 
 def snapshot_local_bindings(host):
@@ -129,10 +182,16 @@ def snapshot_local_bindings(host):
     A frame we cannot describe completely retains the deferred diagnostic.
     """
     fd = host.current_func_def
+    lambda_scope = getattr(host, "_lambda_locals_scope", None)
+    if lambda_scope is not None and lambda_scope[0] is host.current_function:
+        _adapter, params, captured, body = lambda_scope
+        storage = _captured_name_storage(host, body, captured)
+        if any(name not in storage or name not in host.env for name in captured):
+            return None
+        return [(name, False) for name in params] + [(name, storage[name]) for name in captured]
     if (fd is None or host._freestanding_module or host._runtime_port_module
             or host._module_has_c_abi_export or host._generator_ctx_stack
-            or getattr(host, "_class_namespace_context", None) is not None
-            or host._hoisted_capture_params.get(fd.name)):
+            or getattr(host, "_class_namespace_context", None) is not None):
         return None
     owner = fd.name
     if host.current_class is not None:
@@ -147,11 +206,31 @@ def snapshot_local_bindings(host):
             if (isinstance(element, Call) and isinstance(element.func, Name)
                     and element.func.ident == CELL_UNBOUND):
                 cells.add(statement.targets[0].ident)
-    names = function_local_bindings(fd)
+    # A frame lists its own names before the ones it captures.
+    captured = host._hoisted_capture_params.get(fd.name) or ()
+    # ``*args`` and ``**kwargs`` follow every named parameter in a frame.
+    collected = [arg.name for arg in fd.args if arg.name and arg.kind in ("*args", "**kwargs")]
+    named = [arg.name for arg in fd.args if arg.name and arg.name not in collected]
+    local_names = function_local_bindings(fd)
+    names = [name for name in named + collected if name in local_names]
+    names.extend(name for name in local_names if name not in names)
+    names = [name for name in names if name not in captured]
+    names.extend(captured)
+    storage = _captured_name_storage(host, fd.body, captured) if captured else {}
+    for name in captured:
+        if name not in storage:
+            return None
+        if storage[name]:
+            cells.add(name)
+    handler_names = _exception_handler_names(fd.body)
     bindings = []
     for name in names:
         entry = host.env.get(name)
-        if (entry is None or local_bound_flag(host, name) is None
+        if entry is None and name in handler_names and name not in _collect_local_metadata_names(host, fd):
+            # ``except E as name`` binds inside its handler only, and no
+            # handler that binds it encloses this call.
+            continue
+        if (entry is None or (local_bound_flag(host, name) is None and name not in captured)
                 or host._cpy_env_flags.get(name, False) or isinstance(entry[2], RawPointerType)):
             return None
         bindings.append((name, name in cells))

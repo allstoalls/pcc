@@ -3,9 +3,30 @@
 N4659 [class.mem], [class.mfct], [class.dtor], [basic.def.odr]. Constructor
 initialization is owned separately; ordinary complete-object destructors share
 this token/ODR owner but retain their own body/return rules. Local static/TLS
-guards and exception unwinding remain boundaries. No source token is rewritten.
+guards remain boundaries. No source token is rewritten.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+
+
+def static_definitions(owner):
+    """Whether the functions that the class `owner` defines are static in this unit.
+
+    They are if the class is in an unnamed namespace, or has a template argument
+    from one. The class of a lambda-expression has a name that is unique in the
+    unit. Another local class has none, so its functions stay a gap.
+    """
+    if owner.closure is not None:
+        return True
+    scope = owner.declaration_scope
+    while scope is not None and scope.kind == 'class':
+        scope = scope.parent
+    return owner.internal_linkage and (scope is None or scope.kind == 'namespace')
+
+
+def own_definition(symbol):
+    """Give a member function that its class defines the linkage of that definition."""
+    if not symbol.static_definition and not static_definitions(symbol.class_owner):
+        symbol.definition_linkage = 'external_odr'
 
 
 class DeferredMethod:

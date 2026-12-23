@@ -4,12 +4,14 @@
 // The function objects for comparisons, logical and arithmetic operations
 // ([comparisons], [logical.operations], [arithmetic.operations]) of a named
 // type, and the pointer and basic integer forms of [unord.hash].
-// Transparent comparisons, non-integer/non-pointer hashes, function, bind
-// and reference_wrapper are not implemented here.
+// __pcc_function.h defines function. Transparent comparisons, bind, reference
+// wrappers and the hashes of other types are not implemented here.
 
 #pragma GCC system_header
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include "__pcc_function.h"
 
 namespace std {
 

@@ -7,7 +7,7 @@ definition or extension state.
 
 Owned surface (stable C ABI names):
 
-  PyModule_NewObject, PyModule_GetName, PyModule_GetDict, PyModule_AddObject, PyModule_AddObjectRef, PyModule_Add,
+  PyModule_NewObject, PyModule_GetName, PyModule_GetDict, PyModule_AddObject, PyModule_AddObjectRef, PyModule_Add, PyModule_AddType,
   PyModule_AddIntConstant, PyModule_AddStringConstant
 
 Constants (inlined per the pcc-Python runtime-module contract):
@@ -16,19 +16,22 @@ Constants (inlined per the pcc-Python runtime-module contract):
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
     define_global_i32,
     global_addr,
     global_load_ptr,
+    load_i8,
     load_ptr,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
     store_ptr,
 )
 
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -38,6 +41,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
 PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
@@ -121,7 +125,7 @@ def PyModule_AddObject(module, name, value) -> int:
     if ptr_is_null(module) or ptr_is_null(name) or ptr_is_null(value):
         _runtime_error(cstr("invalid PyModule_AddObject call"))
         return -1
-    rc = py_obj_setattr(module, name, value)
+    rc = py_obj_setattr(module, name, pcc_capi_type_to_value(value))
     if rc != 0:
         return -1
     py_decref(value)
@@ -149,6 +153,20 @@ def PyModule_Add(module, name, value) -> int:
     if not ptr_is_null(value):
         py_decref(value)
     return rc
+
+
+@c_abi_typed_export("PyModule_AddType", "i32", ("ptr", "ptr"))
+def PyModule_AddType(module, type_obj) -> int:
+    if PyType_Ready(type_obj) < 0:
+        return -1
+    # The last dotted part of tp_name.
+    name = load_ptr(type_obj, 32)
+    at: int = 0
+    while load_i8(load_ptr(type_obj, 32), at) != 0:
+        at += 1
+        if load_i8(load_ptr(type_obj, 32), at - 1) == 46:  # '.'
+            name = ptr_add(load_ptr(type_obj, 32), at)
+    return PyModule_AddObjectRef(module, name, type_obj)
 
 
 @c_abi_typed_export("PyModule_AddIntConstant", "i32", ("ptr", "ptr", "i64"))

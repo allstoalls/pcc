@@ -13,6 +13,7 @@ from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i64,
     atomic_store_i64,
+    cstr,
     define_global_ptr_null,
     frame_address,
     global_addr,
@@ -33,6 +34,9 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_refcount_forget = extern("pcc_refcount_forget", (c_ptr,), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+PyModule_GetDict = extern("PyModule_GetDict", (c_ptr,), c_ptr)
 pcc_thread_blocking_enter = extern(
     "pcc_thread_blocking_enter", (c_ptr,), c_int64
 )
@@ -42,9 +46,7 @@ pcc_thread_blocking_leave = extern(
 
 
 define_global_ptr_null("pcc_capi_builtins")
-# The no-libpython datetime capsule is still an explicit link-readiness
-# boundary: PyDateTime_IMPORT is a no-op and the table remains NULL.  The data
-# symbol itself is compiler-generated so production does not need a C owner.
+# PyDateTime_IMPORT fills it for every extension of the program.
 define_global_ptr_null("PyDateTimeAPI")
 
 
@@ -57,13 +59,22 @@ def pcc_py_type_of(obj) -> int:
 
 @c_abi_typed_export("PyEval_GetBuiltins", "ptr", ())
 def PyEval_GetBuiltins():
+    """The builtins module's dictionary, a borrowed reference: the module
+    cache keeps the module as long as the process runs."""
+    module = py_compiled_module_import_by_name(cstr("builtins"))
+    if not ptr_is_null(module):
+        namespace = PyModule_GetDict(module)
+        py_decref(module)
+        return namespace
+    if py_err_occurred() != 0:
+        return null()
+    # A program that contains no builtins module: every program built with an
+    # extension that asks for it does.
     builtins = global_load_ptr("pcc_capi_builtins")
     if ptr_is_null(builtins):
         builtins = py_dict_new()
         if ptr_is_null(builtins):
             return null()
-        # PyEval_GetBuiltins returns a borrowed process-lifetime mapping, as
-        # CPython's interpreter-owned builtins dictionary is.
         global_store_ptr("pcc_capi_builtins", builtins)
     return builtins
 

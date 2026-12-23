@@ -2,7 +2,6 @@
 
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
@@ -74,6 +73,22 @@ int cpp_test_entry() {
     return out.fail() && sink.count == 2 ? 42 : 2;
 }
 """,
+    "implicit-destructor-and-argument-effects": """
+#include <streambuf>
+int calls = 0;
+int next(int n) { ++calls; return n; }
+struct Sink : std::streambuf {
+    int seen;
+    Sink(char *p, int n) { setp(p, p + next(n)); seen = n; setp(p, p + n++); seen = seen * 10 + n; }
+};
+int cpp_test_entry() {
+    char area[4];
+    Sink sink(area, 2);
+    std::streambuf &base = sink;
+    if (calls != 1 || sink.seen != 23) return 1;
+    return base.sputn("abc", 3) == 2 && area[1] == 'b' ? 42 : 2;
+}
+""",
 }
 
 
@@ -89,17 +104,3 @@ def test_owned_streambuf_dispatch(case, tmp_path, monkeypatch):
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_streambuf_dispatch(case, tmp_path):
     assert run_reference_cpp([("dispatch.cpp", CASES[case])], tmp_path) == 42
-
-
-@pytest.mark.parametrize("offset", ["unknown(n)", "n++"])
-def test_direct_base_member_call_keeps_argument_effect_checks(offset):
-    source = """
-#include <streambuf>
-int unknown(int);
-struct Sink : std::streambuf {
-    Sink(char *p, int n) { setp(p, p + OFFSET); }
-};
-""".replace("OFFSET", offset)
-    with pytest.raises(CppDiagnostic) as failure:
-        CppParser().parse(preprocess_cpp(source, target_triple=TARGET))
-    assert failure.value.code == "cpp.unsupported.destructor-subobjects"

@@ -23,7 +23,7 @@ def reject_pending(context, coord, *expressions):
                                 coord if coord is not None else getattr(expression.node, 'coord', None))
 
 
-def seal_projection(tree, has_plans):
+def seal_projection(tree, has_plans, open_temporaries=()):
     """Last defense at the C++ -> C AST boundary, after all template draining.
 
     No rewrite or disappearance: a surviving typed construction action is an
@@ -37,6 +37,9 @@ def seal_projection(tree, has_plans):
         if pending_node(node):
             raise CppDiagnostic('cpp.unsupported.class-result-context',
                                 'unconsumed class result reached C projection', getattr(node, 'coord', None))
+        if node in open_temporaries:
+            raise CppDiagnostic('cpp.unsupported.class-temporaries',
+                                'a class temporary here has no full-expression that destroys it', node.coord)
         if not isinstance(node, c_ast.Node):
             raise CppDiagnostic('cpp.unsupported.cpp-projection',
                                 'non-C node reached the finalized C++ projection', getattr(node, 'coord', None))

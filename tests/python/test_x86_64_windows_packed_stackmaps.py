@@ -236,6 +236,8 @@ def test_worker_selects_packed_maps_only_for_eligible_x86_object_routes(tmp_path
             assert not eval(expression, {"__builtins__": {}}, {**environment, name: blocked})
 
     from pcc.frontends.python import pipeline
+    from pcc.frontends.python.codegen import runtime_abi
+    from pcc.frontends.python.codegen.ownership_lowering import OwnershipLoweringMixin
     from tests.python.test_direct_indexed_worker_validation import _validation_worker
 
     observed = []
@@ -251,6 +253,10 @@ def test_worker_selects_packed_maps_only_for_eligible_x86_object_routes(tmp_path
         return assemble(builder, keep_labels, plans, **kwargs)
 
     with monkeypatch.context() as context:
+        # The text route keeps the frame and answered calls that a direct
+        # record drops. Keep them here too: the object format is compared.
+        context.setattr(OwnershipLoweringMixin, "_gc_frames_unregistered", lambda self: False)
+        context.setattr(runtime_abi, "_DIRECT_ANSWERS", ())
         manifest, result = _validation_worker(tmp_path, context, TARGET, False, False)
         context.setattr(emitter, "render_x86_64_stack_map_section", _forbid_symbolic_maps)
         context.setattr(assembler, "assemble_builder", traced)

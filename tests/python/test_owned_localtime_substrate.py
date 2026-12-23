@@ -218,6 +218,22 @@ def test_time_allocation_failures_report_enomem(allocation):
 
 
 
+def test_a_system_without_a_zone_file_keeps_utc():
+    memory = Memory(None)
+    opened = []
+
+    def missing(path):
+        opened.append(memory.string(path))
+        return -2  # ENOENT
+
+    memory.linux['open_readonly'] = missing
+    with timezone('UTC0'):
+        expected = time.localtime(1710054000)
+    assert memory.convert(1710054000) == (tuple(expected), 'UTC', 0)
+    assert memory.error == 0
+    assert opened == ['/etc/localtime']
+
+
 def test_unowned_timezone_forms_fail_with_explicit_capability_status():
     memory = Memory('/unavailable/owned-time-zone')
     assert memory.convert(0) is None

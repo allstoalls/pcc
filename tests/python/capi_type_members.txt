@@ -1,0 +1,423 @@
+== Base
+ __repr__ typeprobe.Base<3>
+ __str__ str 3
+ __add__ ('nb_add', 'typeprobe.Base<3>', '2')
+ __radd__ ('nb_add', '2', 'typeprobe.Base<3>')
+ __pow__ ('nb_power', 'typeprobe.Base<3>', '2', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Base<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Base<3>', '2')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Base<3>', '2')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Base<3>', '2')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Base<3>', (1,), {'y': 2})
+ __eq__ NotImplemented
+ __lt__ NotImplemented
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ __repr__ typeprobe.Base<3>
+ __str__ str 3
+ __add__ ('nb_add', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ __radd__ ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Base<3>')
+ __pow__ ('nb_power', 'typeprobe.Base<3>', 'typeprobe.Base<4>', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Base<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Base<3>', (1,), {'y': 2})
+ __eq__ False
+ __lt__ ('lt', 'typeprobe.Base<3>', 'typeprobe.Base<4>')
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ type repr typeprobe.Base<3>
+ type add ('nb_add', 'typeprobe.Base<3>', '4')
+ type method ('method', 'typeprobe.Base<3>', (1,))
+ type make ('class', 'typeprobe.Base', (1,))
+ type plain ('static', (1,))
+ type new str 5
+ type doc the base
+ type wrong TypeError: descriptor '__add__' requires a 'typeprobe.Base' object but received a 'int'
+ type wrong method TypeError: descriptor 'method' for 'typeprobe.Base' objects doesn't apply to a 'int' object
+ type name ('Base', 'Base', 'typeprobe')
+ type base (<class 'object'>, (<class 'object'>,), (<class 'typeprobe.Base'>, <class 'object'>))
+ type mro [<class 'typeprobe.Base'>, <class 'object'>]
+ type subclasses ['Both', 'Child', 'Derived', 'Iterates', 'Partial']
+ type missing AttributeError: type object 'typeprobe.Base' has no attribute 'nothing'
+ type set TypeError: cannot set 'extra_name' attribute of immutable type 'typeprobe.Base'
+ type del TypeError: cannot set 'method' attribute of immutable type 'typeprobe.Base'
+ type getattr fallback
+ type hasattr [True, True, True, True, True, True, False, True, False]
+== Child
+ __repr__ typeprobe.Child<3>
+ __str__ str 3
+ __add__ ('nb_add', 'typeprobe.Child<3>', '2')
+ __radd__ ('nb_add', '2', 'typeprobe.Child<3>')
+ __pow__ ('nb_power', 'typeprobe.Child<3>', '2', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Child<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Child<3>', '2')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Child<3>', '2')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Child<3>', '2')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Child<3>', (1,), {'y': 2})
+ __eq__ NotImplemented
+ __lt__ NotImplemented
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ __repr__ typeprobe.Child<3>
+ __str__ str 3
+ __add__ ('nb_add', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ __radd__ ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Child<3>')
+ __pow__ ('nb_power', 'typeprobe.Child<3>', 'typeprobe.Base<4>', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Child<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Child<3>', (1,), {'y': 2})
+ __eq__ False
+ __lt__ ('lt', 'typeprobe.Child<3>', 'typeprobe.Base<4>')
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ type repr typeprobe.Child<3>
+ type add ('nb_add', 'typeprobe.Child<3>', '4')
+ type method ('method', 'typeprobe.Child<3>', (1,))
+ type make ('class', 'typeprobe.Child', (1,))
+ type plain ('static', (1,))
+ type new str 5
+ type doc None
+ type wrong TypeError: descriptor '__add__' requires a 'typeprobe.Base' object but received a 'int'
+ type wrong method TypeError: descriptor 'method' for 'typeprobe.Base' objects doesn't apply to a 'int' object
+ type name ('Child', 'Child', 'typeprobe')
+ type base (<class 'typeprobe.Base'>, (<class 'typeprobe.Base'>,), (<class 'typeprobe.Child'>, <class 'typeprobe.Base'>, <class 'object'>))
+ type mro [<class 'typeprobe.Child'>, <class 'typeprobe.Base'>, <class 'object'>]
+ type subclasses ['Front', 'Mixed']
+ type missing AttributeError: type object 'typeprobe.Child' has no attribute 'nothing'
+ type set TypeError: cannot set 'extra_name' attribute of immutable type 'typeprobe.Child'
+ type del TypeError: cannot set 'method' attribute of immutable type 'typeprobe.Child'
+ type getattr fallback
+ type hasattr [True, True, True, True, True, True, False, True, False]
+== Partial
+ __repr__ partial 3
+ __str__ str 3
+ __add__ ('partial add', 'partial 3', '2')
+ __radd__ ('partial add', '2', 'partial 3')
+ __pow__ ('nb_power', 'partial 3', '2', 'None')
+ __neg__ ('nb_negative', 'partial 3')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'partial 3', '2')
+ __floordiv__ ('nb_floor_divide', 'partial 3', '2')
+ __matmul__ ('nb_matrix_multiply', 'partial 3', '2')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'partial 3', (1,), {'y': 2})
+ __eq__ NotImplemented
+ __lt__ NotImplemented
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ __repr__ partial 3
+ __str__ str 3
+ __add__ ('partial add', 'partial 3', 'typeprobe.Base<4>')
+ __radd__ ('partial add', 'typeprobe.Base<4>', 'partial 3')
+ __pow__ ('nb_power', 'partial 3', 'typeprobe.Base<4>', 'None')
+ __neg__ ('nb_negative', 'partial 3')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'partial 3', 'typeprobe.Base<4>')
+ __floordiv__ ('nb_floor_divide', 'partial 3', 'typeprobe.Base<4>')
+ __matmul__ ('nb_matrix_multiply', 'partial 3', 'typeprobe.Base<4>')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'partial 3', (1,), {'y': 2})
+ __eq__ False
+ __lt__ ('lt', 'partial 3', 'typeprobe.Base<4>')
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ type repr partial 3
+ type add ('partial add', 'partial 3', '4')
+ type method partial method
+ type make ('class', 'typeprobe.Partial', (1,))
+ type plain ('static', (1,))
+ type new str 5
+ type doc None
+ type wrong TypeError: descriptor '__add__' requires a 'typeprobe.Partial' object but received a 'int'
+ type wrong method TypeError: descriptor 'method' for 'typeprobe.Partial' objects doesn't apply to a 'int' object
+ type name ('Partial', 'Partial', 'typeprobe')
+ type base (<class 'typeprobe.Base'>, (<class 'typeprobe.Base'>,), (<class 'typeprobe.Partial'>, <class 'typeprobe.Base'>, <class 'object'>))
+ type mro [<class 'typeprobe.Partial'>, <class 'typeprobe.Base'>, <class 'object'>]
+ type subclasses []
+ type missing AttributeError: type object 'typeprobe.Partial' has no attribute 'nothing'
+ type set TypeError: cannot set 'extra_name' attribute of immutable type 'typeprobe.Partial'
+ type del TypeError: cannot set 'method' attribute of immutable type 'typeprobe.Partial'
+ type getattr fallback
+ type hasattr [True, True, True, True, True, True, False, True, False]
+== Both
+ __repr__ typeprobe.Both<3>
+ __str__ str 3
+ __add__ ('nb_add', 'typeprobe.Both<3>', '2')
+ __radd__ ('nb_add', '2', 'typeprobe.Both<3>')
+ __pow__ ('nb_power', 'typeprobe.Both<3>', '2', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Both<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Both<3>', '2')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Both<3>', '2')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Both<3>', '2')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Both<3>', (1,), {'y': 2})
+ __eq__ NotImplemented
+ __lt__ NotImplemented
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ __repr__ typeprobe.Both<3>
+ __str__ str 3
+ __add__ ('nb_add', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ __radd__ ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Both<3>')
+ __pow__ ('nb_power', 'typeprobe.Both<3>', 'typeprobe.Base<4>', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Both<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Both<3>', (1,), {'y': 2})
+ __eq__ False
+ __lt__ ('lt', 'typeprobe.Both<3>', 'typeprobe.Base<4>')
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ type repr typeprobe.Both<3>
+ type add ('nb_add', 'typeprobe.Both<3>', '4')
+ type method ('method', 'typeprobe.Both<3>', (1,))
+ type make ('class', 'typeprobe.Both', (1,))
+ type plain ('static', (1,))
+ type new str 5
+ type doc None
+ type wrong TypeError: descriptor '__add__' requires a 'typeprobe.Base' object but received a 'int'
+ type wrong method TypeError: descriptor 'method' for 'typeprobe.Base' objects doesn't apply to a 'int' object
+ type name ('Both', 'Both', 'typeprobe')
+ type base (<class 'typeprobe.Base'>, (<class 'typeprobe.Base'>, <class 'typeprobe.Mixin'>), (<class 'typeprobe.Both'>, <class 'typeprobe.Base'>, <class 'typeprobe.Mixin'>, <class 'object'>))
+ type mro [<class 'typeprobe.Both'>, <class 'typeprobe.Base'>, <class 'typeprobe.Mixin'>, <class 'object'>]
+ type subclasses []
+ type missing AttributeError: type object 'typeprobe.Both' has no attribute 'nothing'
+ type set TypeError: cannot set 'extra_name' attribute of immutable type 'typeprobe.Both'
+ type del TypeError: cannot set 'method' attribute of immutable type 'typeprobe.Both'
+ type getattr fallback
+ type hasattr [True, True, True, True, True, True, False, True, False]
+== Front
+ __repr__ typeprobe.Front<3>
+ __str__ mixin str
+ __add__ ('nb_add', 'typeprobe.Front<3>', '2')
+ __radd__ ('nb_add', '2', 'typeprobe.Front<3>')
+ __pow__ ('nb_power', 'typeprobe.Front<3>', '2', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Front<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Front<3>', '2')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Front<3>', '2')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Front<3>', '2')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Front<3>', (1,), {'y': 2})
+ __eq__ NotImplemented
+ __lt__ NotImplemented
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ __repr__ typeprobe.Front<3>
+ __str__ mixin str
+ __add__ ('nb_add', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ __radd__ ('nb_add', 'typeprobe.Base<4>', 'typeprobe.Front<3>')
+ __pow__ ('nb_power', 'typeprobe.Front<3>', 'typeprobe.Base<4>', 'None')
+ __neg__ ('nb_negative', 'typeprobe.Front<3>')
+ __bool__ True
+ __int__ 3
+ __float__ 3.5
+ __index__ 3
+ __iadd__ ('nb_inplace_add', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ __floordiv__ ('nb_floor_divide', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ __matmul__ ('nb_matrix_multiply', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ __len__ 3
+ __getitem__ 10
+ __setitem__ None
+ __contains__ True
+ __iter__ [0, 10, 20]
+ __call__ ('tp_call', 'typeprobe.Front<3>', (1,), {'y': 2})
+ __eq__ False
+ __lt__ ('lt', 'typeprobe.Front<3>', 'typeprobe.Base<4>')
+ __getattribute__ 6
+ __setattr__ (None, 8)
+ no args TypeError: expected 1 argument, got 0
+ many args TypeError: expected 0 arguments, got 1
+ type repr typeprobe.Front<3>
+ type add ('nb_add', 'typeprobe.Front<3>', '4')
+ type method mixin method
+ type make ('class', 'typeprobe.Front', (1,))
+ type plain ('static', (1,))
+ type new mixin str
+ type doc None
+ type wrong TypeError: descriptor '__add__' requires a 'typeprobe.Base' object but received a 'int'
+ type wrong method TypeError: descriptor 'method' for 'typeprobe.Mixin' objects doesn't apply to a 'int' object
+ type name ('Front', 'Front', 'typeprobe')
+ type base (<class 'typeprobe.Child'>, (<class 'typeprobe.Mixin'>, <class 'typeprobe.Child'>), (<class 'typeprobe.Front'>, <class 'typeprobe.Mixin'>, <class 'typeprobe.Child'>, <class 'typeprobe.Base'>, <class 'object'>))
+ type mro [<class 'typeprobe.Front'>, <class 'typeprobe.Mixin'>, <class 'typeprobe.Child'>, <class 'typeprobe.Base'>, <class 'object'>]
+ type subclasses []
+ type missing AttributeError: type object 'typeprobe.Front' has no attribute 'nothing'
+ type set TypeError: cannot set 'extra_name' attribute of immutable type 'typeprobe.Front'
+ type del TypeError: cannot set 'method' attribute of immutable type 'typeprobe.Front'
+ type getattr fallback
+ type hasattr [True, True, True, True, True, True, False, True, False]
+== descriptors
+ kind __add__ wrapper_descriptor
+ kind __repr__ wrapper_descriptor
+ kind __new__ builtin_function_or_method
+ kind method method_descriptor
+ kind make classmethod_descriptor
+ kind plain staticmethod
+ kind twice getset_descriptor
+ kind value member_descriptor
+ kind link member_descriptor
+ name ('__add__', 'Base.__add__', <class 'typeprobe.Base'>)
+ doc Return self+value.
+ repr <slot wrapper '__add__' of 'typeprobe.Base' objects>
+ repr method <method 'method' of 'typeprobe.Base' objects>
+ repr getset <attribute 'twice' of 'typeprobe.Base' objects>
+ repr member <member 'value' of 'typeprobe.Base' objects>
+ getset doc twice the value
+ get 8
+ get none True
+ set None
+ member get 4
+ same True
+ inherited True
+ own names ['extra', 'fixed', 'kind', 'link', 'make', 'method', 'plain', 'twice', 'value']
+ own special ['__add__', '__doc__', '__eq__', '__ge__', '__gt__', '__hash__', '__le__', '__lt__', '__ne__', '__radd__', '__repr__']
+ child names ['__doc__']
+== subclass
+ fields ('hi', [3, 'hi'], 3, 6)
+ dict {'note': 'hi', 'seen': [3, 'hi']}
+ vars {'note': 'hi', 'seen': [3, 'hi']}
+ property shown hi
+ build ('built', 6, 2, 3)
+ method ('derived', ('method', 'DDerived<3>', (1,)))
+ repr ('DDerived<3>', 'str 3', 'str 3')
+ len 43
+ add ('add', ('nb_add', 'DDerived<3>', '1'))
+ radd ('radd', 1)
+ sub ('nb_subtract', 'DDerived<3>', '1')
+ item ('item', 'k')
+ call ('call', (1,), {'k': 2})
+ in (True, False)
+ bool False
+ index 11
+ iter [('item', 0), ('item', 1), ('item', 2)]
+ set new (None, 1)
+ del (None, False)
+ del missing AttributeError: 'Derived' object has no attribute 'fresh'
+ missing AttributeError: 'Derived' object has no attribute 'fresh'
+ getattr 5
+ property set AttributeError: property 'shown' of 'Derived' object has no setter
+ isinstance (True, True, False, True)
+ type ('Derived', (<class 'typeprobe.Base'>,), ['Derived', 'Base', 'object'])
+ doc derived
+ module ('__main__', 'Derived')
+ quiet ('name', True, False, True)
+ quiet hash TypeError: unhashable type: 'Quiet'
+ quiet missing AttributeError: other
+ quiet repr DQuiet<4>
+ mixed (('plain', (1,)), ('mixed', 'plain extra'), 2, ('nb_add', 'Mixed<2>', '1'))
+ mixed mro ['Mixed', 'Plain', 'Child', 'Base', 'object']
+ iterates ([7, 8], 'magic value', 4)
+ tag (None, ('wrapped', 1))
+deleting tag
+ del tag (None, False)
+ added ('added', 3)
+ new sub new sub
+ old sub ('nb_subtract', 'DDerived<3>', '1')
+ class set (None, 3, 3)
+ class del AttributeError: type object 'Derived' has no attribute 'unknown'
+ object new TypeError: object.__new__(Derived) is not safe, use typeprobe.Base.__new__()
+ base new TypeError: typeprobe.Base.__new__(typeprobe.Bare): typeprobe.Bare is not a subtype of typeprobe.Base
+ base new child str 3
+ bare new TypeError: object.__new__(typeprobe.Bare) is not safe, use typeprobe.Bare.__new__()
+ object get 3
+ object set (None, 'set')
+ super type ('method', 'DDerived<3>', (2,))
+ super repr Derived<3>
+ super missing AttributeError: 'super' object has no attribute 'unknown'

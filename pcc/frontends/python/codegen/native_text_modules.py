@@ -98,19 +98,16 @@ class NativeTextModulesLoweringMixin:
         self,
         args: tuple[Expr, ...],
         kwargs: tuple[tuple[str, Expr], ...],
+        expr: Expr,
     ) -> Optional[ir.Value]:
-        if kwargs or len(args) != 1:
+        if kwargs or len(args) != 1 or self._has_unpacked_operands(args, kwargs):
             return None
         arg = args[0]
         if isinstance(arg, StrLit):
             return self._emit_str_literal(self._textwrap_dedent_literal_value(arg.value))
-        result = self.builder.call(
-            self.runtime["py_textwrap_dedent"],
-            [self._emit_as_object(arg)],
-            name=self._fresh("textwrap.dedent"),
+        return self._emit_owned_operand_runtime_call(
+            expr, "py_textwrap_dedent", 1, operand_exprs=(arg,),
         )
-        self._emit_post_call_err_check(self._expr_span_or_none(arg))
-        return result
 
     def _emit_native_json_call(self, expr: Call) -> Optional[ir.Value]:
         attr = expr.func

@@ -104,7 +104,7 @@ GAPS = (
     ('extern "C" int printf(const char *, ...);\ntemplate <class T> T plain(T x) { printf("abc\\\n"); return x; }\nint f(){return plain(1);}', 'cpp.unsupported.array-templates'),
     ('extern "C" int printf(const char *, ...);\ntemplate <class T> T plain(T x) { printf("%s\\\n","abc"); return x; }\nint f(){return plain(1);}', 'cpp.unsupported.array-templates'),
     ('namespace n{template<class T>using P=T*;}template<class T>int f(n::P<T> p){return *p;}int g(int*p){return f(p);}', 'cpp.unsupported.class-templates'),
-    ('template<int N>using A=int[N];template<int N>int f(A<N>*p){return (*p)[0]+N;}int g(){int a[3]={1};return f(&a);}', 'cpp.unsupported.syntax'),
+    ('template<int N>using A=int[N];template<int N>int f(A<N>*p){return (*p)[0]+N;}int g(){int a[3]={1};return f(&a);}', 'cpp.unsupported.array-bound-analysis'),
     ('template<class T>using Fn=T(*)(T);template<class T>int f(Fn<T> p,T x){return p(x);}int h(int x){return x;}int g(){return f(h,3);}', 'cpp.unsupported.function-pointers'),
 )
 

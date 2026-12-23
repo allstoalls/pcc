@@ -7,12 +7,13 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, DictExpr, DynType, Expr, FloatType, IntType, Lambda, ListExpr, Name, Type
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.attr_load_lowering import _is_literal_class_value
+from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_STREAMS, _is_literal_class_value
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 
 
 _I32 = ir.IntType(32)
+_I64 = ir.IntType(64)
 
 # Builtin constructors whose instances define no ``__set__``/``__delete__``.
 _NON_DESCRIPTOR_BUILTIN_CALLS = (
@@ -191,7 +192,7 @@ class AttrStoreLoweringMixin:
         if isinstance(target.obj, Name):
             if (
                 hasattr(self, "class_lowering")
-                and target.obj.ident in self.class_lowering.classes
+                and self._names_class(target.obj.ident)
             ):
                 info = self.class_lowering.classes[target.obj.ident]
                 metaclass_descr = self._metaclass_data_descriptor_info(
@@ -261,6 +262,15 @@ class AttrStoreLoweringMixin:
                     value,
                     value_ty,
                 )
+                if builtin_module == "sys" and target.name in SYS_ASSIGNABLE_STREAMS:
+                    # print and every module of the program read these names,
+                    # so the runtime keeps them, not this module.
+                    self.builder.call(
+                        self.runtime["py_sys_stream_set"],
+                        [ir.Constant(_I64, SYS_ASSIGNABLE_STREAMS.index(target.name)), value_obj],
+                    )
+                    self._emit_post_call_err_check(target.span, release_on_error=release_on_error)
+                    return
                 gv = self._native_module_attr_global(builtin_module, target.name)
                 old_value = self.builder.load(
                     gv,
@@ -629,9 +639,10 @@ class AttrStoreLoweringMixin:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
             return
-        if isinstance(target.obj, Name) and hasattr(self, "class_lowering"):
-            info = self.class_lowering.classes.get(target.obj.ident)
-            if info is not None and self.class_lowering.uses_live_class_attribute(info, target.name, value_expr.ty):
+        if (isinstance(target.obj, Name) and hasattr(self, "class_lowering")
+                and self._names_class(target.obj.ident)):
+            info = self.class_lowering.classes[target.obj.ident]
+            if self.class_lowering.uses_live_class_attribute(info, target.name, value_expr.ty):
                 self.class_lowering.emit_live_class_attribute_store(target, value_expr, info)
                 return
         if (

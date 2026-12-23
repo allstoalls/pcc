@@ -1,7 +1,46 @@
 """Integer and memory intrinsics shared by SysV and Win64 emission."""
 
 from . import BackendUnavailable
+from . import self_backend_unwind as unwind
 from .self_backend_ir import TypeDesc
+
+
+def _emit_unwind(func, dest, ret_type, callee, args, windows):
+    """The unwind intrinsics (self_backend_unwind)."""
+    from .self_backend_x86_64_linux import _asm_symbol, _materialize_value, _store_reg_to_slot
+    if windows:
+        raise BackendUnavailable("C++ exceptions are not implemented for Windows x86-64")
+    if callee == unwind.ENTER:
+        unwind.require_enter_operands(args)
+        lines = []
+        for (value_type, value), register in zip(args, ("rdx", "rax", "rcx")):
+            lines.extend(_materialize_value(func, value, value_type, register))
+        lines.extend(["  mov rbp, rdx", "  jmp rax"])
+        return lines
+    symbol = _asm_symbol(func.name)
+    if callee == unwind.SITE:
+        unwind.begin_site(func, callee, args, symbol, ".L")
+        return []
+    if callee != unwind.LANDING or not ret_type.is_ptr:
+        raise BackendUnavailable(f"unknown unwind intrinsic {callee!r}")
+    if func.x86_dynamic_stack:
+        raise BackendUnavailable(f"self backend cannot unwind into {func.name!r}, which allocates stack storage")
+    unwind.take_mark(func)
+    entry = unwind.entry_label(symbol, unwind.site_number(callee, args), ".L")
+    # rcx carries the exception. A call leaves rsp as it was, so LEA changes
+    # it only for the unwinder.
+    lines = ["  xor ecx, ecx", entry + ":", f"  lea rsp, [rbp - {func.frame_size + func.platform_frame_extra}]"]
+    if dest is not None and dest in func.value_slots:
+        lines.extend(_store_reg_to_slot("rcx", func.value_slots[dest].offset, ret_type))
+    return lines
+
+
+def unwind_mark_lines(func):
+    """The mark of the call just emitted."""
+    mark = unwind.take_mark(func)
+    if not mark:
+        return []
+    return ["  test esp, esp", "  nop" if mark == "pass" else "  je " + mark]
 
 
 def emit(func, dest, ret_type, callee, args, windows=False):
@@ -22,6 +61,8 @@ def emit(func, dest, ret_type, callee, args, windows=False):
         return emit_fenv(func, dest, ret_type, callee, args, windows=windows)
     if callee == "llvm.assume":
         return []
+    if callee.startswith(unwind.PREFIX):
+        return _emit_unwind(func, dest, ret_type, callee, args, windows)
     if callee in ("llvm.threadlocal.address", "llvm.threadlocal.address.p0"):
         from .self_backend_x86_64_linux import _materialize_global_address, _tls_global
 

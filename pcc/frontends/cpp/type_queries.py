@@ -1,7 +1,8 @@
 """Unevaluated type formation, N4659 [dcl.type.simple]/4.
 
 https://timsong-cpp.github.io/cppwp/n4659/dcl.type.simple#4
-Reference/dependent/placeholder types remain explicit capability boundaries.
+Dependent and placeholder types remain explicit capability boundaries. The
+result type of a retained function template is parsed for each specialization.
 No operand AST is emitted, and no spelling is substituted into source text.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -27,7 +28,13 @@ def parse_decltype(parser):
                             "function entity decltype requires overload/type formation", token.coord)
     if expression.decltype_entity is not None:
         return expression.decltype_entity
+    if expression.xvalue_object is not None:
+        from pcc.frontends.cpp.references import rvalue_reference
+        return rvalue_reference(expression.xvalue_object.dtype, token.coord)
     if expression.lvalue or expression.assignment_result:
-        raise CppDiagnostic("cpp.unsupported.references",
-                            "decltype of a non-entity glvalue requires a reference type", token.coord)
+        from pcc.frontends.cpp.types import ReferenceType, array_type, function_type
+        if array_type(expression.dtype) or function_type(expression.dtype) or getattr(expression, "bit_field", False):
+            raise CppDiagnostic("cpp.unsupported.references",
+                                "decltype of this glvalue requires another reference type", token.coord)
+        return ReferenceType(expression.dtype)
     return expression.dtype

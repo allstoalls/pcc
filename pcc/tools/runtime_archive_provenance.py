@@ -222,6 +222,7 @@ def capi_inventory_path_for_archive(archive_path: Path) -> Path:
 CAPI_HEADER_RUNTIME_SYMBOLS = frozenset({
     "pcc_PyMemoryView_GET_BASE",
     "pcc_PyMemoryView_GET_BUFFER",
+    "pcc_capi_datetime_field",
     "pcc_capi_refcnt",
     "pcc_capi_set_refcnt",
     "pcc_capi_set_size",

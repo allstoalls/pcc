@@ -77,6 +77,8 @@ ADMITTED = (
     'template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<int,__is_base_of(B,T)>{};int run(){return X<D>::v;}',
     'template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{};int f(const I<bool,true>&){return 1;}int f(const I<bool,false>&){return 2;}int run(){return f(X<D>{})*10+f(X<int>{});}',
     'template<class T>struct A{enum{K=1};};template<class T>struct B:A<T>{};int run(){return B<B<int> >::K;}',
+    'template<class T>struct A{};template<class T>struct B:A<T>{};template<class T>struct D:B<T>{};int f(const A<int>&){return 4;}int f(const B<int>&){return 5;}int run(){return f(D<int>{})*10+f(A<int>{});}',
+    'template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{};template<class T>struct Y:X<T>{};int run(){return Y<D>::v;}',
 )
 INVALID = (
     ('int run(){return __is_base_of(int);}', 'cpp.unsupported.syntax'),
@@ -86,23 +88,14 @@ INVALID = (
     ('template<class T>struct A{enum{K=3};};template<class T>class B:A<T>{};int run(){return B<int>::K;}', 'cpp.member-access'),
     ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:private I<bool,__is_base_of(B,T)>{};int run(){return X<D>::v;}', 'cpp.member-access'),
     ('template<class T>struct B:B<T>{};int run(){B<int> b;return 3;}', 'cpp.incomplete-class'),
-    ('template<class T>struct B:B<T*>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.base-classes'),
+    ('template<class T>struct B:B<T*>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.instantiation-depth'),
     ('template<class T>struct A;template<class T>struct B:A<T>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.incomplete-class'),
-    ('template<class T>struct A;template<class T>struct B:A<T*>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.base-classes'),
+    ('template<class T>struct A;template<class T>struct B:A<T*>{};template<class T>struct A:B<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.instantiation-depth'),
 )
 GAPS = (
-    ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{static int g(){return 1;}};int run(){return X<D>::g();}', 'cpp.unsupported.base-classes'),
-    ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{int v;};int run(){X<D> x;x.v=3;return x.v;}', 'cpp.unsupported.base-classes'),
-    ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{using Z=int;};int run(){return X<D>::v;}', 'cpp.unsupported.base-classes'),
-    ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>{};template<class T>struct Y:X<T>{};int run(){return Y<D>::v;}', 'cpp.unsupported.base-classes'),
-    ('template<int N>struct A{int x;};template<int N>struct D:A<N>{};int run(){D<3> d;d.x=3;return d.x;}', 'cpp.unsupported.base-classes'),
-    ('template<int N>struct A{enum{K=N};};template<int N>struct D:A<N+1>{};int run(){return D<3>::K*10+D<4>::K;}', 'cpp.unsupported.base-classes'),
-    ('template<class T>struct A{};template<class T>struct B:A<T>{};template<class T>struct D:B<T>{};int f(const A<int>&){return 4;}int f(const B<int>&){return 5;}int run(){return f(D<int>{})*10+f(A<int>{});}', 'cpp.unsupported.base-classes'),
-    ('template<class T>struct A{A(){}};template<class T>struct B:A<T>{};int run(){B<int> b;return 3;}', 'cpp.unsupported.base-classes'),
     ('template<class T>struct A{virtual int f(){return 3;}};template<class T>struct B:A<T>{};int run(){B<int> b;return b.f();}', 'cpp.unsupported.virtual-functions'),
     ('template<class T>struct A{static int f(){return 3;}};template<class T>struct B:A<T>{};int run(){return B<int>::f();}', 'cpp.unsupported.class-templates'),
-    ('template<class T>struct B:T{};struct E{enum{K=3};};int run(){return B<E>::K;}', 'cpp.unsupported.class-templates'),
-    ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>,B{};int run(){return 1;}', 'cpp.unsupported.base-classes'),
+    ('template<class T,T q>struct I{static constexpr T v=q;using type=T;};struct B{};struct D:B{};template<class T>struct X:I<bool,__is_base_of(B,T)>,B{};int run(){return sizeof(X<D>);}', 'cpp.unsupported.base-classes'),
 )
 
 

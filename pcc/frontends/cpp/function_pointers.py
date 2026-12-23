@@ -11,7 +11,7 @@ no analysis may treat the call as one that cannot throw.
 Definition-time template Patterns have no replay rules for these values and
 keep their diagnostic. So do functions with an ellipsis and functions that
 take or return a class by value, unless the class is passed as a C aggregate
-(class_values.py).
+(class_values.py) or is empty (empty_values.py).
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -60,16 +60,21 @@ def require_value(parser, dtype, coord):
 
 
 def require_class_operands(parser, types, coord):
-    """The by-value classes of a function type are those passed as C aggregates."""
+    """The by-value classes of a function type: C aggregates, and empty classes that no register holds.
+
+    `types` are the result and the parameters.
+    """
     from pcc.frontends.cpp.class_values import available
-    for dtype in types:
+    from pcc.frontends.cpp.empty_values import left_out, returned
+    for position, dtype in enumerate(types):
         owner = unqualified(dtype)
         if not is_class_type(owner):
             continue
         complete_layout = getattr(owner, "complete_layout", None)
         if complete_layout is not None and not owner.complete:
             complete_layout(coord)
-        if not available(parser, owner):
+        if not available(parser, owner) and not (
+                left_out(parser, owner, coord) if position else returned(parser, owner)):
             unsupported(coord, "function types with by-value classes require their call ABI")
 
 
@@ -149,6 +154,7 @@ def template_id_designator(parser, group, explicit, coord):
     if _in_pattern(parser) or getattr(group, "class_owner", None) is not None:
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "a function template-id is implemented only as a direct call here", coord)
+    from pcc.frontends.cpp.deleted_functions import require_usable
     from pcc.frontends.cpp.sema import function_specialization
     from pcc.frontends.cpp.templates import deduce, names_member_types
     found, errors = [], []
@@ -176,13 +182,12 @@ def template_id_designator(parser, group, explicit, coord):
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "selecting an overloaded function template-id by its target type is not implemented", coord)
     selected = found[0]
+    require_usable(selected, coord)
     parser._check_call_value_abi(selected, coord)
     origin = selected.template_origin
     if origin.bind_signature_type is not None:
         from pcc.frontends.cpp.retained_templates import require_specialization
         require_specialization(parser, selected, coord)
-        if selected.nonthrowing:
-            parser.nonthrowing_definitions.add(selected.c_name)
     if not parser.unevaluated_depth:
         selected = parser.instance_registry.request((origin, selected.template_arguments), selected,
                                                     context=coord).value

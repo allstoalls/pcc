@@ -519,8 +519,9 @@ class ExprList(Node):
     attr_names = ()
 
 class FileAST(Node):
-    __slots__ = ('ext', 'coord', '__weakref__')
+    __slots__ = ('ext', 'coord', '__weakref__', 'unwinding')
     def __init__(self, ext, coord=None):
+        self.unwinding = None  # The c_unwind.Unwinding of a C++ unit.
         self.ext = ext
         self.coord = coord
 
@@ -1003,5 +1004,63 @@ class Alignas(Node):
         nodelist = []
         if self.alignment is not None: nodelist.append(("alignment", self.alignment))
         return tuple(nodelist)
+
+    attr_names = ()
+
+# The marks for C++ exceptions; pcc.frontends.c.codegen.c_unwind gives their meaning.
+class UnwindRegion(Node):
+    __slots__ = ('cleanup', 'armed', 'coord', '__weakref__')
+    def __init__(self, cleanup, armed=True, coord=None):
+        self.cleanup = cleanup
+        self.armed = armed
+        self.coord = coord
+
+    def children(self):
+        return (("cleanup", self.cleanup),)
+
+    attr_names = ('armed', )
+
+class UnwindArm(Node):
+    __slots__ = ('region', 'coord', '__weakref__')
+    def __init__(self, region, coord=None):
+        self.region = region
+        self.coord = coord
+
+    def children(self):
+        return ()
+
+    attr_names = ()
+
+class UnwindLeave(Node):
+    __slots__ = ('region', 'stmt', 'coord', '__weakref__')
+    def __init__(self, region, stmt, coord=None):
+        self.region = region
+        self.stmt = stmt
+        self.coord = coord
+
+    def children(self):
+        return () if self.stmt is None else (("stmt", self.stmt),)
+
+    attr_names = ()
+
+class UnwindTry(Node):
+    __slots__ = ('body', 'handler', 'coord', '__weakref__')
+    def __init__(self, body, handler, coord=None):
+        self.body = body
+        self.handler = handler
+        self.coord = coord
+
+    def children(self):
+        return (("body", self.body), ("handler", self.handler))
+
+    attr_names = ()
+
+class UnwindNext(Node):
+    __slots__ = ('coord', '__weakref__')
+    def __init__(self, coord=None):
+        self.coord = coord
+
+    def children(self):
+        return ()
 
     attr_names = ()

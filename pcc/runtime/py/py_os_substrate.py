@@ -53,6 +53,8 @@ localtime_r = extern("localtime_r", (c_ptr, c_ptr), c_ptr)
 strftime = extern("strftime", (c_ptr, c_size_t, c_ptr, c_ptr), c_size_t)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_sys_stream_object = extern("py_sys_stream_object", (c_int64,), c_ptr)
+py_sys_stream_state = extern("py_sys_stream_state", (c_int64,), c_int64)
+py_sys_stream_call = extern("py_sys_stream_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_file_readline = extern("py_file_readline", (c_ptr, c_int64), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -314,6 +316,8 @@ def py_sys_stdin_readline():
     It reads through the same file object as iterating over sys.stdin does,
     so no line is lost between the two.
     """
+    if py_sys_stream_state(0) != 0:
+        return py_sys_stream_call(0, cstr("readline"), null())
     stream = py_sys_stream_object(0)
     if ptr_is_null(stream):
         return null()

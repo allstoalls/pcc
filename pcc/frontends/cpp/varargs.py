@@ -1,4 +1,4 @@
-"""Typed C++ varargs over the existing owned C/SysV intrinsic owner.
+"""Typed C++ varargs over the existing owned C intrinsic owner.
 
 N4659 [cstdarg.syn], [expr.call]; Itanium ellipsis z.
 https://timsong-cpp.github.io/cppwp/n4659/cstdarg.syn
@@ -8,7 +8,9 @@ rewriting or a declaration of an external C helper. Other ABI owners and
 nontrivial argument/array lifetime semantics remain explicit capabilities.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
+from pcc.backend.self_backend_target_match import (
+    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
+)
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
     ConstType, PointerType, array_type, contains_function, is_enum_type,
@@ -19,13 +21,14 @@ BUILTINS = frozenset(('__builtin_va_start', '__builtin_va_arg',
                       '__builtin_va_end', '__builtin_va_copy'))
 
 
-def require_sysv_target(parser, coord):
-    # The owned va_list ABIs: SysV x86_64 Linux's one-record array, and Apple
-    # arm64's char * cursor (every variadic argument is in the stack area).
+def require_varargs_target(parser, coord):
+    # The owned va_list ABIs: SysV x86_64 Linux's one-record array, AAPCS64
+    # Linux's record, and Apple arm64's char * cursor (every variadic argument
+    # is in the stack area).
     triple = parser.types.target_triple
-    if not (is_x86_64_linux_triple(triple) or is_aarch64_darwin_triple(triple)):
+    if not (is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple)):
         raise CppDiagnostic('cpp.unsupported.varargs-target',
-                            'owned C++ va_list execution currently requires SysV x86_64 Linux or arm64 Darwin', coord)
+                            'owned C++ va_list execution currently requires Linux or arm64 Darwin', coord)
 
 
 def convert_ellipsis_arguments(parser, arguments, coord):
@@ -44,7 +47,7 @@ def convert_ellipsis_arguments(parser, arguments, coord):
             raise CppDiagnostic("cpp.unsupported.variadic-argument",
                                 "extended floating variadic argument ABI is not implemented", coord)
         destination = (PointerType("void") if source == "nullptr" else
-                       "double" if source == "float" else
+                       "double" if source in ("float", "__fp16") else
                        parser.types.promote(source) if parser.types.integral_operand(source) else source)
         converted.append(parser._convert(argument, destination, coord))
     return converted
@@ -64,20 +67,48 @@ def _apple_arm64_cursor(parser, expression, coord):
     return expression.node
 
 
-def _cursor(parser, expression, coord):
-    if is_aarch64_darwin_triple(parser.types.target_triple):
-        return _apple_arm64_cursor(parser, expression, coord)
-    # __pcc_sysv_va_list is the reserved implementation record defined by the
-    # owned ABI header, not an arbitrary user's structurally similar record.
-    record = parser.scope.global_scope().names.get('__pcc_sysv_va_list')
+_SYSV_RECORD = ('__pcc_sysv_va_list', (
+    ('gp_offset', 'unsigned int'), ('fp_offset', 'unsigned int'),
+    ('overflow_arg_area', PointerType('void')), ('reg_save_area', PointerType('void'))))
+_AAPCS64_RECORD = ('__pcc_aapcs64_va_list', (
+    ('__stack', PointerType('void')), ('__gr_top', PointerType('void')),
+    ('__vr_top', PointerType('void')), ('__gr_offs', 'int'), ('__vr_offs', 'int')))
+
+
+def _record_owner(parser, shape, coord):
+    # The reserved implementation record defined by the owned ABI header, not
+    # an arbitrary user's structurally similar record.
+    name, expected = shape
+    record = parser.scope.global_scope().names.get(name)
     if record is None or record.kind != 'type' or not getattr(record.dtype, 'complete', False):
         raise CppDiagnostic('cpp.invalid-va-list', 'a complete owned va_list ABI declaration is required', coord)
     owner = record.dtype
     fields = tuple((member.name, member.dtype) for member in owner.definition.members)
-    expected = (('gp_offset', 'unsigned int'), ('fp_offset', 'unsigned int'),
-                ('overflow_arg_area', PointerType('void')), ('reg_save_area', PointerType('void')))
     if fields != expected or owner.definition.constructors.overloads or owner.definition.destructor is not None:
         raise CppDiagnostic('cpp.invalid-va-list-abi', 'owned va_list record does not match its target ABI', coord)
+    return owner
+
+
+def _aapcs64_cursor(parser, expression, coord):
+    # The list is the record itself, a parameter included: a callee works on
+    # its own copy, and the C owner takes the address of the lvalue.
+    owner = _record_owner(parser, _AAPCS64_RECORD, coord)
+    if unqualified(expression.dtype) is not owner:
+        raise CppDiagnostic('cpp.invalid-va-list', 'operand does not denote the owned va_list cursor', coord)
+    if isinstance(expression.dtype, ConstType):
+        raise CppDiagnostic('cpp.unsupported.const-va-list', 'const va_list builtin access is not implemented', coord)
+    if not getattr(expression, 'lvalue', False) or getattr(expression, 'assignment_result', False):
+        raise CppDiagnostic('cpp.invalid-va-list', 'va_list cursor must be an lvalue', coord)
+    parser._require_value(expression, allow_class=True)
+    return expression.node
+
+
+def _cursor(parser, expression, coord):
+    if is_aarch64_darwin_triple(parser.types.target_triple):
+        return _apple_arm64_cursor(parser, expression, coord)
+    if is_aarch64_linux_triple(parser.types.target_triple):
+        return _aapcs64_cursor(parser, expression, coord)
+    owner = _record_owner(parser, _SYSV_RECORD, coord)
     dtype = unqualified(expression.dtype)
     if array_type(dtype):
         if dtype.bound != 1 or unqualified(dtype.element) is not owner:
@@ -106,14 +137,14 @@ def _last_parameter(parser, expression, coord):
     # prohibition on array/function declaration spelling. An array parameter
     # adjusted to an object pointer retains that type under default promotions.
     plain = unqualified(last.dtype)
-    if (is_enum_type(plain) and not plain.scoped or plain in ('float', 'nullptr')
+    if (is_enum_type(plain) and not plain.scoped or plain in ('float', '__fp16', 'nullptr')
             or parser.types.integral(plain) and parser.types.promote(plain) != plain):
         raise CppDiagnostic('cpp.invalid-va-start', 'va_start final parameter must retain its default-promoted type', coord)
 
 
 def parse_builtin(parser, token):
     from pcc.frontends.cpp.parser import Expression
-    require_sysv_target(parser, token.coord)
+    require_varargs_target(parser, token.coord)
     if parser.parsing_template or parser.instantiating_template:
         raise CppDiagnostic('cpp.unsupported.varargs-templates', 'dependent va_list builtin typing is not implemented', token.coord)
     parser._expect('(')
@@ -124,8 +155,8 @@ def parse_builtin(parser, token):
     if token.value == '__builtin_va_arg':
         parser._expect(',')
         dtype = unqualified(parser._abstract_pointer_type(parser._type()))
-        if dtype == 'float':
-            raise CppDiagnostic('cpp.invalid-va-arg-type', 'va_arg float is changed by the default argument promotions', token.coord)
+        if dtype in ('float', '__fp16'):
+            raise CppDiagnostic('cpp.invalid-va-arg-type', 'va_arg ' + dtype + ' is changed by the default argument promotions', token.coord)
         if (contains_function(dtype) or is_enum_type(dtype)
                 or not (parser.types.integral(dtype) or dtype == 'double' or pointer_type(dtype))):
             raise CppDiagnostic('cpp.unsupported.va-arg-type', 'va_arg requires an implemented promoted scalar or object pointer', token.coord)

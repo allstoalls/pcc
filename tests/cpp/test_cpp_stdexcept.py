@@ -10,7 +10,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import TARGET as ELF_TARGET, compile_host_cpp
+from tests.cpp.owned_execution import compile_host_cpp, functions_with_cleanups, TARGET as ELF_TARGET, unit_ir
 
 MESSAGES = """
 #include <exception>
@@ -176,23 +176,18 @@ struct Owner { Member m; int n; Owner() { BODY } ~Owner() {} };
 """
 
 
-def test_nonthrowing_invocation_with_closed_arguments():
-    CppParser(TARGET).parse(OWNER.replace("BODY", "n = run(1);"))
-
-
-@pytest.mark.parametrize("body", [
-    "n = run(source());",
-    "n = run(1.0);",
-    "n = 0; __atomic_fetch_add(&n, source(), 5);",
+@pytest.mark.parametrize("body,throws", [
+    ("n = run(1);", False),
+    ("n = run(source());", True),
+    ("n = run(1.0);", True),
+    ("n = 0; __atomic_fetch_add(&n, source(), 5);", True),
 ])
-def test_constructor_cannot_hide_unknown_call_effects(body):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(TARGET).parse(OWNER.replace("BODY", body))
-    assert error.value.code == "cpp.unsupported.destructor-subobjects"
+def test_constructor_destroys_its_member_when_a_call_may_throw(body, throws):
+    source = OWNER.replace("BODY", body) + "void f() { Owner o; }"
+    assert functions_with_cleanups(source, TARGET) == ({"_ZN5OwnerC1Ev"} if throws else set())
 
 
-def test_throw_still_requires_unwinding():
+def test_standard_exception_can_be_thrown():
     source = '#include <stdexcept>\nvoid f(){throw std::runtime_error("bad");}'
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(TARGET).parse(preprocess_cpp(source, target_triple=TARGET))
-    assert error.value.code == "cpp.unsupported.exceptions"
+    text = unit_ir(preprocess_cpp(source, target_triple=TARGET), TARGET)
+    assert '@__pcc_cxx_throw(' in text

@@ -9,6 +9,7 @@ from pcc.frontends.python.py_ast import (
     ListType, Name, NoneLit, NoneType, Slice, Subscript,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_STREAMS
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_global_slot,
     live_import_expr_binding,
@@ -20,6 +21,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound,
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
+_I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
 
@@ -375,10 +377,18 @@ class DeleteLoweringMixin:
                         self._try_err_block = previous
                         self._cpy_operand_cleanup_block = saved_cpy
                     continue
+                if (isinstance(target.obj, Name) and target.name in SYS_ASSIGNABLE_STREAMS
+                        and self._native_builtin_module_for_name(target.obj.ident) == "sys"):
+                    self.builder.call(
+                        self.runtime["py_sys_stream_set"],
+                        [ir.Constant(_I64, SYS_ASSIGNABLE_STREAMS.index(target.name)), ir.Constant(_CSTR, None)],
+                    )
+                    self._emit_post_call_err_check(target.span)
+                    continue
                 if isinstance(target.obj, Name):
                     if (
                         hasattr(self, "class_lowering")
-                        and target.obj.ident in self.class_lowering.classes
+                        and self._names_class(target.obj.ident)
                     ):
                         class_info = self.class_lowering.classes[target.obj.ident]
                         if self._emit_metaclass_data_descriptor_delete(
@@ -418,7 +428,7 @@ class DeleteLoweringMixin:
                 if (
                     isinstance(target.obj, Name)
                     and hasattr(self, "class_lowering")
-                    and target.obj.ident in self.class_lowering.classes
+                    and self._names_class(target.obj.ident)
                 ):
                     if not hasattr(self, "_class_attr_runtime_state"):
                         self._class_attr_runtime_state = {}

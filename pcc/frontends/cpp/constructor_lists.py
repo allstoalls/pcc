@@ -32,32 +32,26 @@ def converting_candidates(group):
 
 
 def parse_arguments(parser):
-    initializer = parse_initializer_list(parser)
-    arguments = []
-    for clause in initializer.clauses:
-        if isinstance(clause, ListInitializer):
-            raise CppDiagnostic(
-                "cpp.unsupported.constructor-list-initialization",
-                "braced constructor arguments require list-specific overload resolution", clause.coord,
-            )
-        if is_class_type(clause.dtype) and len(initializer.clauses) == 1:
-            # [over.match.list] reaches the copy constructor of this class.
-            # The construction owner rejects every other class argument.
-            return [clause]
-        if is_class_type(clause.dtype):
-            raise CppDiagnostic(
-                "cpp.unsupported.class-initialization",
-                "class constructor arguments require copy/conversion lifetime semantics", clause.node.coord,
-            )
-        arguments.append(parser._decay_array(clause))
-    return arguments
+    """The clauses of the list ahead, as the arguments of a constructor."""
+    return list_arguments(parser, parse_initializer_list(parser))
 
 
-def require_simple_candidates(group, coord):
+def list_arguments(parser, initializer):
+    from pcc.frontends.cpp.braced_lists import arguments_of
+    return [parser._decay_array(argument) for argument in arguments_of(initializer)]
+
+
+def require_simple_candidates(group, coord, arguments, owner):
     # A declaration-only class-reference parameter is representable already.
     # Do not silently ignore such a candidate: it could be an initializer-list
     # constructor whose first-phase viability differs from scalar argument ranks.
+    # A copy or move constructor takes a scalar only through a converting
+    # constructor, which is then a better candidate itself.
+    from pcc.frontends.cpp.constructors import is_copy_constructor
+    scalars = not any(is_class_type(argument.dtype) or array_type(argument.dtype) for argument in arguments)
     for candidate in group.overloads:
+        if scalars and is_copy_constructor(candidate, owner):
+            continue
         for dtype in candidate.parameters:
             plain = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
             if is_class_type(plain) or array_type(plain):
@@ -69,23 +63,34 @@ def require_simple_candidates(group, coord):
 
 def check_arguments(parser, arguments, parameters):
     """Apply narrowing after overload resolution, before parameter lowering."""
+    from pcc.frontends.cpp.references import direct_binding
     for expression, dtype in zip(arguments, parameters):
-        if not isinstance(dtype, ReferenceType):
+        if isinstance(dtype, ReferenceType):
+            if direct_binding(expression, dtype) or expression.xvalue_object is not None:
+                continue
+            dtype = unqualified(dtype.referent)  # The temporary that the reference binds.
+        if not is_class_type(dtype) and not getattr(expression.dtype, "cpp_braced_list", False):
             check_list_conversion(expression, dtype, parser.types, expression.node.coord)
 
 
-def sequence_arguments(parser, arguments, parameters):
+def sequence_arguments(parser, arguments, parameters, *, result_type=None):
     """Evaluate each original clause/conversion once, in brace order.
 
     The caller already checked scalar copy-initialization/list conversions
-    (including no implicit nullptr-to-bool conversion). References
-    retain the existing direct-binding/temporary-lifetime rules. Saving the
+    (including no implicit nullptr-to-bool conversion). A reference that
+    cannot bind directly gets a temporary, as in an ordinary call. Saving the
     bound address, not the referent value, preserves aliasing across clauses.
     """
+    from pcc.frontends.cpp.constructors import convert_constructor_argument
+    from pcc.frontends.cpp.references import materialize_arguments
     declarations, values = [], []
     for expression, dtype in zip(arguments, parameters):
         coord = expression.node.coord
-        converted = parser._convert(expression, dtype, coord)
+        bound, (expression,) = materialize_arguments(parser, [expression], [dtype], coord, result_type=result_type)
+        declarations.extend(bound)
+        if expression is None:
+            continue  # An empty class, which the C function has no parameter for.
+        converted = convert_constructor_argument(parser, expression, dtype, coord)
         name = parser._fresh_projection_name("__pcc_cpp_constructor_arg_")
         declarations.append(parser._decl(name, dtype, coord, converted))
         values.append(c_ast.ID(name, coord))

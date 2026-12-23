@@ -119,7 +119,7 @@ DEFERRED = (
     ('inline-function', 'inline int f(){static int a[]={42};return a[0];}', GAP),
     ('inline-member-function', 'struct S{int f(){static int a[]={42};return a[0];}};', GAP),
     ('inline-constructor', 'struct S{S(){static int a[]={42};}};int f(){S s;return 42;}', GAP),
-    ('template-function', 'template<class T>int f(T x){static int a[]={42};return a[0];}', GAP),
+    ('template-function', 'template<class T>int f(T x){static int a[]={42};return a[0];}int run(){return f(1);}', GAP),
     ('switch-declaration', 'int f(int n){switch(n){case 1:static int a[]={42};case 2:return a[0];}return 0;}', GAP),
 )
 

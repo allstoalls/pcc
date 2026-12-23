@@ -57,7 +57,7 @@ POSITIVE = (
 NEGATIVE = (
     ("const-output", "int main(){int a=1;const int b=2;std::copy_n(&a,1,&b);return 0;}", "cpp.const-assignment"),
     ("scalar-dereference", "int main(){int b=0;std::copy_n(3,1,&b);return 0;}", "cpp.invalid-dereference"),
-    ("void-pointer", "int main(){void*p=nullptr;int b=0;std::copy_n(p,1,&b);return 0;}", "cpp.unsupported.pointer-templates"),
+    ("void-pointer", "int main(){void*p=nullptr;int b=0;std::copy_n(p,1,&b);return 0;}", "cpp.invalid-dereference"),
     ("unmodeled-overload", "template<class T>T f(T x){return x;}int*f(int*x){return x;}int main(){int a=0;return *f(&a);}", "cpp.unsupported.pointer-templates"),
 )
 

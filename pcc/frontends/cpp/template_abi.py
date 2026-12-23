@@ -6,12 +6,20 @@ into template declarations or erase their dependent parameter identity.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution,
-    restrict_qualified, unqualified,
+    ArrayType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution,
+    qualifier_code, unqualified,
 )
 
 
-def mangle_function_arguments(parameters, arguments, substitutions):
+def has_private_name(function, arguments):
+    """Whether no other unit can refer to this specialization, so that its symbol needs no standard name."""
+    from pcc.frontends.cpp.function_arguments import internal
+    owner = getattr(function, 'class_owner', None)
+    return (function.internal_linkage or internal(arguments)
+            or owner is not None and getattr(owner, 'internal_linkage', False))
+
+
+def mangle_function_arguments(parameters, arguments, substitutions, private=False):
     """Encode the declaration of a dependent non-type parameter before its value."""
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, ValueParameter, dependent, mangle_argument
 
@@ -22,7 +30,7 @@ def mangle_function_arguments(parameters, arguments, substitutions):
             if isinstance(parameter, ValueParameter) and dependent(parameter.dtype):
                 # The declaration's type can be substituted again in later
                 # arguments, the return type and the function parameters.
-                parts.append('Tn' + mangle_template_type(parameter.dtype, substitutions))
+                parts.append('Tn' + mangle_template_type(parameter.dtype, substitutions, private))
             parts.append(mangle_argument(argument, substitutions))
         else:
             parts.append(_mangle_type(argument, substitutions))
@@ -51,34 +59,60 @@ def mangle_function_argument(symbol, substitutions):
                            symbol.internal_linkage, substitutions)
 
 
-def mangle_template_type(dtype, substitutions):
+def mangle_template_type(dtype, substitutions, private=False):
+    """The encoding of a signature type of a function template.
+
+    `private`: an expression becomes a digest of its tokens, for a symbol that
+    no other unit can refer to. Without a list of substitutions the result is the
+    encoding that is written out in full, which identifies the type.
+    """
     from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, VALUE_ARGUMENTS, mangle_argument, type_key
     if isinstance(dtype, VALUE_ARGUMENTS):
-        return mangle_argument(dtype, substitutions)
+        return mangle_argument(dtype, [] if substitutions is None else substitutions)
     if isinstance(dtype, ValueParameter):
         return 'X' + ('T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_') + 'E'
     from pcc.frontends.cpp.templates import dependent, Pattern
     if not dependent(dtype) and not isinstance(dtype, Pattern):
-        return _mangle_type(dtype, substitutions)
-    key = ('template-pattern', type_key(dtype))
-    if key in substitutions:
+        return _mangle_type(dtype, [] if substitutions is None else substitutions)
+    kept_type = getattr(dtype, 'cpp_retained_type', False)
+    if private:
+        if (kept_type or getattr(dtype, 'cpp_retained_argument', False)
+                or getattr(dtype, 'cpp_omitted_default', False)):
+            name = dtype.private_name()
+            return 'u' + str(len(name)) + name
+        key = ('template-pattern', type_key(dtype))
+    else:
+        from pcc.frontends.cpp import expression_abi
+        if getattr(dtype, 'cpp_retained_argument', False):
+            return expression_abi.encode_argument(dtype, substitutions)
+        if kept_type and not expression_abi.is_decltype(dtype):
+            return mangle_template_type(expression_abi.expanded_type(dtype), substitutions)
+        key = None if substitutions is None else ('template-encoding', mangle_template_type(dtype, None))
+    complete = substitutions is None
+    if complete:
+        substitutions = []
+    elif key in substitutions:
         return _substitution(substitutions.index(key))
-    if isinstance(dtype, TypeParameter):
+
+    def encode(part):
+        return mangle_template_type(part, None if complete else substitutions, private)
+    if kept_type:
+        encoded = expression_abi.encode_decltype(dtype, None if complete else substitutions)
+    elif isinstance(dtype, TypeParameter):
         encoded = 'T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_'
     elif isinstance(dtype, ReferenceType):
-        encoded = ('O' if dtype.rvalue else 'R') + mangle_template_type(dtype.referent, substitutions)
-    elif restrict_qualified(dtype):
-        prefix = 'rK' if isinstance(dtype, ConstType) else 'r'
-        encoded = prefix + mangle_template_type(unqualified(dtype), substitutions)
-    elif isinstance(dtype, ConstType):
-        encoded = 'K' + mangle_template_type(dtype.base, substitutions)
+        encoded = ('O' if dtype.rvalue else 'R') + encode(dtype.referent)
+    elif not isinstance(dtype, ArrayType) and qualifier_code(dtype):
+        encoded = qualifier_code(dtype) + encode(unqualified(dtype))
     elif isinstance(dtype, FunctionType):
-        encoded = ('F' + ('Y' if dtype.language_linkage == 'C' else '') + mangle_template_type(dtype.result, substitutions)
-                   + (''.join(mangle_template_type(p, substitutions) for p in dtype.parameters) or 'v') + 'E')
+        encoded = ('F' + ('Y' if dtype.language_linkage == 'C' else '') + encode(dtype.result)
+                   + (''.join(encode(p) for p in dtype.parameters) or 'v') + 'E')
     elif isinstance(dtype, PointerType):
-        encoded = 'P' + mangle_template_type(dtype.pointee, substitutions)
+        encoded = 'P' + encode(dtype.pointee)
+    elif isinstance(dtype, ArrayType) and (dtype.bound is None or isinstance(dtype.bound, int)):
+        encoded = 'A' + ('' if dtype.bound is None else str(dtype.bound)) + '_' + encode(dtype.element)
     elif getattr(dtype, 'cpp_template_member_type_pattern', False):
-        owner = mangle_template_type(dtype.owner, substitutions)
+        owner = encode(dtype.owner)
         if owner.startswith('N'):  # one nested-name holds the whole prefix
             owner = owner[1:-1]
         encoded = 'N' + owner + str(len(dtype.name)) + dtype.name + 'E'
@@ -102,7 +136,7 @@ def mangle_template_type(dtype, substitutions):
                 substitutions.append(('namespace-prefix', namespaces[:i + 1]))
             prefix += str(len(parts[-1])) + parts[-1]
             substitutions.append(prefix_key)
-        args = ''.join(mangle_template_type(a, substitutions) for a in dtype.arguments)
+        args = ''.join([encode(a) for a in _written_arguments(dtype, private)])
         encoded = prefix + 'I' + args + 'E'
         if namespaces and namespaces != ('std',):
             encoded = 'N' + encoded + 'E'
@@ -114,3 +148,15 @@ def mangle_template_type(dtype, substitutions):
         return _mangle_type(dtype, substitutions)
     substitutions.append(key)
     return encoded
+
+
+def _written_arguments(dtype, private):
+    """The arguments of a dependent template-id with the defaults that it omits."""
+    if private or not any(getattr(argument, 'cpp_omitted_default', False) for argument in dtype.arguments):
+        return dtype.arguments
+    from pcc.frontends.cpp.expression_abi import omitted_argument
+    arguments = []
+    for argument in dtype.arguments:
+        arguments.append(omitted_argument(argument, tuple(arguments))
+                         if getattr(argument, 'cpp_omitted_default', False) else argument)
+    return arguments

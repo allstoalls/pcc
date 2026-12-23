@@ -1,9 +1,11 @@
-"""Object-pointer reinterpretation, N4659 [expr.reinterpret.cast].
+"""Pointer reinterpretation, N4659 [expr.reinterpret.cast].
 
 Reuse the existing address representation without granting an access, alignment
 or lifetime proof. The cast cannot cast away constness at any pointer level
-that both types have. Array, reference, function and integer conversions
-retain separate capability gates.
+that both types have. The conversions between a pointer and an integer, and
+those of function pointers, are the ones that a C-style cast makes
+(cstyle_casts.py). Array and reference conversions retain separate capability
+gates.
 """
 
 from pcc.frontends.c.ast import c_ast
@@ -14,6 +16,7 @@ from pcc.frontends.cpp.types import (
     ReferenceType,
     contains_array,
     contains_function,
+    is_enum_type,
     pointer_qualification_signature,
     pointer_type,
     preserves_qualifiers,
@@ -32,6 +35,10 @@ def casts_away_constness(source, target):
     return not preserves_qualifiers(before, after)
 
 
+def _integer(parser, dtype):
+    return parser.types.integral(dtype) or is_enum_type(dtype)
+
+
 def convert(parser, dtype, expression, coord):
     from pcc.frontends.cpp.parser import Expression
 
@@ -42,19 +49,29 @@ def convert(parser, dtype, expression, coord):
         raise CppDiagnostic('cpp.unsupported.references',
                             'reference reinterpret_cast requires reference-result semantics', coord)
     target = unqualified(dtype)
-    expression = parser._decay_array(expression)
+    if not contains_function(expression.dtype):
+        expression = parser._decay_array(expression)
     source = unqualified(expression.dtype)
-    if contains_function(target) or contains_function(source):
-        raise CppDiagnostic('cpp.unsupported.function-pointers',
-                            'function-pointer reinterpret_cast requires its own conversion rules', coord)
     if target == 'nullptr' or source == 'nullptr' and pointer_type(target):
         raise CppDiagnostic('cpp.invalid-reinterpret-cast',
                             'reinterpret_cast cannot convert nullptr_t to a pointer or produce nullptr_t', coord)
+    if _integer(parser, source) and source == target:
+        # [expr.reinterpret.cast]/2: the value of the operand.
+        parser._require_value(expression)
+        return Expression(parser._convert(expression, target, coord), target, constant_fact=not_constant(
+            target, 'reinterpret_cast is not a C++17 core constant expression', coord))
+    function = contains_function(target) or contains_function(source)
+    if (function and pointer_type(target) or pointer_type(target) and _integer(parser, source)
+            or (function or pointer_type(source) or source == 'nullptr') and parser.types.integral(target)
+            and target != 'bool'):
+        from pcc.frontends.cpp.cstyle_casts import convert as convert_representation
+        if contains_array(target) or contains_array(source):
+            raise CppDiagnostic('cpp.unsupported.syntax',
+                                'reinterpret_cast of pointer-to-array representations is not implemented', coord)
+        return convert_representation(parser, target, expression, coord)
     if not pointer_type(target) or not pointer_type(source):
-        # Keep the preexisting syntax frontier for forms whose integer or
-        # other representation mapping is not supplied by this owner.
-        raise CppDiagnostic('cpp.unsupported.syntax',
-                            'this reinterpret_cast requires object pointers on both sides', coord)
+        raise CppDiagnostic('cpp.invalid-reinterpret-cast',
+                            'reinterpret_cast converts only between pointers and integers of their size', coord)
     if contains_array(target) or contains_array(source):
         raise CppDiagnostic('cpp.unsupported.syntax',
                             'reinterpret_cast of pointer-to-array representations is not implemented', coord)

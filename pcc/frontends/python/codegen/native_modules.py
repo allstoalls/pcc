@@ -418,7 +418,7 @@ class NativeModuleAliasMixin:
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "functools"
-            and expr.name in ("partial", "reduce", "update_wrapper")
+            and expr.name in ("partial", "update_wrapper")
         ):
             return "functools." + expr.name
         if (
@@ -561,7 +561,7 @@ class NativeModuleAliasMixin:
         if builtin_value == "os.urandom":
             return self._emit_native_os_urandom_call(args, kwargs)
         if builtin_value == "textwrap.dedent":
-            return self._emit_native_textwrap_dedent_call(args, kwargs)
+            return self._emit_native_textwrap_dedent_call(args, kwargs, expr)
         if builtin_value in (
             "copy.copy",
             "copy.deepcopy",
@@ -576,8 +576,6 @@ class NativeModuleAliasMixin:
             )
         if builtin_value == "functools.partial":
             return self._emit_native_functools_partial_call(args, kwargs)
-        if builtin_value == "functools.reduce":
-            return self._emit_native_functools_reduce_call(args, kwargs)
         if builtin_value == "contextvars.ContextVar":
             return self._emit_native_contextvar_new(args, kwargs)
         if builtin_value in ("traceback.format_exc", "traceback.print_exc"):
@@ -648,8 +646,6 @@ class NativeModuleAliasMixin:
             )
         if module_name == "functools" and attr.name == "partial":
             return self._emit_native_functools_partial_call(expr.args, expr.kwargs)
-        if module_name == "functools" and attr.name == "reduce":
-            return self._emit_native_functools_reduce_call(expr.args, expr.kwargs)
         if module_name == "functools" and attr.name == "update_wrapper":
             return self._emit_native_functools_update_wrapper_call(
                 expr.args,
@@ -658,7 +654,7 @@ class NativeModuleAliasMixin:
         if module_name == "contextvars" and attr.name == "ContextVar":
             return self._emit_native_contextvar_new(expr.args, expr.kwargs)
         if module_name == "textwrap" and attr.name == "dedent":
-            return self._emit_native_textwrap_dedent_call(expr.args, expr.kwargs)
+            return self._emit_native_textwrap_dedent_call(expr.args, expr.kwargs, expr)
         if module_name == "traceback" and attr.name in ("format_exc", "print_exc"):
             return self._emit_native_traceback_exc_call(
                 "traceback." + attr.name,
@@ -880,131 +876,6 @@ class NativeModuleAliasMixin:
         )
         self._emit_post_call_err_check(getattr(args[0], "span", None))
         return result
-
-    def _emit_native_functools_reduce_call(self, args, kwargs):
-        if kwargs or len(args) not in (2, 3):
-            return None
-        reducer = args[0]
-        if (
-            not isinstance(reducer, Lambda)
-            or len(reducer.params) != 2
-            or reducer.params[0].name == ""
-            or reducer.params[1].name == ""
-        ):
-            return None
-
-        src_expr = args[1]
-        src_obj = marshal.marshal_to_object(
-            self.builder,
-            self.module,
-            self.runtime,
-            self._emit_expr(src_expr),
-            src_expr.ty,
-        )
-        src_list = self.builder.call(
-            self.runtime["py_list_new"],
-            [ir.Constant(_I64, 0)],
-            name=self._fresh("reduce.list"),
-        )
-        self._emit_list_append_via_iter(
-            src_list,
-            src_obj,
-            getattr(src_expr, "span", None),
-        )
-        n_val = self.builder.call(
-            self.runtime["py_list_len"],
-            [src_list],
-            name=self._fresh("reduce.len"),
-        )
-
-        acc_slot = self._alloca_in_entry(_CSTR, name="reduce.acc.addr")
-        item_slot = self._alloca_in_entry(_CSTR, name="reduce.item.addr")
-        idx_slot = self._alloca_in_entry(_I64, name="reduce.idx.addr")
-        fn = self.current_function
-        loop_cond = fn.append_basic_block(name=self._fresh("reduce.cond"))
-        loop_body = fn.append_basic_block(name=self._fresh("reduce.body"))
-        loop_step = fn.append_basic_block(name=self._fresh("reduce.step"))
-        end_bb = fn.append_basic_block(name=self._fresh("reduce.end"))
-
-        if len(args) == 3:
-            init_obj = self._emit_expr_as_pcc_object(args[2])
-            self.builder.store(init_obj, acc_slot)
-            self.builder.store(ir.Constant(_I64, 0), idx_slot)
-            self.builder.branch(loop_cond)
-        else:
-            is_empty = self.builder.icmp_signed(
-                "==",
-                n_val,
-                ir.Constant(_I64, 0),
-                name=self._fresh("reduce.empty"),
-            )
-            empty_bb = fn.append_basic_block(name=self._fresh("reduce.empty.bb"))
-            seed_bb = fn.append_basic_block(name=self._fresh("reduce.seed"))
-            self.builder.cbranch(is_empty, empty_bb, seed_bb)
-            self.builder.position_at_end(empty_bb)
-            self._emit_builtin_exception_and_branch(
-                "TypeError",
-                "reduce() of empty iterable with no initial value",
-                getattr(src_expr, "span", None),
-            )
-            self.builder.position_at_end(seed_bb)
-            first = self.builder.call(
-                self.runtime["py_list_get"],
-                [src_list, ir.Constant(_I64, 0)],
-                name=self._fresh("reduce.first"),
-            )
-            self.builder.store(first, acc_slot)
-            self.builder.store(ir.Constant(_I64, 1), idx_slot)
-            self.builder.branch(loop_cond)
-
-        self.builder.position_at_end(loop_cond)
-        idx = self.builder.load(idx_slot, name=self._fresh("reduce.idx"))
-        keep_going = self.builder.icmp_signed(
-            "<",
-            idx,
-            n_val,
-            name=self._fresh("reduce.keep"),
-        )
-        self.builder.cbranch(keep_going, loop_body, end_bb)
-
-        self.builder.position_at_end(loop_body)
-        item = self.builder.call(
-            self.runtime["py_list_get"],
-            [src_list, idx],
-            name=self._fresh("reduce.item"),
-        )
-        self.builder.store(item, item_slot)
-        p0 = reducer.params[0].name
-        p1 = reducer.params[1].name
-        old0 = self.env.get(p0)
-        old1 = self.env.get(p1)
-        self.env[p0] = (acc_slot, _CSTR, DynType(name="dyn"))
-        self.env[p1] = (item_slot, _CSTR, DynType(name="dyn"))
-        try:
-            reduced = self._emit_expr_as_pcc_object(reducer.body)
-        finally:
-            if old0 is None:
-                self.env.pop(p0, None)
-            else:
-                self.env[p0] = old0
-            if old1 is None:
-                self.env.pop(p1, None)
-            else:
-                self.env[p1] = old1
-        self.builder.store(reduced, acc_slot)
-        self.builder.branch(loop_step)
-
-        self.builder.position_at_end(loop_step)
-        next_idx = self.builder.add(
-            idx,
-            ir.Constant(_I64, 1),
-            name=self._fresh("reduce.next"),
-        )
-        self.builder.store(next_idx, idx_slot)
-        self.builder.branch(loop_cond)
-
-        self.builder.position_at_end(end_bb)
-        return self.builder.load(acc_slot, name=self._fresh("reduce.result"))
 
     def _emit_native_copy_pickle_call(
         self,
@@ -1313,9 +1184,7 @@ class NativeModuleAliasMixin:
         if import_module == "dataclasses":
             return all(attr_name == "replace" for attr_name, _as_name in stmt.names)
         if import_module == "functools":
-            return all(
-                attr_name in ("partial", "reduce") for attr_name, _as_name in stmt.names
-            )
+            return all(attr_name == "partial" for attr_name, _as_name in stmt.names)
         if import_module == "math":
             return all(
                 attr_name
@@ -1507,12 +1376,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "functools.partial",
-                )
-                continue
-            if attr_name == "reduce" and import_module == "functools":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "functools.reduce",
                 )
                 continue
             if (
@@ -1738,12 +1601,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "contextvars.ContextVar",
-                )
-                continue
-            if attr_name in ("stdin", "stdout", "stderr") and import_module == "sys":
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "sys." + attr_name,
                 )
                 continue
             if attr_name in ("prefix", "base_prefix") and import_module == "sys":
@@ -3067,110 +2924,6 @@ class NativeModuleAliasMixin:
         except Exception:
             return None
 
-    def _inspect_default_repr(self, expr: Optional[Expr]) -> Optional[str]:
-        if expr is None:
-            return None
-        if isinstance(expr, IntLit):
-            return str(expr.value)
-        if isinstance(expr, StrLit):
-            return repr(expr.value)
-        if isinstance(expr, NoneLit):
-            return "None"
-        return "..."
-
-    def _inspect_signature_metadata_for_funcdef(self, fd: FuncDef) -> dict:
-        display_parts: list[str] = []
-        params: list[str] = []
-        varargs = None
-        varkw = None
-        for arg in fd.args:
-            if not arg.name:
-                continue
-            if arg.kind == "**kwargs":
-                varkw = arg.name
-                display_parts.append("**" + arg.name)
-                continue
-            if arg.kind == "*args":
-                varargs = arg.name
-                display_parts.append("*" + arg.name)
-                continue
-            params.append(arg.name)
-            part = arg.name
-            default_repr = self._inspect_default_repr(arg.default)
-            if default_repr is not None:
-                part += "=" + default_repr
-            display_parts.append(part)
-        return {
-            "params": params,
-            "varargs": varargs,
-            "varkw": varkw,
-            "signature": "(" + ", ".join(display_parts) + ")",
-        }
-
-    def _inspect_signature_metadata_for_call(self, expr: Expr) -> Optional[dict]:
-        if not isinstance(expr, Call):
-            return None
-        if self._inspect_module_call_name(expr) != "signature":
-            return None
-        if len(expr.args) != 1:
-            return None
-        fd = self._inspect_funcdef_for_expr(expr.args[0])
-        if fd is None:
-            return None
-        return self._inspect_signature_metadata_for_funcdef(fd)
-
-    def _inspect_fullargspec_metadata_for_call(self, expr: Expr) -> Optional[dict]:
-        if not isinstance(expr, Call):
-            return None
-        if self._inspect_module_call_name(expr) != "getfullargspec":
-            return None
-        if len(expr.args) != 1:
-            return None
-        fd = self._inspect_funcdef_for_expr(expr.args[0])
-        if fd is None:
-            return None
-        return self._inspect_signature_metadata_for_funcdef(fd)
-
-    def _emit_string_list(self, values: list[str], name: str) -> ir.Value:
-        out = self.builder.call(
-            self.runtime["py_list_new"],
-            [ir.Constant(_I64, 0)],
-            name=self._fresh(name),
-        )
-        for value in values:
-            item = self._emit_str_literal(value)
-            self.builder.call(self.runtime["py_list_append"], [out, item])
-        return out
-
-    def _emit_optional_string(self, value: Optional[str]) -> ir.Value:
-        if value is None:
-            return self._emit_none_literal()
-        return self._emit_str_literal(value)
-
-    def _maybe_emit_inspect_alias_attr(self, expr: Attr) -> Optional[ir.Value]:
-        if not isinstance(expr.obj, Name):
-            return None
-        signature = getattr(self, "_inspect_signature_aliases", {}).get(expr.obj.ident)
-        if signature is not None and expr.name == "parameters":
-            return self._emit_string_list(
-                list(signature.get("params", ())),
-                "inspect.signature.parameters",
-            )
-        fullargspec = getattr(self, "_inspect_fullargspec_aliases", {}).get(
-            expr.obj.ident
-        )
-        if fullargspec is not None:
-            if expr.name == "args":
-                return self._emit_string_list(
-                    list(fullargspec.get("params", ())),
-                    "inspect.fullargspec.args",
-                )
-            if expr.name == "varargs":
-                return self._emit_optional_string(fullargspec.get("varargs"))
-            if expr.name == "varkw":
-                return self._emit_optional_string(fullargspec.get("varkw"))
-        return None
-
     def _emit_inspect_getsource(self, expr: Call) -> Optional[ir.Value]:
         if len(expr.args) != 1:
             return None
@@ -3193,9 +2946,9 @@ class NativeModuleAliasMixin:
         target = expr.args[0]
         if not isinstance(target, Name):
             return None
-        info = self.class_lowering.classes.get(target.ident)
-        if info is None:
+        if not self._names_class(target.ident):
             return None
+        info = self.class_lowering.classes[target.ident]
         cls_obj = self.builder.load(
             info.global_var,
             name=self._fresh(f"inspect.mro.{target.ident}"),
@@ -3212,16 +2965,6 @@ class NativeModuleAliasMixin:
         attr_name = self._inspect_module_call_name(expr)
         if attr_name is None:
             return None
-        if attr_name == "signature":
-            metadata = self._inspect_signature_metadata_for_call(expr)
-            if metadata is None:
-                return None
-            return self._emit_str_literal(str(metadata.get("signature", "()")))
-        if attr_name == "getfullargspec":
-            metadata = self._inspect_fullargspec_metadata_for_call(expr)
-            if metadata is None:
-                return None
-            return self._emit_none_literal()
         if attr_name == "getsource":
             return self._emit_inspect_getsource(expr)
         if attr_name == "getmro":
@@ -3245,7 +2988,7 @@ class NativeModuleAliasMixin:
                     if export is not None:
                         known = export[1].get("kind") == "function"
             elif attr_name == "isclass" and target is not None:
-                if isinstance(target, Name) and target.ident in self.class_lowering.classes:
+                if isinstance(target, Name) and self._names_class(target.ident):
                     known = True
             if known is None:
                 return None

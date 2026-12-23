@@ -190,6 +190,26 @@ def test_unsupported_tls_definitions_fail_explicitly(declaration):
         emit_aarch64_darwin_asm('target triple = "arm64-apple-darwin"\n' + declaration)
 
 
+def test_weak_odr_definitions_coalesce_by_their_descriptor():
+    asm = emit_aarch64_darwin_asm(
+        'target triple = "arm64-apple-darwin"\n@value = weak_odr thread_local global i32 7\n')
+    template = asm.index("_value$tlv$init:")
+    weak = asm.index(".weak_definition _value\n")
+    assert template < asm.index(".section __DATA,__thread_vars") < weak < asm.index("_value:\n")
+    sections, undefined = assemble_file(asm)
+    assert emit_object(sections, undefined=undefined)
+
+
+@pytest.mark.parametrize("declaration", [
+    "@value = weak_odr thread_local(initialexec) global i32 7",
+    "@other = global i32 1\n@value = weak_odr thread_local global ptr @other",
+    "@value = weak_odr thread_local global i32 undef",
+])
+def test_unsupported_weak_odr_definitions_fail_explicitly(declaration):
+    with pytest.raises(BackendUnavailable, match="weak TLS"):
+        emit_aarch64_darwin_asm('target triple = "arm64-apple-darwin"\n' + declaration)
+
+
 def test_aggregate_tls_template_keeps_its_initial_bytes():
     asm = emit_aarch64_darwin_asm(
         'target triple = "arm64-apple-darwin"\n'

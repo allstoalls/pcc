@@ -99,10 +99,6 @@ def test_decltype_nullptr_originals_execute_against_explicit_cpp17_reference(nam
 
 
 @pytest.mark.parametrize('source,code', (
-    ('int x;using T=decltype((x));','cpp.unsupported.references'),
-    ('int x;using T=decltype(++x);','cpp.unsupported.references'),
-    ('int x;using T=decltype(x=1);','cpp.unsupported.references'),
-    ('int x;using T=decltype(x+=1);','cpp.unsupported.references'),
     ('using T=decltype(auto);','cpp.unsupported.decltype-auto'),
     ('template<class T> int f(T x){using U=decltype(x);return 0;}','cpp.unsupported.decltype-templates'),
     ('using T=decltype(missing);','cpp.undeclared'),

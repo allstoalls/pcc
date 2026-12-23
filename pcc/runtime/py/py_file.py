@@ -20,14 +20,20 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_STR, PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
+    atomic_cas_i64,
+    atomic_load_i64,
     cstr,
     define_global_ptr_null,
     define_global_i32,
+    define_global_i64,
+    define_global_i64_array,
+    define_global_null_ptr_array,
     stack_alloc,
     free,
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i8,
     load_i32,
@@ -40,6 +46,7 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     realloc,
     seek_file,
     store_i8,
@@ -2001,9 +2008,138 @@ def _std_stream_new(fd: int):
     return out
 
 
+# What the program assigned to sys.stdin, sys.stdout and sys.stderr. A slot is
+# read only while its state is 1; states are 0 for the runtime's own stream, 1
+# for an assigned object and 2 for a deleted name.
+define_global_null_ptr_array("pcc_sys_stream_replacements", 3)
+define_global_i64_array("pcc_sys_stream_states", 0, 0, 0)
+define_global_i32("pcc_sys_stream_roots_registered", 0)
+define_global_i64("pcc_sys_stream_mutex_bits", 0)
+
+pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
+pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
+pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int32)
+pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int32)
+pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+
+
+def _sys_stream_mutex() -> c_ptr:
+    slot = global_addr("pcc_sys_stream_mutex_bits")
+    bits: int = atomic_load_i64(slot, 0, "acquire")
+    if bits != 0:
+        return int_to_ptr(bits)
+    candidate = pcc_mutex_new()
+    if ptr_is_null(candidate):
+        return null()
+    installed: int = atomic_cas_i64(slot, 0, 0, ptr_to_int(candidate), "acq_rel", "acquire")
+    if installed != 0:
+        pcc_mutex_free(candidate)
+        return int_to_ptr(installed)
+    return candidate
+
+
+def _sys_stream_slot(fd: int) -> c_ptr:
+    return ptr_add(global_addr("pcc_sys_stream_replacements"), fd * 8)
+
+
+def _sys_stream_register_roots() -> int:
+    """Make the replacement slots roots of the collector, once. The caller
+    holds the stream mutex. -1 when a registration fails."""
+    if load_i32(global_addr("pcc_sys_stream_roots_registered"), 0) != 0:
+        return 0
+    fd: int = 0
+    while fd < 3:
+        if ptr_is_null(pcc_gc_scheduler_root_register_handle(_sys_stream_slot(fd))):
+            return -1
+        fd = fd + 1
+    store_i32(global_addr("pcc_sys_stream_roots_registered"), 0, 1)
+    return 0
+
+
+def _sys_stream_missing(fd: int):
+    if fd == 0:
+        return _file_error_null(6, cstr("module 'sys' has no attribute 'stdin'"))
+    if fd == 1:
+        return _file_error_null(6, cstr("module 'sys' has no attribute 'stdout'"))
+    return _file_error_null(6, cstr("module 'sys' has no attribute 'stderr'"))
+
+
+def _file_error_null(kind: int, message):
+    py_raise_owned(py_exc_new(kind, message))
+    return null()
+
+
+@c_abi_export("py_sys_stream_state")
+def py_sys_stream_state(fd: int) -> int:
+    """0 while sys's stream ``fd`` is the runtime's own, 1 after the program
+    assigned another object to the name and 2 after it deleted the name."""
+    return load_i64(global_addr("pcc_sys_stream_states"), fd * 8)
+
+
+@c_abi_export("py_sys_stream_set")
+def py_sys_stream_set(fd: int, value) -> None:
+    """``sys.stdin = value`` and its siblings; a NULL value deletes the name."""
+    state: int = 1
+    stored = value
+    if ptr_is_null(value):
+        if py_sys_stream_state(fd) == 2:
+            _sys_stream_missing(fd)
+            return
+        state = 2
+    else:
+        original = _sys_stream_original(fd)
+        if ptr_is_null(original):
+            return
+        if ptr_eq(value, original):
+            state = 0
+            stored = null()
+        py_decref(original)
+    mutex = _sys_stream_mutex()
+    if ptr_is_null(mutex) or pcc_mutex_lock(mutex) != 0:
+        _file_error_null(7, cstr("sys stream lock failed"))
+        return
+    if _sys_stream_register_roots() != 0:
+        pcc_mutex_unlock(mutex)
+        _file_error_null(19, cstr("sys stream root registration failed"))
+        return
+    slot = _sys_stream_slot(fd)
+    pcc_py_gc_minor_graph_lock()
+    old = pcc_gc_load_ptr(null(), slot)
+    if not ptr_is_null(old):
+        py_incref(old)
+    pcc_gc_store_root(slot, stored)
+    store_i64(global_addr("pcc_sys_stream_states"), fd * 8, state)
+    pcc_py_gc_minor_graph_unlock()
+    pcc_mutex_unlock(mutex)
+    # The displaced stream may run a finalizer: no lock is held here.
+    if not ptr_is_null(old):
+        py_decref(old)
+
+
 @c_abi_export("py_sys_stream_object")
 def py_sys_stream_object(fd: int):
-    """``sys.stdin`` / ``sys.stdout`` / ``sys.stderr`` (fd 0/1/2) as values."""
+    """``sys.stdin`` / ``sys.stdout`` / ``sys.stderr`` (fd 0/1/2) as values,
+    and the originals under ``sys.__stdin__`` and its siblings (3/4/5)."""
+    if fd >= 3:
+        return _sys_stream_original(fd - 3)
+    if py_sys_stream_state(fd) == 0:
+        return _sys_stream_original(fd)
+    pcc_py_gc_minor_graph_lock()
+    assigned = pcc_gc_load_ptr(null(), _sys_stream_slot(fd))
+    if not ptr_is_null(assigned):
+        py_incref(assigned)
+    pcc_py_gc_minor_graph_unlock()
+    if not ptr_is_null(assigned):
+        return assigned
+    if py_sys_stream_state(fd) == 2:
+        return _sys_stream_missing(fd)
+    return _sys_stream_original(fd)
+
+
+def _sys_stream_original(fd: int):
+    """NEW reference to the runtime's own standard stream ``fd``."""
     cached = null()
     if fd == 0:
         cached = global_load_ptr("py_sys_stdin_object")

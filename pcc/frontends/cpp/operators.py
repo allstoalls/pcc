@@ -3,7 +3,8 @@
 An operator expression with a class operand calls an operator function. Its
 candidates are the members of the left operand's class, and the functions that
 unqualified lookup and argument-dependent lookup find outside classes
-([over.match.oper]/3). No class here converts implicitly to another type, so
+([over.match.oper]/3). Another operand can convert to a class by one of its
+constructors. Classes with conversion functions are not implemented, so
 built-in operators give no candidate. `&&`, `||`, `,`, unary `&`
 and operators with only enumeration parameters remain gated, and so are
 template Patterns of every form but member comparisons.
@@ -79,7 +80,7 @@ def callable_object(dtype):
     from pcc.frontends.cpp.function_pointers import callable_value
     from pcc.frontends.cpp.types import ReferenceType
     referent = dtype.referent if isinstance(dtype, ReferenceType) else dtype
-    return callable_value(dtype) or is_class_type(referent)
+    return callable_value(referent) or is_class_type(referent)
 
 
 def name_end(tokens, index):
@@ -217,13 +218,13 @@ def _shift_member_wins(parser, group, functions, operands, coord):
 
 def call(parser, operator, operands, coord):
     """The operator function that this expression calls, or None for a built-in one."""
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_temporaries import through_object
     from pcc.frontends.cpp.class_values import available, through_temporary
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.empty_values import empty_value
     from pcc.frontends.cpp.inheritance import find_member
-    from pcc.frontends.cpp.members import call_member, select_member_overload
     from pcc.frontends.cpp.references import ordinary_class_result_context
-    from pcc.frontends.cpp.sema import resolve_overload
     from pcc.frontends.cpp.types import unqualified
     name = 'operator' + operator
     if name not in OPERATOR_CODES or not ordinary_class_result_context(parser):
@@ -242,15 +243,46 @@ def call(parser, operator, operands, coord):
     functions = None if operator == '->' else _functions(parser, name, operands, coord)
     if group is None and functions is None:
         return None
+    if _prefers_builtin(parser, operator, operands, group, functions, coord):
+        return None
+    if group is not None and pending_node(receiver.node):
+        return through_object(parser, receiver, coord,
+                              lambda held: call(parser, operator, (held, *arguments), coord))
     if group is not None and not receiver.lvalue:
         if not available(parser, owner) and not empty_value(owner):
             return None
         return through_temporary(parser, receiver, coord,
                                  lambda held: call(parser, operator, (held, *arguments), coord))
     if operator in COMPOUND_ASSIGNMENTS and _observable(receiver.node):
-        # [expr.ass]/1: the right operand is sequenced before the left one.
+        return _right_operand_first(parser, arguments[0], coord,
+                                    lambda held: _call(parser, operator, receiver, (held,), group, functions, coord))
+    return _call(parser, operator, receiver, arguments, group, functions, coord)
+
+
+def reject_without_candidate(parser, operator, operands, coord):
+    """After `call` found nothing: [over.match.oper]/3 leaves the built-in operators.
+
+    No operand here has a conversion function for one. A closure without
+    captures can become a function pointer, which is not implemented.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.types import unqualified
+    owners = [owner for owner in (unqualified(operand.dtype) for operand in operands) if is_class_type(owner)]
+    if ('operator' + operator in OPERATOR_CODES and ordinary_class_result_context(parser)
+            and all(owner.definition is not None and owner.closure is None for owner in owners)):
+        raise CppDiagnostic('cpp.no-viable-overload',
+                            "no viable 'operator" + operator + "' for these operands", coord)
+
+
+def _call(parser, operator, receiver, arguments, group, functions, coord):
+    from pcc.frontends.cpp.member_template_calls import has_templates
+    from pcc.frontends.cpp.members import call_member, select_member_overload
+    from pcc.frontends.cpp.sema import resolve_overload
+    operands = (receiver, *arguments)
+    if group is not None and functions is not None and has_templates(group):
         raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'the right operand of this assignment must be evaluated before the left one', coord)
+                            'ranking member and non-member operator functions is not implemented', coord)
     if group is not None:
         address = parser._unary_expression('&', receiver, coord)
         decayed = [parser._decay_array(argument) for argument in arguments]
@@ -267,6 +299,112 @@ def call(parser, operator, operands, coord):
                                     'ranking member and non-member operator functions is not implemented', coord)
             return call_member(parser, group, address, list(arguments), coord)
     return parser._call_expression(functions, list(operands), coord)
+
+
+def _prefers_builtin(parser, operator, operands, group, functions, coord):
+    """[over.match.best]: whether the built-in operator wins over the operator functions.
+
+    A class operand reaches the built-in one by its conversion function, which
+    is worse than binding a parameter of its class. Another operand can prefer
+    the promoted type of the built-in one.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.conversion_functions import builtin_operand
+    from pcc.frontends.cpp.members import object_pointer_type, select_member_overload
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import compare
+    from pcc.frontends.cpp.sema import resolve_overload
+    from pcc.frontends.cpp.types import PointerType, ReferenceType, unqualified
+    owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
+    if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
+            operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
+                                          or owner.definition is not None and owner.definition.base is not None
+                                          for owner in owners):
+        return False
+    builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]
+    if any(dtype is None for dtype in builtin):
+        return False
+    receiver, arguments = operands[0], [parser._decay_array(operand) for operand in operands[1:]]
+    selected = parameters = None
+    if group is not None:
+        address = Expression(receiver.node, PointerType(receiver.dtype))
+        selected = _selected(lambda: select_member_overload(parser, group, address, arguments, coord))
+        if selected is not None:
+            parameters = [ReferenceType(object_pointer_type(selected).pointee), *selected.parameters]
+    if selected is None and functions is not None:
+        decayed = [parser._decay_array(operand) for operand in operands]
+        selected = _selected(lambda: resolve_overload(
+            functions, [operand.dtype for operand in decayed], parser.types, coord,
+            [operand.null_pointer for operand in decayed],
+            [operand.lvalue or operand.assignment_result for operand in decayed]))
+        if selected is not None:
+            parameters = list(selected.parameters)
+    if selected is None:
+        return True
+    orders = [compare(operand.dtype, parameter, dtype, parser.types, operand.null_pointer)
+              for operand, parameter, dtype in zip(operands, parameters, builtin)]
+    better, worse = any(order < 0 for order in orders), any(order > 0 for order in orders)
+    if better and worse or not better and not worse and selected.template_origin is None:
+        raise CppDiagnostic('cpp.ambiguous-overload',
+                            "'operator" + operator + "' and the built-in operator match equally well", coord)
+    return not better
+
+
+def _selected(resolve):
+    """The candidate that overload resolution selects, or None without a viable one."""
+    try:
+        return resolve()
+    except CppDiagnostic as error:
+        if error.code == 'cpp.no-viable-overload':
+            return None
+        raise
+
+
+def assigned_in_order(parser, receiver, argument, coord, use):
+    """`use(argument)`, which evaluates `receiver`, sequenced after the evaluation of `argument`."""
+    if _observable(receiver.node):
+        return _right_operand_first(parser, argument, coord, use)
+    return use(argument)
+
+
+def _right_operand_first(parser, argument, coord, use):
+    """[expr.ass]/1: the right operand of an assignment is sequenced before the left one.
+
+    The operand is evaluated into a local: the address of its object, its
+    value, or the object that a class prvalue creates.
+    """
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.cpp.class_result_guards import pending_node
+    from pcc.frontends.cpp.class_temporaries import after, through_object
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import xvalue
+    from pcc.frontends.cpp.types import PointerType, array_type, contains_function, unqualified
+    if pending_node(argument.node):
+        return through_object(parser, argument, coord, lambda held: use(xvalue(held, coord)))
+    if getattr(argument.dtype, 'cpp_braced_list', False) or contains_function(argument.dtype):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'the right operand of this assignment must be evaluated before the left one', coord)
+    denoted = argument if argument.xvalue_object is None else argument.xvalue_object
+    name = parser._fresh_projection_name('__pcc_cpp_right_operand_')
+    held = c_ast.ID(name, coord)
+    if denoted.lvalue and not argument.by_value and not argument.bit_field:
+        node = denoted.node
+        address = (node.expr if isinstance(node, c_ast.UnaryOp) and node.op == '*'
+                   else c_ast.UnaryOp('&', node, coord))
+        capture = parser._decl(name, PointerType(argument.dtype), coord, address)
+        value = Expression(c_ast.UnaryOp('*', held, coord), argument.dtype, True,
+                           constant_fact=argument.constant_fact)
+        if denoted is not argument:
+            value = xvalue(value, coord)
+    elif is_class_type(argument.dtype) or array_type(argument.dtype):
+        capture = parser._decl(name, unqualified(argument.dtype), coord, argument.node)
+        value = xvalue(Expression(held, unqualified(argument.dtype), True, discarded_known=True), coord)
+    else:
+        dtype = unqualified(argument.dtype)
+        capture = parser._decl(name, dtype, coord, argument.node)
+        value = Expression(held, dtype, null_pointer=argument.null_pointer, constant_fact=argument.constant_fact)
+    return after(parser, capture, use(value), coord)
 
 
 def arrow_receiver(parser, expression, coord):

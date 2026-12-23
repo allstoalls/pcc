@@ -133,7 +133,7 @@ GAPS = (
     ('struct A { struct In { int n; }; }; template <class T> struct S { typename T::In value; }; int g() { S<A> s; s.value.n = 3; return s.value.n; }', 'cpp.unsupported.class-templates'),
     ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; }', 'cpp.unsupported.class-templates'),
     ('struct A { struct B { typedef int type; }; }; template <class T> int f(typename T::B::type *x) { return *x; } int g(int *p) { return f<A>(p); }', 'cpp.unsupported.templates'),
-    ('template <class T> struct buf { T *p; }; template <class T> int f(buf<T> b) { return 1; } int g() { buf<int> b; return f(b); }', 'cpp.unsupported.class-templates'),
+    ('template <class T> struct buf { T *p; }; template <class T> int f(buf<T> b) { return 1; } int g() { buf<int> b; return f(b); }', 'cpp.unsupported.class-value-abi'),
 )
 
 

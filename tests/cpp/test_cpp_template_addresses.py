@@ -142,9 +142,21 @@ int cpp_test_entry() {
 }
 template <class T> int later(T *p) { return (int)*p * 11; }
 '''''),
+    ('static-members-of-a-specialization', 4309, '''
+template <class T, class S> struct Call;
+template <class T> struct Call<T, int(int)> { static int run(int x) { return x + (int)sizeof(T); } };
+template <class T> struct Each { static int f(T *p) { return *p + 1; } };
+int cpp_test_entry() {
+    int (*g)(int *) = Each<int>::f;
+    int (*h)(int) = &Call<char, int(int)>::run;
+    int x = 3;
+    return g(&x) * 1000 + h(300) + Call<double, int(int)>::run(0);
+}
+'''),
     ('two-units', 330564, USE),
 )
 ADMITTED = (
+    'template<class T> int g(T*); int run(){static int (*table)(int*)=&g<int>;return table!=nullptr;}',
     'template<class T> int f(T *p); int run(){int (*g)(int*)=f<int>;return g!=nullptr;} template<class T> int f(T *p){return *p;} ',
     'namespace a{template<class T> int f(T *p){return *p+1;}} int run(){int (*g)(int*)=a::template f<int>;int x=4;return g(&x);}',
     'namespace a{template<class T> int f(T *p){return *p+1;}} int run(){int x=4;return a::template f<int>(&x);}',
@@ -206,7 +218,7 @@ INVALID = (
     ('template<class T> int f(T *p){return *p+1;} int run(){return sizeof(f<int>);}', 'cpp.invalid-sizeof'),
     ('template<class T> int f(T *p){return *p+1;} int run(){return f<int,int>!=nullptr;}', 'cpp.no-matching-function'),
     ('template<class T> int f(typename T::type *p){return *p+1;} int run(){int (*g)(int*)=f<int>;int x=4;return g(&x);}', 'cpp.no-matching-function'),
-    ('template<class T> int f(T *p)=delete; int run(){int (*g)(int*)=f<int>;return g!=nullptr;}', 'cpp.template-definition'),
+    ('template<class T> int f(T *p)=delete; int run(){int (*g)(int*)=f<int>;return g!=nullptr;}', 'cpp.use-of-deleted-function'),
     ('template<class T> int f(T*p){return 1;} int run(){return f<3>!=nullptr;}', 'cpp.template-argument-kind'),
     ('template<int N> int f(int*p){return N;} int run(){return f<int>!=nullptr;}', 'cpp.template-argument-kind'),
     ('namespace a{template<class T>struct H{T v;};} int run(){a::template H h;return 1;}', 'cpp.invalid-template-name'),
@@ -224,19 +236,13 @@ GAPS = (
     ('template<class T> int f(T p){return p+1;} int run(){int (*g)(int)=f;return g(4);}', 'cpp.unsupported.function-pointers'),
     ('template<class T,class U> int f(T *p,U u){return *p+int(u);} int run(){int (*g)(int*,long)=f<int>;int x=4;return g(&x,3);}', 'cpp.unsupported.template-id-values'),
     ('template<class T> int f(T *p){return *p+1;} template<class T> int f(T *p,int n){return *p+n;} int run(){int (*g)(int*,int)=f<int>;int x=4;return g(&x,7);}', 'cpp.unsupported.template-id-values'),
-    ('template<class T> int f(T *p) noexcept; int run(){int (*g)(int*)=f<int>;return g!=nullptr;}', 'cpp.unsupported.exceptions'),
-    ('template<class T> struct S{static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S<int>::f;int x=3;return g(&x);}', 'cpp.unsupported.class-templates'),
     ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
     ('struct S{template<class T> static int f(T *p){return *p+1;}}; int run(){int (*g)(int*)=S::template f<int>;int x=3;return g(&x);}', 'cpp.unsupported.template-id-values'),
-    ('template<class T> int f(T *p=nullptr); int run(){return 3;}', 'cpp.unsupported.default-argument-context'),
     ('template<class T=int> int f(T *p); int run(){return 3;}', 'cpp.unsupported.template-default-arguments'),
     ('template<class T> extern int f(T *p); int run(){return 3;}', 'cpp.unsupported.function-storage'),
     ('template<class T>struct H{T v;}; int run(){::template H<int> h;h.v=3;return h.v;}', 'cpp.unsupported.templates'),
     ('template<class T> int f(T*p){return 1;} int run(){int(&g)(int*)=f<int>;return 1;}', 'cpp.unsupported.references'),
-    ('template<class T> int f(T*p){return 1;} int run(){return static_cast<int(*)(int*)>(f<int>)!=nullptr;}', 'cpp.unsupported.function-pointers'),
-    ('template<class T> int f(T*p){return 1;} int run(){return reinterpret_cast<long>(f<int>)!=0;}', 'cpp.unsupported.function-pointers'),
     ('template<class T> int g(T*,int(*)(T)); int run(){return 1;}', 'cpp.unsupported.function-pointers'),
-    ('template<class T> int g(T*); int run(){static int (*table)(int*)=&g<int>;return table!=nullptr;}', 'cpp.unsupported.static-initialization-analysis'),
 )
 
 

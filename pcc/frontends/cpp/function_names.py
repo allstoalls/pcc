@@ -56,7 +56,7 @@ def expression(parser, token):
     name = function.name
     if getattr(function, "constructor", False) or getattr(function, "destructor", False):
         name = ("~" if getattr(function, "destructor", False) else "") + function.class_owner.name
-    elif getattr(function, "conversion_function", False) or name.startswith("<"):
+    elif not isinstance(function.conversion_type or "", str) or name.startswith("<"):
         raise CppDiagnostic("cpp.unsupported.function-names",
                             "the name of this function is not implemented", token.coord)
     if parser.template_function is None:

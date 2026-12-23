@@ -147,12 +147,8 @@ def emit_globals(
     module_symbols: PreparedModuleSymbols,
 ) -> list[str]:
     lines: list[str] = []
-    from .definition_linkage import checked_external_odr_data, has_weak_data_linkage
+    from .definition_linkage import checked_external_odr_data
     for global_ in globals_:
-        if global_.tls_model and has_weak_data_linkage(global_.ir_prefix):
-            # Thread-local storage has its own owner below, which has no weak
-            # form on either AArch64 target: name TLS, not ODR data.
-            raise BackendUnavailable("self-aarch64 TLS does not support weak linkage: " + global_.name)
         weak_odr = checked_external_odr_data(global_, module_symbols.target_triple)
         if not global_.initializer:
             if is_aarch64_linux_triple(module_symbols.target_triple):
@@ -167,7 +163,7 @@ def emit_globals(
             if has_section and is_aarch64_linux_triple(module_symbols.target_triple):
                 raise BackendUnavailable("self-aarch64 TLS does not support a section attribute: " + global_.name)
             # Darwin's TLS owner rejects every attribute but align.
-            lines.extend(_emit_thread_local_global(global_, module_symbols))
+            lines.extend(_emit_thread_local_global(global_, module_symbols, weak_odr))
             continue
         if global_.name == _GLOBAL_CTORS_NAME or (global_.name == "llvm.global_dtors" and is_aarch64_linux_triple(module_symbols.target_triple)):
             if has_section:
@@ -202,14 +198,20 @@ def emit_globals(
     return lines
 
 
-def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModuleSymbols) -> list[str]:
-    """Emit the template and descriptor consumed by Darwin's TLV resolver."""
+def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModuleSymbols,
+                              weak_odr: bool) -> list[str]:
+    """Emit the template and descriptor consumed by Darwin's TLV resolver.
+
+    The descriptor carries the name, so it is what the linker keeps one copy of.
+    """
     if is_aarch64_linux_triple(module_symbols.target_triple):
         symbol = asm_symbol(global_.name, module_symbols)
         lines = [".section __DATA,__thread_data,thread_local_regular",
                  f".p2align {align_pow2(max(global_.alignment, global_.type.align))}"]
         if not global_.is_internal:
             lines.append(".globl " + symbol)
+        if weak_odr:
+            lines.append(".weak_definition " + symbol)
         lines.extend([symbol + ":", emit_global_initializer(global_, module_symbols)])
         return lines
     if global_.tls_model != "default":
@@ -218,6 +220,8 @@ def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModule
         )
     allowed_prefixes = {"thread_local", "internal", "private", "dso_local",
                         "unnamed_addr", "local_unnamed_addr"}
+    if weak_odr:
+        allowed_prefixes.add("weak_odr")
     if any(word not in allowed_prefixes for word in global_.ir_prefix.split()):
         raise BackendUnavailable("self-aarch64-darwin TLS does not support this linkage prefix")
     ty = global_.type
@@ -240,6 +244,8 @@ def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModule
              ".section __DATA,__thread_vars,thread_local_variables", ".p2align 3"]
     if not global_.is_internal:
         lines.append(".globl " + symbol)
+    if weak_odr:
+        lines.append(".weak_definition " + symbol)
     lines.extend([symbol + ":", "  .quad __tlv_bootstrap", "  .quad 0",
                   "  .quad " + initial, ""])
     return lines

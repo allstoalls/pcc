@@ -186,7 +186,6 @@ class OverloadSemaTests(unittest.TestCase):
         self.diagnostic("int run(){return ~1.0;}", "cpp.invalid-operands")
         self.diagnostic("double main(){}", "cpp.main-return-type")
         self.diagnostic("int f(volatile int x);", "cpp.unsupported.volatile")
-        self.diagnostic("int f(int&& x);", "cpp.unsupported.references")
         self.assertEqual(self.parse("template<class T> struct Box {};").ext, [])
         self.assertEqual(self.parse("template<class T> struct Box { T f(){return 0;} };").ext, [])
         # Preserve the exact original and check its now-owned unused D1

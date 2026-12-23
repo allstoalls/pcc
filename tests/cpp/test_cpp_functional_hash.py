@@ -37,13 +37,6 @@ def test_pointer_and_full_width_integer_hash_lower():
     assert "ret i32 0" in ir
 
 
-@pytest.mark.parametrize("body", ["return fail(x);", "int y = x; return y;", "return x + 1;"])
-def test_noexcept_call_operator_keeps_unproven_bodies_closed(body):
-    with pytest.raises(CppDiagnostic, match="must directly project its scalar parameter"):
-        lower("int fail(int); struct F { int operator()(int x) const noexcept {"
-              + body + "} }; int main() { return F{}(3); }")
-
-
 def test_non_hashable_types_do_not_get_a_fallback():
     with pytest.raises(CppDiagnostic, match="incomplete"):
         lower("#include <functional>\nstruct X{}; int main(){ std::hash<X> h; }")
@@ -62,3 +55,9 @@ def test_numpy_pointer_hash_and_integer_specializations_execute(tmp_path, pcc_ru
     assert built.returncode == 0, built.stderr
     assert check_native_linkage(output) == []
     subprocess.run([output], env={"PATH": "/nonexistent"}, check=True, timeout=5)
+
+
+@pytest.mark.parametrize("body", ["return fail(x);", "int y = x; return y;", "return x + 1;"])
+def test_nonthrowing_call_operator_may_have_any_body(body):
+    ir = lower("int fail(int); struct F { int operator()(int x) const noexcept {" + body + "} }; int main() { return F{}(3); }")
+    assert ("@llvm.pcc.unwind.site(i32 -1)" in ir) == ("fail" in body)

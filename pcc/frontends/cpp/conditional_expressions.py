@@ -2,8 +2,8 @@
 
 Sema checks both arms; the ordinary C control-flow projection evaluates only
 the selected arm. Lvalue results select addresses, never copies of objects.
-Class conversions, temporary materialization, bit-fields and throw expressions
-keep their existing explicit capability boundaries. Constant facts are separate
+Class conversions, temporary materialization and bit-fields keep their existing
+explicit capability boundaries. Constant facts are separate
 from runtime AST and do not delete an operand before its static checks.
 """
 
@@ -18,7 +18,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import Pattern, dependent
 from pcc.frontends.cpp.types import (
     PointerType, ReferenceType, const_qualified, contains_array,
-    pointer_type, qualify_const, unqualified,
+    pointer_type, qualify_const, qualify_volatile, unqualified, volatile_qualified,
 )
 
 
@@ -52,6 +52,8 @@ def _lvalue_type(first, second):
     a, b = unqualified(first.dtype), unqualified(second.dtype)
     if a != b:
         return None
+    if volatile_qualified(first.dtype) or volatile_qualified(second.dtype):
+        a = qualify_volatile(a)
     return qualify_const(a) if const_qualified(first.dtype) or const_qualified(second.dtype) else a
 
 
@@ -74,7 +76,7 @@ def _discarded_node(parser, expression, coord):
         return (expression.discarded_node if expression.discarded_node is not None
                 else c_ast.Constant('int', '0', coord))
     if expression.lvalue:
-        # All admitted cv types are nonvolatile. [expr]/12 does not apply
+        # Volatile objects have no C projection. [expr]/12 does not apply
         # lvalue-to-rvalue conversion here, including to an uninitialized int.
         return _cast(parser, _address(expression, coord), 'void', coord)
     return parser._discarded_value_node(expression)
@@ -105,14 +107,38 @@ def _class_value(parser, condition, consequent, alternative, coord):
     return value(c_ast.TernaryOp(condition, first, second, coord), consequent.dtype, coord)
 
 
+def _to_scalar(parser, consequent, alternative, coord):
+    """[expr.cond]/4.3: a class operand becomes the type of the other, scalar one."""
+    from pcc.frontends.cpp.class_temporaries import converts
+    from pcc.frontends.cpp.conversion_functions import converted, select
+    swapped = is_class_type(alternative.dtype)
+    held, scalar = (alternative, consequent) if swapped else (consequent, alternative)
+    scalar = parser._decay_array(scalar)
+    target = unqualified(scalar.dtype)
+    if select(held.dtype, target, parser.types):
+        if converts(target, unqualified(held.dtype), scalar.lvalue, parser.types, scalar.null_pointer):
+            raise CppDiagnostic('cpp.invalid-operands', 'each conditional operand converts to the type of the other', coord)
+        held = parser._convert(converted(parser, held, target, coord), target, coord)
+        from pcc.frontends.cpp.parser import Expression
+        held = Expression(held, target)
+    return (scalar, held) if swapped else (held, scalar)
+
+
 def conditional_expression(parser, condition, consequent, alternative, coord):
     reject_pending('conditional expression', coord, condition, consequent, alternative)
     from pcc.frontends.cpp.parser import Expression
 
+    if consequent.xvalue_object is not None and alternative.xvalue_object is not None:
+        raise CppDiagnostic('cpp.unsupported.references', 'a conditional xvalue is not implemented', coord)
     condition_node = parser._convert(condition, 'bool', coord, contextual=True)
     parser._require_value(consequent, allow_void=True, allow_class=True)
     parser._require_value(alternative, allow_void=True, allow_class=True)
     operands = [condition, consequent, alternative]
+    from pcc.frontends.cpp.exceptions import conditional_operand
+    if consequent.throws and unqualified(alternative.dtype) != 'void':
+        consequent = conditional_operand(parser, consequent, alternative, coord)
+    elif alternative.throws and unqualified(consequent.dtype) != 'void':
+        alternative = conditional_operand(parser, alternative, consequent, coord)
     if dependent(consequent.dtype) or dependent(alternative.dtype):
         return Expression(Pattern('conditional', coord, children=operands), None,
                           consequent.lvalue and alternative.lvalue)
@@ -130,6 +156,9 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
                                 'conditional assignment-result lvalues require address-preserving lowering', coord)
         dtype = lvalue_dtype
     else:
+        if is_class_type(first) != is_class_type(second):
+            consequent, alternative = _to_scalar(parser, consequent, alternative, coord)
+            first, second = unqualified(consequent.dtype), unqualified(alternative.dtype)
         if is_class_type(first) or is_class_type(second):
             value = _class_value(parser, condition_node, consequent, alternative, coord)
             if value is not None:
@@ -201,6 +230,9 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
 
 def comma_expression(parser, first, second, coord):
     reject_pending('comma expression', coord, first, second)
+    if second.xvalue_object is not None:
+        raise CppDiagnostic('cpp.unsupported.references', 'a comma expression with an xvalue result is not implemented',
+                            coord)
     from pcc.frontends.cpp.parser import Expression
 
     parser._require_value(first, allow_void=True, allow_class=True)

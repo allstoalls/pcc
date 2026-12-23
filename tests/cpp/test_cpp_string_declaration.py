@@ -102,16 +102,14 @@ def test_string_operations_complete_the_canonical_declaration(tail):
     assert parser.scope.names["std"].namespace_scope.names["string"].dtype.complete
 
 
-def test_string_with_static_lifetime_stays_closed():
-    with pytest.raises(CppDiagnostic) as error:
-        parse("#include <string>\nstd::string value;")
-    assert error.value.code == "cpp.unsupported.static-class-lifetime"
+def test_namespace_string_is_constructed_before_main():
+    parser = parse("#include <string>\nstd::string value;")
+    assert len(parser.dynamic_initializers) == len(parser.destroying_functions) == 1
 
 
 @pytest.mark.parametrize("source,code", (
     ("template<class T=T> struct Bad;", "cpp.invalid-template-default"),
     ("template<class T=int,class U> struct Bad;", "cpp.invalid-template-default-order"),
-    ("template<int N=1> struct Bad;", "cpp.unsupported.template-default-arguments"),
     ("template<class T> struct X; template<class T=int> struct X;", "cpp.unsupported.template-default-arguments"),
     ("template<class T> struct X; X<> *p;", "cpp.template-argument-count"),
     ("template<class T> struct X; X<int,int>*p;", "cpp.template-argument-count"),

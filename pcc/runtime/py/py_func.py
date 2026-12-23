@@ -1080,6 +1080,70 @@ def py_func_get_defaults_metadata(func):
     return out
 
 
+def _keyword_defaults(signature):
+    """NEW dict of the keyword-only defaults in ``signature``, or None."""
+    names = py_tuple_get(signature, 1)
+    kinds = py_tuple_get(signature, 2)
+    has_defaults = py_tuple_get(signature, 3)
+    defaults = py_tuple_get(signature, 4)
+    out = null()
+    count: int = py_tuple_len(kinds)
+    i: int = 0
+    while i < count and py_err_occurred() == 0:
+        kind_obj = py_tuple_get(kinds, i)
+        has_default_obj = py_tuple_get(has_defaults, i)
+        if py_int_value_i64(kind_obj) == 2 and py_obj_truthy(has_default_obj) != 0:
+            if ptr_is_null(out):
+                out = py_dict_new()
+            name = py_tuple_get(names, i)
+            default_obj = py_tuple_get(defaults, i)
+            if ptr_is_null(out) == 0:
+                py_dict_set(out, name, default_obj)
+            py_decref(name)
+            py_decref(default_obj)
+        py_decref(kind_obj)
+        py_decref(has_default_obj)
+        i += 1
+    py_decref(names)
+    py_decref(kinds)
+    py_decref(has_defaults)
+    py_decref(defaults)
+    if py_err_occurred() != 0:
+        if ptr_is_null(out) == 0:
+            py_decref(out)
+        return null()
+    if ptr_is_null(out):
+        out = global_load_ptr("py_None")
+        py_incref(out)
+    return out
+
+
+@c_abi_export("py_func_get_kwdefaults_metadata")
+def py_func_get_kwdefaults_metadata(func):
+    """NEW ``func.__kwdefaults__``, which the function keeps after the first
+    read; NULL without an exception when it has no recorded signature."""
+    if ptr_is_null(func) or is_tagged_int(func):
+        return null()
+    if load_i32(func, 8) != PY_TYPE_FUNC:
+        return null()
+    captures = pcc_gc_load_ptr(func, ptr_add(func, 64))
+    if _is_tuple(captures) == 0 or py_tuple_len(captures) != 2:
+        return null()
+    signature = py_tuple_get(captures, 1)
+    if _signature_valid(signature) == 0:
+        if ptr_is_null(signature) == 0:
+            py_decref(signature)
+        return null()
+    out = _keyword_defaults(signature)
+    py_decref(signature)
+    if ptr_is_null(out):
+        return null()
+    if py_obj_setattr(func, cstr("__kwdefaults__"), out) != 0:
+        py_decref(out)
+        return null()
+    return out
+
+
 def _copy_varargs(args, start: int, nargs: int):
     count: int = nargs - start
     if count < 0:
@@ -1179,6 +1243,19 @@ def _sig_name_list(names_list):
     return out
 
 
+def _callable_name(value, name):
+    """NEW str ``name`` of a callable object, or NULL without an exception."""
+    found = py_obj_getattr(value, name)
+    if ptr_is_null(found):
+        py_clear_exception()
+        return null()
+    if is_tagged_int(found) == 0 and load_i32(found, 8) == PY_TYPE_STR:
+        return found
+    if is_tagged_int(found) == 0:
+        py_decref(found)
+    return null()
+
+
 @c_abi_export("py_func_display_name")
 def py_func_display_name(fn):
     """NEW str: ``fn.__qualname__`` when set (nested defs, methods), else its
@@ -1197,6 +1274,14 @@ def py_func_display_name(fn):
         stored = load_ptr(fn, 72)
         if ptr_is_null(stored) == 0:
             return py_str_new(stored, strlen(stored))
+    elif ptr_is_null(fn) == 0 and is_tagged_int(fn) == 0:
+        # What a method made from another callable object prints.
+        found = _callable_name(fn, cstr("__qualname__"))
+        if ptr_is_null(found):
+            found = _callable_name(fn, cstr("__name__"))
+        if ptr_is_null(found):
+            found = py_str_new(cstr("?"), 1)
+        return found
     return py_str_new(cstr("function"), 8)
 
 
@@ -1263,7 +1348,9 @@ def _signature_diagnostic_copy_signature(slots, tokens) -> int:
     token: int = 0
     pcc_py_gc_minor_graph_lock()
     original = load_ptr(slots, 0)
-    captures = pcc_gc_resolve_root_slot_unlocked(ptr_add(original, 64), 0)
+    captures = null()
+    if load_i32(original, 8) == PY_TYPE_FUNC:
+        captures = pcc_gc_resolve_root_slot_unlocked(ptr_add(original, 64), 0)
     if _is_tuple(captures) != 0 and load_i64(captures, 16) == 2:
         token = pcc_gc_root_copy_lease_prepare_locked(ptr_add(slots, 8), ptr_add(captures, 32), 0, plan)
         prepared = 1

@@ -492,10 +492,6 @@ static PyObject *pccnp_ufunc_callable_entry(PyObject *capsule, PyObject *args) {
     return out_obj;
 }
 
-static PyMethodDef pccnp_ufunc_callable_def = {
-    "ufunc", pccnp_ufunc_callable_entry, METH_VARARGS, NULL
-};
-
 static PyObject *pccnp_ufunc_from_func_and_data(
     PyUFuncGenericFunction *func,
     void **data,
@@ -564,8 +560,11 @@ static PyObject *pccnp_ufunc_from_func_and_data(
         Py_DECREF(capsule);
         return NULL;
     }
-    /* The callable owns the capsule as its self argument. */
-    PyObject *callable = PyCFunction_NewEx(&pccnp_ufunc_callable_def, capsule, NULL);
+    ufunc->method.ml_name = ufunc->name;
+    ufunc->method.ml_meth = pccnp_ufunc_callable_entry;
+    ufunc->method.ml_flags = METH_VARARGS;
+    ufunc->method.ml_doc = ufunc->doc;
+    PyObject *callable = PyCFunction_New(&ufunc->method, capsule);
     Py_DECREF(capsule);
     return callable;
 }

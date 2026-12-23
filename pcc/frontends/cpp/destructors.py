@@ -1,12 +1,12 @@
 """Complete-object destructors with owned declaration/access rules.
 
 N4659 [class.dtor]; Itanium ABI D1 complete-object destructor encoding. There
-is no D0 delete, D2 base destruction or unwind claim. A destructor is virtual
+is no D0 delete and no D2 base destruction. A destructor is virtual
 if declared so or if its base's destructor is (virtual_functions.py); the
 destructor of a polymorphic class stores its own table pointer on entry.
 In-class bodies use the existing completed-class external-ODR method owner.
-Explicit member D1 calls share the normal-exit cleanup owner; implicit D1
-synthesis, unknown effects and exception cleanup remain explicit boundaries.
+Explicit member D1 calls share the cleanup owner of lifetimes.py. A class
+without a declared destructor gets one from implicit_members.py if it needs it.
 """
 
 from pcc.frontends.c.ast import c_ast
@@ -225,12 +225,12 @@ def parse_destructor(parser, definition=None, *, virtual_token=None):
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)
         return function_declaration
     if inline_definition:
-        if owner.internal_linkage:
+        from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
+        if owner.internal_linkage and not static_definitions(owner):
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class destructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import collect_body
-        from pcc.frontends.cpp.inline_methods import DeferredMethod
-        symbol.definition_linkage = "external_odr"
+        own_definition(symbol)
         definition.inline_methods.append(DeferredMethod(
             symbol, "void", parameter_scope, [], function_declaration, this,
             collect_body(parser), name.coord,
@@ -294,12 +294,6 @@ def check_usable(scope, symbol, coord):
     require_usable(symbol, coord)
 
 
-def require_direct_cleanup_effects(symbol, coord):
-    if not symbol.nonthrowing and not getattr(symbol, "closed_destruction_body", False):
-        raise CppDiagnostic("cpp.unsupported.placement-constructor-effects",
-                            "potentially-throwing destruction needs exception/cleanup integration", coord)
-
-
 def request_body(parser, symbol, coord):
     from pcc.frontends.cpp.default_destructors import request_definition
     request_definition(parser, symbol, coord)
@@ -307,119 +301,24 @@ def request_body(parser, symbol, coord):
     request_template_body(parser, symbol, coord)
 
 
-def _closed_destruction_body(body, cleanup_destructors, direct_helpers):
-    """Prove a finite chain of bound bodies, not merely absence of throw syntax.
-
-    Only exact cleanup-call nodes emitted by our lifetime owner may recurse
-    into a previously proven D1. A direct helper must have been bound to a
-    proven TU-local leaf at call selection, not guessed by emitted name.
-    """
-    pending = [body]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, c_ast.FuncCall):
-            selected = cleanup_destructors.get(node)
-            if (node not in direct_helpers
-                    and (selected is None or not getattr(selected, "closed_destruction_body", False))):
-                return False
-        pending.extend(child for _name, child in node.children())
-    return True
-
-
-def _direct_member_effect_edge(caller, selected):
-    owner = getattr(caller, "class_owner", None)
-    return (owner is not None and getattr(selected, "class_owner", None) is owner
-            and not getattr(selected, "method_virtual", False)
-            and not getattr(selected, "constructor", False)
-            and not getattr(selected, "destructor", False)
-            and not selected.variadic and selected.template_origin is None
-            and not selected.template_parameters)
-
-
-def record_direct_member_effect(parser, call, selected):
-    if parser.unevaluated_depth or not _direct_member_effect_edge(parser.current_function, selected):
-        return
-    observer = parser.lifetimes.direct_destructor_helpers
-    if observer is not None and observer[0] is parser.current_function:
-        observer[2][call] = selected
-    member_graph = parser.direct_destruction_member_graph
-    if member_graph is not None and member_graph[0] is parser.current_function:
-        member_graph[1][call] = selected
-
-
-def bind_direct_member_effects(symbol, body, edges):
-    """Retain exact calls only if the entire emitted body has no unknown edge."""
-    if _closed_destruction_body(body, {}, edges):
-        symbol.direct_destruction_member_edges = tuple(edges.values())
-
-
-def queue_explicit_destruction_members(parser, destructor, coord):
-    members = getattr(destructor, "explicit_destruction_member_candidates", ())
-    if not members:
-        return False
-    parser.pending_explicit_destruction_members.append((members, coord))
-    return True
-
-
-def resolve_explicit_destruction_members(parser):
-    """No projection leaves the TU unless all recorded member bodies are proved."""
-    for members, coord in parser.pending_explicit_destruction_members:
-        pending = list(members)
-        visited = set()
-        while pending:
-            member = pending.pop()
-            if member in visited:
-                continue
-            edges = getattr(member, "direct_destruction_member_edges", None)
-            if edges is None:
-                raise CppDiagnostic("cpp.unsupported.placement-constructor-effects",
-                                    "explicit destruction requires a bound direct member effect graph", coord)
-            # A repeated identity covers a recursive edge, not an unknown
-            # call. Every reachable selected body still has to be bound.
-            visited.add(member)
-            pending.extend(edges)
-
-
 def complete_body(parser, definition, symbol, scope, this, coord, bind_body):
-    """One cleanup/proof owner for parsed bodies and concretely replayed Patterns."""
+    """Parsed bodies and replayed Patterns both destroy the members and the base here."""
+    from pcc.frontends.cpp.exceptions import declare_nonthrowing
     selected = member_destructors(definition, scope, parser=parser)
-    previous_calls = parser.lifetimes.cleanup_destructors
-    previous_helpers = parser.lifetimes.direct_destructor_helpers
-    parser.lifetimes.cleanup_destructors = {}
-    direct_helpers = {}
-    member_helpers = {}
-    if not getattr(symbol, "method_virtual", False) or getattr(symbol, "method_final", False):
-        parser.lifetimes.direct_destructor_helpers = (symbol, direct_helpers, member_helpers)
-    else:
-        parser.lifetimes.direct_destructor_helpers = None
+    declare_nonthrowing(parser, symbol)
     parser.lifetimes.enter()
     try:
-        parser.lifetimes.register_members(this, selected)
+        regions = parser.lifetimes.register_members(parser, this, selected, coord)
         body = bind_body()
         if definition.polymorphic:
             # [class.cdtor]/4: a derived destructor left this subobject's
             # table pointer at its own table; restore the class's before the body.
             from pcc.frontends.cpp.virtual_functions import vptr_store
             body.block_items.insert(0, vptr_store(definition, this, coord))
+        body.block_items[:0] = regions
         body.block_items.extend(parser.lifetimes.current_cleanup(coord))
-        closed = _closed_destruction_body(body, parser.lifetimes.cleanup_destructors, direct_helpers)
-        if not closed and member_helpers:
-            candidates = dict(direct_helpers)
-            candidates.update(member_helpers)
-            if _closed_destruction_body(body, parser.lifetimes.cleanup_destructors, candidates):
-                # This is not a general D1 closure certificate. Only explicit
-                # destruction can consume it, by registering a TU obligation.
-                symbol.explicit_destruction_member_candidates = tuple(member_helpers.values())
     finally:
         parser.lifetimes.leave()
-        parser.lifetimes.cleanup_destructors = previous_calls
-        parser.lifetimes.direct_destructor_helpers = previous_helpers
-    # The declaration's nonthrowing contract and the bound body proof
-    # are different facts. Keep the proof for potentially-throwing calls
-    # and other owners that still require exact effect closure.
-    symbol.closed_destruction_body = closed
-    from pcc.frontends.cpp.constructors import call_free_body
-    symbol.closed_normal_body = call_free_body(body)
     return body
 
 

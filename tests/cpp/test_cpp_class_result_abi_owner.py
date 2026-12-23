@@ -38,13 +38,37 @@ def test_projection_preserves_source_and_places_result_before_this():
 
 @pytest.mark.parametrize('source',[
     'struct B{int n;};struct H:B{int*p;H(int*);};',
-    'struct H{int*p;H(const H&);~H();};',
-    'struct Inner{int n;Inner();};struct H{Inner value;H(const H&);};',
 ])
 def test_unknown_shapes_rejected(source):
     parser,dtype=parsed(source)
     with pytest.raises(CppDiagnostic,match='class-value-abi'):
         classify_result(parser,dtype,None)
+
+
+@pytest.mark.parametrize('source',[
+    'struct H{int*p;H(const H&);~H();};',
+    'struct H{int*p;~H();};',
+    'struct H{int*p;H(const H&)=delete;};',
+    'struct H{int*p;virtual int f();};',
+    'struct Inner{int n;Inner();};struct H{Inner value;H(const H&);};',
+    'struct Inner{int n;Inner(const Inner&);};struct H{Inner value;int k;};',
+    'struct Inner{int n;~Inner();};struct H{Inner value;int k;};',
+])
+@pytest.mark.parametrize('target',['x86_64-unknown-linux-gnu','aarch64-unknown-linux-gnu','arm64-apple-darwin'])
+def test_classes_that_are_not_trivial_for_calls_use_the_callers_storage(source,target):
+    parser,dtype=parsed(source,target)
+    assert classify_result(parser,dtype,None)=='indirect'
+
+
+@pytest.mark.parametrize('source',[
+    'H f(){return H(1);}',
+    'H f();int g(){H h=f();return h.n;}',
+    'struct P{int a;};H f(P p){return H(p.a);}',
+    'static H f(){return H(1);}int g(){H h=f();return h.n;}',
+])
+@pytest.mark.parametrize('target',['x86_64-unknown-linux-gnu','aarch64-unknown-linux-gnu','arm64-apple-darwin'])
+def test_functions_of_any_linkage_return_through_the_callers_storage(source,target):
+    CppParser(target_triple=target).parse('struct H{int n;H(int x):n(x){}H(const H&h):n(h.n){}};'+source)
 
 
 def test_a_class_with_constructors_and_trivial_copies_is_a_c_aggregate():
@@ -57,36 +81,20 @@ def test_a_class_with_constructors_and_trivial_copies_is_a_c_aggregate():
         classify_result(parser,dtype,None)
 
 
-def test_external_result_plan_needs_no_fabricated_closed_body():
+def test_a_result_call_is_an_ordinary_call_beside_live_objects():
     from pcc.frontends.cpp.class_result_calls import CallResultPlan
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.types import PointerType
     parser,dtype=parsed('struct H{int*p;H(const H&);};')
-    symbol=Symbol('make','function',None,dtype=dtype,parameters=(),c_name='_Z4makev')
-    plan=CallResultPlan(parser,symbol,[],None)
-    assert not hasattr(symbol,'closed_construction_body')
-    plan.require_closed(parser,None)
-    destination=Expression(c_ast.ID('result'),PointerType(dtype))
-    call=plan.emit_into(parser,destination,None)
-    assert call.name.name=='_Z4makev' and call.args.exprs[0] is destination.node
-    parser.lifetimes.frames=[[(object(),object(),None)]]
-    with pytest.raises(CppDiagnostic):
-        plan.require_closed(parser,None)
-    symbol.nonthrowing=True
-    with pytest.raises(CppDiagnostic, match='live cleanup'):
-        plan.require_closed(parser,None)
-
-
-def test_nonthrowing_result_callee_does_not_hide_throwing_argument():
-    from pcc.frontends.cpp.class_result_calls import CallResultPlan
-    parser,dtype=parsed('struct H{int*p;H(const H&);};')
     symbol=Symbol('make','function',None,dtype=dtype,parameters=('int',),c_name='_Z4makei')
-    symbol.nonthrowing=True
     argument=c_ast.FuncCall(c_ast.ID('unknown'),None)
     plan=CallResultPlan(parser,symbol,[argument],None)
+    destination=Expression(c_ast.ID('result'),PointerType(dtype))
     parser.lifetimes.frames=[[(object(),object(),None)]]
-    with pytest.raises(CppDiagnostic):
-        plan.require_closed(parser,None)
+    call=plan.emit_into(parser,destination,None)
+    assert call.name.name=='_Z4makei' and call.args.exprs==[destination.node,argument]
+    with pytest.raises(CppDiagnostic,match='semantic parser context'):
+        plan.emit_into(CppParser(target_triple='x86_64-unknown-linux-gnu'),destination,None)
 
 
 def test_implicit_member_constructor_still_has_its_own_gate():

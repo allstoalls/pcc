@@ -1,7 +1,7 @@
-"""int, bool and float attributes and methods as members of their type objects.
+"""int, bool, float and complex attributes and methods as members of their type objects.
 
-py_class installs one native function per operation below in the int and in
-the float type object's namespace; bool reaches int's through its base, as
+py_class installs one native function per operation below in the namespace of
+each type object that defines it (py_number_member_owned); bool reaches int's through its base, as
 in CPython. The data attributes (real, imag, numerator, denominator) are
 properties whose getter is that function, and the methods carry their
 CPython 3.15 signature for the native binder, so getattr, ``type(x).name``,
@@ -25,11 +25,12 @@ the type does not accept, as int's and float's slots do.
 Operations 60-61 are int.from_bytes and float.fromhex, classmethods in
 CPython: the class the descriptor binds is their receiver, and a subclass
 gets ``cls(value)`` as int_from_bytes_impl and float_fromhex build it.
+Operation 62 is complex.__complex__.
 
 The installing entry has already checked that the receiver belongs to the
 owning type (an int, a tagged int, a bool or an int subclass instance for
-int; a float or a float subclass instance for float) and passes its exact
-value. The function binder words argument errors as CPython's method
+int; a float or a float subclass instance for float; a complex for complex;
+an instance of a C type below float or complex) and passes its exact value. The function binder words argument errors as CPython's method
 descriptors do ("int.bit_length() takes no arguments (1 given)"; py_func
 _member_signature_error).
 """
@@ -41,6 +42,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYFLOATOBJECT_VALUE_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_TYPE_BOOL,
+    PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
 )
@@ -79,7 +81,10 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
+pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
+py_complex_real = extern("py_complex_real", (c_ptr,), c_ptr)
+py_complex_imag = extern("py_complex_imag", (c_ptr,), c_ptr)
+py_complex_conjugate = extern("py_complex_conjugate", (c_ptr,), c_ptr)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
 py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
@@ -109,7 +114,7 @@ py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
-py_obj_format = extern("py_obj_format", (c_ptr, c_ptr), c_ptr)
+py_obj_format_for = extern("py_obj_format_for", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_builtin_round = extern("py_builtin_round", (c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 py_int_from_bytes_signed = extern("py_int_from_bytes_signed", (c_ptr, c_ptr, c_int64), c_ptr)
@@ -162,6 +167,7 @@ _NUMBER_RPOW = 27
 # Class methods: int.from_bytes and float.fromhex.
 _NUMBER_FROM_BYTES = 60
 _NUMBER_FROMHEX = 61
+_NUMBER_COMPLEX = 62  # complex.__complex__
 # Arithmetic codes shared by a forward operator and its reflection.
 _ARITH_DIVMOD = 6
 _ARITH_POW = 7
@@ -199,6 +205,8 @@ def py_number_member_name(operation: int):
         return cstr("from_bytes")
     if operation == _NUMBER_FROMHEX:
         return cstr("fromhex")
+    if operation == _NUMBER_COMPLEX:
+        return cstr("__complex__")
     if operation >= _NUMBER_SPECIAL_FIRST:
         return _special_name(operation)
     if operation == _NUMBER_MEMBER_REAL:
@@ -252,9 +260,14 @@ def py_number_member_is_class(operation: int) -> int:
 
 @c_abi_export("py_number_member_owned")
 def py_number_member_owned(operation: int, tag: int) -> int:
-    """Whether the type of ``tag`` (PY_TYPE_INT or PY_TYPE_FLOAT) defines
-    member ``operation``: float has no numerator, denominator, bit_length,
-    bit_count, to_bytes or from_bytes, and int no hex or fromhex."""
+    """Whether the type of ``tag`` (PY_TYPE_INT, PY_TYPE_FLOAT or
+    PY_TYPE_COMPLEX) defines member ``operation``: float has no numerator,
+    denominator, bit_length, bit_count, to_bytes or from_bytes, and int no
+    hex or fromhex; complex has the arithmetic without // and %."""
+    if operation == _NUMBER_COMPLEX:
+        return 1 if tag == PY_TYPE_COMPLEX else 0
+    if tag == PY_TYPE_COMPLEX:
+        return _complex_owned(operation)
     if operation == _NUMBER_FROM_BYTES:
         return 0 if tag == PY_TYPE_FLOAT else 1
     if operation == _NUMBER_FROMHEX:
@@ -270,6 +283,23 @@ def py_number_member_owned(operation: int, tag: int) -> int:
             return 0
         return 1
     return 0 if operation == _NUMBER_MEMBER_HEX else 1
+
+
+def _complex_owned(operation: int) -> int:
+    if operation < _NUMBER_SPECIAL_FIRST:
+        if operation == _NUMBER_MEMBER_REAL or operation == _NUMBER_MEMBER_IMAG or operation == _NUMBER_MEMBER_CONJUGATE:
+            return 1
+        return 0
+    if operation < _NUMBER_BITWISE_FIRST:
+        code: int = operation - _NUMBER_SPECIAL_FIRST
+        if operation >= _NUMBER_REFLECTED_FIRST:
+            code = operation - _NUMBER_REFLECTED_FIRST
+        return 1 if code <= 3 or code == _ARITH_POW else 0
+    if operation >= _NUMBER_COMPARE_FIRST and operation <= _NUMBER_BOOL:
+        return 1
+    if operation >= _NUMBER_HASH and operation <= _NUMBER_GETNEWARGS:
+        return 1
+    return 1 if operation == _NUMBER_FORMAT else 0
 
 
 def _formal_count(operation: int) -> int:
@@ -505,16 +535,31 @@ def _float_member(operation: int, receiver, args):
     return receiver
 
 
+def _complex_member(operation: int, receiver):
+    if operation == _NUMBER_MEMBER_REAL:
+        return py_complex_real(receiver)
+    if operation == _NUMBER_MEMBER_IMAG:
+        return py_complex_imag(receiver)
+    return py_complex_conjugate(receiver)
+
+
 def _operand(value, owner: int):
-    """The exact value (borrowed) of an operand the type ``owner`` accepts,
-    or NULL: int's slots take ints (bool and int subclasses included),
-    float's also floats. NULL makes the method answer NotImplemented."""
-    exact = py_number_payload(value)
+    """The exact value (NEW) of an operand the type ``owner`` accepts, or
+    NULL: int's slots take ints (bool and int subclasses included), float's
+    also floats and complex's complex numbers too. NULL makes the method
+    answer NotImplemented."""
+    exact = pcc_capi_builtin_value(value)
     if ptr_is_null(exact) != 0 or is_tagged_int(exact) != 0:
         return exact
-    if owner != PY_TYPE_FLOAT and load_i32(exact, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FLOAT:
-        return null()
-    return exact
+    tag: int = load_i32(exact, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        return exact
+    if tag == PY_TYPE_FLOAT and owner != PY_TYPE_INT:
+        return exact
+    if tag == PY_TYPE_COMPLEX and owner == PY_TYPE_COMPLEX:
+        return exact
+    py_decref(exact)
+    return null()
 
 
 def _not_implemented():
@@ -588,10 +633,12 @@ def _binary(operation: int, owner: int, value, args):
             result = _not_implemented()
         else:
             result = py_obj_ternary_pow(left, right, exact_modulus)
+            py_decref(exact_modulus)
     else:
         result = _arithmetic(code, left, right)
     if ptr_is_null(modulus) == 0:
         py_decref(modulus)
+    py_decref(other)
     py_decref(other_arg)
     return result
 
@@ -606,6 +653,11 @@ def _compare(operation: int, owner: int, value, args):
         py_decref(other_arg)
         return _not_implemented()
     which: int = operation - _NUMBER_COMPARE_FIRST
+    if owner == PY_TYPE_COMPLEX and which > 1:
+        # Complex numbers have no order.
+        py_decref(other)
+        py_decref(other_arg)
+        return _not_implemented()
     bit: int = 0
     if which == 0 or which == 1:
         bit = py_obj_eq(value, other)
@@ -619,6 +671,7 @@ def _compare(operation: int, owner: int, value, args):
         bit = py_obj_gt(value, other)
     else:
         bit = py_obj_ge(value, other)
+    py_decref(other)
     py_decref(other_arg)
     if py_err_occurred() != 0:
         return null()
@@ -652,8 +705,8 @@ def _unary(operation: int, owner: int, value, args):
     """A unary or conversion special method, or __round__/__format__."""
     if operation == _NUMBER_NEG:
         return py_obj_neg(value)
-    if operation == _NUMBER_POS:
-        if owner == PY_TYPE_FLOAT:
+    if operation == _NUMBER_POS or operation == _NUMBER_COMPLEX:
+        if owner != PY_TYPE_INT:
             py_incref(value)
             return value
         return _exact_int(value)
@@ -672,7 +725,7 @@ def _unary(operation: int, owner: int, value, args):
             return null()
         return py_int_from_i64(hashed)
     if operation == _NUMBER_REPR:
-        if owner != PY_TYPE_FLOAT:
+        if owner == PY_TYPE_INT:
             # int.__repr__(True) is '1': int's repr of the exact value.
             exact = _exact_int(value)
             if ptr_is_null(exact) != 0:
@@ -699,16 +752,21 @@ def _unary(operation: int, owner: int, value, args):
                     result = py_obj_str(receiver)
                     py_decref(receiver)
             else:
-                result = py_obj_format(value, argument)
+                receiver = py_tuple_get(args, 0)
+                if ptr_is_null(receiver) == 0:
+                    result = py_obj_format_for(value, argument, receiver)
+                    py_decref(receiver)
         py_decref(argument)
         return result
-    if owner != PY_TYPE_FLOAT:
+    if owner == PY_TYPE_INT:
         # __int__, __trunc__, __floor__, __ceil__, __index__ and
         # __getnewargs__ of an int: its exact value.
         if operation == _NUMBER_GETNEWARGS:
             return _single(_exact_int(value))
         return _exact_int(value)
     if operation == _NUMBER_GETNEWARGS:
+        if owner == PY_TYPE_COMPLEX:
+            return _pair(py_complex_real(value), py_complex_imag(value))
         py_incref(value)
         return _single(value)
     number: float = py_float_to_f64(value)
@@ -722,8 +780,8 @@ def _unary(operation: int, owner: int, value, args):
 
 @c_abi_export("py_number_member_call")
 def py_number_member_call(operation: int, owner: int, receiver, args):
-    """Member ``operation`` of the type ``owner`` (PY_TYPE_INT or
-    PY_TYPE_FLOAT) on the exact value of a receiver of that type; ``args``
+    """Member ``operation`` of the type ``owner`` (PY_TYPE_INT, PY_TYPE_FLOAT
+    or PY_TYPE_COMPLEX) on the exact value of a receiver of that type; ``args``
     is the bound argument tuple, receiver first. NEW, or NULL with the
     exception set."""
     if operation >= _NUMBER_COMPARE_FIRST and operation < _NUMBER_NEG:
@@ -732,6 +790,8 @@ def py_number_member_call(operation: int, owner: int, receiver, args):
         return _binary(operation, owner, receiver, args)
     if operation >= _NUMBER_NEG:
         return _unary(operation, owner, receiver, args)
+    if owner == PY_TYPE_COMPLEX:
+        return _complex_member(operation, receiver)
     if owner == PY_TYPE_FLOAT:
         return _float_member(operation, receiver, args)
     return _int_member(operation, receiver, args)

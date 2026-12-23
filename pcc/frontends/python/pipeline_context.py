@@ -47,6 +47,7 @@ from pcc.frontends.python.pipeline_exports import (
 from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
 from pcc.frontends.python.pipeline_closed_world import (
+    imported_class_base_name,
     qualified_class_base_name,
     resolve_class_base_export,
     _closed_world_boxed_int_functions,
@@ -1232,6 +1233,7 @@ def build_closed_world_context(
                             )
                         )
             base_names = []
+            base_origins = []
             for base in stmt_bases:
                 if _closed_world_is_node(base, _Subscript):
                     # ``class G(B[int])`` has the bases of ``class G(B)``;
@@ -1248,6 +1250,10 @@ def build_closed_world_context(
                     if base_ident not in rebound_names:
                         abc_name = TYPING_COLLECTIONS_ABC_BASES.get(".".join(import_origins.get(base_ident, ("", ""))))
                     base_names.append("collections.abc." + abc_name if abc_name else base_ident)
+                    if not abc_name and base_ident not in top_level_class_names:
+                        origin = imported_class_base_name(base_ident, ast_body, stmt, mod_name, src)
+                        if origin:
+                            base_origins.append((base_ident, origin))
                 elif _closed_world_is_node(base, _Attr):
                     qualified_base = qualified_class_base_name(base, ast_body, stmt, mod_name, src)
                     if qualified_base in TYPING_COLLECTIONS_ABC_BASES:
@@ -1297,6 +1303,7 @@ def build_closed_world_context(
                 "class_name": stmt_name,
                 "qualified_name": f"{mod_name}.{stmt_name}",
                 "base_names": tuple(base_names),
+                "base_origins": tuple(base_origins),
                 "field_names": tuple(field_names),
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,

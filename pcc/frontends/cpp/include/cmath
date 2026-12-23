@@ -1,19 +1,36 @@
 // PCC-owned C++17 floating declarations, N4659 [c.math], [cmath.syn].
 // The binary64 definitions live in runtime/py/freestanding_libc_numeric.py.
-// Float and long-double are distinct overloads: never silently call a double
-// provider through a different ABI. Missing definitions remain link errors.
+// The float and long double overloads call the C function of their own type,
+// never the double one. A C function that the library lacks is a link error.
 // Integral overloads, fpclassify, isnormal, signbit and the rest of <cmath> are
 // not implemented here. isnan, isinf, isfinite and the quiet comparisons
 // isgreater and isless have definitions, except for an extended long double.
 // No host libm, errno policy or float ABI is implied.
 #ifndef _PCC_CXX_CMATH
 #define _PCC_CXX_CMATH
+#include "__pcc_abs.h"
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_CMATH_OVERLOAD_1(name, function, type) type name(type);
+#define __PCC_CMATH_OVERLOAD_2(name, function, type, second) type name(type, second);
+#else
+#define __PCC_CMATH_OVERLOAD_1(name, function, type) inline type name(type x) { return function(x); }
+#define __PCC_CMATH_OVERLOAD_2(name, function, type, second) \
+    inline type name(type x, second y) { return function(x, y); }
+#endif
+// A target whose long double is binary128 keeps the declaration.
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+#define __PCC_CMATH_LONG_1 __PCC_CMATH_OVERLOAD_1
+#define __PCC_CMATH_LONG_2 __PCC_CMATH_OVERLOAD_2
+#else
+#define __PCC_CMATH_LONG_1(name, function, type) type name(type);
+#define __PCC_CMATH_LONG_2(name, function, type, second) type name(type, second);
+#endif
 #define __PCC_CMATH_UNARY(name)      \
     extern "C" double name(double);  \
     extern "C" float name##f(float); \
     extern "C" long double name##l(long double); \
-    float name(float);               \
-    long double name(long double);   \
+    __PCC_CMATH_OVERLOAD_1(name, name##f, float)     \
+    __PCC_CMATH_LONG_1(name, name##l, long double)   \
     namespace std { using ::name; using ::name##f; using ::name##l; }
 __PCC_CMATH_UNARY(fabs)
 __PCC_CMATH_UNARY(floor)
@@ -30,21 +47,43 @@ __PCC_CMATH_UNARY(tan)
 __PCC_CMATH_UNARY(log1p)
 __PCC_CMATH_UNARY(expm1)
 __PCC_CMATH_UNARY(exp2)
+__PCC_CMATH_UNARY(asin)
+__PCC_CMATH_UNARY(acos)
+__PCC_CMATH_UNARY(atan)
+__PCC_CMATH_UNARY(sinh)
+__PCC_CMATH_UNARY(cosh)
+__PCC_CMATH_UNARY(tanh)
+__PCC_CMATH_UNARY(asinh)
+__PCC_CMATH_UNARY(acosh)
+__PCC_CMATH_UNARY(atanh)
+__PCC_CMATH_UNARY(cbrt)
+__PCC_CMATH_UNARY(trunc)
+__PCC_CMATH_UNARY(round)
+__PCC_CMATH_UNARY(nearbyint)
 #undef __PCC_CMATH_UNARY
 #define __PCC_CMATH_BINARY(name, second, secondf, secondl) \
     extern "C" double name(double, second);   \
     extern "C" float name##f(float, secondf); \
     extern "C" long double name##l(long double, secondl); \
-    float name(float, secondf);               \
-    long double name(long double, secondl);   \
+    __PCC_CMATH_OVERLOAD_2(name, name##f, float, secondf)   \
+    __PCC_CMATH_LONG_2(name, name##l, long double, secondl) \
     namespace std { using ::name; using ::name##f; using ::name##l; }
 __PCC_CMATH_BINARY(atan2, double, float, long double)
 __PCC_CMATH_BINARY(hypot, double, float, long double)
 __PCC_CMATH_BINARY(pow, double, float, long double)
 __PCC_CMATH_BINARY(fmod, double, float, long double)
 __PCC_CMATH_BINARY(copysign, double, float, long double)
+__PCC_CMATH_BINARY(nextafter, double, float, long double)
+__PCC_CMATH_BINARY(fmax, double, float, long double)
+__PCC_CMATH_BINARY(fmin, double, float, long double)
+__PCC_CMATH_BINARY(ldexp, int, int, int)
+__PCC_CMATH_BINARY(frexp, int *, int *, int *)
 __PCC_CMATH_BINARY(modf, double *, float *, long double *)
 #undef __PCC_CMATH_BINARY
+#undef __PCC_CMATH_OVERLOAD_1
+#undef __PCC_CMATH_OVERLOAD_2
+#undef __PCC_CMATH_LONG_1
+#undef __PCC_CMATH_LONG_2
 // [c.math.fpclass]: unlike > and <, these raise no exception for a quiet NaN.
 // [c.math]/5: arguments of different floating types convert to the wider one.
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR

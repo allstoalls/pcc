@@ -257,3 +257,20 @@ def test_the_host_load_guard_stays_out_of_the_native_compiler():
     source = (ROOT / "pcc/frontends/python/runtime_object_step.py").read_text()
     assert guard in scan._without_inactive_implementation_imports(source, implementation="cpython")
     assert guard not in scan._without_inactive_runtime_imports(source)
+
+
+def test_characters_beyond_ascii_do_not_change_the_scan():
+    source = (
+        "# \u4e2d\u6587 import pcc.prose\r\n"
+        "import pcc.first; name = '\U0001f600'; from pcc.second import a as b, c\n"
+        "text = '\u00e9\\nimport pcc.third'\n"
+        "def load():\n    \"\"\"\u2014 text\"\"\"\n    import_module('pcc.fourth')\n"
+    )
+    text = source_closure._scan_text(source.encode("utf-8"))
+    assert text.isascii() and "\r" not in text
+    expected = source.replace("\r\n", "\n")
+    assert source_closure.scan_imports(text) == source_closure.scan_imports(expected) == [
+        ("", ["pcc.first"], False), ("pcc.second", ["a", "c"], True), ("", ["pcc.third"], True)]
+    assert source_closure.scan_dynamic_imports(text) == source_closure.scan_dynamic_imports(expected)
+    with pytest.raises(UnicodeDecodeError):
+        source_closure._scan_text(b"import pcc\xff")

@@ -1,0 +1,169 @@
+"""Default template arguments that are bound for each template-id.
+
+N4659 [temp.param]/9-15, [temp.arg]/8. Most type defaults are bound once, where
+the template is declared (TypeParameter.default_type). A default that names an
+alias template, a compound type, a member type of a parameter, or a parameter
+in a constant expression keeps its tokens instead. A template-id that omits the argument
+parses them, with the parameters before it declared as their arguments.
+
+Lookup in namespaces sees only the declarations that precede the default, as
+for the other retained definitions ([temp.nondep]/1). A default that no
+template-id uses is not checked. [temp.res]/8 requires no diagnostic for it.
+"""
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, noted
+from pcc.frontends.cpp.sema import declaration_serial
+
+_OPENING, _CLOSING = ("(", "[", "{"), (")", "]", "}")
+
+
+class RetainedDefault:
+    """The tokens of a default and the parameters that it can name."""
+
+    def __init__(self, tokens, parameters, scope):
+        self.tokens = tuple(tokens)
+        self.parameters, self.scope = tuple(parameters), scope
+        self.serial = declaration_serial()
+
+
+def has_default(parameter):
+    return (parameter.default_type is not None or parameter.default_value is not None
+            or parameter.retained_default is not None)
+
+
+def named_symbol(parser, index):
+    """The declaration that the qualified name ending at `index` names, or None."""
+    from pcc.frontends.cpp.parser import _KEYWORDS
+    tokens = parser.cursor.tokens
+    if tokens[index].kind != "ID" or tokens[index].value in _KEYWORDS:
+        return None
+    start = index
+    while True:
+        if tokens[start - 1].value == "::":
+            before = start - 1
+        elif tokens[start - 1].value == tokens[start - 2].value == ":":
+            before = start - 2
+        else:
+            break
+        if tokens[before - 1].kind != "ID" or tokens[before - 1].value in _KEYWORDS:
+            start = before
+            break
+        start = before - 1
+    with parser.cursor.tentative():
+        parser.cursor.position = start
+        return parser.scope.resolve_name(parser._name())
+
+
+def names_template(parser, index):
+    """Whether the name that ends at `index` names a template."""
+    if parser.cursor.tokens[index - 1].value == "template":
+        return True
+    symbol = named_symbol(parser, index)
+    if symbol is None:
+        return False
+    if symbol.kind == "function":
+        return any(candidate.template_parameters for candidate in symbol.overloads or (symbol,))
+    return (symbol.kind in ("class-template", "alias-template", "variable-template", "pack-function-template")
+            or getattr(symbol, "injected_template", None) is not None)
+
+
+def _end(parser):
+    """[temp.param]/15: the first non-nested `>` or `,` ends the default at the cursor.
+
+    Returns its index, and whether the default owns the first half of a `>>` there.
+    """
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    nested = angles = 0
+    while tokens[index].kind != "EOF":
+        value = tokens[index].value
+        if value in _OPENING:
+            nested += 1
+        elif value in _CLOSING:
+            nested -= 1
+        elif not nested:
+            if value == "<" and names_template(parser, index - 1):
+                angles += 1
+            elif value == ">>" and angles == 1:
+                return index, True
+            elif value in (">", ">>") and angles:
+                angles -= len(value)
+            elif value in (">", ">>", ",") and not angles:
+                return index, False
+        index += 1
+    return index, False
+
+
+def _retain(parser, parameters):
+    from pcc.frontends.cpp.parser import CppToken
+    end, half = _end(parser)
+    tokens = parser.cursor.tokens[parser.cursor.position:end]
+    parser.cursor.position = end
+    if half:
+        tokens = [*tokens, CppToken(parser._peek().kind, ">", parser._peek().coord)]
+        parser.cursor.take_half()
+    if not tokens:
+        raise CppDiagnostic("cpp.invalid-template-default", "a default template argument is missing",
+                            parser._peek().coord)
+    return RetainedDefault(tokens, parameters, parser.scope.parent)
+
+
+def retain_type(parser, parameter, parameters):
+    """Keep the type default at the cursor if it needs its arguments.
+
+    It names an alias template, a compound type or a member type. The last one
+    also has a typed pattern, which function templates substitute.
+    """
+    from pcc.frontends.cpp.alias_templates import names_alias
+    tokens, (end, _) = parser.cursor.tokens, _end(parser)
+    if not any(tokens[at].value in ("*", "&", "&&") or tokens[at + 1].value == "<" and names_alias(parser, tokens[at])
+               for at in range(parser.cursor.position, end)):
+        if parser._peek().value == "typename":
+            with parser.cursor.tentative():
+                parameter.retained_default = _retain(parser, parameters)
+        return False
+    parameter.retained_default = _retain(parser, parameters)
+    return True
+
+
+def retain_value(parser, parameter, parameters):
+    """Keep the constant default at the cursor if its type or value names a parameter."""
+    from pcc.frontends.cpp.templates import dependent
+    tokens, (end, _) = parser.cursor.tokens, _end(parser)
+    names = [item.name for item in parameters if item.name]
+    if not dependent(parameter.dtype) and not any(
+            token.kind == "ID" and token.value in names for token in tokens[parser.cursor.position:end]):
+        return False
+    parameter.retained_default = _retain(parser, parameters)
+    return True
+
+
+def bind(parser, parameter, bindings, coord):
+    """The argument that a retained default gives after the arguments `bindings`."""
+    from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
+    from pcc.frontends.cpp.templates import TypeParameter, convert_integral_argument
+    default = parameter.retained_default
+    scope = parameter_scope(default.scope, default.parameters, bindings)
+    saved = enter(parser, default.tokens, scope, scope, default.serial)
+    try:
+        if isinstance(parameter, TypeParameter):
+            argument = parser._alias_declarator_type(*_type_id(parser))
+        else:
+            from pcc.frontends.cpp.retained_templates import bind_type
+            parser.constant_manifest = 1
+            from pcc.frontends.cpp.conversion_functions import constant_operand
+            expression = constant_operand(parser, parser._expression(), coord)
+            parser._require_value(expression)
+            argument = convert_integral_argument(expression, bind_type(parser, parameter.dtype, bindings),
+                                                 parser.types, coord)
+        if parser._peek().kind != "EOF":
+            raise CppDiagnostic("cpp.unsupported.template-default-arguments",
+                                "this default template argument is not implemented", parser._peek().coord)
+        return argument
+    except CppDiagnostic as error:
+        raise noted(error, "in a default template argument")
+    finally:
+        leave(parser, saved)
+
+
+def _type_id(parser):
+    dtype = parser._type(check_lowering=False)
+    return parser._type_declarator().parse_abstract(), dtype

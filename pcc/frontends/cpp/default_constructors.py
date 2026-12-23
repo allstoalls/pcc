@@ -2,14 +2,15 @@
 
 N4659 [dcl.fct.def.default], [class.ctor], [dcl.init], [dcl.init.aggr].
 This owner retains defaulting, deletion and triviality independently of the
-generated initialization body. Class subobjects, later defaulting and
-copy/move synthesis retain their separate special-member boundaries.
+generated initialization body, which implicit_members.py makes on use. The
+implicit default constructor of a class takes the same path. Defaulting outside
+the class is a gap.
 """
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_constructors import DeferredConstructor
+from pcc.frontends.cpp.inline_methods import own_definition, static_definitions
 from pcc.frontends.cpp.types import ConstType, PointerType
 
 
@@ -18,13 +19,13 @@ class DefaultedConstructorDefinition(DeferredConstructor):
 
 
 def defer_definition(definition, symbol, parameter_scope, declaration, this):
-    if symbol.internal_linkage:
+    if symbol.internal_linkage and not static_definitions(symbol.class_owner):
         raise CppDiagnostic('cpp.unsupported.class-linkage',
                             'defaulted constructors require distinct internal-linkage definition ownership', symbol.coord)
     symbol.defined = True
     symbol.constructor_deleted = False
     symbol.constructor_trivial = None  # Determined only after class completion.
-    symbol.definition_linkage = 'external_odr'
+    own_definition(symbol)
     pending = DefaultedConstructorDefinition(
         symbol, parameter_scope, declaration, this, (), symbol.coord,
     )
@@ -66,100 +67,54 @@ def declare_implicit_default_constructor(parser, definition):
 
 
 def bind_defaulted_definitions(parser, definition):
-    if not definition.defaulted_constructors:
-        return
-    if any(is_class_type(member.dtype) for member in definition.members):
-        raise CppDiagnostic('cpp.unsupported.constructor-subobjects',
-                            'defaulted C1 subobjects require recursive special-member deletion and initialization',
-                            definition.dtype.coord)
-    base = getattr(definition, 'base', None)
-    primary_plan = None
-    if base is not None:
-        from pcc.frontends.cpp.default_member_initializers import has_initializers
-        from pcc.frontends.cpp.inheritance import base_chain
-        chain = [base.dtype, *base_chain(base.dtype)]
-        if any(item.definition.constructors.overloads or has_initializers(item.definition) for item in chain):
-            from pcc.frontends.cpp.primary_default_base import classify
-            primary_plan = classify(parser, definition)
-        if primary_plan is not None and primary_plan.status == 'unsupported':
-            raise CppDiagnostic('cpp.unsupported.constructor-subobjects',
-                                'defaulted C1 base subobjects require recursive special-member initialization',
-                                definition.dtype.coord)
-    from pcc.frontends.cpp.constructors import (
-        closed_construction_body,
-        lower_member_initializers,
-    )
+    """Decide deletion, triviality and the exception specification of a completed class.
+
+    [class.ctor]/7: an unused constructor is not defined, so its body is made
+    by the request that first uses it. An unused deleted one is valid.
+    """
+    from pcc.frontends.cpp.implicit_members import plan_default
     for pending in definition.defaulted_constructors:
-        symbol = pending.symbol
-        symbol.constructor_deleted = (definition.default_constructor_deleted
-                                      or primary_plan is not None and primary_plan.status == 'implicitly-deleted')
-        symbol.constructor_trivial = not symbol.constructor_user_provided and not definition.polymorphic and not any(
-            getattr(member, 'default_initializer_tokens', None) is not None
-            for member in definition.members)
-        if symbol.constructor_deleted:
-            # An unused deleted defaulted declaration is valid. Aggregate
-            # initialization can bypass it; do not manufacture a failing body.
-            continue
-        construction_calls = {}
-        if primary_plan is None:
-            stores = lower_member_initializers(parser, definition, pending.this, {})
-        else:
-            previous_scope = parser.scope
-            previous_dependencies = getattr(parser, 'defaulted_construction_dependencies', None)
-            dependencies = []
-            parser.scope = pending.parameter_scope
-            parser.defaulted_construction_dependencies = dependencies
-            try:
-                stores = lower_member_initializers(parser, definition, pending.this, {},
-                                                  construction_calls=construction_calls)
-            finally:
-                parser.scope = previous_scope
-                parser.defaulted_construction_dependencies = previous_dependencies
-            pending.construction_dependencies = tuple(dependencies)
-            if list(construction_calls.values()) != [primary_plan.selected]:
-                raise CppDiagnostic('cpp.unsupported.constructor-subobjects',
-                                    'generated base C1 differs from its qualified declaration', pending.coord)
-        body = c_ast.Compound(stores, pending.coord)
-        closed = closed_construction_body(body, construction_calls)
-        from pcc.frontends.cpp.constructors import require_deferred_construction_proof
-        require_deferred_construction_proof(symbol, closed)
-        symbol.closed_construction_body = symbol.closed_normal_body = closed
-        if not closed:
-            # Bound DMI expressions remain intact. Their calls need an owned
-            # implicit exception specification, not a guessed noexcept body.
-            symbol.defaulted_definition_unavailable = True
-            continue
-        symbol.nonthrowing = True
-        parser.nonthrowing_definitions.add(symbol.c_name)
-        pending.function = c_ast.FuncDef(pending.declaration, None, body, pending.coord)
-        # Preserve the exact generated closed C1, not merely its noexcept
-        # flag, for any later member-state proof of this selected subobject.
-        from pcc.frontends.cpp.construction_state import record_body
-        record_body(parser, symbol, body, pending.this, (), construction_calls)
-    # DMI binding, conversion and deletion checks belong to class completion.
-    # [class.ctor]/7 does not, however, implicitly define an unused defaulted
-    # C1. An eager projected body could introduce an otherwise absent extern
-    # data relocation merely because its class was declared.
+        plan_default(parser, definition, pending.symbol)
+        if pending.symbol.constexpr and not pending.symbol.constructor_deleted:
+            _check_constexpr(definition, pending.symbol)
+
+
+def _check_constexpr(definition, symbol):
+    """[dcl.fct.def.default]/2, [dcl.constexpr]/4,6: `constexpr T() = default;`.
+
+    The implicit constructor is constexpr if it initializes every member and
+    base. One that does not is an error, but in a class template specialization
+    it is an ordinary constructor.
+    """
+    from pcc.frontends.cpp.inheritance import base_chain
+    classes = [definition, *(base.definition for base in base_chain(definition.dtype))]
+    if not any(item.members or item.polymorphic for item in classes):
+        return
+    if any(getattr(member, 'default_initializer_tokens', None) is None for member in definition.members):
+        if getattr(definition.dtype, 'instantiation', None) is None:
+            raise CppDiagnostic('cpp.invalid-defaulted-constructor',
+                                'a constexpr constructor must initialize every member', symbol.coord)
+        symbol.constexpr = False
+        return
+    raise CppDiagnostic('cpp.unsupported.classes',
+                        'a defaulted constexpr constructor is implemented for classes without members', symbol.coord)
 
 
 def request_definition(parser, symbol):
     context = getattr(symbol, 'defaulted_definition', None)
     if context is None or parser.unevaluated_depth:
         return
-    collecting = getattr(parser, 'defaulted_construction_dependencies', None)
-    if collecting is not None:
-        if symbol not in collecting:
-            collecting.append(symbol)
-        return
-    for dependency in getattr(context, 'construction_dependencies', ()):
-        request_definition(parser, dependency)
+    from pcc.frontends.cpp.implicit_members import require_linkage
+    require_linkage(symbol.class_owner.definition, symbol, symbol.coord)
     # The common call owner has already checked selection/access/deletion and
     # all supported effects. Use the session's sole worklist, not a C1 queue.
     parser.instance_registry.request((symbol, ()), symbol, context)
 
 
 def emit_definition(parser, context):
+    from pcc.frontends.cpp.implicit_members import bind_default
     from pcc.frontends.cpp.inline_constructors import project_definition
+    bind_default(parser, context)
     return project_definition(parser, context)
 
 
@@ -168,12 +123,11 @@ def require_usable(symbol, coord, *, object_type=None, initialization_kind='defa
         raise ValueError('unknown constructor initialization kind')
     if not getattr(symbol, 'constructor_defaulted', False):
         return
+    if symbol.parameters:
+        return  # An implicit or defaulted copy (implicit_members.py).
     if symbol.constructor_deleted:
         raise CppDiagnostic('cpp.deleted-default-constructor',
                             'selected defaulted default constructor is deleted', coord)
-    if getattr(symbol, 'defaulted_definition_unavailable', False):
-        raise CppDiagnostic('cpp.unsupported.default-member-initializer-path',
-                            'defaulted C1 with unknown initializer calls requires implicit exception semantics', coord)
     if (isinstance(object_type, ConstType)
             and not symbol.class_owner.definition.const_default_constructible):
         if initialization_kind == 'value':

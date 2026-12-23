@@ -11,10 +11,11 @@ arguments, not default arguments or the implicit object.
 
 It orders function templates of a namespace and non-static member templates
 whose parameters are template parameters, types without one, and pointers,
-const and class template-ids of them. Other shapes return None, which must
+const and class template-ids of them. A template-id may have expressions as
+arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
-from pcc.frontends.cpp.templates import IntegralArgument, TypeParameter, ValueParameter, dependent, same_type
+from pcc.frontends.cpp.templates import IntegralArgument, TypeParameter, ValueParameter, dependent, same_type, type_key
 from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType
 
 
@@ -26,6 +27,9 @@ def _shape(dtype, parameters, top=True):
         return None
     if type(dtype) is IntegralArgument:
         return ('value', dtype)
+    if getattr(dtype, 'cpp_retained_argument', False) or getattr(dtype, 'cpp_omitted_default', False):
+        # Nothing is deduced from an expression, and it equals only itself.
+        return ('expression', type_key(dtype))
     if type(dtype) is ConstType:
         inner = _shape(dtype.base, parameters, False)
         return None if inner is None else ('const', inner)
@@ -35,7 +39,7 @@ def _shape(dtype, parameters, top=True):
     if type(dtype) is ReferenceType:
         inner = _shape(dtype.referent, parameters, False) if top else None
         return None if inner is None else ('reference', inner)
-    template, arguments = _template_id(dtype)
+    template, arguments = template_id(dtype)
     if template is not None:
         inner = [_shape(argument, parameters, False) for argument in arguments]
         return None if None in inner else ('template', template, *inner)
@@ -44,7 +48,8 @@ def _shape(dtype, parameters, top=True):
     return None if dependent(dtype) else ('type', dtype)
 
 
-def _template_id(dtype):
+def template_id(dtype):
+    """The class template and the arguments that a type names, or (None, ())."""
     if getattr(dtype, 'cpp_template_id_pattern', False):
         return dtype.symbol, dtype.arguments
     if getattr(dtype, 'template_origin', None) is not None:
@@ -67,7 +72,7 @@ def _transform(shape):
         # Distinct declarations become distinct arbitrary types; repeated
         # occurrences retain identity. No size/name/depth estimate is used.
         return ('unique-type', shape[1])
-    if shape[0] in ('type', 'value'):
+    if shape[0] in ('type', 'value', 'expression'):
         return shape
     if shape[0] == 'template':
         return ('template', shape[1], *map(_transform, shape[2:]))
@@ -83,7 +88,7 @@ def _match(parameter, argument, bindings):
         return True
     if parameter[0] != argument[0]:
         return False
-    if parameter[0] in ('type', 'value'):
+    if parameter[0] in ('type', 'value', 'expression'):
         return _equal(parameter, argument)
     if parameter[0] == 'template':
         return (parameter[1] is argument[1] and len(parameter) == len(argument)
@@ -96,7 +101,7 @@ def _equal(first, second):
         return False
     if first[0] == 'type':
         return same_type(first[1], second[1])
-    if first[0] in ('value', 'unique-type'):
+    if first[0] in ('value', 'unique-type', 'expression'):
         return first[1] == second[1]
     if first[0] == 'template':
         return first[1] is second[1] and all(map(_equal, first[2:], second[2:]))

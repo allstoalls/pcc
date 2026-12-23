@@ -11,16 +11,22 @@
 typedef struct { long __sig; char __opaque[56]; } pthread_mutex_t;
 typedef struct { long __sig; char __opaque[192]; } pthread_rwlock_t;
 #define _PCC_MUTEX_SIGNATURE 0x32AAABA7
+#define _PCC_MUTEX_MORE_WORDS , __word5, __word6, __word7
+#define _PCC_MUTEX_MORE_ZEROS , __word5(0), __word6(0), __word7(0)
 #define _PCC_RWLOCK_SIGNATURE 0x2DA8B3B4
 #elif defined(__linux__) && defined(__x86_64__)
 typedef struct { long __sig; char __opaque[32]; } pthread_mutex_t;
 typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
 #define _PCC_MUTEX_SIGNATURE 0
+#define _PCC_MUTEX_MORE_WORDS
+#define _PCC_MUTEX_MORE_ZEROS
 #define _PCC_RWLOCK_SIGNATURE 0
 #elif defined(__linux__) && defined(__aarch64__)
 typedef struct { long __sig; char __opaque[40]; } pthread_mutex_t;
 typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
 #define _PCC_MUTEX_SIGNATURE 0
+#define _PCC_MUTEX_MORE_WORDS , __word5
+#define _PCC_MUTEX_MORE_ZEROS , __word5(0)
 #define _PCC_RWLOCK_SIGNATURE 0
 #else
 #error "pcc: the layout of this platform's POSIX locks is unknown"

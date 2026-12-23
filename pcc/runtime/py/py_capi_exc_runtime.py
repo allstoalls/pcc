@@ -35,7 +35,7 @@ Exception-table codes and exception-object payload layout remain owned here:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_EXC, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_DICT, PY_TYPE_EXC, PY_TYPE_STR, PY_TYPE_TUPLE
 
 from pcc.extern import (
     c_abi_typed_export,
@@ -92,6 +92,10 @@ from pcc.unsafe import (
     write,
 )
 
+pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+pcc_capi_type_to_value_new = extern("pcc_capi_type_to_value_new", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -105,7 +109,6 @@ define_global_i32("pcc_capi_unicode_string_owned_map", 1)
 py_unicode_decode_error_normalize = extern("py_unicode_decode_error_normalize", (c_ptr,), c_ptr)
 py_unicode_encode_error_normalize = extern("py_unicode_encode_error_normalize", (c_ptr,), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
-py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
@@ -132,6 +135,13 @@ py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
+py_dict_entry_key_at = extern("py_dict_entry_key_at", (c_ptr, c_int64), c_ptr)
+py_dict_entry_value_at = extern("py_dict_entry_value_at", (c_ptr, c_int64), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_stdio_format_float_raw = extern(
@@ -257,7 +267,9 @@ def pcc_capi_publish_exceptions() -> int:
         slot = load_ptr(global_addr("pcc_capi_exception_exports"), i * 8)
         old: int = atomic_load_i64(slot, 0, "acquire")
         tag: int = pcc_capi_exception_tag(int_to_ptr(old))
-        cls = py_exc_builtin_class(tag)
+        # C code compares these pointers with the classes it reads elsewhere,
+        # so they are type objects like every class it sees.
+        cls = pcc_capi_class_to_type(py_exc_builtin_class(tag))
         if ptr_is_null(cls):
             return -1
         if old != ptr_to_int(cls):
@@ -362,8 +374,8 @@ def PyExceptionClass_Check(obj) -> int:
         return 0
     if _exception_token(obj):
         return 1
-    # pcc_capi_prepare_call_args passes the C type object to the callback.
-    # Its retained class and the canonical BaseException cache are borrowed.
+    # C code holds the type object of an exception class. The class it retains
+    # and the canonical BaseException cache are borrowed.
     if pcc_capi_is_type_object_value(obj):
         obj = pcc_capi_class_type_owner(obj)
         if ptr_is_null(obj):
@@ -436,10 +448,60 @@ def _capi_set_unicode_encode_value(value) -> None:
         py_raise_owned(error)
 
 
+def _program_class(type) -> c_ptr:
+    """BORROW the class behind an exception type without a PyExc_* name;
+    NULL for one that has a name."""
+    if ptr_is_null(type) or _exception_token(type) != 0:
+        return null()
+    cls = pcc_capi_type_to_value(type)
+    if is_tagged_int(cls) or load_i32(cls, 8) != PY_TYPE_CLASS:
+        return null()
+    return cls
+
+
+def _raise_made(cls, value) -> None:
+    """Raise an instance of ``cls``: ``value`` when it is one already, else
+    ``cls(*value)`` for a tuple, ``cls()`` for NULL or None and ``cls(value)``.
+    An exception the constructor raises takes its place."""
+    if PyExceptionInstance_Check(value) != 0 and py_exc_matches(value, cls) != 0:
+        py_raise(value)
+        return
+    args = null()
+    if ptr_is_null(value) or ptr_eq(value, global_load_ptr("py_None")):
+        args = py_tuple_new(0)
+    elif not is_tagged_int(value) and load_i32(value, 8) == PY_TYPE_TUPLE:
+        args = value
+        py_incref(args)
+    else:
+        args = py_tuple_new(1)
+        if not ptr_is_null(args):
+            py_tuple_set_item(args, 0, pcc_capi_type_to_value(value))
+    if ptr_is_null(args):
+        return
+    # The new exception replaces a pending one, which the call must not see.
+    py_clear_exception()
+    made = py_obj_call(cls, args, global_load_ptr("py_None"))
+    py_decref(args)
+    if ptr_is_null(made):
+        return
+    if PyExceptionInstance_Check(made) == 0:
+        py_decref(made)
+        py_raise_owned(py_exc_new(3, cstr("calling an exception class should have returned an instance of BaseException")))
+        return
+    py_raise_owned(made)
+
+
 @c_abi_typed_export("PyErr_SetString", "void", ("ptr", "ptr"))
 def PyErr_SetString(type, message) -> None:
     if ptr_is_null(message):
         message = cstr("")
+    cls = _program_class(type)
+    if not ptr_is_null(cls):
+        text = py_str_new(message, strlen(message))
+        if not ptr_is_null(text):
+            _raise_made(cls, text)
+            py_decref(text)
+        return
     if _capi_is_unicode_encode_type(type) != 0:
         owned = stack_alloc(8)
         store_ptr(owned, 0, null())
@@ -471,7 +533,10 @@ def PyErr_SetNone(type) -> None:
     if _capi_is_unicode_decode_type(type) != 0:
         _capi_set_unicode_decode_value(null())
         return
-    PyErr_SetString(type, cstr(""))
+    cls = _program_class(type)
+    if ptr_is_null(cls):
+        cls = pcc_capi_exception_class(type)
+    _raise_made(cls, null())
 
 
 @c_abi_typed_export("PyErr_SetObject", "void", ("ptr", "ptr"))
@@ -482,59 +547,21 @@ def PyErr_SetObject(type, value) -> None:
     if _capi_is_unicode_decode_type(type) != 0:
         _capi_set_unicode_decode_value(value)
         return
+    cls = _program_class(type)
+    if not ptr_is_null(cls):
+        _raise_made(cls, value)
+        return
     cls = pcc_capi_exception_class(type)
     exc = null()
     if (
-        not ptr_is_null(cls)
-        and not is_tagged_int(cls)
-        and load_i32(cls, 8) == PY_TYPE_CLASS  # PY_TYPE_CLASS
+        ptr_is_null(value)
+        or ptr_eq(value, global_load_ptr("py_None"))
+        or PyExceptionInstance_Check(value) != 0
+        or (not is_tagged_int(value) and load_i32(value, 8) == PY_TYPE_TUPLE)
     ):
-        if (
-            ptr_eq(type, global_load_ptr("PyExc_ValueError"))
-            or ptr_eq(type, global_load_ptr("PyExc_TypeError"))
-            or ptr_eq(type, global_load_ptr("PyExc_RuntimeError"))
-            or ptr_eq(type, global_load_ptr("PyExc_KeyError"))
-            or ptr_eq(type, global_load_ptr("PyExc_IndexError"))
-            or ptr_eq(type, global_load_ptr("PyExc_AttributeError"))
-            or ptr_eq(type, global_load_ptr("PyExc_MemoryError"))
-            or ptr_eq(type, global_load_ptr("PyExc_OverflowError"))
-            or ptr_eq(type, global_load_ptr("PyExc_SystemError"))
-            or ptr_eq(type, global_load_ptr("PyExc_NameError"))
-            or ptr_eq(type, global_load_ptr("PyExc_UnboundLocalError"))
-            or ptr_eq(type, global_load_ptr("PyExc_GeneratorExit"))
-            or ptr_eq(type, global_load_ptr("PyExc_NotImplementedError"))
-            or ptr_eq(type, global_load_ptr("PyExc_BaseException"))
-            or ptr_eq(type, global_load_ptr("PyExc_Exception"))
-            or ptr_eq(type, global_load_ptr("PyExc_ArithmeticError"))
-            or ptr_eq(type, global_load_ptr("PyExc_LookupError"))
-            or ptr_eq(type, global_load_ptr("PyExc_OSError"))
-            or ptr_eq(type, global_load_ptr("PyExc_IOError"))
-            or ptr_eq(type, global_load_ptr("PyExc_AssertionError"))
-            or ptr_eq(type, global_load_ptr("PyExc_StopIteration"))
-            or ptr_eq(type, global_load_ptr("PyExc_StopAsyncIteration"))
-            or ptr_eq(type, global_load_ptr("PyExc_ZeroDivisionError"))
-            or ptr_eq(type, global_load_ptr("PyExc_ReferenceError"))
-            or ptr_eq(type, global_load_ptr("PyExc_FloatingPointError"))
-            or ptr_eq(type, global_load_ptr("PyExc_RecursionError"))
-            or ptr_eq(type, global_load_ptr("PyExc_UnicodeDecodeError"))
-            or ptr_eq(type, global_load_ptr("PyExc_ImportError"))
-            or ptr_eq(type, global_load_ptr("PyExc_ModuleNotFoundError"))
-        ):
-            exc = py_exc_new_with_value(pcc_capi_exception_tag(type), value)
-        else:
-            text = null()
-            if not ptr_is_null(value):
-                text = py_obj_str(value)
-            message = cstr("")
-            if (
-                not ptr_is_null(text)
-                and not is_tagged_int(text)
-                and load_i32(text, 8) == PY_TYPE_STR  # PY_TYPE_STR
-            ):
-                message = py_str_utf8(text)
-            exc = py_exc_new_with_class(cls, message)
-            if not ptr_is_null(text):
-                py_decref(text)
+        _raise_made(cls, value)
+        return
+    exc = py_exc_new_with_value(pcc_capi_exception_tag(type), pcc_capi_type_to_value(value))
     if ptr_is_null(exc):
         exc = py_exc_new_with_value(1, value)  # PY_EXC_EXCEPTION
     py_raise(exc)
@@ -543,13 +570,13 @@ def PyErr_SetObject(type, value) -> None:
 
 @c_abi_typed_export("PyErr_NoMemory", "ptr", ())
 def PyErr_NoMemory():
-    PyErr_SetString(global_load_ptr("PyExc_MemoryError"), cstr("out of memory"))
+    PyErr_SetNone(global_load_ptr("PyExc_MemoryError"))
     return null()
 
 
 @c_abi_typed_export("PyErr_BadInternalCall", "void", ())
 def PyErr_BadInternalCall() -> None:
-    PyErr_SetString(global_load_ptr("PyExc_SystemError"), cstr("bad internal call"))
+    PyErr_SetString(global_load_ptr("PyExc_SystemError"), cstr("bad argument to internal function"))
 
 
 @c_abi_typed_export("PyErr_Occurred", "ptr", ())
@@ -560,7 +587,7 @@ def PyErr_Occurred():
     if not is_tagged_int(cur) and load_i32(cur, 8) == PY_TYPE_EXC:  # PY_TYPE_EXC
         cls = pcc_gc_load_ptr(cur, ptr_add(cur, 16))
         if not ptr_is_null(cls):
-            return cls
+            return pcc_capi_class_to_type(cls)
     return global_load_ptr("PyExc_RuntimeError")
 
 
@@ -650,6 +677,12 @@ def _fetch_output(destination, slot) -> None:
         store_ptr(destination, 0, pcc_gc_take_slot(slot))
 
 
+def _fetch_type(destination, slot) -> None:
+    _fetch_output(destination, slot)
+    if not ptr_is_null(destination):
+        store_ptr(destination, 0, pcc_capi_class_to_type_new(load_ptr(destination, 0)))
+
+
 @c_abi_typed_export("PyErr_GetHandledException", "ptr", ())
 def PyErr_GetHandledException() -> c_ptr:
     # sys.exception() returns the None singleton outside a handler. The C
@@ -680,7 +713,7 @@ def PyErr_SetExcInfo(cls, value, traceback) -> None:
     # Since 3.11 both the type and traceback come from value. All three
     # input references are stolen, even the two that do not supply state.
     slots = stack_alloc(_ERROR_BYTES)
-    store_ptr(slots, _ERROR_TYPE, cls)
+    store_ptr(slots, _ERROR_TYPE, pcc_capi_type_to_value_new(cls))
     store_ptr(slots, _ERROR_VALUE, value)
     store_ptr(slots, _ERROR_TRACE, traceback)
     pcc_gc_frame_enter(global_addr("pcc_capi_exception_triple_map"), slots)
@@ -715,7 +748,7 @@ def PyErr_GetExcInfo(ptype, pvalue, ptraceback) -> None:
     if not ptr_is_null(load_ptr(pending, 0)):
         py_tls_exc_swap_slot(pending)
         py_cleanup_one_root_preserving_exception(pending)
-    _fetch_output(ptype, ptr_add(slots, _ERROR_TYPE))
+    _fetch_type(ptype, ptr_add(slots, _ERROR_TYPE))
     _fetch_output(pvalue, value)
     _fetch_output(ptraceback, ptr_add(slots, _ERROR_TRACE))
     pcc_gc_frame_leave(slots)
@@ -734,7 +767,7 @@ def PyErr_Fetch(ptype, pvalue, ptraceback) -> None:
         store_ptr(slots, _ERROR_TYPE, py_type_builtin(pcc_gc_load_ptr(null(), value)))
         if not ptr_is_null(ptraceback):
             store_ptr(slots, _ERROR_TRACE, PyException_GetTraceback(pcc_gc_load_ptr(null(), value)))
-    _fetch_output(ptype, ptr_add(slots, _ERROR_TYPE))
+    _fetch_type(ptype, ptr_add(slots, _ERROR_TYPE))
     _fetch_output(pvalue, value)
     _fetch_output(ptraceback, ptr_add(slots, _ERROR_TRACE))
     pcc_gc_frame_leave(slots)
@@ -743,7 +776,7 @@ def PyErr_Fetch(ptype, pvalue, ptraceback) -> None:
 @c_abi_typed_export("PyErr_Restore", "void", ("ptr", "ptr", "ptr"))
 def PyErr_Restore(type, value, traceback) -> None:
     slots = stack_alloc(_ERROR_BYTES)
-    store_ptr(slots, _ERROR_TYPE, type)
+    store_ptr(slots, _ERROR_TYPE, pcc_capi_type_to_value_new(type))
     store_ptr(slots, _ERROR_VALUE, value)
     store_ptr(slots, _ERROR_TRACE, traceback)
     pcc_gc_frame_enter(global_addr("pcc_capi_exception_triple_map"), slots)
@@ -778,6 +811,7 @@ def PyErr_NewException(name, base, dict):
     if load_i8(leaf_start, 0) == 0:
         leaf_start = name
 
+    base = pcc_capi_type_to_value(base)
     base_cls = null()
     n_bases = 0
     if (
@@ -805,7 +839,7 @@ def PyErr_NewException(name, base, dict):
         store_ptr(bases, 0, base_cls)
     else:
         # CPython PyErr_NewException defaults the base to Exception.
-        store_ptr(bases, 0, global_load_ptr("PyExc_Exception"))
+        store_ptr(bases, 0, py_exc_builtin_class(1))
         n_bases = 1
 
     cls = py_class_new(class_name, bases, n_bases, null(), 0)
@@ -817,7 +851,38 @@ def PyErr_NewException(name, base, dict):
             cstr("failed to create exception class"),
         )
         return null()
-    return cls
+    if _name_exception(cls, name, leaf_start, dict) != 0:
+        py_decref(cls)
+        return null()
+    return pcc_capi_class_to_type_new(cls)
+
+
+def _name_exception(cls, name, leaf, namespace) -> int:
+    """Give a class PyErr_NewException made its module, the part of the dotted
+    name before the leaf, and the attributes of ``namespace``."""
+    if not ptr_eq(leaf, name):
+        module = py_str_new(name, ptr_to_int(leaf) - ptr_to_int(name) - 1)
+        if ptr_is_null(module):
+            return -1
+        status: int = py_obj_setattr(cls, cstr("__module__"), module)
+        py_decref(module)
+        if status != 0:
+            return -1
+    if ptr_is_null(namespace) or is_tagged_int(namespace) or load_i32(namespace, 8) != PY_TYPE_DICT:
+        return 0
+    entries: int = py_dict_entries_used(namespace)
+    index: int = 0
+    while index < entries:
+        key = py_dict_entry_key_at(namespace, index)
+        if not ptr_is_null(key):
+            value = py_dict_entry_value_at(namespace, index)
+            stored: int = py_obj_setattr(cls, py_str_utf8(key), value)
+            py_decref(value)
+            py_decref(key)
+            if stored != 0:
+                return -1
+        index += 1
+    return 0
 
 
 py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
@@ -826,8 +891,6 @@ PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
 PyObject_CallObject = extern("PyObject_CallObject", (c_ptr, c_ptr), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
-py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
-py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 # Owned roots for imports, argument construction, the user callback and
 # any exception it raises. The tuple keeps its own references to the items.
@@ -981,6 +1044,7 @@ def _append_object_format(
 ) -> int:
     if ptr_is_null(obj):
         return _append_cstr(out, cap, out_len, cstr("<NULL>"), precision)
+    obj = pcc_capi_type_to_value(obj)
     if use_repr != 0:
         text = py_obj_repr(obj)
     else:
@@ -1265,3 +1329,51 @@ def PyErr_FormatV(type, format, vargs):
     _format_message(message, 2048, format, cursor)
     PyErr_SetString(type, message)
     return null()
+
+
+@c_abi_typed_export("pcc_capi_raise_joined", "void", ("i64", "ptr", "ptr", "ptr", "ptr", "ptr"))
+def pcc_capi_raise_joined(kind: int, a, b, c, d, e) -> None:
+    """Raise builtin exception ``kind`` with five C strings joined."""
+    message = stack_alloc(1024)
+    at: int = _joined(message, 0, a)
+    at = _joined(message, at, b)
+    at = _joined(message, at, c)
+    at = _joined(message, at, d)
+    at = _joined(message, at, e)
+    store_i8(message, at, 0)
+    py_raise_owned(py_exc_new(kind, message))
+
+
+@c_abi_typed_export("pcc_capi_raise_class_joined", "void", ("ptr", "ptr", "ptr", "ptr"))
+def pcc_capi_raise_class_joined(exc, a, b, c) -> None:
+    """Raise the exception class ``exc`` with three C strings joined."""
+    message = stack_alloc(1024)
+    at: int = _joined(message, 0, a)
+    at = _joined(message, at, b)
+    at = _joined(message, at, c)
+    store_i8(message, at, 0)
+    PyErr_SetString(exc, message)
+
+
+@c_abi_typed_export("pcc_capi_raise_parts", "void", ("i64", "ptr", "i64"))
+def pcc_capi_raise_parts(kind: int, parts, count: int) -> None:
+    """Raise builtin exception ``kind`` with ``count`` C strings joined."""
+    message = stack_alloc(1024)
+    at: int = 0
+    index: int = 0
+    while index < count:
+        at = _joined(message, at, load_ptr(parts, index * 8))
+        index += 1
+    store_i8(message, at, 0)
+    py_raise_owned(py_exc_new(kind, message))
+
+
+def _joined(message, at: int, text) -> int:
+    if ptr_is_null(text):
+        return at
+    index: int = 0
+    while at < 1023 and load_i8(text, index) != 0:
+        store_i8(message, at, load_i8(text, index))
+        at += 1
+        index += 1
+    return at

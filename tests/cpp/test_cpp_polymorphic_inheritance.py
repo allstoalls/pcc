@@ -119,18 +119,11 @@ INVALID = {
         ("struct B{virtual int f()=0;};struct D:B{D(){}};int g(){D d;return 0;}", "cpp.abstract-class"),
 }
 GAPS = {
-    # D's implicit default constructor is now synthesized; constructing its
-    # base B (which has a constructor) from it is the remaining gap.
-    "implicit-derived-constructor":
-        ("struct B{B(){} virtual int f(){return 1;}};struct D:B{};", "cpp.unsupported.constructor-subobjects"),
     "nonempty-non-dynamic-base":
         ("struct B{int x;};struct D:B{D(){} virtual int f(){return 1;}};", "cpp.unsupported.base-classes"),
     "dynamic-base-tail-padding":
         ("struct B{B(){} virtual int f(){return 1;} int x;};struct D:B{int y;D(){}};",
          "cpp.unsupported.base-classes"),
-    "slicing-copy":
-        ("struct B{B(){} virtual int f(){return 1;}};struct D:B{D(){}};int g(){D d;B b=d;return b.f();}",
-         "cpp.unsupported.class-initialization"),
 }
 
 

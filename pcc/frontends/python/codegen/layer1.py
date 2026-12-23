@@ -27,8 +27,6 @@ class L1CodeGen(L1CodeGenEntrypointMixin, DebugInfoLoweringMixin, L1CodeGenMixin
     _ANNOTATION_ONLY_IMPORT_MODULES = ANNOTATION_ONLY_IMPORT_MODULES
 
     class_lowering: ClassLowering
-    _inspect_signature_aliases: dict = {}
-    _inspect_fullargspec_aliases: dict = {}
 
 
 __all__ = ["L1CodeGen", "L1CodegenError"]

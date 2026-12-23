@@ -17,7 +17,10 @@ def ahead(parser):
 
 
 def declaration_ahead(parser):
-    """Whether the function declaration at the cursor ends with `= delete;`."""
+    """Whether the declaration at the cursor ends with `= delete;` or `= default;`.
+
+    Its parameters name types only: no body here uses them.
+    """
     tokens, index, depth = parser.cursor.tokens, parser.cursor.position, 0
     while tokens[index].kind != "EOF":
         value = tokens[index].value
@@ -26,7 +29,8 @@ def declaration_ahead(parser):
         elif value in (")", "]"):
             depth -= 1
         elif not depth and value in (";", "{"):
-            return value == ";" and tokens[index - 1].value == "delete" and tokens[index - 2].value == "="
+            return (value == ";" and tokens[index - 1].value in ("delete", "default")
+                    and tokens[index - 2].value == "=")
         index += 1
     return False
 
@@ -44,7 +48,9 @@ def finish(parser, symbol, coord, *, redeclaration=False):
 
 
 def deleted(symbol):
-    return getattr(symbol, "deleted", False)
+    """Whether this function, or the template that it specializes, is defined as deleted."""
+    origin = getattr(symbol, "template_origin", None)
+    return getattr(symbol, "deleted", False) or origin is not None and origin.deleted_template
 
 
 def require_usable(symbol, coord):

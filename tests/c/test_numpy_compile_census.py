@@ -11,6 +11,7 @@ import pytest
 from pcc.frontends.python.pipeline_targets import host_target_triple
 from scripts import numpy_compile_census as census
 
+KEPT = ["-DKEPT=1", "-DNPY_MTARGETS_CURRENT=ASIMD"]
 CORE = "numpy/_core/libcensus.a.p/"
 
 
@@ -32,6 +33,7 @@ def recorded_build(tmp_path):
     for name, text in sources.items():
         (tmp_path / "source" / name).write_text(text)
         command = ["cc", "-Igenerated", "-I../../../include", "-DNPY_HAVE_NEON", "-DKEPT=1",
+                   "-DNPY_MTARGETS_CURRENT=ASIMD",
                    "-c", f"../../../{name}", "-o", CORE + name + ".o"]
         entries.append({"command": shlex.join(command), "file": f"../../../{name}",
                         "output": CORE + name + ".o"})
@@ -47,13 +49,19 @@ def test_census_separates_objects_implicit_calls_and_failures(recorded_build, tm
     units = census.read_units(recorded_build, generated)
     assert [unit["group"] for unit in units] == ["core", "core", "core", "other"]
     assert units[0]["includes"] == [str(generated / "generated"), str(tmp_path / "source/include")]
-    assert units[0]["defines"] == ["-DKEPT=1"]
+    # The target name stays: it is part of the function names that other units call.
+    assert units[0]["defines"] == KEPT
     rows = [census.compile_unit(unit, tmp_path / "objects", [], host_target_triple()) for unit in units]
     assert [row["status"] for row in rows] == ["object", "implicit", "failed", "object"], rows
     assert rows[1]["implicit"] == ["no_such_prototype"]
     assert "missing_name" in rows[2]["error"]
     assert census.summarize(rows) == {
         "core C": {"object": 1, "total": 3}, "other C": {"object": 1, "total": 1}}
+
+
+def test_census_defines_the_requested_macros_in_every_unit(recorded_build, tmp_path):
+    units = census.read_units(recorded_build, tmp_path, ["KEPT=2", "ADDED"])
+    assert [unit["defines"] for unit in units] == [[*KEPT, "-DKEPT=2", "-DADDED"]] * 4
 
 
 def test_census_refuses_to_reuse_an_output_directory(recorded_build, tmp_path):
@@ -106,7 +114,7 @@ def test_scalar_configuration_preserves_the_requested_blas_abi(recorded_build, t
     rows[0]["command"] += " " + shlex.join(flags)
     database.write_text(json.dumps(rows))
     first = census.read_units(recorded_build, tmp_path)[0]
-    assert first["defines"] == ["-DKEPT=1", *flags]
+    assert first["defines"] == [*KEPT, *flags]
 
 
 def test_mac_sdk_availability_follows_meson_framework_path(recorded_build, tmp_path):
@@ -122,9 +130,9 @@ def test_mac_sdk_availability_follows_meson_framework_path(recorded_build, tmp_p
     rows[1]["command"] += " " + shlex.join([*flags, "-D__MAC_OS_X_VERSION_MAX_ALLOWED=120000"])
     database.write_text(json.dumps(rows))
     first, override, unrelated, _ = census.read_units(recorded_build, tmp_path)
-    assert first["defines"] == ["-DKEPT=1", *flags[1:], "-D__MAC_OS_X_VERSION_MAX_ALLOWED=140200"]
-    assert override["defines"] == ["-DKEPT=1", *flags[1:], "-D__MAC_OS_X_VERSION_MAX_ALLOWED=120000"]
-    assert unrelated["defines"] == ["-DKEPT=1"]
+    assert first["defines"] == [*KEPT, *flags[1:], "-D__MAC_OS_X_VERSION_MAX_ALLOWED=140200"]
+    assert override["defines"] == [*KEPT, *flags[1:], "-D__MAC_OS_X_VERSION_MAX_ALLOWED=120000"]
+    assert unrelated["defines"] == KEPT
 
 
 def test_sdk_versions_are_local_to_the_requested_target(tmp_path):
@@ -158,6 +166,7 @@ def test_linalg_inputs_follow_their_own_meson_target_and_math_archive(tmp_path):
         "build math.a: archive half.o math.o\n")
     assert module_link_inputs(tmp_path, "_umath_linalg") == (
         "_umath_linalg.so", ("linalg.o", "xerbla.o", "half.o", "math.o"))
+    assert census.extension_modules(tmp_path) == [(name + ".so", name) for name in names]
 
 
 def test_framework_args_belong_to_the_selected_link_only(tmp_path):

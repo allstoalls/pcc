@@ -75,6 +75,8 @@ class ImportMemory(_Memory):
             pcc_py_gc_minor_graph_lock=lambda: self.gate('lock'),
             pcc_py_gc_minor_graph_unlock=lambda: None,
             py_tls_exc_swap_slot=self.swap_error, pcc_platform_abort=self.abort,
+            strcmp=lambda a, b: int(self.text(a) != self.text(b)),
+            pcc_capi_datetime_publish=self.publish_datetime,
         )
         for source in (import_source, CAPSULE):
             tree = ast.parse(source.read_text(), filename=str(source))
@@ -86,6 +88,9 @@ class ImportMemory(_Memory):
         # Capsule representation itself is separately owned; this boundary
         # validates that import supplies its current, live leased argument.
         self.ns['pcc_py_capsule_get_pointer'] = self.capsule_pointer
+
+    def publish_datetime(self, module):
+        raise AssertionError('only datetime.datetime_CAPI asks for this capsule')
 
     def object(self, kind):
         value = super().object(kind)
@@ -460,7 +465,7 @@ def test_changed_import_consumers_emit_immediate_roots_and_correct_frame_abi(tmp
         maps = ('pcc_capi_import_borrowed_map', 'pcc_capi_import_owned_map')
     else:
         body = _ir_body(text, 'user_' + module + '__capsule_import_body')
-        _assert_new_is_published(body, 'py_native_extension_import_by_name')
+        _assert_new_is_published(body, 'PyImport_ImportModule')
         _assert_new_is_published(body, 'py_obj_getattr')
         wrapper = _ir_body(text, 'PyCapsule_Import')
         maps = ('pcc_capsule_import_owned_map',)

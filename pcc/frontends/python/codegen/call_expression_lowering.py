@@ -65,9 +65,11 @@ from pcc.frontends.python.codegen.builtin_exceptions import (
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.local_bound_lowering import (
     load_local_bound,
+    local_bound_flag,
     module_locals_are_globals,
     snapshot_local_bindings,
 )
+from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
 from pcc.frontends.python.codegen.return_lowering import (
     boxed_int_direct_forward_has_owner,
     boxed_int_formal_conversion_has_owner,
@@ -638,7 +640,11 @@ class CallExpressionLoweringMixin:
             for name, boxed in bindings:
                 include = self.current_function.append_basic_block(self._fresh("locals.include"))
                 resume = self.current_function.append_basic_block(self._fresh("locals.continue"))
-                self.builder.cbranch(load_local_bound(self, name), include, resume)
+                if local_bound_flag(self, name) is None:
+                    # A lambda binds its parameters and captures on entry.
+                    self.builder.branch(include)
+                else:
+                    self.builder.cbranch(load_local_bound(self, name), include, resume)
                 self.builder.position_at_end(include)
                 # The same read as a source Name preserves managed identity
                 # and roots a fresh box for a scalar until the dict owns it.
@@ -927,10 +933,11 @@ class CallExpressionLoweringMixin:
             return None
         if class_name not in classes:
             return None
-        if receiver_is_self and self.class_lowering.has_subclass(class_name):
-            # This body can run with a subclass receiver, whose
-            # ``self.__class__`` is that subclass.  Folding the construction
-            # to the lexical class made ``Sub().clone()`` return a ``Base``.
+        if self.class_lowering.receiver_can_be_subclass(class_name):
+            # The receiver can be an instance of a subclass, declared here or
+            # in another module, whose ``__class__`` is that subclass. Folding
+            # the construction to the hinted class made ``Sub().clone()``
+            # return a ``Base``.
             # Read the class off the instance at runtime and call that --
             # ``getattr(self, "__class__")`` already resolves correctly, so
             # this stays libpython-free rather than falling through to a
@@ -1976,11 +1983,13 @@ class CallExpressionLoweringMixin:
             result = self._maybe_emit_dict_builtin(expr)
             if result is not None:
                 return result
-        if name in ("staticmethod", "classmethod") and len(expr.args) == 1 and not expr.kwargs:
+        if (name in ("staticmethod", "classmethod") and len(expr.args) == 1 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)):
             return self._emit_owned_descriptor_constructor(
                 expr, "py_" + name + "_new", 1,
             )
-        if name == "property" and len(expr.args) <= 3 and not expr.kwargs:
+        if (name == "property" and len(expr.args) <= 3 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)):
             return self._emit_owned_descriptor_constructor(expr, "py_property_new", 3)
         if name == "sorted" and len(expr.args) == 1:
             # Root all keyword values in source order. The runtime converts
@@ -2272,6 +2281,7 @@ class CallExpressionLoweringMixin:
         if (
             hasattr(self, "class_lowering")
             and class_name in self.class_lowering.classes
+            and (classmethod_receiver or not self._local_hides_class(name))
         ):
             class_info = self.class_lowering.classes.get(class_name)
             binding_owner = self._resolve_method_mro(class_name, "__init__")
@@ -2624,11 +2634,12 @@ class CallExpressionLoweringMixin:
         # Runtime bindings shadow same-named FuncDefs. This matters for
         # Python patterns such as ``f = obj.f; return f(...)`` inside a
         # function named ``f``.
+        # A parameter or local of the same name hides an imported function.
         semantic_cross_module = name in getattr(
             self,
             "_cross_module_semantic_functions",
             {},
-        )
+        ) and not (self.current_func_def is not None and name in self.env)
         if (
             not raw_pointer_import
             and (
@@ -2702,40 +2713,21 @@ class CallExpressionLoweringMixin:
 
         fn = self.functions.get(name)
         if fn is None:
-            native_star_val = self._load_from_native_extension_star_imports(name)
-            if native_star_val is not None:
-                kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
-                arg_exprs = expr.args
-                kwargs_expr = None
-                if kwdict_unpack is not None:
-                    arg_exprs, kwargs_expr = kwdict_unpack
-                args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-                kwargs_obj = self._emit_dynamic_call_kwargs_object(
-                    expr.kwargs,
-                    kwargs_expr,
-                    self._expr_span_or_none(expr),
-                )
-                result = self.builder.call(
-                    self.runtime["py_obj_call"],
-                    [native_star_val, args_tuple, kwargs_obj],
-                    name=self._fresh(f"{name}.native.star.call"),
-                )
-                self._note_owned_dynamic_call_value(result)
-                self._gc_release(args_tuple)
-                if expr.kwargs:
-                    self._gc_release(kwargs_obj)
-                self._gc_release(native_star_val)
-                self._emit_post_call_err_check(self._expr_span_or_none(expr))
-                return result
+            if getattr(self, "_native_extension_star_module_env", {}):
+                # A star import bound the name in this module's namespace.
+                return self._emit_slot_call_object(expr, name + ".native.star.call")
             # Fallback: route well-known CPython stdlib builtins
             # (``open`` / ``iter`` / ``next`` / ``sorted`` / ``zip`` /
             # ``super`` / ``hasattr`` / etc.) through the libpython
             # fallback. Pulls libpython into the link step but lets
             # the solo-compile survey keep advancing on files that
             # use those callables.
-            if name in _CPY_BUILTIN_FALLBACK and self._builtin_function_wrapper(name) is not None:
+            if name in _CPY_BUILTIN_FALLBACK and (
+                    self._builtin_function_wrapper(name) is not None
+                    or builtin_type_value_tag(name) is not None):
                 # A shape no direct lowering took: CPython's own argument
-                # parsing, written in Python, instead of libpython.
+                # parsing, written in Python, instead of libpython. A type
+                # such as property parses its arguments in the runtime.
                 return self._emit_slot_call_object(expr, name + ".builtin.call")
             if name in _CPY_BUILTIN_FALLBACK:
                 fn_val = self._load_cpython_builtin(name)

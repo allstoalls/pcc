@@ -1,16 +1,62 @@
-// Bounded C++17 [utility.swap] implementation. Moving is copying for every
-// type that this frontend implements: rvalue references, and so move
-// constructors and move assignments, are diagnosed at their declaration.
-// Array overloads and noexcept/type-trait queries require their separate
-// frontend capabilities.
+// C++17 [utility]: swap, move, forward and pair. A use of the parts that are
+// not provided is diagnosed: exchange, as_const, declval, integer_sequence,
+// piecewise construction and the conversions between pairs of other types.
 #ifndef _PCC_CXX_UTILITY
 #define _PCC_CXX_UTILITY
+
+#pragma GCC system_header
+
+#include <type_traits>
+
 namespace std {
-template<class T>
-inline void swap(T& left, T& right) {
-    T temporary = left;
-    left = right;
-    right = temporary;
+
+template <class _Tp>
+constexpr typename remove_reference<_Tp>::type &&move(_Tp &&__value) noexcept {
+  return static_cast<typename remove_reference<_Tp>::type &&>(__value);
 }
+
+template <class _Tp>
+constexpr _Tp &&forward(typename remove_reference<_Tp>::type &__value) noexcept {
+  return static_cast<_Tp &&>(__value);
 }
+
+template <class _Tp>
+inline void swap(_Tp &__left, _Tp &__right) {
+  _Tp __temporary = static_cast<_Tp &&>(__left);
+  __left = static_cast<_Tp &&>(__right);
+  __right = static_cast<_Tp &&>(__temporary);
+}
+
+template <class _T1, class _T2>
+struct pair {
+  typedef _T1 first_type;
+  typedef _T2 second_type;
+
+  _T1 first;
+  _T2 second;
+
+  constexpr pair() : first(), second() {}
+  constexpr pair(const _T1 &__x, const _T2 &__y) : first(__x), second(__y) {}
+};
+
+template <class _T1, class _T2>
+constexpr pair<_T1, _T2> make_pair(_T1 __x, _T2 __y) {
+  return pair<_T1, _T2>(__x, __y);
+}
+
+template <class _T1, class _T2>
+constexpr bool operator==(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
+  return __x.first == __y.first && __x.second == __y.second;
+}
+template <class _T1, class _T2>
+constexpr bool operator!=(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
+  return !(__x == __y);
+}
+template <class _T1, class _T2>
+constexpr bool operator<(const pair<_T1, _T2> &__x, const pair<_T1, _T2> &__y) {
+  return __x.first < __y.first || (!(__y.first < __x.first) && __x.second < __y.second);
+}
+
+}  // namespace std
+
 #endif

@@ -1,0 +1,59 @@
+import math
+
+from scalarprobe import Complex, Double, Pair, Whole, rich_compare, rich_compare_bool
+
+
+def attempt(action, *args):
+    try:
+        return repr(action(*args))
+    except Exception as error:
+        return type(error).__name__ + ": " + str(error)
+
+
+# The C comparison hands back what the operand answered, not its truth.
+low, high = Pair(1, 5), Pair(2, 4)
+print([rich_compare(low, high, op) for op in range(6)])
+print(rich_compare(1, 2, 0), rich_compare([1], [1], 2), rich_compare(low, 3, 2), rich_compare(low, 3, 3))
+print(attempt(rich_compare, low, 3, 0))
+print(attempt(rich_compare, 1, "a", 4))
+print(rich_compare_bool(low, low, 2), rich_compare_bool(low, low, 3), rich_compare_bool(low, Pair(1, 5), 2),
+      rich_compare_bool(low, Pair(2, 6), 2))
+print(attempt(rich_compare_bool, low, high, 0))
+nan = float("nan")
+print(rich_compare(nan, nan, 2), rich_compare_bool(nan, nan, 2), rich_compare_bool(nan, nan, 3))
+
+# Special methods and slices ask a C type too.
+two = Whole(2)
+print(round(two), round(two, 3), round(two, None))
+items, row, text = [0, 1, 2, 3, 4], (0, 1, 2, 3, 4), "abcde"
+print(items[two], row[two], text[two], items[two:], row[:two], text[::two], b"abcde"[two:Whole(4)], b"abcde"[::two])
+items[two:Whole(4)] = ["x"]
+print(items, "ab" * two, two * [7])
+del items[:two]
+print(items)
+print(attempt(lambda: row[Double(1.0)]), attempt(lambda: row[Double(1.0):]), sep="\n")
+for sequence in (items, text, b"abcde"):
+    print(attempt(lambda: sequence[Double(1.0):]), attempt(lambda: sequence[::Double(1.0)]))
+print(b"<%b> <%s>" % (Whole(0x4241), Whole(0x4443)), attempt(lambda: b"%b" % low))
+
+# An instance of a C type below float is a float to float's own methods.
+number = Double(2.25)
+print(number, math.floor(number), math.ceil(number), math.trunc(number), round(number), round(number, 1),
+      math.isnan(number), math.pow(number, 2), math.hypot(number, 3), math.fsum([number, number]),
+      math.isclose(number, 2.25), math.copysign(number, -1), math.log(Double(1.0)))
+print(number.is_integer(), number.as_integer_ratio(), number.hex(), number.conjugate(), number.real, number.imag,
+      float.__add__(number, 1), float.__neg__(number), float.__repr__(number), format(number, ".3f"))
+print(number + 1, 1.0 + number, 1 + number)
+
+# complex takes such a float by its value, before the type is asked.
+print(1j + number, type(1j + number).__name__, 1j - number, 1j * number, 1j / number, 1j ** number)
+print(1j == number, 2.25 + 0j == number, 1j != number, attempt(lambda: 1j < number))
+
+value = Complex(1.5, -2)
+print(value, value.real, value.imag, value.conjugate(), complex(value), type(complex(value)).__name__)
+print(value + 1, 1 + value, value * value, value - 1j, value / 2, value ** 2, -value, +value, abs(Complex(3, 4)),
+      bool(Complex(0, 0)), value == 1.5 - 2j, hash(value) == hash(1.5 - 2j))
+for spec in ("", ".2f", "10.1f", "+.3g", "<14", "*^16", "e", ".3", "n", "E"):
+    print(repr(format(value, spec)), repr(format(1.5 - 2j, spec)), repr(format(2j, spec)))
+for spec in ("d", "%", "s", "010", "=10"):
+    print(attempt(format, value, spec), attempt(format, 1j, spec), sep="\n")

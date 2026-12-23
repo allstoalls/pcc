@@ -9,14 +9,14 @@ from pcc.frontends.cpp.constants import unmodeled
 from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, ConstType, PointerType, ReferenceType, function_type,
+    ArrayType, ConstType, PointerType, ReferenceType, VolatileType, function_type,
     pointer_type, unqualified,
 )
 
 
 def qualification_shape(dtype):
     """The complete P_i/U shape, ignoring only cv at each represented level."""
-    if isinstance(dtype, ConstType):
+    if isinstance(dtype, (ConstType, VolatileType)):
         return qualification_shape(dtype.base)
     if isinstance(dtype, PointerType):
         return ('pointer', qualification_shape(dtype.pointee))

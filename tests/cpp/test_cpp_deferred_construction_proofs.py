@@ -1,21 +1,14 @@
 """Constructor calls before the constructor's out-of-line definition.
 
-N4659 [class.base.init], [except.ctor]/3, [basic.def.odr]/4.
-A constructor of a class with members that need destruction is called only
-when its body is a closed construction chain: no unknown call can leave a
-partially constructed object needing cleanup that PCC cannot emit yet.
-When the call comes before the constructor's definition (TinyXML2's
-`XMLText(XMLDocument* doc) : XMLNode(doc)`, with `XMLNode::XMLNode` defined
-in tinyxml2.cpp; projects/tinyxml2-11.0.0, Zlib), the obligation moves to
-that body, as for class template instances: the body proves or rejects
-it, and a translation unit that never binds it fails at the call. The
+N4659 [class.base.init], [except.ctor]/3, [basic.def.odr]/4. TinyXML2 has
+`XMLText(XMLDocument* doc) : XMLNode(doc)` in its header and defines
+`XMLNode::XMLNode` in tinyxml2.cpp (projects/tinyxml2-11.0.0, Zlib). The
 programs below are original.
 """
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic, CppParser
 from tests.cpp.darwin_execution import REFERENCE_UNAVAILABLE, UNAVAILABLE, run_owned_cpp, run_reference_cpp
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import compile_host_cpp, functions_with_cleanups
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
@@ -65,16 +58,12 @@ def test_programs_execute_against_real_cpp17_reference_on_linux(name, units, tmp
     execute_row_pair(tmp_path, monkeypatch, units)
 
 
-@pytest.mark.parametrize('source,coordinate,message', [
-    # Never defined in this unit: no proof of its construction effects.
-    ('struct P{P(){}~P(){}};struct S{S(int);~S(){}P p;};int f(){S s(1);return 0;}',
-     'gap.cpp:1:61:', 'requires a bound closed-construction proof'),
-    # Defined later with an unknown call: the body rejects the obligation.
+@pytest.mark.parametrize('source,cleanups', [
+    # Never defined in this unit.
+    ('struct P{P(){}~P(){}};struct S{S(int);~S(){}P p;};int f(){S s(1);return 0;}', set()),
+    # Defined later, with a call that may throw after the member is complete.
     ('int g();struct P{P(){}~P(){}};struct S{S(int);~S(){}P p;int v;};int f(){S s(1);return s.v;}'
-     'S::S(int n):p(),v(g()){}', 'gap.cpp:1:92:', 'partial member exception cleanup'),
+     'S::S(int n):p(),v(g()){}', {'_ZN1SC1Ei'}),
 ])
-def test_unproven_construction_stays_explicit(source, coordinate, message):
-    with pytest.raises(CppDiagnostic, match=message) as error:
-        CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source, 'gap.cpp')
-    assert error.value.code == 'cpp.unsupported.destructor-subobjects'
-    assert str(error.value).startswith(coordinate)
+def test_construction_before_the_definition_needs_no_body(source, cleanups):
+    assert functions_with_cleanups(source) == cleanups

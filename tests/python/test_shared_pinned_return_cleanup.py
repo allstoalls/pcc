@@ -129,6 +129,8 @@ class Function:
 
 class Builder:
     _END = -1
+    # Lower to text, where functions still register their frames.
+    _direct_indexed_no_text = False
 
     def __init__(self, block):
         self._block = block

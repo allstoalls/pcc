@@ -6,8 +6,9 @@ from tests.cpp.sizeof_execution import execute_row_pair
 from tests.cpp.test_cpp_constructor_direct_list_execution import syntax_reference
 from tests.cpp.test_cpp_closed_member_construction import (
     DECLARATION_CONTROLS,
-    DEFERRED,
+    EFFECTS,
     INVALID,
+    OBJECTS,
     PROGRAMS,
     RETAINED_BOUNDARIES,
 )
@@ -34,8 +35,9 @@ def test_closed_member_constructor_declarations_are_reference_valid(name, source
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize('name,source', DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_unclosed_member_constructor_originals_remain_valid_cpp17(name, source, tmp_path):
+@pytest.mark.parametrize('name,source', [row[:2] for row in EFFECTS] + list(OBJECTS),
+                         ids=[row[0] for row in (*EFFECTS, *OBJECTS)])
+def test_member_construction_programs_are_valid_cpp17(name, source, tmp_path):
     result = syntax_reference(tmp_path, name, source)
     assert result.returncode == 0, result.stderr
 

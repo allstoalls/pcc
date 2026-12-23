@@ -22,6 +22,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     from pcc.frontends.c.c_abi_layout import c_target_triple
     from pcc.driver.paths import resolve_pcc_dir_from_environment
     from pcc.frontends.c.preprocessor import preprocess
+    from pcc.frontends.cpp.exception_runtime import available as exceptions_available
 
     # The C compatibility headers are not C++ standard-library implementations.
     # Select only the owned C++ headers, not host or fake-libc headers. They may
@@ -42,6 +43,8 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     # weak-ODR definitions. Do not use host architecture as a capability.
     if not supports_external_odr_function_definitions(target):
         arguments.append("-D__PCC_CXX_NO_EXTERNAL_ODR=1")
+    if exceptions_available(target):
+        arguments.append("-D__cpp_exceptions=199711L")
     values = list(cpp_args or ())
     index = 0
     while index < len(values):

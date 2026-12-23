@@ -1,5 +1,5 @@
-// C++17 [support.exception], [exception]. Normal construction and cleanup.
-// The compiler still diagnoses throw, catch and rethrow before emission.
+// C++17 [support.exception], [exception]. terminate(), exception_ptr and
+// uncaught_exceptions() require more of the runtime.
 #ifndef _PCC_CXX_EXCEPTION
 #define _PCC_CXX_EXCEPTION
 #include "__pcc_library_body.h"

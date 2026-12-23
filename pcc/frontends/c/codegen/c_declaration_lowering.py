@@ -64,12 +64,18 @@ class CDeclarationLoweringMixin:
             from pcc.backend.definition_linkage import supports_external_odr_data_definitions
             if not supports_external_odr_data_definitions(str(self.module.triple)):
                 raise CodegenError("external_odr data definitions unavailable for target: " + str(self.module.triple))
-            if (not self.in_global or not node.name or node.storage or node.funcspec or
+            element = node.type
+            while isinstance(element, c_ast.ArrayDecl):
+                element = element.type
+            # Every thread has its own copy of a thread-local object, so code may write it.
+            odr_thread_data = node.storage == ["thread_local"]
+            if (not self.in_global or not node.name or node.storage and not odr_thread_data or node.funcspec or
                     node.align or node.attributes or node.init is None or
-                    not isinstance(node.type, c_ast.TypeDecl) or
-                    not isinstance(node.type.type, (c_ast.IdentifierType, c_ast.Struct)) or
-                    node.type.quals != ["const"]):
-                raise CodegenError("external_odr data requires a public initialized const scalar or structure")
+                    not isinstance(element, c_ast.TypeDecl) or
+                    not isinstance(element.type, (c_ast.IdentifierType, c_ast.Struct)) or
+                    element.quals != ["const"] and not odr_thread_data):
+                raise CodegenError("external_odr data requires a public initialized const scalar, "
+                                   "array or structure")
         requested = self._declared_alignment(node)
         is_local = (not self.in_global and node.name is not None
                     and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))
@@ -92,14 +98,14 @@ class CDeclarationLoweringMixin:
         storage = binding[1] if isinstance(binding, tuple) and len(binding) > 1 else None
         ir_type = binding[0] if isinstance(binding, tuple) else None
         if odr_data:
-            record = isinstance(node.type.type, c_ast.Struct)
+            aggregate = isinstance(node.type, c_ast.ArrayDecl) or isinstance(node.type.type, c_ast.Struct)
             if (not isinstance(storage, ir.GlobalVariable) or not isinstance(storage.initializer, ir.Constant) or
-                    not record and (not isinstance(ir_type, ir.IntType) or
+                    not aggregate and (not isinstance(ir_type, ir.IntType) or
                                     ir_type.width not in (1, 8, 16, 32, 64) or
                                     not isinstance(storage.initializer.value, int))):
-                raise CodegenError("external_odr data requires concrete integer storage or a constant structure")
+                raise CodegenError("external_odr data requires concrete integer storage or a constant aggregate")
             storage.linkage = "weak_odr"
-            storage.global_constant = True
+            storage.global_constant = not odr_thread_data
         if section is not None:
             if (not isinstance(storage, ir.GlobalVariable) or isinstance(ir_type, ir.FunctionType)
                     or storage.linkage == "external"):
@@ -122,6 +128,7 @@ class CDeclarationLoweringMixin:
                                   or self._ir_type_align(ir_type) > 8):
                 storage.align = max(storage.align or 0, strictest)
         elif (strictest > self._backend_frame_alignment(ir_type)
+              and storage.type != ir_type  # A promoted object is a value, whose address nothing takes.
               and id(storage) not in getattr(self, "_aligned_local_slots", ())):
             raise CodegenError(f"over-aligned automatic object '{node.name}' ({strictest} bytes) requires "
                                "frame realignment, which is not implemented")
@@ -692,6 +699,8 @@ class CDeclarationLoweringMixin:
                                 "global array initializer could not be lowered as "
                                 "a compile-time constant"
                             ) from exc
+                elif self._is_constant_table(node.init) and "volatile" not in (node.quals or ()):
+                    self._copy_constant_table(var_addr, var_ir_type, node.init)
                 elif isinstance(node.init, c_ast.InitList):
                     self._safe_store(self._zero_initializer(var_ir_type), var_addr)
                     self._init_runtime_value(var_addr, var_ir_type, node.init)

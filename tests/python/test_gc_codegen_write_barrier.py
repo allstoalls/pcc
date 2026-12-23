@@ -42,10 +42,6 @@ def test_capi_internal_owner_slots_follow_gc_slot_contract():
             "pcc_capi_seqiter_traverse",
             "pcc_capi_seqiter_dealloc",
         ),
-        "pcc_capi_slice_obj_type": (
-            "pcc_capi_slice_traverse",
-            "pcc_capi_slice_dealloc",
-        ),
     }
 
     production_expectations = {
@@ -61,17 +57,6 @@ def test_capi_internal_owner_slots_follow_gc_slot_contract():
             "pcc_capi_visit_slot(ptr_add(obj, 24), visit, arg)",
             "pcc_gc_store_ptr(obj, ptr_add(obj, 24), seq)",
             "pcc_gc_load_ptr(obj, ptr_add(obj, 24))",
-        ),
-        RUNTIME_PY / "py_capi_slice_runtime.py": (
-            "pcc_capi_visit_slot(ptr_add(obj, 24), visit, arg)",
-            "pcc_capi_visit_slot(ptr_add(obj, 32), visit, arg)",
-            "pcc_capi_visit_slot(ptr_add(obj, 40), visit, arg)",
-            "pcc_gc_store_ptr(obj, ptr_add(obj, 24), start)",
-            "pcc_gc_store_ptr(obj, ptr_add(obj, 32), stop)",
-            "pcc_gc_store_ptr(obj, ptr_add(obj, 40), step)",
-            "pcc_gc_load_ptr(r, ptr_add(r, 24))",
-            "pcc_gc_load_ptr(r, ptr_add(r, 32))",
-            "pcc_gc_load_ptr(r, ptr_add(r, 40))",
         ),
     }
     for path, needles in production_expectations.items():

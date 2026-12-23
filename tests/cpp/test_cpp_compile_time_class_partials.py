@@ -53,6 +53,11 @@ POSITIVE={
  'disjoint-fixed-nttp-partials':'template<int N,class T> struct Pick;template<class T> struct Pick<1,T>{using type=T;};template<class T> struct Pick<2,T>{using type=const T;};using A=typename Pick<1,int>::type;using B=typename Pick<2,int>::type;int main(){A a=20;B b=22;return a+b;}',
  'qualified-value-as-nttp':'template<int N> struct A{enum{value=N};};template<int N> int f(){return N;}int main(){return f<A<42>::value>();}',
  'member-alias-primary':'template<class T> struct A{using type=T;};using B=typename A<int>::type;int main(){B x=42;return x;}',
+ 'aliased-rvalue-lifetime':"""
+    template<class T> struct Id { using type = T; };
+    using R = typename Id<int&&>::type;
+    int main() { R alias = 42; return alias; }
+    """,
 }
 NEGATIVE={
  'reference-void':'template<class T> struct A{}; A<void&&> a;',
@@ -62,11 +67,6 @@ NEGATIVE={
     template<class T> struct Id { using type = T; };
     using R = typename Id<int&&>::type;
     int main() { int value = 42; R alias = value; return alias; }
-    """,
- 'aliased-rvalue-lifetime':"""
-    template<class T> struct Id { using type = T; };
-    using R = typename Id<int&&>::type;
-    int main() { R alias = 42; return alias; }
     """,
  'not-more-specialized':'template<class T,class U> struct A{};template<class T,class U> struct A<T,U>{};',
  'missing-primary':'template<class T> struct A<T,T>{};',

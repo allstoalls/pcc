@@ -43,9 +43,8 @@ def test_value_capture_closures_project_nominal_internal_functions():
 
 
 @pytest.mark.parametrize(('body', 'code'), [
-    ('auto f = [&x](int y) -> int { return x+y; };', 'cpp.unsupported.lambda'),
     ('auto f = [x](int y) -> int { return x+y+secret; };', 'cpp.lambda-uncaptured'),
-    ('auto f = [x](int y) -> int { return x+y; }; return f.x;', 'cpp.member-access'),
+    ('auto f = [x](int y) -> int { return x+y; }; return f.x;', 'cpp.no-member'),
     ('auto f = [x](int y) -> int { return x+y; }; auto c=f; f=c;', 'cpp.deleted-function'),
     ('auto f = [x](int x) -> int { return x; };', 'cpp.lambda-capture-parameter'),
 ])
@@ -54,11 +53,6 @@ def test_value_capture_does_not_admit_unmodeled_semantics(body, code):
         lower('int main(){int x=3; int secret=4;' + body + '}')
     assert caught.value.code == code
 
-
-def test_closure_types_do_not_silently_get_external_template_linkage():
-    with pytest.raises(CppDiagnostic, match='require linkage ownership'):
-        lower('template<class T> struct W {}; int main(){int x=3;'
-              'auto f=[x](int y)->int{return x+y;}; W<decltype(f)> wrapper;}')
 
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.integration

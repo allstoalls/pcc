@@ -436,6 +436,12 @@ class TypeDesc:
                 and self.fields[1].is_fp and self.fields[1].width == 80)
 
     @property
+    def is_aarch64_result_address(self) -> bool:
+        """The address of a result in memory: x8, no argument register (AAPCS64 6.9)."""
+        return (self.is_struct and self.name == "%pcc.c.aarch64.result_address"
+                and len(self.fields) == 1 and self.fields[0].is_ptr)
+
+    @property
     def contains_storage_only_float(self) -> bool:
         """An extended value needs lowering; pointers merely address storage."""
         if self.is_fp:
@@ -1492,6 +1498,8 @@ class ParsedFunction:
     # so positional constructors and ordinary indexed wire bytes are unchanged.
     definition_linkage: str = ""
     x86_dynamic_stack: bool = field(default=False, init=False, repr=False, compare=False)
+    # The mark for the next call (self_backend_unwind).
+    unwind_mark: str = field(default="", init=False, repr=False, compare=False)
     # Private to one emission, never part of an indexed function's wire format.
     aarch64_gc_guards: dict[str, str] | None = field(
         default=None, init=False, repr=False, compare=False,

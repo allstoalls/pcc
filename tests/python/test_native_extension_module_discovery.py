@@ -1,0 +1,85 @@
+"""The modules a program needs because a native extension names them."""
+import struct
+import zlib
+
+import pytest
+
+from pcc.frontends.python import pipeline_dependency_closure as closure
+
+
+def _packed_table(*names):
+    """The string table of a Cython 3.2 module: one zlib stream and an array
+    of the string lengths."""
+    entries = [name.encode() for name in ("__name__",) + names]
+    lengths = b"".join(struct.pack("<I", len(entry)) for entry in entries)
+    return b"\xff" * 8 + lengths + b"\xff" * 8 + zlib.compress(b"".join(entries), 9) + b"\xff" * 4
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    root = tmp_path / "site"
+    (root / "pkg" / "sub").mkdir(parents=True)
+    (root / "pkg" / "__init__.py").write_text("")
+    (root / "pkg" / "sub" / "__init__.py").write_text("")
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(root))
+    return root
+
+
+def _modules(source, name):
+    sources, names = [str(source)], [name]
+    closure._expand_native_extension_module_object_ports(sources, names, {name: str(source)})
+    return names[1:]
+
+
+def test_packed_string_table_is_split_by_its_lengths():
+    data = b"\x01\x02\x03\x04" * 5 + _packed_table("secrets", "ordered", "collections.abc")
+    assert closure._packed_string_table_names(data) == ["__name__", "secrets", "ordered", "collections.abc"]
+    assert closure._packed_string_table_names(zlib.compress(b"__name__secrets", 9)) == []
+    assert closure._packed_string_table_names(data[:-12]) == []
+
+
+def test_packed_names_bring_in_the_compiled_modules(site):
+    (site / "pkg" / "_native.so").write_bytes(_packed_table("secrets", "ordered"))
+    source = site / "pkg" / "user.py"
+    source.write_text("import pkg._native\n")
+    assert "secrets" in _modules(source, "pkg.user")
+
+
+@pytest.mark.parametrize(("where", "name", "text"), [
+    ("pkg/user.py", "pkg.user", "from . import _native\n"),
+    ("pkg/user.py", "pkg.user", "from ._native import value\n"),
+    ("pkg/__init__.py", "pkg", "from ._native import value\n"),
+    ("pkg/sub/user.py", "pkg.sub.user", "from .. import _native\n"),
+    ("pkg/sub/__init__.py", "pkg.sub", "from .._native import value\n"),
+])
+def test_relative_import_finds_the_extension(site, where, name, text):
+    extension = site / "pkg" / "_native.so"
+    extension.write_bytes(b"")
+    source = site / where
+    source.write_text(text)
+    assert closure._source_pcc_native_extension_paths(str(source), name) == [str(extension)]
+    assert closure._source_pcc_native_extension_paths(str(source)) == []
+
+
+def test_relative_import_above_the_top_package_names_nothing(site):
+    (site / "_native.so").write_bytes(b"")
+    source = site / "pkg" / "user.py"
+    source.write_text("from .. import _native\n")
+    assert closure._source_pcc_native_extension_paths(str(source), "pkg.user") == []
+
+
+def test_extension_named_only_by_another_extension_is_scanned(site):
+    (site / "pkg" / "_first.so").write_bytes(b"\0pkg._second\0abc\0")
+    (site / "pkg" / "_second.so").write_bytes(b"\0pkg._first\0secrets\0")
+    source = site / "pkg" / "user.py"
+    source.write_text("import pkg._first\n")
+    modules = _modules(source, "pkg.user")
+    assert "secrets" in modules
+    assert "abc" not in modules
+
+
+def test_a_word_of_a_message_is_not_a_module(site):
+    (site / "pkg" / "_native.so").write_bytes(b"\0no secrets here\0")
+    source = site / "pkg" / "user.py"
+    source.write_text("import pkg._native\n")
+    assert "secrets" not in _modules(source, "pkg.user")

@@ -118,6 +118,7 @@ py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
 py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
+py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
@@ -130,6 +131,7 @@ py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_user_str_dispatch = extern("py_user_str_dispatch", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_cext_object_repr = extern("pcc_capi_cext_object_repr", (c_ptr,), c_ptr)
+pcc_capi_cext_object_str = extern("pcc_capi_cext_object_str", (c_ptr,), c_ptr)
 pcc_capi_type_object_repr = extern("pcc_capi_type_object_repr", (c_ptr,), c_ptr)
 pcc_capi_cext_object_type_name = extern("pcc_capi_cext_object_type_name", (c_ptr,), c_ptr)
 py_user_repr_dispatch = extern("py_user_repr_dispatch", (c_ptr,), c_ptr)
@@ -141,6 +143,7 @@ py_func_display_name = extern("py_func_display_name", (c_ptr,), c_ptr)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -218,6 +221,10 @@ def py_float_from_f64(v: float):
     return p
 
 
+pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
+PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
+
+
 @c_abi_export("py_float_to_f64")
 def py_float_to_f64(o) -> float:
     if ptr_is_null(o):
@@ -237,6 +244,10 @@ def py_float_to_f64(o) -> float:
     payload = py_number_payload(o)
     if not ptr_is_null(payload):
         return py_float_to_f64(payload)
+    if not ptr_is_null(pcc_capi_cext_type_for_object(o)):
+        # An object of a C type: a subtype of float holds its double, another
+        # number answers through nb_float or nb_index.
+        return PyFloat_AsDouble(o)
     return 0.0
 
 
@@ -255,7 +266,7 @@ def py_float_to_f64_checked(o) -> float:
     tag: int = load_i32(o, 8)
     if tag == PY_TYPE_FLOAT or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
         return py_float_to_f64(o)
-    if not ptr_is_null(py_number_payload(o)):
+    if not ptr_is_null(py_number_payload(o)) or not ptr_is_null(pcc_capi_cext_type_for_object(o)):
         return py_float_to_f64(o)
     py_raise_type_named_error(cstr("must be real number, not "), o, cstr(""))
     return 0.0
@@ -1232,7 +1243,7 @@ def _buffer_object_fill(slots, mutable: int) -> int:
     leaf = ptr_add(slots, _BUFFER_LEAF * _BUFFER_BYTES)
     item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
     tag: int = _type_of(load_ptr(source, 0))
-    if tag == PY_TYPE_STR:
+    if ptr_is_null(py_str_payload(load_ptr(source, 0))) == 0:
         return _buffer_error(3, cstr("string argument without an encoding"))
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
         if mutable == 0:
@@ -1243,8 +1254,24 @@ def _buffer_object_fill(slots, mutable: int) -> int:
         store_ptr(item, 0, py_obj_getattr(load_ptr(source, 0), cstr("__index__")))
         if ptr_is_null(load_ptr(item, 0)) == 0:
             _buffer_drop(slots, _BUFFER_ITEM)
-            return _buffer_count_fill(slots, mutable)
+            if _buffer_count_fill(slots, mutable) == 0:
+                return 0
+            # An object that is no count after all may still export a buffer
+            # or hold items.
+            if _type_error_pending() == 0:
+                return -1
         py_clear_exception()
+        exported = pcc_capi_exporter_bytes(load_ptr(source, 0))
+        if ptr_is_null(exported) == 0:
+            if mutable == 0:
+                store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, exported)
+                return _buffer_adopt(slots, _BUFFER_RESULT)
+            store_ptr(leaf, 0, exported)
+            if _buffer_adopt(slots, _BUFFER_LEAF) != 0:
+                return -1
+            return _buffer_new_raw(slots, _bytes_data(load_ptr(leaf, 0)), py_bytes_len(load_ptr(leaf, 0)), 1)
+        if py_err_occurred() != 0:
+            return -1
     store_ptr(item, 0, py_obj_iter(load_ptr(source, 0)))
     if ptr_is_null(load_ptr(item, 0)) != 0:
         if py_err_occurred() != 0 and _type_error_pending() == 0:
@@ -1705,7 +1732,7 @@ def _bytes_slice_lo(obj, length: int, step: int) -> int:
         if step > 0:
             return 0
         return length - 1
-    return py_int_value_i64(obj)
+    return py_method_bound_i64(obj, 0)
 
 
 def _bytes_slice_hi(obj, length: int, step: int) -> int:
@@ -1713,7 +1740,7 @@ def _bytes_slice_hi(obj, length: int, step: int) -> int:
         if step > 0:
             return length
         return -1
-    return py_int_value_i64(obj)
+    return py_method_bound_i64(obj, 0)
 
 
 def _bytes_normalize_lo(lo: int, length: int, step: int) -> int:
@@ -3352,11 +3379,19 @@ def _bytes_decode_body(slots, codec: int, mode: int) -> int:
     if is_tagged_int(value):
         return _buffer_error(3, cstr("decoding to str: need a bytes-like object, int found"))
     tag: int = _type_of(value)
-    if tag == PY_TYPE_STR:
+    if ptr_is_null(py_str_payload(value)) == 0:
         return _buffer_error(3, cstr("decoding str is not supported"))
+    exported = null()
     if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_MEMORYVIEW:
-        return _decode_operand_type_error(value)
-    if _view_has_no_buffer(value) != 0:
+        exported = pcc_capi_exporter_bytes(value)
+        if ptr_is_null(exported) != 0:
+            if py_err_occurred() != 0:
+                return -1
+            return _decode_operand_type_error(value)
+        store_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES, exported)
+        if _buffer_adopt(slots, _BUFFER_INDEX) != 0:
+            return -1
+    elif _view_has_no_buffer(value) != 0:
         return _decode_operand_type_error(value)
     if codec < 0:
         codec = py_text_decode_codec_id(load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES))
@@ -3367,9 +3402,10 @@ def _bytes_decode_body(slots, codec: int, mode: int) -> int:
             return -1
     # Snapshot a mutable or indirect buffer using its established leaf-owner
     # protocol. A memoryview's outer lease alone cannot protect its base.
-    store_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES, _buffer_convert_owned(load_ptr(source, 0), 0))
-    if _buffer_adopt(slots, _BUFFER_INDEX) != 0:
-        return -1
+    if ptr_is_null(exported) != 0:
+        store_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES, _buffer_convert_owned(load_ptr(source, 0), 0))
+        if _buffer_adopt(slots, _BUFFER_INDEX) != 0:
+            return -1
     payload = load_ptr(slots, _BUFFER_INDEX * _BUFFER_BYTES)
     store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, py_text_decode(_bytes_data(payload), py_bytes_len(payload), codec, mode))
     if ptr_is_null(load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)):
@@ -3401,6 +3437,10 @@ def _bytes_decode_exact(value, encoding, errors, codec: int, mode: int):
 
 
 def _bytes_decode_guarded(value, encoding, errors, codec: int, mode: int):
+    held = py_bytes_payload(value)
+    if ptr_is_null(held) == 0:
+        # The bytes a subclass instance holds, whatever its methods say.
+        return _bytes_decode_exact(held, encoding, errors, codec, mode)
     if (ptr_is_null(value) == 0 and is_tagged_int(value) == 0
             and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES):
         return _bytes_decode_exact(value, encoding, errors, codec, mode)
@@ -3531,13 +3571,19 @@ def py_bytes_slice(o, lo, hi, step):
     length: int = py_bytes_len(o)
     step_v: int = 1
     if _bytes_is_none_or_null(step) == 0:
-        step_v = py_int_value_i64(step)
+        step_v = py_method_bound_i64(step, 0)
+        if py_err_occurred() != 0:
+            return null()
         if step_v == 0:
             py_raise_owned(py_exc_new(2, cstr("slice step cannot be zero")))  # PY_EXC_VALUEERROR
             return null()
 
     lo_v: int = _bytes_slice_lo(lo, length, step_v)
+    if py_err_occurred() != 0:
+        return null()
     hi_v: int = _bytes_slice_hi(hi, length, step_v)
+    if py_err_occurred() != 0:
+        return null()
     lo_v = _bytes_normalize_lo(lo_v, length, step_v)
     hi_v = _bytes_normalize_hi(hi, hi_v, length, step_v)
 
@@ -5218,6 +5264,20 @@ def _module_attr_or_null(o, name):
     return value
 
 
+def _is_module(o) -> int:
+    if is_tagged_int(o):
+        return 0
+    tag: int = load_i32(o, 8)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return 0
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    return 1 if ptr_eq(
+        pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)),
+        global_load_ptr("pcc_runtime_module_class_cache"),
+    ) else 0
+
+
 def _module_repr(o):
     """CPython's module repr when there is no __spec__ or __loader__
     (importlib's _module_repr): ``<module 'name' from 'file'>``, or
@@ -5258,7 +5318,9 @@ def _default_object_repr(o, tag: int):
         kind: int = py_func_kind(o)
         if kind == 1:
             receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
-            if ptr_is_null(receiver) != 0:
+            if ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
+                receiver = pcc_gc_load_ptr(o, ptr_add(o, 24))
+            if ptr_is_null(receiver) != 0 or _is_module(receiver) != 0:
                 head = py_str_new(cstr("<built-in function "), 19)
                 head = _cat_take(head, py_func_display_name(o))
                 return _cat_take(head, _str_lit1(62))  # '>'
@@ -5511,6 +5573,11 @@ def py_obj_repr(o):
         return _obj_repr_str(o, 0)
     if tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT:
         return py_obj_str(o)
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        cext = pcc_capi_cext_object_repr(o)
+        if ptr_is_null(cext) == 0 or py_err_occurred() != 0:
+            return cext
+        return _default_object_repr(o, tag)
     built = _format_builtin_str(o, tag)
     if not ptr_is_null(built):
         return built
@@ -5538,13 +5605,13 @@ def py_obj_repr(o):
     if not ptr_is_null(exc_base):
         if py_isinstance(o, exc_base) != 0:
             return _exception_instance_repr(o)
-    if (tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START) and ptr_eq(
-        pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)),
-        global_load_ptr("pcc_runtime_module_class_cache"),
-    ):
+    if _is_module(o) != 0:
         # The module type's own tp_repr; object.__repr__(module) still
         # gives the default <module object at 0x..>.
         return _module_repr(o)
+    if tag == PY_TYPE_MEMORYVIEW:
+        head = py_str_new(cstr("<memory at "), 11)
+        return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
     return _default_object_repr(o, tag)
 
 
@@ -5637,14 +5704,11 @@ def py_obj_str(o):
     built = _format_builtin_str(o, tag)
     if not ptr_is_null(built):
         return built
-    # A cext object (numpy scalar/ndarray) has no Python __str__; its text
-    # comes from tp_repr. Only the print formatter had this fallback, so
-    # print(x) worked while str(x) returned NULL and concatenation rendered
-    # "<null>".
     if pcc_capi_is_cext_type_tag(tag) != 0:
-        cext = pcc_capi_cext_object_repr(o)
-        if not ptr_is_null(cext):
+        cext = pcc_capi_cext_object_str(o)
+        if ptr_is_null(cext) == 0 or py_err_occurred() != 0:
             return cext
+        return py_obj_repr(o)
     dunder = py_user_str_dispatch(o)
     if not ptr_is_null(dunder):
         return dunder

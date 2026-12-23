@@ -1432,3 +1432,30 @@ def test_pcc_link_driver_publishes_a_fresh_non_mmap_inode(
     assert output.stat().st_ino != mmap_inode
     assert list(tmp_path.glob("output.pcc-link-*.tmp")) == []
     assert list(tmp_path.glob("output.pcc-publish-*.tmp")) == []
+
+
+@pytest.mark.parametrize("enabled", (True, False))
+def test_owned_macho_link_restores_the_collector(tmp_path, monkeypatch, enabled):
+    import gc
+
+    from pcc.backend import macho_internal_inputs
+    from pcc.frontends.python import pipeline_self_backend_link
+
+    seen = []
+
+    def load(_ordered):
+        seen.append(gc.isenabled())
+        raise ValueError("deliberate load failure")
+
+    monkeypatch.setattr(macho_internal_inputs, "load_ordered_link_inputs", load)
+    was_enabled = gc.isenabled()
+    (gc.enable if enabled else gc.disable)()
+    try:
+        with pytest.raises(pipeline_self_backend_link.SelfBackendLinkError, match="deliberate load"):
+            pipeline_self_backend_link._owned_macho_link_in_process(
+                asm_path=None, pcc_asm_inputs=(), pcc_native_object_inputs=(),
+                runtime_archive=None, extra_link_inputs=(), tmp_out_path=str(tmp_path / "out"))
+        assert gc.isenabled() is enabled
+    finally:
+        (gc.enable if was_enabled else gc.disable)()
+    assert seen == [False]

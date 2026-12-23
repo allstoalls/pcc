@@ -1,21 +1,22 @@
 """Floating-point constant facts, N4659 [expr.const], [conv.double], [conv.fpint], [expr]/4.
 
-A fact holds the exact value of an IEEE binary32 or binary64 object, computed
-with integers and rounded to nearest, ties to even, as the target's operations
-do. It has its own status, FLOATING, so a consumer of integral facts never
-takes one for an integral proof. `long double` is included where the target
-gives it the representation of `double`.
+A fact holds the exact value of an object in the target's format, computed with
+integers and rounded to nearest, ties to even, as the target's operations do. It
+has its own status, FLOATING, so a consumer of integral facts never takes one
+for an integral proof. `long double` has the format of `double` or the 80 bits
+of x87, and no fact on a target with another one.
 
 [expr]/4 makes a result that is not in the range of its type undefined, and
 implementations differ in whether an infinity or a NaN is then a constant. Such
 results stay unmodeled.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.c.c_abi_layout import long_double_width
 from pcc.frontends.c.codegen.c_float_constants import ConstFloatValue
 from pcc.frontends.cpp.types import unqualified
 
 FLOATING = "FLOATING"
-_SUFFIXES = {"float": "f", "double": "", "long double": "L"}
+_SUFFIXES = {"__fp16": "f", "float": "f", "double": "", "long double": "L"}
 
 
 def width(dtype, types):
@@ -23,7 +24,9 @@ def width(dtype, types):
     dtype = unqualified(dtype)
     if dtype not in _SUFFIXES or not types.value_lowering_supported(dtype):
         return None
-    return 32 if dtype == "float" else 64
+    if dtype == "long double":
+        return long_double_width(types.target_triple)
+    return {"__fp16": 16, "float": 32, "double": 64}[dtype]
 
 
 def finite(value):
@@ -60,4 +63,10 @@ def node(value, dtype, coord):
     spelling = str(value)
     negative = spelling.startswith("-")
     constant = c_ast.Constant("float", spelling.lstrip("-") + _SUFFIXES[unqualified(dtype)], coord)
-    return c_ast.UnaryOp("-", constant, coord) if negative else constant
+    if negative:
+        constant = c_ast.UnaryOp("-", constant, coord)
+    if unqualified(dtype) == "__fp16":
+        # C has no suffix for it; every value is one of float too.
+        half = c_ast.TypeDecl(None, [], c_ast.IdentifierType(["_Float16"], coord), coord)
+        constant = c_ast.Cast(c_ast.Typename(None, [], half, coord), constant, coord)
+    return constant

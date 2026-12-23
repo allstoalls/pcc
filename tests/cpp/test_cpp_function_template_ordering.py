@@ -88,7 +88,7 @@ INVALID = (
     ('template<class T> static int f(T x,T y){return 11;}\ntemplate<class T> static int f(T x,int y){return 22;}\nint g(){return f(1,2);}', 'cpp.ambiguous-overload'),
     ('template<class T> static int f(T x,int *y){return 11;}\ntemplate<class T> static int f(int x,T *y){return 22;}\nint g(int*p){return f(1,p);}', 'cpp.ambiguous-overload'),
     ('template<class U,class T> static int f(T x){return 11;}\ntemplate<class T> static int f(T x){return 22;}\nint g(int*p){return f<int>(1);}', 'cpp.ambiguous-overload'),
-    ('template<class T> static int f(T x,int y=0){return 11;}\ntemplate<class T> static int f(T x){return 22;}\nint g(int*p){return f(1);}', 'cpp.unsupported.default-argument-context'),
+    ('template<class T> static int f(T x,int y=0){return 11;}\ntemplate<class T> static int f(T x){return 22;}\nint g(int*p){return f(1);}', 'cpp.ambiguous-overload'),
     ('template<class T> static int f(T x){return 11;}\ntemplate<class T> static int f(T &x){return 22;}\nint g(int p){return f(p);}', 'cpp.ambiguous-overload'),
     ('template<class T> static int f(T x,const char*s){return 11;}\ntemplate<class T> static int f(T x,const T*s){return 22;}\nint g(){return f(\'a\',"b");}', 'cpp.ambiguous-overload'),
     ('struct A{typedef long type;};\ntemplate<class T> static int f(typename T::type *x){return 1;}\ntemplate<class T> static int f(long *x){return 2;}\nint g(long *p){return f<A>(p);}', 'cpp.unsupported.template-ordering'),
@@ -98,7 +98,6 @@ INVALID = (
     ('template<class T> struct B{T v;};\ntemplate<class T> static int f(B<T*const> *x){return 22;}\nint g(B<int*>*p){return f(p);}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('template<class T> static int f(T *x,int y=0){return 11;}\ntemplate<class T> static int f(T x){return 22;}\nint g(int*p){return f(p);}', 'cpp.unsupported.default-argument-context'),
 )
 
 

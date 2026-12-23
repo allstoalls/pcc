@@ -189,7 +189,6 @@ DEFERRED = (
      'struct S{int x;void f(){&S::x;}};', 'cpp.unsupported.member-pointers'),
     ('member-pointer-to-array',
      'struct S{int x[2];};void f(){&S::x;}', 'cpp.unsupported.member-pointers'),
-    ('throw-arm', 'int f(bool c){return c?42:throw 1;}', 'cpp.unsupported.exceptions'),
     ('bitfield-lvalue', 'struct S{int a:6;int b:6;};void f(bool c,S*p){(c?p->a:p->b)=21;}', 'cpp.unsupported.classes'),
     ('assignment-result-address', 'void f(bool c){int a=0;int b=0;int*p=&(c?(a=1):(b=2));}', 'cpp.unsupported.references'),
 )

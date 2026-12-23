@@ -136,6 +136,8 @@ def value_expression(parser, origin, arguments, coord):
         parser.class_template_instance = None
         parser.template_specialization = None
         parser.member_template_instance = None
+        from pcc.frontends.cpp.constant_calls import resume, suspend
+        evaluation = suspend(parser)
         try:
             result = parser._instantiate_expression(context.pattern.initializer, context.arguments, {})
             proof = converted_fact(parser._constant_fact(result), symbol.dtype, parser.types, coord)
@@ -150,6 +152,7 @@ def value_expression(parser, origin, arguments, coord):
             symbol.initialization_complete = True
             symbol.defined = True
         finally:
+            resume(parser, evaluation)
             (parser.scope, parser.template_function, parser.parsing_template,
              parser.class_template_instance, parser.template_specialization,
              parser.member_template_instance) = previous

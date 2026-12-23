@@ -7,7 +7,7 @@ misparse C++ declaration/expression ambiguities.
 
 from types import MappingProxyType
 
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.types import (
     ConstType, ReferenceType, array_type, is_enum_type, mangle_function, mangle_object, pointer_type, unqualified,
 )
@@ -45,6 +45,16 @@ class Symbol:
         self.parameters = parameters
         self.variadic = False
         self.constexpr = False
+        self.constexpr_function = False
+        # The type that a conversion function gives, and whether it is explicit.
+        self.conversion_type = None
+        self.conversion_explicit = False
+        # The definition that a call in a constant expression evaluates
+        # (constant_calls.py), and the value of a parameter meanwhile.
+        self.constant_body = None
+        self.evaluated_value = None
+        # Whether this is `this` in the evaluation of a call.
+        self.evaluated_object = False
         self.nonthrowing = False
         self.noreturn = False
         self.overloads = []
@@ -68,6 +78,10 @@ class Symbol:
         self.owner = None
         self.namespace_scope = None
         self.internal_linkage = False
+        # A member function that is static in this unit whatever its class is.
+        self.static_definition = False
+        # The names of the block statics that the units defining this function share.
+        self.shared_statics = set()
         # Function type/name and external object-name language linkage belong
         # to semantic identity, not a post-lowering symbol-name patch.
         # Object types themselves do not acquire language linkage.
@@ -260,8 +274,9 @@ class Scope:
                 class_type = getattr(scope, "class_type", None)
                 definition = getattr(class_type, "definition", None)
                 if getattr(definition, "base", None) is not None:
-                    from pcc.frontends.cpp.inheritance import find_member
-                    direct = find_member(definition.base.dtype, name)[0]
+                    from pcc.frontends.cpp.inheritance import find_member, visible_base
+                    base = visible_base(definition, name)
+                    direct = None if base is None else find_member(base, name)[0]
                 pattern_base = getattr(class_type, "base", None) if getattr(class_type, "cpp_class_pattern", False) else None
                 if pattern_base is not None:
                     from pcc.frontends.cpp.inheritance import find_member
@@ -614,12 +629,10 @@ class Scope:
                                  and candidate.language_linkage == "C")):
                     raise CppDiagnostic("cpp.using-declaration-conflict",
                                         "declaration conflicts with an imported function", symbol.coord)
-                if (symbol.requested_language_linkage is not None
+                # [dcl.link]/1: only a name with external linkage has a language
+                # linkage. A function declared static keeps its internal linkage.
+                if (symbol.requested_language_linkage is not None and not candidate.internal_linkage
                         and symbol.requested_language_linkage != candidate.language_linkage):
-                    if getattr(candidate, "internal_linkage", False):
-                        raise CppDiagnostic("cpp.unsupported.c-linkage-internal",
-                                            "redeclaring a static function with C linkage is not implemented",
-                                            symbol.coord)
                     raise CppDiagnostic("cpp.conflicting-language-linkage",
                                         "function redeclared with different language linkage", symbol.coord)
                 self._check_function_contract(candidate, symbol)
@@ -752,6 +765,9 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     specialization = origin.instances.get(bindings)
     if specialization is not None:
         return specialization
+    if getattr(origin, "constructor", False):
+        from pcc.frontends.cpp.constructor_templates import specialize
+        return specialize(origin, bindings)
     bind = origin.bind_signature_type or substitute
     specialization = Symbol(origin.name, "function", origin.coord,
                             c_name=mangle_instance(origin, bindings),
@@ -772,13 +788,14 @@ def function_specialization(origin, bindings, explicit_arguments=None):
 
 
 def resolve_overload(group, arguments, types, coord, null_constants=None, lvalues=None,
-                     explicit_arguments=None):
+                     explicit_arguments=None, *, user_conversions=True):
     """Select a unique best viable candidate, using a per-argument partial order.
 
     Summing conversion costs is wrong: better on one argument and worse on
     another makes candidates incomparable, not a numerical tie-break. The
-    richer reference/template/user-defined rules must be added before those
-    forms are admitted by the parser.
+    richer reference/template rules must be added before those forms are
+    admitted by the parser. Without `user_conversions` the arguments are those
+    of a converting constructor ([over.best.ics]/4).
     """
     source_arguments = list(arguments)
     arguments = [unqualified(argument) for argument in arguments]
@@ -832,7 +849,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 scalar_reference = getattr(candidate, "scalar_reference_template", False)
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
                 bindings = deduce(candidate, source_arguments if cv_sources else arguments,
-                                  explicit_arguments, types)
+                                  explicit_arguments, types, lvalues=lvalues,
+                                  omitted_arguments=len(arguments) < count)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
                         if isinstance(formal, ReferenceType):
@@ -842,11 +860,15 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                                 raise CppDiagnostic("cpp.unsupported.references",
                                                     "reference template specialization requires mutable builtin scalar referents", coord)
             except CppDiagnostic as error:
-                binding_errors.append(error)
+                if not isinstance(error, SubstitutionFailure):
+                    binding_errors.append(error)
                 continue
             if bindings is None or not names_member_types(candidate, bindings):
                 continue
-            candidate = function_specialization(candidate, bindings, explicit_arguments)
+            try:
+                candidate = function_specialization(candidate, bindings, explicit_arguments)
+            except SubstitutionFailure:
+                continue
         ranks = []
         for index, (source, destination, null) in enumerate(zip(arguments, candidate.parameters, null_constants)):
             if index == 0 and getattr(candidate, "neutral_object", False):
@@ -856,10 +878,12 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 continue
             if isinstance(destination, ReferenceType):
                 from pcc.frontends.cpp.references import conversion_rank
-                rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null)
+                rank = conversion_rank(source_arguments[index], destination, lvalues[index], types, null,
+                                       user_conversions=user_conversions)
             else:
                 from pcc.frontends.cpp.references import value_conversion_rank
-                rank = value_conversion_rank(source, destination, types, null)
+                rank = value_conversion_rank(source, destination, types, null, lvalue=lvalues[index],
+                                             user_conversions=user_conversions)
             if rank is None:
                 break
             ranks.append(rank)
@@ -894,7 +918,9 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
                 else:
                     first, second = candidate.parameters[index], other.parameters[index]
                     if (isinstance(first, ReferenceType) or isinstance(second, ReferenceType)
-                            or getattr(source, "cpp_class_type", False)):
+                            or getattr(source, "cpp_braced_list", False)
+                            or any(getattr(dtype, "cpp_class_type", False)
+                                   for dtype in (source, unqualified(first), unqualified(second)))):
                         from pcc.frontends.cpp.references import compare
                         comparisons.append(compare(source_arguments[index], first, second, types, null))
                     else:
@@ -944,11 +970,8 @@ def resolve_overload(group, arguments, types, coord, null_constants=None, lvalue
             if selected.template_origin is not None or any(
                     ranks != [0] * len(ranks) for candidate, ranks in viable if candidate is selected):
                 raise error
-    if selected.template_origin is not None and selected.template_origin.deleted_template:
-        # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
-        # only *after* normal overload resolution has selected the function.
-        raise CppDiagnostic("cpp.use-of-deleted-function",
-                            f"use of deleted function '{selected.name}'", coord)
     from pcc.frontends.cpp.deleted_functions import require_usable
+    # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
+    # only *after* normal overload resolution has selected the function.
     require_usable(selected, coord)
     return selected

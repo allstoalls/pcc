@@ -98,16 +98,8 @@ def test_copy_declarations_have_real_identity_without_copy_execution(access):
 
 
 @pytest.mark.parametrize('source,code',(
-    ('int f(int&); int f(long){return 1;} int g(){int n=0;return f(n=42);}',
-     'cpp.unsupported.references'),
     ('int f(int&);int f(int);int g(){int n=0;return f(n=42);}',
      'cpp.ambiguous-overload'),
-    ('struct S{int f(int&);int f(long){return 1;}};int g(S*p){int n=0;return p->f(n=42);}',
-     'cpp.unsupported.references'),
-    ('struct S{static int f(int&);static int f(long){return 1;}};int g(){int n=0;return S::f(n=42);}',
-     'cpp.unsupported.references'),
-    ('struct S{S(int&);S(long){}};int g(){int n=0;S s(n=42);return 0;}',
-     'cpp.unsupported.references'),
     ('using Size=decltype(sizeof(0)); void* operator new(Size,void*) noexcept; struct S{S(){}}; void* operator new(Size,S*&); void f(S*p){new(p) S;}',
      'cpp.unsupported.placement-allocation-overload'),
     ('using Size=decltype(sizeof(0));void* operator new(Size,void*) noexcept;struct S{S(){}};void* operator new(Size,S*&);void f(S*p,S*q){new(p=q) S;}',
@@ -119,9 +111,7 @@ def test_copy_declarations_have_real_identity_without_copy_execution(access):
     ('void f(const int&n){n=42;}','cpp.const-assignment'),
     ('using R=int&;int f(){int n=42;return R(n);}','cpp.unsupported.references'),
     ('int n;int&r=n;','cpp.unsupported.references'),
-    ('struct S{int&r;};','cpp.unsupported.references'),
     ('void f(int&,...);','cpp.unsupported.references'),
-    ('void f(int&&);','cpp.unsupported.references'),
     ('void f(void&);','cpp.invalid-reference-type'),
     ('void f(int&*);','cpp.invalid-reference-type'),
     ('using A=int&[2];','cpp.invalid-array-element'),

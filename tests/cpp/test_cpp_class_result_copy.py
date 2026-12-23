@@ -1,4 +1,4 @@
-"""Non-NRVO dereference returns: source and selected constructor obligations.
+"""Returned copies of objects that are not the result: source and selected constructor obligations.
 
 The mixed-object integration fixture separately checks the unchanged source
 `return *this;` for calls between real compiler-generated objects.
@@ -31,8 +31,14 @@ def test_const_this_copy_is_not_nrvo():
                and 'C1' in n.name.name for n in nodes(ast))
 
 
+def test_a_named_reference_is_copied():
+    ast=CppParser(target_triple='x86_64-unknown-linux-gnu').parse(
+        'struct H{int*p;H(const H&);};H f(H&named){return named;}')
+    assert any(isinstance(n,c_ast.FuncCall) and isinstance(n.name,c_ast.ID)
+               and 'C1' in n.name.name for n in nodes(ast))
+
+
 @pytest.mark.parametrize('source',[
-    'struct H{int*p;H(const H&);};H f(H&named){return named;}',
     'struct H{int*p;explicit H(const H&);};H f(const H*p){return *p;}',
     'struct H{int*p;H(H&);};H f(const H*p){return *p;}',
     'class H{int*p;H(const H&);};H f(const H*p){return *p;}',

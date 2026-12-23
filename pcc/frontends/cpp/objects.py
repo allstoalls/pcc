@@ -30,8 +30,37 @@ from pcc.frontends.cpp.types import (
 )
 
 
+_EXPRESSION_KEYWORDS = ("this", "sizeof", "alignof", "new", "true", "false", "nullptr", "static_cast",
+                        "reinterpret_cast", "const_cast", "dynamic_cast", "noexcept", "not", "compl")
+
+
+def parenthesized_ahead(parser):
+    """Whether `declarator ( expression` declares an object, and not a function.
+
+    [dcl.ambig.res]/1: a clause that can be a parameter list is one. A name
+    that nothing declares keeps the diagnostic of a parameter type.
+    """
+    from pcc.frontends.cpp.constructors import _function_declaration_ahead
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    while tokens[index].value in ("*", "const"):
+        index += 1
+    if tokens[index].kind != "ID" or tokens[index + 1].value != "(":
+        return False
+    first, second = tokens[index + 2], tokens[index + 3]
+    if first.value in (")", "...", "__attribute__") or first.kind == "EOF":
+        return False
+    with parser.cursor.tentative():
+        parser.cursor.position = index + 2
+        if parser._is_type(first):
+            return second.value in ("(", "{", "<", ":") and not _function_declaration_ahead(parser)
+    if first.value in ("enum", "struct", "class", "union", "register"):
+        return False  # An elaborated type or a storage class starts a parameter.
+    return (first.kind != "ID" or first.value in _EXPRESSION_KEYWORDS
+            or parser.scope.lookup(first.value) is not None)
+
+
 def static_initializer(parser, dtype, coord):
-    """`= expression` of an object with static storage duration ([basic.start.static]).
+    """`= expression` or `(expression)` of an object with static storage duration ([basic.start.static]).
 
     Returns the projected constant initializer and, for arithmetic and enum
     types, its proof. Raises NotStatic for any other value.
@@ -40,10 +69,14 @@ def static_initializer(parser, dtype, coord):
     if parser._peek().value == "{":
         raise CppDiagnostic("cpp.unsupported.namespace-object-initialization",
                             "namespace list initialization is not implemented", parser._peek().coord)
-    assert equals is not None
+    direct = None if equals is not None else parser._expect("(")
     from pcc.frontends.cpp.function_pointers import select
     expression = select(parser, parser._expression(), dtype, coord)
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, unqualified(dtype), coord, direct=direct is not None)
     parser._require_value(expression)
+    if direct is not None:
+        parser._expect(")")
     return static_value(parser, expression, dtype, coord)
 
 
@@ -180,6 +213,8 @@ def static_element(parser):
             raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
                                 "a static class subobject requires explicit braces or a braced temporary", coord)
         expression = select(parser, expression, target, coord)
+        from pcc.frontends.cpp.conversion_functions import converted
+        expression = converted(parser, expression, unqualified(target), coord)
         parser._require_value(expression)
         return static_value(parser, expression, target, coord)[0]
 
@@ -357,7 +392,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     coord = name.coord
     if name.value == "main" and not parser.scope.namespace_path():
         raise CppDiagnostic("cpp.main-object", "main cannot name a global object", coord)
-    has_initializer = parser._peek().value in ("=", "{")
+    has_initializer = parser._peek().value in ("=", "{", "(")
     specifier = storage.value if storage is not None else ("extern" if implicit_extern else None)
     definition = specifier != "extern" or has_initializer
     if array_type(dtype):
@@ -388,7 +423,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                                 "namespace class objects require lifetime/static initialization semantics", coord)
         if definition:
-            check_static_record(dtype, coord)
+            require_complete(dtype, coord)
     else:
         parser._check_object_type(dtype, coord)
     fresh = Symbol(name.value, "value", coord, dtype=dtype)
@@ -409,6 +444,10 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     if definition:
         # [dcl.array]/3: an omitted bound is that of an earlier declaration.
         # Otherwise the initializer completes it.
+        if is_class_type(dtype) and not trivial_special_members(dtype):
+            from pcc.frontends.cpp.dynamic_initialization import define_object
+            define_object(parser, symbol, dtype)
+            return _defined(parser, symbol, decl, unqualified(dtype), first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
                                         has_initializer, constexpr, coord)
         if completed is not dtype:
@@ -427,3 +466,14 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     elif first:
         decl.storage = ["extern"]
     return decl if first or definition else None
+
+
+def _defined(parser, symbol, decl, dtype, first):
+    """The zero-initialized definition of an object that the unit constructs before main."""
+    # A const object is not in read-only storage: its constructor writes it.
+    decl.type = parser._scalar_type(symbol.c_name, dtype, symbol.coord)
+    if first:
+        symbol.object_declaration.type = decl.type
+    decl.init = c_ast.InitList([], symbol.coord)
+    decl.storage = ["static"] if symbol.internal_linkage else []
+    return decl

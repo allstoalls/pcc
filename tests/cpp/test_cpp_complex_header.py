@@ -1,7 +1,7 @@
 """C++17 [depr.c.headers], [depr.ccomplex.syn], [cmplx.over], [dcl.inline].
 
-Only opaque pointers/references to complex<T> and bounded real-scalar norm
-overloads are supplied. This is not complex-object, NumPy, or pcc1 acceptance.
+The compatibility headers and the real-scalar norm overloads. Objects of
+complex<T> are tested in test_cpp_library_values.py.
 The reference compiles the *same* program against its own system headers.
 """
 import os
@@ -74,8 +74,9 @@ def test_real_compatibility_header_preserves_lookup_and_reserved_guards(suffix, 
     std = parse(source).scope.names['std'].namespace_scope
     assert std.names['complex'].kind == 'class-template'
     functions = std.names['norm'].overloads
-    poisoned = [f for f in functions if f.template_parameters]
-    assert len(poisoned) == 1 and poisoned[0].deleted_template and poisoned[0].defined
+    poisoned = [f for f in functions if f.deleted_template]
+    assert len(poisoned) == 1 and poisoned[0].defined
+    assert sum(bool(f.template_parameters) for f in functions) == 2
     overloads = {f.parameters[0]: f for f in functions if not f.template_parameters}
     assert set(overloads) == {*FP, *INTEGER, 'long double'}
     for operand, f in overloads.items():
@@ -118,8 +119,8 @@ def test_target_without_external_odr_keeps_declarations_not_strong_fallback(targ
     'namespace n{inline inline int f(){return 0;}}',
     'namespace n{inline int f(){return 1;} inline int f(){return 2;}}',
     'namespace n{int f();inline double f(){return 1.0;}}',
-    HEAD + 'int f(){return sizeof(std::complex<double>);}',
-    HEAD + 'int f(){std::complex<float> z; return 42;}',
+    HEAD + 'int f(){return sizeof(std::complex<int>);}',
+    HEAD + 'int f(std::complex<float> &z){z = z * z; return 42;}',
     HEAD + 'int f(int *p){return std::norm(p);}',
     HEAD + 'enum E{v=3}; double f(){return std::norm(v);}',
     HEAD + 'void f(int *p){std::norm(p);}',

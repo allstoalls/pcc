@@ -4,9 +4,9 @@ The implicit object participates in overload ranking, not in deduction of the
 source template's explicit parameter list. Do not register or emit a body while
 forming candidates. The selected concrete member reuses the ordinary call path.
 """
-from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
-from pcc.frontends.cpp.templates import deduce
+from pcc.frontends.cpp.templates import deduce, names_member_types
 from pcc.frontends.cpp.types import PointerType
 
 
@@ -32,10 +32,18 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
     binding_errors = []
     for origin in group.overloads:
         method = origin
+        defaults = tuple(getattr(origin, 'default_arguments', (None,) * len(origin.parameters)))
         if origin.template_parameters:
+            omitted = len(arguments) < len(origin.parameters)
+            if omitted and any(default is None for default in defaults[len(arguments):]):
+                continue
             try:
                 bindings = deduce(origin, [a.dtype for a in arguments], explicit, parser.types,
-                                 unbound_is_nonviable=True)
+                                 unbound_is_nonviable=True, omitted_arguments=omitted,
+                                 lvalues=([a.lvalue or a.assignment_result for a in arguments]
+                                          if origin.bind_signature_type is not None else ()))
+            except SubstitutionFailure:
+                continue
             except CppDiagnostic as exc:
                 # A capability error is not a substitution failure. This
                 # candidate could be the best, so never silently discard it.
@@ -46,9 +54,12 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
             if bindings is None:
                 continue
             from pcc.frontends.cpp.member_template_substitution import immediate_reference_to_void
-            if immediate_reference_to_void(origin, bindings):
+            if immediate_reference_to_void(origin, bindings) or not names_member_types(origin, bindings):
                 continue
-            method = make_candidate(parser, origin, bindings)
+            try:
+                method = make_candidate(parser, origin, bindings)
+            except SubstitutionFailure:
+                continue
         elif explicit is not None:
             continue
         # Reuse ordinary conversion ranking, including reference value category
@@ -59,8 +70,7 @@ def select(parser, group, receiver, arguments, coord, explicit=None):
         candidate.template_origin = method.template_origin
         candidate.variadic = method.variadic
         candidate.member_origin = method
-        candidate.default_arguments = (None,) + tuple(getattr(
-            method, 'default_arguments', (None,) * len(method.parameters)))
+        candidate.default_arguments = (None,) + defaults
         survey.overloads.append(candidate)
     if not survey.overloads and binding_errors and all(
             exc.code == binding_errors[0].code for exc in binding_errors):
@@ -98,7 +108,10 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
         raise CppDiagnostic('cpp.nonstatic-member-without-object',
                             'a non-static member requires an object', coord)
     parser._check_call_value_abi(selected, coord)
-    if selected.template_origin is not None and not parser.unevaluated_depth:
+    if (parser.constant_manifest and selected.template_origin is not None
+            and selected.template_origin.constexpr_function):
+        parser.constant_calls.used.add((selected.template_origin, selected.template_arguments))
+    elif selected.template_origin is not None and not parser.unevaluated_depth:
         selected = request_selected(parser, selected, coord)
     single = single_overload(group, selected, coord)
     if is_static:

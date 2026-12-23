@@ -1,4 +1,4 @@
-"""Values of empty classes: `T{}`, and parameters passed by value.
+"""Values of empty classes: `T{}`, results, and parameters passed by value.
 
 N4659 [expr.type.conv], [expr.call]/4, [over.best.ics]/6. A trivial copy of an
 empty class copies nothing. Its arguments occupy no register and no stack in
@@ -8,15 +8,26 @@ Windows and AArch64 Linux pass one byte, which is not implemented.
 
 The C object of such a class is one byte of padding. A base class subobject can
 share that byte with a member, so no value of an empty class is ever stored
-into an existing object.
+into an existing object. It can initialize a complete object of a block.
+
+The result of a function is that byte. Both conventions above, and those of
+AArch64 Linux, give the caller no result for such a class. The register that
+the C function sets is one that every call can change, and no caller uses it.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ReferenceType, unqualified
 
 
+def _only_trivial_default(definition):
+    """Whether the declared constructors of an empty class are at most a public `T() = default;`."""
+    return all(getattr(constructor, "constructor_defaulted", False) and not constructor.parameters
+               and constructor.access == "public" and not constructor.constructor_explicit
+               for constructor in definition.constructors.overloads)
+
+
 def empty_value(dtype):
-    """A complete empty class that has only implicit, trivial special members."""
+    """A complete empty class whose special members are implicit or defaulted, and trivial."""
     from pcc.frontends.cpp.classes import ClassType
     from pcc.frontends.cpp.inheritance import base_chain
     owner = unqualified(dtype)
@@ -24,7 +35,7 @@ def empty_value(dtype):
         return False
     for step in [owner, *base_chain(owner)]:
         definition = step.definition
-        if (definition.members or definition.polymorphic or definition.constructors.overloads
+        if (definition.members or definition.polymorphic or not _only_trivial_default(definition)
                 or definition.destructor is not None):
             return False
     return True
@@ -44,6 +55,24 @@ def left_out(parser, dtype, coord):
     return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))
 
 
+def returned(parser, dtype, retained=False):
+    """Whether a function here, or a specialization of a retained template, can return this empty class."""
+    from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    return ((retained or ordinary_class_result_context(parser)) and empty_value(dtype)
+            and not is_x86_64_windows_triple(parser.types.target_triple))
+
+
+def initializer(parser, expression, dtype):
+    """The C value that copy-initializes a returned or declared empty object, or None."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    if (not is_class_type(expression.dtype) or unqualified(expression.dtype) is not unqualified(dtype)
+            or not ordinary_class_result_context(parser) or not empty_value(dtype)):
+        return None
+    return expression.node
+
+
 def split_parameters(parser, declarations, symbols, dtypes):
     """The C parameters, and the objects that named empty parameters denote."""
     passed, objects = [], []
@@ -55,6 +84,25 @@ def split_parameters(parser, declarations, symbols, dtypes):
                                         c_ast.InitList([c_ast.Constant("int", "0", declaration.coord)],
                                                        declaration.coord)))
     return passed, objects
+
+
+def passed_parameters(parser, parameters, coord):
+    """The positions of the parameters that the C function has."""
+    return tuple(index for index, dtype in enumerate(parameters) if not left_out(parser, dtype, coord))
+
+
+def leave_out(parser, arguments, parameters, coord):
+    """Statements that evaluate left-out arguments, and the arguments with None for each of those."""
+    evaluations, result = [], []
+    for argument, target in zip(arguments, parameters):
+        if not accepts(parser, argument, target, coord):
+            result.append(argument)
+            continue
+        evaluated = evaluation(argument, coord)
+        if evaluated is not None:
+            evaluations.append(evaluated)
+        result.append(None)
+    return evaluations, result
 
 
 def accepts(parser, argument, target, coord):
@@ -73,6 +121,42 @@ def accepts(parser, argument, target, coord):
     return True
 
 
+def assign(parser, lhs, rhs, coord):
+    """`lhs = rhs` where the class of `lhs` is empty, or None. Only the operands are evaluated."""
+    from pcc.frontends.cpp.assignment_results import lvalue
+    from pcc.frontends.cpp.class_values import assigned_trivially
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.constants import not_constant
+    from pcc.frontends.cpp.inheritance import derived_to_base, require_accessible_base
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.types import ConstType
+    if (not is_class_type(lhs.dtype) or not is_class_type(rhs.dtype) or not ordinary_class_result_context(parser)
+            or not empty_value(lhs.dtype) or not assigned_trivially(lhs.dtype)):
+        return None
+    if unqualified(rhs.dtype) is not unqualified(lhs.dtype):
+        if not derived_to_base(rhs.dtype, lhs.dtype):
+            return None
+        require_accessible_base(parser.scope, unqualified(rhs.dtype), unqualified(lhs.dtype), coord)
+    lhs = lvalue(parser, lhs, coord)
+    if not lhs.lvalue:
+        raise CppDiagnostic("cpp.unsupported.class-temporaries",
+                            "assignment to a class temporary is not implemented", coord)
+    if isinstance(lhs.dtype, ConstType):
+        raise CppDiagnostic("cpp.const-assignment", "assignment requires a modifiable lvalue", coord)
+    node = lhs.node
+    effects = None
+    if not isinstance(node, c_ast.ID) or evaluation(rhs, coord) is not None:
+        # [expr.ass]/1 sequences the right operand first.
+        address = node.expr if isinstance(node, c_ast.UnaryOp) and node.op == "*" else c_ast.UnaryOp("&", node, coord)
+        evaluated = evaluation(rhs, coord)
+        effects = c_ast.StmtExpr(c_ast.Compound(
+            [address] if evaluated is None else [evaluated, address], coord), coord)
+        node = c_ast.UnaryOp("*", effects, coord)
+    return Expression(node, lhs.dtype, True, discarded_known=True, discarded_node=effects,
+                      constant_fact=not_constant(unqualified(lhs.dtype), "modification of a runtime object", coord))
+
+
 def evaluation(argument, coord):
     """The statement that evaluates an argument whose value is not passed."""
     if isinstance(argument.node, c_ast.ID):
@@ -85,17 +169,44 @@ def evaluation(argument, coord):
 
 def temporary(parser, dtype, coord):
     """`T{}` or `T()`; the opening bracket is ahead. None for another class."""
-    from pcc.frontends.cpp.class_values import value
-    from pcc.frontends.cpp.classes import empty_list_initialize
     from pcc.frontends.cpp.references import ordinary_class_result_context
     owner = unqualified(dtype)
     if not ordinary_class_result_context(parser) or not empty_value(owner):
         return None
-    closing = "}" if parser.cursor.take().value == "{" else ")"
-    if not parser._accept(closing):
+    if parser._peek().value == "{":
+        from pcc.frontends.cpp.initializers import parse_initializer_list
+        return listed(parser, owner, parse_initializer_list(parser), coord)
+    parser._expect("(")
+    if not parser._accept(")"):
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a temporary of an empty class is implemented only with an empty initializer", coord)
+    return empty_object(parser, owner, coord)
+
+
+def listed(parser, dtype, clauses, coord):
+    """The value of a braced list that initializes an empty class, or None for another class."""
+    from pcc.frontends.cpp.initializers import ListInitializer
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    owner = unqualified(dtype)
+    if not ordinary_class_result_context(parser) or not empty_value(owner):
+        return None
+    if clauses.clauses:
+        only = clauses.clauses[0]
+        if len(clauses.clauses) == 1 and not isinstance(only, ListInitializer) and unqualified(only.dtype) is owner:
+            return only
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "a temporary of an empty class is implemented only with an empty initializer", coord)
+    return empty_object(parser, owner, coord)
+
+
+def empty_object(parser, owner, coord):
+    """The value of an empty class, which one object of its own holds."""
+    from pcc.frontends.cpp.class_values import value
+    from pcc.frontends.cpp.classes import empty_list_initialize
+    from pcc.frontends.cpp.initializers import ListInitializer
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer = empty_list_initialize(owner, coord, scope=parser.scope)
     body = [parser._decl(name, owner, coord, initializer), c_ast.ID(name, coord)]
-    return value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
+    result = value(c_ast.StmtExpr(c_ast.Compound(body, coord), coord), owner, coord)
+    result.list_value = ListInitializer((), coord)
+    return result

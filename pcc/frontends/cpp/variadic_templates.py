@@ -15,6 +15,10 @@ and only as the whole initializer of a constexpr static data member. Such a
 call is evaluated when the program is compiled. It instantiates no function, so
 a call that would need one stays an explicit gap, like every other use of a
 pack.
+
+Another function template of a namespace that has a pack is only declared. It is
+diagnosed where it is named, so a header can define one that a unit never uses.
+[temp.res]/8 requires no diagnostic for its definition.
 """
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -28,6 +32,9 @@ def unsupported(coord, message="template parameter packs are not implemented"):
 def unsupported_use(symbol, coord):
     if symbol.kind == "template-pack":
         unsupported(coord, "the parameter pack '" + symbol.name + "' is not expanded here")
+    if symbol.pack_function is None:
+        unsupported(coord, "the function template '" + symbol.name + "' has a parameter pack, and this form of it is "
+                           "not implemented")
     unsupported(coord, "the function template '" + symbol.name + "' has a parameter pack, and can only be called "
                        "as the initializer of a constexpr static data member")
 
@@ -50,6 +57,9 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
         parse_alias(parser, parameters, parent, member_definition, pack=(pack, pack_type))
         return
     if parser._peek().value not in ("class", "struct"):
+        if member_definition is None and _declared_only(parser):
+            _declare_only(parser, parent)
+            return
         if parameters or pack is None or pack_type is not None:
             unsupported(ellipsis.coord)
         _parse_function(parser, pack, parent, member_definition)
@@ -225,6 +235,40 @@ class PackFunction:
         self.template = None
 
 
+def _declared_only(parser):
+    """Whether a function template that is not constexpr follows."""
+    index, tokens = _declarator_end(parser), parser.cursor.tokens
+    return (tokens[index].value == "(" and tokens[index - 1].kind == "ID" and tokens[index - 2].value not in (":", "::")
+            and not any(tokens[at].value in ("constexpr", "operator") for at in range(parser.cursor.position, index)))
+
+
+def _declarator_end(parser):
+    """The first token after the name in the declarator of this simple declaration."""
+    tokens, index, depth = parser.cursor.tokens, parser.cursor.position, 0
+    while tokens[index].kind != "EOF" and (depth or tokens[index].value not in ("(", "=", ";", "{", "}")):
+        depth += {"<": 1, ">": -1, ">>": -2}.get(tokens[index].value, 0)
+        index += 1
+    return index
+
+
+def _declare_only(parser, parent):
+    from pcc.frontends.cpp.inline_constructors import collect_body
+    parser.cursor.position = _declarator_end(parser) - 1
+    name, depth = parser._identifier(), 0
+    while depth or parser._peek().value not in (";", "{"):
+        token = parser.cursor.take()
+        if token.kind == "EOF":
+            parser._expect(";")
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(token.value, 0)
+    if parser._accept(";") is None:
+        collect_body(parser)
+    symbol = Symbol(name.value, "pack-function-template", name.coord)
+    symbol.pack_function = None
+    if name.value in parent.names:
+        unsupported(name.coord, "overloading a function template with a pack is not implemented")
+    parent.declare(symbol)
+
+
 def _parse_function(parser, pack, parent, member_definition):
     from pcc.frontends.cpp.inline_constructors import collect_body
     start = parser._peek()
@@ -286,7 +330,8 @@ def constant_call_ahead(parser):
         return False
     with parser.cursor.tentative():
         symbol = parser.scope.resolve_name(parser._name())
-        return symbol is not None and symbol.kind == "pack-function-template" and parser._peek().value == "("
+        return (symbol is not None and symbol.kind == "pack-function-template" and symbol.pack_function is not None
+                and parser._peek().value == "(")
 
 
 def constant_call(parser):

@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 
@@ -75,6 +76,20 @@ def test_separate_tus_jobs1_runtime_smoke(tmp_path):
 # Lua is built from its POSIX makefile configuration.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_separate_tus_lua_math_runtime_jobs2():
+    # Lua uses setjmp, tmpfile and other functions the owned static library
+    # for Linux does not have, so there the system linker joins pcc's objects.
+    if sys.platform == "linux":
+        result = _run_project_system_link(
+            LUA_PROJECT_DIR,
+            jobs=2,
+            optimize=True,
+            prog_args=[LUA_MATH_TEST],
+            sources_from_make="lua",
+            link_args=["-lm"],
+            cpp_args=LUA_CPP_ARGS,
+        )
+        assert result.returncode == 0, result.stderr
+        return
     assert _evaluate_project(
         LUA_PROJECT_DIR,
         jobs=2,

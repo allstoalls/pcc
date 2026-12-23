@@ -30,6 +30,8 @@ from pcc.unsafe import (
 )
 from pcc.runtime.py.py_abi_constants import PY_FLAG_GC_MALLOC_ALLOC
 
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delattr = extern("py_obj_delattr", (c_ptr, c_ptr), c_int64)
@@ -76,7 +78,7 @@ def PyObject_GetAttrString(obj, attr) -> c_ptr:
     builtin_attr = pcc_capi_builtin_object_getattr(obj, attr)
     if not ptr_is_null(builtin_attr) or py_err_occurred() != 0:
         return builtin_attr
-    return py_obj_getattr(obj, attr)
+    return pcc_capi_class_to_type_new(py_obj_getattr(obj, attr))
 
 
 @c_abi_typed_export("PyObject_GetAttr", "ptr", ("ptr", "ptr"))
@@ -94,7 +96,7 @@ def PyObject_SetAttrString(obj, attr, value) -> int:
         return -1
     if ptr_is_null(value):
         return py_obj_delattr(obj, attr)
-    if py_obj_setattr(obj, attr, value) == 0:
+    if py_obj_setattr(obj, attr, pcc_capi_type_to_value(value)) == 0:
         return 0
     return -1
 
@@ -202,7 +204,7 @@ def PyObject_GetOptionalAttrString(obj, attr, result_ptr) -> int:
 # --- PyObject_Init / InitVar / IsSubclass ---------------------------
 
 pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
-PyType_IsSubtype = extern("PyType_IsSubtype", (c_ptr, c_ptr), c_int32)
+py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 from pcc.unsafe import store_i64, store_ptr, load_i32, is_tagged_int
 
 
@@ -249,4 +251,10 @@ def PyObject_InitVar(op, type_obj, size: int) -> c_ptr:
 
 @c_abi_typed_export("PyObject_IsSubclass", "i32", ("ptr", "ptr"))
 def PyObject_IsSubclass(derived, cls) -> int:
-    return PyType_IsSubtype(derived, cls)
+    if ptr_is_null(derived) or ptr_is_null(cls):
+        _type_error(cstr("invalid PyObject_IsSubclass call"))
+        return -1
+    matched: int = py_obj_issubclass(pcc_capi_type_to_value(derived), pcc_capi_type_to_value(cls))
+    if matched < 0 or py_err_occurred() != 0:
+        return -1
+    return 1 if matched != 0 else 0

@@ -73,6 +73,16 @@ class ModuleLifecycleLoweringMixin:
             value = self._emit_str_literal(text)
             self._publish_module_scope_import_binding(attr_name, value)
             self._gc_release(value)
+        if module_name != "__main__" and os.path.basename(source_filename) == "__init__.py":
+            search = self.builder.call(
+                self.runtime["py_list_new"], [ir.Constant(ir.IntType(64), 1)],
+                name=self._fresh("package.path"),
+            )
+            folder = self._emit_str_literal(os.path.dirname(source_filename))
+            self.builder.call(self.runtime["py_list_append"], [search, folder])
+            self._gc_release(folder)
+            self._publish_module_scope_import_binding("__path__", search)
+            self._gc_release(search)
         docstring = self.ast_module.docstring
         if docstring is None:
             value = self._emit_none_literal()

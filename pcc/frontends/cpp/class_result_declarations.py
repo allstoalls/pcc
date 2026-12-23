@@ -17,6 +17,9 @@ def admitted_signature(parser, dtype, member_definition, template_parameters, co
         return False
     # The only incomplete result we defer is the actual enclosing class. Other
     # forward declarations keep the old unsupported result diagnostic.
+    if (not plain.complete and getattr(plain, 'complete_layout', None) is not None
+            and (member_definition is None or plain is not member_definition.dtype)):
+        plain.complete_layout(coord)
     if not plain.complete:
         return member_definition is not None and plain is member_definition.dtype
     from pcc.frontends.cpp.class_result_abi import classify_result
@@ -32,6 +35,30 @@ def plan_for(parser, symbol, coord):
     if plan.result_type is not unqualified(symbol.dtype) or plan.linkage_name != symbol.c_name:
         raise CppDiagnostic('cpp.class-result-identity', 'class result ABI/source identity changed', coord)
     return plan
+
+
+def plan_specialization(parser, selected, coord):
+    """The specialization of a retained template has its own result class."""
+    from pcc.frontends.cpp.class_result_abi import classify_result
+    origin = getattr(selected, 'template_origin', None)
+    plain = unqualified(selected.dtype)
+    if origin is None or getattr(origin, 'bind_signature_type', None) is None or not is_class_type(plain):
+        return
+    if not plain.complete and getattr(plain, 'complete_layout', None) is not None:
+        plain.complete_layout(coord)
+    if plain.complete and classify_result(parser, plain, coord) == 'indirect':
+        plan_for(parser, selected, coord)
+
+
+def specialized_declaration(parser, instance, parameters, coord):
+    """The C declaration of a specialization. `parameters` starts with `this` if it has one."""
+    plan = getattr(instance, 'class_result_abi', None)
+    if plan is None:
+        declaration = parser._decl(instance.c_name, instance.dtype, coord)
+        declaration.type = c_ast.FuncDecl(c_ast.ParamList(parameters, coord), declaration.type, coord)
+        return declaration
+    instance.class_result_hidden_name = parser._fresh_projection_name('__pcc_cpp_result_dest_')
+    return plan.declaration(parser, parameters, instance.class_result_hidden_name, coord)
 
 
 class DeferredClassResultDeclaration:

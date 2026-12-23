@@ -90,7 +90,8 @@ def test_owned_type_trait_constexpr_storage_and_native_object():
     from pcc.frontends.c.evaluator.c_evaluator import _compile_preprocessed_translation_unit_artifact
     source = HEADER + """
 using Result=typename std::conditional<!std::is_same<int,long>::value,int,long>::type;
-int main(){return std::is_same_v<Result,int> && std::is_trivially_copyable_v<int> &&
+const bool*object(){return &std::true_type::value;}
+int main(){return *object() && std::is_same_v<Result,int> && std::is_trivially_copyable_v<int> &&
  std::is_integral_v<const unsigned long> && std::is_unsigned_v<bool> ?42:0;}
 """
     text = preprocess_cpp(source, target_triple=TRIPLES[0], source_name="original.cpp")
@@ -110,8 +111,6 @@ int main(){return std::is_same_v<Result,int> && std::is_trivially_copyable_v<int
      "using X=typename W<int>::type;", "cpp.member-access"),
     ("template<class T>struct S{};template<class T>struct W{using type=typename S<T>::missing;};"
      "using X=typename W<int>::type;", "cpp.no-member"),
-    ("template<int N>struct S{using type=int;};template<int N>struct W{using type=typename S<N+1>::type;};",
-     "cpp.unsupported.class-templates"),
 ))
 def test_dependent_alias_keeps_unowned_or_invalid_shapes_closed(source, code):
     with pytest.raises(CppDiagnostic) as error:

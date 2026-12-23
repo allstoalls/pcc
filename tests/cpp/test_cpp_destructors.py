@@ -130,13 +130,7 @@ def test_destructor_invalid_rules_fail_before_owned_emission(owned_only, source,
 UNSUPPORTED_DESTRUCTORS = (
     # Original virtual-destructor declaration moved verbatim to
     # test_cpp_implicit_polymorphic_constructors (implicit constructor).
-    'struct S{~S();};S::~S(){throw 1;}',
-    'struct S{~S();};int f(){try{S s;}catch(...){return 1;}return 0;}',
-    'struct S{~S();};struct A{S s;};int f(){A a;return 0;}',
-    'struct S{~S();};struct A{S s;};int f(){A a{};return 0;}',
     'struct S{~S();};int f(){S a[2];return 0;}',
-    'struct S{~S();};S global;',
-    'struct S{~S();};int f(){S a;S b=a;return 0;}',
 )
 
 

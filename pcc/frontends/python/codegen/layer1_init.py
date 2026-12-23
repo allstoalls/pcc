@@ -357,8 +357,6 @@ class Layer1InitMixin:
         self._typing_typevar_aliases: dict[str, str] = {}
         self._typing_optional_aliases: dict[str, str] = {}
         self._typing_metadata_aliases: set = set()
-        self._inspect_signature_aliases: dict = {}
-        self._inspect_fullargspec_aliases: dict = {}
         self._native_module_attr_globals: dict[
             tuple[str, str],
             ir.GlobalVariable,

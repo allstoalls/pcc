@@ -417,7 +417,8 @@ def parse_enum(parser, *, typedef=False):
                 enumerator = parser._identifier()
                 fact = None
                 if parser._accept("="):
-                    expression = parser._expression()
+                    from pcc.frontends.cpp.conversion_functions import constant_operand
+                    expression = constant_operand(parser, parser._expression(), enumerator.coord)
                     parser._require_value(expression)
                     fact = parser._constant_fact(expression)
                 dtype.add_enumerator(enumerator.value, enumerator.coord, fact, parser.types)

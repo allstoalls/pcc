@@ -58,7 +58,6 @@ _METHOD_FLAGS = 6
 _METHOD_CALLARGS = 7
 _METHOD_KWARGS = 8
 _METHOD_NAMES = 9
-_METHOD_PREPARED = 10
 _METHOD_ITEMS = 11
 _METHOD_PAIR = 12
 _METHOD_ITEM = 13
@@ -124,48 +123,6 @@ def _method_is_tuple(value: c_ptr) -> int:
     return 1 if load_i32(value, 8) == PY_TYPE_TUPLE else 0
 
 
-def _method_prepare(slots: c_ptr, view: c_ptr) -> int:
-    args: c_ptr = load_ptr(slots, _METHOD_ARGS * 8)
-    count: int = load_i64(args, 16)
-    raw: c_ptr = ptr_add(view, _VIEW_ITEM * 8)
-    changed: int = 0
-    index: int = 0
-    while index < count:
-        if _method_copy_field(slots, _METHOD_ITEM, ptr_add(args, 24 + index * 8), raw) == 0:
-            return 0
-        if ptr_is_null(load_ptr(raw, 0)) != 0:
-            value: c_ptr = load_ptr(slots, _METHOD_ITEM * 8)
-            if ptr_is_null(value) != 0:
-                _method_error(slots, cstr("NULL C method argument"))
-                return 0
-            if pcc_capi_class_to_type(value) != value:
-                changed = 1
-        _method_drop(slots, _METHOD_ITEM)
-        index = index + 1
-    source: c_ptr = ptr_add(slots, _METHOD_ARGS * 8)
-    if changed != 0:
-        store_ptr(slots, _METHOD_PREPARED * 8, py_tuple_new(count))
-        if _method_adopt(slots, _METHOD_PREPARED) == 0:
-            return 0
-        index = 0
-        while index < count:
-            if _method_copy_field(slots, _METHOD_ITEM, ptr_add(args, 24 + index * 8), raw) == 0:
-                return 0
-            translated: c_ptr = load_ptr(raw, 0)
-            if ptr_is_null(translated) != 0:
-                translated = pcc_capi_class_to_type(load_ptr(slots, _METHOD_ITEM * 8))
-            py_tuple_set_item(load_ptr(slots, _METHOD_PREPARED * 8), index, translated)
-            if py_err_occurred() != 0:
-                return 0
-            _method_drop(slots, _METHOD_ITEM)
-            index = index + 1
-        source = ptr_add(slots, _METHOD_PREPARED * 8)
-    if pcc_gc_root_copy(ptr_add(slots, _METHOD_CALLARGS * 8), source) < 0:
-        py_runtime_error_if_unset(cstr("C method"), cstr("prepared argument owner copy failed"))
-        return 0
-    return 1
-
-
 def _method_view_allocate(view: c_ptr, positional: int, keywords: int) -> int:
     # The tuple allocator has the same bounded count. Check multiplication
     # before computing byte sizes; allocation failure remains explicit.
@@ -219,7 +176,7 @@ def _method_view_item(view: c_ptr, index: int, source: c_ptr, vector_index: int)
         py_runtime_error_if_unset(cstr("C method"), cstr("NULL C method argument"))
         return 0
     if vector_index >= 0:
-        store_ptr(load_ptr(view, _VIEW_VECTOR * 8), vector_index * 8, value)
+        store_ptr(load_ptr(view, _VIEW_VECTOR * 8), vector_index * 8, pcc_capi_class_to_type(value))
     return 1
 
 
@@ -339,7 +296,8 @@ def _method_body(borrowed: c_ptr, slots: c_ptr, view: c_ptr, raw_result: c_ptr, 
                 or (kwargs != global_load_ptr("py_None") and (is_tagged_int(kwargs) != 0 or load_i32(kwargs, 8) != PY_TYPE_DICT))):
             _method_error(slots, cstr("invalid C keyword method call"))
             return
-    elif _method_prepare(slots, view) == 0:
+    elif pcc_gc_root_copy(ptr_add(slots, _METHOD_CALLARGS * 8), ptr_add(slots, _METHOD_ARGS * 8)) < 0:
+        py_runtime_error_if_unset(cstr("C method"), cstr("argument owner copy failed"))
         return
     positional: int = load_i64(load_ptr(slots, _METHOD_CALLARGS * 8), 16)
     if convention == 4 and positional != 0:

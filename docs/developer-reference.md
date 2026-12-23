@@ -319,6 +319,16 @@ project root (`pcc-package.json`, `pyproject.toml`, `setup.py`, or `.git`).
 locations. Every imported package still has to fit the implemented semantics
 and ABI; discovery of a package is not compatibility proof.
 
+The executable holds the entry, every module that the entry imports anywhere,
+and every module that those modules import at module scope. Inside a function of
+a dependency, relative imports count and most absolute ones do not. One case has
+no such statement to follow: a package can define its own `__getattr__`
+([PEP 562](https://peps.python.org/pep-0562/)) and import a submodule on the
+first read of `package.name`. When a compiled module binds such a package with
+`import` and reads `package.name`, the submodule of that name is included if
+its source exists. A submodule that no compiled module names this way is left
+out, and importing it at run time raises `ModuleNotFoundError`.
+
 For a program that imports source modules named only in templates or other
 data, set `PCC_PYTHON_INCLUDE_MODULES` at build time to a comma-separated
 list of absolute dotted module names. For example,
@@ -446,13 +456,19 @@ external tools disabled. `--cython-zstd` stages one native libzstd for
 `compression.zstd` in the generator process. The report records the native
 tool and library hashes, generation status and C output hashes. Failed
 generation or a reference mismatch blocks that object and fails the replay.
-The optional limited API setting applies only to regenerated sources.
+`--cython-limited-api` defines `Py_LIMITED_API` in every Cython unit, regenerated or not.
+Without it the generated C includes headers of CPython's own implementation.
 Omit `--only` for a full census. A successful replay measures generation and
 object emission separately from the extension link, import and upstream tests.
 
+`--define NAME=VALUE` defines a macro in every unit and can be repeated. Use it
+for macros that NumPy's sources let a build override, such as those of
+[Highway's compiler check](cpp-frontend.md#numpy-sources-that-do-not-compile).
+`census.json` lists them, so a count with them is told from one without.
+
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
-full command to check `_multiarray_umath` and `_umath_linalg` separately.
-The host script checks both links for either compiler's object set. Build the
+full command to link every extension module separately.
+The host script checks the links for either compiler's object set. Build the
 archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
 from the same checkout. Keep its provenance and C API files alongside it.
 The check follows Meson's link order, resolves against the archive and
@@ -468,9 +484,10 @@ The linker reads the selected module's framework arguments from
 `link_args=["-framework", "Accelerate"]` to `pcc.build(..., kind="sharedlib")`
 selects that system framework. The [loader tests](../tests/c/test_owned_shared_api.py)
 check its bindings separately from libSystem and execute a matrix product.
-`census.json` records the core under `link` and linear algebra under
-`linalg_link`. A blocked link emits no library for that module and makes
-the command exit with status 1. The other module retains its own result.
+`census.json` records each extension under `links`, by Meson's output path.
+A linked extension is written to `<out>/site` under its package path with
+the native suffix. A blocked link emits no library for that module and makes
+the command exit with status 1. The other modules retain their own results.
 A successful link still requires independent loading and execution checks.
 
 NumPy support requires independent builds with pcc0 and pcc1. Each must
@@ -584,8 +601,9 @@ still required `<unordered_map>`. Both compilers now reach
 
 The remaining work follows these checks in order.
 
-1. Start with `--only abort.cc` to isolate Highway's header dependencies.
-   Compile [the Highway dispatch units, `unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
+1. Compile [`unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
+   The six Highway units compile once its compiler check passes. Decide how
+   pcc answers that check.
    Count all C and C++ steps in the same build. Report Cython generation
    separately and count each generated object's compilation once.
 2. Link the updated extension, check its imports and exercise warnings and mutexes.

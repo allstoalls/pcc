@@ -133,11 +133,8 @@ DEFERRED = (
     ('defaulted-template', 'template<class T>struct S{~S()=default;};', 'cpp.unsupported.member-templates'),
     # The original explicit exception-specification case is now checked
     # positively by test_cpp_destructor_exception_specifications.
-    ('internal-linkage-defaulting', 'namespace{struct S{~S()=default;};}', 'cpp.unsupported.class-linkage'),
     # member-body-unavailable-at-use and member-unknown-effects-at-use moved verbatim to test_cpp_member_destruction's
     # NONTHROWING_DESTRUCTOR_BODIES ([except.spec]/8).
-    ('implicit-nontrivial-member-use', 'struct L{~L(){}};struct M{L leaf;};'
-     'struct S{M member;~S()=default;};void f(S*p){p->~S();}', 'cpp.unsupported.destructor-subobjects'),
     ('class-array-lifetime', 'struct M{~M()=default;};struct S{M members[2];~S()=default;};', 'cpp.unsupported.class-array-members'),
 )
 
@@ -199,11 +196,10 @@ def test_defaulted_member_body_is_requested_once_with_external_odr():
     assert definitions == [pending.function]
     assert pending.function.decl.definition_linkage == 'external_odr'
     assert pending.declaration.definition_linkage == 'external'
-    assert symbol.closed_destruction_body and not symbol.closed_normal_body
     entries = list(parser.instance_registry.entries.values())
     assert len(entries) == 1 and entries[0].context is pending
     assert entries[0].state is InstanceState.COMPLETE
-    assert parser.lifetimes.frames == [] and parser.lifetimes.cleanup_destructors is None
+    assert parser.lifetimes.frames == []
 
 
 def test_trivial_defaulted_member_needs_access_but_no_cleanup_body():

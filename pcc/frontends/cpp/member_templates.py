@@ -110,11 +110,25 @@ def defer_member_template_body(parser, definition, symbol, result_type, paramete
         symbol, result_type, parameter_scope, parameter_symbols, collect_body(parser)))
 
 
+def _names_function_pointer(definition, tokens):
+    """Whether a body names a data member that points to functions. A Pattern cannot call one."""
+    from pcc.frontends.cpp.types import contains_function
+    for token in tokens:
+        member = definition.scope.names.get(token.value) if token.kind == 'ID' else None
+        if member is not None and member.kind == 'member' and contains_function(member.dtype):
+            return True
+    return False
+
+
 def bind_member_templates(parser, definition):
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     previous_cursor = parser.cursor
     try:
         for symbol, result, scope, parameters, tokens in definition.pending_member_templates:
+            if _names_function_pointer(definition, tokens):
+                from pcc.frontends.cpp.retained_member_templates import retain_tokens
+                retain_tokens(parser, definition, symbol, parameters, tokens)
+                continue
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', symbol.coord),))
             bind_member_template_body(parser, symbol, result, scope, parameters)
             if parser._peek().kind != 'EOF':

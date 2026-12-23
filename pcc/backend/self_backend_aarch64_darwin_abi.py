@@ -412,6 +412,9 @@ def assign_abi_arg_layout(
                 fpr_index += len(regs)
                 assignments.append(regs)
             continue
+        if arg_type.is_aarch64_result_address:
+            assignments.append(("x8",))
+            continue
         hfa = aggregate_hfa_members(arg_type)
         if hfa:
             regs = abi_value_reg_names(arg_type, fpr_index)

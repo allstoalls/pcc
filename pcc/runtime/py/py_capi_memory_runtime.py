@@ -38,8 +38,9 @@ pcc_gc_note_object_freeing = extern(
 )
 
 # The extension object whose tp_dealloc runs on this thread
-# (pcc_capi_dealloc_cext_object). Its tp_free hands the body back to pcc,
-# which frees it once tp_dealloc returns, so PyObject_Free leaves it alone.
+# (pcc_capi_dealloc_cext_object). tp_dealloc hands the body back through
+# tp_free or, for a body from PyMem_RawMalloc, through PyMem_RawFree. pcc
+# frees it once tp_dealloc returns, so the functions here leave it alone.
 define_thread_local_ptr_null("pcc_capi_cext_dealloc_object")
 
 
@@ -101,8 +102,9 @@ def PyMem_RawRealloc(ptr, new_size: int) -> c_ptr:
 
 @c_abi_export("PyMem_Free")
 def PyMem_Free(ptr) -> None:
-    if not ptr_is_null(ptr):
-        free(ptr)
+    if ptr_is_null(ptr) or ptr_eq(ptr, global_load_ptr("pcc_capi_cext_dealloc_object")):
+        return
+    free(ptr)
 
 
 @c_abi_export("PyMem_RawFree")

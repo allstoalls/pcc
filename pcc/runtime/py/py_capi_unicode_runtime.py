@@ -4,7 +4,7 @@ Replaces the simple PyUnicode_* block of the removed py_capi_shim.c: the thin
 construction / accessor / comparison wrappers that delegate to the existing
 pcc-Python str ABIs (py_str_new, py_str_utf8, py_str_byte_len,
 py_str_concat, py_str_contains, py_str_slice, py_str_replace_count,
-py_str_startswith/endswith, py_str_latin1_encode) or to pcc-Python-owned
+py_str_startswith/endswith, py_str_encode_with_encoding) or to pcc-Python-owned
 C-API siblings (PyErr_*, py_int_from_i64, py_bytes_new).
 
 Not yet moved (kept C-side, each a later bounded slice):
@@ -67,7 +67,11 @@ py_str_replace_count = extern(
 )
 py_str_startswith = extern("py_str_startswith", (c_ptr, c_ptr), c_int64)
 py_str_endswith = extern("py_str_endswith", (c_ptr, c_ptr), c_int64)
-py_str_latin1_encode = extern("py_str_latin1_encode", (c_ptr,), c_ptr)
+py_str_encode_with_encoding = extern("py_str_encode_with_encoding", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_bytes_decode_with_encoding = extern("py_bytes_decode_with_encoding", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_text_decode_codec_id = extern("py_text_decode_codec_id", (c_ptr,), c_int64)
+py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -179,30 +183,55 @@ def PyUnicode_AsUTF8AndSize(obj, size_ptr) -> c_ptr:
     return pcc_capi_str_utf8_pinned(obj)
 
 
+def _codec_argument(name) -> c_ptr:
+    """The str of a codec or error handler name; NULL, an omitted argument,
+    stays NULL."""
+    if ptr_is_null(name):
+        return null()
+    return PyUnicode_FromString(name)
+
+
+def _encode(obj, encoding, errors) -> c_ptr:
+    """str.encode() with C names; a NULL name takes the method's default."""
+    text = py_str_payload(obj)
+    if ptr_is_null(text):
+        _type_error(cstr("bad argument type for built-in operation"))
+        return null()
+    codec = _codec_argument(encoding)
+    handler = _codec_argument(errors)
+    result = null()
+    if py_err_occurred() == 0:
+        result = py_str_encode_with_encoding(text, codec, handler)
+    py_decref(codec)
+    py_decref(handler)
+    return result
+
+
+def _decode(text, size: int, encoding, errors) -> c_ptr:
+    """bytes.decode() of the ``size`` bytes at ``text`` with C names."""
+    if size < 0 or (ptr_is_null(text) and size != 0):
+        _type_error(cstr("invalid encoded input"))
+        return null()
+    codec = _codec_argument(encoding)
+    handler = _codec_argument(errors)
+    result = null()
+    if py_err_occurred() == 0:
+        codec_id: int = py_text_decode_codec_id(codec)
+        if py_err_occurred() == 0:
+            result = py_text_decode(text, size, codec_id, py_text_decode_error_id(handler))
+    py_decref(codec)
+    py_decref(handler)
+    return result
+
+
 @c_abi_typed_export("PyUnicode_AsUTF8String", "ptr", ("ptr",))
 def PyUnicode_AsUTF8String(obj) -> c_ptr:
-    obj = py_str_payload(obj)
-    if ptr_is_null(obj):
-        _type_error(cstr("expected str"))
-        return null()
-    return py_bytes_new(py_str_utf8(obj), py_str_byte_len(obj))
+    return _encode(obj, cstr("utf-8"), cstr("strict"))
 
 
 @c_abi_typed_export("PyUnicode_AsASCIIString", "ptr", ("ptr",))
 def PyUnicode_AsASCIIString(obj) -> c_ptr:
-    obj = py_str_payload(obj)
-    if ptr_is_null(obj):
-        _type_error(cstr("expected str"))
-        return null()
-    raw = py_str_utf8(obj)
-    n = py_str_byte_len(obj)
-    i: int = 0
-    while i < n:
-        if (load_i8(raw, i) & 0xFF) > 0x7F:
-            _value_error(cstr("non-ascii character"))
-            return null()
-        i += 1
-    return py_bytes_new(raw, n)
+    return _encode(obj, cstr("ascii"), cstr("strict"))
 
 
 @c_abi_typed_export("PyUnicode_GetLength", "i64", ("ptr",))
@@ -531,46 +560,19 @@ def _clamp_index(index: int, length: int) -> int:
     return index
 
 
-py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
-
-
-def _decode_single_byte(text, size: int, codec: int, errors):
-    if size < 0 or (ptr_is_null(text) and size != 0):
-        _type_error(cstr("invalid encoded input"))
-        return null()
-    if size == 0:
-        return py_str_new(cstr(""), 0)
-    mode: int = 0
-    if not ptr_is_null(errors) and codec == 1:
-        handler = PyUnicode_FromString(errors)
-        if ptr_is_null(handler):
-            return null()
-        mode = py_text_decode_error_id(handler)
-        py_decref(handler)
-        if py_err_occurred():
-            return null()
-    return py_text_decode(text, size, codec, mode)
-
-
 @c_abi_typed_export("PyUnicode_DecodeASCII", "ptr", ("ptr", "i64", "ptr"))
 def PyUnicode_DecodeASCII(text, size: int, errors) -> c_ptr:
-    return _decode_single_byte(text, size, 1, errors)
+    return _decode(text, size, cstr("ascii"), errors)
 
 
 @c_abi_typed_export("PyUnicode_DecodeLatin1", "ptr", ("ptr", "i64", "ptr"))
 def PyUnicode_DecodeLatin1(text, size: int, errors) -> c_ptr:
-    return _decode_single_byte(text, size, 2, errors)
+    return _decode(text, size, cstr("latin-1"), errors)
 
 
 @c_abi_typed_export("PyUnicode_DecodeUTF8", "ptr", ("ptr", "i64", "ptr"))
 def PyUnicode_DecodeUTF8(text, size: int, errors) -> c_ptr:
-    if ptr_is_null(text) or size < 0:
-        _type_error(cstr("invalid UTF-8 input"))
-        return null()
-    if not ptr_is_null(errors) and strcmp_c(errors, cstr("strict")) != 0:
-        _value_error(cstr("unsupported UTF-8 error handler"))
-        return null()
-    return py_text_decode(text, size, 0, 0)
+    return _decode(text, size, cstr("utf-8"), errors)
 
 
 @c_abi_typed_export("PyUnicode_FromOrdinal", "ptr", ("i32",))
@@ -585,68 +587,12 @@ def PyUnicode_FromOrdinal(ordinal: int) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_AsLatin1String", "ptr", ("ptr",))
 def PyUnicode_AsLatin1String(unicode) -> c_ptr:
-    return PyUnicode_AsASCIIString(unicode)
+    return _encode(unicode, cstr("latin-1"), cstr("strict"))
 
 
 @c_abi_typed_export("PyUnicode_AsEncodedString", "ptr", ("ptr", "ptr", "ptr"))
 def PyUnicode_AsEncodedString(obj, encoding, errors) -> c_ptr:
-    obj = py_str_payload(obj)
-    if ptr_is_null(obj):
-        _type_error(cstr("expected str"))
-        return null()
-    if _enc_utf8(encoding) or _enc_utf8_alt(encoding):
-        return PyUnicode_AsUTF8String(obj)
-    if _enc_ascii(encoding):
-        return PyUnicode_AsASCIIString(obj)
-    if _enc_latin1(encoding) or _enc_latin1_alt(encoding):
-        out = py_str_latin1_encode(obj)
-        if ptr_is_null(out) and py_err_occurred() == 0:
-            _value_error(cstr("cannot encode latin-1"))
-        return out
-    _value_error(cstr("unsupported encoding"))
-    return null()
-
-
-def _enc_utf8(enc) -> int:
-    if ptr_is_null(enc):
-        return 0
-    if strcmp_c(enc, cstr("utf-8")) == 0:
-        return 1
-    return 0
-
-
-def _enc_utf8_alt(enc) -> int:
-    if ptr_is_null(enc):
-        return 0
-    if strcmp_c(enc, cstr("UTF-8")) == 0 or strcmp_c(enc, cstr("utf8")) == 0:
-        return 1
-    if strcmp_c(enc, cstr("UTF8")) == 0:
-        return 1
-    return 0
-
-
-def _enc_ascii(enc) -> int:
-    if ptr_is_null(enc):
-        return 0
-    if strcmp_c(enc, cstr("ascii")) == 0 or strcmp_c(enc, cstr("ASCII")) == 0:
-        return 1
-    return 0
-
-
-def _enc_latin1(enc) -> int:
-    if ptr_is_null(enc):
-        return 0
-    if strcmp_c(enc, cstr("latin-1")) == 0 or strcmp_c(enc, cstr("LATIN-1")) == 0:
-        return 1
-    return 0
-
-
-def _enc_latin1_alt(enc) -> int:
-    if ptr_is_null(enc):
-        return 0
-    if strcmp_c(enc, cstr("latin1")) == 0 or strcmp_c(enc, cstr("LATIN1")) == 0:
-        return 1
-    return 0
+    return _encode(obj, encoding, errors)
 
 
 def _kind_supported(kind: int) -> int:
@@ -764,48 +710,23 @@ def _raise_system_error(message) -> None:
 
 @c_abi_typed_export("PyUnicode_Decode", "ptr", ("ptr", "i64", "ptr", "ptr"))
 def PyUnicode_Decode(text, size: int, encoding, errors) -> c_ptr:
-    if (
-        ptr_is_null(encoding)
-        or strcmp_c(encoding, cstr("utf-8")) == 0
-        or strcmp_c(encoding, cstr("UTF-8")) == 0
-    ):
-        return PyUnicode_DecodeUTF8(text, size, errors)
-    if _enc_ascii(encoding):
-        return PyUnicode_DecodeASCII(text, size, errors)
-    if _enc_latin1(encoding) or _enc_latin1_alt(encoding):
-        return PyUnicode_DecodeLatin1(text, size, errors)
-    _value_error(cstr("unsupported encoding"))
-    return null()
+    return _decode(text, size, encoding, errors)
 
 
 @c_abi_typed_export("PyUnicode_FromEncodedObject", "ptr", ("ptr", "ptr", "ptr"))
 def PyUnicode_FromEncodedObject(obj, encoding, errors) -> c_ptr:
+    """str(obj, encoding, errors): bytes or any object that exports a buffer."""
     if ptr_is_null(obj):
-        _type_error(cstr("expected str or bytes"))
+        PyErr_BadInternalCall()
         return null()
-    if _is_str(obj) != 0:
-        py_incref(obj)
-        return obj
-    if is_tagged_int(obj):
-        _type_error(cstr("expected str or bytes"))
-        return null()
-    if load_i32(obj, 8) != PY_TYPE_BYTES:  # PY_TYPE_BYTES
-        _type_error(cstr("expected str or bytes"))
-        return null()
-    if not ptr_is_null(encoding):
-        if (
-            strcmp_c(encoding, cstr("utf-8")) != 0
-            and strcmp_c(encoding, cstr("UTF-8")) != 0
-            and strcmp_c(encoding, cstr("ascii")) != 0
-            and strcmp_c(encoding, cstr("ASCII")) != 0
-            and strcmp_c(encoding, cstr("latin-1")) != 0
-            and strcmp_c(encoding, cstr("latin1")) != 0
-        ):
-            _value_error(cstr("unsupported encoding"))
-            return null()
-    # PyBytesObject: header(16) + byte_len@16 + data@24
-    byte_len = load_i64(obj, 16)
-    return py_str_new(ptr_add(obj, 24), byte_len)
+    codec = _codec_argument(encoding)
+    handler = _codec_argument(errors)
+    result = null()
+    if py_err_occurred() == 0:
+        result = py_bytes_decode_with_encoding(obj, codec, handler)
+    py_decref(codec)
+    py_decref(handler)
+    return result
 
 
 # --- PyUnicode_New / KIND -------------------------------------------

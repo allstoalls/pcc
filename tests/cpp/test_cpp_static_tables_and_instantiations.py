@@ -109,7 +109,7 @@ INVALID = (
 )
 GAPS = (
     ('struct S{int a;};S s[]={1,2};', 'cpp.unsupported.array-brace-elision'),
-    ('template<class...T>void f(T...);', 'cpp.unsupported.variadic-templates'),
+    ('template<class...T>void f(T...);int g(){f(1);return 0;}', 'cpp.unsupported.variadic-templates'),
     ('struct S{struct{int f(){return 1;}} a;};', 'cpp.unsupported.classes'),
     ('struct S{struct{int a=1;} a;};', 'cpp.unsupported.classes'),
     ('template<class T>struct S{T v;};template struct S<int>;', 'cpp.unsupported.explicit-instantiation'),

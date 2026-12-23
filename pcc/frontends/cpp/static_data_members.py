@@ -23,13 +23,15 @@ arithmetic, enumeration or function pointer type is used by value only: its
 definition is not emitted, so taking its address or binding a reference to it
 stays an explicit gap. One of aggregate class type is an object that every unit
 which uses it defines, and the linker keeps one copy of. It needs a target with
-such definitions, and static constants as its elements. C++17 still permits
+such definitions, and static constants as its elements. In a class with internal
+linkage this object is `static` and needs no such target. C++17 still permits
 the redundant namespace-scope declaration `constexpr T C::m;` ([depr.static_constexpr]).
 
 Explicit gaps: other in-class initializers (const and inline members), arrays
 of unknown bound in the class and of class type, string initialization of
-arrays, unions, local and unnamed-namespace classes, implicitly instantiated
-members that are not constexpr, and several declarators in one declaration.
+arrays, unions, local classes, members that are not constexpr in unnamed
+namespaces and in implicit instantiations, and several declarators in one
+declaration.
 Original implementation; no upstream compiler source is copied.
 """
 from pcc.frontends.c.ast import c_ast
@@ -94,7 +96,7 @@ def constant_value(parser, symbol, coord):
 def used_by_value(parser, expression):
     """Note an lvalue that has a value but no object, until its uses are known."""
     expression.by_value = True
-    parser.constant_member_uses.append(expression.node)
+    parser.constant_member_uses.append((expression.node, expression.symbol))
     return expression
 
 
@@ -105,18 +107,51 @@ def has_inline_definitions(parser):
     return supports_external_odr_data_definitions(parser.types.target_triple)
 
 
-def reject_constant_addresses(tree, uses):
-    """An address, or a reference, needs the object that is never emitted."""
-    if not uses:
-        return tree
-    values = {id(node) for node in uses}
-    pending = [tree]
+def _constant_object(parser, symbol, declarations):
+    """[dcl.constexpr]/1, [class.static.data]/3: a constexpr member is inline, so each unit can define it."""
+    if getattr(symbol, "constexpr_member", False) is False or symbol.constant_node is not None or (
+            not has_inline_definitions(parser) or symbol.constant_fact.status == floating_constants.FLOATING):
+        return False
+    if symbol.object_declaration is None:
+        declaration = parser._decl(symbol.c_name, symbol.dtype, symbol.coord)
+        declaration.storage = ["static" if symbol.internal_linkage else "extern"]
+        definition = parser._decl(symbol.c_name, symbol.dtype, symbol.coord,
+                                  constant_value(parser, symbol, symbol.coord).node)
+        if symbol.internal_linkage:
+            definition.storage = ["static"]
+        else:
+            definition.definition_linkage = "external_odr_data"
+        symbol.object_declaration = declaration
+        declarations.append(declaration)
+        parser.inline_constant_objects.append(definition)
+    return True
+
+
+def define_addressed_constants(parser, tree):
+    """Give an object to each constant member whose address is used. Returns the declarations to put first."""
+    values = {id(node): symbol for node, symbol in parser.constant_member_uses}
+    declarations, pending = [], [tree] if values else []
+
+    def object_of(node):
+        if id(node) not in values:
+            return node
+        symbol = values[id(node)]
+        if symbol is None:
+            # A conditional expression between constants, cast to their type.
+            chosen = node.expr
+            return c_ast.UnaryOp("*", c_ast.TernaryOp(
+                chosen.cond, c_ast.UnaryOp("&", object_of(chosen.iftrue), node.coord),
+                c_ast.UnaryOp("&", object_of(chosen.iffalse), node.coord), node.coord), node.coord)
+        if not _constant_object(parser, symbol, declarations):
+            _gap("the address of this inline constant requires its definition", node.coord)
+        return c_ast.ID(symbol.c_name, node.coord)
+
     while pending:
         node = pending.pop()
-        if isinstance(node, c_ast.UnaryOp) and node.op == "&" and id(node.expr) in values:
-            _gap("the address of this inline constant requires its definition", node.coord)
+        if isinstance(node, c_ast.UnaryOp) and node.op == "&":
+            node.expr = object_of(node.expr)
         pending.extend(child for _, child in node.children())
-    return tree
+    return declarations
 
 
 def declare_placeholder(parser, definition):
@@ -158,7 +193,8 @@ def _declare_constant(parser, name, dtype, definition):
     parser._expect("=")
     if parser._peek().value == "{":
         _gap("list initialization of a constexpr static data member is not implemented", parser._peek().coord)
-    expression = parser._expression()
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, parser._expression(), unqualified(dtype), coord)
     parser._require_value(expression)
     parser._convert(expression, dtype, coord)
     proof = converted_fact(parser._constant_fact(expression), unqualified(dtype), parser.types, coord)
@@ -167,7 +203,7 @@ def _declare_constant(parser, name, dtype, definition):
     return dtype, proof, None
 
 
-def _declare_object(parser, dtype, coord):
+def _declare_object(parser, dtype, coord, internal):
     """`static constexpr T m = {...};` or `= T{...};` of an aggregate class type.
 
     Returns the constant initializer. require_object() emits the definition.
@@ -179,7 +215,7 @@ def _declare_object(parser, dtype, coord):
     owner = unqualified(dtype)
     if owner.is_union or not owner.definition.aggregate or not trivial_special_members(owner):
         _gap("a constexpr static data member of this class type is not implemented", coord)
-    if not has_inline_definitions(parser):
+    if not internal and not has_inline_definitions(parser):
         _gap("an inline constant of class type requires a target with coalesced data definitions", coord)
     if parser._peek().value not in ("=", "{"):
         raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
@@ -193,10 +229,13 @@ def require_object(parser, symbol, coord):
         return
     init, symbol.inline_object = symbol.inline_object, None
     declaration = parser._decl(symbol.c_name, symbol.dtype, coord)
-    declaration.storage = ["extern"]
+    declaration.storage = ["static" if symbol.internal_linkage else "extern"]
     parser.class_template_declarations.append(declaration)
     definition = parser._decl(symbol.c_name, symbol.dtype, coord, init)
-    definition.definition_linkage = "external_odr_data"
+    if symbol.internal_linkage:
+        definition.storage = ["static"]
+    else:
+        definition.definition_linkage = "external_odr_data"
     parser.inline_constant_objects.append(definition)
     parser.retained_class_records = True
 
@@ -219,7 +258,8 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     owner = definition.dtype
     if owner.is_union:
         _gap("static data members of unions are not implemented", coord)
-    if getattr(owner, "internal_linkage", False):
+    internal = getattr(owner, "internal_linkage", False)
+    if internal and constexpr is None:
         _gap("static data members of internal-linkage classes require ODR-use tracking", coord)
     if getattr(parser, "class_template_instance", None) is not None or parser.parsing_template:
         _gap("static data members of class templates require per-specialization definitions", coord)
@@ -227,7 +267,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     proof = node = inline_object = None
     if constexpr is not None and is_class_type(dtype):
         dtype = qualify_const(dtype)
-        inline_object = _declare_object(parser, dtype, coord)
+        inline_object = _declare_object(parser, dtype, coord, internal)
     elif constexpr is not None:
         dtype, proof, node = _declare_constant(parser, name, dtype, definition)
     elif parser._peek().value in ("=", "{"):
@@ -246,9 +286,10 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     symbol.access = definition.access
     symbol.static_data_member = True
     symbol.defined = False
-    symbol.internal_linkage = False
+    symbol.internal_linkage = internal
     definition.scope.declare(symbol)
     symbol.inline_object, symbol.constant_node = inline_object, node
+    symbol.object_declaration = None
     if constexpr is not None:
         symbol.constexpr_member = True
         symbol.value_only_constant = inline_object is None

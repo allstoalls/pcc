@@ -179,11 +179,19 @@ NATIVE_INT_TYPE_MEMBERS = (NATIVE_FLOAT_TYPE_MEMBERS - {"hex", "fromhex"}) | fro
     "__ror__", "__rxor__", "__rlshift__", "__rrshift__", "__invert__",
     "__index__",
 ))
+NATIVE_COMPLEX_TYPE_MEMBERS = frozenset((
+    "real", "imag", "conjugate", "__add__", "__sub__", "__mul__", "__truediv__",
+    "__pow__", "__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rpow__",
+    "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__neg__",
+    "__pos__", "__abs__", "__bool__", "__complex__", "__hash__", "__repr__",
+    "__getnewargs__", "__format__",
+))
 _NATIVE_BUILTIN_TYPE_MEMBERS = {
     "int": NATIVE_INT_TYPE_MEMBERS,
     # bool inherits every int member through its base.
     "bool": NATIVE_INT_TYPE_MEMBERS,
     "float": NATIVE_FLOAT_TYPE_MEMBERS,
+    "complex": NATIVE_COMPLEX_TYPE_MEMBERS,
     "dict": NATIVE_DICT_NAMESPACE_MEMBERS,
     "list": NATIVE_LIST_UNBOUND_MEMBERS,
     "set": NATIVE_SET_UNBOUND_MEMBERS,

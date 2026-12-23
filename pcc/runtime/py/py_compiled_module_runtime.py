@@ -544,6 +544,11 @@ def py_compiled_module_import_by_name(name):
     pcc_gc_frame_enter(global_addr("pcc_compiled_module_frame_map"), slots)
     if not ptr_is_null(name) and load_i8(name, 0) != 0:
         node = _lookup_init_node(name)
+        if ptr_is_null(node) and _cstr_equal(name, cstr("abc")):
+            # The runtime's own module; only Python import statements name it
+            # ahead of time.
+            if py_compiled_module_register_init(name, global_addr("py_abc_module_init")) == 0:
+                node = _lookup_init_node(name)
         claim: int = _claim_import(node)
         if claim < 0:
             py_raise_owned(py_exc_new(7, cstr("compiled module import lock failed")))

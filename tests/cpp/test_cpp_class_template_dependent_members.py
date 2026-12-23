@@ -85,8 +85,6 @@ def test_a_member_declared_with_a_dependent_template_id_has_its_layout():
 @pytest.mark.parametrize('source,code', (
     ('template<class T>struct B{T v;};template<class T>struct P{B<T*> get();};',
      'cpp.unsupported.class-templates'),
-    ('template<class T>struct B{T v;};template<int N>struct P{struct I{int x;};B<I*> f(){return B<I*>();}};',
-     'cpp.unsupported.class-templates'),
 ))
 def test_unmodeled_dependent_members_are_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

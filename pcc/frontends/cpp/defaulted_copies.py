@@ -1,0 +1,96 @@
+"""Copy and move members that a class defaults in its own definition.
+
+N4659 [class.copy.ctor], [class.copy.assign], [dcl.fct.def.default]. A copy
+that is defaulted on its first declaration is what an implicit one would be:
+a structure copy, or a function that implicit_members makes. The declaration
+is recorded, because it suppresses others: a declared move deletes an implicit
+copy, and any declared constructor suppresses the implicit default constructor.
+
+A declaration that is not public is an explicit gap.
+"""
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.types import ConstType, ReferenceType, unqualified
+
+COPY_CONSTRUCTOR, MOVE_CONSTRUCTOR = "copy constructor", "move constructor"
+COPY_ASSIGNMENT, MOVE_ASSIGNMENT = "copy assignment", "move assignment"
+
+
+def unsupported(message, coord):
+    raise CppDiagnostic("cpp.unsupported.class-initialization", message, coord)
+
+
+def ahead(parser):
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    return tokens[index].value == "=" and tokens[index + 1].value == "default"
+
+
+def _operand(owner, parameters):
+    """"copy" for `(const T &)`, "move" for `(T &&)`, otherwise None."""
+    if len(parameters) != 1 or not isinstance(parameters[0], ReferenceType):
+        return None
+    reference = parameters[0]
+    if unqualified(reference.referent) is not owner:
+        return None
+    if reference.rvalue:
+        return None if isinstance(reference.referent, ConstType) else "move"
+    return "copy" if isinstance(reference.referent, ConstType) else None
+
+
+def constructor(definition, parameters, coord, *, explicit, defaults, nonthrowing):
+    """Record `T(const T &) = default` or `T(T &&) = default`, if it is one."""
+    operand = _operand(definition.dtype, parameters)
+    if operand is None or any(defaults):
+        return False
+    if explicit:
+        unsupported("an explicit defaulted copy constructor is not implemented", coord)
+    _record(definition, COPY_CONSTRUCTOR if operand == "copy" else MOVE_CONSTRUCTOR, coord, nonthrowing)
+    return True
+
+
+def assignment(parser, definition, result, parameters, coord, *, plain, nonthrowing):
+    """Consume `= default;` of a member `operator=`."""
+    operand = _operand(definition.dtype, parameters)
+    if operand is None or not plain or result != ReferenceType(definition.dtype):
+        unsupported("only `T &operator=(const T &)` and `T &operator=(T &&)` can be defaulted here", coord)
+    parser._expect("=")
+    parser._expect("default")
+    parser._expect(";")
+    _record(definition, COPY_ASSIGNMENT if operand == "copy" else MOVE_ASSIGNMENT, coord, nonthrowing)
+
+
+def _record(definition, name, coord, nonthrowing):
+    if name in definition.defaulted_copies:
+        raise CppDiagnostic("cpp.redeclaration", "a " + name + " cannot be redeclared in its class", coord)
+    if definition.access != "public":
+        unsupported("a defaulted " + name + " that is not public is not implemented", coord)
+    definition.defaulted_copies[name] = coord
+    if nonthrowing:
+        definition.nonthrowing_copies.add(name)
+
+
+def copy_constructor_deleted(definition):
+    """[class.copy.ctor]/6: a declared move deletes the implicit copy constructor."""
+    declared = definition.defaulted_copies
+    return COPY_CONSTRUCTOR not in declared and (MOVE_ASSIGNMENT in declared or _declares_move_constructor(definition))
+
+
+def copy_assignment_deleted(definition):
+    """[class.copy.assign]/4: a declared move deletes the implicit copy assignment."""
+    declared = definition.defaulted_copies
+    return COPY_ASSIGNMENT not in declared and (MOVE_ASSIGNMENT in declared or _declares_move_constructor(definition))
+
+
+def _declares_move_constructor(definition):
+    """[class.copy.ctor]/2, including one that is defined as deleted."""
+    from pcc.frontends.cpp.constructors import is_copy_constructor
+    return MOVE_CONSTRUCTOR in definition.defaulted_copies or any(
+        is_copy_constructor(candidate, definition.dtype) and candidate.parameters[0].rvalue
+        for candidate in definition.constructors.overloads)
+
+
+def check_completed(definition):
+    """Require a constructor that is not a defaulted copy, which suppresses the default constructor."""
+    for name in (COPY_CONSTRUCTOR, MOVE_CONSTRUCTOR):
+        if name in definition.defaulted_copies and not definition.constructors.overloads:
+            unsupported("a class whose only constructors are defaulted copies is not implemented",
+                        definition.defaulted_copies[name])

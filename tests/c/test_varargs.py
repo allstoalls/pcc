@@ -194,7 +194,6 @@ def test_variadic_string_literal_argument_decays_to_pointer():
 
 def test_direct_builtin_va_start_and_va_copy_work_with_system_style_va_list():
     code = r'''
-        typedef char *__builtin_va_list;
         typedef __builtin_va_list va_list;
 
         int vsnprintf(char *s, unsigned long n, const char *format, va_list ap);

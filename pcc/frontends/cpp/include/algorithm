@@ -15,7 +15,7 @@ constexpr const T& max(const T& a, const T& b) {
     return a;
 }
 template<class InputIt, class OutputIt>
-OutputIt copy(InputIt first, InputIt last, OutputIt result) {
+inline OutputIt copy(InputIt first, InputIt last, OutputIt result) {
     while (first != last) {
         *result = *first;
         ++first;
@@ -24,7 +24,7 @@ OutputIt copy(InputIt first, InputIt last, OutputIt result) {
     return result;
 }
 template<class InputIt, class Size, class OutputIt>
-OutputIt copy_n(InputIt first, Size count, OutputIt result) {
+inline OutputIt copy_n(InputIt first, Size count, OutputIt result) {
     while (count > 0) {
         *result = *first;
         ++result;

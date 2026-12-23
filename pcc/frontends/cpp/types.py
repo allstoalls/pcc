@@ -11,18 +11,22 @@ from pcc.frontends.c.c_abi_layout import (
 )
 
 
-TYPE_WORDS = frozenset("void bool char wchar_t short int long signed unsigned float double".split())
+TYPE_WORDS = frozenset("void bool char wchar_t char16_t char32_t short int long signed unsigned float double __fp16".split())
 _CODES = {
     "void": "v",
-    "bool": "b", "char": "c", "wchar_t": "w", "signed char": "a", "unsigned char": "h",
+    "bool": "b", "char": "c", "wchar_t": "w", "char16_t": "Ds", "char32_t": "Di", "signed char": "a", "unsigned char": "h",
     "short": "s", "unsigned short": "t", "int": "i", "unsigned int": "j",
     "long": "l", "unsigned long": "m", "long long": "x",
     "unsigned long long": "y", "float": "f", "double": "d", "long double": "e",
+    "__fp16": "Dh",
 }
 _RANKS = {"bool": 0, "char": 1, "signed char": 1, "unsigned char": 1,
-          "short": 2, "unsigned short": 2, "int": 3, "unsigned int": 3, "wchar_t": 3,
+          "short": 2, "unsigned short": 2, "char16_t": 2, "int": 3, "unsigned int": 3, "wchar_t": 3, "char32_t": 3,
           "long": 4, "unsigned long": 4, "long long": 5, "unsigned long long": 5}
-_FLOAT_RANKS = {"float": 1, "double": 2, "long double": 3}
+# [basic.fundamental]/5: distinct types with the representation of these. The
+# Arm C Language Extensions make `__fp16` a storage format, promoted to float.
+_STORAGE = {"char16_t": "unsigned short", "char32_t": "unsigned int", "__fp16": "_Float16"}
+FLOAT_RANKS = {"__fp16": 0, "float": 1, "double": 2, "long double": 3}
 
 
 def _builtin_type_spellings():
@@ -57,7 +61,7 @@ def canonical_type(words):
 def c_type_names(name):
     if is_enum_type(name):
         name = unqualified(name).underlying
-    return ["_Bool"] if name == "bool" else name.split()
+    return ["_Bool"] if name == "bool" else _STORAGE.get(name, name).split()
 
 
 class ConstType:
@@ -71,6 +75,19 @@ class ConstType:
 
     def __hash__(self):
         return hash(("const", self.base))
+
+
+class VolatileType:
+    """Top-level volatile. `const volatile T` is ConstType(VolatileType(T))."""
+
+    def __init__(self, base):
+        self.base = base
+
+    def __eq__(self, other):
+        return isinstance(other, VolatileType) and self.base == other.base
+
+    def __hash__(self):
+        return hash(("volatile", self.base))
 
 
 class ArrayType:
@@ -192,7 +209,7 @@ class PointerType:
 
 
 def restrict_qualified(dtype):
-    if isinstance(dtype, ConstType):
+    while isinstance(dtype, (ConstType, VolatileType)):
         dtype = dtype.base
     return isinstance(dtype, PointerType) and dtype.restricted
 
@@ -201,10 +218,16 @@ def const_qualified(dtype):
     return isinstance(dtype, ConstType) or array_type(dtype) and const_qualified(dtype.element)
 
 
+def volatile_qualified(dtype):
+    if array_type(dtype):
+        return volatile_qualified(dtype.element)
+    return isinstance(dtype.base if isinstance(dtype, ConstType) else dtype, VolatileType)
+
+
 def unqualified(dtype):
     if array_type(dtype):
         return ArrayType(unqualified(dtype.element), dtype.bound)
-    if isinstance(dtype, ConstType):
+    while isinstance(dtype, (ConstType, VolatileType)):
         dtype = dtype.base
     if isinstance(dtype, PointerType) and dtype.restricted:
         return PointerType(dtype.pointee)
@@ -221,12 +244,54 @@ def qualify_const(dtype):
     return dtype if isinstance(dtype, ConstType) else ConstType(dtype)
 
 
+def qualify_volatile(dtype):
+    """The volatile counterpart of qualify_const, which keeps const outermost."""
+    if reference_type(dtype) or function_type(dtype) or volatile_qualified(dtype):
+        return dtype
+    if array_type(dtype):
+        return ArrayType(qualify_volatile(dtype.element), dtype.bound)
+    return ConstType(VolatileType(dtype.base)) if isinstance(dtype, ConstType) else VolatileType(dtype)
+
+
+def without_qualifier(dtype, qualifier):
+    """The T for which `cv T` is this type, or None. `qualifier` is ConstType or VolatileType.
+
+    [basic.type.qualifier]/5: an array has the qualification of its elements.
+    """
+    if array_type(dtype):
+        element = without_qualifier(dtype.element, qualifier)
+        return None if element is None else ArrayType(element, dtype.bound)
+    if isinstance(dtype, qualifier):
+        return dtype.base
+    if isinstance(dtype, ConstType):
+        base = without_qualifier(dtype.base, qualifier)
+        return None if base is None else ConstType(base)
+    return None
+
+
+def retains_qualifiers(source, destination):
+    """Whether binding a `destination` glvalue to a `source` one discards no const or volatile."""
+    return ((not const_qualified(source) or const_qualified(destination))
+            and (not volatile_qualified(source) or volatile_qualified(destination)))
+
+
+def qualifier_code(dtype):
+    """The Itanium <CV-qualifiers> of a type that is not an array."""
+    return (("r" if restrict_qualified(dtype) else "") + ("V" if volatile_qualified(dtype) else "")
+            + ("K" if isinstance(dtype, ConstType) else ""))
+
+
 def pointer_type(dtype):
     return isinstance(unqualified(dtype), PointerType)
 
 
 _CONST = 1
 _RESTRICT = 2
+_VOLATILE = 4
+
+
+def _qualifier_flags(dtype):
+    return (_CONST if const_qualified(dtype) else 0) | (_VOLATILE if volatile_qualified(dtype) else 0)
 
 
 def pointer_qualification_signature(dtype):
@@ -237,10 +302,10 @@ def pointer_qualification_signature(dtype):
     """
     qualifiers = []
     while pointer_type(dtype):
-        flags = _CONST if const_qualified(dtype) else 0
+        flags = _qualifier_flags(dtype)
         qualifiers.append(flags | _RESTRICT if restrict_qualified(dtype) else flags)
         dtype = unqualified(dtype).pointee
-    qualifiers.append(_CONST if const_qualified(dtype) else 0)
+    qualifiers.append(_qualifier_flags(dtype))
     return unqualified(dtype), tuple(qualifiers)
 
 
@@ -278,12 +343,18 @@ def composite_qualified_pointer(first, second):
         if left[i] != right[i]:
             for j in range(1, i):
                 qualifiers[j] |= _CONST
-    result = qualify_const(a) if qualifiers[-1] & _CONST else a
+    result = _with_flags(a, qualifiers[-1])
     for i in range(len(qualifiers) - 2, -1, -1):
         result = PointerType(result, restricted=bool(i and qualifiers[i] & _RESTRICT))
-        if i and qualifiers[i] & _CONST:
-            result = qualify_const(result)
+        if i:
+            result = _with_flags(result, qualifiers[i])
     return result
+
+
+def _with_flags(dtype, flags):
+    if flags & _VOLATILE:
+        dtype = qualify_volatile(dtype)
+    return qualify_const(dtype) if flags & _CONST else dtype
 
 
 def is_enum_type(dtype):
@@ -378,11 +449,9 @@ def _mangle_type(dtype, substitutions):
         return "Dn"
     if dtype in substitutions:
         return _substitution(substitutions.index(dtype))
-    if restrict_qualified(dtype):
-        prefix = "rK" if isinstance(dtype, ConstType) else "r"
-        encoded = prefix + _mangle_type(unqualified(dtype), substitutions)
-    elif isinstance(dtype, ConstType):
-        encoded = "K" + _mangle_type(dtype.base, substitutions)
+    qualifiers = "" if isinstance(dtype, ArrayType) else qualifier_code(dtype)
+    if qualifiers:
+        encoded = qualifiers + _mangle_type(unqualified(dtype), substitutions)
     elif isinstance(dtype, ArrayType):
         encoded = "A" + ("" if dtype.bound is None else str(dtype.bound)) + "_" + _mangle_type(dtype.element, substitutions)
     elif isinstance(dtype, FunctionType):
@@ -527,6 +596,9 @@ class ArithmeticTypes:
 
     def value_lowering_supported(self, name):
         name = unqualified(name)
+        if name == "__fp16":
+            from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+            return is_aarch64_darwin_triple(self.target_triple) or is_aarch64_linux_triple(self.target_triple)
         if name != "long double":
             return True
         from pcc.backend.self_backend_target_match import is_x86_64_linux_triple
@@ -537,8 +609,10 @@ class ArithmeticTypes:
         name = unqualified(name)
         if is_enum_type(name):
             return name.promotion_type(self)
-        if name == "wchar_t":
-            # [conv.prom]: the distinct wide-character type promotes to the
+        if name == "__fp16":
+            return "float"
+        if name in ("wchar_t", "char16_t", "char32_t"):
+            # [conv.prom]/2: a distinct wide-character type promotes to the
             # first standard integer type covering its entire target range.
             width, unsigned = self.width(name), self.unsigned(name)
             low = 0 if unsigned else -(1 << (width - 1))
@@ -549,7 +623,7 @@ class ArithmeticTypes:
                 maximum = (1 << (bits if signless else bits - 1)) - 1
                 if minimum <= low and high <= maximum:
                     return candidate
-            raise ValueError("target wchar_t range has no standard integer promotion")
+            raise ValueError("target wide character range has no standard integer promotion")
         if self.integral(name) and _RANKS[name] < _RANKS["int"]:
             if self.width(name) < self.width("int") or not self.unsigned(name):
                 return "int"
@@ -581,8 +655,7 @@ class ArithmeticTypes:
                     return 2  # [over.ics.scs] Table 12: pointer conversion
                 if (unqualified(destination.pointee) == "void"
                         and not function_type(source.pointee)
-                        and (not const_qualified(source.pointee)
-                             or const_qualified(destination.pointee))):
+                        and retains_qualifiers(source.pointee, destination.pointee)):
                     return 2
                 from pcc.frontends.cpp.function_pointers import linkage_conversion
                 if linkage_conversion(source, destination):
@@ -598,7 +671,7 @@ class ArithmeticTypes:
             return 1 if destination in source.promotion_types(self) else 2
         if source not in _CODES or destination not in _CODES:
             return None
-        if (self.integral(source) and self.promote(source) == destination
+        if ((self.integral(source) or source == "__fp16") and self.promote(source) == destination
                 or source == "float" and destination == "double"):
             return 1
         return 2
@@ -654,12 +727,12 @@ class ArithmeticTypes:
     def common(self, lhs, rhs):
         """Usual arithmetic conversions, preserving type rank and signedness."""
         lhs, rhs = unqualified(lhs), unqualified(rhs)
-        if is_enum_type(lhs):
+        if is_enum_type(lhs) or lhs == "__fp16":
             lhs = self.promote(lhs)
-        if is_enum_type(rhs):
+        if is_enum_type(rhs) or rhs == "__fp16":
             rhs = self.promote(rhs)
-        if lhs in _FLOAT_RANKS or rhs in _FLOAT_RANKS:
-            return lhs if _FLOAT_RANKS.get(lhs, 0) >= _FLOAT_RANKS.get(rhs, 0) else rhs
+        if lhs in FLOAT_RANKS or rhs in FLOAT_RANKS:
+            return lhs if FLOAT_RANKS.get(lhs, 0) >= FLOAT_RANKS.get(rhs, 0) else rhs
         lhs, rhs = self.promote(lhs), self.promote(rhs)
         if lhs == rhs:
             return lhs

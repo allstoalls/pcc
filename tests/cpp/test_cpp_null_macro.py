@@ -61,7 +61,6 @@ INVALID = (
     ('#include <cstddef>\nint&f(){return NULL;}', 'cpp.invalid-reference-binding'),
 )
 GAPS = (
-    ('int*p=(int*)0L;const char*q=static_cast<const char*>(0L);', 'cpp.unsupported.static-cast'),
     ('struct S{int a;};int S::*p=0L;', 'cpp.unsupported.member-pointers'),
 )
 

@@ -17,6 +17,7 @@ import pytest
 
 from pcc.frontends.cpp import CppDiagnostic
 from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.owned_execution import functions_with_cleanups
 
 TARGET = "x86_64-unknown-linux-gnu"
 
@@ -164,21 +165,6 @@ def test_invalid_inheritance_originals_are_ordinary_errors(name):
     assert caught.value.code == code
 
 
-# Implicit construction still requires a separate synthesis path.
-SYNTHESIS_GAPS = {
-    "implicit-derived-constructor": ("struct B{int x;B(){x=1;}};struct D:B{};int f(){D d;return d.x;}",
-                                     "cpp.unsupported.constructor-subobjects"),
-}
-
-
-@pytest.mark.parametrize("name", SYNTHESIS_GAPS)
-def test_implicit_derived_special_members_stay_explicit_gaps(name):
-    source, code = SYNTHESIS_GAPS[name]
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(source)
-    assert caught.value.code == code
-
-
 def test_implicit_derived_destructor_is_only_emitted_on_use():
     source = "struct B{B(){}~B(){}};struct D:B{D(){}};"
     assert not any("_ZN1DD1Ev(" in line for line in lower(source).splitlines() if line.startswith("define "))
@@ -187,28 +173,21 @@ def test_implicit_derived_destructor_is_only_emitted_on_use():
     assert any("_ZN1BD1Ev(" in line for line in ir.splitlines() if "call " in line)
 
 
-def test_implicit_derived_destructor_keeps_unknown_post_base_effects_rejected():
-    with pytest.raises(CppDiagnostic) as error:
-        lower("void risky(); struct B{B(){}~B(){}};struct D:B{D(){risky();}};")
-    assert error.value.code == "cpp.unsupported.destructor-subobjects"
+def test_constructor_body_destroys_the_base_on_an_exception():
+    source = "void risky(); struct B{B(){}~B(){}};struct D:B{D(){risky();}};void f(){D d;}"
+    assert functions_with_cleanups(source) == {"_ZN1DC1Ev"}
 
 
-def test_potentially_throwing_first_base_does_not_prove_enclosing_constructor():
+def test_failure_of_the_first_base_destroys_nothing():
     from pcc.frontends.cpp import CppParser
     source = "struct B{B(bool);~B(){}};struct D:B{D():B(false){}};"
     parser = CppParser()
     parser.parse(source)
     definition = parser.scope.names["D"].dtype.definition
     ctor, = definition.constructors.overloads
-    assert not ctor.nonthrowing and not ctor.closed_construction_body
-    assert definition.destructor.destructor_implicit
-    # With no earlier live object, failure of the first construction
-    # invokes no derived destructor. A placement expression still needs
-    # the stronger proof to own its failure path.
-    assert "_ZN1DC1Ev" in lower(source + "void f(){ D object; }")
-    with pytest.raises(CppDiagnostic) as error:
-        lower("#include <new>\n" + source + "void f(){ long long raw[4]; new(raw) D(); }")
-    assert error.value.code == "cpp.unsupported.placement-constructor-effects"
+    assert not ctor.nonthrowing and definition.destructor.destructor_implicit
+    assert functions_with_cleanups(source + "void f(){ D object; }") == set()
+    assert "_ZN1DC1Ev" in lower("#include <new>\n" + source + "void f(){ long long raw[4]; new(raw) D(); }")
 
 
 @pytest.mark.parametrize("name", GAPS)
@@ -247,10 +226,9 @@ def test_inheritance_originals_execute_against_explicit_cpp17_reference(name, tm
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS, *SYNTHESIS_GAPS])
+@pytest.mark.parametrize("name", [*INVALID, *GAPS])
 def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = (INVALID[name][0] if name in INVALID else SYNTHESIS_GAPS[name][0] if name in SYNTHESIS_GAPS
-              else GAPS[name])
+    source = INVALID[name][0] if name in INVALID else GAPS[name]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],

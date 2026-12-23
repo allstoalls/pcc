@@ -35,6 +35,8 @@ from pcc.unsafe import (
     store_ptr,
 )
 
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 pcc_diagnostics_runtime_log_event_code = extern(
@@ -123,7 +125,7 @@ def PyObject_Call(callable, args, kwargs) -> c_ptr:
         made_args = 1
     if ptr_is_null(kwargs):
         kwargs = _py_none()
-    result = py_obj_call(callable, call_args, kwargs)
+    result = py_obj_call(pcc_capi_type_to_value(callable), call_args, kwargs)
     if ptr_is_null(result) and py_err_occurred() == 0:
         # py_obj_call owns the user-facing callable diagnosis. Reaching this
         # guard means that runtime contract was violated, so preserve that
@@ -138,7 +140,7 @@ def PyObject_Call(callable, args, kwargs) -> c_ptr:
         pcc_diagnostics_runtime_log_event_code(7, 10, tag, 99, callable)
     if made_args != 0:
         py_decref(call_args)
-    return result
+    return pcc_capi_class_to_type_new(result)
 
 
 @c_abi_typed_export("PyObject_CallObject", "ptr", ("ptr", "ptr"))
@@ -154,9 +156,9 @@ def PyObject_CallNoArgs(callable) -> c_ptr:
     empty = py_tuple_new(0)
     if ptr_is_null(empty):
         return null()
-    result = py_obj_call(callable, empty, _py_none())
+    result = py_obj_call(pcc_capi_type_to_value(callable), empty, _py_none())
     py_decref(empty)
-    return result
+    return pcc_capi_class_to_type_new(result)
 
 
 @c_abi_typed_export("PyObject_CallOneArg", "ptr", ("ptr", "ptr"))
@@ -167,10 +169,10 @@ def PyObject_CallOneArg(callable, arg) -> c_ptr:
     args = py_tuple_new(1)
     if ptr_is_null(args):
         return null()
-    py_tuple_set_item(args, 0, arg)
-    result = py_obj_call(callable, args, _py_none())
+    py_tuple_set_item(args, 0, pcc_capi_type_to_value(arg))
+    result = py_obj_call(pcc_capi_type_to_value(callable), args, _py_none())
     py_decref(args)
-    return result
+    return pcc_capi_class_to_type_new(result)
 
 
 @c_abi_typed_export("PyVectorcall_NARGS", "i64", ("i64",))
@@ -217,7 +219,7 @@ def PyObject_Vectorcall(callable, args, nargsf: int, kwnames) -> c_ptr:
             py_decref(tuple_args)
             _type_error(cstr("NULL vectorcall argument"))
             return null()
-        py_tuple_set_item(tuple_args, i, value)
+        py_tuple_set_item(tuple_args, i, pcc_capi_type_to_value(value))
         i += 1
 
     kwargs = null()
@@ -248,6 +250,25 @@ def PyObject_Vectorcall(callable, args, nargsf: int, kwnames) -> c_ptr:
     if not ptr_is_null(kwargs):
         py_decref(kwargs)
     py_decref(tuple_args)
+    return result
+
+
+@c_abi_typed_export("PyObject_VectorcallDict", "ptr", ("ptr", "ptr", "i64", "ptr"))
+def PyObject_VectorcallDict(callable, args, nargsf: int, kwargs) -> c_ptr:
+    """A vector call whose keyword arguments come in a dict."""
+    nargs: int = _vectorcall_nargs(nargsf)
+    if ptr_is_null(callable) or (nargs > 0 and ptr_is_null(args)):
+        _type_error(cstr("invalid vectorcall"))
+        return null()
+    positional = py_tuple_new(nargs)
+    if ptr_is_null(positional):
+        return null()
+    index: int = 0
+    while index < nargs:
+        py_tuple_set_item(positional, index, pcc_capi_type_to_value(load_ptr(args, index * 8)))
+        index += 1
+    result = PyObject_Call(callable, positional, kwargs)
+    py_decref(positional)
     return result
 
 

@@ -46,6 +46,7 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
+PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
 PyTuple_New = extern("PyTuple_New", (c_int64,), c_ptr)
 PyTuple_SetItem = extern("PyTuple_SetItem", (c_ptr, c_int64, c_ptr), c_int64)
 PyTuple_Size = extern("PyTuple_Size", (c_ptr,), c_int64)
@@ -176,10 +177,11 @@ def _contextvar_type() -> c_ptr:
     store_i64(t, 0, 1)  # refcount
     store_ptr(t, 32, cstr("ContextVar"))
     store_i64(t, 40, 48)  # tp_basicsize
-    store_i64(t, 176, 0x1000 | 0x4000 | 4611686018427387904)
+    store_i64(t, 176, 0x4000 | 4611686018427387904)
     store_ptr(t, 56, function_addr("pcc_capi_contextvar_dealloc"))
     store_ptr(t, 192, function_addr("pcc_capi_contextvar_traverse"))
     tag: int = pcc_capi_cext_tag_for(t)
+    PyType_Ready(t)
     return t
 
 

@@ -45,7 +45,8 @@ def test_stdlib_exposes_the_same_global_and_std_overload_entities(includes, monk
         global_group = parser.scope.names[name].overloads
         assert len(global_group) == len(standard[name].overloads) == count
         assert set(global_group) == set(standard[name].overloads)
-        assert not any(symbol.defined for symbol in global_group)
+        # Only the overloads that no C function supplies have a body in the header.
+        assert all(symbol.defined == (symbol.language_linkage != 'C') for symbol in global_group)
     for name in ('size_t', 'div_t', 'ldiv_t', 'lldiv_t'):
         assert parser.scope.names[name] is standard[name]
     for name in ('atoi', 'malloc', 'free', 'strtol'):
@@ -58,12 +59,12 @@ def test_stdlib_selects_full_width_overload_without_narrowing_to_c_int(monkeypat
     text = '#include <stdlib.h>\nint main(){long x=::abs(-4294967296L);return x==4294967296L?42:1;}'
     ir, obj = _compile(text, 'wide.cpp')
     assert 'call i64 (i64) @_ZSt3absl(' in ir
-    assert 'declare i64 @_ZSt3absl(i64)' in ir
+    assert 'declare i64 @_ZSt3absl(i64)' not in ir
     assert 'call i32 (i32) @abs(' not in ir
     from pcc.backend.elf_x86_64 import parse_relocatable
     symbol, = [sym for sym in parse_relocatable(obj).symbols if sym.name == '_ZSt3absl']
-    # The declaration alone cannot claim a C++ runtime provider for this overload.
-    assert symbol.section_index == 0
+    # The header's inline overload is one weak definition for all units.
+    assert symbol.section_index != 0 and symbol.binding == 2
 
 
 @pytest.mark.parametrize('tail,code', [

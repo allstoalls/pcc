@@ -153,17 +153,8 @@ DEFERRED = (
     ('defaulting-after-first-declaration-is-user-provided', 'struct S{S();int n;};S::S()=default;',
      'cpp.unsupported.inline-member-functions'),
     ('defaulted-copy-constructor', 'struct S{S(const S&)=default;int n;};', 'cpp.unsupported.class-initialization'),
-    ('defaulted-owner-class-subobject', 'struct M{M(){}};struct S{S()=default;M m;};',
-     'cpp.unsupported.constructor-subobjects'),
-    ('defaulted-owner-reference-subobject', 'struct S{S()=default;int&n;};', 'cpp.unsupported.references'),
-    ('defaulted-base-construction', 'struct B{B(){}};struct S:B{S()=default;};', 'cpp.unsupported.constructor-subobjects'),
-    ('defaulted-base-default-member-initializer', 'struct B{int x=1;};struct S:B{S()=default;};',
-     'cpp.unsupported.constructor-subobjects'),
-    ('explicit-exception-specification', 'struct S{S()noexcept=default;};', 'cpp.unsupported.exceptions'),
     ('aggregate-list-with-dmi-retains-existing-owner-gap', 'struct S{S()=default;int n=42;};void f(){S s{};}',
      'cpp.unsupported.default-member-initializer-path'),
-    ('unknown-dmi-call-needs-implicit-exception-owner', 'int unknown();struct S{S()=default;int n=unknown();};'
-     'void f(){S s;}', 'cpp.unsupported.default-member-initializer-path'),
     ('const-nonaggregate-value-init-stays-explicit', 'struct S{explicit S()=default;int n;};void f(){const S s{};}',
      'cpp.unsupported.const-class-initialization'),
 )
@@ -200,13 +191,12 @@ def test_exact_nothrow_declaration_preserves_defaulted_identity():
     assert selected.constructor_explicit and not owner.definition.aggregate
 
 
-def test_unused_defaulted_c1_checks_body_but_emits_no_definition_or_instance():
+def test_unused_defaulted_c1_has_no_definition_or_instance():
     parser = CppParser()
     ast = parser.parse(UNUSED_EXTERN_DMI)
     pending = parser.scope.names['S'].dtype.definition.defaulted_constructors[0]
-    assert pending.function is not None
-    assert pending.symbol.closed_construction_body
-    assert pending.function.body.block_items[0].rvalue.name == parser.scope.names['external_value'].c_name
+    assert pending.function is None
+    assert pending.symbol.nonthrowing
     assert not any(isinstance(item, c_ast.FuncDef) and item.decl.name == pending.symbol.c_name
                    for item in ast.ext)
     assert not parser.instance_registry.entries
@@ -303,7 +293,10 @@ def test_default_and_value_initialization_share_c1_without_sharing_zero_phase():
     assert isinstance(zero.rvalue.init, c_ast.InitList) and zero.rvalue.init.exprs == []
     assert isinstance(call, c_ast.FuncCall) and call.name.name == default.name.name
     assert call.args.exprs[0].name == temporary.name
-    assert owner.definition.defaulted_constructors[0].function.body.block_items == []
+    parser = CppParser()
+    parser.parse('struct S{explicit S()=default;char first;int middle;char last;};void f(){S s;}')
+    constructor, = parser.scope.names['S'].dtype.definition.defaulted_constructors
+    assert constructor.function.body.block_items == []
 
 
 def test_user_provided_value_initialization_does_not_get_defaulted_zero_phase():
@@ -362,3 +355,10 @@ def test_original_namespace_extern_tag_is_a_declaration_not_a_lifetime_request()
     assert not any(isinstance(node, c_ast.FuncDef) and node.decl.name == pending.symbol.c_name
                    for node in ast.ext)
     assert not parser.instance_registry.entries
+
+
+def test_defaulted_constructor_may_throw_through_a_default_member_initializer():
+    parser = CppParser()
+    parser.parse('int unknown();struct S{S()=default;int n=unknown();};void f(){S s;}')
+    selected, = parser.scope.names['S'].dtype.definition.constructors.overloads
+    assert not selected.nonthrowing

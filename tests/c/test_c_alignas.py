@@ -59,6 +59,10 @@ PROGRAMS = {
     "natural-local-alignment": (r'''
         int main(void) { _Alignas(4) int x = 42; return x; }
     ''', 42),
+    # No address is taken, so the object is a value and has no slot to align.
+    "over-aligned-constant-value": (r'''
+        int main(void) { _Alignas(16) const long k = 42; return (int)k; }
+    ''', 42),
 }
 
 INVALID = {

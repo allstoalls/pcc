@@ -4,15 +4,14 @@ This layer owns class declaration/completeness, non-static data members and
 access. It does not erase class syntax or give a C struct C++ constructor
 semantics. Implicit trivial special members and bounded complete-object
 constructors use this layout; constructors.py owns explicit construction of
-scalar/pointer subobjects and declared C1 members with bounded closed lifetime
-proofs when destruction is nontrivial.
-destructors.py and lifetimes.py own bounded normal exits and explicitly
-declared member destruction. inheritance.py owns single non-virtual bases and
-virtual_functions.py the table pointer, overriding and dispatch. Multiple and
-virtual bases, union member functions and non-trivial union members, implicit
-non-trivial special members and exception unwinding remain gaps. A union is a
-class whose data members share offset 0 ([class.union]); only trivial members
-are admitted, so its implicit special members are trivial.
+scalar/pointer subobjects and declared C1 members.
+destructors.py and lifetimes.py own explicitly declared member destruction on
+every exit. inheritance.py owns single non-virtual bases and
+virtual_functions.py the table pointer, overriding and dispatch.
+implicit_members.py makes the special members that a class leaves out. Multiple
+and virtual bases, union member functions and non-trivial union members remain
+gaps. A union is a class whose data members share offset 0 ([class.union]);
+only trivial members are admitted, so its implicit special members are trivial.
 
 The parser and this module share ``Scope``/``Symbol``. There is no second
 ordinary-name lookup implementation. Physical layout is performed by the
@@ -25,15 +24,15 @@ members; Itanium C++ ABI sections 2.2 and 2.4. Tests are original
 PCC cases, not copied compiler-suite inputs.
 """
 
-from pcc.frontends.cpp.class_result_guards import reject_pending
+from pcc.frontends.cpp.class_result_guards import pending_node, reject_pending
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    TYPE_WORDS, ConstType, PointerType, array_type, contains_function, pointer_type,
-    qualify_const, unqualified,
+    TYPE_WORDS, ConstType, PointerType, ReferenceType, array_type, contains_function, pointer_type,
+    qualify_const, unqualified, volatile_qualified,
 )
 
 
@@ -68,6 +67,8 @@ class ClassType:
         # A class-virt-specifier belongs to this canonical nominal identity,
         # not a spelling, typedef, projected C tag or individual declaration.
         self.is_final = False
+        # What the body of a lambda-expression can name, if this is its class (closures.py).
+        self.closure = None
 
     @property
     def complete(self):
@@ -108,6 +109,8 @@ def c_record(dtype, declarations, coord):
 
 def c_class_type(name, dtype, coord):
     """Project a class type reference, retaining top-level const qualifiers."""
+    if volatile_qualified(dtype):
+        raise CppDiagnostic("cpp.unsupported.volatile", "volatile class objects are not implemented", coord)
     qualifiers = ["const"] if isinstance(dtype, ConstType) else []
     dtype = unqualified(dtype)
     if not isinstance(dtype, ClassType):
@@ -160,7 +163,13 @@ class ClassDefinition:
         self.nested_declarations = []
         self.inline_constructors = []
         self.defaulted_constructors = []
+        # Copy and move members defaulted here, by name (defaulted_copies.py).
+        self.defaulted_copies = {}
+        self.nonthrowing_copies = set()
+        # The implicit copies by whether they assign (implicit_members.py).
+        self.implicit_copies = {}
         self.inline_methods = []
+        self.conversion_functions = []
         self.member_templates = []
         self.pending_member_templates = []
         self.default_arguments = []
@@ -193,9 +202,10 @@ class ClassDefinition:
         if self.complete:
             raise ValueError("cannot append a member to a completed class")
         dtype = unqualified(symbol.dtype)
-        from pcc.frontends.cpp.types import ReferenceType
         if isinstance(dtype, ReferenceType):
-            raise CppDiagnostic("cpp.unsupported.references", "reference data members require initialization/lifetime semantics", symbol.coord)
+            from pcc.frontends.cpp.reference_members import check_declared
+            check_declared(self.dtype, symbol, mutable)
+            return self._declare_member(symbol, mutable)
         leaf = dtype
         while array_type(leaf):
             leaf = unqualified(leaf.element)
@@ -221,6 +231,9 @@ class ClassDefinition:
             raise CppDiagnostic(
                 "cpp.invalid-mutable", "a mutable member cannot be const-qualified", symbol.coord
             )
+        return self._declare_member(symbol, mutable)
+
+    def _declare_member(self, symbol, mutable):
         symbol.kind = "member"
         symbol.access = self.access
         symbol.mutable = mutable
@@ -228,6 +241,12 @@ class ClassDefinition:
         self.scope.declare(symbol)
         self.members.append(symbol)
         return symbol
+
+    def add_unnamed_member(self, symbol):
+        """The object of an anonymous union, which no name in the scope denotes."""
+        symbol.unnamed_object = True
+        symbol.access, symbol.mutable, symbol.class_owner = self.access, False, self.dtype
+        self.members.append(symbol)
 
     def finish(self):
         from pcc.frontends.cpp.member_initialization import require_declared_constructor
@@ -238,7 +257,8 @@ class ClassDefinition:
             for member in self.members:
                 if is_class_type(member.dtype):
                     require_declared_constructor(member)
-                if member.name == self.dtype.name:
+                if member.name == self.dtype.name and not all(
+                        getattr(item, "constructor_implicit", False) for item in self.constructors.overloads):
                     raise CppDiagnostic("cpp.class-name-member",
                                         "a class with a constructor cannot have a same-named data member", member.coord)
         from pcc.frontends.cpp.inheritance import check_derived_definition
@@ -246,6 +266,8 @@ class ClassDefinition:
         from pcc.frontends.cpp.destructors import bind_exception_specification
         bind_exception_specification(self)
         self.complete = True
+        from pcc.frontends.cpp.defaulted_copies import check_completed
+        check_completed(self)
         return self
 
     @property
@@ -268,7 +290,8 @@ class ClassDefinition:
         # [dcl.init.aggr]/1 admits public non-virtual bases in C++17, but their
         # leading base elements are not modeled; keep derived classes outside
         # aggregate initialization (an explicit boundary at its use).
-        return (not self.polymorphic and self.base is None
+        # The class of a lambda-expression is none ([expr.prim.lambda.closure]/1).
+        return (not self.polymorphic and self.base is None and self.dtype.closure is None
                 and all(not getattr(constructor, "constructor_user_provided", True)
                         and not getattr(constructor, "constructor_explicit", False)
                         for constructor in self.constructors.overloads)
@@ -302,6 +325,7 @@ class ClassDefinition:
     def default_constructor_deleted(self):
         from pcc.frontends.cpp.arrays import const_array_elements
         from pcc.frontends.cpp.deleted_functions import declares_default_constructor
+        from pcc.frontends.cpp.reference_members import reference
         if self.user_default_constructor:
             return False
         if declares_default_constructor(self):
@@ -319,17 +343,18 @@ class ClassDefinition:
                 if (isinstance(member.dtype, ConstType)
                         and not definition.const_default_constructible):
                     return True
-            elif const_array_elements(member.dtype):
+            elif const_array_elements(member.dtype) or reference(member.dtype):
                 return True
         return False
 
     @property
     def copy_assignment_deleted(self):
         from pcc.frontends.cpp.arrays import const_array_elements
+        from pcc.frontends.cpp.reference_members import reference
         if self.base is not None and self.base.dtype.definition.copy_assignment_deleted:
             return True
         return any(
-            const_array_elements(member.dtype)
+            const_array_elements(member.dtype) or reference(member.dtype)
             or is_class_type(member.dtype)
             and unqualified(member.dtype).definition.copy_assignment_deleted
             for member in self.members
@@ -571,31 +596,12 @@ def _unnamed_typedef(parser, keyword, declarations):
 
 def _class_alignment(parser):
     """[dcl.align] The strictest nonzero alignment applies to the record."""
-    from pcc.frontends.cpp.constants import KNOWN
-    from pcc.frontends.cpp.size_queries import alignment
-
-    requested = 0
-    while parser._peek().value == "alignas":
-        token = parser.cursor.take()
-        if parser._sizeof_type_id_ahead():
-            expression = alignment(parser, token)
-        else:
-            parser._expect("(")
-            expression = parser._expression()
-            parser._expect(")")
-        fact = expression.constant_fact
-        if (not parser.types.integral_operand(expression.dtype)
-                or fact is None or fact.status != KNOWN):
-            raise CppDiagnostic("cpp.invalid-alignment",
-                                "alignas requires a type or integral constant expression", token.coord)
-        value = fact.value
-        if value < 0 or value & (value - 1):
-            raise CppDiagnostic("cpp.invalid-alignment",
-                                "alignment must be zero or a power of two", token.coord)
-        if value > 16:
-            raise CppDiagnostic("cpp.unsupported.extended-alignment",
-                                "class alignment above 16 bytes requires extended storage support", token.coord)
-        requested = max(requested, value)
+    from pcc.frontends.cpp.block_alignment import take_specifiers
+    token = parser._peek()
+    requested = take_specifiers(parser)
+    if requested > 16:
+        raise CppDiagnostic("cpp.unsupported.extended-alignment",
+                            "class alignment above 16 bytes requires extended storage support", token.coord)
     return requested
 
 
@@ -726,13 +732,15 @@ def _parse_class_definition(parser, keyword, dtype):
                 explicit, inline, constexpr = special
                 if parser._peek().value == "operator":
                     from pcc.frontends.cpp.conversion_functions import parse as parse_conversion
-                    definition.method_declarations.append(parse_conversion(parser, definition, explicit))
+                    definition.method_declarations.append(parse_conversion(
+                        parser, definition, explicit, constexpr))
                     continue
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(
                     parser, definition, explicit=explicit, constexpr=constexpr))
-                if inline and definition.constructors.overloads[-1].coord not in (
-                        item.coord for item in definition.inline_constructors):
+                if inline and parser.cursor.tokens[parser.cursor.position - 2].value not in (
+                        "default", "delete") and definition.constructors.overloads[-1].coord not in (
+                            item.coord for item in definition.inline_constructors):
                     _unsupported(token, "an inline constructor requires its definition in the class")
                 continue
             if token.value == "virtual":
@@ -749,6 +757,9 @@ def _parse_class_definition(parser, keyword, dtype):
                 if nested is not None:
                     definition.nested_definitions.append(nested)
                 continue
+            if token.value == "__attribute__" and not _internal_linkage_ahead(parser):
+                parser._leading_member_attributes()
+                continue
             if token.value == "template":
                 parser._template(member_definition=definition)
                 continue
@@ -756,7 +767,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 from pcc.frontends.cpp.static_data_members import declare_placeholder
                 if declare_placeholder(parser, definition):
                     continue
-            if token.value == "constexpr":
+            if (token.value == "constexpr" or token.value == "__attribute__" and _internal_linkage_ahead(parser)
+                    or token.value == "auto" and parser._trailing_result_ahead()):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             if token.value == "enum":
@@ -829,8 +841,6 @@ def _parse_class_definition(parser, keyword, dtype):
                     _append_member(definition, parser._function(member_definition=definition))
                     function_member = True
                     break
-                if parser._peek().value == "{":
-                    _unsupported(parser._peek(), "braced default member initializers are not implemented")
                 bit_field = parser._accept(":")
                 if bit_field is not None:
                     if (dtype.is_union or unqualified(member_type) != "bool"
@@ -838,12 +848,14 @@ def _parse_class_definition(parser, keyword, dtype):
                         _unsupported(bit_field, "only named one-bit bool fields in non-union classes are implemented")
                 symbol = definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
                 symbol.bool_bit_field = bit_field is not None
-                if dtype.is_union and parser._peek().value == "=":
+                if dtype.is_union and parser._peek().value in ("=", "{"):
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
-                if parser._accept("="):
-                    from pcc.frontends.cpp.default_member_initializers import collect, unsupported
-                    if is_class_type(member_type) or array_type(member_type):
-                        unsupported(member.coord)
+                if parser._peek().value in ("=", "{"):
+                    if isinstance(unqualified(member_type), ReferenceType):
+                        raise CppDiagnostic("cpp.unsupported.default-member-initializers",
+                                            "the default member initializer of a reference is not implemented",
+                                            member.coord)
+                    from pcc.frontends.cpp.default_member_initializers import collect
                     symbol.default_initializer_tokens = collect(parser)
                     break
                 prior_data = True
@@ -857,19 +869,8 @@ def _parse_class_definition(parser, keyword, dtype):
         parser.scope = parent
     from pcc.frontends.cpp.inheritance import check_using_declarations
     check_using_declarations(definition)
-    from pcc.frontends.cpp.virtual_functions import base_without_destructor
-    if definition.destructor is None and definition.base is not None:
-        # [class.dtor] A derived guard still owns the cleanup of its
-        # non-virtual base. Reuse the checked defaulted member and request
-        # its body on the same evaluated uses as an explicit default.
-        virtual = definition.polymorphic and base_without_destructor(definition)
-        base_dtor = definition.base.dtype.definition.destructor
-        if (virtual or (base_dtor is not None
-                        and not getattr(base_dtor, "destructor_trivial", False)
-                        and not definition.dtype.internal_linkage)):
-            from pcc.frontends.cpp.default_destructors import declare_implicit_destructor
-            definition.method_declarations.append(
-                declare_implicit_destructor(parser, definition, virtual=virtual))
+    from pcc.frontends.cpp.implicit_members import declare as declare_implicit_members
+    definition.method_declarations.extend(declare_implicit_members(parser, definition))
     # A deleted D1 cannot override a non-deleted base D1. Check that rule
     # on the complete member list before checking constructor capabilities.
     from pcc.frontends.cpp.default_destructors import bind_definition, require_usable
@@ -892,6 +893,8 @@ def _parse_class_definition(parser, keyword, dtype):
     if not defaulted_overrider:
         bind_definition(definition)
     if enclosing is None:
+        from pcc.frontends.cpp.constant_calls import publish_members
+        publish_members(definition)
         _prepare_completed_class_tree(parser, definition)
         _bind_completed_class_tree(parser, definition)
     parser.last_class_definition = definition
@@ -910,8 +913,8 @@ def _unnamed_member_class(parser, definition):
 
     The class has no name: only its members' declarators use it. Its ABI name
     is the unnamed-type-name counted in the enclosing class. Without a
-    declarator the members belong to the enclosing class ([class.union.anon]),
-    which is a different feature.
+    declarator the members of a union belong to the enclosing class
+    (anonymous_unions.py).
     """
     mutable = const = False
     while parser._peek().value in ("mutable", "const"):
@@ -938,7 +941,12 @@ def _unnamed_member_class(parser, definition):
     definition.nested_definitions.append(nested)
     const = parser._accept("const") is not None or const
     if parser._peek().value == ";":
-        _unsupported(keyword, "anonymous struct and union members are not implemented")
+        if not dtype.is_union or mutable or const:
+            _unsupported(keyword, "an anonymous struct or qualified anonymous union is not implemented")
+        from pcc.frontends.cpp.anonymous_unions import declare
+        declare(parser, definition, nested, keyword)
+        parser._expect(";")
+        return
     base = qualify_const(dtype) if const else dtype
     while True:
         member, member_type = parser._declarator(base)
@@ -959,6 +967,19 @@ def _plain_data_members(definition):
                 or any(getattr(member, "default_initializer_tokens", None) for member in definition.members))
 
 
+def _internal_linkage_ahead(parser):
+    """Whether the GNU attribute here names `internal_linkage`, which only a member function takes."""
+    index, depth = parser.cursor.position + 1, 0
+    while True:
+        token = parser.cursor.tokens[index]
+        if token.value in ("internal_linkage", "__internal_linkage__"):
+            return True
+        depth += (token.value == "(") - (token.value == ")")
+        if depth <= 0:
+            return False
+        index += 1
+
+
 def _append_member(definition, declaration):
     # A constant static data member has no declaration to project.
     if declaration is not None:
@@ -968,18 +989,24 @@ def _append_member(definition, declaration):
 def _special_member_specifiers(parser, dtype):
     """(explicit, inline, constexpr) of a constructor or conversion function.
 
-    None leaves every token to the owner of ordinary member declarations.
+    GNU attributes may stand among the specifiers. None leaves every token to
+    the owner of ordinary member declarations.
     """
+    from pcc.frontends.cpp.retained_templates import attribute_end
     tokens, start = parser.cursor.tokens, parser.cursor.position
-    index = start
-    while tokens[index].value in ("explicit", "inline", "constexpr"):
-        index += 1
-    words = [token.value for token in tokens[start:index]]
+    index, words, attributes = start, [], []
+    while tokens[index].value in ("explicit", "inline", "constexpr", "__attribute__"):
+        if tokens[index].value == "__attribute__":
+            attributes.append(index)
+            index = attribute_end(tokens, index)
+        else:
+            words.append(tokens[index].value)
+            index += 1
     conversion = tokens[index].value == "operator" and (
         tokens[index + 1].kind == "ID" or tokens[index + 1].value in (
             *TYPE_WORDS, "const", "volatile", ":", "::", "decltype", "typename")) and (
                 tokens[index + 1].value not in ("new", "delete"))
-    if not conversion and not (words and tokens[index].value == dtype.name and tokens[index + 1].value == "("):
+    if not conversion and not (index > start and tokens[index].value == dtype.name and tokens[index + 1].value == "("):
         if "explicit" in words:
             if tokens[index].value == "(":
                 _unsupported(tokens[start], "parenthesized explicit specifiers are not implemented")
@@ -990,8 +1017,9 @@ def _special_member_specifiers(parser, dtype):
         raise CppDiagnostic("cpp.invalid-explicit" if words.count("explicit") > 1 else
                             "cpp.duplicate-inline-specifier",
                             "a declaration specifier may occur only once", tokens[start].coord)
-    if "constexpr" in words and conversion:
-        _unsupported(tokens[start], "constexpr conversion functions are not implemented")
+    for attribute in attributes:
+        parser.cursor.position = attribute
+        parser._inert_attribute()
     parser.cursor.position = index
     return "explicit" in words, "inline" in words, "constexpr" in words
 
@@ -1063,8 +1091,35 @@ def project_class_declarations(declaration, definition):
     return declarations
 
 
+def _member_of_xvalue(parser, result, member):
+    """[expr.ref]/4.2: a nonstatic data member of an xvalue is an xvalue.
+
+    A static or reference member stays an lvalue, and a member function keeps
+    its object. A reference to a bit-field binds a copy of its value.
+    """
+    if not result.lvalue or not isinstance(result.node, c_ast.StructRef):
+        return result
+    if array_type(result.dtype):
+        raise CppDiagnostic("cpp.unsupported.references", "an array member of an xvalue is not implemented", member.coord)
+    if result.bit_field:
+        value = parser._nullptr_rvalue(result)
+        value.lvalue = False
+        return value
+    from pcc.frontends.cpp.references import xvalue
+    entity = result.decltype_entity
+    result = xvalue(result, member.coord)
+    result.decltype_entity = entity
+    return result
+
+
 def member_access(parser, expression, operator, member):
     """Resolve a data member, check access, then emit the shared C StructRef."""
+    if operator == '.' and expression.xvalue_object is not None:
+        return _member_of_xvalue(parser, member_access(parser, expression.xvalue_object, operator, member), member)
+    if operator == '.' and pending_node(expression.node):
+        from pcc.frontends.cpp.class_temporaries import through_object
+        return through_object(parser, expression, member.coord,
+                              lambda held: member_access(parser, held, operator, member))
     reject_pending('member receiver', member.coord, expression)
     if getattr(parser, 'class_template_method', None) is not None:
         from pcc.frontends.cpp.class_template_members import pattern_member_access
@@ -1086,7 +1141,9 @@ def member_access(parser, expression, operator, member):
     require_complete(owner, member.coord)
     if operator == "." and not expression.lvalue:
         from pcc.frontends.cpp.class_values import available, through_temporary
-        if available(parser, owner):
+        from pcc.frontends.cpp.empty_values import empty_value
+        from pcc.frontends.cpp.references import ordinary_class_result_context
+        if available(parser, owner) or empty_value(owner) and ordinary_class_result_context(parser):
             return through_temporary(parser, expression, member.coord,
                                      lambda held: member_access(parser, held, operator, member))
     if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
@@ -1190,14 +1247,37 @@ def member_access(parser, expression, operator, member):
         return object_member_access(parser, expression, operator, symbol, member)
     if symbol.kind != "member":
         raise CppDiagnostic("cpp.member-not-value", "member '" + member.value + "' is not a data member", member.coord)
+    if operator == "." and expression.assignment_result:
+        from pcc.frontends.cpp.assignment_results import lvalue
+        expression = lvalue(parser, expression, member.coord)
     if not expression.lvalue and operator == ".":
         _unsupported(member, "class temporary materialization and xvalue members are not implemented")
+    return data_member(parser, expression, operator, symbol, dtype, member.coord)
+
+
+def named_data_member(parser, symbol, naming, coord):
+    """[class.mfct.non-static]/3: `naming::member` inside a member function is `(*this).naming::member`."""
+    from pcc.frontends.cpp.inheritance import base_pointer, require_member_access
+    this = parser._implicit_object(symbol.class_owner, coord)
+    current = unqualified(unqualified(this.dtype).pointee)
+    require_member_access(parser.scope, symbol, naming, current, coord)
+    if current is not symbol.class_owner:
+        this = base_pointer(this, symbol.class_owner, coord)
+    return data_member(parser, this, "->", symbol, unqualified(this.dtype).pointee, coord)
+
+
+def data_member(parser, expression, operator, symbol, dtype, coord):
+    """The non-static data member `symbol` of an object of type `dtype` ([expr.ref]/4)."""
     result_type = symbol.dtype
     if isinstance(dtype, ConstType) and not symbol.mutable:
         result_type = qualify_const(result_type)
-    node = c_ast.StructRef(expression.node, operator, c_ast.ID(symbol.c_name, member.coord), member.coord)
+    from pcc.frontends.cpp.anonymous_unions import field
+    node = field(expression.node, operator, symbol, coord)
+    from pcc.frontends.cpp.reference_members import named, reference
+    if reference(symbol.dtype):
+        return named(type(expression), node, symbol, coord)
     result = type(expression)(node, result_type, lvalue=True, decltype_entity=symbol.dtype,
-                              constant_fact=glvalue_fact(result_type, parser.types, member.coord))
+                              constant_fact=glvalue_fact(result_type, parser.types, coord))
     result.bit_field = getattr(symbol, "bool_bit_field", False)
     if is_class_type(result_type) or unqualified(result_type) == "nullptr":
         # Selecting a class or nullptr_t subobject as a glvalue does not load that object.
@@ -1336,6 +1416,9 @@ def _empty_list_initialize(dtype, coord):
         elif array_type(member.dtype):
             from pcc.frontends.cpp.arrays import zero_array_initializer
             values.append(zero_array_initializer(member.dtype, coord))
+        elif isinstance(member.dtype, ReferenceType):
+            raise CppDiagnostic("cpp.reference-initializer-required",
+                                "a reference member needs an initializer", coord)
         else:
             # All admitted scalar/pointer members have ordinary C zero-init
             # semantics; no class conversion or user constructor is bypassed.

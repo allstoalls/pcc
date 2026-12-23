@@ -1,0 +1,888 @@
+b 0 0 
+b -1 OverflowError: unsigned byte integer is less than minimum 
+b 255 255 
+b 256 OverflowError: unsigned byte integer is greater than maximum 
+b 32767 OverflowError: unsigned byte integer is greater than maximum 
+b -32768 OverflowError: unsigned byte integer is less than minimum 
+b 32768 OverflowError: unsigned byte integer is greater than maximum 
+b 2147483647 OverflowError: unsigned byte integer is greater than maximum 
+b 2147483648 OverflowError: unsigned byte integer is greater than maximum 
+b -2147483649 OverflowError: unsigned byte integer is less than minimum 
+b 9223372036854775807 OverflowError: unsigned byte integer is greater than maximum 
+b 9223372036854775808 OverflowError: Python int too large to convert to C long 
+b -9223372036854775809 OverflowError: Python int too large to convert to C long 
+b 18446744073709551621 OverflowError: Python int too large to convert to C long 
+b True 1 
+b 'Index' 7 
+b 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+b '7' TypeError: 'str' object cannot be interpreted as an integer 
+b None TypeError: 'NoneType' object cannot be interpreted as an integer 
+B 0 0 
+B -1 255 
+B 255 255 
+B 256 0 ['integer value out of range']
+B 32767 255 ['integer value out of range']
+B -32768 0 ['integer value out of range']
+B 32768 0 ['integer value out of range']
+B 2147483647 255 ['integer value out of range']
+B 2147483648 0 ['integer value out of range']
+B -2147483649 255 ['integer value out of range']
+B 9223372036854775807 255 ['integer value out of range']
+B 9223372036854775808 0 ['integer value out of range']
+B -9223372036854775809 255 ['integer value out of range']
+B 18446744073709551621 5 ['integer value out of range']
+B True 1 
+B 'Index' 7 
+B 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+B '7' TypeError: 'str' object cannot be interpreted as an integer 
+B None TypeError: 'NoneType' object cannot be interpreted as an integer 
+h 0 0 
+h -1 -1 
+h 255 255 
+h 256 256 
+h 32767 32767 
+h -32768 -32768 
+h 32768 OverflowError: signed short integer is greater than maximum 
+h 2147483647 OverflowError: signed short integer is greater than maximum 
+h 2147483648 OverflowError: signed short integer is greater than maximum 
+h -2147483649 OverflowError: signed short integer is less than minimum 
+h 9223372036854775807 OverflowError: signed short integer is greater than maximum 
+h 9223372036854775808 OverflowError: Python int too large to convert to C long 
+h -9223372036854775809 OverflowError: Python int too large to convert to C long 
+h 18446744073709551621 OverflowError: Python int too large to convert to C long 
+h True 1 
+h 'Index' 7 
+h 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+h '7' TypeError: 'str' object cannot be interpreted as an integer 
+h None TypeError: 'NoneType' object cannot be interpreted as an integer 
+H 0 0 
+H -1 65535 
+H 255 255 
+H 256 256 
+H 32767 32767 
+H -32768 32768 
+H 32768 32768 
+H 2147483647 65535 ['integer value out of range']
+H 2147483648 0 ['integer value out of range']
+H -2147483649 65535 ['integer value out of range']
+H 9223372036854775807 65535 ['integer value out of range']
+H 9223372036854775808 0 ['integer value out of range']
+H -9223372036854775809 65535 ['integer value out of range']
+H 18446744073709551621 5 ['integer value out of range']
+H True 1 
+H 'Index' 7 
+H 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+H '7' TypeError: 'str' object cannot be interpreted as an integer 
+H None TypeError: 'NoneType' object cannot be interpreted as an integer 
+i 0 0 
+i -1 -1 
+i 255 255 
+i 256 256 
+i 32767 32767 
+i -32768 -32768 
+i 32768 32768 
+i 2147483647 2147483647 
+i 2147483648 OverflowError: signed integer is greater than maximum 
+i -2147483649 OverflowError: signed integer is less than minimum 
+i 9223372036854775807 OverflowError: signed integer is greater than maximum 
+i 9223372036854775808 OverflowError: Python int too large to convert to C long 
+i -9223372036854775809 OverflowError: Python int too large to convert to C long 
+i 18446744073709551621 OverflowError: Python int too large to convert to C long 
+i True 1 
+i 'Index' 7 
+i 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+i '7' TypeError: 'str' object cannot be interpreted as an integer 
+i None TypeError: 'NoneType' object cannot be interpreted as an integer 
+I 0 0 
+I -1 4294967295 
+I 255 255 
+I 256 256 
+I 32767 32767 
+I -32768 4294934528 
+I 32768 32768 
+I 2147483647 2147483647 
+I 2147483648 2147483648 
+I -2147483649 2147483647 ['integer value out of range']
+I 9223372036854775807 4294967295 ['integer value out of range']
+I 9223372036854775808 0 ['integer value out of range']
+I -9223372036854775809 4294967295 ['integer value out of range']
+I 18446744073709551621 5 ['integer value out of range']
+I True 1 
+I 'Index' 7 
+I 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+I '7' TypeError: 'str' object cannot be interpreted as an integer 
+I None TypeError: 'NoneType' object cannot be interpreted as an integer 
+l 0 0 
+l -1 -1 
+l 255 255 
+l 256 256 
+l 32767 32767 
+l -32768 -32768 
+l 32768 32768 
+l 2147483647 2147483647 
+l 2147483648 2147483648 
+l -2147483649 -2147483649 
+l 9223372036854775807 9223372036854775807 
+l 9223372036854775808 OverflowError: Python int too large to convert to C long 
+l -9223372036854775809 OverflowError: Python int too large to convert to C long 
+l 18446744073709551621 OverflowError: Python int too large to convert to C long 
+l True 1 
+l 'Index' 7 
+l 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+l '7' TypeError: 'str' object cannot be interpreted as an integer 
+l None TypeError: 'NoneType' object cannot be interpreted as an integer 
+k 0 0 
+k -1 18446744073709551615 
+k 255 255 
+k 256 256 
+k 32767 32767 
+k -32768 18446744073709518848 
+k 32768 32768 
+k 2147483647 2147483647 
+k 2147483648 2147483648 
+k -2147483649 18446744071562067967 
+k 9223372036854775807 9223372036854775807 
+k 9223372036854775808 9223372036854775808 
+k -9223372036854775809 9223372036854775807 ['integer value out of range']
+k 18446744073709551621 5 ['integer value out of range']
+k True 1 
+k 'Index' 7 
+k 1.5 TypeError: argument 1 must be int, not float 
+k '7' TypeError: argument 1 must be int, not str 
+k None TypeError: argument 1 must be int, not None 
+L 0 0 
+L -1 -1 
+L 255 255 
+L 256 256 
+L 32767 32767 
+L -32768 -32768 
+L 32768 32768 
+L 2147483647 2147483647 
+L 2147483648 2147483648 
+L -2147483649 -2147483649 
+L 9223372036854775807 9223372036854775807 
+L 9223372036854775808 OverflowError: int too big to convert 
+L -9223372036854775809 OverflowError: int too big to convert 
+L 18446744073709551621 OverflowError: int too big to convert 
+L True 1 
+L 'Index' 7 
+L 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+L '7' TypeError: 'str' object cannot be interpreted as an integer 
+L None TypeError: 'NoneType' object cannot be interpreted as an integer 
+K 0 0 
+K -1 18446744073709551615 
+K 255 255 
+K 256 256 
+K 32767 32767 
+K -32768 18446744073709518848 
+K 32768 32768 
+K 2147483647 2147483647 
+K 2147483648 2147483648 
+K -2147483649 18446744071562067967 
+K 9223372036854775807 9223372036854775807 
+K 9223372036854775808 9223372036854775808 
+K -9223372036854775809 9223372036854775807 ['integer value out of range']
+K 18446744073709551621 5 ['integer value out of range']
+K True 1 
+K 'Index' 7 
+K 1.5 TypeError: argument 1 must be int, not float 
+K '7' TypeError: argument 1 must be int, not str 
+K None TypeError: argument 1 must be int, not None 
+n 0 0 
+n -1 -1 
+n 255 255 
+n 256 256 
+n 32767 32767 
+n -32768 -32768 
+n 32768 32768 
+n 2147483647 2147483647 
+n 2147483648 2147483648 
+n -2147483649 -2147483649 
+n 9223372036854775807 9223372036854775807 
+n 9223372036854775808 OverflowError: Python int too large to convert to C ssize_t 
+n -9223372036854775809 OverflowError: Python int too large to convert to C ssize_t 
+n 18446744073709551621 OverflowError: Python int too large to convert to C ssize_t 
+n True 1 
+n 'Index' 7 
+n 1.5 TypeError: 'float' object cannot be interpreted as an integer 
+n '7' TypeError: 'str' object cannot be interpreted as an integer 
+n None TypeError: 'NoneType' object cannot be interpreted as an integer 
+f 1 1.0 
+f 0.1 0.10000000149011612 
+f 1180591620717411303424 1.1805916207174113e+21 
+f (1+2j) TypeError: must be real number, not complex 
+f 'Float' 2.5 
+f 'Index' 7.0 
+f 'x' TypeError: must be real number, not str 
+f None TypeError: must be real number, not NoneType 
+d 1 1.0 
+d 0.1 0.1 
+d 1180591620717411303424 1.1805916207174113e+21 
+d (1+2j) TypeError: must be real number, not complex 
+d 'Float' 2.5 
+d 'Index' 7.0 
+d 'x' TypeError: must be real number, not str 
+d None TypeError: must be real number, not NoneType 
+D 1 (1+0j) 
+D 0.1 (0.1+0j) 
+D 1180591620717411303424 (1.1805916207174113e+21+0j) 
+D (1+2j) (1+2j) 
+D 'Float' (2.5+0j) 
+D 'Index' (7+0j) 
+D 'x' TypeError: must be real number, not str 
+D None TypeError: must be real number, not NoneType 
+c '' TypeError: argument 1 must be a byte string of length 1, not str 
+c 'abc' TypeError: argument 1 must be a byte string of length 1, not str 
+c 'hé' TypeError: argument 1 must be a byte string of length 1, not str 
+c 'a\x00b' TypeError: argument 1 must be a byte string of length 1, not str 
+c 'sub' TypeError: argument 1 must be a byte string of length 1, not Text 
+c b'' TypeError: argument 1 must be a byte string of length 1, not a bytes object of length 0 
+c b'abc' TypeError: argument 1 must be a byte string of length 1, not a bytes object of length 3 
+c b'a\x00b' TypeError: argument 1 must be a byte string of length 1, not a bytes object of length 3 
+c bytearray(b'ba') TypeError: argument 1 must be a byte string of length 1, not a bytearray object of length 2 
+c memoryview TypeError: argument 1 must be a byte string of length 1, not memoryview 
+c memoryview TypeError: argument 1 must be a byte string of length 1, not memoryview 
+c None TypeError: argument 1 must be a byte string of length 1, not None 
+c 5 TypeError: argument 1 must be a byte string of length 1, not int 
+c ['l'] TypeError: argument 1 must be a byte string of length 1, not list 
+c 'x' TypeError: argument 1 must be a byte string of length 1, not str 
+c b'y' 121 
+c bytearray(b'z') 122 
+C '' TypeError: argument 1 must be a unicode character, not a string of length 0 
+C 'abc' TypeError: argument 1 must be a unicode character, not a string of length 3 
+C 'hé' TypeError: argument 1 must be a unicode character, not a string of length 2 
+C 'a\x00b' TypeError: argument 1 must be a unicode character, not a string of length 3 
+C 'sub' TypeError: argument 1 must be a unicode character, not a string of length 3 
+C b'' TypeError: argument 1 must be a unicode character, not bytes 
+C b'abc' TypeError: argument 1 must be a unicode character, not bytes 
+C b'a\x00b' TypeError: argument 1 must be a unicode character, not bytes 
+C bytearray(b'ba') TypeError: argument 1 must be a unicode character, not bytearray 
+C memoryview TypeError: argument 1 must be a unicode character, not memoryview 
+C memoryview TypeError: argument 1 must be a unicode character, not memoryview 
+C None TypeError: argument 1 must be a unicode character, not None 
+C 5 TypeError: argument 1 must be a unicode character, not int 
+C ['l'] TypeError: argument 1 must be a unicode character, not list 
+C 'x' 120 
+C b'y' TypeError: argument 1 must be a unicode character, not bytes 
+C bytearray(b'z') TypeError: argument 1 must be a unicode character, not bytearray 
+p '' 0 
+p 'abc' 1 
+p 'hé' 1 
+p 'a\x00b' 1 
+p 'sub' 1 
+p b'' 0 
+p b'abc' 1 
+p b'a\x00b' 1 
+p bytearray(b'ba') 1 
+p memoryview 1 
+p memoryview 1 
+p None 0 
+p 5 1 
+p ['l'] 1 
+p 'x' 1 
+p b'y' 1 
+p bytearray(b'z') 1 
+U '' '' 
+U 'abc' 'abc' 
+U 'hé' 'hé' 
+U 'a\x00b' 'a\x00b' 
+U 'sub' 'sub' 
+U b'' TypeError: argument 1 must be str, not bytes 
+U b'abc' TypeError: argument 1 must be str, not bytes 
+U b'a\x00b' TypeError: argument 1 must be str, not bytes 
+U bytearray(b'ba') TypeError: argument 1 must be str, not bytearray 
+U memoryview TypeError: argument 1 must be str, not memoryview 
+U memoryview TypeError: argument 1 must be str, not memoryview 
+U None TypeError: argument 1 must be str, not None 
+U 5 TypeError: argument 1 must be str, not int 
+U ['l'] TypeError: argument 1 must be str, not list 
+U 'x' 'x' 
+U b'y' TypeError: argument 1 must be str, not bytes 
+U bytearray(b'z') TypeError: argument 1 must be str, not bytearray 
+S '' TypeError: argument 1 must be bytes, not str 
+S 'abc' TypeError: argument 1 must be bytes, not str 
+S 'hé' TypeError: argument 1 must be bytes, not str 
+S 'a\x00b' TypeError: argument 1 must be bytes, not str 
+S 'sub' TypeError: argument 1 must be bytes, not Text 
+S b'' b'' 
+S b'abc' b'abc' 
+S b'a\x00b' b'a\x00b' 
+S bytearray(b'ba') TypeError: argument 1 must be bytes, not bytearray 
+S memoryview TypeError: argument 1 must be bytes, not memoryview 
+S memoryview TypeError: argument 1 must be bytes, not memoryview 
+S None TypeError: argument 1 must be bytes, not None 
+S 5 TypeError: argument 1 must be bytes, not int 
+S ['l'] TypeError: argument 1 must be bytes, not list 
+S 'x' TypeError: argument 1 must be bytes, not str 
+S b'y' b'y' 
+S bytearray(b'z') TypeError: argument 1 must be bytes, not bytearray 
+Y '' TypeError: argument 1 must be bytearray, not str 
+Y 'abc' TypeError: argument 1 must be bytearray, not str 
+Y 'hé' TypeError: argument 1 must be bytearray, not str 
+Y 'a\x00b' TypeError: argument 1 must be bytearray, not str 
+Y 'sub' TypeError: argument 1 must be bytearray, not Text 
+Y b'' TypeError: argument 1 must be bytearray, not bytes 
+Y b'abc' TypeError: argument 1 must be bytearray, not bytes 
+Y b'a\x00b' TypeError: argument 1 must be bytearray, not bytes 
+Y bytearray(b'ba') bytearray(b'ba') 
+Y memoryview TypeError: argument 1 must be bytearray, not memoryview 
+Y memoryview TypeError: argument 1 must be bytearray, not memoryview 
+Y None TypeError: argument 1 must be bytearray, not None 
+Y 5 TypeError: argument 1 must be bytearray, not int 
+Y ['l'] TypeError: argument 1 must be bytearray, not list 
+Y 'x' TypeError: argument 1 must be bytearray, not str 
+Y b'y' TypeError: argument 1 must be bytearray, not bytes 
+Y bytearray(b'z') bytearray(b'z') 
+O '' '' 
+O 'abc' 'abc' 
+O 'hé' 'hé' 
+O 'a\x00b' 'a\x00b' 
+O 'sub' 'sub' 
+O b'' b'' 
+O b'abc' b'abc' 
+O b'a\x00b' b'a\x00b' 
+O bytearray(b'ba') bytearray(b'ba') 
+O None None 
+O 5 5 
+O ['l'] ['l'] 
+O 'x' 'x' 
+O b'y' b'y' 
+O bytearray(b'z') bytearray(b'z') 
+O! '' TypeError: argument 1 must be dict, not str 
+O! 'abc' TypeError: argument 1 must be dict, not str 
+O! 'hé' TypeError: argument 1 must be dict, not str 
+O! 'a\x00b' TypeError: argument 1 must be dict, not str 
+O! 'sub' TypeError: argument 1 must be dict, not Text 
+O! b'' TypeError: argument 1 must be dict, not bytes 
+O! b'abc' TypeError: argument 1 must be dict, not bytes 
+O! b'a\x00b' TypeError: argument 1 must be dict, not bytes 
+O! bytearray(b'ba') TypeError: argument 1 must be dict, not bytearray 
+O! memoryview TypeError: argument 1 must be dict, not memoryview 
+O! memoryview TypeError: argument 1 must be dict, not memoryview 
+O! None TypeError: argument 1 must be dict, not None 
+O! 5 TypeError: argument 1 must be dict, not int 
+O! ['l'] TypeError: argument 1 must be dict, not list 
+O! 'x' TypeError: argument 1 must be dict, not str 
+O! b'y' TypeError: argument 1 must be dict, not bytes 
+O! bytearray(b'z') TypeError: argument 1 must be dict, not bytearray 
+s '' b'' 
+s 'abc' b'abc' 
+s 'hé' b'h\xc3\xa9' 
+s 'a\x00b' ValueError: embedded null character 
+s 'sub' b'sub' 
+s b'' TypeError: argument 1 must be str, not bytes 
+s b'abc' TypeError: argument 1 must be str, not bytes 
+s b'a\x00b' TypeError: argument 1 must be str, not bytes 
+s bytearray(b'ba') TypeError: argument 1 must be str, not bytearray 
+s memoryview TypeError: argument 1 must be str, not memoryview 
+s memoryview TypeError: argument 1 must be str, not memoryview 
+s None TypeError: argument 1 must be str, not None 
+s 5 TypeError: argument 1 must be str, not int 
+s ['l'] TypeError: argument 1 must be str, not list 
+s 'x' b'x' 
+s b'y' TypeError: argument 1 must be str, not bytes 
+s bytearray(b'z') TypeError: argument 1 must be str, not bytearray 
+z '' b'' 
+z 'abc' b'abc' 
+z 'hé' b'h\xc3\xa9' 
+z 'a\x00b' ValueError: embedded null character 
+z 'sub' b'sub' 
+z b'' TypeError: argument 1 must be str or None, not bytes 
+z b'abc' TypeError: argument 1 must be str or None, not bytes 
+z b'a\x00b' TypeError: argument 1 must be str or None, not bytes 
+z bytearray(b'ba') TypeError: argument 1 must be str or None, not bytearray 
+z memoryview TypeError: argument 1 must be str or None, not memoryview 
+z memoryview TypeError: argument 1 must be str or None, not memoryview 
+z None None 
+z 5 TypeError: argument 1 must be str or None, not int 
+z ['l'] TypeError: argument 1 must be str or None, not list 
+z 'x' b'x' 
+z b'y' TypeError: argument 1 must be str or None, not bytes 
+z bytearray(b'z') TypeError: argument 1 must be str or None, not bytearray 
+y '' TypeError: a bytes-like object is required, not 'str' 
+y 'abc' TypeError: a bytes-like object is required, not 'str' 
+y 'hé' TypeError: a bytes-like object is required, not 'str' 
+y 'a\x00b' TypeError: a bytes-like object is required, not 'str' 
+y 'sub' TypeError: a bytes-like object is required, not 'Text' 
+y b'' b'' 
+y b'abc' b'abc' 
+y b'a\x00b' ValueError: embedded null byte 
+y bytearray(b'ba') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+y memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+y memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+y None TypeError: a bytes-like object is required, not 'NoneType' 
+y 5 TypeError: a bytes-like object is required, not 'int' 
+y ['l'] TypeError: a bytes-like object is required, not 'list' 
+y 'x' TypeError: a bytes-like object is required, not 'str' 
+y b'y' b'y' 
+y bytearray(b'z') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+s# '' b'' 
+s# 'abc' b'abc' 
+s# 'hé' b'h\xc3\xa9' 
+s# 'a\x00b' b'a\x00b' 
+s# 'sub' b'sub' 
+s# b'' b'' 
+s# b'abc' b'abc' 
+s# b'a\x00b' b'a\x00b' 
+s# bytearray(b'ba') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+s# memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+s# memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+s# None TypeError: a bytes-like object is required, not 'NoneType' 
+s# 5 TypeError: a bytes-like object is required, not 'int' 
+s# ['l'] TypeError: a bytes-like object is required, not 'list' 
+s# 'x' b'x' 
+s# b'y' b'y' 
+s# bytearray(b'z') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+z# '' b'' 
+z# 'abc' b'abc' 
+z# 'hé' b'h\xc3\xa9' 
+z# 'a\x00b' b'a\x00b' 
+z# 'sub' b'sub' 
+z# b'' b'' 
+z# b'abc' b'abc' 
+z# b'a\x00b' b'a\x00b' 
+z# bytearray(b'ba') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+z# memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+z# memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+z# None (None, 0) 
+z# 5 TypeError: a bytes-like object is required, not 'int' 
+z# ['l'] TypeError: a bytes-like object is required, not 'list' 
+z# 'x' b'x' 
+z# b'y' b'y' 
+z# bytearray(b'z') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+y# '' TypeError: a bytes-like object is required, not 'str' 
+y# 'abc' TypeError: a bytes-like object is required, not 'str' 
+y# 'hé' TypeError: a bytes-like object is required, not 'str' 
+y# 'a\x00b' TypeError: a bytes-like object is required, not 'str' 
+y# 'sub' TypeError: a bytes-like object is required, not 'Text' 
+y# b'' b'' 
+y# b'abc' b'abc' 
+y# b'a\x00b' b'a\x00b' 
+y# bytearray(b'ba') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+y# memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+y# memoryview TypeError: argument 1 must be read-only bytes-like object, not memoryview 
+y# None TypeError: a bytes-like object is required, not 'NoneType' 
+y# 5 TypeError: a bytes-like object is required, not 'int' 
+y# ['l'] TypeError: a bytes-like object is required, not 'list' 
+y# 'x' TypeError: a bytes-like object is required, not 'str' 
+y# b'y' b'y' 
+y# bytearray(b'z') TypeError: argument 1 must be read-only bytes-like object, not bytearray 
+s* '' (b'', 1, 1) 
+s* 'abc' (b'abc', 1, 1) 
+s* 'hé' (b'h\xc3\xa9', 1, 1) 
+s* 'a\x00b' (b'a\x00b', 1, 1) 
+s* 'sub' (b'sub', 1, 1) 
+s* b'' (b'', 1, 1) 
+s* b'abc' (b'abc', 1, 1) 
+s* b'a\x00b' (b'a\x00b', 1, 1) 
+s* bytearray(b'ba') (b'ba', 1, 0) 
+s* memoryview (b'view', 1, 1) 
+s* memoryview (b'wv', 1, 0) 
+s* None TypeError: a bytes-like object is required, not 'NoneType' 
+s* 5 TypeError: a bytes-like object is required, not 'int' 
+s* ['l'] TypeError: a bytes-like object is required, not 'list' 
+s* 'x' (b'x', 1, 1) 
+s* b'y' (b'y', 1, 1) 
+s* bytearray(b'z') (b'z', 1, 0) 
+z* '' (b'', 1, 1) 
+z* 'abc' (b'abc', 1, 1) 
+z* 'hé' (b'h\xc3\xa9', 1, 1) 
+z* 'a\x00b' (b'a\x00b', 1, 1) 
+z* 'sub' (b'sub', 1, 1) 
+z* b'' (b'', 1, 1) 
+z* b'abc' (b'abc', 1, 1) 
+z* b'a\x00b' (b'a\x00b', 1, 1) 
+z* bytearray(b'ba') (b'ba', 1, 0) 
+z* memoryview (b'view', 1, 1) 
+z* memoryview (b'wv', 1, 0) 
+z* None (None, 1, 1) 
+z* 5 TypeError: a bytes-like object is required, not 'int' 
+z* ['l'] TypeError: a bytes-like object is required, not 'list' 
+z* 'x' (b'x', 1, 1) 
+z* b'y' (b'y', 1, 1) 
+z* bytearray(b'z') (b'z', 1, 0) 
+y* '' TypeError: a bytes-like object is required, not 'str' 
+y* 'abc' TypeError: a bytes-like object is required, not 'str' 
+y* 'hé' TypeError: a bytes-like object is required, not 'str' 
+y* 'a\x00b' TypeError: a bytes-like object is required, not 'str' 
+y* 'sub' TypeError: a bytes-like object is required, not 'Text' 
+y* b'' (b'', 1, 1) 
+y* b'abc' (b'abc', 1, 1) 
+y* b'a\x00b' (b'a\x00b', 1, 1) 
+y* bytearray(b'ba') (b'ba', 1, 0) 
+y* memoryview (b'view', 1, 1) 
+y* memoryview (b'wv', 1, 0) 
+y* None TypeError: a bytes-like object is required, not 'NoneType' 
+y* 5 TypeError: a bytes-like object is required, not 'int' 
+y* ['l'] TypeError: a bytes-like object is required, not 'list' 
+y* 'x' TypeError: a bytes-like object is required, not 'str' 
+y* b'y' (b'y', 1, 1) 
+y* bytearray(b'z') (b'z', 1, 0) 
+w* '' TypeError: argument 1 must be read-write bytes-like object, not str 
+w* 'abc' TypeError: argument 1 must be read-write bytes-like object, not str 
+w* 'hé' TypeError: argument 1 must be read-write bytes-like object, not str 
+w* 'a\x00b' TypeError: argument 1 must be read-write bytes-like object, not str 
+w* 'sub' TypeError: argument 1 must be read-write bytes-like object, not Text 
+w* b'' TypeError: argument 1 must be read-write bytes-like object, not bytes 
+w* b'abc' TypeError: argument 1 must be read-write bytes-like object, not bytes 
+w* b'a\x00b' TypeError: argument 1 must be read-write bytes-like object, not bytes 
+w* bytearray(b'ba') (b'ba', 1, 0) 
+w* memoryview TypeError: argument 1 must be read-write bytes-like object, not memoryview 
+w* memoryview (b'wv', 1, 0) 
+w* None TypeError: argument 1 must be read-write bytes-like object, not None 
+w* 5 TypeError: argument 1 must be read-write bytes-like object, not int 
+w* ['l'] TypeError: argument 1 must be read-write bytes-like object, not list 
+w* 'x' TypeError: argument 1 must be read-write bytes-like object, not str 
+w* b'y' TypeError: argument 1 must be read-write bytes-like object, not bytes 
+w* bytearray(b'z') (b'z', 1, 0) 
+es '' b'' 
+es 'abc' b'abc' 
+es 'hé' b'h\xe9' 
+es 'a\x00b' TypeError: argument 1 must be encoded string without null bytes, not str 
+es 'sub' b'sub' 
+es b'' TypeError: argument 1 must be str, not bytes 
+es b'abc' TypeError: argument 1 must be str, not bytes 
+es b'a\x00b' TypeError: argument 1 must be str, not bytes 
+es bytearray(b'ba') TypeError: argument 1 must be str, not bytearray 
+es memoryview TypeError: argument 1 must be str, not memoryview 
+es memoryview TypeError: argument 1 must be str, not memoryview 
+es None TypeError: argument 1 must be str, not None 
+es 5 TypeError: argument 1 must be str, not int 
+es ['l'] TypeError: argument 1 must be str, not list 
+es 'x' b'x' 
+es b'y' TypeError: argument 1 must be str, not bytes 
+es bytearray(b'z') TypeError: argument 1 must be str, not bytearray 
+et '' b'' 
+et 'abc' b'abc' 
+et 'hé' b'h\xe9' 
+et 'a\x00b' TypeError: argument 1 must be encoded string without null bytes, not str 
+et 'sub' b'sub' 
+et b'' b'' 
+et b'abc' b'abc' 
+et b'a\x00b' TypeError: argument 1 must be encoded string without null bytes, not bytes 
+et bytearray(b'ba') b'ba' 
+et memoryview TypeError: argument 1 must be str, bytes or bytearray, not memoryview 
+et memoryview TypeError: argument 1 must be str, bytes or bytearray, not memoryview 
+et None TypeError: argument 1 must be str, bytes or bytearray, not None 
+et 5 TypeError: argument 1 must be str, bytes or bytearray, not int 
+et ['l'] TypeError: argument 1 must be str, bytes or bytearray, not list 
+et 'x' b'x' 
+et b'y' b'y' 
+et bytearray(b'z') b'z' 
+es# '' b'' 
+es# 'abc' b'abc' 
+es# 'hé' b'h\xc3\xa9' 
+es# 'a\x00b' b'a\x00b' 
+es# 'sub' b'sub' 
+es# b'' TypeError: argument 1 must be str, not bytes 
+es# b'abc' TypeError: argument 1 must be str, not bytes 
+es# b'a\x00b' TypeError: argument 1 must be str, not bytes 
+es# bytearray(b'ba') TypeError: argument 1 must be str, not bytearray 
+es# memoryview TypeError: argument 1 must be str, not memoryview 
+es# memoryview TypeError: argument 1 must be str, not memoryview 
+es# None TypeError: argument 1 must be str, not None 
+es# 5 TypeError: argument 1 must be str, not int 
+es# ['l'] TypeError: argument 1 must be str, not list 
+es# 'x' b'x' 
+es# b'y' TypeError: argument 1 must be str, not bytes 
+es# bytearray(b'z') TypeError: argument 1 must be str, not bytearray 
+et# '' b'' 
+et# 'abc' b'abc' 
+et# 'hé' b'h\xc3\xa9' 
+et# 'a\x00b' b'a\x00b' 
+et# 'sub' b'sub' 
+et# b'' b'' 
+et# b'abc' b'abc' 
+et# b'a\x00b' b'a\x00b' 
+et# bytearray(b'ba') b'ba' 
+et# memoryview TypeError: argument 1 must be str, bytes or bytearray, not memoryview 
+et# memoryview TypeError: argument 1 must be str, bytes or bytearray, not memoryview 
+et# None TypeError: argument 1 must be str, bytes or bytearray, not None 
+et# 5 TypeError: argument 1 must be str, bytes or bytearray, not int 
+et# ['l'] TypeError: argument 1 must be str, bytes or bytearray, not list 
+et# 'x' b'x' 
+et# b'y' b'y' 
+et# bytearray(b'z') b'z' 
+O! dict {1: 2} 
+O& 4 4 
+O& 3 SystemError: argument 1 (unspecified) 
+O& 200 200 
+O& 'x' TypeError: 'str' object cannot be interpreted as an integer 
+cleanup (0, 1, 200) 
+cleanup (0, 0, 4) 
+cleanup (1, 0, 500) 
+count TypeError: function takes exactly 1 argument (0 given) 
+count TypeError: function takes exactly 1 argument (2 given) 
+shape [1, 2, Ellipsis, Ellipsis, Ellipsis, Ellipsis] 
+shape [1, Ellipsis, Ellipsis, Ellipsis, Ellipsis, Ellipsis] 
+shape TypeError: named() takes at least 1 argument (0 given) 
+shape TypeError: named() takes at most 3 arguments (4 given) 
+shape TypeError: custom message 
+shape [1, 2, 3, Ellipsis, Ellipsis, Ellipsis] 
+shape [1, 2, 3, Ellipsis, Ellipsis, Ellipsis] ['argument must be 2-item tuple, not list']
+shape TypeError: nested() argument 1 must be tuple of length 2, not 1 
+shape TypeError: nested() argument 1 must be 2-item tuple, not int 
+shape TypeError: nested() argument 1 must be 2-item tuple, not str 
+shape TypeError: nested() argument 1 must be tuple of length 2, not 1 ['argument must be 2-item tuple, not list']
+shape [1, 2, 3, 'four', Ellipsis, Ellipsis] 
+shape TypeError: deep() argument 2, item 1, item 1 must be str, not int 
+shape TypeError: sorry 
+shape [Ellipsis, Ellipsis, Ellipsis, Ellipsis, Ellipsis, Ellipsis] 
+shape TypeError: empty() takes exactly 0 arguments (1 given) 
+shape SystemError: new style getargs format but argument is not a tuple 
+shape SystemError: argument 2 (impossible<bad format char>) 
+mixed (1, 2, 'x', 0.5, -2) 
+mixed (1, 2, 'x', 4.0, -2) 
+mixed (1, 2, 'x', 4.25, 9) 
+mixed TypeError: mixed() argument 2, item 1 must be str, not int 
+mixed TypeError: must be real number, not str 
+mixed (1, 2, 'x', 0.5, -2) ['argument must be 2-item tuple, not list']
+single 5 
+single TypeError: 'str' object cannot be interpreted as an integer 
+single 102 
+single TypeError: two ints please 
+keywords 0 () None TypeError: f() missing required argument 'a' (pos 1) 
+keywords 0 (1,) None TypeError: f() missing required argument 'b' (pos 2) 
+keywords 0 (1, 2) None TypeError: f() missing required argument 'c' (pos 3) 
+keywords 0 (1, 2, 3) None [1, 2, 3, Ellipsis, 0] 
+keywords 0 (1, 2, 3, 4) None TypeError: f() takes at most 3 arguments (4 given) 
+keywords 0 () {'a': 1} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 0 () {'b': 2} TypeError: f() missing required argument 'a' (pos 1) 
+keywords 0 (1,) {'b': 2} TypeError: f() missing required argument 'c' (pos 3) 
+keywords 0 (1,) {'c': 3} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 0 (1,) {'b': 2, 'c': 3} [1, 2, 3, Ellipsis, 0] 
+keywords 0 (1,) {'a': 1} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 0 (1, 2) {'b': 2} TypeError: f() missing required argument 'c' (pos 3) 
+keywords 0 (1, 2) {'a': 2} TypeError: f() missing required argument 'c' (pos 3) 
+keywords 0 (1,) {'zz': 2} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 0 (1, 2) {'zz': 2} TypeError: f() missing required argument 'c' (pos 3) 
+keywords 0 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: f() takes at most 3 keyword arguments (4 given) 
+keywords 0 (1,) {5: 2} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 0 (1, [2], 3) None [1, [2], 3, Ellipsis, 0] 
+keywords 0 (1,) {'b': [2], 'c': 3} [1, [2], 3, Ellipsis, 0] 
+keywords 0 (1,) {'b': [2], 'c': 'x'} [1, [2], 'x', Ellipsis, 0] 
+keywords 0 (1, (2, 3)) None TypeError: f() missing required argument 'c' (pos 3) 
+keywords 0 (1, (2, 3)) {'c': 4} [1, (2, 3), 4, Ellipsis, 0] 
+keywords 0 (1, (2,)) {} TypeError: f() missing required argument 'c' (pos 3) 
+keywords 1 () None TypeError: f() missing required argument 'a' (pos 1) 
+keywords 1 (1,) None [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 1 (1, 2) None [1, 2, Ellipsis, Ellipsis, 0] 
+keywords 1 (1, 2, 3) None [1, 2, 3, Ellipsis, 0] 
+keywords 1 (1, 2, 3, 4) None TypeError: f() takes at most 3 arguments (4 given) 
+keywords 1 () {'a': 1} [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 1 () {'b': 2} TypeError: f() missing required argument 'a' (pos 1) 
+keywords 1 (1,) {'b': 2} [1, 2, Ellipsis, Ellipsis, 0] 
+keywords 1 (1,) {'c': 3} [1, Ellipsis, 3, Ellipsis, 0] 
+keywords 1 (1,) {'b': 2, 'c': 3} [1, 2, 3, Ellipsis, 0] 
+keywords 1 (1,) {'a': 1} TypeError: argument for f() given by name ('a') and position (1) 
+keywords 1 (1, 2) {'b': 2} TypeError: argument for f() given by name ('b') and position (2) 
+keywords 1 (1, 2) {'a': 2} TypeError: argument for f() given by name ('a') and position (1) 
+keywords 1 (1,) {'zz': 2} TypeError: f() got an unexpected keyword argument 'zz' 
+keywords 1 (1, 2) {'zz': 2} TypeError: f() got an unexpected keyword argument 'zz' 
+keywords 1 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: f() takes at most 3 keyword arguments (4 given) 
+keywords 1 (1,) {5: 2} TypeError: keywords must be strings 
+keywords 1 (1, [2], 3) None [1, [2], 3, Ellipsis, 0] 
+keywords 1 (1,) {'b': [2], 'c': 3} [1, [2], 3, Ellipsis, 0] 
+keywords 1 (1,) {'b': [2], 'c': 'x'} [1, [2], 'x', Ellipsis, 0] 
+keywords 1 (1, (2, 3)) None [1, (2, 3), Ellipsis, Ellipsis, 0] 
+keywords 1 (1, (2, 3)) {'c': 4} [1, (2, 3), 4, Ellipsis, 0] 
+keywords 1 (1, (2,)) {} [1, (2,), Ellipsis, Ellipsis, 0] 
+keywords 2 () None TypeError: f() missing required argument 'a' (pos 1) 
+keywords 2 (1,) None TypeError: f() missing required argument 'b' (pos 2) 
+keywords 2 (1, 2) None TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 2 (1, 2, 3) None TypeError: f() takes exactly 1 positional argument (3 given) 
+keywords 2 (1, 2, 3, 4) None TypeError: f() takes at most 3 arguments (4 given) 
+keywords 2 () {'a': 1} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 2 () {'b': 2} TypeError: f() missing required argument 'a' (pos 1) 
+keywords 2 (1,) {'b': 2} TypeError: f() missing required argument 'c' (pos 3) 
+keywords 2 (1,) {'c': 3} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 2 (1,) {'b': 2, 'c': 3} [1, 2, 3, Ellipsis, 0] 
+keywords 2 (1,) {'a': 1} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 2 (1, 2) {'b': 2} TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 2 (1, 2) {'a': 2} TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 2 (1,) {'zz': 2} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 2 (1, 2) {'zz': 2} TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 2 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: f() takes at most 3 keyword arguments (4 given) 
+keywords 2 (1,) {5: 2} TypeError: f() missing required argument 'b' (pos 2) 
+keywords 2 (1, [2], 3) None TypeError: f() takes exactly 1 positional argument (3 given) 
+keywords 2 (1,) {'b': [2], 'c': 3} [1, [2], 3, Ellipsis, 0] 
+keywords 2 (1,) {'b': [2], 'c': 'x'} [1, [2], 'x', Ellipsis, 0] 
+keywords 2 (1, (2, 3)) None TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 2 (1, (2, 3)) {'c': 4} TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 2 (1, (2,)) {} TypeError: f() takes exactly 1 positional argument (2 given) 
+keywords 3 () None TypeError: f() missing required argument 'a' (pos 1) 
+keywords 3 (1,) None [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 3 (1, 2) None TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 3 (1, 2, 3) None TypeError: f() takes at most 1 positional argument (3 given) 
+keywords 3 (1, 2, 3, 4) None TypeError: f() takes at most 3 arguments (4 given) 
+keywords 3 () {'a': 1} [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 3 () {'b': 2} TypeError: f() missing required argument 'a' (pos 1) 
+keywords 3 (1,) {'b': 2} [1, 2, Ellipsis, Ellipsis, 0] 
+keywords 3 (1,) {'c': 3} [1, Ellipsis, 3, Ellipsis, 0] 
+keywords 3 (1,) {'b': 2, 'c': 3} [1, 2, 3, Ellipsis, 0] 
+keywords 3 (1,) {'a': 1} TypeError: argument for f() given by name ('a') and position (1) 
+keywords 3 (1, 2) {'b': 2} TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 3 (1, 2) {'a': 2} TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 3 (1,) {'zz': 2} TypeError: f() got an unexpected keyword argument 'zz' 
+keywords 3 (1, 2) {'zz': 2} TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 3 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: f() takes at most 3 keyword arguments (4 given) 
+keywords 3 (1,) {5: 2} TypeError: keywords must be strings 
+keywords 3 (1, [2], 3) None TypeError: f() takes at most 1 positional argument (3 given) 
+keywords 3 (1,) {'b': [2], 'c': 3} [1, [2], 3, Ellipsis, 0] 
+keywords 3 (1,) {'b': [2], 'c': 'x'} [1, [2], 'x', Ellipsis, 0] 
+keywords 3 (1, (2, 3)) None TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 3 (1, (2, 3)) {'c': 4} TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 3 (1, (2,)) {} TypeError: f() takes at most 1 positional argument (2 given) 
+keywords 4 () None TypeError: g() takes at least 2 positional arguments (0 given) 
+keywords 4 (1,) None TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1, 2) None [1, 2, Ellipsis, Ellipsis, 0] 
+keywords 4 (1, 2, 3) None [1, 2, 3, Ellipsis, 0] 
+keywords 4 (1, 2, 3, 4) None TypeError: g() takes at most 3 arguments (4 given) 
+keywords 4 () {'a': 1} TypeError: g() takes at least 2 positional arguments (0 given) 
+keywords 4 () {'b': 2} TypeError: g() takes at least 2 positional arguments (0 given) 
+keywords 4 (1,) {'b': 2} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1,) {'c': 3} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1,) {'b': 2, 'c': 3} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1,) {'a': 1} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1, 2) {'b': 2} TypeError: g() got an unexpected keyword argument 'b' 
+keywords 4 (1, 2) {'a': 2} TypeError: g() got an unexpected keyword argument 'a' 
+keywords 4 (1,) {'zz': 2} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1, 2) {'zz': 2} TypeError: g() got an unexpected keyword argument 'zz' 
+keywords 4 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: g() takes at most 3 keyword arguments (4 given) 
+keywords 4 (1,) {5: 2} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1, [2], 3) None [1, [2], 3, Ellipsis, 0] 
+keywords 4 (1,) {'b': [2], 'c': 3} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1,) {'b': [2], 'c': 'x'} TypeError: g() takes at least 2 positional arguments (1 given) 
+keywords 4 (1, (2, 3)) None [1, (2, 3), Ellipsis, Ellipsis, 0] 
+keywords 4 (1, (2, 3)) {'c': 4} [1, (2, 3), 4, Ellipsis, 0] 
+keywords 4 (1, (2,)) {} [1, (2,), Ellipsis, Ellipsis, 0] 
+keywords 5 () None TypeError: g() takes at least 1 positional argument (0 given) 
+keywords 5 (1,) None [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 5 (1, 2) None [1, 2, Ellipsis, Ellipsis, 0] 
+keywords 5 (1, 2, 3) None [1, 2, 3, Ellipsis, 0] 
+keywords 5 (1, 2, 3, 4) None TypeError: g() takes at most 3 arguments (4 given) 
+keywords 5 () {'a': 1} TypeError: g() takes at least 1 positional argument (0 given) 
+keywords 5 () {'b': 2} TypeError: g() takes at least 1 positional argument (0 given) 
+keywords 5 (1,) {'b': 2} TypeError: g() got an unexpected keyword argument 'b' 
+keywords 5 (1,) {'c': 3} [1, Ellipsis, 3, Ellipsis, 0] 
+keywords 5 (1,) {'b': 2, 'c': 3} TypeError: g() got an unexpected keyword argument 'b' 
+keywords 5 (1,) {'a': 1} TypeError: g() got an unexpected keyword argument 'a' 
+keywords 5 (1, 2) {'b': 2} TypeError: g() got an unexpected keyword argument 'b' 
+keywords 5 (1, 2) {'a': 2} TypeError: g() got an unexpected keyword argument 'a' 
+keywords 5 (1,) {'zz': 2} TypeError: g() got an unexpected keyword argument 'zz' 
+keywords 5 (1, 2) {'zz': 2} TypeError: g() got an unexpected keyword argument 'zz' 
+keywords 5 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: g() takes at most 3 keyword arguments (4 given) 
+keywords 5 (1,) {5: 2} TypeError: keywords must be strings 
+keywords 5 (1, [2], 3) None [1, [2], 3, Ellipsis, 0] 
+keywords 5 (1,) {'b': [2], 'c': 3} TypeError: g() got an unexpected keyword argument 'b' 
+keywords 5 (1,) {'b': [2], 'c': 'x'} TypeError: g() got an unexpected keyword argument 'b' 
+keywords 5 (1, (2, 3)) None [1, (2, 3), Ellipsis, Ellipsis, 0] 
+keywords 5 (1, (2, 3)) {'c': 4} [1, (2, 3), 4, Ellipsis, 0] 
+keywords 5 (1, (2,)) {} [1, (2,), Ellipsis, Ellipsis, 0] 
+keywords 6 () None TypeError: function missing required argument 'a' (pos 1) 
+keywords 6 (1,) None [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 6 (1, 2) None TypeError: argument 2 must be list, not int 
+keywords 6 (1, 2, 3) None TypeError: argument 2 must be list, not int 
+keywords 6 (1, 2, 3, 4) None TypeError: function takes at most 3 arguments (4 given) 
+keywords 6 () {'a': 1} [1, Ellipsis, Ellipsis, Ellipsis, 0] 
+keywords 6 () {'b': 2} TypeError: function missing required argument 'a' (pos 1) 
+keywords 6 (1,) {'b': 2} TypeError: argument 2 must be list, not int 
+keywords 6 (1,) {'c': 3} [1, Ellipsis, Ellipsis, Ellipsis, 3] 
+keywords 6 (1,) {'b': 2, 'c': 3} TypeError: argument 2 must be list, not int 
+keywords 6 (1,) {'a': 1} TypeError: argument for function given by name ('a') and position (1) 
+keywords 6 (1, 2) {'b': 2} TypeError: argument 2 must be list, not int 
+keywords 6 (1, 2) {'a': 2} TypeError: argument 2 must be list, not int 
+keywords 6 (1,) {'zz': 2} TypeError: this function got an unexpected keyword argument 'zz' 
+keywords 6 (1, 2) {'zz': 2} TypeError: argument 2 must be list, not int 
+keywords 6 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: function takes at most 3 keyword arguments (4 given) 
+keywords 6 (1,) {5: 2} TypeError: keywords must be strings 
+keywords 6 (1, [2], 3) None [1, [2], Ellipsis, Ellipsis, 3] 
+keywords 6 (1,) {'b': [2], 'c': 3} [1, [2], Ellipsis, Ellipsis, 3] 
+keywords 6 (1,) {'b': [2], 'c': 'x'} TypeError: 'str' object cannot be interpreted as an integer 
+keywords 6 (1, (2, 3)) None TypeError: argument 2 must be list, not tuple 
+keywords 6 (1, (2, 3)) {'c': 4} TypeError: argument 2 must be list, not tuple 
+keywords 6 (1, (2,)) {} TypeError: argument 2 must be list, not tuple 
+keywords 7 () None TypeError: function missing required argument 'a' (pos 1) 
+keywords 7 (1,) None TypeError: function missing required argument 'b' (pos 2) 
+keywords 7 (1, 2) None SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1, 2, 3) None SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1, 2, 3, 4) None TypeError: function takes at most 3 arguments (4 given) 
+keywords 7 () {'a': 1} TypeError: function missing required argument 'b' (pos 2) 
+keywords 7 () {'b': 2} TypeError: function missing required argument 'a' (pos 1) 
+keywords 7 (1,) {'b': 2} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1,) {'c': 3} TypeError: function missing required argument 'b' (pos 2) 
+keywords 7 (1,) {'b': 2, 'c': 3} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1,) {'a': 1} TypeError: function missing required argument 'b' (pos 2) 
+keywords 7 (1, 2) {'b': 2} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1, 2) {'a': 2} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1,) {'zz': 2} TypeError: function missing required argument 'b' (pos 2) 
+keywords 7 (1, 2) {'zz': 2} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: function takes at most 3 keyword arguments (4 given) 
+keywords 7 (1,) {5: 2} TypeError: function missing required argument 'b' (pos 2) 
+keywords 7 (1, [2], 3) None SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1,) {'b': [2], 'c': 3} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1,) {'b': [2], 'c': 'x'} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1, (2, 3)) None SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1, (2, 3)) {'c': 4} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 7 (1, (2,)) {} SystemError: More keyword list entries (3) than format specifiers (2) 
+keywords 8 () None TypeError: function missing required argument 'a' (pos 1) 
+keywords 8 (1,) None TypeError: function missing required argument 'b' (pos 2) 
+keywords 8 (1, 2) None TypeError: function missing required argument 'c' (pos 3) 
+keywords 8 (1, 2, 3) None SystemError: more argument specifiers than keyword list entries (remaining format:'O') 
+keywords 8 (1, 2, 3, 4) None TypeError: function takes at most 3 arguments (4 given) 
+keywords 8 () {'a': 1} TypeError: function missing required argument 'b' (pos 2) 
+keywords 8 () {'b': 2} TypeError: function missing required argument 'a' (pos 1) 
+keywords 8 (1,) {'b': 2} TypeError: function missing required argument 'c' (pos 3) 
+keywords 8 (1,) {'c': 3} TypeError: function missing required argument 'b' (pos 2) 
+keywords 8 (1,) {'b': 2, 'c': 3} SystemError: more argument specifiers than keyword list entries (remaining format:'O') 
+keywords 8 (1,) {'a': 1} TypeError: function missing required argument 'b' (pos 2) 
+keywords 8 (1, 2) {'b': 2} TypeError: function missing required argument 'c' (pos 3) 
+keywords 8 (1, 2) {'a': 2} TypeError: function missing required argument 'c' (pos 3) 
+keywords 8 (1,) {'zz': 2} TypeError: function missing required argument 'b' (pos 2) 
+keywords 8 (1, 2) {'zz': 2} TypeError: function missing required argument 'c' (pos 3) 
+keywords 8 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: function takes at most 3 keyword arguments (4 given) 
+keywords 8 (1,) {5: 2} TypeError: function missing required argument 'b' (pos 2) 
+keywords 8 (1, [2], 3) None SystemError: more argument specifiers than keyword list entries (remaining format:'O') 
+keywords 8 (1,) {'b': [2], 'c': 3} SystemError: more argument specifiers than keyword list entries (remaining format:'O') 
+keywords 8 (1,) {'b': [2], 'c': 'x'} SystemError: more argument specifiers than keyword list entries (remaining format:'O') 
+keywords 8 (1, (2, 3)) None TypeError: function missing required argument 'c' (pos 3) 
+keywords 8 (1, (2, 3)) {'c': 4} SystemError: more argument specifiers than keyword list entries (remaining format:'O') 
+keywords 8 (1, (2,)) {} TypeError: function missing required argument 'c' (pos 3) 
+keywords 9 () None TypeError: function missing required argument 'a' (pos 1) 
+keywords 9 (1,) None TypeError: function missing required argument 'b' (pos 2) 
+keywords 9 (1, 2) None TypeError: use it properly 
+keywords 9 (1, 2, 3) None TypeError: use it properly 
+keywords 9 (1, 2, 3, 4) None TypeError: function takes at most 3 arguments (4 given) 
+keywords 9 () {'a': 1} TypeError: function missing required argument 'b' (pos 2) 
+keywords 9 () {'b': 2} TypeError: function missing required argument 'a' (pos 1) 
+keywords 9 (1,) {'b': 2} TypeError: use it properly 
+keywords 9 (1,) {'c': 3} TypeError: function missing required argument 'b' (pos 2) 
+keywords 9 (1,) {'b': 2, 'c': 3} TypeError: use it properly 
+keywords 9 (1,) {'a': 1} TypeError: function missing required argument 'b' (pos 2) 
+keywords 9 (1, 2) {'b': 2} TypeError: use it properly 
+keywords 9 (1, 2) {'a': 2} TypeError: use it properly 
+keywords 9 (1,) {'zz': 2} TypeError: function missing required argument 'b' (pos 2) 
+keywords 9 (1, 2) {'zz': 2} TypeError: use it properly 
+keywords 9 () {'a': 1, 'b': 2, 'c': 3, 'd': 4} TypeError: function takes at most 3 keyword arguments (4 given) 
+keywords 9 (1,) {5: 2} TypeError: function missing required argument 'b' (pos 2) 
+keywords 9 (1, [2], 3) None TypeError: use it properly ['argument must be 2-item tuple, not list']
+keywords 9 (1,) {'b': [2], 'c': 3} TypeError: use it properly ['argument must be 2-item tuple, not list']
+keywords 9 (1,) {'b': [2], 'c': 'x'} TypeError: use it properly ['argument must be 2-item tuple, not list']
+keywords 9 (1, (2, 3)) None [1, 2, 3, Ellipsis, 0] 
+keywords 9 (1, (2, 3)) {'c': 4} [1, 2, 3, 4, 0] 
+keywords 9 (1, (2,)) {} TypeError: use it properly 
+unpack 1 1 2 () TypeError: unpack expected at least 1 argument, got 0 
+unpack 1 1 2 (1,) [1, Ellipsis, Ellipsis] 
+unpack 1 1 2 (1, 2, 3) TypeError: unpack expected at most 2 arguments, got 3 
+unpack 1 2 2 (1,) TypeError: unpack expected 2 arguments, got 1 
+unpack 1 1 1 (1, 2) TypeError: unpack expected 1 argument, got 2 
+unpack 1 0 0 () [Ellipsis, Ellipsis, Ellipsis] 
+unpack 1 0 3 (<class 'int'>, 2) [<class 'int'>, 2, Ellipsis] 
+unpack 0 1 2 () TypeError: unpacked tuple should have at least 1 element, but has 0 
+unpack 0 1 2 (1,) [1, Ellipsis, Ellipsis] 
+unpack 0 1 2 (1, 2, 3) TypeError: unpacked tuple should have at most 2 elements, but has 3 
+unpack 0 2 2 (1,) TypeError: unpacked tuple should have 2 elements, but has 1 
+unpack 0 1 1 (1, 2) TypeError: unpacked tuple should have 1 element, but has 2 
+unpack 0 0 0 () [Ellipsis, Ellipsis, Ellipsis] 
+unpack 0 0 3 (<class 'int'>, 2) [<class 'int'>, 2, Ellipsis] 
+unpack SystemError: PyArg_UnpackTuple() argument list is not a tuple 

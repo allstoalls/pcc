@@ -6,10 +6,12 @@ definition. This lane keeps the tokens of the class body. Completing a
 specialization parses them as an ordinary class whose template parameters are
 declared as the argument types and constants. It owns the forms that the
 Pattern lane has no rules for: operators other than `[]` and `=`, member
-templates, `typedef`, `explicit` and `constexpr` members, deleted members,
-members with reference parameters, subobjects whose type is a class
-template-id, uses of alias templates, non-type parameters of enumeration type, and partial or explicit
-specializations with storage or member functions.
+templates, `typedef`, `explicit`, `static_assert` and `constexpr` members,
+deleted members, template-ids with an expression over the parameters,
+members with reference parameters, bodies with `try` or `throw`, subobjects
+whose type is a class template-id, uses of alias templates, non-type
+parameters of enumeration type, and partial or explicit specializations with
+storage or member functions.
 
 [temp.inst]/2: completing a class instantiates its member declarations. A
 member function body is bound when a use requests it, as for the Pattern lane.
@@ -91,7 +93,30 @@ def _operator_ahead(tokens, index, owner):
     return False
 
 
-def _class_template_member(parser, tokens, index):
+def _class_result_ahead(parser, tokens, index):
+    """Whether the member at `index` is defined here and returns a class that is not trivially copied."""
+    from pcc.frontends.cpp.class_values import trivially_copied
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.retained_templates import class_result_ahead
+    clause = _parameters_ahead(tokens, index)
+    if clause is None:
+        return False
+    end = clause[1] + 1
+    while tokens[end].value in ("const", "noexcept"):
+        end += 1
+    if tokens[end].value != "{":
+        return False
+    while tokens[index].value in ("static", "inline", "const"):
+        index += 1
+    if tokens[index + 1].value == "<":
+        return _class_template_member(parser, tokens, index, ("(",))
+    if tokens[index].kind != "ID" or not class_result_ahead(parser, index):
+        return False
+    symbol = parser.scope.lookup(tokens[index].value)
+    return symbol is None or symbol.kind != "type" or not is_class_type(symbol.dtype) or not trivially_copied(symbol.dtype)
+
+
+def _class_template_member(parser, tokens, index, ends=(";", ",", "[", "=", "{")):
     """Whether the member at `index` is declared with a class template-id, not a name in it."""
     while tokens[index].value in ("const", "mutable"):
         index += 1
@@ -108,7 +133,7 @@ def _class_template_member(parser, tokens, index):
             break
     while tokens[index].kind == "ID":
         index += 1
-    return tokens[index].value in (";", ",", "[", "=", "{")
+    return tokens[index].value in ends
 
 
 def _parameters_ahead(tokens, index):
@@ -152,6 +177,19 @@ def _deleted_ahead(tokens, index):
     return tokens[index].value == "=" and tokens[index + 1].value == "delete"
 
 
+def _function_ahead(tokens, index):
+    """Whether the member declaration at `index` declares a function."""
+    while tokens[index].value not in ("(", "=", "{", ";"):
+        index += 1
+    return tokens[index].value == "("
+
+
+def _handles_exceptions(tokens, index):
+    """Whether `try` or a throw-expression is at `index`, not the specification `throw()`."""
+    value = tokens[index].value
+    return value == "try" or value == "throw" and [token.value for token in tokens[index + 1:index + 3]] != ["(", ")"]
+
+
 def belongs(parser, pattern, partial):
     """Whether the definition ahead, at its base clause or body, is of this lane."""
     from pcc.frontends.cpp.templates import TypeParameter
@@ -159,24 +197,41 @@ def belongs(parser, pattern, partial):
            for parameter in pattern.parameters):
         return True
     tokens, index = parser.cursor.tokens, parser.cursor.position
+    names = {parameter.name for parameter in pattern.parameters if parameter.name}
+    dependent_base = False
     while tokens[index].value != "{":
         if tokens[index].kind == "EOF" or tokens[index].value == ";":
             return False
+        dependent_base = dependent_base or tokens[index].value in names
         index += 1
-    from pcc.frontends.cpp.alias_templates import names_alias
+    if dependent_base:
+        return True
+    from pcc.frontends.cpp.template_defaults import named_symbol
     end = index
     while end < len(tokens) and tokens[end].value != ";":
         if tokens[end].value == "{":
             end = _balanced_end(tokens, end)
             continue
         end += 1
-    if any(tokens[at + 1].value == "<" and names_alias(parser, tokens[at]) for at in range(index, end - 1)):
+    for at in range(index, end - 1):
+        named = named_symbol(parser, at) if tokens[at + 1].value == "<" else None
+        if named is not None and named.kind == "alias-template":
+            return True
+    from pcc.frontends.cpp.retained_types import ahead as expression_argument_ahead
+    if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
+           and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
+        return True
+    if any(_handles_exceptions(tokens, at) for at in range(index, end - 1)):
         return True
     for start in _member_starts(tokens, index):
         value, following = tokens[start].value, tokens[start + 1].value
-        if value in ("typedef", "template", "explicit") or value == "constexpr" and following != "static":
+        if value in ("typedef", "template", "explicit", "static_assert") or value == "constexpr" and following != "static":
+            return True
+        if "constexpr" in (value, following) and _function_ahead(tokens, start):
             return True
         if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
+            return True
+        if _class_result_ahead(parser, tokens, start):
             return True
         if _deleted_ahead(tokens, start) or _reference_parameter_ahead(tokens, start, pattern.name):
             return True
@@ -309,8 +364,8 @@ class DeferredMember:
     def request(self, parser, coord):
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol = self.pending.symbol
-        if (not getattr(self.instantiation.dtype, 'closure_policy_local', False)
-                and has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters)):
+        if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
+                             unnamed_namespaces=not symbol.internal_linkage):
             unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
@@ -334,9 +389,6 @@ class DeferredMember:
                 pending.function = parser._bind_function_body(
                     pending.symbol, pending.result_type, pending.parameter_scope, pending.parameter_symbols,
                     pending.declaration, pending.this, self.definition, pending.coord)
-                from pcc.frontends.cpp.construction_state import record_instance_body
-                record_instance_body(parser, pending.symbol, pending.function.body, pending.this,
-                                     pending.parameter_symbols)
             if parser._peek().kind != "EOF":
                 raise CppDiagnostic("cpp.unsupported.syntax", "unexpected in-class definition tail",
                                     parser._peek().coord)
@@ -355,16 +407,19 @@ _CONTEXT = (
     ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
-    ("temporary_storage", None), ("unevaluated_depth", 0), ("function_jumps", None), ("constexpr_if_depth", 0),
+    ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),
+    ("function_jumps", None), ("constexpr_if_depth", 0),
     ("class_result_projection", None), ("class_result_constructed_returns", None),
-    ("reading_class_return_expression", False), ("class_template_method", None),
+    ("class_result_object", None), ("full_expression", None),
+    ("class_template_method", None),
     ("class_template_instance", None), ("template_specialization", None), ("member_template_instance", None),
     ("class_template_member_declaration", False), ("dependent_member_types", False),
     ("class_template_member_alias", False), ("class_template_default_pattern", False),
-    ("function_template_type_patterns", False), ("class_template_signature", False),
+    ("function_template_type_patterns", False), ("class_template_signature", False), ("signature_parameters", None),
+    ("retained_signature", False), ("encoding_signature", False),
     ("free_scalar_reference_parameters", False), ("class_array_alias", False),
-    ("direct_destruction_member_graph", None), ("default_initializer_receivers", None),
-    ("last_class_definition", None),
+    ("default_initializer_receivers", None),
+    ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
 )
 
 
@@ -399,23 +454,60 @@ def parameter_scope(parent, parameters, arguments):
     """The template parameters as declarations of their arguments."""
     scope = Scope(parent)
     for parameter, argument in zip(parameters, arguments):
+        if not parameter.name:
+            continue
         declare_argument(scope, parameter.name, argument, parameter.coord)
     return scope
 
 
 def declare_argument(scope, name, argument, coord):
     from pcc.frontends.cpp.constants import known
-    from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, TypeParameter
+    from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, TypeParameter, ValueParameter
     if isinstance(argument, IntegralArgument):
         symbol = Symbol(name, "template-constant", coord, dtype=argument.dtype)
         symbol.constant_fact = known(argument.dtype, argument.value, coord)
     elif isinstance(argument, FunctionArgument):
         symbol = Symbol(name, "template-function", coord, dtype=argument.dtype)
         symbol.function_argument = argument
+    elif isinstance(argument, ValueParameter):
+        symbol = Symbol(name, "template-value", coord, dtype=argument.dtype)
+        symbol.template_parameter = argument
+    elif getattr(argument, "cpp_retained_argument", False):
+        symbol = Symbol(name, "retained-argument", coord, dtype=argument)
+        symbol.retained_argument = argument
     else:
         # An alias template in a function template's signature can have dependent arguments.
         symbol = Symbol(name, "template-type" if isinstance(argument, TypeParameter) else "type", coord, dtype=argument)
+    symbol.names_argument = True
     scope.declare(symbol)
+
+
+def names_argument(parser, index, ends):
+    """Whether a type in the tokens from `index` to one of `ends` is dependent ([temp.dep.type]/9).
+
+    It names a template parameter, a member type declared with one, or a
+    member class of the template.
+    """
+    if parser.retained_parameters is None:
+        return False
+    tokens, start = parser.cursor.tokens, index
+    while tokens[index].kind != "EOF" and tokens[index].value not in ends:
+        token = tokens[index]
+        if token.kind == "ID" and (index == start or tokens[index - 1].value not in (":", "::", ".", "->")):
+            symbol = parser.scope.lookup(token.value)
+            if getattr(symbol, "names_argument", False) or _member_class(parser, symbol):
+                return True
+        index += 1
+    return False
+
+
+def _member_class(parser, symbol):
+    scope = symbol.owner if getattr(symbol, "class_declaration", False) else None
+    while scope is not None:
+        if scope is parser.retained_parameters:
+            return True
+        scope = scope.parent
+    return False
 
 
 def instantiate(parser, dtype, pattern, arguments, coord):
@@ -438,14 +530,6 @@ def instantiate(parser, dtype, pattern, arguments, coord):
         declaration = _parse_class_definition(
             parser, CppToken(pattern.class_key, pattern.class_key, pattern.coord), dtype)
         definition = dtype.definition
-        if getattr(dtype, 'closure_policy_local', False) and (
-                definition.base is not None or definition.polymorphic
-                or definition.destructor is not None or definition.defaulted_constructors
-                or definition.member_templates or definition.nested_definitions or definition.friend_classes
-                or any(getattr(symbol, 'static_data_member', False)
-                       or any(getattr(method, 'method_static', False) for method in symbol.overloads)
-                       for symbol in definition.scope.names.values())):
-            unsupported(coord, 'closure policy classes require ordinary nonvirtual methods and instance storage')
         parser.class_template_declarations.extend(project_class_declarations(declaration, definition))
         _check_redeclarations(parser, pattern, arguments, dtype.definition)
     except CppDiagnostic as error:

@@ -37,6 +37,8 @@ def parse_switch(parser):
         raise CppDiagnostic("cpp.unsupported.switch-init-statement",
                             "switch init-statements require separate lifetime scopes", parser._peek().coord)
     parser._expect(")")
+    from pcc.frontends.cpp.conversion_functions import constant_operand
+    condition = constant_operand(parser, condition, token.coord)
     parser._require_value(condition, allow_class=True)
     dtype = unqualified(condition.dtype)
     if is_class_type(dtype):
@@ -49,7 +51,8 @@ def parse_switch(parser):
         dtype = parser.types.promote(dtype)
     else:
         raise CppDiagnostic("cpp.switch-condition-type", "switch requires an integral or enumeration condition", token.coord)
-    condition_node = parser._convert(condition, dtype, token.coord)
+    from pcc.frontends.cpp.class_temporaries import end_value
+    condition_node = end_value(parser, parser._convert(condition, dtype, token.coord), dtype, token.coord)
     parent = parser.scope
     body_scope = Scope(parent)
     context = SwitchContext(dtype, body_scope)
@@ -103,7 +106,8 @@ def parse_case(parser):
         context.has_default = True
         expression = None
     else:
-        expression = parser._expression()
+        from pcc.frontends.cpp.conversion_functions import constant_operand
+        expression = constant_operand(parser, parser._expression(), token.coord)
         source = unqualified(expression.dtype)
         if not (parser.types.integral_operand(source) or is_enum_type(source)):
             raise CppDiagnostic("cpp.case-type", "case requires an integral or enumeration constant", token.coord)

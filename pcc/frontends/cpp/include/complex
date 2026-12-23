@@ -1,13 +1,77 @@
-// PCC's bounded C++17 <complex> surface, N4659 [complex.syn],
-// [complex.value.ops], [cmplx.over]. The class is deliberately incomplete:
-// pointers and references retain their true specialization identity, but a
-// program requiring storage, constructors or complex arithmetic is rejected.
+// C++17 <complex>, N4659 [complex.syn], [complex], [complex.value.ops],
+// [cmplx.over]. An object holds the real and then the imaginary part, as the
+// arrays of [complex.numbers]/4 require. Products and quotients of two complex
+// values, conversions between the specializations, abs, arg, polar, proj,
+// input, output and the transcendental functions are not provided, so a use of
+// them is diagnosed.
 // norm of a real scalar is its squared magnitude. Integral arguments first
 // convert to double; multiplying in the integer type would be wrong.
 #ifndef _PCC_CXX_COMPLEX
 #define _PCC_CXX_COMPLEX
 namespace std {
 template<class T> class complex;
+
+// The class stays incomplete where externally linked inline functions cannot
+// be coalesced, and complex<long double> where long double is binary128.
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_COMPLEX(T) \
+template<> class complex<T> { \
+    T __re, __im; \
+public: \
+    typedef T value_type; \
+    constexpr complex(T __r = value_type(), T __i = value_type()) : __re(__r), __im(__i) {} \
+    constexpr T real() const { return __re; } \
+    constexpr T imag() const { return __im; } \
+    void real(T __r) { __re = __r; } \
+    void imag(T __i) { __im = __i; } \
+    complex& operator=(T __r) { __re = __r; __im = value_type(); return *this; } \
+    complex& operator+=(T __r) { __re += __r; return *this; } \
+    complex& operator-=(T __r) { __re -= __r; return *this; } \
+    complex& operator*=(T __r) { __re *= __r; __im *= __r; return *this; } \
+    complex& operator/=(T __r) { __re /= __r; __im /= __r; return *this; } \
+    complex& operator+=(const complex& __z) { __re += __z.__re; __im += __z.__im; return *this; } \
+    complex& operator-=(const complex& __z) { __re -= __z.__re; __im -= __z.__im; return *this; } \
+};
+__PCC_COMPLEX(float)
+__PCC_COMPLEX(double)
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+__PCC_COMPLEX(long double)
+#endif
+#undef __PCC_COMPLEX
+#endif
+
+template<class T> complex<T> operator+(const complex<T>& __x) { return __x; }
+template<class T> complex<T> operator-(const complex<T>& __x) { return complex<T>(-__x.real(), -__x.imag()); }
+template<class T> complex<T> operator+(const complex<T>& __x, const complex<T>& __y) {
+    return complex<T>(__x.real() + __y.real(), __x.imag() + __y.imag());
+}
+template<class T> complex<T> operator-(const complex<T>& __x, const complex<T>& __y) {
+    return complex<T>(__x.real() - __y.real(), __x.imag() - __y.imag());
+}
+template<class T> complex<T> operator*(const complex<T>& __x, const T& __y) {
+    return complex<T>(__x.real() * __y, __x.imag() * __y);
+}
+template<class T> complex<T> operator*(const T& __x, const complex<T>& __y) { return __y * __x; }
+template<class T> complex<T> operator/(const complex<T>& __x, const T& __y) {
+    return complex<T>(__x.real() / __y, __x.imag() / __y);
+}
+// These need the recovery of infinities that C has in Annex G.
+template<class T> complex<T> operator*(const complex<T>& __x, const complex<T>&) {
+    static_assert(sizeof(T) == 0, "pcc: the product of two std::complex values is not implemented");
+    return __x;
+}
+template<class T> complex<T> operator/(const complex<T>& __x, const complex<T>&) {
+    static_assert(sizeof(T) == 0, "pcc: the quotient of two std::complex values is not implemented");
+    return __x;
+}
+template<class T> bool operator==(const complex<T>& __x, const complex<T>& __y) {
+    return __x.real() == __y.real() && __x.imag() == __y.imag();
+}
+template<class T> bool operator!=(const complex<T>& __x, const complex<T>& __y) { return !(__x == __y); }
+template<class T> T real(const complex<T>& __x) { return __x.real(); }
+template<class T> T imag(const complex<T>& __x) { return __x.imag(); }
+template<class T> T norm(const complex<T>& __x) { return __x.real() * __x.real() + __x.imag() * __x.imag(); }
+template<class T> complex<T> conj(const complex<T>& __x) { return complex<T>(__x.real(), -__x.imag()); }
 // A conversion to bool (e.g. from a pointer) does not make the source an
 // arithmetic type. Exact scalar overloads below win against this template;
 // conversion-only matches must not silently produce 0 or 1.

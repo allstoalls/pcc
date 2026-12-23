@@ -103,19 +103,21 @@ INVALID = (
      'cpp.invalid-reinterpret-cast'),
     ('cast-result-is-prvalue', 'void f(char*p){reinterpret_cast<unsigned char*>(p)=nullptr;}',
      'cpp.not-lvalue'),
+    ('pointer-to-narrow-integer', 'int f(int*p){return reinterpret_cast<int>(p);}', 'cpp.invalid-conversion'),
+    ('pointer-to-bool', 'bool f(int*p){return reinterpret_cast<bool>(p);}', 'cpp.invalid-reinterpret-cast'),
+    ('pointer-to-enum', 'enum E:unsigned long{};E f(int*p){return reinterpret_cast<E>(p);}',
+     'cpp.invalid-reinterpret-cast'),
+    ('integer-to-integer', 'long f(int n){return reinterpret_cast<long>(n);}', 'cpp.invalid-reinterpret-cast'),
+    ('pointer-to-floating', 'double f(int*p){return reinterpret_cast<double>(p);}', 'cpp.invalid-reinterpret-cast'),
+    ('floating-to-pointer', 'int*f(double n){return reinterpret_cast<int*>(n);}', 'cpp.invalid-reinterpret-cast'),
+    ('integer-cast-is-no-constant', 'static_assert(reinterpret_cast<unsigned long>(nullptr)==0);',
+     'cpp.nonconstant-static-assert'),
     ('private-target-type', 'class Owner{using Hidden=int;};'
      'int*f(char*p){return reinterpret_cast<Owner::Hidden*>(p);}', 'cpp.member-access'),
 )
 DEFERRED = (
-    ('integer-to-pointer', 'int*f(){return reinterpret_cast<int*>(42);}', 'cpp.unsupported.syntax'),
-    ('pointer-to-integer', 'unsigned long long f(int*p){return reinterpret_cast<unsigned long long>(p);}',
-     'cpp.unsupported.syntax'),
-    ('nullptr-to-integer', 'unsigned long long f(){return reinterpret_cast<unsigned long long>(nullptr);}',
-     'cpp.unsupported.syntax'),
     ('array-pointer', 'void f(int(*p)[2]){reinterpret_cast<char(*)[8]>(p);}', 'cpp.unsupported.syntax'),
     ('reference-result', 'void f(int&n){reinterpret_cast<char&>(n);}', 'cpp.unsupported.references'),
-    ('function-pointer', 'using F=int();void f(void*p){reinterpret_cast<F*>(p);}',
-     'cpp.unsupported.function-pointers'),
     ('volatile-pointee', 'void f(int*p){reinterpret_cast<volatile char*>(p);}', 'cpp.unsupported.volatile'),
 )
 
@@ -140,15 +142,15 @@ def test_reinterpret_pointer_result_retains_one_operand_without_constant_address
     assert result.constant_fact.status == 'NOT_CONSTANT'
 
 
-def test_function_pointer_cannot_enter_through_the_semantic_helper():
+def test_function_pointer_keeps_its_representation():
     parser = CppParser()
     parser.parse('')
     coord = Coord('reinterpret-function.cpp', 1, 1)
     dtype = PointerType(FunctionType('int', ()))
     operand = Expression(c_ast.ID('p', coord), dtype)
-    with pytest.raises(CppDiagnostic) as caught:
-        convert(parser, PointerType('void'), operand, coord)
-    assert caught.value.code == 'cpp.unsupported.function-pointers'
+    result = convert(parser, PointerType('void'), operand, coord)
+    assert result.dtype == PointerType('void') and isinstance(result.node, c_ast.Cast)
+    assert result.constant_fact.status == 'NOT_CONSTANT'
 
 
 def test_parsed_result_type_drops_only_top_level_pointer_const():

@@ -22,7 +22,7 @@ Sharing an IR is necessary but insufficient. Agree and test these boundaries bef
 - **Memory:** one owned allocator and shared GC/root machinery. Rust-owned ordinary allocations are not tracing-GC objects. Language-specific object layouts remain valid; do not impose a universal object header that breaks Itanium layout or Java/Go dispatch semantics.
 - **GC metadata:** compiled frames need exact roots and aggregate pointer maps. State when roots become visible and when values are initialized/retired. Moving, concurrent and finalization behavior require actual collector-specific tests, not merely five launches.
 - **Scheduling:** use shared blocking/wakeup mechanisms. Define OS/platform threads separately from logical virtual threads. Carrier-local state is not automatically virtual-thread-local. Explicitly specify errno, TLS, exception state, callbacks, pinning and suspension boundaries.
-- **Exceptions:** shared unwind-table decoding and frame walking, with language-specific personalities and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
+- **Exceptions:** one mechanism to walk frames and enter landings ([marks after a call](../pcc/backend/self_backend_unwind.py)), with language-specific handler and cleanup rules. C++ exceptions, Java exceptions, Go panic/recover and Rust panic are not interchangeable semantics. Do not unwind through an unrelated carrier stack or silently turn exceptions into error-return protocols.
 - **Generics:** reuse instantiation identity, memoization, work queues and cycle handling where correct. C++ overload/SFINAE, Rust traits and Go constraints retain their own rules.
 - **Tests:** reuse project materialization, source/manifest integrity, compile/link/run ownership and exact-output checks. Unsupported source is a capability failure, never a semantic pass just because a reference accepts it.
 
@@ -34,7 +34,7 @@ A frontend needing a missing shared capability must state the required contract 
 
 Complete domains rather than rewriting source tokens: namespaces/name lookup; nominal classes and access; constructors/destructors and lifetimes; references/value categories; operators and overload resolution; class/function templates, partial specialization, SFINAE and packs; lambdas; RTTI and exceptions.
 
-Preserve Itanium object layout, mangling, virtual dispatch and RTTI. Implement owned table-driven unwinding and backend CFI/.eh_frame/compact-unwind support. External unwind libraries can be interoperability references, not final dependencies.
+Preserve Itanium object layout, mangling, virtual dispatch and RTTI. Exceptions work between functions that pcc compiled. Interoperation with exceptions of other C++ compilers needs `.eh_frame`, compact unwind and RTTI. External unwind libraries can be interoperability references, not final dependencies.
 
 The standard library is PCC-owned: template headers shipped by PCC, non-template runtime operations implemented in pcc-Python over shared intrinsics. Do not substitute system or self-built libc++/libstdc++ as the final owned implementation. Their tests may be licensed acceptance inputs.
 
@@ -80,8 +80,9 @@ Where things stand (local Mac, host pcc0, 2026-11-30, `ad2c61db7`):
 - C++: the CLI already dispatches `.cc/.cpp/.cxx/.c++` (`_native_source_language`
   in `pcc/driver/cli_bootstrap.py`); a `main` that calls a declared
   `extern "C" int puts(const char *)` compiles, links and prints. `<cstdio>`
-  stops at the owned preprocessor's `#error owned C++ va_list currently
-  requires the Linux x86_64 ABI`.
+  works on Linux and arm64 Darwin. On Windows it stops at the owned
+  preprocessor's `#error owned C++ va_list currently requires a Linux or
+  arm64 Darwin ABI`.
 - Rust, Java and Go: the CLI does not know `.rs`, `.java` or `.go`; such a
   file is parsed as C and fails with a C syntax error. The frontends are
   library entries only (`compile_rust`, `compile_go_packages`,
@@ -117,8 +118,9 @@ recorded separately, and a ledger entry:
    `tests/cpp/test_cpp_darwin_varargs.py` runs the 14 `<cstdarg>` originals
    and a `<cstdio>` printf program through the CLI, each printing its
    expected output. A clang++ reference is unrun on this Mac (its SDK has
-   no libc++ headers); pcc1 lowering waits for the next Stage1. Linux
-   aarch64 (AAPCS64's record va_list) remains.
+   no libc++ headers); pcc1 lowering waits for the next Stage1.
+   arm64 Linux uses AAPCS64's record va_list, checked by
+   `tests/cpp/test_cpp_linux_arm64_varargs.py`.
 3. Go `package main`: process startup that runs package initialization and
    calls `main.main`, exit status 0, and the `print`/`println` builtins
    lowered to an owned write to stderr (Go's builtin destination) for

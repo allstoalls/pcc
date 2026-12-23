@@ -28,13 +28,18 @@ def _extension(site: Path, package: str, module: str) -> Path:
     return extension
 
 
-def check_numpy_program(tmp_path: Path, compiler: str, source: str, expected: str) -> None:
-    site = REPO / "build" / "head-truth" / "numpy-core" / "site"
+def check_numpy_program(
+    tmp_path: Path, compiler: str, source: str, expected: str, *,
+    modules: tuple[tuple[str, str], ...] = (), compile_timeout: int = 600,
+) -> None:
+    # PCC_NUMPY_SITE names extensions built elsewhere, such as the site that
+    # scripts/numpy_compile_census.py --link-runtime writes.
+    site = Path(os.environ.get("PCC_NUMPY_SITE") or REPO / "build" / "head-truth" / "numpy-core" / "site")
     root = REPO / "projects" / "numpy-2.4.4"
     meson = root / "build" / "pcc-package" / "meson-build"
-    extensions = (
-        _extension(site, "_core", "_multiarray_umath"),
-        _extension(site, "linalg", "_umath_linalg"),
+    extensions = tuple(
+        _extension(site, package, module)
+        for package, module in (("_core", "_multiarray_umath"), ("linalg", "_umath_linalg"), *modules)
     )
     for path in (root / "numpy" / "__init__.py", meson / "numpy" / "__config__.py"):
         assert path.is_file(), path
@@ -46,5 +51,6 @@ def check_numpy_program(tmp_path: Path, compiler: str, source: str, expected: st
         expected_stdout=expected,
         compile_site=os.pathsep.join(map(str, (site, meson, root))),
         label="numpy",
+        compile_timeout=compile_timeout,
         expected_extensions=extensions,
     )

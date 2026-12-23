@@ -31,6 +31,8 @@ double mixed(Low, double a, int b, High, float c, Named, double d);
 int through(Low const &, Low, int value);
 extern "C" int c_linkage(Named tag, int value);
 int addresses(Low a, Low b);
+extern int results;
+Low made(int value);
 template <class T> T limit(T value, T low, Low);
 template <class T> T limit(T value, T low, High);
 template <class T> struct Wrap { T item; };
@@ -44,6 +46,8 @@ double mixed(Low, double a, int b, High, float c, Named, double d) { return a * 
 int through(Low const &, Low, int value) { return value * 3; }
 extern "C" int c_linkage(Named tag, int value) { return tag.twice(value); }
 int addresses(Low a, Low b) { const void *x = &a, *y = &b; return x != y && x && y; }
+int results;
+Low made(int value) { results += value; return Low{}; }
 template <class T> T limit(T value, T low, Low) { return value < low ? low : value; }
 template <class T> T limit(T value, T low, High) { return value < low ? value : low; }
 template int limit<int>(int, int, Low);
@@ -62,6 +66,8 @@ int cpp_test_entry() {
     total = total * 10 + pick(1, next(low)) + evaluated;                         // 2 + 1
     total = total * 10 + pick(1, list[at++]) + at;                               // 2 + 1
     total += limit(7, 4, low) * 100 + limit(7, 4, High{});                       // 704
+    Low held = made(3);
+    total += pick(1, made(4)) * 10 + pick(1, held) + results;                    // 20 + 2 + 7
     return total + forward(named, 4) + c_linkage(Named(), 5);                    // 50 + 12 + 10
 }
 '''
@@ -99,8 +105,47 @@ int cpp_test_entry() {
     return total * 10 + pick(1, at ? list[0] : low) + (named.twice(2) == 4);
 }
 '''),
+    ('assignment', 225742, '''
+struct E { int operator()(int x) const { return x + 1; } };
+struct F : E {};
+struct C { E e; int k; };
+static E make(int &n) { n++; return E(); }
+static E &receiver(E &e, int &n) { n = n * 10 + 2; return e; }
+template <class T> struct H {
+    T t; int k;
+    H(int x) : t(), k(x) {}
+    H(const H &other) : t(other.t), k(other.k) {}
+    ~H() { k = 0; }
+    void set(const H &other) { t = other.t; k = other.k; }
+};
+int cpp_test_entry() {
+    E a, b;
+    F f;
+    int n = 0;
+    a = b;
+    (a = f) = b;
+    a = E();
+    a = make(n);
+    receiver(a, n) = make(n);
+    E *p = &a;
+    *p = b;
+    C c = {{}, 5}, d = {{}, 7};
+    c.e = d.e;
+    H<E> x(3), y(4);
+    x.set(y);
+    return n * 10000 + c.k * 1000 + d.k * 100 + x.k * 10 + x.t(1);
+}
+'''),
 )
 ADMITTED = (
+    'struct S{};S f(){S s;return s;}',
+    'struct S{};S f();',
+    'struct S{};int f(){S a=S();return 0;}',
+    'struct E{};E f(){return E{};}int run(){f();return 3;}',
+    'struct E{};int run(){E a=E{};return 3;}',
+    'struct E{};int f(E a){E b=a;return 3;}int run(){return f(E{});}',
+    'struct E{};struct H{int v;H(E,int a):v(a){}};int run(){H h(E{},3);return h.v;}',
+    'struct E{};int n;E mk(){n++;return E{};}int f(E,int a){return a;}int run(){int r=f(mk(),3);return r*10+n;}',
     'struct B{};struct D:B{};int f(B){return 1;}int f(D){return 2;}int run(){D d;return f(d)*10+f(B{});}',
     'struct B{};struct D:B{};int f(const B&){return 1;}int f(D){return 2;}int run(){D d;return f(d)*10+f(B{});}',
     'struct B{};struct D:B{};int f(B){return 1;}int f(const D&){return 2;}int run(){D d;return f(d)*10+f(B{});}',
@@ -144,18 +189,10 @@ GAPS = (
     ('union E{};int f(E){return 1;}int run(){E e;return f(e);}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);struct E{};int f(E){return 5;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);int run(){return 1;}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};int n;E mk(){n++;return E{};}int f(E,int a){return a;}int run(){int r=f(mk(),3);return r*10+n;}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};int f(int a,E){return a;}int run(){int(*p)(int,E)=f;return p(3,E{});}', 'cpp.unsupported.function-pointers'),
     ('struct E{};int f(E,...){return 3;}int run(){return f(E{},1);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};struct H{int f(E,int a){return a;}};int run(){H h;return h.f(E{},3);}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};struct H{static int f(E,int a){return a;}};int run(){return H::f(E{},3);}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};struct H{int v;H(E,int a):v(a){}};int run(){H h(E{},3);return h.v;}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};int f(int a,E=E{}){return a;}int run(){return f(3);}', 'cpp.unsupported.class-values'),
-    ('struct E{};int f(int a,E){return a;}int run(){return f(3,{});}', 'cpp.unsupported.syntax'),
-    ('struct E{};int f(E a){E b=a;return 3;}int run(){return f(E{});}', 'cpp.unsupported.class-initialization'),
-    ('struct E{};int run(){E a,b;a=b;return 3;}', 'cpp.unsupported.class-assignment'),
-    ('struct E{};int run(){E a=E{};return 3;}', 'cpp.unsupported.class-initialization'),
-    ('struct E{};E f(){return E{};}int run(){f();return 3;}', 'cpp.unsupported.class-value-abi'),
     ('struct B{};struct D:B{int v;};D mk(){D d;d.v=1;return d;}int f(const B&,int a){return a;}int run(){return f(mk(),3);}', 'cpp.unsupported.class-value-abi'),
     ('struct B{};struct D:B{};int run(){const B&b=D{};return 3;}', 'cpp.unsupported.reference-temporaries'),
     ('struct E{};int f(E e,int a){return a;}int run(){return f(E{},3)+f(static_cast<E>(E{}),4);}', 'cpp.unsupported.class-conversions'),
@@ -249,4 +286,4 @@ def test_objects_link_with_the_reference_compiler_in_both_directions(tmp_path):
         reference(*[str(tmp_path / name) for name in (
             'use.' + caller + '.o', 'define.' + callee + '.o', 'main.reference.o')], '-o', str(binary))
         run = subprocess.run([str(binary)], capture_output=True, timeout=10)
-        assert int.from_bytes(run.stdout, 'little', signed=True) == 4511909, (caller, callee)
+        assert int.from_bytes(run.stdout, 'little', signed=True) == 4511938, (caller, callee)

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import sys
+
 
 class nullcontext:
     """Context manager that returns its argument and otherwise does nothing."""
@@ -43,37 +46,157 @@ class aclosing:
 
 
 class suppress:
-    """Context manager that suppresses a specific exception class."""
+    """Context manager to suppress specified exceptions."""
 
     def __init__(self, *excs) -> None:
         self._excs = excs
 
     def __enter__(self):
-        return self
+        return None
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         return exc_type is not None and issubclass(exc_type, self._excs)
 
 
-class ExitStack:
-    def __init__(self) -> None:
-        self._callbacks: list = []
+class _RedirectStream:
+    def __init__(self, new_target) -> None:
+        self._new_target = new_target
+        # A list, so that one manager can be entered again inside itself.
+        self._old_targets = []
 
-    def callback(self, fn, *args, **kwargs):
-        self._callbacks.append(lambda: fn(*args, **kwargs))
-        return fn
+
+class redirect_stdout(_RedirectStream):
+    """Send what is written to sys.stdout to another stream."""
+
+    def __enter__(self):
+        self._old_targets.append(sys.stdout)
+        sys.stdout = self._new_target
+        return self._new_target
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stdout = self._old_targets.pop()
+
+
+class redirect_stderr(_RedirectStream):
+    """Send what is written to sys.stderr to another stream."""
+
+    def __enter__(self):
+        self._old_targets.append(sys.stderr)
+        sys.stderr = self._new_target
+        return self._new_target
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stderr = self._old_targets.pop()
+
+
+class chdir:
+    """Change the current working directory, and restore it on exit."""
+
+    def __init__(self, path) -> None:
+        self.path = path
+        # A list, so that one manager can be entered again inside itself.
+        self._old_cwd = []
+
+    def __enter__(self):
+        self._old_cwd.append(os.getcwd())
+        os.chdir(self.path)
+
+    def __exit__(self, *excinfo):
+        os.chdir(self._old_cwd.pop())
+
+
+def _context_method(manager, name):
+    method = getattr(manager, name, None)
+    if method is None:
+        cls = type(manager)
+        raise TypeError("'" + cls.__module__ + "." + cls.__qualname__
+                        + "' object does not support the context manager protocol")
+    return method
+
+
+def _set_context(error, previous, handled):
+    """End the chain of exceptions of ``error`` in ``previous``, as nested
+    with statements would. It stops at ``handled``, the exception that was
+    being handled when the stack was left."""
+    while True:
+        context = error.__context__
+        if context is None or context is previous:
+            return
+        if context is handled:
+            error.__context__ = previous
+            return
+        error = context
+
+
+class ExitStack:
+    """A stack of exit callbacks that a program fills while it runs."""
+
+    def __init__(self) -> None:
+        self._callbacks = []
+
+    def pop_all(self):
+        """Move the callbacks to a new stack, which this one no longer runs."""
+        stack = type(self)()
+        stack._callbacks = self._callbacks
+        self._callbacks = []
+        return stack
+
+    def push(self, exit):
+        """Add the ``__exit__`` of a manager, or a function called like one."""
+        method = getattr(exit, "__exit__", None)
+        self._callbacks.append(exit if method is None else method)
+        return exit
+
+    def enter_context(self, cm):
+        enter = _context_method(cm, "__enter__")
+        leave = _context_method(cm, "__exit__")
+        result = enter()
+        self._callbacks.append(leave)
+        return result
+
+    def callback(self, callback, /, *args, **kwds):
+        """Add a call. It cannot suppress an exception."""
+        def leave(exc_type, exc, tb):
+            callback(*args, **kwds)
+
+        self._callbacks.append(leave)
+        return callback
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, exc_type, exc, tb):
+        received = exc is not None
+        handled = sys.exception()
+        suppressed = False
+        raising = False
         while self._callbacks:
-            cb = self._callbacks.pop()
+            leave = self._callbacks.pop()
             try:
-                cb()
-            except Exception:
-                pass
-        return False
+                if exc is None:
+                    done = leave(None, None, None)
+                else:
+                    done = leave(type(exc), exc, exc.__traceback__)
+                if done:
+                    suppressed = True
+                    raising = False
+                    exc = None
+            except BaseException as error:
+                _set_context(error, exc, handled)
+                raising = True
+                exc = error
+        if raising:
+            context = exc.__context__
+            try:
+                raise exc
+            except BaseException:
+                # The raise replaced the context set above.
+                exc.__context__ = context
+                raise
+        return received and suppressed
+
+    def close(self):
+        self.__exit__(None, None, None)
 
 
 class _GeneratorContextManager:

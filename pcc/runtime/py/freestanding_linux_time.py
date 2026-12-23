@@ -106,6 +106,14 @@ def localtime_r(clock: c_ptr, output: c_ptr) -> c_ptr:
     free(path)
     if fd < 0:
         setting = getenv(cstr("TZ"))
+        if ptr_is_null(setting) and fd == -2:
+            # A system without /etc/localtime, such as a minimal container,
+            # keeps UTC.
+            if breakdown(timestamp, 0, 0, cstr("UTC"), output) == 0:
+                set_errno(0)
+                return output
+            set_errno(75)
+            return null()
         if ptr_is_null(setting) or load_i8(setting, 0) == 58:
             return null()
         zone = stack_alloc(32)

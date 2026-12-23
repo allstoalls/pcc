@@ -81,6 +81,7 @@ ADMITTED = (
     'template <typename T> using P = T; int main() { double d = 3.5; return (P<int>)d - 3; }',
     'enum class E { A }; template <E e> using P = int *; int main() { P<E::A> p = 0; return p != 0; }',
     'template <typename T> using P = T *; template <typename T> int f(P<T> p) { return *p; } int main() { int x = 0; return f(&x); }',
+    'template <typename T, typename U = T *> using P = U; int main() { int x = 0; P<int> p = &x; return *p; }',
 )
 INVALID = (
     ('template<class... T> using Pack = int; Pack<1> x;', 'cpp.template-argument-kind'),
@@ -107,9 +108,6 @@ INVALID = (
     ('enum class E { A }; template <E e> using P = int *; int main() { P<0> p = 0; return p != 0; }', 'cpp.invalid-template-argument'),
 )
 GAPS = (
-    ('struct S { template <typename T> using P = T *; }; int main() { S::P<int> p = 0; return p != 0; }', 'cpp.unsupported.alias-templates'),
-    ('template <typename T> using P = T *; template <typename T> int f(T p) { P<T> q = &p; return *q; } int main() { return f(0); }', 'cpp.unsupported.class-templates'),
-    ('template <typename T, typename U = T *> using P = U; int main() { int x = 0; P<int> p = &x; return *p; }', 'cpp.unsupported.pointer-templates'),
 )
 
 

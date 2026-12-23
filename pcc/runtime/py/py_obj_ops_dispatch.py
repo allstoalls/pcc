@@ -359,14 +359,18 @@ py_func_get_code_metadata = extern("py_func_get_code_metadata", (c_ptr,), c_ptr)
 py_func_get_defaults_metadata = extern(
     "py_func_get_defaults_metadata", (c_ptr,), c_ptr
 )
+py_func_get_kwdefaults_metadata = extern(
+    "py_func_get_kwdefaults_metadata", (c_ptr,), c_ptr
+)
+pcc_capi_function_text = extern("pcc_capi_function_text", (c_ptr, c_int64), c_ptr)
 py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 pcc_capi_call_cext_object = extern(
     "pcc_capi_call_cext_object", (c_ptr, c_ptr, c_ptr), c_ptr
 )
-pcc_capi_cext_subtract = extern(
-    "pcc_capi_cext_subtract", (c_ptr, c_ptr), c_ptr
+pcc_capi_cext_ternary_power = extern(
+    "pcc_capi_cext_ternary_power", (c_ptr, c_ptr, c_ptr), c_ptr
 )
 pcc_capi_cext_binary_number = extern(
     "pcc_capi_cext_binary_number", (c_ptr, c_ptr, c_int64), c_ptr
@@ -375,6 +379,7 @@ pcc_capi_cext_truthy = extern("pcc_capi_cext_truthy", (c_ptr,), c_int64)
 pcc_capi_cext_object_getattr = extern(
     "pcc_capi_cext_object_getattr", (c_ptr, c_ptr), c_ptr
 )
+PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_capi_cext_object_setattr = extern(
     "pcc_capi_cext_object_setattr", (c_ptr, c_ptr, c_ptr), c_int64
 )
@@ -489,8 +494,6 @@ py_int_from_cstr_or_raise = extern("py_int_from_cstr_or_raise", (c_ptr, c_int32)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_concat_error = extern("py_str_concat_error", (c_ptr,), c_ptr)
 py_builtin_method_for_call = extern("py_builtin_method_for_call", (c_ptr, c_ptr), c_ptr)
-py_complex_real = extern("py_complex_real", (c_ptr,), c_ptr)
-py_complex_imag = extern("py_complex_imag", (c_ptr,), c_ptr)
 py_coroutine_class = extern("py_coroutine_class", (), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
@@ -860,34 +863,6 @@ def _cstr_is_args(s) -> int:
     return 1
 
 
-def _cstr_is_real(s) -> int:
-    if strlen(s) != 4:
-        return 0
-    if load_i8(s, 0) != 114:
-        return 0
-    if load_i8(s, 1) != 101:
-        return 0
-    if load_i8(s, 2) != 97:
-        return 0
-    if load_i8(s, 3) != 108:
-        return 0
-    return 1
-
-
-def _cstr_is_imag(s) -> int:
-    if strlen(s) != 4:
-        return 0
-    if load_i8(s, 0) != 105:
-        return 0
-    if load_i8(s, 1) != 109:
-        return 0
-    if load_i8(s, 2) != 97:
-        return 0
-    if load_i8(s, 3) != 103:
-        return 0
-    return 1
-
-
 def _cstr_is_send(s) -> int:
     if strlen(s) != 4:
         return 0
@@ -982,6 +957,10 @@ def py_obj_truthy(o) -> int:
     if tag == PY_TYPE_FLOAT:  # PY_TYPE_FLOAT — read i64 bits at offset 16
         # Only the two signed-zero encodings have zero magnitude bits.
         if (load_i64(o, 16) & 0x7fffffffffffffff) != 0:
+            return 1
+        return 0
+    if tag == PY_TYPE_COMPLEX:  # real bits at 16, imaginary bits at 24
+        if ((load_i64(o, 16) | load_i64(o, 24)) & 0x7fffffffffffffff) != 0:
             return 1
         return 0
     if tag == PY_TYPE_LIST:  # PY_TYPE_LIST — length@16
@@ -1200,7 +1179,7 @@ def py_obj_sub(a, b):
         pcc_capi_is_cext_type_tag(at) != 0
         or pcc_capi_is_cext_type_tag(bt) != 0
     ):
-        return pcc_capi_cext_subtract(a, b)
+        return pcc_capi_cext_binary_number(a, b, 1)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START
@@ -1344,6 +1323,8 @@ def py_obj_pow(a, b):
         return py_float_pow(a, b)
     if _complex_numeric_pair(at, bt) != 0:
         return py_complex_pow(a, b)
+    if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
+        return pcc_capi_cext_binary_number(a, b, 5)
     if (
         at == PY_TYPE_INSTANCE
         or at >= PY_TYPE_USER_CLASS_START
@@ -1484,6 +1465,13 @@ def py_obj_ternary_pow(a, b, m):
     if ptr_eq(m, global_load_ptr("py_None")) != 0:
         return py_obj_pow(a, b)
     at: int = _type_of(a)
+    if (pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(_type_of(b)) != 0
+            or pcc_capi_is_cext_type_tag(_type_of(m)) != 0):
+        powered = pcc_capi_cext_ternary_power(a, b, m)
+        if ptr_eq(powered, global_load_ptr("py_NotImplemented")) == 0:
+            return powered
+        py_decref(powered)
+        return _raise_unsupported_ternary(a, b, m)
     slot_v: int = _pow_slot_kind(at)
     slot_w: int = _pow_slot_kind(_type_of(b))
     if slot_w == slot_v:
@@ -2232,7 +2220,8 @@ def _type_name_cstr_for_tag(tag: int):
 
 
 def _obj_type_name_cstr(o):
-    """``type(o).__name__`` as a C string owned by the class or a constant.
+    """The type name CPython's messages show for ``o``, as a C string owned
+    by the class or a constant: ``type(o).__name__``, or a C type's tp_name.
 
     It allocates nothing, so callers holding borrowed operands can use it.
     """
@@ -2250,13 +2239,13 @@ def _obj_type_name_cstr(o):
         # class, so the name comes from tp_name.
         cext_type = pcc_capi_cext_type_for_object(o)
         if ptr_is_null(cext_type) == 0:
-            return _c_type_short_name(cext_type)
+            return _c_type_name(cext_type)
     if (tag == PY_TYPE_NONE and ptr_eq(o, global_load_ptr("py_None")) == 0
             and pcc_capi_is_type_object_value(o) != 0):
         # A C extension type object: its metatype's name, or type.
         meta = pcc_capi_type(o)
         if ptr_is_null(meta) == 0 and ptr_eq(meta, global_addr("PyType_Type")) == 0:
-            return _c_type_short_name(meta)
+            return _c_type_name(meta)
         return cstr("type")
     if _is_instance_tag(tag) != 0:
         cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
@@ -2296,19 +2285,13 @@ def _obj_type_name_cstr(o):
     return _type_name_cstr_for_tag(tag)
 
 
-def _c_type_short_name(type_obj):
-    """A C type's __name__: tp_name after its last dot, as CPython gives
-    for a static or spec-made type."""
+def _c_type_name(type_obj):
+    """A C type's tp_name, which CPython's messages show: with the module
+    for a static or spec-made type ('numpy.ndarray')."""
     name = load_ptr(type_obj, 32)  # tp_name
     if ptr_is_null(name) != 0:
         return cstr("type")
-    start: int = 0
-    i: int = 0
-    while load_i8(name, i) != 0:
-        if load_i8(name, i) == 46:  # '.'
-            start = i + 1
-        i += 1
-    return ptr_add(name, start)
+    return name
 
 
 def _func_type_tag(o) -> int:
@@ -2325,6 +2308,38 @@ def _func_type_tag(o) -> int:
 def py_obj_type_name(o):
     name = _obj_type_name_cstr(o)
     return py_str_new(name, strlen(name))
+
+
+@c_abi_export("py_obj_type_dunder_name")
+def py_obj_type_dunder_name(o):
+    """NEW str ``type(o).__name__``. A C type's or a builtin type's name for
+    messages can have the module in it ("numpy.ndarray", "re.Match"), and
+    ``__name__`` is the part after its last dot; a Python class's is whole."""
+    name = _obj_type_name_cstr(o)
+    length: int = strlen(name)
+    start: int = 0
+    if _names_python_class(o) == 0:
+        at: int = 0
+        while at < length:
+            if load_i8(name, at) == 46:
+                start = at + 1
+            at = at + 1
+    return py_str_new(ptr_add(name, start), length - start)
+
+
+def _names_python_class(o) -> int:
+    """Whether ``type(o)`` is a class made in Python, not a builtin type."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = _type_of(o)
+    if tag == PY_TYPE_CLASS:
+        return 1
+    if _is_instance_tag(tag) == 0 or pcc_capi_is_cext_type_tag(tag) != 0:
+        return 0
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 0
+    return 1
 
 
 @c_abi_export("py_obj_len")
@@ -2812,6 +2827,8 @@ def py_obj_delitem(o, k) -> int:
         return py_dict_del(o, k)
     if tag == PY_TYPE_MEMORYVIEW:
         return py_memoryview_setitem(o, k, null())
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return pcc_capi_cext_object_setitem(o, k, null())
     if _is_instance_tag(tag) != 0:
         return py_user_delitem_dispatch(o, k, null())
     return -1
@@ -3301,13 +3318,9 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_type", cls)
         return _return_builtin_type(cls)
-    if tag == PY_TYPE_COMPLEX:  # PY_TYPE_COMPLEX
-        cls = global_load_ptr("pcc_type_cls_complex")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("complex"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_complex", cls)
-        return _return_builtin_type(cls)
+    if tag == PY_TYPE_COMPLEX:
+        # Its namespace carries the numeric members (py_number_members).
+        return py_number_type_new(tag)
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         # Their namespaces carry the text methods (py_bytes_members).
         return py_bytes_type_new(tag)
@@ -3459,9 +3472,10 @@ def _iter_type_class(o):
     return _return_builtin_type(int_to_ptr(address))
 
 
-def _file_type_class(o):
-    """``type(f)`` for a file object: io's concrete class names."""
-    kind: int = py_file_type_kind(o)
+@c_abi_export("py_file_type_class")
+def py_file_type_class(kind: int):
+    """The class of files of a py_file_type_kind: ``type(f)``, and what the io
+    module names BufferedReader, BufferedWriter and BufferedRandom."""
     cls = null()
     if kind == 0:
         cls = global_load_ptr("pcc_type_cls_textiowrapper")
@@ -3534,7 +3548,7 @@ def py_type_builtin(o):
             py_incref(cls)
             return cls
     if tag == PY_TYPE_FILE:
-        return _file_type_class(o)
+        return py_file_type_class(py_file_type_kind(o))
     if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
         return _iter_type_class(o)
     if tag == PY_TYPE_CLASS:
@@ -3696,10 +3710,20 @@ def _raise_attribute_error(o, name):
     attr = name
     if ptr_is_null(attr) != 0:
         attr = cstr("?")
-    if ptr_is_null(o) == 0 and is_tagged_int(o) == 0 and load_i32(o, 8) == PY_TYPE_CLASS:
+    is_class: int = 0
+    if ptr_is_null(o) == 0 and is_tagged_int(o) == 0:
+        if load_i32(o, 8) == PY_TYPE_CLASS:
+            is_class = 1
+        elif load_i32(o, 8) == PY_TYPE_NONE and pcc_capi_is_type_object_value(o) != 0:
+            is_class = 2
+    if is_class != 0:
         # type_getattro's wording names the class itself, by its tp_name:
         # "type object 'C' has no attribute 'x'".
-        class_name = load_ptr(o, PYCLASSOBJECT_NAME_OFFSET)
+        class_name = null()
+        if is_class == 1:
+            class_name = load_ptr(o, PYCLASSOBJECT_NAME_OFFSET)
+        else:
+            class_name = load_ptr(o, 32)  # a C type's tp_name
         if ptr_is_null(class_name) == 0:
             class_buf = malloc(strlen(class_name) + strlen(attr) + 48)
             if ptr_is_null(class_buf) == 0:
@@ -5643,10 +5667,76 @@ def _builtin_getattr_for_call(o, name, out_self):
     return py_obj_getattr(o, name)
 
 
+pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr, c_ptr), c_ptr)
+
+
+def _type_special_kind(name) -> int:
+    """How an object answers a special method its type defines: 1 bound to the
+    object, 2 as the type has it, 0 for any other name."""
+    if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:  # "__"
+        return 0
+    if _names_contain(cstr(" __add__ __and__ __bool__ __call__ __contains__ __delattr__ __delitem__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __next__ __or__ __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ __setattr__ __setitem__ __sizeof__ __str__ __sub__ __xor__ "), name) != 0:
+        return 1
+    if _names_contain(cstr(" __class_getitem__ __doc__ __hash__ __init_subclass__ __subclasshook__ "), name) != 0:
+        return 2
+    return 0
+
+
+def _names_contain(table, name) -> int:
+    """Whether the space-delimited ``table`` lists ``name``."""
+    at: int = 0
+    while load_i8(table, at) != 0:
+        index: int = 0
+        while load_i8(name, index) != 0 and load_i8(table, at + 1 + index) == load_i8(name, index):
+            index = index + 1
+        if load_i8(name, index) == 0 and load_i8(table, at + 1 + index) == 32:
+            return 1
+        at = at + 1
+        while load_i8(table, at) != 32 and load_i8(table, at) != 0:
+            at = at + 1
+    return 0
+
+
+def _builtin_type_special(o, name):
+    """NEW special method a builtin object has from its type, or NULL without
+    an exception. The tables of methods by name leave these to the type."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return null()
+    tag: int = load_i32(o, 8)
+    if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
+            and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
+            and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
+            and tag != PY_TYPE_COMPLEX and tag != PY_TYPE_NONE and tag != PY_TYPE_FUNC):
+        return null()
+    kind: int = _type_special_kind(name)
+    if kind == 0:
+        return null()
+    cls = py_type_builtin(o)
+    if ptr_is_null(cls) != 0:
+        return null()
+    found = py_obj_getattr_maybe(cls, name)
+    py_decref(cls)
+    if (
+        ptr_is_null(found) != 0
+        or kind == 2
+        or is_tagged_int(found) != 0
+        or load_i32(found, 8) != PY_TYPE_FUNC
+        or strcmp(name, cstr("__hash__")) == 0
+    ):
+        return found
+    bound = py_instance_bind_method(found, o, null())
+    py_decref(found)
+    return bound
+
+
 def _getattr_missing(o, name, fallback):
     # Only a proven ordinary lookup miss can select this already-evaluated
     # Python object. A user exception or a broken producer's bare NULL
     # still goes through the existing result/error contract.
+    if py_err_occurred() == 0:
+        special = _builtin_type_special(o, name)
+        if ptr_is_null(special) == 0 or py_err_occurred() != 0:
+            return special
     if ptr_is_null(fallback) != 0:
         return _raise_attribute_error(o, name)
     if py_err_occurred() != 0:
@@ -5663,6 +5753,18 @@ def py_obj_getattr(o, name):
 @c_abi_export("py_obj_getattr_with_default")
 def py_obj_getattr_with_default(o, fallback, name):
     return _py_obj_getattr_impl(o, name, fallback)
+
+
+def _c_attribute_or_fallback(result, fallback):
+    """What C code answered; its AttributeError gives way to the default of a
+    three-argument getattr."""
+    if ptr_is_null(result) == 0 or ptr_is_null(fallback) != 0:
+        return result
+    if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
+        return result
+    py_clear_exception()
+    py_incref(fallback)
+    return fallback
 
 
 def _py_obj_getattr_impl(o, name, fallback):
@@ -5712,15 +5814,30 @@ def _py_obj_getattr_impl(o, name, fallback):
             field_offset = PYPROPERTYOBJECT_FDEL_OFFSET
         if field_offset >= 0:
             return _property_accessor_get(o, field_offset)
+        if strcmp(name, cstr("__doc__")) == 0:
+            # As CPython's, the getter's own documentation.
+            getter = _property_accessor_get(o, PYPROPERTYOBJECT_FGET_OFFSET)
+            if ptr_is_null(getter) != 0 or ptr_eq(getter, global_load_ptr("py_None")) != 0:
+                return getter
+            doc = py_obj_getattr(getter, name)
+            py_decref(getter)
+            return doc
 
     if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
+        func_offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
+        if tag == PY_TYPE_CLASSMETHOD:
+            func_offset = PYCLASSMETHODOBJECT_FUNC_OFFSET
         if strcmp(name, cstr("__func__")) == 0 or strcmp(name, cstr("__wrapped__")) == 0:
-            func_offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
-            if tag == PY_TYPE_CLASSMETHOD:
-                func_offset = PYCLASSMETHODOBJECT_FUNC_OFFSET
             func = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
             py_incref(func)
             return func
+        if _names_contain(cstr(" __module__ __name__ __qualname__ __doc__ __annotations__ "), name) != 0:
+            # CPython copies these from the function when it wraps it.
+            wrapped = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
+            py_incref(wrapped)
+            copied = py_obj_getattr(wrapped, name)
+            py_decref(wrapped)
+            return copied
 
     if tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         protocol_method = py_descriptor_protocol_method(o, name)
@@ -5729,7 +5846,7 @@ def _py_obj_getattr_impl(o, name, fallback):
 
     type_attr = pcc_capi_type_object_getattr(o, name)
     if ptr_is_null(type_attr) == 0 or py_err_occurred() != 0:
-        return type_attr
+        return _c_attribute_or_fallback(type_attr, fallback)
 
     builtin_attr = pcc_capi_builtin_object_getattr(o, name)
     if ptr_is_null(builtin_attr) == 0 or py_err_occurred() != 0:
@@ -5738,7 +5855,7 @@ def _py_obj_getattr_impl(o, name, fallback):
     if pcc_capi_is_cext_type_tag(tag) != 0:
         result = pcc_capi_cext_object_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
-            return result
+            return _c_attribute_or_fallback(result, fallback)
         return _getattr_missing(o, name, fallback)
 
     if tag == PY_TYPE_THREAD_LOCK or tag == PY_TYPE_THREAD_RLOCK:
@@ -5762,7 +5879,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             return sync_method
     if tag == PY_TYPE_LIST and strcmp(name, cstr("append")) == 0:
         return _py_list_append_bound(o)
-    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT:
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
         # Their type namespaces carry the numeric members (py_number_members).
         result = py_number_getattr(o, name, tag)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
@@ -5869,6 +5986,15 @@ def _py_obj_getattr_impl(o, name, fallback):
             defaults = py_func_get_defaults_metadata(o)
             if ptr_is_null(defaults) == 0 or py_err_occurred() != 0:
                 return defaults
+        if strcmp(name, cstr("__kwdefaults__")) == 0:
+            defaults = py_func_get_kwdefaults_metadata(o)
+            if ptr_is_null(defaults) == 0 or py_err_occurred() != 0:
+                return defaults
+        if ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
+            if _cstr_is_dunder_doc(name) != 0:
+                return pcc_capi_function_text(o, 0)
+            if strcmp(name, cstr("__text_signature__")) == 0:
+                return pcc_capi_function_text(o, 1)
         if _cstr_is_dunder_doc(name) != 0:
             none = global_load_ptr("py_None")
             py_incref(none)
@@ -5955,12 +6081,6 @@ def _py_obj_getattr_impl(o, name, fallback):
         result = py_file_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-        return _getattr_missing(o, name, fallback)
-    if tag == PY_TYPE_COMPLEX:  # PY_TYPE_COMPLEX
-        if _cstr_is_real(name) != 0:
-            return py_complex_real(o)
-        if _cstr_is_imag(name) != 0:
-            return py_complex_imag(o)
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         if _cstr_is_args(name) != 0:
@@ -6185,6 +6305,13 @@ def py_obj_getattr_default(o, name):
     tag: int = load_i32(o, 8)
     pcc_diagnostics_runtime_log_event_code(7, 5, tag, 1, o)
 
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(key) != 0:
+            return null()
+        result = pcc_capi_cext_object_attribute(o, key)
+        py_decref(key)
+        return result
     if _is_instance_tag(tag) != 0:
         result = py_instance_getattr_default(o, name)
         if ptr_is_null(result) == 0:
@@ -6513,6 +6640,16 @@ def _instance_remove(o, name) -> int:
     return _instance_store_status(o, name)
 
 
+def _extension_store(o, name, v) -> int:
+    """object.__setattr__ (``v`` NULL: __delattr__) on an instance of a C type."""
+    name_obj = py_str_new(name, strlen(name))
+    if ptr_is_null(name_obj) != 0:
+        return -1
+    status: int = PyObject_GenericSetAttr(o, name_obj, v)
+    py_decref(name_obj)
+    return status
+
+
 @c_abi_export("py_obj_generic_setattr")
 def py_obj_generic_setattr(o, name, v) -> int:
     """``object.__setattr__(o, name, v)``: no ``__setattr__`` of ``o``'s
@@ -6520,6 +6657,8 @@ def py_obj_generic_setattr(o, name, v) -> int:
     as ``setattr`` does, except a class, which object refuses."""
     if ptr_is_null(o) == 0 and ptr_is_null(name) == 0 and is_tagged_int(o) == 0:
         tag: int = load_i32(o, 8)
+        if pcc_capi_is_cext_type_tag(tag) != 0:
+            return _extension_store(o, name, v)
         if _is_instance_tag(tag) != 0:
             return _instance_store(o, name, v)
         if tag == PY_TYPE_CLASS:
@@ -6532,6 +6671,8 @@ def py_obj_generic_delattr(o, name) -> int:
     """``object.__delattr__(o, name)`` under py_obj_generic_setattr's rules."""
     if ptr_is_null(o) == 0 and ptr_is_null(name) == 0 and is_tagged_int(o) == 0:
         tag: int = load_i32(o, 8)
+        if pcc_capi_is_cext_type_tag(tag) != 0:
+            return _extension_store(o, name, null())
         if _is_instance_tag(tag) != 0:
             return _instance_remove(o, name)
         if tag == PY_TYPE_CLASS:
@@ -6639,6 +6780,11 @@ def py_obj_delattr(o, name) -> int:
             return py_os_error_set_field(o, os_field, null())
         return _exc_dict_delattr(o, name)
 
+    # A NULL value deletes in tp_setattro.
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return pcc_capi_cext_object_setattr(o, name, null())
+    if tag == PY_TYPE_NONE and pcc_capi_is_type_object_value(o) != 0:
+        return pcc_capi_type_object_setattr(o, name, null())
     if _is_instance_tag(tag) != 0:
         hooked: int = py_obj_run_store_hook(o, name, null(), 1)
         if hooked <= 0:
@@ -7147,7 +7293,10 @@ def _constructor_bytes(slots, tokens, tag: int, owner) -> int:
     source = load_ptr(slots, _CONSTRUCTOR_PARAMETER * C_POINTER_SIZE)
     encoding = load_ptr(slots, (_CONSTRUCTOR_PARAMETER + 1) * C_POINTER_SIZE)
     errors = load_ptr(slots, (_CONSTRUCTOR_PARAMETER + 2) * C_POINTER_SIZE)
-    if ptr_is_null(source) == 0 and _type_of(source) == PY_TYPE_STR:
+    text = py_str_payload(source)
+    if ptr_is_null(text) == 0:
+        # The slot keeps the instance, and with it its text, alive.
+        source = text
         if ptr_is_null(encoding) != 0:
             py_raise_owned(py_exc_new(3, cstr("string argument without an encoding")))
             return -1
@@ -8246,6 +8395,10 @@ def _obj_isinstance(o, cls, hooks: int) -> int:
         if tag == PY_TYPE_CLASS:
             return 1
         return pcc_capi_is_type_object_value(o)
+    if tag == PY_TYPE_FILE:
+        # The file classes share one tag too.
+        if ptr_eq(py_file_type_class(py_file_type_kind(o)), cls) != 0:
+            return 1
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_ellipsis")) != 0:
         return 1 if tag == PY_TYPE_ELLIPSIS else 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_notimplemented")) != 0:

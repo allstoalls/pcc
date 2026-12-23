@@ -1,0 +1,150 @@
+/* C++17 [unord.map]. __pcc_hash_table.h describes the table.
+ *
+ * There is no allocator parameter. emplace, try_emplace, node handles, the
+ * bucket interface, max_load_factor(float) and unordered_multimap are not
+ * provided. operator[] copies its new element into the table.
+ */
+#ifndef _PCC_CXX_UNORDERED_MAP
+#define _PCC_CXX_UNORDERED_MAP
+
+#pragma GCC system_header
+
+#include <functional>
+#include <stdexcept>
+#include "__pcc_hash_table.h"
+
+namespace std {
+inline namespace __pcc {
+
+template<class _Kp, class _Tp> struct __map_key {
+    static const _Kp &__key(const pair<const _Kp, _Tp> &__v) { return __v.first; }
+};
+
+template<class _Kp, class _Tp, class _Hash = hash<_Kp>, class _Equal = equal_to<_Kp> >
+class unordered_map {
+public:
+    typedef _Kp key_type;
+    typedef _Tp mapped_type;
+    typedef pair<const _Kp, _Tp> value_type;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef _Hash hasher;
+    typedef _Equal key_equal;
+    typedef value_type &reference;
+    typedef const value_type &const_reference;
+    typedef __hash_iterator<value_type> iterator;
+    typedef __hash_const_iterator<value_type> const_iterator;
+
+    unordered_map() : __table(0, _Hash(), _Equal()) {}
+    explicit unordered_map(size_type __n) : __table(__n, _Hash(), _Equal()) {}
+    unordered_map(size_type __n, const _Hash &__h) : __table(__n, __h, _Equal()) {}
+    unordered_map(size_type __n, const _Hash &__h, const _Equal &__e) : __table(__n, __h, __e) {}
+    unordered_map(initializer_list<value_type> __list) : __table(__list.size(), _Hash(), _Equal()) { insert(__list); }
+    template<class _Ip> unordered_map(_Ip __from, _Ip __to) : __table(0, _Hash(), _Equal()) { insert(__from, __to); }
+    unordered_map(const unordered_map &__other) : __table(__other.__table) {}
+    unordered_map(unordered_map &&__other) : __table(static_cast<unordered_map &&>(__other).__table) {}
+    unordered_map &operator=(const unordered_map &__other) {
+        __table.__assign(__other.__table);
+        return *this;
+    }
+    unordered_map &operator=(unordered_map &&__other) {
+        __table.__move(__other.__table);
+        return *this;
+    }
+
+    iterator begin() noexcept { return iterator(__table.__first); }
+    iterator end() noexcept { return iterator(); }
+    const_iterator begin() const noexcept { return const_iterator(__table.__first); }
+    const_iterator end() const noexcept { return const_iterator(); }
+    const_iterator cbegin() const noexcept { return const_iterator(__table.__first); }
+    const_iterator cend() const noexcept { return const_iterator(); }
+    bool empty() const noexcept { return !__table.__size; }
+    size_type size() const noexcept { return __table.__size; }
+
+    pair<iterator, bool> insert(const value_type &__v) {
+        bool __inserted;
+        iterator __at(__table.__insert(__v, __inserted));
+        return pair<iterator, bool>(__at, __inserted);
+    }
+    void insert(initializer_list<value_type> __list) { insert(__list.begin(), __list.end()); }
+    template<class _Ip> void insert(_Ip __from, _Ip __to) {
+        bool __inserted;
+        for (; __from != __to; ++__from)
+            __table.__insert(*__from, __inserted);
+    }
+    iterator erase(const_iterator __at) { return iterator(__table.__erase(__at.__get())); }
+    iterator erase(iterator __at) { return iterator(__table.__erase(__at.__get())); }
+    size_type erase(const _Kp &__key) {
+        __hash_node<value_type> *__n = __table.__find(__key);
+        if (!__n)
+            return 0;
+        __table.__erase(__n);
+        return 1;
+    }
+    void clear() noexcept { __table.__clear(); }
+    void swap(unordered_map &__other) {
+        unordered_map __old(static_cast<unordered_map &&>(__other));
+        __other.__table.__move(__table);
+        __table.__move(__old.__table);
+    }
+
+    iterator find(const _Kp &__key) { return iterator(__table.__find(__key)); }
+    const_iterator find(const _Kp &__key) const { return const_iterator(__table.__find(__key)); }
+    size_type count(const _Kp &__key) const { return __table.__find(__key) ? 1 : 0; }
+    _Tp &operator[](const _Kp &__key) {
+        __hash_node<value_type> *__n = __table.__find(__key);
+        if (!__n) {
+            bool __inserted;
+            __n = __table.__insert(value_type(__key, _Tp()), __inserted);
+        }
+        return __n->__value.second;
+    }
+    _Tp &at(const _Kp &__key) {
+        __hash_node<value_type> *__n = __table.__find(__key);
+        if (!__n)
+            throw out_of_range("unordered_map::at");
+        return __n->__value.second;
+    }
+    const _Tp &at(const _Kp &__key) const {
+        __hash_node<value_type> *__n = __table.__find(__key);
+        if (!__n)
+            throw out_of_range("unordered_map::at");
+        return __n->__value.second;
+    }
+
+    size_type bucket_count() const noexcept { return __table.__count; }
+    float load_factor() const noexcept {
+        return __table.__count ? static_cast<float>(__table.__size) / static_cast<float>(__table.__count) : 0.0f;
+    }
+    float max_load_factor() const noexcept { return 1.0f; }
+    void rehash(size_type __n) { __table.__rehash(__n); }
+    void reserve(size_type __n) { __table.__rehash(__n); }
+    hasher hash_function() const { return __table.__hash; }
+    key_equal key_eq() const { return __table.__equal; }
+
+private:
+    __hash_table<value_type, _Kp, __map_key<_Kp, _Tp>, _Hash, _Equal> __table;
+};
+
+template<class _Kp, class _Tp, class _Hash, class _Equal>
+bool operator==(const unordered_map<_Kp, _Tp, _Hash, _Equal> &__x, const unordered_map<_Kp, _Tp, _Hash, _Equal> &__y) {
+    if (__x.size() != __y.size())
+        return false;
+    for (const pair<const _Kp, _Tp> &__v : __x) {
+        __hash_const_iterator<pair<const _Kp, _Tp> > __found = __y.find(__v.first);
+        if (__found == __y.end() || !(__found->second == __v.second))
+            return false;
+    }
+    return true;
+}
+template<class _Kp, class _Tp, class _Hash, class _Equal>
+bool operator!=(const unordered_map<_Kp, _Tp, _Hash, _Equal> &__x, const unordered_map<_Kp, _Tp, _Hash, _Equal> &__y) {
+    return !(__x == __y);
+}
+template<class _Kp, class _Tp, class _Hash, class _Equal>
+void swap(unordered_map<_Kp, _Tp, _Hash, _Equal> &__x, unordered_map<_Kp, _Tp, _Hash, _Equal> &__y) { __x.swap(__y); }
+
+}
+}
+
+#endif

@@ -1,4 +1,4 @@
-"""ODR-use and ABI of function templates owned by a non-template class.
+"""ODR-use and ABI of function templates owned by a class or a class template specialization.
 
 The existing shared registry owns specialization publication. Speculative overload
 candidates never enter it. The source parameter list excludes the implicit object;
@@ -7,14 +7,17 @@ only the final C projection prepends the real this pointer.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.types import ReferenceType, _mangle_type, _substitution
+from pcc.frontends.cpp.types import ReferenceType, _mangle_type, _substitution, encoded_operator
 
 
 def mangle_member_instance(origin, arguments, substitutions=None):
     """Itanium nested-name: cv owner + template-id + original return/parameters."""
-    from pcc.frontends.cpp.template_abi import mangle_function_arguments, mangle_template_type
+    from pcc.frontends.cpp.template_abi import has_private_name, mangle_function_arguments, mangle_template_type
+    private = has_private_name(origin, arguments)
     owner = origin.class_owner
-    if not origin.name.isidentifier():
+    constructor = getattr(origin, 'constructor', False)
+    operator = encoded_operator(origin.name, len(origin.parameters) + 1)
+    if operator is None and not origin.name.isidentifier():
         raise CppDiagnostic('cpp.unsupported.member-templates',
                             'operator member templates require their own ABI names', origin.coord)
     if getattr(owner, 'template_origin', None) is not None and getattr(owner, 'instantiation', None) is None:
@@ -28,12 +31,13 @@ def mangle_member_instance(origin, arguments, substitutions=None):
         prefix = _mangle_type(owner, substitutions)
         if prefix.startswith('N') and prefix.endswith('E'):
             prefix = prefix[1:-1]
-        name = str(len(origin.name)) + origin.name
+        name = 'C1' if constructor else operator or str(len(origin.name)) + origin.name
         substitutions.append(key)
-    args = mangle_function_arguments(origin.template_parameters, arguments, substitutions)
+    args = mangle_function_arguments(origin.template_parameters, arguments, substitutions, private)
     result = '_ZN' + ('K' if origin.method_const else '') + prefix + name + 'I' + args + 'EE'
-    result += mangle_template_type(origin.dtype, substitutions)
-    result += ''.join(mangle_template_type(t, substitutions) for t in origin.parameters) or 'v'
+    if not constructor:  # 5.1.5.1: a constructor's return type is not encoded.
+        result += mangle_template_type(origin.dtype, substitutions, private)
+    result += ''.join(mangle_template_type(t, substitutions, private) for t in origin.parameters) or 'v'
     if origin.variadic:
         result += 'z'
     return result
@@ -61,6 +65,8 @@ def make_candidate(parser, origin, bindings):
     for key in ('class_owner', 'method_const', 'method_static', 'access', 'owner',
                 'internal_linkage', 'variadic', 'nonthrowing', 'noreturn', 'deleted_template'):
         setattr(candidate, key, getattr(origin, key))
+    if hasattr(origin, 'default_arguments'):
+        candidate.default_arguments = origin.default_arguments
     candidate.definition_linkage = 'external_odr'
     return candidate
 
@@ -127,6 +133,10 @@ def instantiate_body(parser, instance, request_coord):
                                                 dtype.referent, True, discarded_known=True, discarded_node=node)
         else:
             environment[id(source)] = Expression(node, dtype, True)
+    from pcc.frontends.cpp.empty_values import split_parameters
+    hidden = 0 if this is None else 1
+    passed, objects = split_parameters(parser, parameters[hidden:], origin.parameter_symbols, instance.parameters)
+    parameters = parameters[:hidden] + passed
     declaration = parser._decl(instance.c_name, instance.dtype, origin.coord)
     declaration.type = c_ast.FuncDecl(c_ast.ParamList(parameters, origin.coord), declaration.type, origin.coord)
     if instance.internal_linkage:
@@ -148,4 +158,6 @@ def instantiate_body(parser, instance, request_coord):
         for key, value in saved.items():
             setattr(parser, key, value)
         parser.member_template_instance = old_context
+    if objects:
+        body = c_ast.Compound(objects + [body], origin.coord)
     return c_ast.FuncDef(declaration, None, body, origin.coord)
