@@ -7,7 +7,7 @@ from tests.python.test_slot_call_operand_roots import _calls, _emit, _probe_func
 
 @pytest.mark.parametrize("source, operation", [
     ("def probe(target, item):\n    target.append(item)\n", "py_list_append_from_slots"),
-    ("def probe(fn):\n    fn()\n", "py_obj_call_slots"),
+    ("def probe(fn):\n    fn()\n", "py_obj_call_value_roots"),
     ("def probe(value: str):\n    value.replace('a', 'b')\n", "py_str_replace"),
     ("def probe(target):\n    target.pop()\n", "py_list_pop"),
     ("def probe(target, value):\n    target.extend(value)\n", "py_list_extend"),
@@ -25,10 +25,10 @@ def test_a_real_consumer_still_receives_and_takes_the_result():
     body = _probe_function(_emit("def probe(target, item):\n    return slot_operand_probe(target.append(item))\n"))
     assert _calls(body, "py_list_append_from_slots")
     # The generic arm of a dynamic receiver loads the method and calls it
-    # (py_obj_load_method / py_obj_call_loaded_method, as CPython's method
+    # (py_obj_load_method, then a call from the operands' roots, as CPython's method
     # form of LOAD_ATTR) instead of binding a method object.
     assert _calls(body, "py_obj_load_method")
-    assert _calls(body, "py_obj_call_loaded_method")
+    assert _calls(body, "py_obj_call_loaded_method_owned_roots")
     assert _calls(body, "pcc_gc_take_slot")
     assert "probe.operand" in body
 
@@ -39,7 +39,7 @@ def test_nested_argument_result_is_not_discarded_with_outer_statement():
     # The inner native None and arbitrary generic result both publish an
     # argument owner before the outer append reads it.
     assert "list.append.item.operand" in body
-    assert len(_calls(body, "py_obj_call_loaded_method")) >= 2
+    assert len(_calls(body, "py_obj_call_loaded_method_owned_roots")) >= 2
 
 
 PROGRAM = r'''import gc

@@ -10195,11 +10195,16 @@ def py_obj_call_value_roots(callable_slot, sources, count: i64, result_slot) -> 
     # Exact positional compiled function, using its first formal as the
     # first vector-frame word. Non-functions, bound copies, role-bearing
     # functions and mismatched signatures retain the existing slot call.
-    if count > 0 and count <= 8 and py_err_occurred() == 0:
+    # Without arguments ``sources`` is NULL and the frame has no such word.
+    if count >= 0 and count <= 8 and py_err_occurred() == 0:
         handled = stack_alloc(8)
-        first = load_ptr(load_ptr(sources, 0), 0)
-        result = py_func_try_vector_call_method_roots(
-            load_ptr(callable_slot, 0), first, ptr_add(sources, C_POINTER_SIZE), count - 1, handled)
+        if count == 0:
+            result = py_func_try_vector_call_method_roots(
+                load_ptr(callable_slot, 0), null(), null(), 0, handled)
+        else:
+            first = load_ptr(load_ptr(sources, 0), 0)
+            result = py_func_try_vector_call_method_roots(
+                load_ptr(callable_slot, 0), first, ptr_add(sources, C_POINTER_SIZE), count - 1, handled)
         if load_i64(handled, 0) != 0:
             store_ptr(result_slot, 0, result)
             if ptr_is_null(result) != 0:
@@ -10210,7 +10215,13 @@ def py_obj_call_value_roots(callable_slot, sources, count: i64, result_slot) -> 
     args = stack_alloc(2 * C_POINTER_SIZE)
     memset(args, 0, 2 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_value_roots_map"), args)
-    status: int = py_tuple_from_owned_roots(sources, count, args)
+    status: int = -1
+    if count == 0:
+        store_ptr(args, 0, py_tuple_new(0))
+        if ptr_is_null(load_ptr(args, 0)) == 0:
+            status = 0
+    else:
+        status = py_tuple_from_owned_roots(sources, count, args)
     if status == 0:
         status = py_obj_call_slots(callable_slot, args, null(), result_slot)
     py_tls_exc_swap_slot(ptr_add(args, C_POINTER_SIZE))

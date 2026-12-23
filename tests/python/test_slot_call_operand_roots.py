@@ -282,8 +282,10 @@ def test_actual_packed_relocation_reader_elides_one_receiver_owner():
     for body in (before, after):
         assert len(_calls(body, "py_obj_getattr")) == 1
         assert len(re.findall(r"%call\.slot\.runtime[^\n]*@py_obj_get_declared_field\(", body)) == 1
-    assert len(root_copy_calls(before, local=True, borrowed=True)) == 2
-    assert len(root_copy_calls(after, local=True, borrowed=True)) == 1
+    # The receiver is the only copy left: a binary operation reads a private
+    # local operand in place.
+    assert len(root_copy_calls(before, local=True, borrowed=True)) == 1
+    assert not root_copy_calls(after, local=True, borrowed=True)
     # One collector: no address lease is taken (item 2 (d)).
     assert not _calls(after, "pcc_gc_borrowed_lease_acquire")
     assert not _calls(before, "pcc_gc_borrowed_lease_acquire")

@@ -49,7 +49,7 @@ def test_unbound_str_find_uses_native_descriptor(operands, tmp_path):
     )
     main = _strict_find_ir(source, "unbound_str_find", tmp_path)
     assert re.search(r'\bcall\b[^\n]*@"?py_obj_getattr\(', main), main
-    assert re.search(r'\bcall\b[^\n]*@"?py_obj_call_slots\(', main), main
+    assert re.search(r'\bcall\b[^\n]*@"?py_obj_call_(?:value|vector_borrowed)_roots\(', main), main
 
 
 @pytest.mark.parametrize("case", PROGRAMS)
@@ -88,7 +88,7 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
             codegen._prefer_native_callable_values = True
             text = codegen.generate(module)
             assert isinstance(text, str)
-            calls = re.findall(r'\bcall\b[^\n]*@"?(py_(?:(?:str|bytes)_find(?:_range)?|obj_load_method|obj_call_(?:loaded_)?method))"?\(', text)
+            calls = re.findall(r'\bcall\b[^\n]*@"?(py_(?:(?:str|bytes)_find(?:_range)?|obj_load_method|obj_call_(?:(?:loaded_)?method|vector_borrowed_roots|loaded_method_owned_roots)))"?\(', text)
             expected = ("ordinary-method" if dynamic else
                         "py_bytes_find_range" if actual_type == "bytes" else
                         "py_str_find" if arity == 1 else "py_str_find_range")
@@ -119,7 +119,8 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
             cases.append(case)
     ordinary = (
         ["py_obj_load_method", "py_obj_call_method"],
-        ["py_obj_load_method", "py_obj_call_loaded_method"],
+        ["py_obj_load_method", "py_obj_call_vector_borrowed_roots"],
+        ["py_obj_load_method", "py_obj_call_loaded_method_owned_roots"],
     )
     mismatches = []
     for case in cases:

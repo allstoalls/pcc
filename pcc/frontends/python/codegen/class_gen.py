@@ -90,7 +90,7 @@ from pcc.frontends.python.codegen.class_override_index import (
     class_attribute_names,
     value_binding_names,
 )
-from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
+from pcc.frontends.python.codegen.ownership_lowering import bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_expr
 from pcc.frontends.python.py_ast import (
@@ -229,11 +229,6 @@ def _classgen_bind_method_arg(
     # compiler-owned receiver and all its other accesses remain direct.
     if ast_arg.name not in boxed_param_names:
         return False
-    cell = parent.builder.call(
-        parent.runtime["py_list_new"],
-        [ir.Constant(_I64, 0)],
-        name=parent._fresh(f"{ast_arg.name}.cell"),
-    )
     initial = marshal.marshal_to_object(
         parent.builder,
         parent.module,
@@ -241,19 +236,10 @@ def _classgen_bind_method_arg(
         ir_arg,
         bind_ty or DynType(name="dyn"),
     )
-    parent.builder.call(
-        parent.runtime["py_list_append"],
-        [cell, initial],
+    bind_captured_parameter(
+        parent, ast_arg.name, initial,
+        not isinstance(ir_ty, ir.PointerType), auto_root_borrowed_params,
     )
-    slot = parent.builder.alloca(_CSTR, name=f"{ast_arg.name}.addr")
-    parent.builder.store(cell, slot)
-    parent.env[ast_arg.name] = (
-        slot,
-        _CSTR,
-        ListType(name="list", elem=DynType(name="dyn")),
-    )
-    if auto_root_borrowed_params:
-        parent._ensure_borrowed_local_gc_root(ast_arg.name, slot, _CSTR)
     return True
 
 

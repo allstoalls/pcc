@@ -441,6 +441,64 @@ def _fnv1a(p, n: int) -> int:
 
 # ---- Three-way compare (recursive over containers) ------------------
 
+def _byte_order_of_word(left: int, right: int) -> int:
+    """The order of two different little-endian words by their first
+    differing byte, as memcmp orders them: -1 or 1."""
+    difference: int = left ^ right
+    shift: int = 0
+    if (difference & 0xFFFFFFFF) == 0:
+        shift = 32
+    if ((difference >> shift) & 0xFFFF) == 0:
+        shift = shift + 16
+    if ((difference >> shift) & 0xFF) == 0:
+        shift = shift + 8
+    if ((left >> shift) & 0xFF) < ((right >> shift) & 0xFF):
+        return -1
+    return 1
+
+
+def _str_threeway(a, b) -> int:
+    """-1, 0 or 1 for two str objects: UTF-8 byte order is code point order.
+
+    The common prefix is scanned a word at a time (both data blocks start at
+    offset 40, so the loads stay aligned), then four bytes, then single
+    bytes. Short keys sharing a prefix ("word17", "word23") are the usual
+    case of a sort, and none of them reaches a whole word.
+    """
+    la: int = load_i64(a, PYSTROBJECT_BYTE_LEN_OFFSET)
+    lb: int = load_i64(b, PYSTROBJECT_BYTE_LEN_OFFSET)
+    n: int = la
+    if lb < n:
+        n = lb
+    da = ptr_add(a, PYSTROBJECT_DATA_OFFSET)
+    db = ptr_add(b, PYSTROBJECT_DATA_OFFSET)
+    i: int = 0
+    w_end: int = n - 7
+    while i < w_end:
+        wa: int = load_i64(da, i)
+        wb: int = load_i64(db, i)
+        if wa != wb:
+            return _byte_order_of_word(wa, wb)
+        i = i + 8
+    if i + 4 <= n:
+        ha: int = load_i32(da, i) & 0xFFFFFFFF
+        hb: int = load_i32(db, i) & 0xFFFFFFFF
+        if ha != hb:
+            return _byte_order_of_word(ha, hb)
+        i = i + 4
+    while i < n:
+        ba: int = load_i8(da, i) & 0xFF
+        bb: int = load_i8(db, i) & 0xFF
+        if ba != bb:
+            return -1 if ba < bb else 1
+        i = i + 1
+    if la < lb:
+        return -1
+    if la > lb:
+        return 1
+    return 0
+
+
 def _cmp_threeway(a, b) -> int:
     if ptr_eq(a, b) != 0:
         if ptr_is_null(a) == 0 and _type_of(a) == PY_TYPE_FLOAT:
@@ -502,50 +560,7 @@ def _cmp_threeway(a, b) -> int:
 
     if ta == PY_TYPE_STR:                       # STR
         if tb == PY_TYPE_STR:
-            # memcmp byte semantics over min(len_a, len_b), scanned a
-            # 64-bit word at a time (both data blocks start at offset
-            # 40, so 8-step i64 loads stay aligned). i64 words cannot
-            # be ordered directly on a little-endian host, so the first
-            # differing word falls back to byte order inside it. The
-            # old byte-by-byte loop dominated codegen-worker profiles
-            # (sorted symbol names share long prefixes).
-            la: int = load_i64(a, PYSTROBJECT_BYTE_LEN_OFFSET)
-            lb: int = load_i64(b, PYSTROBJECT_BYTE_LEN_OFFSET)
-            n: int = la
-            if lb < n:
-                n = lb
-            da = ptr_add(a, PYSTROBJECT_DATA_OFFSET)
-            db = ptr_add(b, PYSTROBJECT_DATA_OFFSET)
-            i: int = 0
-            w_end: int = n - 7
-            while i < w_end:
-                wa: int = load_i64(da, i)
-                wb: int = load_i64(db, i)
-                if wa != wb:
-                    j: int = i
-                    stop: int = i + 8
-                    while j < stop:
-                        wba: int = load_i8(da, j) & 0xFF
-                        wbb: int = load_i8(db, j) & 0xFF
-                        if wba < wbb:
-                            return -1
-                        if wba > wbb:
-                            return 1
-                        j = j + 1
-                i = i + 8
-            while i < n:
-                ba: int = load_i8(da, i) & 0xFF
-                bb: int = load_i8(db, i) & 0xFF
-                if ba < bb:
-                    return -1
-                if ba > bb:
-                    return 1
-                i = i + 1
-            if la < lb:
-                return -1
-            if la > lb:
-                return 1
-            return 0
+            return _str_threeway(a, b)
 
     if _is_bytes_like_tag(ta) != 0:
         if _is_bytes_like_tag(tb) != 0:
@@ -2452,9 +2467,11 @@ def _plain_less(left, right) -> int:
         return -1
     kind_left: int = _type_of(left)
     kind_right: int = _type_of(right)
-    if (kind_left == PY_TYPE_STR and kind_right == PY_TYPE_STR) or (
-        _is_number_tag(kind_left) != 0 and _is_number_tag(kind_right) != 0
-    ):
+    if kind_left == PY_TYPE_STR and kind_right == PY_TYPE_STR:
+        if ptr_eq(left, right) != 0:
+            return 0
+        return 1 if _str_threeway(left, right) < 0 else 0
+    if _is_number_tag(kind_left) != 0 and _is_number_tag(kind_right) != 0:
         plain: int = _cmp_threeway(left, right)
         if plain == PY_OBJ_CMP_UNORDERED:
             return -1

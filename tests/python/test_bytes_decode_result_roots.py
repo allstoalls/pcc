@@ -72,8 +72,7 @@ def test_bytes_decode_publishes_before_error_check_and_cleanup(case):
             assert re.search(r'@py_obj_call_slots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, ptr '+re.escape(output)+r'\)',body) is not None
             lookup_name='py_obj_getattr'
         else:
-            invoke=re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_call_loaded_method\([^\n]*\n([^\n]+)',body)
-            assert invoke is not None and 'store ptr '+invoke.group(1)+', ptr '+output in invoke.group(2)
+            assert re.search(r'call i64[^\n]*@py_obj_call_loaded_method_owned_roots\([^\n]*, ptr '+re.escape(output)+r'\)',body) is not None
             lookup_name='py_obj_load_method'
         lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@'+lookup_name+r'\([^\n]*\n([^\n]+)',body)
         assert lookup is not None and 'store ptr '+lookup.group(1) in lookup.group(2)

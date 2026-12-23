@@ -50,7 +50,9 @@ def emit_closure_cell_expr(host, expr):
     try:
         host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
         host._cpy_operand_cleanup_block = host._try_err_block
-        owner = host._emit_slot_call_operand(expr.args[0], "cell.source")
+        # A body's captured cell is a parameter nothing rebinds: its caller
+        # keeps it alive, so the read needs no second owner.
+        owner = host._emit_slot_call_operand(expr.args[0], "cell.source", borrow_stable=True)
         roots.append(owner)
         host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
         host._cpy_operand_cleanup_block = host._try_err_block

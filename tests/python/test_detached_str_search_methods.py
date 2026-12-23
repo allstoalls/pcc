@@ -278,7 +278,7 @@ def test_unbound_descriptor_lookup_precedes_operands():
     operands=list(re.finditer(r'\bcall\b[^\n]*@user_binding_operand\(',body))
     assert lookup is not None and len(operands)==2
     assert lookup.start()<operands[0].start()<operands[1].start()
-    assert '@py_obj_call_slots(' in body
+    assert '@py_obj_call_value_roots(' in body
     assert '@py_str_startswith(' not in body
 
 

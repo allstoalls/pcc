@@ -2176,7 +2176,7 @@ class CallObjectLoweringMixin:
         for argument in operands:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            item = self._emit_slot_call_operand(argument, label + ".item")
+            item = self._emit_slot_call_operand(argument, label + ".args.item")
             roots.append(item)
             items.append(item)
         source_array = ir.Constant(_CSTR, None)
@@ -2692,7 +2692,7 @@ class CallObjectLoweringMixin:
                 self._slot_call_check_status(status, "borrowed object call", expr.span)
                 self._emit_post_call_err_check(expr.span)
             elif (self._vector_values_enabled and bound_self is None and not keywords
-                    and 1 <= len(positional) <= 8
+                    and len(positional) <= 8
                     and not getattr(self, "_generator_ctx_stack", ())
                     and not self._has_unpacked_operands(expr.args, expr.kwargs)
                     and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in positional)):
@@ -2703,9 +2703,13 @@ class CallObjectLoweringMixin:
                     item = self._emit_slot_call_operand(arg, label + ".item")
                     roots.append(item)
                     items.append(item)
-                sources = self._alloca_in_entry(
-                    ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
-                )
+                # A call without arguments passes no source array.
+                source_array = ir.Constant(_CSTR, None)
+                if items:
+                    sources = self._alloca_in_entry(
+                        ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
+                    )
+                    source_array = self._as_gc_ptr(sources)
                 for index, item in enumerate(items):
                     address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
                     self.builder.store(self._as_gc_ptr(item), address)
@@ -2713,7 +2717,7 @@ class CallObjectLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 status = self.builder.call(
                     self.runtime["py_obj_call_value_roots"],
-                    [self._as_gc_ptr(callable_root), self._as_gc_ptr(sources),
+                    [self._as_gc_ptr(callable_root), source_array,
                      ir.Constant(_I64, len(items)), self._as_gc_ptr(output)],
                     name=self._fresh(label + ".invoke.roots"),
                 )

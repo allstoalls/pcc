@@ -120,7 +120,9 @@ def test_provider_inference_keeps_published_object_slot(tmp_path):
     published = _top_level_binding_types(infer_module(parsed, own_exports=own))
     for name in _COMPUTED_SCALARS + _UNPACKED_SCALARS:
         # Without its own entry, inference picks an unboxed bool/float slot.
-        assert not isinstance(unpublished[name], DynType), name
+        # Comparing a dynamic attribute has a dynamic result either way.
+        if name not in ("IS_CPYTHON", "NOT_CPYTHON"):
+            assert not isinstance(unpublished[name], DynType), name
         assert isinstance(published[name], DynType), name
     assert isinstance(published["COUNT"], IntType)
 

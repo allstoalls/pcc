@@ -43,7 +43,7 @@ def test_attribute_hook_precedes_operand_evaluation(shape):
     assert lookup is not None and operand is not None
     assert lookup.start() < operand.start()
     assert not re.search(r"call [^\n]*@user_binding_(?:Receiver|Base)_target\(", body)
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_value_roots(" in body
 
 
 PROGRAMS = {
@@ -199,7 +199,7 @@ PROGRAMS["redirect"] = textwrap.dedent('''\
 
 def test_intercepted_declared_scalar_result_stays_an_object():
     body = _function(_emit(PROGRAMS["redirect"]), "user_binding_main")
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_vector_borrowed_roots(" in body
     assert "@py_float_to_f64(" not in body
     assert "@py_int_to_i64_lane(" not in body
     assert "@py_obj_truthy(" in body

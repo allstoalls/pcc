@@ -222,8 +222,9 @@ def _tagged_int_to_str_obj(o):
     pos: int = byte_len
     while True:
         pos = pos - 1
-        store_i8(out, 40 + pos, 48 + (mag % 10))
-        mag = mag // 10
+        rest: int = mag // 10
+        store_i8(out, 40 + pos, 48 + (mag - rest * 10))
+        mag = rest
         if mag == 0:
             break
     if neg != 0:

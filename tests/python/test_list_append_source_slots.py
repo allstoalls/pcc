@@ -14,7 +14,8 @@ def test_exact_list_append_passes_root_addresses_and_retains_dynamic_fallback():
     text = _emit("def append_item(target, item):\n    target.append(item)\n")
     body = re.search(r"^define [^\n]*@user_binding_append_item\(.*?^}", text, re.M | re.S).group(0)
     assert re.search(r"@py_list_append_from_slots\(ptr %target[^,]*, ptr %item[^,]*, i64 3\)", body)
-    assert "@py_obj_load_method(" in body and "@py_obj_call_loaded_method(" in body
+    # Any other receiver loads its own append and calls it from the roots.
+    assert "@py_obj_load_method(" in body and "@py_obj_call_loaded_method_owned_roots(" in body
 
 
 @pytest.mark.parametrize("borrowed", (False, True))

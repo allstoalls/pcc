@@ -101,7 +101,7 @@ def _assert_lookup_before_argument(module, method, argument):
         return site
 
     lookup_block, lookup_index = call_site("py_obj_load_method")
-    invoke_block, invoke_index = call_site("py_obj_call_loaded_method")
+    invoke_block, invoke_index = call_site("py_obj_call_loaded_method_owned_roots")
     # A read after the join is dynamic, so an exact builtin receiver may take
     # its own path; each path evaluates the argument once, never on a miss.
     arguments = call_sites("user_optional_local_" + argument)

@@ -187,7 +187,7 @@ def test_call_boundaries_set_or_preserve_the_callee_owned_exception():
     for source in (dispatch_py,):
         assert "py_obj_call received NULL callable" in source
         assert "returned NULL without setting an exception" in source
-        assert "instance has no __call__ method" in source
+        assert "' object is not callable" in source
         assert "py_obj_call_method1 received NULL object" in source
         assert "py_obj_call_method1 received NULL method name" in source
         assert "py_obj_call_method1 received NULL argument" in source

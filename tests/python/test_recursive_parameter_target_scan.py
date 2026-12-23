@@ -40,6 +40,23 @@ from tests.python.test_slot_call_operand_roots import _emit
         ("def inner():\n    nonlocal value\n    value = other", True),
         ("class Inner:\n    value = other", True),
         ("fn = lambda value: value", False),
+        # Every other statement that binds a name, and ``:=``.
+        ("other(value := replacement)", True),
+        ("other[(tail := (value := replacement))]", True),
+        ("other(tail := value)", False),
+        ("with other as value:\n    pass", True),
+        ("with other as (tail, value):\n    pass", True),
+        ("with value as other:\n    pass", False),
+        ("try:\n    pass\nexcept other as value:\n    pass", True),
+        ("try:\n    pass\nexcept value as other:\n    pass", False),
+        ("import value", True),
+        ("import value.path", True),
+        ("import other.value", False),
+        ("import other as value", True),
+        ("from other import value", True),
+        ("from other import value as tail", False),
+        ("def value():\n    pass", True),
+        ("class value:\n    pass", True),
     ],
 )
 def test_store_scan_preserves_target_and_scope_policy(statement, expected):

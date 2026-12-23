@@ -6660,47 +6660,9 @@ def _require_call_result(result, callee, message):
     return result
 
 
-def _not_callable_message(tag: int):
-    if tag == PY_TYPE_ELLIPSIS:
-        return cstr("'ellipsis' object is not callable")
-    if tag == PY_TYPE_NOTIMPLEMENTED:
-        return cstr("'NotImplementedType' object is not callable")
-    if tag == PY_TYPE_NONE:
-        return cstr("'NoneType' object is not callable")
-    if tag == PY_TYPE_BOOL:
-        return cstr("'bool' object is not callable")
-    if tag == PY_TYPE_INT:
-        return cstr("'int' object is not callable")
-    if tag == PY_TYPE_FLOAT:
-        return cstr("'float' object is not callable")
-    if tag == PY_TYPE_STR:
-        return cstr("'str' object is not callable")
-    if tag == PY_TYPE_LIST:
-        return cstr("'list' object is not callable")
-    if tag == PY_TYPE_DICT:
-        return cstr("'dict' object is not callable")
-    if tag == PY_TYPE_TUPLE:
-        return cstr("'tuple' object is not callable")
-    if tag == PY_TYPE_SET:
-        return cstr("'set' object is not callable")
-    if tag == PY_TYPE_BYTES:
-        return cstr("'bytes' object is not callable")
-    if tag == PY_TYPE_BYTEARRAY:
-        return cstr("'bytearray' object is not callable")
-    if tag == PY_TYPE_MEMORYVIEW:
-        return cstr("'memoryview' object is not callable")
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
-        return cstr("instance has no __call__ method")
-    return cstr("object type has no callable protocol")
-
-
 def _raise_not_callable(callable, tag: int):
     pcc_diagnostics_runtime_log_event_code(7, 10, tag, 0, callable)
-    if tag == PY_TYPE_SET and py_set_is_frozen(callable) != 0:
-        py_raise_owned(py_exc_new(3, cstr("'frozenset' object is not callable")))
-        return null()
-    py_raise_owned(py_exc_new(3, _not_callable_message(tag)))
-    return null()
+    return py_raise_named_error(3, cstr("'"), callable, cstr("' object is not callable"))
 
 
 def _instance_is_of_class(obj, cls) -> int:

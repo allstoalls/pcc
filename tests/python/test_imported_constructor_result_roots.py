@@ -103,7 +103,7 @@ def test_imported_new_uses_complete_class_protocol(tmp_path, monkeypatch):
 '''
     body = _compile(tmp_path, monkeypatch, 'consume(value=provider.Factory(first()))', provider)
     assert body.count("@user_entry_first(") == 1
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_value_roots(" in body
     assert "@user_result_provider_Factory___new__(" not in body
     assert "@py_instance_new(" not in body
 
@@ -111,7 +111,7 @@ def test_imported_new_uses_complete_class_protocol(tmp_path, monkeypatch):
 def test_empty_class_arguments_keep_runtime_binding_error(tmp_path, monkeypatch):
     body = _compile(tmp_path, monkeypatch, 'consume(value=provider.Empty(first()))')
     assert body.count("@user_entry_first(") == 1
-    assert "@py_obj_call_slots(" in body
+    assert "@py_obj_call_value_roots(" in body
     assert "@py_instance_new(" not in body
 
 

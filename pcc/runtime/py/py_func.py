@@ -2761,7 +2761,11 @@ def py_func_try_vector_call_method_roots(method, self_obj, sources, count: i64, 
     n: int = int(count)
     if n < 0 or n + 1 > _VECTOR_FRAME_MAX_ARGS:
         return null()
-    if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != n + 1:
+    # Without a first formal in ``self_obj`` this is a call of no arguments.
+    arity: int = n + 1
+    if n == 0 and ptr_is_null(self_obj) != 0:
+        arity = 0
+    if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != arity:
         return null()
     captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
     if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:

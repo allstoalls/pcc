@@ -255,8 +255,12 @@ def test_binder_contract_owned_ir(tmp_path, monkeypatch, cell_id):
         binder_calls = len(re.findall(r"\bcall [^\n]*@py_obj_call_slots\(", body.group(0)))
         direct_calls = len(re.findall(r"\bcall [^\n]*@" + target + r"\(", body.group(0)))
         # Keywords in formal order bind statically wherever the target's
-        # signature is known; reordered keywords always use the binder.
-        if case == "required_mixed" and surface != "imported_constructor":
+        # signature is known; reordered keywords always use the binder. A
+        # method can be replaced at run time (Python reference 3.3.2), so its
+        # direct call is guarded and the binder stays as the other branch.
+        if case == "required_mixed" and surface.endswith("_method"):
+            assert (binder_calls, direct_calls) == (1, 1), cell_id
+        elif case == "required_mixed" and surface != "imported_constructor":
             assert (binder_calls, direct_calls) == (0, 1), cell_id
         else:
             assert (binder_calls, direct_calls) == (1, 0), cell_id

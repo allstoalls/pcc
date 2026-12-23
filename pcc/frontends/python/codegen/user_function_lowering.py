@@ -8,6 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 from pcc.ir.optimization.inline import SAFEPOINT_POLL_LOAD_ORDERING
+from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYTUPLEOBJECT_ITEMS_OFFSET
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_call_effects import (
     ENTRY_POLL_RUNTIME_FUNCTIONS as _ENTRY_POLL_RUNTIME_FUNCTIONS,
@@ -37,7 +38,6 @@ from pcc.frontends.python.py_ast import (
     IfExpr,
     IntLit,
     IntType,
-    ListType,
     Name,
     NoneLit,
     NoneType,
@@ -76,7 +76,7 @@ from pcc.frontends.python.codegen.exact_int_lowering import (
     mixed_scalar_object_local_names,
 )
 from pcc.frontends.python.codegen.expr_helper_lowering import emit_python_floordiv_i64_unchecked
-from pcc.frontends.python.codegen.ownership_lowering import prepare_rebound_object_parameters
+from pcc.frontends.python.codegen.ownership_lowering import bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
@@ -132,14 +132,20 @@ def _vector_can_forward_borrowed(host, fd, full_fn, original_args, free_names) -
     this adapter returns. Ordinary managed bodies borrow on entry, promote
     rebound parameters and own escaping stores and returns. Match the actual
     ABI, not annotations: with only pointer loads up to the call there's no
-    conversion, capture lookup or application gate between load and use.
+    conversion or application gate between load and use. Captures follow the
+    arguments: the caller also owns the function, whose captures tuple is
+    written once, when the function is made, and never changes.
     Foreign and resumable bodies have different lifetime contracts.
     """
-    if (fd is None or not original_args or free_names or fd.manual_pointer_abi
+    native_count = len(original_args) + len(free_names)
+    if (fd is None or not native_count or fd.manual_pointer_abi
             or host._freestanding_module or host._runtime_port_module or host._python_library
             or host._module_has_c_abi_export or full_fn.name in host._manual_pointer_abi_functions
-            or len(full_fn.args) != len(original_args) or len(fd.args) != len(original_args)):
+            or len(full_fn.args) != native_count or len(fd.args) != native_count):
         return False
+    for index, name in enumerate(free_names, len(original_args)):
+        if name != fd.args[index].name or not isinstance(full_fn.args[index].type, ir.PointerType):
+            return False
     for index, arg in enumerate(original_args):
         if (arg.name != fd.args[index].name or arg.kind not in ("pos", "pos_only")
                 or not isinstance(full_fn.args[index].type, ir.PointerType)
@@ -1564,29 +1570,15 @@ class UserFunctionLoweringMixin:
                     box_int_params=box_int_abi,
                 )
                 if ast_arg.name in boxed_param_names:
-                    cell = self.builder.call(
-                        self.runtime["py_list_new"],
-                        [ir.Constant(_I64, 0)],
-                        name=self._fresh(f"{ast_arg.name}.cell"),
-                    )
                     initial = self._emit_value_as_pcc_object_or_bridge(
                         ir_arg,
                         bind_ty or DynType(name="dyn"),
                         f"{ast_arg.name}.cell.init",
                     )
-                    self.builder.call(
-                        self.runtime["py_list_append"],
-                        [cell, initial],
+                    bind_captured_parameter(
+                        self, ast_arg.name, initial,
+                        not isinstance(ir_ty, ir.PointerType), auto_root_borrowed_params,
                     )
-                    slot = self._alloca_in_entry(_CSTR, name=f"{ast_arg.name}.addr")
-                    self.builder.store(cell, slot)
-                    self.env[ast_arg.name] = (
-                        slot,
-                        _CSTR,
-                        ListType(name="list", elem=DynType(name="dyn")),
-                    )
-                    if auto_root_borrowed_params:
-                        self._ensure_borrowed_local_gc_root(ast_arg.name, slot, _CSTR)
                     continue
                 contract_tag = (
                     parameter_contract_tag(ast_arg, bind_ty, ir_ty)
@@ -2501,7 +2493,7 @@ class UserFunctionLoweringMixin:
         """Unpack, marshal and forward an adapter's inputs; box the result.
 
         ``load_arg`` supplies an owner unless the vector entry proved its
-        frame can lend every input. Captures always use the owning path.
+        frame can lend every input. Captures are then lent as well.
         """
         forwarded: list[ir.Value] = []
         owned_inputs: list[ir.Value] = []
@@ -2559,6 +2551,17 @@ class UserFunctionLoweringMixin:
                     )
 
         for i, _fv in enumerate(free_names):
+            if borrowed_inputs:
+                # The proof admits only pointer formals, so nothing below
+                # converts or releases this word.
+                item = self.builder.gep(
+                    load_captures(),
+                    [ir.Constant(_I64, PYTUPLEOBJECT_ITEMS_OFFSET + i * C_POINTER_SIZE)],
+                    name=f"cap.{i}.slot",
+                )
+                item = self.builder.bitcast(item, _CSTR.as_pointer())
+                forwarded.append(self.builder.load(item, name=f"cap.{i}"))
+                continue
             cap_obj = self.builder.call(
                 self.runtime["py_tuple_get"],
                 [load_captures(), ir.Constant(_I64, i)],

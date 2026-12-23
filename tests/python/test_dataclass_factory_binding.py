@@ -447,12 +447,17 @@ def _assert_owned_dynamic_calls(text, symbol, expected_count):
         return True
 
     dispatches = [(b, i, call) for b, i, call in calls
-                  if call[2] == "py_obj_call_slots"]
+                  if call[2] in ("py_obj_call_slots", "py_obj_call_value_roots")]
     assert len(dispatches) == expected_count
     for b, i, call in dispatches:
         assert call[1].describe() == "i64" and not call[3]
         assert len(call[4]) == 4
-        for operand_type, value in call[4]:
+        operands = call[4]
+        if call[2] == "py_obj_call_value_roots" and operands[1][1] == "null":
+            # A call without arguments has only its callable and its output.
+            assert operands[2][1] == "0"
+            operands = (operands[0], operands[3])
+        for operand_type, value in operands:
             assert operand_type.kind == "ptr"
             root = slot(value)
             assert root in allocas and root in registrations

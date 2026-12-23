@@ -46,7 +46,7 @@ def test_guarded_count_publishes_both_results_before_cleanup(context):
             output = stored.group(1)
             # The generic arm loads the method and publishes its result
             # into the same output root.
-            assert re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_call_loaded_method\([^\n]*\n\s+store ptr \1, ptr ' + re.escape(output) + r'(?![-\w.])', body)
+            assert re.search(r'call i64[^\n]*@py_obj_call_loaded_method_owned_roots\([^\n]*, ptr ' + re.escape(output) + r'\)', body)
         assert not re.search(r'\bcall[^\n]*@py_obj_getattr\(', body)
         lookups = list(re.finditer(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_load_method\([^\n]*\n([^\n]+)', body))
         assert lookups

@@ -347,7 +347,7 @@ def test_owned_nanosecond_consumers_use_real_compiled_time_bindings(tmp_path, ta
                          text, re.M | re.S).group()
         assert re.search(r'call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(', body)
         if name != 'callbacks':
-            assert len(re.findall(r'call[^\n]*@py_obj_call_slots\(', body)) == 3
+            assert len(re.findall(r'call[^\n]*@py_obj_call_(?:slots|value_roots)\(', body)) == 3
         # A standalone builtin shortcut would miss the provider's namespace.
         assert not re.search(r'call[^\n]*@py_time_\w+_ns\(', body)
 

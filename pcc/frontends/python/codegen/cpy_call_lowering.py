@@ -98,14 +98,48 @@ def _target_stores_name(target, ident: str) -> bool:
             if _target_stores_name(target.elems[i], ident):
                 return True
             i += 1
+    if _is_assignment_expression(target):
+        # ``a = b = value`` as one expression: both operands are targets.
+        return (_target_stores_name(target.args[0], ident)
+                or _target_stores_name(target.args[1], ident))
+    return False
+
+
+def _is_assignment_expression(node) -> bool:
+    return (
+        isinstance(node, Call)
+        and isinstance(node.func, Name)
+        and node.func.ident in ("_walrus", "__walrus__")
+        and len(node.args) == 2
+    )
+
+
+def _binds_name(node, ident: str) -> bool:
+    """True when ``node`` binds ``ident`` other than by an assignment
+    statement or a ``for``: ``:=``, ``with``, ``except``, ``import``,
+    ``def`` or ``class``."""
+    if isinstance(node, Call):
+        return _is_assignment_expression(node) and _target_stores_name(node.args[0], ident)
+    if isinstance(node, (ClassDef, FuncDef, ExceptHandler)):
+        return node.name == ident
+    if isinstance(node, With):
+        for item in node.items:
+            if _target_stores_name(item[1], ident):
+                return True
+        return False
+    if isinstance(node, (Import, ImportFrom)):
+        for name, alias in node.names:
+            if (alias if alias else name.split(".")[0]) == ident:
+                return True
     return False
 
 
 def _name_is_stored_in(node, ident: str) -> bool:
     """True when ``ident`` appears as a bare-``Name`` store in the subtree.
 
-    Assignment, augmented-assignment and loop targets can rebind a name;
-    every other node is walked structurally. Written in the
+    Assignment, augmented-assignment and loop targets can rebind a name, and
+    so can the nodes of _binds_name; every node is walked structurally.
+    Written in the
     bootstrap-safe dialect (no generators, no genexprs, no reflection).
     """
     if node is None:
@@ -139,6 +173,8 @@ def _name_is_stored_in(node, ident: str) -> bool:
         if _name_is_stored_in(node.body, ident):
             return True
         return _name_is_stored_in(node.else_body, ident)
+    if _binds_name(node, ident):
+        return True
     i = 0
     while i < len(_CPY_SCAN_FIELDS):
         child = getattr(node, _CPY_SCAN_FIELDS[i], None)
@@ -191,6 +227,9 @@ def _owned_target_stores_names(target, names, found) -> bool:
             if not _owned_target_stores_names(child, names, found):
                 return False
         return True
+    if kind is Call and _is_assignment_expression(target):
+        return (_owned_target_stores_names(target.args[0], names, found)
+                and _owned_target_stores_names(target.args[1], names, found))
     # The legacy target walker does not inspect receiver/index expressions.
     return target is None or kind is str or _owned_store_scan_kind(kind)
 
@@ -232,6 +271,13 @@ def _owned_collect_stored_names(node, names, found) -> bool:
                 and _owned_collect_stored_names(node.else_body, names, found))
     if not _owned_store_scan_kind(kind):
         return False
+    if (kind is Call or kind is ClassDef or kind is FuncDef or kind is ExceptHandler
+            or kind is With or kind is Import or kind is ImportFrom):
+        for name in names:
+            if name not in found and _binds_name(node, name):
+                found.append(name)
+        if len(found) == len(names):
+            return True
     # Retain the legacy audited field order and semantics; the structural
     # change is one traversal for all requested names, not per-field caching.
     for field in _CPY_SCAN_FIELDS:

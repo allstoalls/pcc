@@ -245,7 +245,7 @@ def test_provenance_commonpath_uses_compiled_provider(tmp_path):
     assert "@py_compiled_module_import_by_name(" in emitted["provenance_route"]
     assert "@.pyattr.commonpath" in caller
     assert "import.method.commonpath" in caller
-    assert re.search(r"call[^\n]*@py_obj_call_slots\(", caller)
+    assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", caller)
     assert "@py_os_path_commonpath(" not in caller
     wrapper = function_body(emitted["os"], "user_os__path_commonpath")
     assert re.search(r"call ptr[^\n]*@py_os_path_commonpath\(", wrapper)

@@ -219,7 +219,8 @@ def test_simple_method_off_routes_dyn_dispatch(method, arg_count, _ret):
         "py_cpy_" in body
         or ("py_obj_getattr" in body and "py_obj_call" in body)
         or ("@py_obj_load_method(" in body and (
-            "@py_obj_call_method(" in body or "@py_obj_call_loaded_method(" in body
+            "@py_obj_call_method(" in body or "@py_obj_call_loaded_method_owned_roots(" in body
+            or "@py_obj_call_vector_borrowed_roots(" in body
         ))
     )
     assert has_dyn_dispatch, (

@@ -24,7 +24,7 @@ def test_computed_callable_uses_rooted_dispatch(expression, context):
     else:
         body = '    return take(value=' + expression + (', later=fail()' if context == 'later-error' else '') + ')\n'
     text = _function(_emit(prefix + 'def probe(factory, functions, left, right, flag, value):\n' + body))
-    assert re.search(r'\bcall i64 [^\n]*@py_obj_call_slots\(', text)
+    assert re.search(r'\bcall i64 [^\n]*@py_obj_call_(vector_borrowed|value)_roots\(', text)
     assert not re.search(r'\bcall ptr [^\n]*@py_obj_call\(', text)
     assert 'expr.obj.call.callable' in text
     assert 'expr.obj.call.invoke' in text
