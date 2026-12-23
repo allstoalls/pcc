@@ -27,6 +27,7 @@ _time_monotonic_ns: "extern" = extern("py_time_monotonic_ns", (), c_obj)
 _time_perf_counter_ns: "extern" = extern("py_time_perf_counter_ns", (), c_obj)
 _time_strftime: "extern" = extern("py_time_strftime", (c_obj,), c_obj)
 _time_sleep: "extern" = extern("py_time_sleep", (c_obj,), c_obj)
+_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
 
 
 def time() -> float:
@@ -411,3 +412,22 @@ def gmtime(seconds=None, /):
             _time_error(84)
         _time_error(-status)
     return _record_from_tm(buffer)
+
+
+if _native_sys.implementation.name == "pcc":
+    # Builtin functions in CPython: a class attribute that holds one, such as
+    # logging.Formatter.converter, does not bind it to the instance.
+    _publish_builtin(time, "time", "time", "time.time")
+    _publish_builtin(time_ns, "time", "time_ns", "time.time_ns")
+    _publish_builtin(monotonic, "time", "monotonic", "time.monotonic")
+    _publish_builtin(monotonic_ns, "time", "monotonic_ns", "time.monotonic_ns")
+    _publish_builtin(perf_counter, "time", "perf_counter", "time.perf_counter")
+    _publish_builtin(perf_counter_ns, "time", "perf_counter_ns", "time.perf_counter_ns")
+    _publish_builtin(process_time, "time", "process_time", "time.process_time")
+    _publish_builtin(process_time_ns, "time", "process_time_ns", "time.process_time_ns")
+    _publish_builtin(thread_time, "time", "thread_time", "time.thread_time")
+    _publish_builtin(thread_time_ns, "time", "thread_time_ns", "time.thread_time_ns")
+    _publish_builtin(sleep, "time", "sleep", "time.sleep")
+    _publish_builtin(strftime, "time", "strftime", "time.strftime")
+    _publish_builtin(localtime, "time", "localtime", "time.localtime")
+    _publish_builtin(gmtime, "time", "gmtime", "time.gmtime")

@@ -1,10 +1,8 @@
 """pcc-native subset of :mod:`warnings`.
 
 The implementation owns the process-wide filter table, recording contexts and
-warning emission.  It intentionally uses ``warn_explicit`` as the exact source
-location boundary: compiled-frame discovery for ``warn(..., stacklevel=N)`` is
-not available yet, so ``warn`` reports the stable ``<pcc>`` location instead of
-inventing a caller frame.
+warning emission.  ``warn`` reports the frame ``stacklevel`` levels up, and the
+source line is read from its file when the warning is shown.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ class WarningMessage:
         self,
         message,
         category,
-        filename: str = "<pcc>",
+        filename: str = "<sys>",
         lineno: int = 0,
         file=None,
         line=None,
@@ -155,6 +153,24 @@ def _category_name(category) -> str:
     return str(name)
 
 
+def _source_line(filename: str, lineno: int) -> str:
+    """Line ``lineno`` of the file, or "" when it cannot be read.
+
+    CPython asks linecache, which would compile tokenize into every program
+    that can warn.
+    """
+    try:
+        with open(filename, encoding="utf-8") as stream:
+            number = 0
+            for text in stream:
+                number += 1
+                if number == lineno:
+                    return text
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
 def formatwarning(
     message,
     category,
@@ -172,10 +188,11 @@ def formatwarning(
         + str(message)
         + "\n"
     )
-    if line is not None:
-        source_line = str(line).strip()
-        if source_line != "":
-            text += "  " + source_line + "\n"
+    if line is None:
+        line = _source_line(str(filename), lineno)
+    source_line = str(line).strip()
+    if source_line != "":
+        text += "  " + source_line + "\n"
     return text
 
 
@@ -273,24 +290,20 @@ def warn_explicit(
 
 
 def warn(message, category=None, stacklevel: int = 1, source=None) -> None:
-    """Issue a warning through the owned filter table.
-
-    ``stacklevel`` is validated but source-frame attribution remains an
-    explicit boundary; callers that need exact locations use
-    :func:`warn_explicit`.
-    """
+    """Issue a warning for the caller, or for the frame ``stacklevel`` up."""
     if category is None:
         category = UserWarning
     if not isinstance(stacklevel, int) or stacklevel < 1:
         raise ValueError("stacklevel must be >= 1")
-    return warn_explicit(
-        message,
-        category,
-        "<pcc>",
-        0,
-        module="__main__",
-        source=source,
-    )
+    try:
+        frame = sys._getframe(stacklevel)
+    except ValueError:
+        filename, lineno, module = "<sys>", 0, "sys"
+    else:
+        filename = frame.f_code.co_filename
+        lineno = frame.f_lineno
+        module = frame.f_globals.get("__name__", "<string>")
+    return warn_explicit(message, category, filename, lineno, module=module, source=source)
 
 
 _DEPRECATED_MSG = "{name!r} is deprecated and slated for removal in Python {remove}"
