@@ -48,6 +48,7 @@ from pcc.frontends.python.assignment_expressions import (
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
+from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
 from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
 from pcc.frontends.python.class_body_statements import (
     lower_class_body_statements,
@@ -2028,7 +2029,8 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
 
     ``with vt.scope()`` waits through a method call that can park, a
     TypedDict class statement binds its typing form, an enum class statement
-    reports its members, freestanding integer constants fold to their values, and a
+    reports its members, a definition whose name an import also binds gets a
+    name of its own, freestanding integer constants fold to their values, and a
     builtin named as a value (``f = len``) gets its Python wrapper before
     inference (freestanding and runtime-port modules have none). Every path
     that lifts a module for compilation must finish it here.
@@ -2038,6 +2040,7 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)
+    lifted = lower_rebound_definitions(lifted)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))
     started = profile_begin(None)

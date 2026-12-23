@@ -114,5 +114,8 @@ class ClassAliasLoweringMixin:
         class_name = self._resolve_class_alias(value.ident)
         if class_name not in self.class_lowering.classes:
             return False
+        if self.class_lowering.module_binding_counts().get(target.ident, 0) > 1:
+            # Another statement may have bound the name when a read runs.
+            return False
         self._class_aliases[target.ident] = class_name
         return True

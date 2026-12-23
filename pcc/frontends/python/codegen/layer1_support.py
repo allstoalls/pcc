@@ -864,6 +864,11 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.rebound_definitions"] = {
+        "lower_rebound_definitions": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
+        ),
+    }
     out["pcc.frontends.python.dataclass_bodies"] = {
         "annotation_marker": _function_export(
             ("dyn",),

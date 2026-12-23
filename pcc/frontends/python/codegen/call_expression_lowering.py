@@ -787,6 +787,9 @@ class CallExpressionLoweringMixin:
                 # The class of a base written ``module.Class``; the module
                 # binds no name to it.
                 continue
+            if class_name.startswith("__pcc_"):
+                # The compiler's own (rebound_definitions).
+                continue
             if live_import_global_slot(self, class_name) is not None:
                 continue
             if class_name in getattr(
