@@ -447,18 +447,23 @@ def _hoist_runtime_base_flags(bases, scope_names, static_classes, body_key):
     """Per base: True when it is a value the class statement reads as it runs.
 
     A local, a parameter or a cell is such a value (CPython evaluates bases
-    when the statement runs); a class statement bound once at the top of the
-    same body, a module class or a builtin keeps a compile-time layout.
+    when the statement runs), and so is an attribute of one, such as
+    ``module.Base`` where the function imports or receives ``module``; a
+    class statement bound once at the top of the same body, a module class
+    or a builtin keeps a compile-time layout.
     """
     flags = []
     for base in bases:
+        root = base
+        while isinstance(root, _Attr):
+            root = root.obj
         runtime = False
-        if isinstance(base, _Name):
-            if (name_in(scope_names, base.ident)
-                    and (body_key, base.ident) not in static_classes):
+        if isinstance(root, _Name):
+            if (name_in(scope_names, root.ident)
+                    and (root is not base or (body_key, root.ident) not in static_classes)):
                 runtime = True
-        elif (isinstance(base, _Call) and isinstance(base.func, _Name)
-                and base.func.ident == CELL_READ):
+        elif (isinstance(root, _Call) and isinstance(root.func, _Name)
+                and root.func.ident == CELL_READ):
             runtime = True
         flags.append(runtime)
     return tuple(flags)
