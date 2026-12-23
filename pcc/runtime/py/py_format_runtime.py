@@ -16,6 +16,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CLASS,
     PY_TYPE_COMPLEX,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
@@ -81,6 +82,9 @@ py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_ptr)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
+py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
+py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
@@ -2335,6 +2339,25 @@ def _format_callback_drop(slots: c_ptr, index: int) -> None:
     pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
 
 
+def _format_method(value):
+    """``type(value).__format__`` bound to ``value``, or NULL. The one a class
+    defines formats its instances; the class itself asks its metaclass."""
+    if _type_of(value) != PY_TYPE_CLASS:
+        return py_obj_getattr(value, cstr("__format__"))
+    if py_obj_special_state(value, cstr("__format__")) != 1:
+        return null()
+    metaclass = py_class_metaclass(value)
+    if ptr_is_null(metaclass) != 0:
+        return null()
+    function = py_obj_getattr(metaclass, cstr("__format__"))
+    py_decref(metaclass)
+    if ptr_is_null(function) != 0:
+        return null()
+    bound = py_instance_bind_method(function, value, cstr("__format__"))
+    py_decref(function)
+    return bound
+
+
 def _format_callback_body(slots: c_ptr, borrowed: c_ptr) -> int:
     # Inputs are borrowed; copy their actual registered slots before lookup.
     # The method does not exist until its empty owning frame is registered.
@@ -2346,9 +2369,8 @@ def _format_callback_body(slots: c_ptr, borrowed: c_ptr) -> int:
         if pcc_gc_root_copy_borrowed(spec_slot, ptr_add(borrowed, C_POINTER_SIZE)) < 0:
             py_runtime_error_if_unset(cstr("format callback"), cstr("format spec owner copy failed"))
             return -1
-    store_ptr(slots, _FORMAT_METHOD * C_POINTER_SIZE, py_obj_getattr(
-        load_ptr(slots, _FORMAT_VALUE * C_POINTER_SIZE), cstr("__format__"),
-    ))
+    store_ptr(slots, _FORMAT_METHOD * C_POINTER_SIZE,
+              _format_method(load_ptr(slots, _FORMAT_VALUE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(slots, _FORMAT_METHOD * C_POINTER_SIZE)) != 0:
         # Preserve the existing missing-method fallback semantics.
         if py_err_occurred() != 0:

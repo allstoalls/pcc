@@ -58,7 +58,7 @@ class _C3Memory(_Memory):
         parsed=ast.parse(PORT.read_text(),filename=str(PORT))
         functions=[node for node in parsed.body if isinstance(node,ast.FunctionDef)
                    and (node.name in {"py_class_new", "py_class_is_str_subclass", "py_class_is_tuple_subclass",
-                                      "_class_payload_bases", "_class_has_exception_base",
+                                      "_class_payload_bases", "_class_has_exception_base", "_class_mro_holds",
                                       "_ptr_is_class", "_ptr_can_have_header",
                                       "_class_is_structseq"}
                         or node.name.startswith("_class_construct_"))]

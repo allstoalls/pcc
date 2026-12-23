@@ -8,6 +8,7 @@ import textwrap
 
 import pytest
 
+from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_shared_call_binding import _emit
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
@@ -197,13 +198,14 @@ def test_actual_format_callback_owner_disposal_and_error(failure, relocate):
         # explicit c_ptr is reserved for the slot-address helper parameters.
         assert all(arg.annotation is None for arg in functions[name].args.args)
         assert functions[name].returns is None
-    names = {'_format_callback_drop',
+    names = {'_format_callback_drop', '_format_method',
              '_format_callback_body', '_call_object_format'}
     selected = ast.Module(body=[node for node in tree.body
                                if isinstance(node, ast.FunctionDef) and node.name in names],
                           type_ignores=[])
     model = _CallbackModel(failure, relocate)
     env = model.environment()
+    env.update(_type_of=lambda value: abi.PY_TYPE_INSTANCE, PY_TYPE_CLASS=abi.PY_TYPE_CLASS)
     exec(compile(selected, str(path), 'exec'), env)
     result = env['_call_object_format']('value', None if failure == 'empty' else 'spec')
     assert model.frames == set()

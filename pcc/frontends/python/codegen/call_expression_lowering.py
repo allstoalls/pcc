@@ -2300,6 +2300,8 @@ class CallExpressionLoweringMixin:
                 or self.class_lowering.class_has_closure_methods(class_name)
                 or self._slot_call_result_sink(expr) is not None
                 or getattr(class_info, "metaclass_name", None) is not None
+                or (class_info is not None
+                    and self.class_lowering.may_have_unseen_metaclass(class_info))
                 or self._has_starred_unpack(expr.args)
                 or constructor_kw_unpack is not None
                 or any(key == "**" for key, _value in expr.kwargs)

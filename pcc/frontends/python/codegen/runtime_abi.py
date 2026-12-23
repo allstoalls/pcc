@@ -1358,7 +1358,7 @@ def _runtime_signatures_part_31():
     "py_class_abort_definition_slots": (_VOID, [_PTR], False),
     "py_class_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_type_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_class_metaclass_init": (_I64, [_PYOBJ], False),
+    "py_class_metaclass_init": (_I64, [_PYOBJ, _I64], False),
     "py_class_mark_slots_only": (_VOID, [_PYOBJ], False),
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_valueclass": (_VOID, [_PYOBJ], False),
@@ -1539,6 +1539,9 @@ def _runtime_signatures_part_34():
     # computes ``__abstractmethods__`` for an ABCMeta-managed class; -1 on
     # error.
     "py_class_init_abc": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
+    # py_class_set_names(cls): calls __set_name__ of each attribute value of a
+    # class just created; -1 with the hook's exception.
+    "py_class_set_names": (_I64, [_PYOBJ], False),
     # py_class_init_subclass(cls): calls the parent's __init_subclass__ on a
     # class just created; -1 with its exception.
     "py_class_init_subclass": (_I64, [_PYOBJ], False),
