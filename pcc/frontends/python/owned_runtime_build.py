@@ -7,6 +7,7 @@ lowering and object emission. Existing provenance receipts remain authoritative.
 
 import os
 import json
+import sys
 from pathlib import Path
 from pcc.backend.self_backend_target_match import is_x86_64_linux_triple, target_os_name
 from pcc.driver.native_provisioning import require_native_provisioning_allowed
@@ -383,8 +384,14 @@ def run_runtime_module_worker(manifest_path: str) -> int:
     if manifest["phase"] == "object":
         return run_object_worker(manifest, guard)
     for name in manifest["names"]:
-        _build_runtime_module(manifest["runtime_dir"], name, manifest["target"], manifest["output_dir"],
-                              manifest["passes"], manifest["config"], phase="ir", ir_suffix=".opt.ll")
+        try:
+            _build_runtime_module(manifest["runtime_dir"], name, manifest["target"], manifest["output_dir"],
+                                  manifest["passes"], manifest["config"], phase="ir", ir_suffix=".opt.ll")
+        except Exception as error:
+            # The builder sees an exit code of a batch. Name the module, with
+            # the code the command line gives the same error.
+            sys.stderr.write("py/" + name + ".py: error: PCC-PY-COMPILE-001: [python-frontend] " + str(error) + "\n")
+            raise
         if guard is not None:
             guard.check(name)
     return 0
@@ -700,7 +707,6 @@ def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: st
 
 def main(argv=None):
     import argparse
-    import sys
     arguments = sys.argv[1:] if argv is None else list(argv)
     if len(arguments) == 2 and arguments[0] == RUNTIME_MODULE_WORKER_ARG:
         return run_runtime_module_worker(arguments[1])

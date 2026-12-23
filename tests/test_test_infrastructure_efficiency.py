@@ -340,9 +340,9 @@ def test_tests_use_only_the_content_addressed_pcc_python_runtime():
     assert "def threaded_pcc_runtime_archive" not in python_fixtures
     assert "def cached_pcc_python_runtime" in cache
     assert "def cached_threaded_pcc_python_runtime" in cache
-    # The runtime is threaded only (0df9b0b6a): one build command sets it.
-    assert cache.count('command.append("PCC_WITH_THREADS=1")') == 1
-    assert '_PCC_RUNTIME_CACHE_MARKER_SCHEMA = "pcc.runtime-build-cache.v4"' in cache
+    # The runtime is threaded only (0df9b0b6a), so there is one build command.
+    assert cache.count('"pcc.frontends.python.owned_runtime_build"') == 1
+    assert '_PCC_RUNTIME_CACHE_MARKER_SCHEMA = "pcc.runtime-build-cache.v5"' in cache
     for source in (fixtures, python_fixtures):
         assert "_runtime_archive_stale" not in source
         assert "_PCC_PY_RUNTIME_ARCHIVE" not in source

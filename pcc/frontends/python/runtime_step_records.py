@@ -45,11 +45,13 @@ _OUTPUTS = {"ir": (".opt.ll",), "object": (".o", ".ll")}
 
 # Environment that cannot change a runtime module's IR or object. Every other
 # PCC_* name is an input. Three groups: who may build and how many workers
-# run; where results are looked up (the lookups have keys of their own); and
-# the program-build output modes that the IR step clears (owned_runtime_build).
+# run (pytest-xdist sets the outer width); where results are looked up (the
+# lookups have keys of their own); and the program-build output modes that the
+# IR step clears (owned_runtime_build).
 _IGNORED_ENVIRONMENT = frozenset({
     "PCC_NO_AUTO_PCC1", "PCC_RUNTIME_BUILD_JOBS", "PCC_PY_FRONTEND_JOBS", "PCC_SELF_BACKEND_JOBS",
-    "PCC_RUNTIME_ARCHIVE", "PCC_RUNTIME_DIR",
+    "PCC_OUTER_PARALLELISM",
+    "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE", "PCC_RUNTIME_DIR",
     "PCC_PY_FRONTEND_IR_CACHE", "PCC_PY_FRONTEND_IR_CACHE_DIR", "PCC_PY_FRONTEND_IR_CACHE_IDENTITY",
     "PCC_SELF_BACKEND_OBJECT_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE_DIR",
     "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY",

@@ -30,6 +30,12 @@ import tests.runtime_build_cache as runtime_build_cache
 REPO = Path(__file__).resolve().parents[1]
 
 
+def built_snapshot(command: list[str]) -> Path:
+    """The snapshot a cache build's command writes its archive into."""
+    assert command[-2] == "--output"
+    return Path(command[-1]).parent
+
+
 def _write_valid_runtime_archive(
     runtime_root: Path,
     *,
@@ -102,7 +108,7 @@ def _configure_pcc_runtime_cache(
     monkeypatch.setattr(
         runtime_build_cache,
         "_pcc_runtime_source_key",
-        lambda _pcc_bin: "test-source-key",
+        lambda _pcc_bin, **_kwargs: "test-source-key",
     )
     key = runtime_build_cache._pcc_runtime_cache_key(
         pcc_bin, variant="pcc-py"
@@ -268,8 +274,8 @@ def test_pcc_runtime_cache_rebuilds_an_invalid_manifest(
     _, expected_runtime = _configure_pcc_runtime_cache(monkeypatch, tmp_path)
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(
             work_runtime,
@@ -280,7 +286,7 @@ def test_pcc_runtime_cache_rebuilds_an_invalid_manifest(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     first = runtime_build_cache.cached_pcc_python_runtime()
@@ -306,13 +312,13 @@ def test_pcc_runtime_cache_reuses_only_a_bound_verified_entry(
     _configure_pcc_runtime_cache(monkeypatch, tmp_path)
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(work_runtime)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    _install_mocked_cache_make(monkeypatch, fake_make)
+    _install_fake_build(monkeypatch, fake_build)
 
     first = runtime_build_cache.cached_pcc_python_runtime()
     second = runtime_build_cache.cached_pcc_python_runtime()
@@ -328,7 +334,7 @@ def test_pcc_runtime_cache_reuses_only_a_bound_verified_entry(
         "capi_inventory_sha256",
         "target_sha256",
     }
-    assert marker["schema"] == "pcc.runtime-build-cache.v4"
+    assert marker["schema"] == "pcc.runtime-build-cache.v5"
     assert len(marker["archive_sha256"]) == 64
     assert len(marker["manifest_sha256"]) == 64
     assert len(marker["capi_inventory_sha256"]) == 64
@@ -341,19 +347,19 @@ def test_pcc_runtime_cache_reuses_only_a_bound_verified_entry(
     )
 
 
-def _install_mocked_cache_make(monkeypatch, fake_make) -> None:
+def _install_fake_build(monkeypatch, fake_build) -> None:
     real_admission = runtime_build_cache.require_native_provisioning_allowed
-    monkeypatch.setattr(runtime_build_cache, "subprocess", SimpleNamespace(run=fake_make))
+    monkeypatch.setattr(runtime_build_cache, "subprocess", SimpleNamespace(run=fake_build))
 
-    def admit_only_installed_fake_make() -> None:
-        if getattr(runtime_build_cache.subprocess, "run", None) is not fake_make:
+    def admit_only_installed_fake() -> None:
+        if getattr(runtime_build_cache.subprocess, "run", None) is not fake_build:
             real_admission()
 
     # Only this already-installed fake is admitted; real provisioning retains
     # the original guard, including the host CI job's no-native reservation.
     monkeypatch.setattr(
         runtime_build_cache, "require_native_provisioning_allowed",
-        admit_only_installed_fake_make,
+        admit_only_installed_fake,
     )
 
 
@@ -367,18 +373,18 @@ def test_pcc_runtime_cache_mock_admission_preserves_unmocked_provisioning_guard(
     monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
     calls = []
 
-    def fake_make(*args, **kwargs):
+    def fake_build(*args, **kwargs):
         calls.append("fake")
-        pytest.fail("the restored subprocess must not reach the old fake Make")
+        pytest.fail("the restored subprocess must not reach the old fake builder")
 
-    _install_mocked_cache_make(monkeypatch, fake_make)
+    _install_fake_build(monkeypatch, fake_build)
     monkeypatch.setattr(runtime_build_cache, "subprocess", subprocess)
 
     def unexpected_make(*args, **kwargs):
         calls.append("real")
-        pytest.fail("unmocked provisioning reached Make before admission")
+        pytest.fail("unmocked provisioning reached the builder before admission")
 
-    # Observe the real subprocess boundary without allowing a Make invocation
+    # Observe the real subprocess boundary without allowing a build
     # even if admission regresses. This is not the registered fake callable.
     monkeypatch.setattr(subprocess, "run", unexpected_make)
     with pytest.raises(NativeProvisioningError, match="automatic native test provisioning is disabled"):
@@ -400,8 +406,8 @@ def test_pcc_runtime_cache_format_change_preserves_the_old_immutable_directory(
     sentinel.write_text("old-cache\n", encoding="utf-8")
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(work_runtime)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -409,7 +415,7 @@ def test_pcc_runtime_cache_format_change_preserves_the_old_immutable_directory(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     runtime = runtime_build_cache.cached_pcc_python_runtime()
@@ -429,8 +435,8 @@ def test_pcc_runtime_cache_rebuilds_a_missing_or_replaced_target_stamp(
     _configure_pcc_runtime_cache(monkeypatch, tmp_path)
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(work_runtime, return_value=len(builds))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -438,7 +444,7 @@ def test_pcc_runtime_cache_rebuilds_a_missing_or_replaced_target_stamp(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     runtime = runtime_build_cache.cached_pcc_python_runtime()
@@ -467,8 +473,8 @@ def test_pcc_runtime_cache_marker_binds_manifest_bytes(
     _configure_pcc_runtime_cache(monkeypatch, tmp_path)
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(work_runtime, return_value=len(builds))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -476,7 +482,7 @@ def test_pcc_runtime_cache_marker_binds_manifest_bytes(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     runtime = runtime_build_cache.cached_pcc_python_runtime()
@@ -502,8 +508,8 @@ def test_pcc_runtime_cache_marker_binds_archive_bytes(
     _configure_pcc_runtime_cache(monkeypatch, tmp_path)
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(work_runtime, return_value=len(builds))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -511,7 +517,7 @@ def test_pcc_runtime_cache_marker_binds_archive_bytes(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     runtime = runtime_build_cache.cached_pcc_python_runtime()
@@ -529,8 +535,8 @@ def test_pcc_runtime_cache_does_not_publish_before_manifest_verification(
 ) -> None:
     _, expected_runtime = _configure_pcc_runtime_cache(monkeypatch, tmp_path)
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         archive = _write_valid_runtime_archive(work_runtime)
         manifest_path_for_archive(archive).unlink()
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -538,7 +544,7 @@ def test_pcc_runtime_cache_does_not_publish_before_manifest_verification(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     with pytest.raises(ProvenanceError, match="cannot read provenance JSON"):
@@ -548,7 +554,10 @@ def test_pcc_runtime_cache_does_not_publish_before_manifest_verification(
     marker_name = ".pcc-pcc-py-complete"
     cache_root = expected_runtime.parent
     assert not list(cache_root.rglob(marker_name))
-    assert not [path for path in cache_root.iterdir() if path.is_dir()]
+    # The directory the next build starts from keeps no rejected output.
+    directories = [path for path in cache_root.iterdir() if path.is_dir()]
+    assert [path.name.partition("-")[0] for path in directories] == ["work"]
+    assert sorted(path.name for path in directories[0].iterdir()) == ["lock", "py_runtime"]
 
 
 def test_pcc_runtime_cache_rebuilds_a_replaced_capi_inventory(
@@ -558,8 +567,8 @@ def test_pcc_runtime_cache_rebuilds_a_replaced_capi_inventory(
     _, expected_runtime = _configure_pcc_runtime_cache(monkeypatch, tmp_path)
     builds: list[Path] = []
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         builds.append(work_runtime)
         _write_valid_runtime_archive(work_runtime, return_value=len(builds))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -567,7 +576,7 @@ def test_pcc_runtime_cache_rebuilds_a_replaced_capi_inventory(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     first = runtime_build_cache.cached_pcc_python_runtime()
@@ -621,8 +630,8 @@ def test_pcc_runtime_cache_does_not_copy_an_old_archive_sidecar(
     stale_target = source_runtime / "libpy_runtime_pcc_py.a.target"
     stale_target.write_text("stale-target\n", encoding="utf-8")
 
-    def fake_make(command, **_kwargs):
-        work_runtime = Path(command[2])
+    def fake_build(command, **_kwargs):
+        work_runtime = built_snapshot(command)
         assert not (work_runtime / stale_sidecar.name).exists()
         assert not (work_runtime / stale_capi_inventory.name).exists()
         assert not (work_runtime / stale_target.name).exists()
@@ -632,7 +641,7 @@ def test_pcc_runtime_cache_does_not_copy_an_old_archive_sidecar(
     monkeypatch.setattr(
         runtime_build_cache,
         "subprocess",
-        SimpleNamespace(run=fake_make),
+        SimpleNamespace(run=fake_build),
     )
 
     runtime_build_cache.cached_pcc_python_runtime()

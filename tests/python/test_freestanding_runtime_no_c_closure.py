@@ -957,7 +957,7 @@ def test_explicit_thread_runtime_is_owned_by_pcc_python() -> None:
     }
 
     thread_ir = (
-        runtime / "build_py" / "freestanding_thread_kernel_pthread.ll"
+        runtime / (archive.name + ".objects") / "freestanding_thread_kernel_pthread.ll"
     ).read_text(encoding="utf-8")
     # The definition line may carry function attributes after the signature
     # (for example "no-builtins"), so find the body from the next brace.

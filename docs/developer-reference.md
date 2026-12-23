@@ -179,6 +179,16 @@ module again. Deleting `<archive>.objects` forces a complete build, and
 sources during a build: it stops with an error instead of recording objects
 of mixed sources.
 
+Tests that ask for a cached runtime
+([`tests/runtime_build_cache.py`](../tests/runtime_build_cache.py)) get a
+snapshot of the runtime sources with their archive, below
+`~/.cache/pcc/test-artifacts/runtime-builds` or `PCC_TEST_RUNTIME_CACHE_ROOT`.
+A snapshot never changes, so test runs at the same time do not disturb each
+other. A new one takes over the compiled modules of the checkout's previous
+snapshot and compiles what the table above says. To force a complete build,
+delete the checkout's `work-*/last-build` file there; it names the snapshot
+that the next build starts from.
+
 ### Diagnose a tracing collector's pause phases
 
 A normal executable has only count, sum and maximum (telemetry 119–121).
