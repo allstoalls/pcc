@@ -1841,6 +1841,7 @@ def test_compiled_module_symbols_are_owned_by_pcc_python(
     expected_owner = {"py_compiled_module_runtime.o"}
     assert owners["pcc_runtime_module_class"] == expected_owner
     assert owners["py_compiled_module_register_init"] == expected_owner
+    assert owners["py_main_module_publish"] == expected_owner
     assert owners["py_compiled_module_ensure_parent_packages"] == expected_owner
     assert owners["py_compiled_module_import_by_name"] == expected_owner
 

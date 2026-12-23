@@ -1532,6 +1532,10 @@ int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,
                                            void *init_fn);
+/* Make the program's module, whose namespace is named storage,
+ * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
+int64_t   py_main_module_publish(const char *storage);
+PyObject *py_main_module(void);
 PyObject *py_compiled_module_import_by_name(const char *module_name);
 /* Run the guarded top-init of each '.'-prefix parent package of module_name
  * (CPython imports parents before the child; in-progress parents return

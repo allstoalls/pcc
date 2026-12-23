@@ -538,6 +538,10 @@ class ModuleLifecycleLoweringMixin:
         # state across cycles (parent setup; import child; child reads parent).
         self._emit_static_literal_init_call()
         self._emit_module_root_enters()
+        self.builder.call(
+            self.runtime["py_main_module_publish"],
+            [self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".pcc.main.module.name")],
+        )
         self._emit_module_docstring_binding()
         user_body = list(body)
         trailing_main_stmt = None

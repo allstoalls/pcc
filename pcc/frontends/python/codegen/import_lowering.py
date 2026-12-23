@@ -321,6 +321,15 @@ def _emit_abc_import(host, span, local_name=None, names=()):
     )
 
 
+def _emit_main_module_import(host, span, local_name=None, names=()):
+    """Import the running program's own module, which is in sys.modules from
+    the start and has no initializer to run."""
+    _emit_owned_import_roots(
+        host, "py_main_module", (), local_name=local_name,
+        names=names, span=span, from_module="__main__",
+    )
+
+
 def _dataclass_field_value(obj, field_name: str, default=None):
     return getattr(obj, field_name, default)
 
@@ -1099,6 +1108,9 @@ class ImportLoweringMixin:
             if mod_name == "abc":
                 _emit_abc_import(self, stmt.span, local_name=as_name or mod_name)
                 continue
+            if mod_name == "__main__":
+                _emit_main_module_import(self, stmt.span, local_name=as_name or mod_name)
+                continue
             builtin_module = mod_name
             if (
                 as_name is None
@@ -1369,6 +1381,9 @@ class ImportLoweringMixin:
             return
         if import_module == "os.path" and "os" in getattr(self, "_sibling_module_inits", ()):
             _emit_os_path_import_from(self, stmt_names, stmt.span)
+            return
+        if import_module == "__main__":
+            _emit_main_module_import(self, stmt.span, names=stmt_names)
             return
         if import_module == "builtins":
             # An import is an executing assignment, not a permanent compiler
