@@ -368,6 +368,31 @@ MIXED = """
 """
 
 
+# Dropping a task's arguments may run a finalizer that uses the scope again.
+FINALIZER = """
+    import pcc.virtual_thread as vt
+
+    tasks: list = []
+
+    class Resource:
+        def __init__(self, scope):
+            self.scope = scope
+
+        def __del__(self):
+            tasks.append(self.scope.spawn(double, 21))
+
+    def double(number: int) -> int:
+        return number * 2
+
+    def use(resource) -> str:
+        return type(resource).__name__
+
+    with vt.scope(timeout=20) as s:
+        tasks.append(s.spawn(use, Resource(s)))
+    print([task.result() for task in tasks])
+"""
+
+
 def _run(tmp_path, compile_program, archive, program):
     source = tmp_path / "program.py"
     source.write_text(textwrap.dedent(program), encoding="utf-8")
@@ -409,6 +434,13 @@ def test_scope_and_spawned_threads_share_the_scheduler(
 ):
     output = _run(tmp_path, python_program_compiler, pcc_runtime_archive, MIXED)
     assert output == "5 5\n45\n2\n190 2\n80 80\n"
+
+
+def test_a_finalizer_of_an_argument_can_spawn_in_the_scope(
+    tmp_path, python_program_compiler, pcc_runtime_archive,
+):
+    output = _run(tmp_path, python_program_compiler, pcc_runtime_archive, FINALIZER)
+    assert output == "['Resource', 42]\n"
 
 
 def _scope_calls(source):

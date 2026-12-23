@@ -15,6 +15,7 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0,
     events = []
     state = {"steps": 0, "stop": 0, "carriers": 0, "failures": 0, "sleepers": 0}
     tls = {"pcc_current_virtual_thread_carrier_py": -1}
+    waking = []
 
     def counter(key):
         if key == "pcc_vthread_persistent_pool_stop_py":
@@ -82,6 +83,7 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0,
         "global_addr": lambda key: key,
         "_now_ms": lambda: clock(state["steps"]),
         "_counter": counter, "_counter_add": add,
+        "_counter_set": lambda key, value: waking.append((key, value)),
         "py_virtual_thread_run_once": run_once, "_run_ready_step": step,
         "py_virtual_thread_poll_timers": timers, "py_virtual_thread_poll_io": io,
         "py_virtual_thread_ready_count": lambda: ready_count,
@@ -102,6 +104,7 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0,
     ns["_persistent_carrier_worker"](0)
     assert state["carriers"] == 0
     assert state["sleepers"] == 0
+    assert set(waking) <= {("pcc_vthread_carrier_waking_py", 0)}
     assert tls["pcc_current_virtual_thread_carrier_py"] == -1
     return events, state
 

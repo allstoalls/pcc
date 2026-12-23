@@ -9,6 +9,7 @@ must not overwrite its claim. Native carrier/GC tests cover the emitted route.
 from __future__ import annotations
 
 import ast
+import threading
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,7 @@ class Model:
             "atomic_cas_i64": self.cas,
             "atomic_load_i64": lambda cell, offset, order: self.load(cell, offset),
             "atomic_store_i64": self.atomic_store,
+            "atomic_fence": self.fence,
             "load_i64": self.load,
             "load_i32": self.load,
             "load_ptr": self.load,
@@ -75,7 +77,7 @@ class Model:
             "_effect": lambda *event: self.events.append(event),
             "PY_TYPE_VIRTUAL_THREAD": VTHREAD_TYPE,
         }
-        names = {"_enqueue", "_publish_ready_node", "_ready_commit", "_ready_reserve", "_dequeue_from", "_step_finished",
+        names = {"_enqueue", "_make_ready", "_publish_ready_node", "_ready_commit", "_ready_reserve", "_dequeue_from", "_step_finished",
                  "_ready_node_take", "_join_wake_all", "_pooled_node_root", "_pooled_node_dispose"}
         nodes = [node for node in ast.parse(SOURCE.read_text()).body
                  if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -118,6 +120,10 @@ class Model:
     def atomic_store(self, cell, offset, value, order):
         assert order == "release"
         self.store(cell, offset, value)
+
+    @staticmethod
+    def fence(order):
+        assert order == "seq_cst"
 
     def add(self, cell, delta):
         value = self.load(cell, 0) + delta
@@ -318,14 +324,120 @@ def test_yield_retires_unpublished_reservation_once(race):
     assert model.pop() is None
 
 
-def test_parked_step_woken_during_lock_acquisition_queues_once():
+def test_parked_step_exit_needs_no_scheduler_lock():
     model = Model()
     thread = model.thread(state=3, mark=2)
-    model.on_lock = lambda: thread.fields.update({STATE: 1})
     assert model.finish(thread) == 0
-    assert model.events.index(("lock",)) < model.events.index((1, 0, 1, -1))
-    assert model.pop() is thread
-    assert model.pop() is None
+    assert thread.fields[RUN_MARK] == 0
+    assert model.events == []
+
+
+class Interleaving:
+    """Runs two actors in every order of their shared memory operations.
+
+    Each operation waits for its turn; ``choices`` says who goes next while
+    both can. An actor that asks for the held scheduler lock cannot go on
+    until the other one releases it.
+    """
+
+    def __init__(self, choices):
+        self.choices = list(choices)
+        self.taken = []
+        self.condition = threading.Condition()
+        self.waiting = {}
+        self.live = {0, 1}
+        self.turn = None
+        self.holder = None
+        self.failure = None
+        self.local = threading.local()
+
+    def _next(self):
+        """With the condition held: once every live actor waits, pick one."""
+        if self.turn is not None or set(self.waiting) != self.live:
+            return
+        ready = [actor for actor in sorted(self.live)
+                 if self.waiting[actor] != "lock" or self.holder is None]
+        if not ready:
+            return
+        choice = 0
+        if len(ready) == 2:
+            position = len(self.taken)
+            choice = self.choices[position] if position < len(self.choices) else 0
+            self.taken.append(choice)
+        self.turn = ready[choice]
+        self.condition.notify_all()
+
+    def step(self, kind="memory"):
+        actor = self.local.actor
+        with self.condition:
+            self.waiting[actor] = kind
+            self._next()
+            if not self.condition.wait_for(lambda: self.turn == actor, 10):
+                raise AssertionError("the actors deadlocked")
+            self.turn = None
+            del self.waiting[actor]
+            if kind == "lock":
+                self.holder = actor
+
+    def unlock(self):
+        self.step()
+        self.holder = None
+
+    def run(self, *bodies):
+        def body(actor):
+            self.local.actor = actor
+            try:
+                bodies[actor]()
+            except BaseException as error:
+                self.failure = self.failure or error
+            with self.condition:
+                self.live.discard(actor)
+                self._next()
+
+        threads = [threading.Thread(target=body, args=(actor,)) for actor in (0, 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        if self.failure is not None:
+            raise self.failure
+
+
+@pytest.mark.parametrize("waker", ["_ready_commit", "_make_ready"])
+def test_a_wakeup_during_a_parked_step_exit_queues_once_in_every_order(waker):
+    # The exit clears the mark and then reads the state without the scheduler
+    # lock; the waker, which holds it, stores READY and then reads the mark.
+    choices, orders = [], 0
+    while choices is not None:
+        model, run = Model(), Interleaving(choices)
+        thread = model.thread(state=3, mark=2)
+        for name in ("atomic_cas_i64", "atomic_load_i64", "atomic_store_i64"):
+            def operation(*arguments, plain=model.namespace[name]):
+                run.step()
+                return plain(*arguments)
+            model.namespace[name] = operation
+        model.namespace["_scheduler_lock"] = lambda: run.step("lock") or 0
+        model.namespace["_scheduler_unlock"] = run.unlock
+
+        def wake():
+            assert model.namespace["_scheduler_lock"]() == 0
+            if waker == "_ready_commit":
+                model.namespace[waker](thread, model.namespace["_ready_reserve"](thread))
+            else:
+                assert model.namespace[waker](thread) == 0
+            model.namespace["_scheduler_unlock"]()
+
+        run.run(lambda: model.finish(thread), wake)
+        orders += 1
+        assert (thread.fields[STATE], thread.fields[RUN_MARK]) == (1, 1), run.taken
+        assert model.count.fields[0] == 1, run.taken
+        run.step = lambda kind="memory": None
+        assert model.pop() is thread and model.pop() is None, run.taken
+        choices = run.taken
+        while choices and choices[-1] == 1:
+            choices.pop()
+        choices = choices[:-1] + [1] if choices else None
+    assert orders > 20
 
 
 def _sleep(model, current):
@@ -375,6 +487,23 @@ def test_current_yield_keeps_coordinated_wait_and_race_handling(field):
     assert model.pop() is None
     if field in (56, 64):
         assert ("io",) in model.events and ("timer",) in model.events
+
+
+@pytest.mark.parametrize("mark", [0, 1, 2])
+def test_cancel_keeps_a_channel_result_whose_task_is_not_queued_yet(mark):
+    # Mark 0 is the moment between a parked step exit that saw the wakeup and
+    # its queueing: the request must not replace the result already committed.
+    model = Model()
+    thread = model.thread(state=1, mark=mark)
+    thread.fields.update({120: 0, 128: 0, 176: 0})
+    model.namespace["_checked"] = lambda task: task
+    nodes = [node for node in ast.parse(SOURCE.read_text()).body
+             if isinstance(node, ast.FunctionDef) and node.name == "py_virtual_thread_cancel"]
+    nodes[0].decorator_list = []
+    exec(compile(ast.Module(nodes, type_ignores=[]), str(SOURCE), "exec"), model.namespace)
+    assert model.namespace["py_virtual_thread_cancel"](thread) == 1
+    assert thread.fields[128] == 2
+    assert model.events == [("lock",), ("unlock",)]
 
 
 def test_step_exit_does_not_clear_an_already_published_node():

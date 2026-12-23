@@ -24,6 +24,14 @@ def production_function(name, namespace, source=SOURCE):
     return namespace[name]
 
 
+def timer_layout():
+    """The timer node offsets, and the deadline that stands for no timer."""
+    return {node.targets[0].id: ast.literal_eval(node.value)
+            for node in ast.parse(SOURCE.read_text()).body
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id.startswith(("TIMER_", "READY_NODE_NO_DEADLINE"))}
+
+
 @pytest.mark.parametrize("timeout,timer,expected", [
     (-1, None, -1), (-1, 105, 105), (0, None, 100), (0, 105, 100),
     (20, 105, 105), (2, 105, 102), (20, 95, 95), (-1, 95, 95),
@@ -39,12 +47,13 @@ def test_io_wait_deadline_includes_sleep_timer(timeout, timer, expected):
 
 def timer_model(existing_deadline=None, interrupt_status=0, previous_timer=False, allocation_failure=False, root_failure=False, wait_active=True):
     task = {32: 2, 56: None, 64: "old-io", 104: None, 120: 2}
-    head = None if existing_deadline is None else {8: existing_deadline, 16: None, 24: "old-root"}
+    empty = {16: None, 32: None, 40: None, 48: 0}
+    head = None if existing_deadline is None else {8: existing_deadline, 24: "old-root", **empty}
     if previous_timer:
         task.update({32: 3, 56: head, 64: None, 120: 1})
         head[0] = task
     slots = {"pcc_vthread_timer_head_py": head, "pcc_vthread_wait_active_py": int(wait_active),
-             "pcc_vthread_waitset_ready_py": 1}
+             "pcc_vthread_waitset_ready_py": 1, "pcc_vthread_timer_sequence_py": 0}
     node = {}
     events = []
     original_task = dict(task)
@@ -75,15 +84,16 @@ def timer_model(existing_deadline=None, interrupt_status=0, previous_timer=False
         task[offset] = value
     namespace = {
         "atomic_load_i64": acquire, "atomic_store_i64": publish,
-        "_timer_alloc": lambda: None if allocation_failure else node,
+        "_timer_alloc": lambda: None if allocation_failure else node.update(empty) or node,
         "_timer_release": release,
         "pcc_gc_scheduler_root_register_handle": lambda node: None if root_failure else "root",
         "ptr_is_null": lambda value: int(value is None), "free": lambda node: events.append("free"),
         "ptr_eq": lambda left, right: int(left is right),
         "store_ptr": lambda node, offset, value: node.__setitem__(offset, value),
-        "store_i64": lambda node, offset, value: node.__setitem__(offset, value),
+        "store_i64": lambda node, offset, value: (
+            slots.__setitem__(node, value) if isinstance(node, str) else node.__setitem__(offset, value)),
         "load_ptr": lambda node, offset: node[offset],
-        "load_i64": lambda node, offset: node[offset],
+        "load_i64": lambda node, offset: slots[node] if isinstance(node, str) else node[offset],
         "pcc_gc_store_root": lambda node, value: node.__setitem__(0, value),
         "global_load_ptr": lambda name: slots[name],
         "global_addr": lambda name: name, "load_i32": lambda slot, offset: slots[slot],
@@ -95,8 +105,12 @@ def timer_model(existing_deadline=None, interrupt_status=0, previous_timer=False
         "_now_ms": lambda: 100, "_io_cancel": cancel_io,
         "pcc_runtime_monotonic_us": lambda: 100000,
     }
-    production_function("_io_interrupt_locked", namespace)
-    production_function("_timer_cancel", namespace)
+    namespace.update(timer_layout(),
+        _counter_add=lambda name, value: slots.__setitem__(name, slots.get(name, 0) + value),
+        _counter_set=lambda name, value: slots.__setitem__(name, value))
+    for name in ("_io_interrupt_locked", "_timer_meld", "_timer_take_children", "_timer_set_head",
+                 "_timer_link", "_timer_unlink", "_timer_cancel"):
+        production_function(name, namespace)
     add = production_function("_timer_add", namespace)
     sleep = production_function("py_virtual_thread_sleep", namespace)
     namespace["py_virtual_thread_sleep"] = sleep

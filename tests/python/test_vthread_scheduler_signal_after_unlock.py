@@ -5,22 +5,28 @@ carrier. Signalling while holding the mutex kept the system call inside the
 critical section, and the woken carrier then contended with the signaller
 for the lock. The request is recorded under the mutex and the holder signals
 once it has released it; the carriers' timed idle wait bounds any delay.
+One sleeping carrier is woken at a time, and it wakes the next one when more
+work waits than it takes itself.
 """
 
 import ast
 from pathlib import Path
 import types
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PENDING = "pcc_vthread_scheduler_signal_pending_py"
 SLEEPERS = "pcc_vthread_sleepers_py"
 READY = "pcc_vthread_ready_count_py"
 STOP = "pcc_vthread_persistent_pool_stop_py"
+WAKING = "pcc_vthread_carrier_waking_py"
 
 
 class Model:
-    def __init__(self, *, unlock_status=0, sleepers=1, ready=0, stop=0):
-        self.memory = {PENDING: 0, SLEEPERS: sleepers, READY: ready, STOP: stop}
+    def __init__(self, *, unlock_status=0, sleepers=1, ready=0, stop=0, waking=0):
+        self.memory = {PENDING: 0, SLEEPERS: sleepers, READY: ready, STOP: stop, WAKING: waking}
+        self.arrivals = 0
         self.events = []
         self.unlock_status = unlock_status
         self.namespace = {
@@ -28,6 +34,7 @@ class Model:
             "load_i64": lambda slot, offset: self.memory[slot],
             "store_i64": self.store,
             "_counter": lambda slot: self.memory[slot],
+            "_counter_set": lambda slot, value: self.store(slot, 0, value),
             "atomic_fence": lambda order: self.events.append(("fence", order)),
             "atomic_rmw_i64": self.atomic_add,
             "ptr_is_null": lambda pointer: pointer == 0,
@@ -72,6 +79,7 @@ class Model:
     def wait(self, cond, mutex, milliseconds):
         assert self.memory[SLEEPERS] > 0
         self.events.append(("wait", cond, mutex, milliseconds))
+        self.memory[READY] += self.arrivals
 
     def unlock(self, mutex):
         # The request is consumed while the mutex is still held.
@@ -128,10 +136,46 @@ def test_local_publication_synchronizes_with_the_sleep_mutex_before_signalling()
     ]
 
 
+def signals(events):
+    return [event for event in events if event[0] == "signal"]
+
+
+def test_no_second_carrier_is_woken_before_the_first_one_returns():
+    model = Model(sleepers=3)
+    for _ in range(4):
+        model.run("_scheduler_signal", "_scheduler_unlock")
+        model.run("_scheduler_signal_unlocked")
+    assert signals(model.events) == [("signal", "cond")]
+    assert model.memory[WAKING] == 1 and model.memory[PENDING] == 0
+    # The first one returns, and the next request wakes a carrier again.
+    model.run("_carrier_wait_locked", "_scheduler_unlock")
+    assert model.memory[WAKING] == 0
+    model.run("_scheduler_signal", "_scheduler_unlock")
+    assert len(signals(model.events)) == 2
+
+
+@pytest.mark.parametrize("ready,wakes", [(0, 0), (1, 0), (2, 1), (50, 1)])
+def test_a_woken_carrier_wakes_another_for_more_work_than_its_own(ready, wakes):
+    model = Model(sleepers=1, waking=1)
+    model.arrivals = ready
+    model.run("_carrier_wait_locked", "_scheduler_unlock")
+    assert len(signals(model.events)) == wakes
+    assert model.memory[WAKING] == wakes
+
+
+def test_a_woken_carrier_with_no_sleeping_peer_does_not_signal():
+    model = Model(sleepers=0, waking=1)
+    model.arrivals = 50
+    model.run("_carrier_wait_locked", "_scheduler_unlock")
+    assert signals(model.events) == [] and model.memory[WAKING] == 0
+
+
 def test_idle_carrier_registers_before_rechecking_and_waiting():
+    # It clears the waking mark before it counts the work, behind a fence: a
+    # publisher that still sees the mark has its work counted here.
     assert Model(sleepers=0).run("_carrier_wait_locked") == [
         ("sleepers", 1), ("fence", "seq_cst"), ("wait", "cond", "mutex", 1),
-        ("sleepers", 0),
+        ("fence", "seq_cst"), ("sleepers", 0),
     ]
 
 

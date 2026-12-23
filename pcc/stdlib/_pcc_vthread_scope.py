@@ -228,13 +228,15 @@ class Scope:
             return True
 
     def _task_ended(self, task, state, outcome) -> None:
+        # Only the task itself uses these. Dropping the arguments can run
+        # their finalizers, which may spawn here: not with the lock held.
+        task._scope = None
+        task._fn = None
+        task._args = None
+        task._outcome = outcome
         with self._lock:
             del self._tasks[task._serial]
             task._handle = None
-            task._scope = None
-            task._fn = None
-            task._args = None
-            task._outcome = outcome
             task._state = state
             ended = task._ended
             cancel = state == _RAISED and self._fail(outcome)

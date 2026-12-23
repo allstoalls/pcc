@@ -72,8 +72,13 @@ define_global_ptr_null("pcc_vthread_io_ready_priority_py")
 define_global_i64("pcc_vthread_io_ready_pending_py", 0)
 define_global_i32("pcc_vthread_io_ready_turn_py", 0)
 define_global_ptr_null("pcc_vthread_ready_free_py")
+# The earliest timer: the root of a pairing heap (see _timer_meld).
 define_global_ptr_null("pcc_vthread_timer_head_py")
 define_global_ptr_null("pcc_vthread_timer_free_py")
+define_global_i64("pcc_vthread_timer_count_py", 0)
+define_global_i64("pcc_vthread_timer_sequence_py", 0)
+# Its deadline, for polls that find nothing due without the scheduler lock.
+define_global_i64("pcc_vthread_timer_deadline_py", 9223372036854775807)
 define_global_ptr_null("pcc_vthread_join_free_py")
 define_global_i64("pcc_vthread_join_free_count_py", 0)
 define_global_ptr_null("pcc_vthread_channel_free_py")
@@ -150,6 +155,9 @@ define_global_i64("pcc_vthread_carrier_queue_count_py", 0)
 define_thread_local_i32("pcc_vthread_local_poll_budget_py", 0)
 define_thread_local_i32("pcc_vthread_io_ready_budget_py", 0)
 define_global_i64("pcc_vthread_sleepers_py", 0)
+# 1 from the signal to a sleeping carrier until one returns from its wait;
+# written only under the scheduler mutex.
+define_global_i64("pcc_vthread_carrier_waking_py", 0)
 define_global_i64("pcc_vthread_carrier_count_py", 1)
 define_global_i64("pcc_vthread_carrier_steal_count_py", 0)
 define_global_i64("pcc_vthread_carrier_failures_py", 0)
@@ -393,15 +401,25 @@ def _scheduler_unlock() -> None:
     # mutex is free: the signal (a system call when a carrier sleeps) stays
     # out of the critical section, and the woken carrier finds the lock
     # released instead of contending with the signaller.
+    #
+    # One carrier at a time is woken. It passes the wakeup on when it finds
+    # more work than it can take (_carrier_wait_locked). A signal for every
+    # new thread woke carriers that found the queue empty again, and each of
+    # them then took this lock from the thread that was filling the queue.
     pending_slot = global_addr("pcc_vthread_scheduler_signal_pending_py")
-    pending: int = load_i64(pending_slot, 0)
-    if pending != 0:
+    waking_slot = global_addr("pcc_vthread_carrier_waking_py")
+    signal: int = 0
+    if load_i64(pending_slot, 0) != 0:
         store_i64(pending_slot, 0, 0)
+        if (_counter(global_addr("pcc_vthread_sleepers_py")) > 0
+                and _counter(waking_slot) == 0):
+            _counter_set(waking_slot, 1)
+            signal = 1
     if pcc_mutex_unlock(mutex) != 0:
         # Do not erase ownership or let outer exit park after a failed unlock.
         pcc_platform_abort()
         return
-    if pending != 0 and _counter(global_addr("pcc_vthread_sleepers_py")) > 0:
+    if signal != 0:
         cond = _scheduler_cond()
         if ptr_is_null(cond) == 0:
             pcc_cond_signal(cond)
@@ -423,7 +441,10 @@ def _scheduler_signal_unlocked() -> None:
     # A condition signal alone could precede its actual wait: if a sleeper
     # exists, acquire its mutex so wait and notification cannot cross.
     atomic_fence("seq_cst")
-    if _counter(global_addr("pcc_vthread_sleepers_py")) == 0:
+    if (_counter(global_addr("pcc_vthread_sleepers_py")) == 0
+            or _counter(global_addr("pcc_vthread_carrier_waking_py")) != 0):
+        # Nobody sleeps, or the carrier that is waking sees this publication:
+        # it clears its mark before it counts the ready threads.
         return
     if _scheduler_lock() != 0:
         pcc_platform_abort()
@@ -935,6 +956,8 @@ def _publish_ready_node(vthread, node, io_ready: int = 0) -> None:
     (1) is not queued twice: a second node let a carrier dequeue it again
     while another ran it, after the stale pop cleared the running mark.
     """
+    # The caller stored READY; _step_finished clears the mark. See there.
+    atomic_fence("seq_cst")
     if atomic_cas_i64(vthread, 40, 0, 1, "acq_rel", "acquire") != 0:
         _ready_release(node)
         return
@@ -959,6 +982,21 @@ def _step_finished(vthread) -> int:
     state = atomic_load_i64(vthread, 32, "acquire")
     if state == 4 and atomic_load_i64(vthread, 40, "acquire") == 0:
         return 0
+    if state == 3:
+        # A parked thread gives up its claim without the lock. A waker stores
+        # READY and then reads the mark; this side clears the mark and then
+        # reads the state, each behind a full fence. So either the waker sees
+        # the cleared mark and queues the thread, or READY shows here.
+        if atomic_cas_i64(vthread, 40, 2, 0, "acq_rel", "acquire") != 2:
+            return 0
+        atomic_fence("seq_cst")
+        if atomic_load_i64(vthread, 32, "acquire") != 1:
+            return 0
+        if _scheduler_lock() != 0:
+            return -1
+        woken = _enqueue(vthread)
+        _scheduler_unlock()
+        return woken
     # A yield keeps the running claim. Prepare its private, rooted node
     # before taking the scheduler mutex so pool contention and registration
     # cannot serialize other carriers. A wakeup can still arrive while a
@@ -1034,6 +1072,8 @@ def _carrier_queues_close() -> None:
 
 
 def _enqueue(vthread) -> int:
+    # The caller stored READY; _step_finished clears the mark. See there.
+    atomic_fence("seq_cst")
     if (atomic_load_i64(vthread, 40, "acquire") != 0
             or atomic_load_i64(vthread, 32, "acquire") != 1):
         return 0
@@ -2323,23 +2363,135 @@ def _dequeue():
     return _dequeue_io_ready()
 
 
-# Timer node: thread@0, deadline@8, next@16, root_handle@24 (32 bytes).
+# Timer node (56 bytes): thread@0, deadline@8, next@16, root_handle@24,
+# child@32, previous@40, sequence@48. next links a node to its right sibling,
+# or to the next free node; previous names its left sibling, or the parent of
+# a first child. The sequence keeps equal deadlines in insertion order.
+TIMER_NODE_SIZE = 56
+TIMER_NEXT_OFFSET = 16
+TIMER_CHILD_OFFSET = 32
+TIMER_PREVIOUS_OFFSET = 40
+TIMER_SEQUENCE_OFFSET = 48
+
+
 def _timer_alloc():
     node = global_load_ptr("pcc_vthread_timer_free_py")
     if ptr_is_null(node) == 0:
-        global_store_ptr("pcc_vthread_timer_free_py", load_ptr(node, 16))
+        global_store_ptr("pcc_vthread_timer_free_py", load_ptr(node, TIMER_NEXT_OFFSET))
         _counter_add(global_addr("pcc_vthread_timer_cached_py"), -1)
         _counter_add(global_addr("pcc_vthread_timer_reuse_py"), 1)
     else:
-        node = malloc(32)
+        node = malloc(TIMER_NODE_SIZE)
         if ptr_is_null(node) == 0:
             _counter_add(global_addr("pcc_vthread_timer_alloc_py"), 1)
     if ptr_is_null(node) == 0:
         store_ptr(node, 0, null())
         store_i64(node, 8, 0)
-        store_ptr(node, 16, null())
+        store_ptr(node, TIMER_NEXT_OFFSET, null())
         store_ptr(node, 24, null())
+        store_ptr(node, TIMER_CHILD_OFFSET, null())
+        store_ptr(node, TIMER_PREVIOUS_OFFSET, null())
+        store_i64(node, TIMER_SEQUENCE_OFFSET, 0)
     return node
+
+
+def _timer_meld(left, right):
+    """Join two heaps under the earlier root and return it.
+
+    All pending timers form one pairing heap, linked through their nodes and
+    changed only under the scheduler lock. A sorted list made each sleeping
+    thread walk past every earlier timer with that lock held: 50 million
+    steps for 10,000 threads, while every carrier waited. Adding a timer to
+    the heap takes one comparison, and removing one takes O(log n) amortized.
+    Nothing here allocates, so no step can fail.
+    """
+    if ptr_is_null(left):
+        return right
+    if ptr_is_null(right):
+        return left
+    winner = left
+    loser = right
+    left_deadline = load_i64(left, 8)
+    right_deadline = load_i64(right, 8)
+    if (right_deadline < left_deadline
+            or (right_deadline == left_deadline
+                and load_i64(right, TIMER_SEQUENCE_OFFSET) < load_i64(left, TIMER_SEQUENCE_OFFSET))):
+        winner = right
+        loser = left
+    first = load_ptr(winner, TIMER_CHILD_OFFSET)
+    store_ptr(loser, TIMER_NEXT_OFFSET, first)
+    store_ptr(loser, TIMER_PREVIOUS_OFFSET, winner)
+    if ptr_is_null(first) == 0:
+        store_ptr(first, TIMER_PREVIOUS_OFFSET, loser)
+    store_ptr(winner, TIMER_CHILD_OFFSET, loser)
+    return winner
+
+
+def _timer_take_children(node):
+    """Detach the children of ``node`` and return them as one heap.
+
+    Neighbours meld in pairs first, and the pairs then meld from the right:
+    this order is what bounds the average cost of later removals.
+    """
+    child = load_ptr(node, TIMER_CHILD_OFFSET)
+    store_ptr(node, TIMER_CHILD_OFFSET, null())
+    pairs = null()
+    while ptr_is_null(child) == 0:
+        sibling = load_ptr(child, TIMER_NEXT_OFFSET)
+        after = null()
+        store_ptr(child, TIMER_NEXT_OFFSET, null())
+        if ptr_is_null(sibling) == 0:
+            after = load_ptr(sibling, TIMER_NEXT_OFFSET)
+            store_ptr(sibling, TIMER_NEXT_OFFSET, null())
+        pair = _timer_meld(child, sibling)
+        store_ptr(pair, TIMER_NEXT_OFFSET, pairs)
+        pairs = pair
+        child = after
+    root = null()
+    while ptr_is_null(pairs) == 0:
+        after = load_ptr(pairs, TIMER_NEXT_OFFSET)
+        store_ptr(pairs, TIMER_NEXT_OFFSET, null())
+        root = _timer_meld(root, pairs)
+        pairs = after
+    if ptr_is_null(root) == 0:
+        store_ptr(root, TIMER_PREVIOUS_OFFSET, null())
+    return root
+
+
+def _timer_set_head(node) -> None:
+    global_store_ptr("pcc_vthread_timer_head_py", node)
+    deadline = READY_NODE_NO_DEADLINE
+    if ptr_is_null(node) == 0:
+        deadline = load_i64(node, 8)
+    _counter_set(global_addr("pcc_vthread_timer_deadline_py"), deadline)
+
+
+def _timer_link(node) -> None:
+    """Queue a node that holds its thread, deadline and root."""
+    sequence_slot = global_addr("pcc_vthread_timer_sequence_py")
+    sequence = load_i64(sequence_slot, 0) + 1
+    store_i64(sequence_slot, 0, sequence)
+    store_i64(node, TIMER_SEQUENCE_OFFSET, sequence)
+    _timer_set_head(_timer_meld(global_load_ptr("pcc_vthread_timer_head_py"), node))
+    _counter_add(global_addr("pcc_vthread_timer_count_py"), 1)
+
+
+def _timer_unlink(node) -> None:
+    """Remove a queued node, wherever it is in the heap."""
+    head = global_load_ptr("pcc_vthread_timer_head_py")
+    rest = _timer_take_children(node)
+    if ptr_eq(node, head) == 0:
+        previous = load_ptr(node, TIMER_PREVIOUS_OFFSET)
+        after = load_ptr(node, TIMER_NEXT_OFFSET)
+        if ptr_eq(load_ptr(previous, TIMER_CHILD_OFFSET), node):
+            store_ptr(previous, TIMER_CHILD_OFFSET, after)
+        else:
+            store_ptr(previous, TIMER_NEXT_OFFSET, after)
+        if ptr_is_null(after) == 0:
+            store_ptr(after, TIMER_PREVIOUS_OFFSET, previous)
+        rest = _timer_meld(head, rest)
+    _timer_set_head(rest)
+    _counter_add(global_addr("pcc_vthread_timer_count_py"), -1)
 
 
 def _timer_release(node) -> None:
@@ -2348,39 +2500,25 @@ def _timer_release(node) -> None:
         pcc_gc_scheduler_root_unregister_handle(handle)
         _effect(2, 2, -1, -1)
     pcc_gc_store_root(node, null())
-    store_ptr(node, 16, global_load_ptr("pcc_vthread_timer_free_py"))
+    store_ptr(node, TIMER_NEXT_OFFSET, global_load_ptr("pcc_vthread_timer_free_py"))
     store_ptr(node, 24, null())
     global_store_ptr("pcc_vthread_timer_free_py", node)
     _counter_add(global_addr("pcc_vthread_timer_cached_py"), 1)
 
 
 def _timer_cancel(vthread) -> int:
-    target = load_ptr(vthread, 56)
-    if ptr_is_null(target):
-        if load_i64(vthread, 120) == 1:
-            store_i64(vthread, 120, 0)
-        return 0
-    previous = null()
-    node = global_load_ptr("pcc_vthread_timer_head_py")
-    while ptr_is_null(node) == 0:
-        if ptr_eq(node, target):
-            after = load_ptr(node, 16)
-            if ptr_is_null(previous):
-                global_store_ptr("pcc_vthread_timer_head_py", after)
-            else:
-                store_ptr(previous, 16, after)
-            store_ptr(vthread, 56, null())
-            if load_i64(vthread, 120) == 1:
-                store_i64(vthread, 120, 0)
-            _timer_release(node)
-            _effect(12, 2, 0, atomic_load_i64(vthread, 32, "acquire"))
-            return 1
-        previous = node
-        node = load_ptr(node, 16)
-    store_ptr(vthread, 56, null())
+    node = load_ptr(vthread, 56)
     if load_i64(vthread, 120) == 1:
         store_i64(vthread, 120, 0)
-    return 0
+    if ptr_is_null(node):
+        return 0
+    # A thread names its node exactly while the node is queued: both change
+    # in the same critical section.
+    store_ptr(vthread, 56, null())
+    _timer_unlink(node)
+    _timer_release(node)
+    _effect(12, 2, 0, atomic_load_i64(vthread, 32, "acquire"))
+    return 1
 
 
 def _timer_add(vthread, deadline: int) -> int:
@@ -2409,16 +2547,7 @@ def _timer_add(vthread, deadline: int) -> int:
     pcc_gc_store_root(node, vthread)
     _effect(1, 2, 1, -1)
     _timer_cancel(vthread)
-    previous = null()
-    current = global_load_ptr("pcc_vthread_timer_head_py")
-    while ptr_is_null(current) == 0 and load_i64(current, 8) <= deadline:
-        previous = current
-        current = load_ptr(current, 16)
-    store_ptr(node, 16, current)
-    if ptr_is_null(previous):
-        global_store_ptr("pcc_vthread_timer_head_py", node)
-    else:
-        store_ptr(previous, 16, node)
+    _timer_link(node)
     store_ptr(vthread, 56, node)
     store_i64(vthread, 120, 1)
     atomic_store_i64(vthread, 32, 3, "release")
@@ -2951,9 +3080,16 @@ def py_virtual_thread_cancel_timer(vthread) -> int:
 
 @c_abi_export("py_virtual_thread_poll_timers")
 def py_virtual_thread_poll_timers() -> int:
+    # A timer added after this look is seen by the next poll, like one added
+    # just after the lock below was released.
+    due = _counter(global_addr("pcc_vthread_timer_deadline_py"))
+    if due == READY_NODE_NO_DEADLINE:
+        return 0
+    now = _now_ms()
+    if due > now:
+        return 0
     if _scheduler_lock() != 0:
         return -1
-    now = _now_ms()
     woken = 0
     allocation_failed = 0
     while True:
@@ -2977,7 +3113,7 @@ def py_virtual_thread_poll_timers() -> int:
             if ptr_is_null(ready_node):
                 allocation_failed = 1
                 break
-        global_store_ptr("pcc_vthread_timer_head_py", load_ptr(node, 16))
+        _timer_unlink(node)
         if valid:
             store_ptr(thread, 56, null())
             store_i64(thread, 120, 0)
@@ -3004,11 +3140,7 @@ def py_virtual_thread_poll_timers() -> int:
 def py_virtual_thread_timer_count() -> int:
     if _scheduler_lock() != 0:
         return -1
-    count = 0
-    node = global_load_ptr("pcc_vthread_timer_head_py")
-    while ptr_is_null(node) == 0:
-        count = count + 1
-        node = load_ptr(node, 16)
+    count = _counter(global_addr("pcc_vthread_timer_count_py"))
     _scheduler_unlock()
     return count
 
@@ -3199,12 +3331,14 @@ def _result_bits(result, fd: int) -> int:
 
 @c_abi_export("py_virtual_thread_poll_io")
 def py_virtual_thread_poll_io(timeout_ms: int) -> int:
+    # Ready-only work has no fd state to observe. A registration that this
+    # misses is seen by the next step or the idle driver's blocking poll.
+    # Avoid taking the lock, or allocating/polling an empty OS waitset, on
+    # every virtual-thread resume.
+    if timeout_ms == 0 and _counter(global_addr("pcc_vthread_io_count_py")) == 0:
+        return 0
     if _scheduler_lock() != 0:
         return -1
-    # Ready-only work has no fd state to observe. Check under the same lock
-    # used by registration; a later registration is seen by the next step or
-    # the idle driver's blocking poll. Avoid allocating/polling an empty OS
-    # waitset on every virtual-thread resume.
     if timeout_ms == 0 and ptr_is_null(global_load_ptr("pcc_vthread_io_head_py")):
         _scheduler_unlock()
         return 0
@@ -3758,6 +3892,10 @@ def _carrier_wait_locked() -> None:
     if (_counter(global_addr("pcc_vthread_persistent_pool_stop_py")) == 0
             and _counter(global_addr("pcc_vthread_ready_count_py")) == 0):
         pcc_cond_timedwait_ms(_scheduler_cond(), _scheduler_mutex(), 1)
+        _counter_set(global_addr("pcc_vthread_carrier_waking_py"), 0)
+        atomic_fence("seq_cst")
+        if _counter(global_addr("pcc_vthread_ready_count_py")) > 1:
+            _scheduler_signal()
     atomic_rmw_i64("add", sleepers, 0, -1, "seq_cst")
 
 
@@ -4274,14 +4412,15 @@ def py_virtual_thread_cancel(vthread) -> int:
         return 0
     if (
         state == 1
-        and atomic_load_i64(vthread, 40, "acquire") != 0
         and load_i64(vthread, 120) == 0
         and load_i64(vthread, 176) >= 0
     ):
         # A channel winner has already transferred its single rooted group to
-        # the ready queue.  Preserve that committed result for one resume;
-        # the result accessor promotes this deferred request to an ordinary
-        # cooperative cancellation immediately after consuming the value.
+        # the ready queue, or left the queueing to the carrier that is still
+        # leaving the task (_step_finished). Preserve that committed result
+        # for one resume; the result accessor promotes this deferred request
+        # to an ordinary cooperative cancellation immediately after consuming
+        # the value.
         store_i64(vthread, 128, 2)
         _scheduler_unlock()
         return 1

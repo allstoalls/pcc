@@ -318,7 +318,7 @@ are cancelled and the block raises that error. `vt.scope(timeout=5)` cancels the
 tasks still running after five seconds and raises `TimeoutError`.
 
 The 10,000 tasks each sleep for 100 ms, and the whole program finished in about
-two seconds on an M2 Max that was busy with other builds. `pcc.virtual_thread`
+half a second on an M2 Max that was busy with other builds. `pcc.virtual_thread`
 works only in compiled programs; [Virtual threads](docs/virtual-threads.md)
 describes the rest of it.
 [pcc-gateway](https://github.com/allstoalls/pcc-gateway) builds its HTTP server

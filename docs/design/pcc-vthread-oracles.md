@@ -2,19 +2,23 @@
 
 Status: CPU-only oracles landed; the timer heap, Darwin-kqueue/portable-poll
 waitset, and bounded runtime-effect/root-lifecycle event gate are integrated
-into the production C scheduler. Linux epoll remains future work.
+into the production scheduler. Linux epoll remains future work.
 
 ## Purpose
 
-The pcc virtual-thread runtime (`pcc/runtime/src/pcc_threads.c`, Loom-shaped
-scheduler; see `docs/investigations/virtual-threads-runtime-prerequisites.md`)
-originally backed two blocking-wait structures with O(n) data structures that
-do not scale to ~1M parked virtual threads:
+The pcc virtual-thread runtime (`pcc/runtime/py/py_virtual_thread_runtime.py`;
+see `docs/investigations/virtual-threads-runtime-prerequisites.md`) originally
+backed two blocking-wait structures with O(n) data structures that do not scale
+to ~1M parked virtual threads:
 
-1. **Timer queue (replaced)** — production now uses `PccTimerHeap`, keyed on
-   `(deadline, seq)`, plus a live-map for lazy O(1)-amortized cancellation.
-   Stable pooled scheduler nodes own the parked-thread GC roots. The former
-   sorted singly-linked insertion walk is absent from the production route.
+1. **Timer queue (replaced)** — the scheduler keeps its pending timers in a
+   pairing heap ordered by `(deadline, sequence)`. The heap is linked through
+   the pooled timer nodes that own the parked-thread GC roots, so adding or
+   cancelling a timer allocates nothing beyond that node. Adding takes one
+   comparison, and expiring or cancelling takes O(log n) amortized. The former
+   sorted singly-linked insertion walk is gone. The binary heap with a live map
+   that the oracle models (`pcc/runtime/py/freestanding_timer_heap.py`) is a
+   separate module that the scheduler does not use.
 2. **IO wait route (replaced)** — stable per-vthread nodes still own roots, but
    one `PccIoWaitSet` aggregates unique fds. Darwin/BSD use kqueue; the explicit
    fallback issues one `poll(2)` over unique fds and feeds the common waitset.
@@ -32,8 +36,9 @@ retention, and done-thread skip under GC0..4.
 | `pcc/vthread/timer_oracle.py` | Scalable timer structure + naive baseline |
 | `pcc/vthread/io_waitset_oracle.py` | IO waitset abstraction (poll fallback + kqueue-sim) |
 | `tests/vthread/` | Invariant + agreement + op-count tests |
-| `pcc/runtime/src/py_timer_heap.[ch]` | Dependency-free production heap helper |
-| `pcc/runtime/src/pcc_threads.c` | Production timer ownership, roots, pooling, wake/cancel route |
+| `pcc/runtime/py/freestanding_timer_heap.py` | Binary heap with lazy cancellation, not used by the scheduler |
+| `pcc/runtime/py/py_virtual_thread_runtime.py` | Production timer heap, ownership, roots, pooling, wake/cancel route |
+| `tests/python/test_vthread_timer_heap.py` | The production heap functions against a sorted-list reference |
 | `pcc/diagnostics/contracts/runtime_effects.py` | Shared production-event vocabulary and root/state contract checker |
 | `tests/python/test_vthread_timer_heap_scheduler.py` | Production C + pcc-Python archive ordering gate |
 | `tests/python/gc_production_contract/test_vthread_timer_cancel.py` | Production GC0..4 cancel/root/done-skip gate |
