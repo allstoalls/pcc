@@ -10,7 +10,9 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 
 
-def bind_original(source, name='S'):
+def bind_original(source, name='S', use='void use(){S object;}'):
+    # A unit emits an inline constructor only when it uses it.
+    source += use
     parser = CppParser()
     try:
         tree = parser.parse(source, filename='inline-original.cpp')
@@ -62,7 +64,7 @@ def stores(pending):
 
 def test_inline_constructor_binds_later_members_and_keeps_parameter_identity():
     source = ('struct S{S(int a):b(a+2),a(a){} int a;int b;};')
-    _, definition, (pending,) = bind_original(source)
+    _, definition, (pending,) = bind_original(source, use='void use(){S object(1);}')
     assignments = stores(pending)
     assert [node.lvalue.field.name for node in assignments] == ['a', 'b']
     parameter = pending.parameter_scope.names['a']
@@ -83,7 +85,7 @@ def test_inline_constructor_keeps_original_tokens_and_coordinates():
 def test_inline_constructor_orders_effectful_initializers_by_declaration():
     _, _, (pending,) = bind_original(
         'int next(int*p){*p=*p+1;return *p;}'
-        'struct S{S(int*p):b(next(p)),a(next(p)){} int a;int b;};')
+        'struct S{S(int*p):b(next(p)),a(next(p)){} int a;int b;};', use='void use(int*p){S object(p);}')
     assignments = stores(pending)
     assert [node.lvalue.field.name for node in assignments] == ['a', 'b']
     assert [sum(isinstance(node, c_ast.FuncCall) for node in walk(store.rvalue))
@@ -92,7 +94,7 @@ def test_inline_constructor_orders_effectful_initializers_by_declaration():
 
 def test_inline_constructor_consumes_dmi_without_parameter_capture():
     _, _, (pending,) = bind_original(
-        'int seed=40;struct S{S(int seed):a(seed){} int a=1;int b=seed+2;};')
+        'int seed=40;struct S{S(int seed):a(seed){} int a=1;int b=seed+2;};', use='void use(){S object(1);}')
     assignments = stores(pending)
     parameter = pending.parameter_scope.names['seed'].c_name
     assert any(isinstance(n, c_ast.ID) and n.name == parameter for n in walk(assignments[0]))
@@ -116,7 +118,7 @@ def test_tinyxml_strpair_original_constructor_body_binds_later_fields():
     original = 'StrPair() : _flags( 0 ), _start( 0 ), _end( 0 ) {}'
     _, _, (pending,) = bind_original(
         'class StrPair{public:' + original +
-        'private:int _flags;char* _start;char* _end;};', 'StrPair')
+        'private:int _flags;char* _start;char* _end;};', 'StrPair', 'void use(){StrPair object;}')
     assert [n.lvalue.field.name for n in stores(pending)] == ['_flags', '_start', '_end']
 
 
@@ -186,7 +188,7 @@ UNSIGNED_LATER_METHOD = ('struct S{S():n(answer()){} unsigned long long n;unsign
 
 
 def test_inline_constructor_preserves_later_unsigned_method_prototype_before_body():
-    _, definition, (pending,) = bind_original(UNSIGNED_LATER_METHOD)
+    _, definition, (pending,) = bind_original(UNSIGNED_LATER_METHOD, use='')
     answer = definition.scope.names['answer'].overloads[0]
     assert answer.dtype == 'unsigned int'
     assert any(isinstance(n, c_ast.FuncCall) and isinstance(n.name, c_ast.ID)
@@ -209,12 +211,12 @@ def test_original_inline_constructor_declaration_has_stable_owned_artifacts():
     from tests.cpp.owned_execution import compile_host_cpp
     from pcc.backend.elf_x86_64 import parse_relocatable
 
-    # The formerly rejected TU remains byte-for-byte unchanged. A separate
-    # observer TU supplies the normal artifact adapter's required entry point.
+    # The formerly rejected TU remains byte-for-byte unchanged. It does not use
+    # the constructor, so only the TU of the entry point has a weak definition.
     units = (('original.cpp', ORIGINAL_INLINE_DECLARATION),
-             ('entry.cpp', 'int cpp_test_entry(){return 42;}'))
+             ('entry.cpp', ORIGINAL_INLINE_DECLARATION + 'int cpp_test_entry(){S object;return 42;}'))
     first = compile_host_cpp(units)
     assert first == compile_host_cpp(units)
-    definitions = [symbol for symbol in parse_relocatable(first.objects[0]).symbols
-                   if symbol.name == '_ZN1SC1Ev' and symbol.section_index]
-    assert len(definitions) == 1 and definitions[0].binding == 2
+    bindings = [[symbol.binding for symbol in parse_relocatable(item).symbols
+                 if symbol.name == '_ZN1SC1Ev' and symbol.section_index] for item in first.objects]
+    assert bindings == [[], [2]]

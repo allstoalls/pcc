@@ -152,7 +152,7 @@ def test_only_unqualified_calls_load_the_table():
     parser = CppParser(TARGET)
     ast = parser.parse('struct S{S(){} virtual int f() const {return 1;}'
                        ' int a() const {return f();} int b() const {return S::f();}};'
-                       'int c(const S*s){return s->f();}', 'dispatch.cpp')
+                       'int c(const S*s){return s->f();}int d(){S s;return s.a()+s.b();}', 'dispatch.cpp')
     callees = {}
     for item in ast.ext:
         if isinstance(item, c_ast.FuncDef):
@@ -164,7 +164,7 @@ def test_only_unqualified_calls_load_the_table():
 
 def test_constructor_stores_the_table_before_member_initialization():
     parser = CppParser(TARGET)
-    ast = parser.parse('struct S{S():v(2){} virtual int f(){return v;} int v;};', 'construct.cpp')
+    ast = parser.parse('struct S{S():v(2){} virtual int f(){return v;} int v;};int use(){S s;return s.v;}', 'construct.cpp')
     body = next(item.body for item in ast.ext
                 if isinstance(item, c_ast.FuncDef) and item.decl.name == '_ZN1SC1Ev')
     targets = [item.lvalue.field.name for item in body.block_items if isinstance(item, c_ast.Assignment)]
