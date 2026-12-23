@@ -1,6 +1,7 @@
 """Runtime helpers imported from the scaffold facade bind real owned code."""
 import os
 from pathlib import Path
+import re
 import subprocess
 
 import pytest
@@ -32,7 +33,9 @@ def test_ir_compat_helper_without_its_provider_imports_where_it_runs(mode):
     )
     module = type_infer.infer_module(parse_and_lift(source, "helper_user.py", "helper_user"))
     text = str(L1CodeGen(module, ir_scaffold_mode=mode).generate(module))
-    assert _encoded("No module named 'pcc.ir.compat'") in text
+    # CPython imports the packages first, and the compile has no ``pcc.ir``.
+    assert _encoded("pcc.ir\0") in text
+    assert re.search(r"\bcall [^\n]*@py_raise_module_not_found\(", text)
     assert "user_pcc_ir_ir_add_raw_function_attribute" not in text
 
 
