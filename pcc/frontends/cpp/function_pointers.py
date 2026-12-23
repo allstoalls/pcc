@@ -151,10 +151,12 @@ def _partial_arguments(parser, candidate, explicit, coord):
 
 def template_id_designator(parser, group, explicit, coord):
     """[over.over]/4: `f<int>` as a value, when it names one specialization."""
-    if _in_pattern(parser) or getattr(group, "class_owner", None) is not None:
+    members = getattr(group, "class_owner", None) is not None
+    if _in_pattern(parser) or members and not all([candidate.method_static for candidate in group.overloads]):
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "a function template-id is implemented only as a direct call here", coord)
     from pcc.frontends.cpp.deleted_functions import require_usable
+    from pcc.frontends.cpp.member_template_instances import make_candidate, request_selected
     from pcc.frontends.cpp.parameter_packs import expanded
     from pcc.frontends.cpp.sema import function_specialization
     from pcc.frontends.cpp.templates import deduce, names_member_types
@@ -169,7 +171,8 @@ def template_id_designator(parser, group, explicit, coord):
             else:
                 bindings = _partial_arguments(parser, candidate, explicit, coord)
             if bindings is not None and names_member_types(candidate, bindings):
-                found.append(function_specialization(candidate, bindings, explicit))
+                found.append(make_candidate(parser, candidate, bindings) if members
+                             else function_specialization(candidate, bindings, explicit))
         except CppDiagnostic as error:  # [temp.deduct]/8
             if error.code.startswith("cpp.unsupported."):
                 raise
@@ -183,6 +186,10 @@ def template_id_designator(parser, group, explicit, coord):
         raise CppDiagnostic("cpp.unsupported.template-id-values",
                             "selecting an overloaded function template-id by its target type is not implemented", coord)
     selected = found[0]
+    if members:
+        selected = request_selected(parser, selected, coord)
+        parser._check_call_value_abi(selected, coord)
+        return _designated(parser, selected, coord)
     require_usable(selected, coord)
     parser._check_call_value_abi(selected, coord)
     origin = selected.template_origin

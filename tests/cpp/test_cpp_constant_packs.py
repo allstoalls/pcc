@@ -2,8 +2,7 @@
 
 N4659 [temp.variadic], [temp.class.spec.match]. NumPy's string_ufuncs.cpp
 registers its comparison loops through `add_loops<rstrip, enc, comp, comps...>`.
-GAPS are valid C++17 that stays diagnosed; INVALID must be rejected by both
-compilers.
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -98,6 +97,8 @@ ADMITTED = (
     'template <int A, int B> struct P { int n() { return B; } }; template <int... V> struct S { int n() { P<V...> p; return p.n(); } }; int main() { S<1, 0> t; return t.n(); }',
     'template <int... V> int f() { return sizeof...(V); } int main() { return f<1>() - 1; }',
     'template <int... V> struct S { template <int... W> int n() { return sizeof...(W); } }; int main() { S<1> s; return s.n<1>() - 1; }',
+    'template <typename T, T... V> struct S { int n() { return sizeof...(V); } }; int main() { S<int, 1> s; return s.n() - 1; }',
+    'template <int... V> struct S { int n() { return 1; } }; template <int A, int... V> struct S<A, V...> { int n() { return 2; } }; template <int A> struct S<A, 3> { int n() { return 0; } }; int main() { S<1, 3> t; return t.n(); }',
 )
 INVALID = (
     ('template <int N> struct I { static constexpr int v = N; }; template <class T> struct L { static constexpr int k = I<sizeof...(T)>::v; }; int main() { return L<int>::k; }', 'cpp.invalid-pack'),
@@ -107,10 +108,10 @@ INVALID = (
     ('enum class E { A }; template <E... V> struct S { int n() { return sizeof...(V); } }; int main() { S<0> s; return s.n() - 1; }', 'cpp.invalid-template-argument'),
     ('template <int... V> struct S; template <int A, int... V> struct S<A, V...> { int n() { return A; } }; int main() { S<> s; return 0; }', 'cpp.incomplete-class'),
     ('template <int... V> struct S; template <int... V> struct S<V...> { int n() { return 0; } }; int main() { S<1> s; return s.n(); }', 'cpp.unsupported.class-templates'),
-    ('template <int... V> struct S; template <int A, int... V> struct S<V..., A> { int n() { return 0; } }; int main() { S<1> s; return 0; }', 'cpp.template-argument-kind'),
+    ('template <int... V> struct S; template <int A, int... V> struct S<V..., A> { int n() { return 0; } }; int main() { S<1> s; return 0; }', 'cpp.invalid-pack'),
     ('template <int... V> struct S; template <int A, int... V> struct S<A> { int n() { return 0; } }; int main() { S<1> s; return 0; }', 'cpp.invalid-pack'),
     ('template <int... V> struct S; template <int A, int... V> struct S<A, V...> { int n() { return A; } }; template <int A, int... W> struct S<A, W...> { int n() { return A; } }; int main() { return 0; }', 'cpp.redeclaration'),
-    ('template <int... V> struct S { int n() { return V; } }; int main() { S<1> s; return s.n(); }', 'cpp.unsupported.variadic-templates'),
+    ('template <int... V> struct S { int n() { return V; } }; int main() { S<1> s; return s.n(); }', 'cpp.invalid-pack'),
     ('template <int... V, int A> struct S {}; int main() { return 0; }', 'cpp.unsupported.variadic-templates'),
     ('template <typename... T> struct S; template <typename H, int... T> struct S<H, T...> { H v; }; int main() { return 0; }', 'cpp.template-argument-kind'),
     ('template <int N, int... V> struct S { int n() { return N; } }; int main() { S<> s; return s.n(); }', 'cpp.template-argument-count'),
@@ -119,10 +120,6 @@ INVALID = (
     ('template <long A, int... V> struct S; template <int B, int... V> struct S { int n() { return B; } }; int main() { S<0> s; return s.n(); }', 'cpp.redeclaration'),
     ('template <int A, int B> struct P { int n() { return B; } }; template <int... V> struct S { int n() { P<V...> p; return p.n(); } }; int main() { S<1> t; return t.n(); }', 'cpp.template-argument-count'),
     ('template <int... V> struct S { int n() { return 0; } }; int main() { int V = 3; S<V...> s; return s.n(); }', 'cpp.invalid-pack'),
-)
-GAPS = (
-    ('template <typename T, T... V> struct S { int n() { return sizeof...(V); } }; int main() { S<int, 1> s; return s.n() - 1; }', 'cpp.unsupported.variadic-templates'),
-    ('template <int... V> struct S { int n() { return 1; } }; template <int A, int... V> struct S<A, V...> { int n() { return 2; } }; template <int A> struct S<A, 3> { int n() { return 0; } }; int main() { S<1, 3> t; return t.n(); }', 'cpp.unsupported.class-templates'),
 )
 
 
@@ -164,15 +161,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

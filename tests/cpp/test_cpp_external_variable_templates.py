@@ -100,7 +100,7 @@ def test_a_value_needs_no_object():
 
 ERRORS = {
     "pack-not-expanded": ("template<class... A> constexpr int n = sizeof(A); int f() { return n<int>; }",
-                          "cpp.unsupported.variadic-templates"),
+                          "cpp.invalid-pack"),
     "too-few-arguments": ("template<class T, class... A> constexpr int n = 1; int f() { return n<>; }",
                           "cpp.template-argument-count"),
     "wrong-kind": ("template<int... V> constexpr int n = 1; int f() { return n<int>; }", "cpp.template-argument-kind"),

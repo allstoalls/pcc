@@ -34,6 +34,7 @@ class AliasTemplatePattern:
         self.variadic = pack is not None
         if self.variadic:
             self.pack_name, self.pack_type = pack
+            self.expansions = {}  # The type-id for each number of elements.
 
 
 def unsupported(coord, message):
@@ -145,7 +146,7 @@ def named_type(parser, template, coord):
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.invalid-template-name",
                             "alias template '" + pattern.name + "' requires its template arguments", coord)
-    signature = getattr(parser, "function_template_type_patterns", False)
+    signature = getattr(parser, "function_template_type_patterns", False) or bool(parser.partial_template_patterns)
     arguments = bind_arguments(parser, pattern, allow_function_patterns=signature)
     return Symbol(pattern.name, "type", coord, dtype=_type_id(
         parser, pattern, arguments, signature and any(_dependent(argument) for argument in arguments)))
@@ -163,11 +164,11 @@ def names_alias(parser, token):
 
 def _type_id(parser, pattern, arguments, dependent):
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
-    from pcc.frontends.cpp.variadic_templates import declare_pack
+    from pcc.frontends.cpp.variadic_templates import bind_pack
     scope = parameter_scope(pattern.scope, pattern.parameters, arguments)
-    declare_pack(scope, pattern, arguments)
+    tokens = bind_pack(parser, scope, pattern, arguments, pattern.type_id, pattern.definition_serial, "type")
     encoding = parser.encoding_signature
-    saved = enter(parser, pattern.type_id, scope, scope, pattern.definition_serial)
+    saved = enter(parser, tokens, scope, scope, pattern.definition_serial)
     try:
         parser.class_array_alias = True
         parser.dependent_member_types = parser.function_template_type_patterns = dependent

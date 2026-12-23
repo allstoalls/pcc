@@ -230,6 +230,10 @@ class CppParser:
         self.parsing_template = False
         # The function template with a pack that _template parses (parameter_packs.py).
         self.pack_variant = None
+        # The partial specialization with packs that _template parses (partial_packs.py).
+        self.partial_variant = None
+        # The parameters and the scope of the partial specialization whose arguments are being parsed.
+        self.partial_template_patterns = None
         self.instantiating_template = False
         self.unevaluated_depth = 0
         from pcc.frontends.cpp.constant_calls import ConstantCalls
@@ -899,7 +903,7 @@ class CppParser:
                 and not getattr(self, 'class_template_member_declaration', False)
                 and not getattr(self, 'function_template_type_patterns', False)
                 and not getattr(self.template_function, 'ordinary_member_template', False)
-                and not allow_template_type_id):
+                and not self.partial_template_patterns and not allow_template_type_id):
             raise CppDiagnostic("cpp.unsupported.pointer-templates", "pointer template types are not implemented", token.coord)
         result = PointerType(dtype, restricted="__restrict" in qualifiers, coord=token.coord)
         if "volatile" in qualifiers:
@@ -1330,6 +1334,9 @@ class CppParser:
         from pcc.frontends.cpp.template_defaults import has_default, retain_type
         if pack_ahead(self):
             return parse_pack(self, member_definition)
+        from pcc.frontends.cpp import partial_packs
+        if partial_packs.ahead(self):
+            return partial_packs.parse(self)
         self._expect("<")
         parent = self.scope
         self.scope = Scope(parent)
@@ -3592,8 +3599,7 @@ class CppParser:
         if token.value == "sizeof":
             self.cursor.take()
             if self._peek().value == "...":
-                from pcc.frontends.cpp.variadic_templates import sizeof_pack
-                return sizeof_pack(self)
+                raise CppDiagnostic("cpp.invalid-pack", "sizeof... requires a parameter pack", self._peek().coord)
             return self._sizeof_expression(token)
         if token.value == "noexcept":
             from pcc.frontends.cpp.exceptions import parse_operator
@@ -4114,11 +4120,13 @@ class CppParser:
                            selected=selected, constant_fact=fact)
 
     def _grouped_type_ahead(self):
-        """`* ... (*`, `* ... (&` or `* ... (&&`: an abstract declarator in parentheses."""
+        """`* ... (*`, `* ... (&`, `* ... (&&` or `* ... (C::*`: an abstract declarator in parentheses."""
+        from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
         tokens, index = self.cursor.tokens, self.cursor.position
         while tokens[index].value in ("*", "const", "volatile"):
             index += 1
-        return tokens[index].value == "(" and tokens[index + 1].value in ("*", "&", "&&")
+        return tokens[index].value == "(" and (
+            tokens[index + 1].value in ("*", "&", "&&") or member_pointer_ahead(self, index + 1))
 
     def _template_type_argument(self, *, partial_pattern, class_argument, function_type_allowed):
         dtype = self._type(check_lowering=False)
@@ -4152,7 +4160,7 @@ class CppParser:
         return FunctionType(dtype, [arg for _, arg in parameters], self.language_linkage or "C++")
 
     def _explicit_template_arguments(self, allow_class_types=False, *, partial_pattern=False,
-                                     class_argument=False, class_parameters=(), type_pack=False):
+                                     class_argument=False, class_parameters=(), type_pack=False, value_pack=False):
         """Parse type-ids or typed expressions, never re-lex or replace tokens.
 
         The expression parser itself owns nested parentheses and function calls.
@@ -4160,7 +4168,8 @@ class CppParser:
         """
         self._expect("<")
         arguments = []
-        if self._accept(">"):
+        if self._peek().value in (">", ">>"):
+            self._template_arguments_end()
             return tuple(arguments)
         while True:
             start = self.cursor.position
@@ -4170,13 +4179,10 @@ class CppParser:
             function_type_allowed = (isinstance(class_parameters[position], TypeParameter)
                                      if position < len(class_parameters) else type_pack)
             if self.cursor.tokens[start + 1].value == "..." and self._peek().value != "sizeof":
-                from pcc.frontends.cpp.variadic_templates import expand_arguments
-                arguments.extend(expand_arguments(self))
-                if self._template_arguments_end():
-                    break
-                continue
+                from pcc.frontends.cpp.variadic_templates import reject_expansion
+                reject_expansion(self)
             kept, expansion = None, self._peek().pack
-            if position < len(class_parameters) and not function_type_allowed:
+            if (position < len(class_parameters) or value_pack) and not function_type_allowed:
                 from pcc.frontends.cpp.retained_types import argument_here
                 kept = argument_here(self)
             nondeduced = None
@@ -4236,6 +4242,7 @@ class CppParser:
                     raise CppDiagnostic("cpp.unsupported.template-id-values",
                                         "a function as a template argument is not implemented in this template", coord)
                 argument = TemplateArgument("value", expression, coord)
+            argument.expansion = expansion is not None
             argument.tokens = tuple(self.cursor.tokens[start:self.cursor.position])
             if self.cursor.halved is not None:
                 argument.tokens += (CppToken("PUNCT", ">", self._peek().coord),)
@@ -4395,9 +4402,6 @@ class CppParser:
             captured_object = None if closure is None else captured(self, closure, symbol, token.coord)
             if captured_object is not None:
                 return captured_object
-        if symbol is not None and symbol.kind == "template-pack":
-            from pcc.frontends.cpp.variadic_templates import unsupported
-            unsupported(token.coord, "the parameter pack '" + symbol.name + "' is not expanded here")
         if symbol is not None and symbol.kind == "variable-template":
             from pcc.frontends.cpp.retained_variable_templates import parse_use as parse_retained, retained
             from pcc.frontends.cpp.variable_templates import parse_use

@@ -443,6 +443,7 @@ class DeferredMember:
 # where a separately bound definition starts. Lists are created afresh.
 _CONTEXT = (
     ("language_linkage", None), ("loop_depth", 0), ("parsing_template", False), ("pack_variant", None),
+    ("partial_variant", None),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
     ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),
@@ -552,9 +553,8 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     """Complete the specialization `dtype` from the tokens of its definition."""
     from pcc.frontends.cpp.classes import _parse_class_definition, project_class_declarations
     from pcc.frontends.cpp.parser import CppToken
-    from pcc.frontends.cpp.variadic_templates import declare_pack
+    from pcc.frontends.cpp.variadic_templates import bind_pack
     parameters = parameter_scope(pattern.scope, pattern.parameters, arguments)
-    declare_pack(parameters, pattern, arguments)
     scope = Scope(parameters)
     # [temp.local]/1: the injected-class-name, which also names the template.
     injected = scope.declare(Symbol(pattern.name, "type", pattern.coord, dtype=dtype))
@@ -563,7 +563,8 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     dtype.declaration_symbol = injected
     dtype.instantiation = Instantiation(dtype, pattern, parameters)
     parser.retained_class_records = True
-    saved = enter(parser, pattern.retained_body, scope, parameters, pattern.definition_serial)
+    tokens = bind_pack(parser, parameters, pattern, arguments, pattern.retained_body, pattern.definition_serial, "class")
+    saved = enter(parser, tokens, scope, parameters, pattern.definition_serial)
     try:
         declaration = _parse_class_definition(
             parser, CppToken(pattern.class_key, pattern.class_key, pattern.coord), dtype)

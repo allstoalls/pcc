@@ -614,6 +614,41 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-bodies]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[integer-sequences]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[recursive-storage]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[signatures]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameter_packs.py::test_programs_run_natively_with_owned_compile_assemble_and_link[type-lists]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_prvalues.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-results]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

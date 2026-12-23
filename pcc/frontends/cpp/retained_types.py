@@ -273,10 +273,10 @@ def partial_argument_here(parser):
     [temp.deduct.type]/5: nothing is deduced from `typename T::name` or a
     `decltype`. An alias template names its type-id, which can hold either.
     """
-    patterns = getattr(parser, "partial_template_patterns", None)
+    patterns = parser.partial_template_patterns
     if not patterns:
         return None
-    parameters, scope, pack = patterns
+    parameters, scope = patterns
     reader = _Reader(parser, parameters)
     start, tokens = parser.cursor.position, parser.cursor.tokens
     after, _, named = reader._argument((start, 0))
@@ -285,19 +285,25 @@ def partial_argument_here(parser):
     argument = tokens[start:end]
     if not named or not any(
             token.value in ("typename", "decltype") or token.kind == "ID" and tokens[index + 1].value == "<"
-            and getattr(named_symbol(parser, index), "kind", None) == "alias-template"
+            and _hides_parameters(named_symbol(parser, index))
             for index, token in enumerate(argument, start)):
         return None
-    if pack is not None and any(token.value == pack.name for token in argument):
-        raise CppDiagnostic("cpp.unsupported.class-templates",
-                            "a pack in a non-deduced argument of a partial specialization is not implemented",
-                            argument[0].coord)
     parser.cursor.position = end
     if not after[1] and tokens[end].value == ">>":
         from pcc.frontends.cpp.parser import CppToken
         argument = [*argument, CppToken(tokens[end].kind, ">", tokens[end].coord)]
         parser.cursor.take_half()
     return NonDeducedArgument(parser, argument, parameters, scope)
+
+
+def _hides_parameters(symbol):
+    """Whether this alias template can name a type from which its arguments are not deduced."""
+    if symbol is None or symbol.kind != "alias-template":
+        return False
+    type_id = symbol.dtype.type_id
+    return symbol.dtype.names_expression or any([
+        token.value in ("typename", "decltype") or token.kind == "ID"
+        and _hides_parameters(symbol.dtype.scope.lookup(token.value)) for token in type_id])
 
 
 def _in_encoding(parser, kept, scope):
@@ -464,9 +470,12 @@ class _Reader:
             return tokens[index + 2].value != ")"  # `(N)` is the parameter itself.
         if tokens[index - 1].kind == "ID" and self._operand(index - 1, first):
             return True
+        from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
+        if tokens[index + 1].value in (")", "*", "&", "&&") or member_pointer_ahead(self.parser, index + 1):
+            return False
         with self.parser.cursor.tentative():
             self.parser.cursor.position = index + 1
-            return tokens[index + 1].value not in (")", "*", "&", "&&") and not self.parser._is_type(tokens[index + 1])
+            return not self.parser._is_type(tokens[index + 1])
 
     def _operand(self, index, first):
         """Whether the token at `index` ends an operand, so that an operator follows."""

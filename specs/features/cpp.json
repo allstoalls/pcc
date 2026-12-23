@@ -1194,7 +1194,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:20f31ec12ac0f9fb5d4c423698879c30a0910083468912fa2631ebfca9cfc633",
+        "source_revision": "sha256:83c0d08fafef54e2815bf4769b052fa6cd7b99844806f1724cbe90b192564dbb",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_prvalues.py",
@@ -1218,15 +1218,15 @@
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "49dbfa0b578c714c6ac7d8eaa39af2540225bbc905e43b9ca8c8c793a761e148"
+            "sha256": "133f678faf0fb2ac066c7f918aed6d3df43251b50fe5ed78d6b10e6ba79676ad"
           },
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "8ddb35507ff0c74d60f5de7f03da47638d1aab22f923cb1d45428fa3cb173938"
+            "sha256": "15d400bc1d09c42ab5321430aaa01f7dd6c5e5dc44a9944949c24dabe329410f"
           },
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
-            "sha256": "505d6284d18670a73bf50acdea906f8e45ac31c1a0d45b0bb9279af82d0a108c"
+            "sha256": "f880449fd351bc3bd1fbddf73e7969a51af5732a98358b425c17c207e201ab49"
           }
         ]
       }
@@ -1247,11 +1247,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:11a57db58d8f156d134d2ffb055308ac6566a1da89bb62e64a6bdc83fae483ed",
+        "source_revision": "sha256:d95874611467ee315a1632ca8569ee52cc12bb1f33302d692d7c1b53598da58b",
         "sources": [
           {
             "path": "pcc/frontends/cpp/retained_class_templates.py",
-            "sha256": "8ddb35507ff0c74d60f5de7f03da47638d1aab22f923cb1d45428fa3cb173938"
+            "sha256": "15d400bc1d09c42ab5321430aaa01f7dd6c5e5dc44a9944949c24dabe329410f"
           },
           {
             "path": "pcc/frontends/cpp/retained_templates.py",
@@ -1259,7 +1259,7 @@
           },
           {
             "path": "pcc/frontends/cpp/retained_variable_templates.py",
-            "sha256": "17463c1e16a9a0c679b52a8c7cd97cfc122b0e675b5ce081ca45a51d7cd7f58c"
+            "sha256": "9456e4e863833ea9775888c96f6dcc1e61a365fa2c07b9d202c2f2500454968e"
           },
           {
             "path": "pcc/frontends/cpp/static_data_members.py",
@@ -1267,15 +1267,15 @@
           },
           {
             "path": "pcc/frontends/cpp/template_abi.py",
-            "sha256": "7faaa01305a8021f6f45c9aefdbc6c3a12fa203a0bb6e930a37ade94e50667ca"
+            "sha256": "fbb9cd1cdba2561a70c5d6274f4c9a47eb35884f88151db85817627b7d9860ab"
           },
           {
             "path": "pcc/frontends/cpp/variable_templates.py",
-            "sha256": "11ab2c9285a901ec8e2eafada0519c90ed479d8d50366894a377a48c084d3b32"
+            "sha256": "fa1dd3388ae3a95cf1575b9421b038434b3b680d24d7f875ba003bea7f836c48"
           },
           {
             "path": "pcc/frontends/cpp/variadic_templates.py",
-            "sha256": "6a874fcaa303cc87700ff463864604ace9afe4a2d01d9e8a9b52041f995359ff"
+            "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
           }
         ]
       }
@@ -1295,15 +1295,54 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a8997b473698d8fd883b71131831eaed81e3f2c87a2b66d11bc4169839710225",
+        "source_revision": "sha256:b81b15d2b876e35ee6103f6caf980de01ce9e038a02d03604eb615bf000be5f1",
         "sources": [
           {
             "path": "pcc/frontends/cpp/pack_expansion.py",
-            "sha256": "cdfc7a5ac997df054d605441bbe55a8d0d1d0bf76752f03df2fc5cba141d3b56"
+            "sha256": "776404c8e19a18146472e83805de778bc7b10cf7c59f3a40a3eb36708434e553"
           },
           {
             "path": "pcc/frontends/cpp/parameter_packs.py",
-            "sha256": "f271465a66e73afb1afd5db7743fba4c3e863d88fff3e366daa7d537b480a8f4"
+            "sha256": "237d8df12761a82ce55aff4644e5fb225e812816bad2e72f69b9cf3e1f961325"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.class-parameter-packs",
+      "title": "Parameter packs of class templates and partial specializations",
+      "chapter_ids": [
+        "temp"
+      ],
+      "scope": "One pack of types or constants, also of the type of an earlier parameter, in a class, variable or alias template, and any number in a class partial specialization, whose arguments give the lengths: function types, pointers to functions and member functions, and template-ids. Includes expansions in class bodies, bases and alias templates, ordering of partial specializations, deduction of constant packs in function templates, the ABI's symbol names and <utility>'s integer_sequence. Not several bases from one pack, template-template parameters, member class templates with a pack, an expansion that mixes the packs of a class and of its member template, or members defined outside a class template. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_class_parameter_packs.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:cd467ff0d4304aa31ef226befe6b93cbad13dcb9b55940f6494699fe7d514009",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "a1e45a76a448fec91c0fb59ca4e5997c0e2487751da62a584d3fa1f17f1a2813"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/utility",
+            "sha256": "b4ccf93b0d20cca07b78ecdf5d344f6d9883997e2574b1c89d4b4fa99160c7d2"
+          },
+          {
+            "path": "pcc/frontends/cpp/pack_expansion.py",
+            "sha256": "776404c8e19a18146472e83805de778bc7b10cf7c59f3a40a3eb36708434e553"
+          },
+          {
+            "path": "pcc/frontends/cpp/partial_packs.py",
+            "sha256": "419961bfb06dd6155024c236c0de28e962665b0caca64da21aaa32f4e8b9b30b"
+          },
+          {
+            "path": "pcc/frontends/cpp/variadic_templates.py",
+            "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
           }
         ]
       }
@@ -1892,7 +1931,7 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "Patterns that name a class template-id, also nested, qualified and repeated, their ordering, and their members. Not a pack inside such a template-id or an omitted default argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Patterns that name a class template-id, also nested, qualified and repeated, their ordering, and their members. Not an omitted default argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; the test files also pass on Linux x86-64. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_partial_template_ids.py"
       ],
@@ -2059,7 +2098,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:589694155a5fc1a101240f8c8a301219e192b25db4a74dd42cb7781ccefecd13",
+        "source_revision": "sha256:3e991378ba21a065b32eba1b5496158237a5e6d422d89e96019fed7c60ca84e1",
         "sources": [
           {
             "path": "pcc/frontends/cpp/include/type_traits",
@@ -2067,7 +2106,7 @@
           },
           {
             "path": "pcc/frontends/cpp/include/utility",
-            "sha256": "6ff407ff3e7940a1bda57464a13c13f76684fe88c2ecc335eb55c8182d7807cb"
+            "sha256": "b4ccf93b0d20cca07b78ecdf5d344f6d9883997e2574b1c89d4b4fa99160c7d2"
           },
           {
             "path": "pcc/frontends/cpp/initialization_queries.py",
@@ -2075,7 +2114,7 @@
           },
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
-            "sha256": "505d6284d18670a73bf50acdea906f8e45ac31c1a0d45b0bb9279af82d0a108c"
+            "sha256": "f880449fd351bc3bd1fbddf73e7969a51af5732a98358b425c17c207e201ab49"
           }
         ]
       }

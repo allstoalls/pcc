@@ -327,8 +327,7 @@ copyable, and one without a usable default constructor is not trivial
 
 `<type_traits>` lacks `common_type`, `invoke_result`, `is_invocable`,
 `aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `<utility>` lacks `integer_sequence`, `in_place`
-and `move_if_noexcept`.
+`has_virtual_destructor`. `<utility>` lacks `in_place` and `move_if_noexcept`.
 
 ### Class templates and member templates bound per specialization
 
@@ -340,11 +339,10 @@ in deduction, member aliases and mangled names.
 The frontend deduces the type patterns in both directions and
 diagnoses incomparable matches. A pattern may name a class template-id, as in
 `struct P<C<T>>` ([tests](../tests/cpp/test_cpp_partial_template_ids.py)), but
-not one with a pack or an omitted default argument. Ordering overlapping
-parameter packs or dependent value patterns remains unimplemented.
+not one with an omitted default argument.
 
 Nothing is deduced from an argument with `typename`, `decltype` or an alias
-template, as in `struct D<T, std::void_t<typename T::type>>` or
+template that hides its arguments in this way, as in `struct D<T, std::void_t<typename T::type>>` or
 `struct D<T, std::enable_if_t<sizeof(T) == 1>>`. It keeps its tokens, and the
 other arguments give the parameters. The specialization matches if the tokens
 then form the actual argument, and does not match if they form no type
@@ -375,11 +373,24 @@ Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
 Partial ordering between member templates, and overload sets with an ellipsis,
 are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
 
-A trailing parameter pack of a class, variable or namespace alias template may hold
-types or integral and enumeration
-constants. Expansions work in template argument lists, and `sizeof...` counts a
-pack. Unnamed packs such as the one in C++17 `std::void_t` still check
-each supplied argument.
+The last parameter of a class template, a variable template or an alias template in a
+namespace can be a pack of types or of integral and enumeration constants, also of a type
+that an earlier parameter names (`template<class T, T... N>`). Each specialization has a
+known number of elements, for which the compiler writes the definition out
+(`variadic_templates.py`). An expansion works in member and base types, function parameters,
+calls, braced lists and template arguments, and so do fold expressions and `sizeof...`.
+Unnamed packs such as the one in C++17 `std::void_t` still check each supplied argument.
+
+A class partial specialization can have several packs, as in `struct S<R(A...)>`,
+`struct S<R (C::*)(A...) const>` and `struct S<L<A...>, L<B...>>` (`partial_packs.py`).
+The arguments of a specialization tell which lengths are possible, and each becomes an
+ordinary partial specialization. Between two that match, a parameter that is no pack is
+more specialized than an expansion ([temp.class.order]). `<utility>` builds
+`make_index_sequence` on these forms. Several bases `T...`, template-template parameters,
+member class templates with a pack, and an expansion that names the pack of a class
+together with that of its member template are diagnosed, and so is a member of a class
+template that is defined outside its class
+([class pack tests](../tests/cpp/test_cpp_class_parameter_packs.py)).
 
 A function template, a member template or a constructor template can have one pack, of
 types or of constants (`parameter_packs.py`). The call gives the number of elements,
@@ -564,7 +575,7 @@ of such pointers and calls through `.*` and `->*` work. A call also follows a
 virtual function that another compiler stored there. Pointers to data members,
 `&C::f` for an overloaded, template or virtual function, conversion to a derived
 class's pointer, comparisons, use as a condition and Windows targets are
-diagnosed.
+diagnosed. `f<int>` is also a value for a static member template `f`.
 
 ### Jumps
 
@@ -921,6 +932,7 @@ The tests are `test_cpp_class_values.py`,
 `test_cpp_atomic_header.py`, `test_cpp_enum_casts_and_inline_functions.py`,
 `test_cpp_alias_templates.py`, `test_cpp_member_pointers.py`,
 `test_cpp_constant_packs.py`, `test_cpp_function_parameter_packs.py`,
+`test_cpp_class_parameter_packs.py`,
 `test_cpp_member_and_explicit_templates.py`,
 `test_cpp_class_prvalues.py`, `test_cpp_class_temporaries.py`,
 `test_cpp_deleted_functions.py`,

@@ -23,7 +23,7 @@ _OPERANDS = ("decltype", "__attribute__", "alignas", "noexcept", "explicit")
 
 
 class PackExpansion:
-    """The type `pattern...` in a signature. Nothing is deduced from it or converted to it."""
+    """The type or template argument `pattern...` in a signature. Nothing is deduced from it or converted to it."""
 
     cpp_dependent_type = cpp_pack_expansion = True
 
@@ -31,7 +31,7 @@ class PackExpansion:
         self.pattern = pattern
 
 
-def _balanced_end(tokens, index):
+def balanced_end(tokens, index):
     """The token after the brackets that open at `index`."""
     closing = []
     while tokens[index].kind != "EOF":
@@ -46,13 +46,13 @@ def _balanced_end(tokens, index):
     return index
 
 
-def _header_end(tokens, index):
+def header_end(tokens, index):
     """The token after the template parameters whose `<` is at `index`, and whether they declare a pack."""
     depth, pack = 0, False
     while tokens[index].kind != "EOF":
         value = tokens[index].value
         if value in _CLOSING:
-            index = _balanced_end(tokens, index)
+            index = balanced_end(tokens, index)
             continue
         depth += {"<": 1, ">": -1, ">>": -2}.get(value, 0)
         pack = pack or value == "..." and depth == 1
@@ -78,7 +78,7 @@ def _parameters(tokens, index):
         if value in ("=", ";", "{", "}") and not depth:
             return None
         if value in _CLOSING:
-            index = _balanced_end(tokens, index)
+            index = balanced_end(tokens, index)
             continue
         depth += {"<": 1, ">": -1, ">>": -2}.get(value, 0)
         index += 1
@@ -93,16 +93,16 @@ def _declaration_end(tokens, index):
         if value == ";":
             return index + 1
         if value == "{" and not (initializers and (tokens[index - 1].kind == "ID" or tokens[index - 1].value == ">")):
-            return _balanced_end(tokens, index)
+            return balanced_end(tokens, index)
         initializers = initializers or value == ":"
-        index = _balanced_end(tokens, index) if value in _CLOSING else index + 1
+        index = balanced_end(tokens, index) if value in _CLOSING else index + 1
     return index
 
 
 def ahead(parser):
     """Whether the template parameters at the cursor declare a pack of a function template."""
     tokens = parser.cursor.tokens
-    after, pack = _header_end(tokens, parser.cursor.position)
+    after, pack = header_end(tokens, parser.cursor.position)
     return (pack and tokens[after].value not in ("using", "class", "struct", "union", "friend", "template")
             and _parameters(tokens, after) is not None)
 
@@ -110,7 +110,7 @@ def ahead(parser):
 def parse(parser, definition):
     """The function template whose `template` is before the cursor."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
-    opening = _parameters(tokens, _header_end(tokens, start)[0])
+    opening = _parameters(tokens, header_end(tokens, start)[0])
     end = _declaration_end(tokens, opening)
     declaration = Declaration(parser, definition, tokens[start - 1:end], tokens[opening])
     parser.cursor.position = end
@@ -175,6 +175,8 @@ class Declaration:
         """[temp.res]/8: a header can declare a template that is not implemented and that nothing calls."""
         if self.definition is not None and self.name.value == self.definition.dtype.name or self.name.kind != "ID":
             return False
+        if error.code == "cpp.unsupported.template-id-declarators":
+            return False  # This defines a member of a class template, which has a declaration already.
         scope = self.scope if self.definition is None else self.definition.scope
         group = scope.names.get(self.name.value)
         if group is None:

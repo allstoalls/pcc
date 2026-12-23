@@ -143,7 +143,7 @@ def _value(parser, name, operands, coord):
 
 
 def _type_operands(parser, name, coord):
-    from pcc.frontends.cpp.variadic_templates import expand_types
+    from pcc.frontends.cpp.variadic_templates import reject_expansion
     count = QUERIES[name][1]
     parser._expect("(")
     previous = getattr(parser, "function_template_type_patterns", False)
@@ -151,11 +151,9 @@ def _type_operands(parser, name, coord):
     operands = []
     try:
         while True:
-            expanded = expand_types(parser)
-            if expanded is None:
-                operands.append(parser._abstract_pointer_type(parser._type(check_lowering=False)))
-            else:
-                operands.extend(expanded)
+            operands.append(parser._abstract_pointer_type(parser._type(check_lowering=False)))
+            if parser._peek().value == "...":
+                reject_expansion(parser)
             if parser._accept(",") is None:
                 break
     finally:

@@ -60,7 +60,6 @@ INVALID = [
 ]
 GAPS = [
     ('template<class T,class D=T*>struct U{T a;D d;};template<class T>struct K{static constexpr int v=1;};template<class T>struct K<U<T>>{static constexpr int v=2;};int main(){return K<U<int>>::v-2+K<U<int,int>>::v-1;}', 'cpp.unsupported.class-templates'),
-    ('template<class...T>struct T_{};template<class T>struct K{static constexpr int v=1;};template<class...T>struct K<T_<T...>>{static constexpr int v=sizeof...(T);};int main(){return K<T_<int,int,int>>::v-3;}', 'cpp.unsupported.class-templates'),
 ]
 
 

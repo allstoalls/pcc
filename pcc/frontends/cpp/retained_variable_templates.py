@@ -45,6 +45,7 @@ class RetainedVariable:
         self.parameters, self.coord = tuple(parameters), tokens[0].coord
         self.variadic = pack is not None
         self.pack_name, self.pack_type = pack or (None, None)
+        self.expansions = {}  # The tokens for each number of elements.
 
 
 def _constant_name_ahead(parser, scope):
@@ -96,6 +97,7 @@ def _constant_ahead(parser, scope, parameters):
 
 def _name_ahead(parser, scope):
     """The index of the declared name, or None when this is no variable with internal linkage."""
+    from pcc.frontends.cpp.retained_templates import attribute_end
     tokens, index, static = parser.cursor.tokens, parser.cursor.position, False
     while tokens[index].value not in (";", "=", "{", "["):
         value = tokens[index].value
@@ -266,11 +268,11 @@ def _request(parser, origin, arguments, coord):
 
 def _define(parser, origin, symbol, arguments, request_coord):
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
-    from pcc.frontends.cpp.variadic_templates import declare_pack
+    from pcc.frontends.cpp.variadic_templates import bind_pack
     pattern = origin.retained_variable
     parameters = parameter_scope(pattern.scope, origin.template_parameters, arguments)
-    declare_pack(parameters, pattern, arguments)
-    saved = enter(parser, pattern.tokens, Scope(parameters), parameters, pattern.serial)
+    tokens = bind_pack(parser, parameters, pattern, arguments, pattern.tokens, pattern.serial, "variable")
+    saved = enter(parser, tokens, Scope(parameters), parameters, pattern.serial)
     try:
         declaration = _bind(parser, symbol)
     except CppDiagnostic as error:

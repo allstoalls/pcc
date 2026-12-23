@@ -88,9 +88,10 @@ def mangle_variable(origin, arguments):
 def explicit_arguments(parser, origin):
     """The `<...>` after the name of a variable template."""
     pattern = getattr(origin, "retained_variable", None)
+    variadic = pattern is not None and pattern.variadic
     return parser._explicit_template_arguments(
         allow_class_types=True, class_argument=True, class_parameters=origin.template_parameters,
-        type_pack=pattern is not None and pattern.variadic and pattern.pack_type is None)
+        type_pack=variadic and pattern.pack_type is None, value_pack=variadic and pattern.pack_type is not None)
 
 
 def parse_use(parser, origin, coord):

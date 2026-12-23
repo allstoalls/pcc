@@ -74,10 +74,20 @@ class ClassTemplatePattern:
         self.static_constants = []
         # A trailing parameter pack: of types, or of constants of `pack_type`.
         self.variadic, self.pack_name, self.pack_type = False, None, None
+        self.expansions = {}  # The definition for each number of elements.
+        self.pack_elements = frozenset()  # The parameters of a partial specialization that a pack stands for.
         self.constant_redeclarations = []
         self.full_specialization = False
         # The tokens of a class body that each specialization binds.
         self.retained_body, self.definition_serial = None, 0
+
+    @property
+    def canonical(self):
+        return self
+
+    def variants(self, arguments):
+        """The definitions of a partial specialization that can match. PartialPack has several."""
+        return (self,)
 
 
 class NestedClassPattern:
@@ -318,11 +328,12 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         unsupported(keyword.coord, 'nested/local class templates are not implemented')
     previous = parent.names.get(name.value)
     partial = parser._peek().value == '<'
+    packs, parser.partial_variant = parser.partial_variant, None
     if explicit and not partial:
         unsupported(name.coord, 'explicit class specialization requires a complete template-id')
     if partial:
         from pcc.frontends.cpp.class_template_partials import parse_partial
-        pattern = parse_partial(parser, previous, parameters, parent, keyword, name)
+        pattern = parse_partial(parser, previous, parameters, parent, keyword, name, packs)
     elif previous is None:
         seen_default = False
         for parameter in parameters:
@@ -353,7 +364,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         raise CppDiagnostic('cpp.class-redefinition', 'class template is already defined', name.coord)
     pattern.class_key = keyword.value
     from pcc.frontends.cpp.retained_class_templates import belongs, retain
-    if belongs(parser, pattern, partial):
+    if packs is not None or belongs(parser, pattern, partial):
         retain(parser, pattern, previous)
         return
     base = None
@@ -635,6 +646,7 @@ def bind_arguments(parser, pattern, allow_dependent=False, allow_function_patter
         explicit = parser._explicit_template_arguments(
             allow_class_types=True, partial_pattern=partial_pattern, class_argument=True,
             class_parameters=pattern.parameters, type_pack=pattern.variadic and pattern.pack_type is None,
+            value_pack=pattern.variadic and pattern.pack_type is not None,
         )
     finally:
         parser.template_function = previous_function
@@ -652,7 +664,13 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
     if (len(explicit) > len(parameters)
             or not all(map(has_default, parameters[len(explicit):]))):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
+    from pcc.frontends.cpp.parameter_packs import PackExpansion
     bindings = []
+
+    def destination_type(parameter):
+        # The type of a pack's elements is already that of this specialization.
+        return substitute(parameter.dtype, bindings) if parameters is pattern.parameters else parameter.dtype
+
     for parameter, argument in zip(parameters, explicit):
         if isinstance(parameter, TypeParameter):
             if argument.kind != 'type':
@@ -668,7 +686,7 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
                 raise CppDiagnostic('cpp.template-argument-kind', 'class template parameter requires a value argument', argument.coord)
             if getattr(argument.value, 'cpp_retained_argument', False):
                 argument.value.destination = parameter.dtype
-                bindings.append(argument.value)
+                bindings.append(PackExpansion(argument.value) if argument.expansion else argument.value)
                 continue
             if allow_function_patterns and value_dependent(argument.value):
                 node = argument.value.node
@@ -677,22 +695,22 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
                 # owner and are not interchangeable with the parameter N.
                 if not (isinstance(node, Pattern) and node.kind == 'template-value'
                         and isinstance(node.value, ValueParameter)):
-                    destination = substitute(parameter.dtype, bindings)
+                    destination = destination_type(parameter)
                     if (alias_owner and isinstance(node, Pattern)
                             and node.kind in ('sizeof', 'dependent-qualified-value', 'type-query')
                             and not dependent(destination) and parser.types.integral(destination)):
                         bindings.append(DependentIntegralArgumentPattern(argument.value, destination, argument.coord))
                         continue
                     unsupported(argument.coord, 'dependent class template arguments require a directly named integral parameter')
-                destination = substitute(parameter.dtype, bindings)
+                destination = destination_type(parameter)
                 source = node.value.dtype
-                if dependent(destination) or dependent(source) or destination != source:
+                if type_key(destination) != type_key(source):
                     unsupported(argument.coord, 'dependent integral template argument conversion requires a separate substitution owner')
-                bindings.append(node.value)
+                bindings.append(PackExpansion(node.value) if argument.expansion else node.value)
                 continue
-            if value_dependent(argument.value) or dependent(parameter.dtype) and any(map(dependent, bindings)):
+            dtype = destination_type(parameter)
+            if value_dependent(argument.value) or dependent(dtype):
                 unsupported(argument.coord, 'value-dependent class template arguments are not implemented')
-            dtype = substitute(parameter.dtype, bindings)
             bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
     for index, parameter in enumerate(parameters[len(explicit):], len(explicit)):
         if any(isinstance(binding, ValueParameter) or dependent(binding)
@@ -711,7 +729,7 @@ def specialize(parser, symbol, coord):
     member_declaration = getattr(parser, 'class_template_member_declaration', False)
     function_patterns = (getattr(parser, 'function_template_type_patterns', False)
                          or getattr(parser, 'class_template_member_alias', False)
-                         or getattr(parser, 'partial_template_patterns', False))
+                         or parser.partial_template_patterns)
     default_patterns = getattr(parser, 'class_template_default_pattern', False)
     if parser.parsing_template and not (member_declaration or function_patterns or default_patterns):
         unsupported(coord, 'dependent/nested template-id member type patterns are not implemented')
@@ -720,8 +738,6 @@ def specialize(parser, symbol, coord):
     arguments = bind_arguments(parser, pattern, allow_dependent=member_declaration or default_patterns,
                                allow_function_patterns=function_patterns,
                                allow_default_patterns=default_patterns)
-    if any(isinstance(argument, Symbol) for argument in arguments):
-        unsupported(coord, 'a pack inside an argument of a partial specialization is not implemented')
     if any(isinstance(argument, ValueParameter) or dependent(argument)
            for argument in arguments if not isinstance(argument, IntegralArgument)):
         return TemplateIdPattern(symbol, arguments, coord)

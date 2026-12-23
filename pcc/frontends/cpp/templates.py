@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.types import (
-    ArrayType, ConstType, FunctionType, PointerType, ReferenceType, VolatileType, _mangle_type, _substitution,
+    ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType, _mangle_type, _substitution,
     const_qualified, encode_namespaces, encoded_operator, is_enum_type, scalar_mangling_code, unqualified,
     volatile_qualified, without_qualifier,
 )
@@ -204,6 +204,8 @@ def dependent(dtype):
         return dependent(dtype.element) or isinstance(dtype.bound, (ArrayBoundPattern, ArrayBoundParameter))
     if isinstance(dtype, FunctionType):
         return dependent(dtype.result) or any(map(dependent, dtype.parameters))
+    if isinstance(dtype, MemberPointerType):
+        return dependent(dtype.owner) or dependent(dtype.function)
     return isinstance(dtype, ReferenceType) and dependent(dtype.referent)
 
 
@@ -222,6 +224,8 @@ def type_key(dtype):
                 type_key(bound.parameter) if isinstance(bound, ArrayBoundParameter) else bound)
     if isinstance(dtype, FunctionType):
         return ("function", type_key(dtype.result), tuple(map(type_key, dtype.parameters)), dtype.language_linkage)
+    if isinstance(dtype, MemberPointerType):
+        return ("member-pointer", type_key(dtype.owner), type_key(dtype.function), dtype.const)
     if getattr(dtype, 'cpp_template_id_pattern', False):
         return ('template-id', dtype.symbol, tuple(type_key(a) for a in dtype.arguments))
     if getattr(dtype, 'cpp_template_member_type_pattern', False):

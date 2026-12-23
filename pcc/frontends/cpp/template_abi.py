@@ -22,20 +22,25 @@ def has_private_name(function, arguments):
 def mangle_function_arguments(parameters, arguments, substitutions, private=False, pack=None, overloadable=True):
     """Encode the declaration of a dependent non-type parameter before its value.
 
-    `pack` has the position, the length and, for a pack of values, the type of an argument pack. An empty
-    pack does not show that type. Only a template that can be overloaded needs the declaration.
+    `pack` has the position, the length and, for a pack of values, the type of an argument pack. The values
+    do not show that type if there are none or if it is dependent. Only a template that can be overloaded
+    needs the declaration.
     """
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, ValueParameter, dependent, mangle_argument
 
     parts, (first, count, pack_type) = [], pack or (None, 0, None)
-    empty = 'JE' if pack_type is None or not overloadable else (
-        'TpTn' + mangle_template_type(pack_type, substitutions, private) + 'JE' if not count else '')
+
+    def opening():
+        if pack_type is None or not overloadable or count and not dependent(pack_type):
+            return 'J'
+        return 'TpTn' + mangle_template_type(pack_type, substitutions, private) + 'J'
     for index, argument in enumerate(arguments):
         if index == first:
-            parts.append('J' if count else empty)
+            parts.append(opening() + ('' if count else 'E'))
         if isinstance(argument, VALUE_ARGUMENTS):
             parameter = parameters[index] if index < len(parameters) else None
-            if overloadable and isinstance(parameter, ValueParameter) and dependent(parameter.dtype):
+            if (overloadable and isinstance(parameter, ValueParameter) and dependent(parameter.dtype)
+                    and not (count and first <= index < first + count)):
                 # The declaration's type can be substituted again in later
                 # arguments, the return type and the function parameters.
                 parts.append('Tn' + mangle_template_type(parameter.dtype, substitutions, private))
@@ -45,7 +50,7 @@ def mangle_function_arguments(parameters, arguments, substitutions, private=Fals
         if count and index == first + count - 1:
             parts.append('E')
     if first == len(arguments):
-        parts.append(empty)
+        parts.append(opening() + 'E')
     return ''.join(parts)
 
 
@@ -85,6 +90,9 @@ def mangle_template_type(dtype, substitutions, private=False):
         return mangle_argument(dtype, [] if substitutions is None else substitutions)
     if isinstance(dtype, ValueParameter):
         return 'X' + ('T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_') + 'E'
+    if getattr(dtype, 'cpp_pack_expansion', False) and (
+            isinstance(dtype.pattern, ValueParameter) or getattr(dtype.pattern, 'cpp_retained_argument', False)):
+        return 'Xsp' + mangle_template_type(dtype.pattern, substitutions, private)[1:]
     from pcc.frontends.cpp.templates import dependent, Pattern
     if not dependent(dtype) and not isinstance(dtype, Pattern):
         return _mangle_type(dtype, [] if substitutions is None else substitutions)
