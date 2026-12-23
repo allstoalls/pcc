@@ -52,6 +52,14 @@ _DYN = DynType(name="dyn")
 CELL_READ = "<pcc.cell.read>"
 CELL_UNBOUND = "<pcc.cell.unbound>"
 CELL_CAPTURE = "<pcc.cell.capture>"
+# ``(function, defaults)``: what running the function's ``def`` again makes,
+# with one item of the tuple for each parameter.
+FUNCTION_REDEFINE = "<pcc.function.redefine>"
+# ``("name", declared)``: a name read in a class body that is never one of an
+# enclosing function. LOAD_NAME looks in the class namespace, the module's
+# globals and the builtins; for a ``global`` name, ``declared``, LOAD_GLOBAL
+# skips the namespace.
+GLOBAL_READ = "<pcc.global.read>"
 
 
 def cell_capture_key(name):

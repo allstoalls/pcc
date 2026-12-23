@@ -1,0 +1,533 @@
+"""Class statements whose metaclass sees or supplies the class namespace.
+
+A class statement runs its body in a namespace and then calls the metaclass
+with it (Language Reference 3.3.3). class_gen makes most classes the other
+way round: it creates the class first and stores what the body binds straight
+into it, which nothing can observe while the metaclass is ``type``, ABCMeta
+or a class with no more than an ``__init__``. A metaclass with a ``__new__``
+or ``__prepare__`` of its own does observe it, and so does one that only the
+running program knows. This module emits those statements in CPython's order:
+
+1. evaluate the bases and the header's keywords;
+2. choose the metaclass and get the namespace from its ``__prepare__``;
+3. run the body once, every binding a store into that mapping (STORE_NAME)
+   and every read asking it first (LOAD_NAME);
+4. call the metaclass with the name, the bases and the mapping.
+
+The object that call returns is what the decorators get and the name binds.
+``type.__new__`` in the runtime calls ``__set_name__`` and
+``__init_subclass__`` and fills the ``__class__`` cell, so nothing here
+touches the class again.
+"""
+
+from __future__ import annotations
+
+from pcc.frontends.python.class_body_statements import (
+    class_scope_reads,
+    is_run_function,
+    run_call_parts,
+    run_function_declared_names,
+)
+from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
+from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
+from pcc.frontends.python.codegen.hoist_lowering import _hoist_uses_class_cell
+from pcc.frontends.python.method_decorators import implicit_classmethod, public_method_name
+from pcc.frontends.python.py_ast import (
+    Assign,
+    Attr,
+    ClassDef,
+    DictExpr,
+    DynType,
+    ExprStmt,
+    FuncDef,
+    IntLit,
+    IntType,
+    Name,
+    NoneLit,
+    NoneType,
+    Pass,
+    StrLit,
+    StrType,
+    TupleExpr,
+    TupleType,
+)
+from pcc.ir.compat import ir
+
+_I64 = ir.IntType(64)
+_PTR = ir.IntType(8).as_pointer()
+
+# Metaclasses whose own steps the ordinary class statement already performs.
+_ORDINARY_METACLASSES = ("type", "object", "ABCMeta")
+
+
+def _dyn():
+    return DynType(name="dyn")
+
+
+def _name(span, ident):
+    return Name(span, _dyn(), ident)
+
+
+def _text(span, value):
+    return StrLit(span, StrType(name="str"), value)
+
+
+# ------------------------------------------------------ which statements
+
+def _metaclass_has_hook(lowering, metaclass_name, hooks) -> bool:
+    """Whether the metaclass or a class it derives from has one of ``hooks``,
+    or bases that only the running program knows."""
+    pending = [metaclass_name]
+    seen = set()
+    while pending:
+        name = pending.pop()
+        info = lowering.classes.get(name)
+        if info is None or name in seen:
+            continue
+        seen.add(name)
+        if info.runtime_bases:
+            return True
+        for hook in hooks:
+            if (hook in info.methods or info.binds_attribute(hook)
+                    or lowering._find_method_def(name, hook) is not None):
+                return True
+        pending.extend(lowering._class_declared_base_names(info))
+    return False
+
+
+def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
+    """Whether the class statement ``cd`` must run as this module does.
+
+    ``metaclass_name`` is the metaclass class_gen resolved, or None.
+    """
+    if metaclass_name is not None:
+        metaclass = lowering.classes.get(metaclass_name)
+        if metaclass is None:
+            return False
+        if _metaclass_has_hook(lowering, metaclass_name, ("__new__", "__prepare__")):
+            return True
+        return (metaclass.metaclass_name is not None
+                and _metaclass_has_hook(lowering, metaclass.metaclass_name, ("__call__",)))
+    for key, _value in cd.keywords:
+        if key == "**":
+            return True
+    value = lowering._class_metaclass_expr(cd)
+    if value is None or lowering._abc_marker(value):
+        return False
+    return not (isinstance(value, Name) and value.ident in _ORDINARY_METACLASSES
+                and value.ident not in lowering.classes
+                and value.ident not in lowering.module_value_names())
+
+
+# ------------------------------------------------------ the class scope
+
+def _namespace_names(lowering, info, statements) -> tuple:
+    """The names ``statements`` must look up in the namespace even where the
+    compiler knows another binding: a direct call to a module function or a
+    builtin would not ask the mapping.
+
+    Those are the names the class body binds and, when ``__prepare__`` can
+    supply any name, every name it reads.
+    """
+    names = []
+    for name in info.namespace_names:
+        names.append(name)
+    if info.metaclass_name is None or _metaclass_has_hook(lowering, info.metaclass_name, ("__prepare__",)):
+        for name in class_scope_reads(statements):
+            if name not in names and name not in SENTINEL_NAMES and not name.startswith("__pcc_"):
+                names.append(name)
+    return tuple(names)
+
+
+def bound_namespace_names(body) -> tuple:
+    """The names a class body binds, as its source spells them."""
+    names = []
+    for statement in body:
+        run = run_call_parts(statement)
+        bound = run[1] if run is not None else collect_scope_bindings((statement,))
+        for name in bound:
+            if name == public_method_name(name) and name not in names:
+                names.append(name)
+    return tuple(names)
+
+
+def enter_namespace_scope(lowering, info, namespace_root, statements, declared, qualname):
+    """Make ``namespace_root`` the mapping the emitted statements run in.
+
+    ``declared`` lists names that are not the class's. Returns what
+    leave_namespace_scope needs.
+    """
+    parent = lowering.parent
+    saved = (getattr(parent, "_class_namespace_context", None), parent._class_body_scope, parent.env)
+    outer_env = dict(parent.env)
+    missing = object()
+    hidden = {}
+    env = dict(parent.env)
+    binding = parent._alloca_in_entry(_PTR, name=parent._fresh("class.namespace.name"), init_null=True)
+    for name in _namespace_names(lowering, info, statements):
+        if name not in declared:
+            hidden[name] = outer_env.get(name, missing)
+            env[name] = (binding, _PTR, _dyn())
+    parent.env = env
+    parent._class_namespace_context = (
+        parent.current_function, namespace_root, {}, outer_env, True, tuple(declared),
+    )
+    parent._class_body_scope = (parent.current_function, hidden, missing, qualname)
+    return saved
+
+
+def leave_namespace_scope(lowering, saved) -> None:
+    parent = lowering.parent
+    parent._class_namespace_context = saved[0]
+    parent._class_body_scope = saved[1]
+    parent.env = saved[2]
+
+
+def enter_run_function_scope(lowering, cd, info, definition):
+    """The class scope of a function that runs one statement of the body on
+    the namespace its first argument is."""
+    slot = lowering.parent.env[definition.args[0].name][0]
+    return enter_namespace_scope(
+        lowering, info, slot, definition.body, run_function_declared_names(definition),
+        lowering._class_source_qualname(cd),
+    )
+
+
+# ------------------------------------------------------ the statement
+
+class _Roots:
+    """The operand roots of one class statement, released in reverse order.
+
+    Every later failure must release the roots taken so far, so each new one
+    gets its own cleanup block in front of the previous error target.
+    """
+
+    def __init__(self, parent):
+        self.parent = parent
+        self.held = []
+        self.targets = []
+
+    def hold(self, root):
+        parent = self.parent
+        target = parent._current_try_err_block()
+        if target is None:
+            target = parent._ensure_fn_err_exit()
+        self.targets.append((parent._try_err_block, parent._cpy_operand_cleanup_block))
+        parent._try_err_block = parent._slot_call_cleanup_block((root,), target)
+        parent._cpy_operand_cleanup_block = parent._try_err_block
+        self.held.append((root, False, False))
+        return root
+
+    def hold_capture(self, statement_capture, lowering):
+        """A dataclass field's factory, kept in a container root."""
+        parent = self.parent
+        self.targets.append((parent._try_err_block, parent._cpy_operand_cleanup_block))
+        root, owned = lowering._emit_dataclass_factory_capture(statement_capture)
+        self.held.append((root, True, owned))
+
+    def release_last(self):
+        parent = self.parent
+        root, captured, owned = self.held.pop()
+        if captured:
+            value = parent.builder.call(
+                parent.runtime["pcc_gc_load_ptr"], [ir.Constant(_PTR, None), root],
+                name=parent._fresh("class.factory.current"),
+            )
+            parent._leave_container_temp_root(root)
+            if owned:
+                parent._gc_release(value)
+        else:
+            parent._release_slot_call_roots((root,))
+        previous = self.targets.pop()
+        parent._try_err_block = previous[0]
+        parent._cpy_operand_cleanup_block = previous[1]
+
+    def release_to(self, count):
+        while len(self.held) > count:
+            self.release_last()
+
+    def take_only(self):
+        """The value of the one root left, a NEW owner."""
+        parent = self.parent
+        root = self.held.pop()[0]
+        previous = self.targets.pop()
+        value = parent._take_slot_call_root(root)
+        parent._try_err_block = previous[0]
+        parent._cpy_operand_cleanup_block = previous[1]
+        return value
+
+
+def _runtime_call(parent, name, roots, output, span, suffix=()):
+    parent._slot_call_runtime_call(name, tuple(roots), result_slot=output, suffix_args=suffix, span=span)
+    parent._guard_cpy_value_not_null(parent.builder.load(output))
+
+
+def _header_keywords(cd):
+    """The header's keywords, ``metaclass`` among them, as one dict display
+    in source order, or None."""
+    if not cd.keywords:
+        return NoneLit(cd.span, NoneType(name="None"))
+    pairs = []
+    for key, value in cd.keywords:
+        pairs.append((_name(cd.span, "**") if key == "**" else _text(cd.span, key), value))
+    return DictExpr(cd.span, _dyn(), tuple(pairs))
+
+
+def _uses_class_cell(cd) -> bool:
+    for statement in cd.body:
+        if not isinstance(statement, ClassDef) and _hoist_uses_class_cell(statement):
+            return True
+    return False
+
+
+def _class_cell(lowering, cd, info, roots):
+    """The empty ``__class__`` cell the methods of this class read, or None.
+
+    A function-local class has one per execution, made where the function
+    creates it. A module-scope class makes its own and publishes it for its
+    methods.
+    """
+    parent = lowering.parent
+    if not _uses_class_cell(cd):
+        return None
+    local = parent._local_class_cells.get(cd.name)
+    if local is not None:
+        return roots.hold(parent._emit_slot_call_operand(_name(cd.span, local), "class.cell"))
+    if info.class_cell_var is None:
+        return None
+    cell = roots.hold(parent._new_slot_call_root("class.cell"))
+    _runtime_call(parent, "py_list_new", (), cell, cd.span, (ir.Constant(_I64, 1),))
+    parent._slot_call_runtime_call(
+        "py_list_append", (cell,), suffix_args=(ir.Constant(_PTR, None),), span=cd.span)
+    parent.builder.call(
+        parent.runtime["pcc_gc_store_root"],
+        [parent._as_gc_ptr(info.class_cell_var), parent.builder.load(cell)],
+    )
+    return cell
+
+
+def emit_namespace_class(lowering, cd, info):
+    """Run the class statement; the class it makes is a NEW owner."""
+    parent = lowering.parent
+    span = cd.span
+    if info.valueclass:
+        raise L1CodegenError(
+            "value class " + cd.name + " has a metaclass that makes its class at run time"
+        )
+    roots = _Roots(parent)
+    result = roots.hold(parent._new_slot_call_root("class.statement.result"))
+    bases = roots.hold(parent._emit_slot_call_operand(
+        lowering._class_bases_tuple_expr(cd), "class.statement.bases"))
+    keywords = roots.hold(parent._emit_slot_call_operand(_header_keywords(cd), "class.statement.keywords"))
+    metaclass = roots.hold(parent._new_slot_call_root("class.statement.metaclass"))
+    _runtime_call(parent, "py_metaclass_for_bases", (bases, keywords), metaclass, span)
+    name = roots.hold(parent._emit_slot_call_operand(lowering._class_name_expr(cd), "class.statement.name"))
+    namespace = roots.hold(parent._new_slot_call_root("class.statement.namespace"))
+    _runtime_call(parent, "py_metaclass_prepare", (metaclass, name, bases, keywords), namespace, span)
+    cell = _class_cell(lowering, cd, info, roots)
+    body = _Body(lowering, cd, info, roots, namespace)
+    saved_abort = getattr(parent, "_class_definition_abort_context", None)
+    parent._class_definition_abort_context = None
+    saved_scope = enter_namespace_scope(
+        lowering, info, namespace, cd.body, (), lowering._class_source_qualname(cd),
+    )
+    try:
+        body.run()
+        if cell is not None:
+            body.store("__classcell__", cell, span)
+        defaults = None
+        if info.dataclass_init_args is not None:
+            defaults = roots.hold(lowering._emit_dataclass_defaults_root(cd, info, body.initializer))
+    finally:
+        leave_namespace_scope(lowering, saved_scope)
+        parent._class_definition_abort_context = saved_abort
+    arguments = [metaclass, name, bases, namespace, keywords]
+    suffix = (ir.Constant(_PTR, None),)
+    if cell is not None:
+        arguments.append(cell)
+        suffix = ()
+    _runtime_call(parent, "py_metaclass_call", arguments, result, span, suffix)
+    if defaults is not None:
+        status = parent.builder.call(
+            parent.runtime["py_class_write_namespace_slots"],
+            [parent._as_gc_ptr(result), lowering._cname_ptr("__pcc_dataclass_defaults__"),
+             parent._as_gc_ptr(defaults), ir.Constant(_I64, 0)],
+        )
+        parent._slot_call_check_status(status, "dataclass declaration defaults", span)
+    roots.release_to(1)
+    return roots.take_only()
+
+
+class _Body:
+    """The statements of one class body, stored into its namespace."""
+
+    def __init__(self, lowering, cd, info, roots, namespace):
+        self.lowering = lowering
+        self.parent = lowering.parent
+        self.cd = cd
+        self.info = info
+        self.roots = roots
+        self.namespace = namespace
+        # The generated ``__init__`` of a dataclass, whose signature holds
+        # the evaluated field defaults.
+        self.initializer = None
+
+    def store(self, name, value_root, span) -> None:
+        """``namespace[name] = value``."""
+        parent = self.parent
+        key = self.roots.hold(parent._emit_slot_call_operand(
+            _text(span, self.lowering.mangle_private_attr_name(self.info, name)), "class.namespace.key"))
+        status = parent._slot_call_runtime_call(
+            "py_obj_setitem", (self.namespace, key, value_root), span=span,
+        )
+        parent._slot_call_check_status(status, "class namespace store", span)
+        self.roots.release_last()
+
+    def bind(self, name, value, span) -> None:
+        root = self.roots.hold(self.parent._emit_slot_call_operand(value, "class.namespace.value"))
+        self.store(name, root, span)
+        self.roots.release_last()
+
+    def run(self) -> None:
+        parent = self.parent
+        cd = self.cd
+        span = cd.span
+        module_name = "__main__"
+        if parent._skip_program_main and parent.ast_module.name:
+            module_name = parent.ast_module.name
+        self.bind("__module__", _text(span, module_name), span)
+        self.bind("__qualname__", _text(span, self.lowering._class_source_qualname(cd)), span)
+        self.bind("__firstlineno__", IntLit(span, IntType(name="int"), self.info.firstlineno), span)
+        names_attributes = False
+        for index, statement in enumerate(cd.body):
+            if isinstance(statement, Assign):
+                for target in statement.targets:
+                    if isinstance(target, Name) and target.ident == "__static_attributes__":
+                        names_attributes = True
+                self.assign(statement)
+            elif isinstance(statement, FuncDef):
+                self.define(statement)
+            elif isinstance(statement, ExprStmt):
+                self.expression(statement, index)
+            elif not isinstance(statement, Pass):
+                raise L1CodegenError(
+                    "class " + cd.name + " has a " + type(statement).__name__
+                    + " statement that no function of its body runs"
+                )
+        if not names_attributes:
+            self.bind("__static_attributes__", TupleExpr(span, TupleType(name="tuple", elems=()), ()), span)
+
+    def expression(self, statement, index) -> None:
+        run = run_call_parts(statement)
+        if run is not None:
+            self.lowering._emit_class_body_run(
+                statement.span, run[0], run[2], self.parent._class_namespace_context[2], self.namespace,
+            )
+            return
+        capture = self.lowering.factory_capture(statement)
+        if capture is not None:
+            self.roots.hold_capture(capture, self.lowering)
+            return
+        if isinstance(statement.expr, StrLit):
+            if index == 0:
+                self.bind("__doc__", statement.expr, statement.span)
+            return
+        self.parent._emit_stmts((statement,))
+
+    def assign(self, statement) -> None:
+        if not statement.has_value:
+            self.parent._emit_assign(statement)
+            return
+        span = statement.span
+        targets = list(statement.targets)
+        value = statement.value
+        # ``x = (y := value)`` binds y first.
+        while self.lowering._is_walrus_sentinel(value):
+            targets.insert(0, value.args[0])
+            value = value.args[1]
+        held = len(self.roots.held)
+        if len(targets) == 1 and not isinstance(targets[0], Name):
+            # Every element is evaluated before the first name is bound.
+            pairs = self.lowering._class_attr_unpack_pairs(targets[0], value)
+            if pairs is None:
+                raise L1CodegenError("class " + self.cd.name + " unpacks a value its body cannot take apart")
+            stores = []
+            for name, element in pairs:
+                stores.append((name, self.roots.hold(
+                    self.parent._emit_slot_call_operand(element, "class.namespace.value"))))
+        else:
+            root = self.roots.hold(self.parent._emit_slot_call_operand(value, "class.namespace.value"))
+            stores = [(target.ident, root) for target in targets]
+        for name, root in stores:
+            self.store(name, root, span)
+        self.roots.release_to(held)
+
+    def define(self, definition) -> None:
+        """Bind what a ``def`` makes: a function, or the descriptor its
+        staticmethod, classmethod or property decorator makes of it."""
+        parent = self.parent
+        name = definition.name
+        span = definition.span
+        held = len(self.roots.held)
+        root = self.definition_root(definition)
+        if self.lowering._func_is_abstract(definition):
+            parent._slot_call_check_status(
+                parent._slot_call_runtime_call("py_abc_mark_abstract", (root,), span=span),
+                "abstractmethod", span,
+            )
+        if name != public_method_name(name):
+            # The undecorated half of a split method, or a function that a
+            # compound statement binds: only the statements that follow it
+            # in this body read it.
+            parent.env[name] = (root, _PTR, _dyn())
+            parent._class_namespace_context[2][name] = (root, None)
+            return
+        self.store(name, root, span)
+        if name == "__init__" and self.info.dataclass_generated_init:
+            self.initializer = root
+            return
+        self.roots.release_to(held)
+
+    def definition_root(self, definition):
+        """That value in a held root, above the roots it was made from."""
+        parent = self.parent
+        lowering = self.lowering
+        name = definition.name
+        for decorator in definition.decorators:
+            if isinstance(decorator, Attr) and decorator.name in ("setter", "deleter"):
+                source = decorator.obj
+                current = self.roots.hold(parent._emit_slot_call_operand(source, "class.property.source"))
+                return self.roots.hold(lowering._emit_property_descriptor_class_attr(
+                    self.cd, self.info, None, name, decorator.name, definition, {source.ident: current},
+                ))
+        kind = self.info.method_kinds.get(name, "instance")
+        if kind == "property_getter":
+            return self.roots.hold(lowering._emit_property_descriptor_class_attr(
+                self.cd, self.info, None, name, "getter", definition, {},
+            ))
+        # type.__new__ turns a plain __init_subclass__ or __class_getitem__
+        # into a class method; the namespace holds the function.
+        wrapper = ""
+        if kind == "static" and not is_run_function(definition):
+            wrapper = "staticmethod"
+        elif kind == "classmethod" and not self.implicit_classmethod(definition):
+            wrapper = "classmethod"
+        output = self.roots.hold(parent._new_slot_call_root("class.method"))
+        value = lowering._emit_method_pyfunc_object(
+            self.cd, name, self.info.methods[name], definition, lowering._cname_ptr(name), wrapper or "method",
+        )
+        parent._publish_slot_call_owned(output, value, label="class method")
+        if wrapper:
+            wrapped = self.roots.hold(parent._new_slot_call_root("class.method.descriptor"))
+            _runtime_call(parent, "py_" + wrapper + "_new", (output,), wrapped, definition.span)
+            return wrapped
+        return output
+
+    def implicit_classmethod(self, definition) -> bool:
+        if not implicit_classmethod(definition.name):
+            return False
+        for decorator in definition.decorators:
+            if isinstance(decorator, Name) and decorator.ident == "classmethod":
+                return False
+        return True

@@ -258,6 +258,7 @@ py_dict_storage_slots = extern("py_dict_storage_slots", (c_ptr, c_ptr), c_int64)
 py_dict_get_default_slots = extern("py_dict_get_default_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
+py_tuple_from_splat = extern("py_tuple_from_splat", (c_ptr,), c_ptr)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int32)
 py_subs_alloc_user_tag = extern("py_subs_alloc_user_tag", (), c_int32)
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
@@ -295,6 +296,7 @@ pcc_gc_retain_plan_finish = extern(
 )
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 pcc_gc_note_object_freeing = extern(
@@ -3828,13 +3830,14 @@ def py_type_new_from_objects(metatype, name_obj, bases_obj, namespace):
     return _class_new_from_objects(metatype, name_obj, bases_obj, namespace)
 
 
-@c_abi_export("py_class_check_prepared_namespace")
-def py_class_check_prepared_namespace(metaclass, namespace) -> int:
+def _check_prepared_namespace(metaclass, namespace) -> int:
     """0 when ``namespace``, which ``metaclass.__prepare__()`` returned, has
     subscripts as a class body needs, or -1 with TypeError set."""
     if _ptr_is_instance(namespace):
         owner = pcc_gc_load_ptr(namespace, ptr_add(namespace, PYINSTANCEOBJECT_CLS_OFFSET))
-        if ptr_is_null(py_class_lookup(owner, cstr("__getitem__"))) == 0:
+        # dict is no entry of its subclasses' MRO, so the lookup finds only a
+        # __getitem__ that one of them defines.
+        if py_dict_check(namespace) != 0 or ptr_is_null(py_class_lookup(owner, cstr("__getitem__"))) == 0:
             return 0
     else:
         tag: int = PY_TYPE_INT if is_tagged_int(namespace) else load_i32(namespace, PYOBJECTHEADER_TYPE_TAG_OFFSET)
@@ -3872,6 +3875,144 @@ def _metaclass_hook_was_skipped(cls, metaclass) -> int:
             return 1
         index = index + 1
     return 0
+
+
+@c_abi_export("py_metaclass_for_bases")
+def py_metaclass_for_bases(bases, keywords):
+    """The metaclass of a class statement: the most derived of the one its
+    header names, else ``type``, and the metaclasses of the tuple ``bases``.
+
+    ``keywords`` is None or the dict of the header's keywords, which loses
+    ``metaclass``. A new reference, or NULL with TypeError set. A callable
+    that is not a class is taken as it is.
+    """
+    winner = null()
+    if ptr_eq(keywords, global_load_ptr("py_None")) == 0:
+        key = py_str_new(cstr("metaclass"), 9)
+        if ptr_is_null(key) != 0:
+            return null()
+        winner = py_dict_get(keywords, key)
+        if ptr_is_null(winner) == 0:
+            py_dict_del(keywords, key)
+        py_decref(key)
+    if ptr_is_null(winner) != 0:
+        winner = py_builtin_type_for_tag(PY_TYPE_CLASS)
+    if not _ptr_is_class(winner):
+        return winner
+    count: int = py_tuple_len(bases)
+    index: int = 0
+    while index < count:
+        base = py_tuple_get(bases, index)
+        other = py_class_metaclass(base)
+        py_decref(base)
+        if ptr_is_null(other) == 0:
+            if _class_mro_holds(winner, other) != 0:
+                py_decref(other)
+            elif _class_mro_holds(other, winner) != 0:
+                py_decref(winner)
+                winner = other
+            else:
+                py_decref(other)
+                py_decref(winner)
+                py_raise_owned(py_exc_new(3, cstr(
+                    "metaclass conflict: the metaclass of a derived class must be a "
+                    "(non-strict) subclass of the metaclasses of all its bases")))
+                return null()
+        index = index + 1
+    return winner
+
+
+@c_abi_export("py_metaclass_prepare")
+def py_metaclass_prepare(metaclass, name, bases, keywords):
+    """The namespace a class body fills: what ``metaclass.__prepare__(name,
+    bases, **keywords)`` returns, or an empty dict, type's own answer.
+
+    ``keywords`` is a dict or None. A new reference, or NULL with an
+    exception set.
+    """
+    if not _ptr_is_class(metaclass) or ptr_is_null(_class_lookup_in_mro(metaclass, cstr("__prepare__"))) != 0:
+        return py_dict_new()
+    hook = py_obj_getattr(metaclass, cstr("__prepare__"))
+    if ptr_is_null(hook) != 0:
+        return null()
+    namespace = null()
+    args = py_tuple_new(2)
+    if ptr_is_null(args) == 0:
+        py_tuple_set_item(args, 0, name)
+        py_tuple_set_item(args, 1, bases)
+        namespace = py_obj_call(hook, args, keywords)
+        py_decref(args)
+    py_decref(hook)
+    if ptr_is_null(namespace) != 0:
+        return null()
+    if _check_prepared_namespace(metaclass, namespace) == 0:
+        return namespace
+    py_decref(namespace)
+    return null()
+
+
+def _class_cell_raise(held, name, made) -> None:
+    """CPython's error for a ``__class__`` cell that holds ``held``, or NULL,
+    instead of the class ``made`` that the statement of ``name`` got."""
+    shown_name = py_obj_repr(name)
+    shown_made = py_obj_repr(made)
+    shown_held = null()
+    if ptr_is_null(held) == 0:
+        shown_held = py_obj_repr(held)
+    if py_err_occurred() == 0:
+        # RuntimeError for an empty cell, TypeError for another class.
+        tag: int = 7
+        parts = stack_alloc(7 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("__class__ not set"))
+        store_ptr(parts, C_POINTER_SIZE, cstr(""))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" defining "))
+        store_ptr(parts, 3 * C_POINTER_SIZE, py_str_utf8(shown_name))
+        store_ptr(parts, 4 * C_POINTER_SIZE, cstr(" as "))
+        store_ptr(parts, 5 * C_POINTER_SIZE, py_str_utf8(shown_made))
+        store_ptr(parts, 6 * C_POINTER_SIZE,
+                  cstr(". Was __classcell__ propagated to type.__new__?"))
+        if ptr_is_null(held) == 0:
+            tag = 3
+            store_ptr(parts, 0, cstr("__class__ set to "))
+            store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown_held))
+            store_ptr(parts, 6 * C_POINTER_SIZE, cstr(""))
+        _super_raise_message(tag, parts, 7)
+    if ptr_is_null(shown_held) == 0:
+        py_decref(shown_held)
+    if ptr_is_null(shown_made) == 0:
+        py_decref(shown_made)
+    if ptr_is_null(shown_name) == 0:
+        py_decref(shown_name)
+
+
+@c_abi_export("py_metaclass_call")
+def py_metaclass_call(metaclass, name, bases, namespace, keywords, cell):
+    """``metaclass(name, bases, namespace, **keywords)``, the step of a class
+    statement that makes the class.
+
+    ``keywords`` is a dict or None. ``cell`` is the ``__class__`` cell the
+    namespace carries as ``__classcell__``, or NULL. A new reference, or
+    NULL with an exception set.
+    """
+    made = null()
+    args = py_tuple_new(3)
+    if ptr_is_null(args) == 0:
+        py_tuple_set_item(args, 0, name)
+        py_tuple_set_item(args, 1, bases)
+        py_tuple_set_item(args, 2, namespace)
+        made = py_obj_call(metaclass, args, keywords)
+        py_decref(args)
+    if ptr_is_null(made) == 0 and ptr_is_null(cell) == 0 and _ptr_is_class(made):
+        held = py_list_get(cell, 0)
+        filled: int = ptr_eq(held, made)
+        if filled == 0:
+            _class_cell_raise(held, name, made)
+        if ptr_is_null(held) == 0:
+            py_decref(held)
+        if filled == 0:
+            py_decref(made)
+            return null()
+    return made
 
 
 @c_abi_export("py_class_metaclass_init")
@@ -9970,6 +10111,104 @@ def _class_new_default_module(slots: c_ptr, tokens: c_ptr) -> int:
     return py_class_write_namespace_slots(cls, cstr("__module__"), module, 0)
 
 
+def _class_declared_slots(slots: c_ptr, tokens: c_ptr) -> int:
+    """Leave the namespace's ``__slots__``, or NULL, in the module slot."""
+    if py_dict_storage_slots(ptr_add(slots, _CLASS_OBJECTS_NAMESPACE * C_POINTER_SIZE),
+                             ptr_add(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE)) != 0:
+        return -1
+    if _class_apply_adopt(slots, tokens, _CLASS_OBJECTS_ATTRS) != 0:
+        return -1
+    store_ptr(slots, _CLASS_OBJECTS_KEY * C_POINTER_SIZE, py_str_new(cstr("__slots__"), 9))
+    if _class_apply_adopt(slots, tokens, _CLASS_OBJECTS_KEY) != 0:
+        return -1
+    store_ptr(slots, _CLASS_OBJECTS_MODULE * C_POINTER_SIZE,
+              py_dict_get(load_ptr(slots, _CLASS_OBJECTS_ATTRS * C_POINTER_SIZE),
+                          load_ptr(slots, _CLASS_OBJECTS_KEY * C_POINTER_SIZE)))
+    if _special_adopt(slots, tokens, _CLASS_OBJECTS_MODULE) != 0 or py_err_occurred() != 0:
+        return -1
+    _special_drop(slots, tokens, _CLASS_OBJECTS_KEY)
+    _special_drop(slots, tokens, _CLASS_OBJECTS_ATTRS)
+    return 0
+
+
+def _class_slot_field(class_name, slot):
+    """A malloc'd copy of a ``__slots__`` name, private names mangled with
+    the class's name. The class keeps it: classes are immortal."""
+    owner = class_name
+    while load_i8(owner, 0) == 95:
+        owner = ptr_add(owner, 1)
+    length: int = strlen(slot)
+    private: int = 0
+    if length > 2 and load_i8(slot, 0) == 95 and load_i8(slot, 1) == 95 and load_i8(owner, 0) != 0:
+        if load_i8(slot, length - 1) != 95 or load_i8(slot, length - 2) != 95:
+            private = 1
+    owner_length: int = strlen(owner)
+    field = malloc(length + owner_length + 2)
+    if ptr_is_null(field) != 0:
+        return field
+    position: int = 0
+    if private != 0:
+        store_i8(field, 0, 95)
+        memcpy(ptr_add(field, 1), owner, owner_length)
+        position = owner_length + 1
+    memcpy(ptr_add(field, position), slot, length + 1)
+    return field
+
+
+def _class_new_with_slots(name, bases, n_bases: int, declared):
+    """py_class_new_runtime_slots_layout for ``declared``, the value a class
+    namespace has for ``__slots__``: a name or an iterable of names. NULL
+    with an exception set when it is neither."""
+    names = null()
+    if is_tagged_int(declared) == 0 and load_i32(declared, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        names = py_tuple_new(1)
+        if ptr_is_null(names) == 0:
+            py_tuple_set_item(names, 0, declared)
+    else:
+        names = py_tuple_from_splat(declared)
+    if ptr_is_null(names) != 0:
+        return null()
+    count: int = py_tuple_len(names)
+    fields = malloc((count + 1) * C_POINTER_SIZE)
+    kept: int = 0
+    keep_dict: int = 0
+    failed: int = ptr_is_null(fields)
+    index: int = 0
+    while index < count and failed == 0:
+        item = py_tuple_get(names, index)
+        if is_tagged_int(item) != 0 or load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+            shown = py_obj_type_name(item)
+            parts = stack_alloc(3 * C_POINTER_SIZE)
+            store_ptr(parts, 0, cstr("__slots__ items must be strings, not '"))
+            store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
+            store_ptr(parts, 2 * C_POINTER_SIZE, cstr("'"))
+            _super_raise_message(3, parts, 3)
+            py_decref(shown)
+            failed = 1
+        else:
+            text = py_str_utf8(item)
+            if _strs_eq(text, cstr("__dict__")) != 0:
+                keep_dict = 1
+            elif _strs_eq(text, cstr("__weakref__")) == 0:
+                field = _class_slot_field(name, text)
+                failed = ptr_is_null(field)
+                store_ptr(fields, kept * C_POINTER_SIZE, field)
+                kept = kept + 1
+        py_decref(item)
+        index = index + 1
+    made = null()
+    if failed == 0:
+        made = py_class_new_runtime_slots_layout(name, bases, n_bases, fields, kept, keep_dict)
+    if ptr_is_null(made) != 0:
+        while kept > 0:
+            kept = kept - 1
+            free(load_ptr(fields, kept * C_POINTER_SIZE))
+    if ptr_is_null(fields) == 0:
+        free(fields)
+    py_decref(names)
+    return made
+
+
 def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     name_obj = load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)
     if not _ptr_can_have_header(name_obj) or load_i32(name_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
@@ -10026,11 +10265,18 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     # address leases. Its traced elements remain authoritative to C3. The
     # bases' compiled methods reach their fields by position, so the class
     # keeps their layout, as a class statement with run-time bases does.
-    store_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE,
-        py_class_new_runtime_layout(
-            py_str_utf8(load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)),
-            ptr_add(load_ptr(slots, _CLASS_OBJECTS_BASE_SNAPSHOT * C_POINTER_SIZE), PYTUPLEOBJECT_ITEMS_OFFSET),
-            n_bases))
+    if _class_declared_slots(slots, tokens) != 0:
+        return -1
+    declared = load_ptr(slots, _CLASS_OBJECTS_MODULE * C_POINTER_SIZE)
+    own_name = py_str_utf8(load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE))
+    base_items = ptr_add(load_ptr(slots, _CLASS_OBJECTS_BASE_SNAPSHOT * C_POINTER_SIZE), PYTUPLEOBJECT_ITEMS_OFFSET)
+    if ptr_is_null(declared) != 0:
+        store_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE,
+                  py_class_new_runtime_layout(own_name, base_items, n_bases))
+    else:
+        store_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE,
+                  _class_new_with_slots(own_name, base_items, n_bases, declared))
+        _special_drop(slots, tokens, _CLASS_OBJECTS_MODULE)
     if _special_adopt(slots, tokens, _CLASS_OBJECTS_RESULT) != 0:
         return -1
     if ptr_is_null(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)) != 0:
@@ -10043,6 +10289,12 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
                                               ptr_add(slots, _CLASS_OBJECTS_NAMESPACE * C_POINTER_SIZE), 0)
     if status == 0:
         status = _class_new_default_module(slots, tokens)
+    if status == 0:
+        made = load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)
+        if _class_own_member(made, cstr("__eq__")) != 0 and _class_own_member(made, cstr("__hash__")) == 0:
+            # Instances of a class that defines equality alone are unhashable.
+            py_class_add_method(made, cstr("__hash__"), global_load_ptr("py_None"))
+        status = _class_fill_cell(made)
     if status != 0:
         # This fresh class has not escaped. Its partially installed namespace
         # may refer back to it, so detach it now instead of leaving the cycle
@@ -10059,6 +10311,40 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         # type(name, bases, ns) over an ABCMeta-managed base runs
         # ABCMeta.__new__, so the new class gets its __abstractmethods__.
         status = py_class_init_abc(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE), null(), 0, 0)
+    return status
+
+
+def _class_fill_cell(cls) -> int:
+    """Move ``__classcell__`` out of a new class's namespace and make it the
+    ``__class__`` its methods see. 0, or -1 with TypeError set.
+
+    A compiled class body's cell is a list of one item, empty so far.
+    """
+    attrs = py_class_attrs_dict(cls, 0)
+    key = py_str_new(cstr("__classcell__"), 13)
+    if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
+        return 0
+    cell = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(cell) != 0:
+        return 0
+    status: int = 0
+    if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
+            or py_list_len(cell) != 1):
+        shown = py_obj_type_name(cell)
+        parts = stack_alloc(3 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("__classcell__ must be a nonlocal cell, not <class '"))
+        store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr("'>"))
+        _super_raise_message(3, parts, 3)
+        py_decref(shown)
+        status = -1
+    else:
+        py_list_setitem(cell, 0, cls)
+        displaced = stack_alloc(C_POINTER_SIZE)
+        status = _class_attr_exchange(cls, cstr("__classcell__"), null(), displaced)
+        _class_attr_drop_displaced(load_ptr(displaced, 0))
+    py_decref(cell)
     return status
 
 
@@ -10154,8 +10440,9 @@ def _class_new_from_objects(metatype, name_obj, bases_obj, namespace):
 @c_abi_export("py_class_mark_slots_only")
 def py_class_mark_slots_only(cls) -> None:
     # A tracked class's header flags are shared with the collectors, so the
-    # marker is set atomically, on its own class-specific bit.
-    if ptr_is_null(cls) != 0:
+    # marker is set atomically, on its own class-specific bit. A metaclass
+    # can answer a class statement with another object.
+    if not _ptr_is_class(cls):
         return
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_CLASS_SLOTS_ONLY, "relaxed")
 
@@ -10581,7 +10868,10 @@ py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), 
 def _abc_marked_operand(args):
     """NEW first argument with ``__isabstractmethod__`` set; null on error."""
     function = py_tuple_get(args, 0)
-    if py_obj_setattr(function, cstr("__isabstractmethod__"), py_bool_from_bit(1)) != 0:
+    marked: int = _abc_mark_value(function)
+    if marked == 0:
+        marked = py_obj_setattr(function, cstr("__isabstractmethod__"), py_bool_from_bit(1))
+    if marked < 0:
         py_decref(function)
         return null()
     return function
@@ -10677,6 +10967,17 @@ def py_abc_module_init() -> None:
             cstr("get_cache_token"), 0, null(), function_addr("pcc_abc_get_cache_token_entry"))
     if status != 0 and py_err_occurred() == 0:
         py_raise_owned(py_exc_new(19, cstr("abc: out of memory")))
+
+
+@c_abi_export("py_abc_abstractmethod")
+def py_abc_abstractmethod():
+    """``abc.abstractmethod``: a new reference, or NULL with an exception set."""
+    module = py_abc_module()
+    if ptr_is_null(module) != 0:
+        return null()
+    value = py_obj_getattr(module, cstr("abstractmethod"))
+    py_decref(module)
+    return value
 
 
 @c_abi_export("py_abc_module")
@@ -10808,6 +11109,12 @@ def _abc_mark_value(value) -> int:
                 pcc_gc_load_ptr(value, ptr_add(value, PYPROPERTYOBJECT_FDEL_OFFSET)))
         return result
     return 0
+
+
+@c_abi_export("py_abc_mark_abstract")
+def py_abc_mark_abstract(value) -> int:
+    """abc.abstractmethod on what a class body's ``def`` made; -1 on error."""
+    return _abc_mark_value(value)
 
 
 def _abc_mark_own(cls, key) -> int:

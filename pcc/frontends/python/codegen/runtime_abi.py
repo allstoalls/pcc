@@ -1351,6 +1351,9 @@ def _runtime_signatures_part_31():
     "py_class_abort_definition_slots": (_VOID, [_PTR], False),
     "py_class_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_type_new_from_objects": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_metaclass_for_bases": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_metaclass_prepare": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_class_mark_slots_only": (_VOID, [_PYOBJ], False),
     "py_class_mark_dict_subclass": (_VOID, [_PYOBJ], False),
     "py_class_mark_valueclass": (_VOID, [_PYOBJ], False),
@@ -1360,6 +1363,7 @@ def _runtime_signatures_part_31():
     "py_class_set_metaclass": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_class_lookup": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_func_get_defaults_metadata": (_PYOBJ, [_PYOBJ], False),
+    "py_func_redefine": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_func_copy_signature_defaults_slots": (_I64, [_PTR, _PTR], False),
     "py_func_copy_default_slots": (_I64, [_PTR, _I64, _PTR], False),
     "py_func_release_default_snapshot": (_VOID, [_PYOBJ], False),
@@ -1526,11 +1530,13 @@ def _runtime_signatures_part_34():
     "py_abc_class": (_PYOBJ, [], False),
     "py_abc_metaclass": (_PYOBJ, [], False),
     "py_abc_module": (_PYOBJ, [], False),
+    "py_abc_abstractmethod": (_PYOBJ, [], False),
     # py_class_init_abc(cls, names, n_names, metaclass_is_abcmeta): marks
     # the class body's abstract methods (``names`` is a C-string array) and
     # computes ``__abstractmethods__`` for an ABCMeta-managed class; -1 on
     # error.
     "py_class_init_abc": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
+    "py_abc_mark_abstract": (_I64, [_PYOBJ], False),
     # py_class_set_names(cls): calls __set_name__ of each attribute value of a
     # class just created; -1 with the hook's exception.
     "py_class_set_names": (_I64, [_PYOBJ], False),
@@ -1611,7 +1617,6 @@ def _runtime_signatures_part_37():
     "py_obj_type_dunder_name": (_PYOBJ, [_PYOBJ], False),
     "py_type_builtin": (_PYOBJ, [_PYOBJ], False),
     "py_builtin_type_for_tag": (_PYOBJ, [_I64], False),
-    "py_class_check_prepared_namespace": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_class_metaclass_init": (_I64, [_PYOBJ, _I64], False),
     }
 

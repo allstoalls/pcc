@@ -160,12 +160,11 @@ class Holder(metaclass=Meta):
     def target(self, value=''' + default + '''):
         return value
 ''')
-    # Both prepared constructors use the same namespace-root producer. Its
-    # owner must be published before _call_user retires argument temporaries.
-    prepare = re.search(r"(%[^ ]+) = call [^\n]*@user_class_namespace_Meta___prepare__\([^\n]*\)\n", text)
+    # The mapping has its owner before anything else can run.
+    prepare = re.search(r"(%[^ ]+) = call [^\n]*@py_metaclass_prepare\([^\n]*\)\n", text)
     assert prepare is not None
     next_line = text[prepare.end():].splitlines()[0].strip()
-    assert next_line.startswith("store ptr " + prepare.group(1) + ", ptr %class.definition.namespace.prepared.")
+    assert next_line.startswith("store ptr " + prepare.group(1) + ", ptr %class.statement.namespace.")
     lookups = list(re.finditer(r"(%call\.slot\.runtime[^ ]+) = call [^\n]*@py_obj_subscript\([^\n]*\)\n", text))
     assert lookups
     for lookup in lookups:

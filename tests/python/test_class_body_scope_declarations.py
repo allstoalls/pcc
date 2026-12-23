@@ -20,6 +20,7 @@ import pytest
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.class_body_statements import run_call_parts
+from pcc.frontends.python.codegen.hoist_boxing import GLOBAL_READ
 
 
 PROGRAM = r'''
@@ -82,6 +83,17 @@ def outer():
     return Inner, Tally, hits, f
 
 
+def readers(f):
+    class Reader:
+        global f
+        both = [f(5), [f for _ in range(1)]]
+
+        def default(self, call=f):
+            return call(6)
+
+    return Reader.both, Reader().default()
+
+
 def make_global():
     class Maker:
         global made
@@ -99,6 +111,7 @@ def main():
     inner, tally, hits, local_f = outer()
     print(inner.first, inner().method(), local_f(3))
     print(tally.total, tally.doubled, hits, hasattr(tally, "hits"))
+    print(readers("argument"))
     maker = make_global()
     print(made(None), maker.made_alias(None), hasattr(maker, "made"))
 
@@ -112,6 +125,7 @@ EXPECTED = (
     "2 False\n"
     "module f 1 outer f 2 outer f 3\n"
     "11 [22, 22] 11 False\n"
+    "(['module f 5', ['argument']], 'module f 6')\n"
     "made made False\n"
 )
 
@@ -159,18 +173,18 @@ def test_module_level_binding_runs_with_the_declaration():
     assert [type(head).__name__ for head in heads] == ["Global", "Global", "Global"]
     assert heads[0].names == ("counter",)
     assert heads[1].names == ("counter",)
-    assert set(heads[2].names) == {"counter", "label"}
+    assert heads[2].names == ("label",)
     # ``seen = counter`` stays a class_gen event at module level: its lookup
     # already reaches the module global.
     assert any(isinstance(stmt, pa.Assign) and stmt.targets[0].ident == "seen" for stmt in body)
 
 
-def test_function_level_global_read_runs_with_the_declaration():
+def test_function_level_global_read_skips_the_enclosing_function():
     body = _class(_lift(PROGRAM).body, "Inner").body
-    runs = _runs(body)
-    assert [names for _function, names in runs] == [("first",)]
-    function = runs[0][0]
-    assert isinstance(function.body[0], pa.Global) and function.body[0].names == ("f",)
+    assert _runs(body) == []
+    first = next(stmt for stmt in body if isinstance(stmt, pa.Assign) and stmt.targets[0].ident == "first")
+    callee = first.value.func
+    assert callee.func.ident == GLOBAL_READ and callee.args[0].value == "f"
     # The method keeps its ordinary lookup of the enclosing ``f``.
     assert any(isinstance(stmt, pa.FuncDef) and stmt.name == "method" for stmt in body)
 
@@ -186,12 +200,10 @@ def test_nonlocal_is_declared_only_where_the_class_binds_it():
 
 
 @pytest.mark.parametrize("source,message", (
-    ("def outer():\n    class C:\n        global f\n        def m(self, a=f):\n            return a\n",
-     "parameter default"),
-    ("def outer():\n    class C:\n        global f\n        x = [f] + [f for _ in range(1)]\n",
+    ("def outer():\n    class C:\n        global f\n        f = 1; f = [f] + [f for _ in range(1)]\n",
      "nested scope"),
-    ("def outer():\n    class C:\n        global f\n        class D(f):\n            pass\n",
-     "class header"),
+    ("def outer(f):\n    class C:\n        if f:\n            f = 1\n        class D(f):\n            pass\n",
+     "may|only the running program knows"),
     ("class C:\n    global g\n    class g:\n        pass\n",
      "binds a name the class declares"),
 ))

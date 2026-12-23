@@ -1143,6 +1143,64 @@ def py_func_get_kwdefaults_metadata(func):
     return out
 
 
+@c_abi_export("py_func_redefine")
+def py_func_redefine(func, defaults):
+    """What running the ``def`` of the compiled ``func`` again makes: another
+    function of the same code and cells, whose parameters have ``defaults``,
+    a tuple with one item for each (any object where a parameter has no
+    default). A new reference, or NULL with an exception set.
+    """
+    inner_slot = stack_alloc(C_POINTER_SIZE)
+    signature = null()
+    if ptr_is_null(_checked_func(func)) == 0 and _is_tuple(defaults) != 0:
+        signature = _signature_from_captures(pcc_gc_load_ptr(func, ptr_add(func, 64)), inner_slot)
+    if ptr_is_null(signature) != 0:
+        py_runtime_error_if_unset(cstr("function definition"), cstr("not a compiled function"))
+        return null()
+    inner = load_ptr(inner_slot, 0)
+    made = null()
+    fresh = py_tuple_new(5)
+    wrapper = py_tuple_new(2)
+    if ptr_is_null(fresh) == 0 and ptr_is_null(wrapper) == 0:
+        index: int = 0
+        while index < 4:
+            part = py_tuple_get(signature, index)
+            py_tuple_set_item(fresh, index, part)
+            py_decref(part)
+            index = index + 1
+        py_tuple_set_item(fresh, 4, defaults)
+        py_tuple_set_item(wrapper, 0, inner)
+        py_tuple_set_item(wrapper, 1, fresh)
+        made = py_func_new_named_raw(load_ptr(func, 56), wrapper, load_ptr(func, 72))
+    if ptr_is_null(fresh) == 0:
+        py_decref(fresh)
+    if ptr_is_null(wrapper) == 0:
+        py_decref(wrapper)
+    py_decref(inner)
+    py_decref(signature)
+    if ptr_is_null(made) != 0:
+        return null()
+    store_ptr(made, _FUNC_VECTOR_DESCRIPTOR_OFFSET, load_ptr(func, _FUNC_VECTOR_DESCRIPTOR_OFFSET))
+    roles: int = load_i32(func, PYOBJECTHEADER_FLAGS_OFFSET) & (
+        PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)
+    atomic_rmw_i32("or", made, PYOBJECTHEADER_FLAGS_OFFSET, roles, "relaxed")
+    if (_func_copy_metadata(made, func, cstr("__module__")) != 0
+            or _func_copy_metadata(made, func, cstr("__qualname__")) != 0
+            or _func_copy_metadata(made, func, cstr("__doc__")) != 0):
+        py_decref(made)
+        return null()
+    return made
+
+
+def _func_copy_metadata(target, source, name) -> int:
+    value = py_obj_getattr(source, name)
+    if ptr_is_null(value) != 0:
+        return -1
+    status: int = py_obj_setattr(target, name, value)
+    py_decref(value)
+    return status
+
+
 def _copy_varargs(args, start: int, nargs: int):
     count: int = nargs - start
     if count < 0:

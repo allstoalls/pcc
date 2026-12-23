@@ -140,9 +140,6 @@ def test_prepared_namespace_method_reuses_its_original_default(static):
     source = '''def factory():
     return []
 class Meta(type):
-    @classmethod
-    def __prepare__(cls, name, bases):
-        return {}
     def __new__(cls, name, bases, namespace):
         return type(name, bases, namespace)
 class Box(metaclass=Meta):
@@ -153,4 +150,6 @@ class Box(metaclass=Meta):
         assert body is not None, symbol
         calls = re.findall(r'\bcall\b[^\n]*@user_method_roots_factory\(', body[0])
         assert len(calls) == 1, (symbol, len(calls))
-    assert method_owner_copies(text)
+        # ``second`` is what the namespace holds as ``first``.
+        assert len(re.findall(r'@user_method_roots_Box_first\(', body[0])) == 0
+        assert len(re.findall(r'\bcall\b[^\n]*@py_obj_subscript\(', body[0])) == 1

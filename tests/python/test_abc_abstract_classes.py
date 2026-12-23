@@ -313,9 +313,66 @@ def test_abcmeta_value_uses_the_runtime_metaclass(source):
     assert not re.search(r"%exc\.NotImplementedError[.\d]* = call", text)
 
 
-def test_abstract_decorator_as_a_value_is_still_unsupported():
-    with pytest.raises(L1CodegenError, match="PCC-PY-ABC-VALUE-UNIMPLEMENTED: abc.abstractmethod"):
-        _generate("from abc import abstractmethod\nprint(abstractmethod)\n")
+ABSTRACT_DECORATOR_AS_A_VALUE = textwrap.dedent("""\
+    import abc
+    from abc import ABC, abstractmethod
+
+    def plain():
+        return 1
+
+    class Marked:
+        pass
+
+    mark = abstractmethod
+    print(mark(plain) is plain, plain.__isabstractmethod__, abc.abstractmethod is mark, mark.__name__)
+    print(mark(Marked).__isabstractmethod__)
+    try:
+        mark(1)
+    except AttributeError:
+        print("refused")
+    try:
+        mark()
+    except TypeError as error:
+        print(error)
+
+    class Shape(ABC):
+        if plain():
+            @abstractmethod
+            def area(self):
+                ...
+
+            @property
+            @mark
+            def side(self):
+                ...
+
+        size = mark(lambda self: 0)
+
+    print(sorted(Shape.__abstractmethods__))
+
+    class Square(Shape):
+        side = 2
+        size = 3
+
+        def area(self):
+            return self.side * self.side
+
+    print(Square().area())
+""")
+
+
+def test_abstract_decorator_is_a_value():
+    text = _generate("from abc import abstractmethod\nprint(abstractmethod)\n")
+    assert "@py_abc_abstractmethod(" in text
+
+
+@pytest.mark.integration
+def test_native_abstract_decorator_as_a_value(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "abstract_value.py"
+    source.write_text(ABSTRACT_DECORATOR_AS_A_VALUE)
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True,
+                              text=True, timeout=30, check=True)
+    assert _run_native(source, pcc_runtime_archive) == (0, expected.stdout, "")
 
 
 ABCMETA_ON_AN_UNTAKEN_BRANCH = textwrap.dedent("""

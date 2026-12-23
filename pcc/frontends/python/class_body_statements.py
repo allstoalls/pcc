@@ -6,7 +6,7 @@ other statements of a class body too -- ``if``/``for``/``while``/``try``/
 ``with``, imports, augmented assignments, ``del`` -- with the class namespace
 as their locals: a name they bind is stored in the namespace (STORE_NAME); a
 name they read is looked up there, then in the enclosing scopes and the
-builtins (LOAD_NAME).
+builtins (LOAD_NAME); a name they delete must be there (DELETE_NAME).
 
 lower_class_body_statements turns each such top-level statement S into a
 class-body function that class_gen keeps hidden, and a statement that calls
@@ -14,13 +14,15 @@ it with the class object once the preceding events have run:
 
 - a name S binds is stored with ``setattr(cls, name, value)`` (an ``except
   ... as`` name is deleted again when the handler finishes, and ``del name``
-  is ``delattr``); a binding target that is not a plain name binds a local of
-  the function first;
+  is ``delattr``, or NameError when the namespace lacks it); a binding target
+  that is not a plain name binds a local of the function first;
 - a read of a name the class body binds is ``cls.__dict__[name]`` while the
-  namespace holds it, and the name's ordinary lookup otherwise;
+  namespace holds it, and the module's or builtin name otherwise, whatever
+  an enclosing function binds;
 - a function S defines is hoisted to a hidden class-body function before S,
   compiled like a split method, and passed to the function, which binds it
-  (through its decorators);
+  (through its decorators); S evaluates its parameter defaults when it runs
+  the ``def``, which makes a function of its own with them each time;
 - nested functions, lambda bodies and comprehension bodies do not see class
   names and are left alone; a lambda's defaults and a comprehension's
   outermost iterable are evaluated in the class scope and rewritten.
@@ -29,18 +31,25 @@ it with the class object once the preceding events have run:
 ``names`` lists what S may bind, which class_gen declares. A class or a walrus
 inside S raise NotImplementedError rather than run wrongly.
 
+A metaclass with a ``__new__`` or ``__prepare__`` of its own receives the
+namespace before there is a class. Only class_gen knows such a class, and it
+compiles the function from namespace_run_body: the stores and deletions act
+on the mapping the function is called with, and a name is read again as the
+source wrote it, for class_gen to look up in that mapping first.
+
 A name the class body declares ``global`` or ``nonlocal`` is not a class
 name: the class scope binds and reads its owner (STORE_GLOBAL/STORE_DEREF),
 while methods, lambda bodies and comprehension bodies keep their ordinary
 lookup, which skips the class scope. A statement that binds such a name runs
-as a function that repeats the declaration and binds the name plainly; so
-does one that reads a ``global`` name when a function encloses the class,
-where class_gen's lookup would find the enclosing binding first. Shapes whose
-class-scope evaluation stays outside that function -- a parameter default or
-nested class header reading such a ``global`` name in a function, a class
-statement binding a declared name, or one statement reading a ``global`` name
-both in the class scope and in a lambda or comprehension body -- raise
-NotImplementedError.
+as a function that repeats the declaration and binds the name plainly. A read
+of a ``global`` name becomes a GLOBAL_READ, and so does one of a class name
+that no earlier statement binds, when a function encloses the class and could
+bind the name too. A statement there that reads a class name an earlier one
+may have bound runs as a function, which asks the namespace. A class statement
+binding a declared name, or a statement in a function that binds a ``global``
+name and reads it in a lambda or comprehension body, raises
+NotImplementedError; so does a nested class header, an annotated assignment
+or a decorated method's default that reads a name which may be bound.
 """
 
 from __future__ import annotations
@@ -77,6 +86,7 @@ from pcc.frontends.python.py_ast import (
     NoneType,
     Nonlocal,
     Pass,
+    Raise,
     StrLit,
     StrType,
     Subscript,
@@ -91,22 +101,28 @@ from pcc.frontends.python.codegen.hoist_analysis import (
     _dataclass_field_value,
 )
 from pcc.frontends.python.codegen.hoist_boxing import (
+    FUNCTION_REDEFINE,
+    GLOBAL_READ,
     _comprehension_parts,
     _is_walrus,
     _rebuild_comprehension,
     collect_scope_bindings,
     scope_declared_names,
 )
-from pcc.frontends.python.method_decorators import hidden_definition_name
+from pcc.frontends.python.method_decorators import hidden_definition_name, public_method_name
 from pcc.frontends.python.private_names import mangle_private_name
 
 
 RUN_FUNCTION = "__pcc_class_run__"
+# Every name the functions made here add to the source's starts so.
+BLOCK_NAME_PREFIX = "__pcc_cb"
 
 # Statements class_gen already runs as class-body events.
-_EVENT_STATEMENTS = (FuncDef, ClassDef, Assign, ExprStmt, Delete, Pass)
+_EVENT_STATEMENTS = (FuncDef, ClassDef, Assign, ExprStmt, Pass)
 # Values that a second evaluation cannot tell from the first.
 _REPEATABLE_VALUES = (Name, IntLit, FloatLit, BoolLit, StrLit, NoneLit)
+_BINDING_STATEMENTS = (Assign, AugAssign, FuncDef, ClassDef, Import, ImportFrom)
+_CONSTANTS = (IntLit, FloatLit, BoolLit, StrLit, NoneLit)
 _SKIP_FIELDS = ("span", "ty", "annotation", "return_ty")
 
 
@@ -161,10 +177,10 @@ def _unsupported(node, what):
 class _Block:
     """The rewriting of one statement S into its function's body."""
 
-    def __init__(self, class_name, index, class_names, span, declared, global_names, in_function):
+    def __init__(self, class_name, index, class_names, span, declared, global_names, unbound):
         self.class_name = class_name
         self.index = index
-        self.prefix = "__pcc_cb" + str(index) + "_"
+        self.prefix = BLOCK_NAME_PREFIX + str(index) + "_"
         self.function = hidden_definition_name(index * 1000, "run")
         self.cls = self.prefix + "cls"
         self.class_names = class_names
@@ -172,12 +188,15 @@ class _Block:
         self.hoisted = []
         self.parameters = []
         self.temporaries = 0
+        # How many loops of S enclose the statement being rewritten.
+        self.loops = 0
         # Names the class declares global or nonlocal; the ones this block
-        # reads or binds, which its function declares in turn.
+        # binds, which its function declares in turn.
         self.declared = declared
         self.global_names = global_names
-        self.in_function = in_function
-        self.read_names = []
+        # Class names the namespace may lack here, which an enclosing
+        # function could bind as well.
+        self.unbound = unbound
         self.bound_names = []
 
     def key(self, name):
@@ -190,6 +209,15 @@ class _Block:
     def namespace(self, span):
         return Attr(span, _dyn(), _name(span, self.cls), "__dict__")
 
+    def holds(self, span, key):
+        return Compare(span, BoolType(name="bool"), "in", key, self.namespace(span))
+
+    def read(self, expr):
+        key = _text(expr.span, self.key(expr.ident))
+        value = Subscript(expr.span, _dyn(), self.namespace(expr.span), key)
+        other = _global_read(expr, False) if expr.ident in self.unbound else expr
+        return IfExpr(expr.span, _dyn(), self.holds(expr.span, key), value, other)
+
     def store(self, span, name, value):
         if name in self.declared:
             _append_once(self.bound_names, name)
@@ -200,27 +228,45 @@ class _Block:
         if name in self.declared:
             _append_once(self.bound_names, name)
             return Delete(span, (_name(span, name),))
-        return ExprStmt(span, _call(span, "delattr", _name(span, self.cls), _text(span, self.key(name))))
+        key = _text(span, self.key(name))
+        delete = ExprStmt(span, _call(span, "delattr", _name(span, self.cls), key))
+        message = _text(span, "name '" + self.key(name) + "' is not defined")
+        missing = Raise(span, _call(span, "NameError", message), None)
+        return If(span, self.holds(span, key), (delete,), (missing,))
 
     def declarations(self, span):
-        """The function's own ``global``/``nonlocal`` for the names it uses.
+        """The function's own ``global``/``nonlocal`` for the names it binds.
 
         A nonlocal name it only reads resolves through the enclosing scopes
         to the same cell without a declaration.
         """
         globals_ = []
         nonlocals = []
-        for name in self.read_names + self.bound_names:
-            if name in self.global_names:
-                _append_once(globals_, name)
-            elif name in self.bound_names:
-                _append_once(nonlocals, name)
+        for name in self.bound_names:
+            _append_once(globals_ if name in self.global_names else nonlocals, name)
         out = []
         if globals_:
             out.append(Global(span, tuple(globals_)))
         if nonlocals:
             out.append(Nonlocal(span, tuple(nonlocals)))
         return tuple(out)
+
+
+class _GlobalReads:
+    """The rewriting of an event whose class-scope reads of ``class_names``
+    come before any statement that binds them."""
+
+    def __init__(self, class_names, global_names):
+        self.class_names = class_names
+        self.global_names = global_names
+
+    def read(self, expr):
+        return _global_read(expr, False)
+
+
+def _global_read(expr, declared):
+    span = expr.span
+    return _call(span, GLOBAL_READ, _text(span, expr.ident), BoolLit(span, BoolType(name="bool"), declared))
 
 
 def _append_once(names, name):
@@ -234,7 +280,7 @@ def _declared_reads(node, names, nested, class_reads, nested_reads):
     ``class_reads`` gets those evaluated in the class scope itself;
     ``nested_reads`` those in a function, lambda, class or comprehension body
     nested in it (an outermost comprehension iterable and a header belong to
-    the class scope).
+    the class scope). ``names`` None stands for every name.
     """
     if node is None or isinstance(node, (str, int, float, bool, bytes)):
         return
@@ -243,7 +289,7 @@ def _declared_reads(node, names, nested, class_reads, nested_reads):
             _declared_reads(item, names, nested, class_reads, nested_reads)
         return
     if isinstance(node, Name):
-        if node.ident in names:
+        if names is None or node.ident in names:
             _append_once(nested_reads if nested else class_reads, node.ident)
         return
     if isinstance(node, Lambda):
@@ -261,6 +307,9 @@ def _declared_reads(node, names, nested, class_reads, nested_reads):
         _declared_reads((node.bases, node.keywords, node.decorators), names, nested, class_reads, nested_reads)
         _declared_reads(node.body, names, True, class_reads, nested_reads)
         return
+    if _is_walrus(node):
+        _declared_reads(node.args[1], names, nested, class_reads, nested_reads)
+        return
     parts = _comprehension_parts(node)
     if parts is not None:
         heads, clauses = parts
@@ -276,30 +325,15 @@ def _declared_reads(node, names, nested, class_reads, nested_reads):
             _declared_reads(_dataclass_field_value(node, field_name, None), names, nested, class_reads, nested_reads)
 
 
-def _check_global_defaults(definition, global_names, in_function):
-    """Parameter defaults run outside the run function, in class_gen's lookup."""
-    if not in_function or not global_names:
-        return
-    class_reads = []
-    nested_reads = []
-    for arg in definition.args:
-        _declared_reads(arg.default, global_names, False, class_reads, nested_reads)
-    if class_reads:
-        _unsupported(definition, "reads a name the class declares global in a parameter default")
-
-
 def _read(block, expr):
     """Rewrite the class-scope reads of ``expr``."""
     if expr is None:
         return None
     if isinstance(expr, Name):
-        if expr.ident in block.declared:
-            _append_once(block.read_names, expr.ident)
+        if expr.ident in block.global_names:
+            return _global_read(expr, True)
         if expr.ident in block.class_names:
-            key = _text(expr.span, block.key(expr.ident))
-            present = Compare(expr.span, BoolType(name="bool"), "in", key, block.namespace(expr.span))
-            value = Subscript(expr.span, _dyn(), block.namespace(expr.span), key)
-            return IfExpr(expr.span, _dyn(), present, value, expr)
+            return block.read(expr)
         return expr
     if isinstance(expr, Lambda):
         params = []
@@ -307,6 +341,8 @@ def _read(block, expr):
             params.append(replace(param, default=_read(block, param.default)))
         return replace(expr, params=tuple(params))
     if _is_walrus(expr):
+        if isinstance(block, _GlobalReads):
+            return replace(expr, args=(expr.args[0], _read(block, expr.args[1])))
         _unsupported(expr, "binds a name with an assignment expression")
     parts = _comprehension_parts(expr)
     if parts is not None:
@@ -372,6 +408,13 @@ def _statements(block, statements):
     return tuple(out)
 
 
+def _loop_statements(block, statements):
+    block.loops += 1
+    out = _statements(block, statements)
+    block.loops -= 1
+    return out
+
+
 def _optional_statements(block, statements):
     return _statements(block, statements) if statements else ()
 
@@ -415,10 +458,16 @@ def _statement(block, statement):
         if others:
             out.insert(0, replace(statement, targets=tuple(others)))
         return tuple(out)
-    if isinstance(statement, (If, While)):
+    if isinstance(statement, If):
         return (replace(
             statement, cond=_read(block, statement.cond),
             body=_statements(block, statement.body),
+            else_body=_optional_statements(block, statement.else_body),
+        ),)
+    if isinstance(statement, While):
+        return (replace(
+            statement, cond=_read(block, statement.cond),
+            body=_loop_statements(block, statement.body),
             else_body=_optional_statements(block, statement.else_body),
         ),)
     if isinstance(statement, For):
@@ -426,7 +475,7 @@ def _statement(block, statement):
         target = _bind(block, statement.target, stores)
         return (replace(
             statement, target=target, iter=_read(block, statement.iter),
-            body=tuple(stores) + _statements(block, statement.body),
+            body=tuple(stores) + _loop_statements(block, statement.body),
             else_body=_optional_statements(block, statement.else_body),
         ),)
     if isinstance(statement, With):
@@ -486,13 +535,32 @@ def _statement(block, statement):
 
 def _definition(block, definition):
     """Hoist a function S defines; S binds it to the name."""
-    _check_global_defaults(definition, block.global_names, block.in_function)
     hidden = hidden_definition_name(block.index * 1000 + len(block.hoisted) + 1, definition.name)
+    span = definition.span
+    none = NoneLit(span, NoneType(name="None"))
+    parameters = []
+    defaults = []
+    redefine = block.loops > 0
+    for arg in definition.args:
+        default = arg.default
+        if default is not None and not isinstance(default, _CONSTANTS):
+            # Only the ``def`` evaluates it; until then None has its place.
+            redefine = True
+            arg = replace(arg, default=none)
+        parameters.append(arg)
+        if arg.name != "":
+            defaults.append(none if default is None else default)
     # Published, in class_gen's source order, before S runs.
-    block.hoisted.append(replace(definition, name=hidden, decorators=(), span=block.span))
+    block.hoisted.append(replace(
+        definition, name=hidden, args=tuple(parameters), decorators=(), span=block.span))
     parameter = block.prefix + "f" + str(len(block.hoisted))
     block.parameters.append(parameter)
-    value = _name(definition.span, parameter)
+    value = _name(span, parameter)
+    if redefine:
+        elements = []
+        for default in defaults:
+            elements.append(_read(block, default))
+        value = _call(span, FUNCTION_REDEFINE, value, TupleExpr(span, _dyn(), tuple(elements)))
     index = len(definition.decorators) - 1
     while index >= 0:
         value = Call(definition.span, _dyn(), _read(block, definition.decorators[index]), (value,))
@@ -519,42 +587,102 @@ def _class_gen_event(statement) -> bool:
     unpack; a subscript or attribute target (``table[key] = value``) or a
     dynamic unpack runs through a function like a compound statement.
     class_gen evaluates the value once for each target, so ``a = b = f()``
-    does too: both names must get the one result.
+    does too: both names must get the one result. It binds the names of an
+    unpack one after the other, so ``a, b = b, a`` is another.
     """
     if isinstance(statement, Assign):
         if len(statement.targets) > 1 and not isinstance(statement.value, _REPEATABLE_VALUES):
             return False
         for target in statement.targets:
-            if not isinstance(target, Name) and not _static_unpack(target, statement.value):
+            if isinstance(target, Name):
+                continue
+            if not _static_unpack(target, statement.value):
+                return False
+            read = []
+            _declared_reads(statement.value, set(collect_scope_bindings((statement,))), False, read, [])
+            if read:
                 return False
         return True
     return isinstance(statement, _EVENT_STATEMENTS)
 
 
-def _event_needs_function(statement, declared, global_names, in_function):
-    """Whether a class_gen event binds a declared name or reads a global one."""
+def _class_scope_part(statement):
+    """What a class_gen event evaluates in the class scope itself."""
+    if isinstance(statement, FuncDef):
+        defaults = []
+        for arg in statement.args:
+            defaults.append(arg.default)
+        return (statement.decorators, tuple(defaults))
+    if isinstance(statement, ClassDef):
+        return (statement.bases, statement.keywords, statement.decorators)
+    if isinstance(statement, Assign):
+        return statement.value
+    return statement
+
+
+def _event_reads(statement, names) -> list:
+    """The ``names`` a class_gen event reads in the class scope."""
+    class_reads = []
+    if names:
+        _declared_reads(_class_scope_part(statement), names, False, class_reads, [])
+    return class_reads
+
+
+def _event_needs_function(statement, declared, uncertain):
+    """Whether a class_gen event binds a declared name, or reads one of the
+    names that are ``uncertain`` to be in the namespace yet."""
     for name in collect_scope_bindings((statement,)):
         if name in declared:
             if isinstance(statement, ClassDef):
                 _unsupported(statement, "binds a name the class declares global or nonlocal")
             return True
-    if isinstance(statement, FuncDef):
-        _check_global_defaults(statement, global_names, in_function)
-    if not in_function or not global_names:
+    if not _event_reads(statement, uncertain):
         return False
-    class_reads = []
-    nested_reads = []
+    if (isinstance(statement, ClassDef)
+            or isinstance(statement, Assign) and statement.annotation is not None
+            or isinstance(statement, FuncDef) and statement.name != public_method_name(statement.name)):
+        # class_gen needs a nested class, an annotation, or the hidden name
+        # of a decorated function, which the class must not hold.
+        _unsupported(statement, "reads a name that only the running program knows "
+                     "whether the class or an enclosing function binds")
+    return True
+
+
+def _with_global_reads(statement, class_names, global_names):
+    """The event with its class-scope reads of these names made global ones."""
+    reader = _GlobalReads(class_names, global_names)
     if isinstance(statement, FuncDef):
-        _declared_reads(statement.decorators, global_names, False, class_reads, nested_reads)
-    elif isinstance(statement, ClassDef):
-        heads = (statement.bases, statement.keywords, statement.decorators)
-        _declared_reads(heads, global_names, False, class_reads, nested_reads)
-        if class_reads:
-            _unsupported(statement, "reads a name the class declares global in a class header")
-        return False
-    else:
-        _declared_reads(statement, global_names, False, class_reads, nested_reads)
-    return len(class_reads) > 0
+        args = []
+        for arg in statement.args:
+            args.append(replace(arg, default=_read(reader, arg.default)))
+        return replace(statement, args=tuple(args))
+    if isinstance(statement, ClassDef):
+        return replace(
+            statement, bases=_read_value(reader, statement.bases),
+            keywords=_read_value(reader, statement.keywords),
+        )
+    if isinstance(statement, Assign):
+        return replace(statement, value=_read(reader, statement.value))
+    return _rewrite_fields(reader, statement)
+
+
+def _unbound_names(statement, names) -> None:
+    """Collect the names ``statement`` can delete, an ``except`` name too."""
+    if isinstance(statement, Delete):
+        for target in statement.targets:
+            if isinstance(target, Name):
+                names.add(target.ident)
+        return
+    if not isinstance(statement, (If, While, For, With, Try)):
+        return
+    for field_name in ("body", "else_body", "finally_body"):
+        for inner in _dataclass_field_value(statement, field_name, ()):
+            _unbound_names(inner, names)
+    for handler in _dataclass_field_value(statement, "handlers", ()):
+        if handler.name:
+            names.add(handler.name)
+        for inner in handler.body:
+            _unbound_names(inner, names)
 
 
 def _record_self_target(target, names):
@@ -630,16 +758,35 @@ def lower_class_body_statements(class_name, body, in_function):
             class_names.add(name)
     out = []
     index = 0
+    # The class names each statement finds bound, and those it may find.
+    bound_names = set()
+    possible_names = set()
     for statement in statements:
         if declared and isinstance(statement, (Global, Nonlocal)):
             continue
-        if _class_gen_event(statement) and (
-                not declared
-                or not _event_needs_function(statement, declared, global_names, in_function)):
-            out.append(statement)
-            continue
+        unbound = class_names - bound_names if in_function else set()
+        before = set(possible_names)
+        deleted = set()
+        _unbound_names(statement, deleted)
+        bound_names -= deleted
+        written = []
+        stored = collect_scope_bindings((statement,), None, written)
+        possible_names.update(stored)
+        if isinstance(statement, _BINDING_STATEMENTS) and not (
+                isinstance(statement, Assign) and not statement.has_value):
+            bound_names.update(stored)
+        if _class_gen_event(statement):
+            unseen = unbound - before
+            # An assignment expression binds its name in the statement itself.
+            for name, _ty in written:
+                unseen.discard(name)
+            if _event_reads(statement, unseen.union(global_names)):
+                statement = _with_global_reads(statement, unseen, global_names)
+            if not _event_needs_function(statement, declared, unbound & before):
+                out.append(statement)
+                continue
         index += 1
-        block = _Block(class_name, index, class_names, statement.span, declared, global_names, in_function)
+        block = _Block(class_name, index, class_names, statement.span, declared, global_names, unbound)
         rewritten = _statement(block, statement)
         span = statement.span
         head = block.declarations(span)
@@ -649,9 +796,9 @@ def lower_class_body_statements(class_name, body, in_function):
                 nested_reads = []
                 _declared_reads(rewritten, global_names, False, class_reads, nested_reads)
                 for name in nested_reads:
-                    if name in block.read_names or name in block.bound_names:
-                        _unsupported(statement, "reads a name the class declares global "
-                                     "in both the class scope and a nested scope")
+                    if name in block.bound_names:
+                        _unsupported(statement, "binds a name the class declares global "
+                                     "and reads it in a nested scope")
             rewritten = head + rewritten
         dyn = _dyn()
         args = [Arg(block.cls, dyn, None, "pos")]
@@ -672,3 +819,98 @@ def lower_class_body_statements(class_name, body, in_function):
             call_args.append(_name(span, hidden.name))
         out.append(ExprStmt(span, Call(span, dyn, _name(span, RUN_FUNCTION), tuple(call_args))))
     return tuple(out)
+
+
+def class_scope_reads(statements) -> tuple:
+    """Every name ``statements`` of a class body read in the class scope."""
+    class_reads = []
+    _declared_reads(statements, None, False, class_reads, [])
+    return tuple(class_reads)
+
+
+def is_run_function(definition) -> bool:
+    """Whether lower_class_body_statements made this function."""
+    return (len(definition.args) > 0 and definition.args[0].name.startswith(BLOCK_NAME_PREFIX)
+            and definition.args[0].name.endswith("_cls"))
+
+
+def run_function_declared_names(definition) -> tuple:
+    """The names a run function declares global or nonlocal, which are not
+    names of the class."""
+    names = []
+    for statement in definition.body:
+        if isinstance(statement, (Global, Nonlocal)):
+            names.extend(statement.names)
+    return tuple(names)
+
+
+def namespace_run_body(definition):
+    """The run function for a mapping that takes the place of its class.
+
+    Undoes what _Block writes for a class: ``setattr(cls, key, value)`` is
+    ``cls[key] = value``, a guarded ``delattr(cls, key)`` is ``del cls[key]``,
+    whatever that raises being the NameError, ``cls.__dict__`` is ``cls``,
+    another ``cls.name`` is ``cls["name"]``, and a guarded read is the name
+    itself.
+    """
+    owner = definition.args[0].name
+    body = _on_namespace_value(owner, definition.body)
+    return replace(definition, body=body)
+
+
+def _is_owner(node, owner) -> bool:
+    return isinstance(node, Name) and node.ident == owner
+
+
+def _asks_owner(condition, owner) -> bool:
+    """Whether it is the ``key in cls.__dict__`` of _Block.holds."""
+    return (isinstance(condition, Compare) and condition.op == "in"
+            and _is_owner_attribute(condition.rhs, owner) and condition.rhs.name == "__dict__")
+
+
+def _is_owner_attribute(node, owner) -> bool:
+    return isinstance(node, Attr) and _is_owner(node.obj, owner)
+
+
+def _on_namespace(owner, node):
+    if isinstance(node, ExprStmt) and isinstance(node.expr, Call) and node.expr.args:
+        call = node.expr
+        if isinstance(call.func, Name) and _is_owner(call.args[0], owner):
+            item = Subscript(node.span, _dyn(), call.args[0], call.args[1])
+            return Assign(node.span, (item,), _on_namespace_value(owner, call.args[2]))
+    if isinstance(node, (If, IfExpr)) and _asks_owner(node.cond, owner):
+        if isinstance(node, IfExpr):
+            return node.else_e
+        item = Subscript(node.span, _dyn(), _name(node.span, owner), node.cond.lhs)
+        missing = Raise(node.span, node.else_body[0].exc, NoneLit(node.span, NoneType(name="None")))
+        handler = ExceptHandler(None, None, (missing,), node.span)
+        return Try(node.span, (Delete(node.span, (item,)),), (handler,), (), ())
+    if _is_owner_attribute(node, owner):
+        if node.name == "__dict__":
+            return node.obj
+        return Subscript(node.span, node.ty, node.obj, _text(node.span, node.name))
+    changes = {}
+    for field_name in _dataclass_field_names(node):
+        if field_name in _SKIP_FIELDS:
+            continue
+        value = _dataclass_field_value(node, field_name, None)
+        rewritten = _on_namespace_value(owner, value)
+        if rewritten is not value:
+            changes[field_name] = rewritten
+    if not changes:
+        return node
+    return replace(node, **changes)
+
+
+def _on_namespace_value(owner, value):
+    if isinstance(value, tuple):
+        items = []
+        changed = False
+        for item in value:
+            rewritten = _on_namespace_value(owner, item)
+            changed = changed or rewritten is not item
+            items.append(rewritten)
+        return tuple(items) if changed else value
+    if value is None or not _dataclass_field_names(value):
+        return value
+    return _on_namespace(owner, value)

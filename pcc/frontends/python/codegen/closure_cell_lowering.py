@@ -10,6 +10,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     BoolLit,
     Call,
+    DynType,
     Name,
     StrLit,
 )
@@ -17,13 +18,57 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
     CELL_UNBOUND,
+    FUNCTION_REDEFINE,
+    GLOBAL_READ,
     cell_capture_key,
 )
+
+
+def _emit_global_read(host, expr):
+    """The name an enclosing function's binding hides, in an owning root."""
+    ident = expr.args[0].value
+    missing = object()
+    env = host.env
+    saved = env.pop(ident, missing)
+    context = getattr(host, "_class_namespace_context", None)
+    if expr.args[1].value:
+        host._class_namespace_context = None
+    elif context is not None:
+        # A class namespace that is a mapping is still asked first.
+        outer = dict(context[3])
+        outer.pop(ident, None)
+        host._class_namespace_context = context[:3] + (outer,) + context[4:]
+    sink = host._slot_call_result_sink(expr)
+    previous = host._current_try_err_block()
+    saved_cleanup = host._cpy_operand_cleanup_block
+    try:
+        root = host._emit_slot_call_operand(Name(expr.span, DynType(name="dyn"), ident), "global.read")
+        if sink is None:
+            value = host._take_slot_call_root(root)
+            host._note_owned_object_value(value)
+            return value
+        target = previous if previous is not None else host._ensure_fn_err_exit()
+        host._try_err_block = host._slot_call_cleanup_block((root,), target)
+        host._cpy_operand_cleanup_block = host._try_err_block
+        host._slot_call_check_status(host._emit_root_slot_move(sink, root), "global read", expr.span)
+        host._slot_call_note_published(sink)
+        host._release_slot_call_roots((root,))
+        return host.builder.load(sink, name=host._fresh("global.read.current"))
+    finally:
+        host._try_err_block = previous
+        host._cpy_operand_cleanup_block = saved_cleanup
+        host._class_namespace_context = context
+        if saved is not missing:
+            env[ident] = saved
 
 
 def emit_closure_cell_expr(host, expr):
     if not isinstance(expr, Call) or not isinstance(expr.func, Name):
         return None
+    if expr.func.ident == FUNCTION_REDEFINE:
+        return host._emit_owned_operand_runtime_call(expr, "py_func_redefine", 2)
+    if expr.func.ident == GLOBAL_READ:
+        return _emit_global_read(host, expr)
     capture = expr.func.ident == CELL_CAPTURE
     if capture:
         if len(expr.args) != 2 or expr.kwargs or not isinstance(expr.args[1], StrLit):

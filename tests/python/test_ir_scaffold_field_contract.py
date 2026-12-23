@@ -202,7 +202,7 @@ def test_classgen_helper_parameters_have_only_proven_callers():
     }
     expected_helper_calls = {
         "_classgen_annotation_is_object_param": 2,
-        "_classgen_attr_name_ptr": 2,
+        "_classgen_attr_name_ptr": 1,
         "_classgen_bind_method_arg": 3,
         "_classgen_current_name_load": 7,
         "_classgen_current_param_ref_text": 1,

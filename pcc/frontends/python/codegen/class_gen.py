@@ -109,7 +109,6 @@ from pcc.frontends.python.py_ast import (
     ClassType,
     ComplexType,
     Compare,
-    Delete,
     DictType,
     DictExpr,
     DynType,
@@ -151,7 +150,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
-from pcc.frontends.python.class_body_statements import run_call_parts
+from pcc.frontends.python.class_body_statements import is_run_function, namespace_run_body, run_call_parts
 from pcc.frontends.python.dataclass_bodies import IMPORTED_CLASS, TYPES_ATTRIBUTE, UNKNOWN
 from pcc.frontends.python.method_decorators import (
     implicit_classmethod,
@@ -178,6 +177,13 @@ from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_m
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.module_name_lowering import module_symbol_suffix
+from pcc.frontends.python.codegen.namespace_class_lowering import (
+    bound_namespace_names,
+    emit_namespace_class,
+    enter_run_function_scope,
+    leave_namespace_scope,
+    statement_calls_metaclass,
+)
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.self_module_contracts import L1_CODEGEN_HOST_ATTR_CONTRACT, PY_AST_FIELD_ORDER_CONTRACT, module_for_class_symbol_contract, module_has_contract
@@ -196,7 +202,6 @@ _AMBIGUOUS_METACLASS_RETURN = "__pcc_ambiguous_metaclass_return__"
 _NATIVE_DEFAULT_FUNC_SENTINEL = "__pcc_native_default_func_ref__"
 _NATIVE_DEFAULT_GLOBAL_SENTINEL = "__pcc_native_default_global_ref__"
 _DATACLASS_FACTORY_DEFAULT_SENTINEL = "__pcc_dataclass_factory_default__"
-_DATACLASS_PREPARED_DEFAULTS_OWNER = "<dataclass-defaults-owner>"
 
 
 def _dataclass_factory_attribute(field_name: str) -> str:
@@ -2306,6 +2311,11 @@ class ClassInfo:
         self.protocol_members: list[str] = []
         self.runtime_decorators: tuple[Expr, ...] = ()
         self.metaclass_name: Optional[str] = None
+        # Whether the class statement gives its metaclass the namespace and
+        # binds what that call returns (namespace_class_lowering), and the
+        # names its body binds there. ``class_cell_var`` then holds a cell.
+        self.calls_metaclass = False
+        self.namespace_names: tuple = ()
         self.slots_only = False
         self.struct_sequence = False
         self.dataclass_frozen = False
@@ -2816,28 +2826,18 @@ class ClassLowering:
         return False
 
     def _runtime_metaclass_value(self, cd: ClassDef, info: ClassInfo):
-        """Metaclass operands without a local class declaration.
+        """The expression of a metaclass that is ABCMeta, or None.
 
-        An imported ABCMeta can also arrive via an ordinary variable. Use
-        its current value, not an import alias frozen at compile time. Any
-        expression other than a name, such as an attribute of a module, has
-        only a value too.
+        Use its current value, not the import alias: a statement can rebind
+        the name. A class statement with any other metaclass this module
+        does not declare calls it (namespace_class_lowering).
         """
         if info.metaclass_name is not None:
             return None
         expr = self._class_metaclass_expr(cd)
         if expr is None:
             return None
-        if self._abc_marker(expr) == "abc.ABCMeta" or not _is_ast_node(expr, Name):
-            return expr
-        if expr.ident in self.module_value_names() or expr.ident in self.parent.env:
-            return expr
-        for statement in self.parent.ast_module.body:
-            if _is_ast_node(statement, FuncDef) and statement.name == expr.ident:
-                raise ClassLoweringError(
-                    "class " + cd.name + " has the function " + expr.ident + " as its metaclass; "
-                    "only a class is supported")
-        return None
+        return expr if self._abc_marker(expr) == "abc.ABCMeta" else None
 
     def _class_may_be_abc_managed(self, cd: ClassDef, info: ClassInfo) -> bool:
         """Whether the class statement must run the runtime abc hook.
@@ -2898,21 +2898,6 @@ class ClassLowering:
             name=self._fresh("init_subclass.status"),
         )
         self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
-
-    def _class_body_outgrows_namespace(self, cd: ClassDef) -> bool:
-        """Whether the class body binds names that
-        _emit_prepared_namespace_statements leaves to the finished class."""
-        for statement in cd.body:
-            if _is_ast_node(statement, Assign):
-                if statement.has_value and (
-                        len(statement.targets) != 1 or not _is_ast_node(statement.targets[0], Name)):
-                    return True
-            elif not (_is_ast_node(statement, FuncDef) or _is_ast_node(statement, Delete)
-                        or _is_ast_node(statement, Pass)
-                        or _classgen_factory_capture_statement(statement) is not None
-                        or (_is_ast_node(statement, ExprStmt) and _is_ast_node(statement.expr, StrLit))):
-                return True
-        return False
 
     def _emit_class_set_names(self, cd: ClassDef, class_root, abort_flag) -> None:
         """Call ``__set_name__`` of each value the class body bound.
@@ -3252,7 +3237,9 @@ class ClassLowering:
                 body=cd.body,
                 source_name=cd.source_name,
             )
-        if cd.keywords and any(
+        metaclass_name = self._resolve_metaclass_name_for_class(cd)
+        calls_metaclass = statement_calls_metaclass(self, cd, metaclass_name)
+        if not calls_metaclass and any(
             not self._class_keyword_is_noop(cd, k) for k, _ in cd.keywords
         ):
             raise NotImplementedError(
@@ -3335,7 +3322,10 @@ class ClassLowering:
                             and _is_ast_node(statement.value, BoolLit)
                             and statement.value.value):
                         info.struct_sequence = True
-        info.metaclass_name = self._resolve_metaclass_name_for_class(cd)
+        info.metaclass_name = metaclass_name
+        info.calls_metaclass = calls_metaclass
+        if calls_metaclass:
+            info.namespace_names = bound_namespace_names(cd.body)
         info.dataclass_frozen = bool(dataclass_options.get("frozen", False))
         info.dataclass_init_args = self._dataclass_init_args.get(cd.name)
         info.dataclass_spec = self._dataclass_specs.get(cd.name, "")
@@ -3359,7 +3349,7 @@ class ClassLowering:
         # explicit metaclass. Keep the conservative union, even when the
         # expression could not be resolved to a known metaclass name.
         for keyword, _value in cd.keywords:
-            if keyword == "metaclass":
+            if keyword in ("metaclass", "**"):
                 self._metaclass_declarations.add(cd.name)
                 break
 
@@ -4368,37 +4358,8 @@ class ClassLowering:
     def _class_keyword_is_noop(self, cd: ClassDef, key: str) -> bool:
         if key == "metaclass":
             return True
-        if self._class_keyword_supported_by_metaclass(cd, key):
-            return True
         if key in ("total", "closed", "extra_items"):
             return self._class_has_base_named(cd, ("TypedDict",))
-        return False
-
-    def _class_keyword_supported_by_metaclass(
-        self,
-        cd: ClassDef,
-        key: str,
-    ) -> bool:
-        metaclass_name = self._resolve_metaclass_name_for_class(cd)
-        if metaclass_name is None:
-            return False
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
-            return False
-        for method_name in ("__prepare__", "__new__"):
-            if method_name not in meta_info.methods:
-                continue
-            fd = self._find_method_def(metaclass_name, method_name)
-            if fd is not None and self._func_accepts_keyword(fd, key):
-                return True
-        return False
-
-    def _func_accepts_keyword(self, fd: FuncDef, key: str) -> bool:
-        for arg in fd.args:
-            if arg.kind == "**kwargs":
-                return True
-            if arg.name == key and arg.kind != "pos_only":
-                return True
         return False
 
     def _class_global_name(self, cname: str) -> str:
@@ -4552,13 +4513,6 @@ class ClassLowering:
                                     chained_name.ident,
                                     final_value,
                                 )
-                continue
-            if _is_ast_node(stmt, Delete):
-                for target in stmt.targets:
-                    if _is_ast_node(target, Name):
-                        info.class_attrs.pop(target.ident, None)
-                        info.class_attr_values.pop(target.ident, None)
-                        self._remove_class_attr_initializers(info, target.ident)
                 continue
             if _is_ast_node(stmt, FuncDef):
                 self._declare_method(cd, stmt, info)
@@ -5024,18 +4978,6 @@ class ClassLowering:
             gv.initializer = ir.Constant(_PTR, None)
         info.class_attrs[attr_name] = (gv, DynType(name="dyn"))
 
-    def _remove_class_attr_initializers(
-        self,
-        info: ClassInfo,
-        attr_name: str,
-    ) -> None:
-        attr_name = self.mangle_private_attr_name(info, attr_name)
-        kept: list[tuple[str, Expr]] = []
-        for name, expr in info.class_attr_initializers:
-            if name != attr_name:
-                kept.append((name, expr))
-        info.class_attr_initializers = kept
-
     def _is_walrus_sentinel(self, expr: Expr) -> bool:
         return (
             _is_ast_node(expr, Call)
@@ -5056,6 +4998,9 @@ class ClassLowering:
         return []
 
     def _declare_slots(self, info: ClassInfo, value_expr: Expr) -> None:
+        if info.calls_metaclass:
+            # type.__new__ reads them from the namespace it gets.
+            return
         slot_names = _slot_names_from_expr(value_expr)
         if slot_names is None:
             raise NotImplementedError(
@@ -5430,6 +5375,10 @@ class ClassLowering:
         if len(getattr(fn, "blocks", ())) > 0:
             return
         parent = self.parent
+        namespace_scope = None
+        on_namespace = info.calls_metaclass and is_run_function(fd)
+        if on_namespace:
+            fd = namespace_run_body(fd)
         # Coarse method-owner attribution only. Do not use the per-statement
         # debug route as a timing oracle or read clocks on the normal off path.
         timed = str(os.environ.get("PCC_PY_FRONTEND_WORKER_TIMING", "") or "").strip().lower() in (
@@ -5862,6 +5811,8 @@ class ClassLowering:
             parent._emit_application_safepoint()
             emit_parameter_contract_checks(parent, fd, contract_checks)
             contract_checks = None
+            if on_namespace:
+                namespace_scope = enter_run_function_scope(self, cd, info, fd)
             if timed:
                 boundness_end = time.monotonic()
                 if detail:
@@ -6014,6 +5965,8 @@ class ClassLowering:
             parent.current_func_def = saved_fd
             parent._current_entry_block = saved_entry_block
             parent._current_global_names = saved_global_names
+            if namespace_scope is not None:
+                leave_namespace_scope(self, namespace_scope)
             parent.env = saved_env
             parent.env_class_hint = saved_env_class_hint
             parent.env_class_object_hint = saved_env_class_object_hint
@@ -6802,6 +6755,9 @@ class ClassLowering:
             self._emit_metaclass_conflict_typeerror(cd)
             self._release_class_decorators(decorators)
             return None
+        if info.calls_metaclass:
+            cls_ptr = emit_namespace_class(self, cd, info)
+            return self._emit_class_statement_result(cd, info, cls_ptr, decorators, publish_global)
         builder = self.parent.builder
         runtime = self.parent.runtime
         class_error_target = self.parent._current_try_err_block()
@@ -6973,12 +6929,7 @@ class ClassLowering:
         else:
             bases_ptr = self._load_bases_array(cd.name, base_values)
 
-        # 4. Create the class object. For class-header keyword arguments,
-        # call the known metaclass hooks instead of dropping the keywords.
-        # This keeps the focused pcc1 path aligned with CPython's
-        # ``__prepare__(..., **kwargs)`` / ``__new__(..., **kwargs)``
-        # propagation while leaving keyword-free static class lowering on
-        # the historical fast path.
+        # 4. Create the class object.
         bases_arg = bases_ptr
         if bases_arg.type != _PTR:
             bases_arg = builder.bitcast(bases_arg, _PTR, name=self._fresh(".bases.i8p"))
@@ -6987,24 +6938,7 @@ class ClassLowering:
             field_arg = builder.bitcast(
                 field_arg, _PTR, name=self._fresh(".fnames.i8p")
             )
-        prepared_attr_objects: dict[str, ir.Value] = {}
-        prepared_method_objects: dict[str, ir.Value] = {}
-        annotation_targets_prepared = False
-        prepared = self._maybe_emit_metaclass_prepared_namespace_constructor(cd, info, prepared_method_objects)
-        if prepared is not None:
-            cls_ptr, prepared_attr_objects = prepared
-            annotation_targets_prepared = True
-        else:
-            cls_ptr = self._maybe_emit_metaclass_dynamic_constructor(cd, info)
-            if cls_ptr is None:
-                cls_ptr = self._maybe_emit_metaclass_keyword_constructor(cd, info)
-        fresh_builtin_class = cls_ptr is None
-        if cls_ptr is not None and info.runtime_slot_names is not None:
-            raise L1CodegenError(
-                "__slots__ on class " + info.name
-                + " whose metaclass builds it when its class statement runs"
-            )
-        if cls_ptr is None and info.dynamic_layout and info.runtime_slot_names is not None:
+        if info.dynamic_layout and info.runtime_slot_names is not None:
             # Its slots follow the layout the bases supply; a layout
             # conflict raises CPython's TypeError.
             slot_names = info.runtime_slot_names
@@ -7021,7 +6955,7 @@ class ClassLowering:
                 name=self._fresh(f"class.{cd.name}"),
             )
             self.parent._emit_post_call_err_check(cd.span)
-        elif cls_ptr is None and info.dynamic_layout:
+        elif info.dynamic_layout:
             # The bases supply the instance layout their compiled methods
             # index; a layout conflict raises CPython's TypeError.
             cls_ptr = builder.call(
@@ -7030,7 +6964,7 @@ class ClassLowering:
                 name=self._fresh(f"class.{cd.name}"),
             )
             self.parent._emit_post_call_err_check(cd.span)
-        elif cls_ptr is None:
+        else:
             cls_ptr = builder.call(
                 runtime["py_class_new"],
                 [
@@ -7044,7 +6978,7 @@ class ClassLowering:
             )
         if info.dynamic_layout:
             # Leave the base roots (LIFO) before the class body roots the
-            # new class, whichever constructor made it.
+            # new class.
             self.parent._release_rooted_pcc_lifetimes(tuple(base_lifetimes))
             self.parent._try_err_block = saved_base_try
             self.parent._cpy_operand_cleanup_block = saved_base_cpy
@@ -7058,7 +6992,7 @@ class ClassLowering:
         )
         class_body_cleanup = self.parent._try_err_block
         class_abort_flag = None
-        if fresh_builtin_class and not getattr(info, "metaclass_name", None) and self._class_metaclass_expr(cd) is None:
+        if not getattr(info, "metaclass_name", None) and self._class_metaclass_expr(cd) is None:
             # The builtin constructor made this object for this definition.
             # Its namespace has a separate owner even though classes remain
             # immortal. Drop that owner only while the class cannot escape.
@@ -7081,10 +7015,7 @@ class ClassLowering:
         # The constructor's NEW owner must be rooted before metaclass or
         # header metadata can allocate or report an exception.
         self.parent._cpy_operand_cleanup_block = class_body_cleanup
-        if fresh_builtin_class:
-            # A class its metaclass's __new__ returned has its own already,
-            # which is not that metaclass when __new__ called type(...).
-            self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
+        self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
         if info.slots_only:
             builder.call(runtime["py_class_mark_slots_only"], [cls_ptr])
         if info.valueclass:
@@ -7128,24 +7059,22 @@ class ClassLowering:
         saved_abort_context = getattr(self.parent, "_class_definition_abort_context", None)
         self.parent._class_definition_abort_context = (info, class_abort_flag)
         namespace_bindings = {}
-        namespace_root = None
         self.parent._class_namespace_context = None
-        if not annotation_targets_prepared:
-            namespace_root = self.parent._new_slot_call_root("class.definition.namespace")
-            namespace_cleanup = self.parent._slot_call_cleanup_block(
-                (namespace_root,), class_body_cleanup,
-            )
-            self.parent._try_err_block = namespace_cleanup
-            self.parent._cpy_operand_cleanup_block = namespace_cleanup
-            self.parent._slot_call_runtime_call(
-                "py_class_getattr", (class_body_root,), result_slot=namespace_root,
-                suffix_args=(self._cname_ptr("__dict__"),), span=cd.span,
-            )
-            self.parent._guard_cpy_value_not_null(self.parent.builder.load(namespace_root))
-            self.parent._class_namespace_context = (
-                self.parent.current_function, namespace_root,
-                namespace_bindings, dict(self.parent.env),
-            )
+        namespace_root = self.parent._new_slot_call_root("class.definition.namespace")
+        namespace_cleanup = self.parent._slot_call_cleanup_block(
+            (namespace_root,), class_body_cleanup,
+        )
+        self.parent._try_err_block = namespace_cleanup
+        self.parent._cpy_operand_cleanup_block = namespace_cleanup
+        self.parent._slot_call_runtime_call(
+            "py_class_getattr", (class_body_root,), result_slot=namespace_root,
+            suffix_args=(self._cname_ptr("__dict__"),), span=cd.span,
+        )
+        self.parent._guard_cpy_value_not_null(self.parent.builder.load(namespace_root))
+        self.parent._class_namespace_context = (
+            self.parent.current_function, namespace_root,
+            namespace_bindings, dict(self.parent.env),
+        )
 
         # Execute attribute initializers and method definitions in source order.
         # A method's signature owns its evaluated default objects from this point.
@@ -7165,10 +7094,8 @@ class ClassLowering:
         for attr_name in (tuple(info.class_attr_values) + tuple(info.methods)
                           + tuple(class_body_names.values()) + tuple(published_names)):
             saved_class_attr_env[attr_name] = self.parent.env.get(attr_name, missing_env)
-        # Each ordinary lexical method value remains in an authoritative
-        # owner. Prepared constructor values retain their external pin/owner
-        # until their individual publication copies them into a local root.
-        namespace_methods = {name: (None, value) for name, value in prepared_method_objects.items()}
+        # The root that owns each method's lexical value.
+        namespace_methods = {}
         class_body_lifetimes = []
         events = []
         event_index = 0
@@ -7237,8 +7164,7 @@ class ClassLowering:
         try:
             for _line, _index, event_kind, attr_name, value_expr in events:
                 if event_kind == "annotation":
-                    if not annotation_targets_prepared:
-                        self.parent._emit_assign(value_expr)
+                    self.parent._emit_assign(value_expr)
                     continue
                 if event_kind == "statement":
                     self.parent._emit_stmts((value_expr,))
@@ -7256,21 +7182,14 @@ class ClassLowering:
                         namespace_bindings[attr_name] = (declaration, attr_name)
                     continue
                 if event_kind == "factory":
-                    if prepared_method_objects:
-                        continue
                     capture_root, owns_capture = self._emit_dataclass_factory_capture(value_expr)
                     class_body_lifetimes.append(("factory", capture_root, owns_capture))
-                    continue
-                if event_kind == "attr" and attr_name == "__doc__" and not fresh_builtin_class:
-                    # The body already supplied documentation in the
-                    # metaclass namespace. __new__ may replace/delete it or
-                    # return a different class; preserve that actual result.
                     continue
                 if event_kind in ("method", "property_setter", "property_deleter"):
                     if event_kind == "method":
                         method_root = self._emit_class_method_publication(
                             cd, info, class_body_root, attr_name, info.methods[attr_name],
-                            value_expr, namespace_methods, prepared_method_objects,
+                            value_expr, namespace_methods,
                         )
                     else:
                         accessor_kind = "setter" if event_kind == "property_setter" else "deleter"
@@ -7285,7 +7204,7 @@ class ClassLowering:
                         self.parent._try_err_block = self.parent._slot_call_cleanup_block((method_root,), target)
                         self.parent._cpy_operand_cleanup_block = self.parent._try_err_block
                         class_body_lifetimes.append(("method", method_root, True))
-                        namespace_methods[attr_name] = (method_root, None)
+                        namespace_methods[attr_name] = method_root
                         self.parent.env[attr_name] = (method_root, _PTR, DynType(name="dyn"))
                         # A split method's undecorated function is never stored
                         # in the namespace: the class body reads it from its root.
@@ -7295,7 +7214,7 @@ class ClassLowering:
                         )
                         namespace_bindings[attr_name] = (method_root, namespace_key)
                     continue
-                self._emit_class_attribute_initializer(info, cls_ptr, attr_name, value_expr, prepared_attr_objects, class_body_root)
+                self._emit_class_attribute_initializer(info, cls_ptr, attr_name, value_expr, class_body_root)
                 namespace_bindings[attr_name] = (self.parent.env[attr_name][0], attr_name)
                 original_name = class_body_names.get(attr_name)
                 if original_name is not None and original_name != attr_name:
@@ -7303,17 +7222,7 @@ class ClassLowering:
                     namespace_bindings[original_name] = (self.parent.env[original_name][0], attr_name)
             if info.dataclass_init_args is not None:
                 defaults_target = self.parent._current_try_err_block()
-                prepared_defaults = prepared_method_objects.get(_DATACLASS_PREPARED_DEFAULTS_OWNER)
-                if prepared_defaults is not None:
-                    defaults = self.parent._new_slot_call_root("dataclass.prepared.defaults")
-                    self.parent._try_err_block = self.parent._slot_call_cleanup_block((defaults,), defaults_target)
-                    self.parent._cpy_operand_cleanup_block = self.parent._try_err_block
-                    borrowed = self.parent._alloca_in_entry(_PTR, name=self._fresh("dataclass.prepared.owner"), init_null=True)
-                    self.parent.builder.store(prepared_defaults, borrowed)
-                    self.parent._slot_call_copy_source(defaults, borrowed, borrowed=True, span=cd.span)
-                else:
-                    initializer = namespace_methods.get("__init__", (None, None))[0]
-                    defaults = self._emit_dataclass_defaults_root(cd, info, initializer)
+                defaults = self._emit_dataclass_defaults_root(cd, info, namespace_methods.get("__init__"))
                 self.parent._try_err_block = self.parent._slot_call_cleanup_block((defaults,), defaults_target)
                 self.parent._cpy_operand_cleanup_block = self.parent._try_err_block
                 status = self.parent.builder.call(
@@ -7327,9 +7236,6 @@ class ClassLowering:
                 self.parent._try_err_block = defaults_target
                 self.parent._cpy_operand_cleanup_block = defaults_target
         finally:
-            for method_name, method_obj in prepared_method_objects.items():
-                if method_name == _DATACLASS_PREPARED_DEFAULTS_OWNER:
-                    self.parent.builder.call(runtime["py_func_release_default_snapshot"], [method_obj])
             # Factory captures and methods can interleave. Their lexical
             # module frames must unwind in actual reverse registration order.
             for lifetime_kind, lifetime_root, owns_lifetime in reversed(class_body_lifetimes):
@@ -7346,8 +7252,7 @@ class ClassLowering:
             self.parent._class_namespace_context = saved_namespace_context
             self.parent._class_body_scope = saved_class_body_scope
             self.parent._class_definition_abort_context = saved_abort_context
-            if namespace_root is not None:
-                self.parent._release_slot_call_roots((namespace_root,))
+            self.parent._release_slot_call_roots((namespace_root,))
             self.parent._try_err_block = class_body_cleanup
             self.parent._cpy_operand_cleanup_block = saved_class_body_cpy
             for attr_name, old_env in saved_class_attr_env.items():
@@ -7382,12 +7287,8 @@ class ClassLowering:
                 name=self._fresh("structseq.class.current"))
             builder.call(seal, [current_class])
             self.parent._emit_post_call_err_check()
-        if fresh_builtin_class:
-            self._emit_class_set_names(cd, class_body_root, class_abort_flag)
-        if fresh_builtin_class or prepared is None or self._class_body_outgrows_namespace(cd):
-            # The type.__new__ a metaclass's own __new__ called ran both
-            # hooks, on a class without what the statement still adds here.
-            self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
+        self._emit_class_set_names(cd, class_body_root, class_abort_flag)
+        self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
         self._emit_class_abc_init(cd, info, class_body_root)
         self._emit_class_metaclass_init(cd, info, class_body_root, class_abort_flag)
         if info.dynamic_layout:
@@ -7396,13 +7297,18 @@ class ClassLowering:
             self._emit_class_cell_fill(cd, info, cls_ptr)
         self.parent._leave_container_temp_root(class_body_root)
         self.parent._try_err_block = class_error_target
+        return self._emit_class_statement_result(cd, info, cls_ptr, decorators, publish_global)
+
+    def _emit_class_statement_result(self, cd: ClassDef, info: ClassInfo, cls_ptr, decorators, publish_global):
+        """Decorate the class a statement made, a NEW owner, and bind it."""
+        builder = self.parent.builder
         if info.dataclass_frozen and not info.valueclass:
             fields = " "
             for field_name, flags in dataclass_spec_fields(info.dataclass_spec):
                 if "v" not in flags and "x" not in flags:
                     fields += _mangle_private_name(cd.name, field_name) + " "
             status = builder.call(
-                runtime["py_class_freeze_fields"],
+                self.parent.runtime["py_class_freeze_fields"],
                 [cls_ptr, self.parent._pooled_cstr_ptr(fields, ".class.frozen.fields")],
                 name=self._fresh("class.freeze"),
             )
@@ -7441,13 +7347,12 @@ class ClassLowering:
         )
         return finished
 
-    def _emit_class_method_publication(self, cd, info, class_root, mname, mfunc, method_def, namespace_methods, prepared_method_objects):
+    def _emit_class_method_publication(self, cd, info, class_root, mname, mfunc, method_def, namespace_methods):
         """Publish a method while its class and managed values have owners.
 
         A returned slot owns the class-body lexical value until the caller's
         reverse-order cleanup. Native callback addresses remain suffix args;
-        they never enter managed roots. Prepared values retain their existing
-        external pinned-owner contract until copied into this local owner.
+        they never enter managed roots.
         """
         parent = self.parent
         builder = parent.builder
@@ -7513,18 +7418,14 @@ class ClassLowering:
                     span=method_def.span,
                 )
             if alias:
-                source_root, prepared_value = namespace_methods[alias_name]
-                if source_root is not None and alias_accessor:
+                source_root = namespace_methods[alias_name]
+                if alias_accessor:
                     parent._slot_call_runtime_call(
                         "py_obj_getattr", (source_root,), result_slot=output,
                         suffix_args=(self._cname_ptr(alias_accessor),), span=method_def.span,
                     )
-                elif source_root is not None:
-                    parent._slot_call_copy_source(output, source_root, span=method_def.span)
                 else:
-                    borrowed = parent._alloca_in_entry(_PTR, name=self._fresh("method.prepared.alias"), init_null=True)
-                    builder.store(prepared_value, borrowed)
-                    parent._slot_call_copy_source(output, borrowed, borrowed=True, span=method_def.span)
+                    parent._slot_call_copy_source(output, source_root, span=method_def.span)
             elif method_kind == "instance":
                 if mname != method_def.name:
                     parent._slot_call_runtime_call(
@@ -7532,10 +7433,6 @@ class ClassLowering:
                         suffix_args=(self._cname_ptr(self.mangle_private_attr_name(info, method_def.name)),),
                         span=method_def.span,
                     )
-                elif mname in prepared_method_objects:
-                    borrowed = parent._alloca_in_entry(_PTR, name=self._fresh("method.prepared"), init_null=True)
-                    builder.store(prepared_method_objects[mname], borrowed)
-                    parent._slot_call_copy_source(output, borrowed, borrowed=True, span=method_def.span)
                 else:
                     value = self._emit_method_pyfunc_object(cd, mname, mfunc, method_def, mname_ptr, "method")
                     parent._publish_slot_call_owned(output, value, label="class method")
@@ -7544,14 +7441,8 @@ class ClassLowering:
                 function = parent._new_slot_call_root("class.method.descriptor.function")
                 parent._try_err_block = parent._slot_call_cleanup_block((function,), output_cleanup)
                 parent._cpy_operand_cleanup_block = parent._try_err_block
-                prepared_value = prepared_method_objects.get(mname)
-                if prepared_value is not None:
-                    borrowed = parent._alloca_in_entry(_PTR, name=self._fresh("method.prepared.function"), init_null=True)
-                    builder.store(prepared_value, borrowed)
-                    parent._slot_call_copy_source(function, borrowed, borrowed=True, span=method_def.span)
-                else:
-                    value = self._emit_method_pyfunc_object(cd, mname, mfunc, method_def, mname_ptr, descriptor_kind)
-                    parent._publish_slot_call_owned(function, value, label="class descriptor function")
+                value = self._emit_method_pyfunc_object(cd, mname, mfunc, method_def, mname_ptr, descriptor_kind)
+                parent._publish_slot_call_owned(function, value, label="class descriptor function")
                 if closure:
                     parent._slot_call_runtime_call(
                         "py_class_add_method", (class_root, function),
@@ -7585,19 +7476,6 @@ class ClassLowering:
         finally:
             parent._try_err_block = previous
             parent._cpy_operand_cleanup_block = saved_cpy
-
-    def _prepared_dataclass_defaults_cleanup(self, method_objects, target):
-        owner = method_objects.get(_DATACLASS_PREPARED_DEFAULTS_OWNER)
-        if owner is None:
-            return target
-        parent = self.parent
-        saved = parent.builder._block
-        cleanup = parent.current_function.append_basic_block(self._fresh("dataclass.prepared.owner.unwind"))
-        parent.builder.position_at_end(cleanup)
-        parent.builder.call(parent.runtime["py_func_release_default_snapshot"], [owner])
-        parent.builder.branch(target)
-        parent.builder.position_at_end(saved)
-        return cleanup
 
     def _emit_dataclass_defaults_root(self, cd, info, initializer_root=None):
         """Own a fresh declaration tuple independently of callable metadata.
@@ -7649,6 +7527,10 @@ class ClassLowering:
         finally:
             parent._try_err_block = previous
             parent._cpy_operand_cleanup_block = saved_cpy
+
+    def factory_capture(self, statement):
+        """The call that captures a dataclass field's factory, or None."""
+        return _classgen_factory_capture_statement(statement)
 
     def _emit_dataclass_factory_capture(self, capture):
         factory_expr = capture.args[1]
@@ -7901,11 +7783,12 @@ class ClassLowering:
             parent._cpy_operand_cleanup_block = saved_cpy
 
     def _emit_class_body_run(self, span, run_name, hidden_names, namespace_bindings, class_root) -> None:
-        """Call a compound statement's function with the class being created.
+        """Call a compound statement's function with the class being created,
+        or with the namespace its metaclass will get.
 
         class_body_statements made the statement a hidden static function
-        that stores its bindings into the class; its hidden definitions are
-        passed after the class. The call's result (None) is discarded.
+        that stores its bindings into that argument; its hidden definitions
+        follow. The call's result (None) is discarded.
         """
         parent = self.parent
         previous = parent._current_try_err_block()
@@ -7929,24 +7812,21 @@ class ClassLowering:
             parent._try_err_block = previous
             parent._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_class_attribute_initializer(self, info, cls_ptr, attr_name, value_expr, prepared_attr_objects, class_root):
-        if attr_name not in prepared_attr_objects and self.uses_live_class_attribute(info, attr_name, value_expr.ty):
+    def _emit_class_attribute_initializer(self, info, cls_ptr, attr_name, value_expr, class_root):
+        if self.uses_live_class_attribute(info, attr_name, value_expr.ty):
             self._emit_live_class_attribute_initializer(info, class_root, attr_name, value_expr)
             return
         builder = self.parent.builder
         runtime = self.parent.runtime
         gv, _attr_ty = info.class_attrs[attr_name]
-        if attr_name in prepared_attr_objects:
-            obj = prepared_attr_objects[attr_name]
-        else:
-            raw = self.parent._emit_expr(value_expr)
-            obj = marshal.marshal_to_object(
-                builder,
-                self.parent.module,
-                runtime,
-                raw,
-                value_expr.ty,
-            )
+        raw = self.parent._emit_expr(value_expr)
+        obj = marshal.marshal_to_object(
+            builder,
+            self.parent.module,
+            runtime,
+            raw,
+            value_expr.ty,
+        )
         builder.store(obj, gv)
         builder.call(
             runtime["py_class_bind_body_attr"],
@@ -8023,6 +7903,9 @@ class ClassLowering:
         Accessor decorators create a fresh descriptor from the preceding
         property's exact callable fields. Earlier aliases retain that earlier
         descriptor; later body expressions observe the replacement.
+
+        ``namespace_methods`` has the root of that property by its name.
+        Without a ``class_root`` the caller publishes the descriptor.
         """
         parent = self.parent
         previous = parent._current_try_err_block()
@@ -8044,7 +7927,7 @@ class ClassLowering:
                             and _is_ast_node(decorator.obj, Name)):
                         source_name = decorator.obj.ident
                         break
-                source_root, prepared_value = namespace_methods[source_name]
+                source_root = namespace_methods.get(source_name)
                 if source_root is None:
                     raise L1CodegenError("property accessor replacement requires a lexical property owner")
                 for role, field in (("getter", "fget"), ("setter", "fset"), ("deleter", "fdel")):
@@ -8073,12 +7956,13 @@ class ClassLowering:
                 result_slot=named_roots["descriptor"], span=accessor_def.span,
             )
             parent._guard_cpy_value_not_null(parent.builder.load(named_roots["descriptor"]))
-            status = parent._slot_call_runtime_call(
-                "py_class_setattr_raw", (class_root, named_roots["descriptor"]),
-                suffix_args=(self._cname_ptr(prop_name),), argument_order=(0, 2, 1),
-                span=accessor_def.span,
-            )
-            parent._slot_call_check_status(status, "property namespace publication", accessor_def.span)
+            if class_root is not None:
+                status = parent._slot_call_runtime_call(
+                    "py_class_setattr_raw", (class_root, named_roots["descriptor"]),
+                    suffix_args=(self._cname_ptr(prop_name),), argument_order=(0, 2, 1),
+                    span=accessor_def.span,
+                )
+                parent._slot_call_check_status(status, "property namespace publication", accessor_def.span)
             parent._release_slot_call_roots(tuple(roots[1:]))
             return named_roots["descriptor"]
         finally:
@@ -8309,17 +8193,6 @@ class ClassLowering:
             enclosing_capture_names=sources,
         )
 
-    def _class_header_kwargs(
-        self,
-        cd: ClassDef,
-    ) -> tuple[tuple[str, Expr], ...]:
-        out: list[tuple[str, Expr]] = []
-        for key, value in cd.keywords:
-            if key == "metaclass":
-                continue
-            out.append((key, value))
-        return tuple(out)
-
     def _class_source_qualname(self, cd: ClassDef) -> str:
         """CPython's __qualname__: a hoisted function-local class keeps its
         ``outer.<locals>.Name`` path, recorded when it was hoisted."""
@@ -8342,806 +8215,10 @@ class ClassLowering:
             elems=tuple(cd.bases),
         )
 
-    def _class_namespace_expr(self, cd: ClassDef, info: ClassInfo) -> DictExpr:
-        pairs: list[tuple[Expr, Expr]] = []
-        for attr_name, value_expr in info.class_attr_values.items():
-            pairs.append(
-                (
-                    StrLit(span=cd.span, ty=StrType(name="str"), value=attr_name),
-                    value_expr,
-                )
-            )
-        return DictExpr(
-            span=cd.span,
-            ty=DictType(
-                name="dict",
-                key=StrType(name="str"),
-                value=DynType(name="dyn"),
-            ),
-            pairs=tuple(pairs),
-        )
-
     def _class_metaclass_expr(self, cd: ClassDef) -> Optional[Expr]:
         for key, value in cd.keywords:
             if key == "metaclass":
                 return value
-        return None
-
-    def _class_metaclass_expr_needs_runtime_eval(self, cd: ClassDef) -> bool:
-        expr = self._class_metaclass_expr(cd)
-        if expr is None:
-            return False
-        if _is_ast_node(expr, Name):
-            return False
-        if _is_ast_node(expr, Attr):
-            # A class read from a module; anything else has only a value.
-            return self._resolve_metaclass_expr_name(cd, expr) is None
-        return True
-
-    def _prepare_namespace_class_name(
-        self,
-        meta_info: ClassInfo,
-        before_cd: ClassDef,
-    ) -> Optional[str]:
-        fd = self._find_method_def(meta_info.name, "__prepare__")
-        if fd is None:
-            return None
-        for stmt in fd.body:
-            if not _is_ast_node(stmt, Return):
-                continue
-            value = stmt.value
-            ns_name = self._resolve_namespace_class_from_call_expr(value, before_cd)
-            if ns_name is not None:
-                return ns_name
-        return None
-
-    def _resolve_namespace_class_from_call_expr(
-        self,
-        value: Optional[Expr],
-        before_cd: ClassDef,
-    ) -> Optional[str]:
-        if not (_is_ast_node(value, Call) and _is_ast_node(value.func, Name)):
-            return None
-        ns_name = value.func.ident
-        ns_info = self.classes.get(ns_name)
-        if ns_info is not None and "__setitem__" in ns_info.methods:
-            return ns_name
-        alias_name = self._resolve_module_class_alias_before(ns_name, before_cd)
-        if alias_name is not None:
-            ns_info = self.classes.get(alias_name)
-            if ns_info is not None and "__setitem__" in ns_info.methods:
-                return alias_name
-        return self._resolve_function_returning_namespace_class_name_before(
-            ns_name,
-            before_cd,
-        )
-
-    def _merge_namespace_return_names(
-        self,
-        lhs: Optional[str],
-        rhs: Optional[str],
-    ) -> Optional[str]:
-        if lhs is None:
-            return rhs
-        if rhs is None:
-            return lhs
-        if lhs == rhs:
-            return lhs
-        return ""
-
-    def _resolve_function_returning_namespace_class_name_before(
-        self,
-        func_name: str,
-        before_cd: ClassDef,
-    ) -> Optional[str]:
-        for stmt in self.parent.ast_module.body:
-            if stmt is before_cd:
-                break
-            if not _is_ast_node(stmt, FuncDef) or stmt.name != func_name:
-                continue
-            selected: Optional[str] = None
-            local_names: dict[str, str] = {}
-            for body_stmt in stmt.body:
-                if _is_ast_node(body_stmt, Assign) and len(body_stmt.targets) == 1:
-                    target = body_stmt.targets[0]
-                    if _is_ast_node(target, Name):
-                        ns_name = self._resolve_namespace_class_from_call_expr(
-                            body_stmt.value,
-                            before_cd,
-                        )
-                        if ns_name is None:
-                            local_names.pop(target.ident, None)
-                        else:
-                            local_names[target.ident] = ns_name
-                    continue
-                if not _is_ast_node(body_stmt, Return):
-                    continue
-                if _is_ast_node(body_stmt.value, Name):
-                    ns_name = local_names.get(body_stmt.value.ident)
-                else:
-                    ns_name = self._resolve_namespace_class_from_call_expr(
-                        body_stmt.value,
-                        before_cd,
-                    )
-                if ns_name is None:
-                    return None
-                selected = self._merge_namespace_return_names(selected, ns_name)
-                if selected == "":
-                    return None
-            return selected
-        return None
-
-    def _emit_object_tuple_from_objects(
-        self,
-        values: tuple[ir.Value, ...],
-        name: str,
-    ) -> ir.Value:
-        tup = self.parent.builder.call(
-            self.parent.runtime["py_tuple_new"],
-            [ir.Constant(_I64, len(values))],
-            name=self._fresh(name),
-        )
-        i = 0
-        while i < len(values):
-            self.parent.builder.call(
-                self.parent.runtime["py_tuple_set_item"],
-                [tup, ir.Constant(_I64, i), values[i]],
-            )
-            i += 1
-        return tup
-
-    def _emit_namespace_setitem(
-        self,
-        ns_obj: ir.Value,
-        ns_info: Optional[ClassInfo],
-        key: str,
-        value_obj: ir.Value,
-    ) -> None:
-        key_obj = self.parent._emit_str_literal(key)
-        if ns_info is not None and "__setitem__" in ns_info.methods:
-            self.parent._call_user(
-                ns_info.methods["__setitem__"],
-                [ns_obj, key_obj, value_obj],
-                self._fresh(f"namespace.setitem.{key}.ret"),
-                None,
-            )
-            return
-        status = self.parent.builder.call(
-            self.parent.runtime["py_obj_setitem"],
-            [ns_obj, key_obj, value_obj],
-            name=self._fresh(f"namespace.setitem.{key}"),
-        )
-        builder = self.parent.builder
-        failed = builder.icmp_signed(
-            "<",
-            status,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"namespace.setitem.{key}.failed"),
-        )
-        fallback_bb = self.parent.current_function.append_basic_block(
-            name=self._fresh(f"namespace.setitem.{key}.fallback"),
-        )
-        ok_bb = self.parent.current_function.append_basic_block(
-            name=self._fresh(f"namespace.setitem.{key}.ok"),
-        )
-        builder.cbranch(failed, fallback_bb, ok_bb)
-
-        builder.position_at_end(fallback_bb)
-        err_flag = builder.call(
-            self.parent.runtime["py_err_occurred"],
-            [],
-            name=self._fresh(f"namespace.setitem.{key}.err"),
-        )
-        has_err = builder.icmp_signed(
-            "!=",
-            err_flag,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"namespace.setitem.{key}.has_err"),
-        )
-        propagate_bb = self.parent.current_function.append_basic_block(
-            name=self._fresh(f"namespace.setitem.{key}.propagate"),
-        )
-        call_bb = self.parent.current_function.append_basic_block(
-            name=self._fresh(f"namespace.setitem.{key}.call_dunder"),
-        )
-        builder.cbranch(has_err, propagate_bb, call_bb)
-
-        builder.position_at_end(propagate_bb)
-        err_target = self.parent._current_try_err_block()
-        if err_target is None:
-            err_target = self.parent._ensure_fn_err_exit()
-        builder.branch(err_target)
-
-        builder.position_at_end(call_bb)
-        setitem_name = _classgen_attr_name_ptr(self.parent, "__setitem__")
-        method = builder.call(
-            self.parent.runtime["py_obj_getattr"],
-            [ns_obj, setitem_name],
-            name=self._fresh(f"namespace.setitem.{key}.method"),
-        )
-        self.parent._emit_attribute_error_if_null(method, "__setitem__", None)
-        args = self._emit_object_tuple_from_objects(
-            (key_obj, value_obj),
-            self._fresh(f"namespace.setitem.{key}.args"),
-        )
-        none_obj = self.parent._emit_none_literal()
-        builder.call(
-            self.parent.runtime["py_obj_call"],
-            [method, args, none_obj],
-            name=self._fresh(f"namespace.setitem.{key}.call"),
-        )
-        self.parent._emit_post_call_err_check(None)
-        if not self.parent._builder_block_is_terminated():
-            builder.branch(ok_bb)
-        builder.position_at_end(ok_bb)
-
-    def _emit_namespace_delitem(
-        self,
-        ns_obj: ir.Value,
-        ns_info: Optional[ClassInfo],
-        key: str,
-        span,
-    ) -> None:
-        key_obj = self.parent._emit_str_literal(key)
-        if ns_info is not None and "__delitem__" in ns_info.methods:
-            self.parent._call_user(
-                ns_info.methods["__delitem__"],
-                [ns_obj, key_obj],
-                self._fresh(f"namespace.delitem.{key}.ret"),
-                None,
-            )
-            return
-        status = self.parent.builder.call(
-            self.parent.runtime["py_obj_delitem"],
-            [ns_obj, key_obj],
-            name=self._fresh(f"namespace.delitem.{key}"),
-        )
-        builder = self.parent.builder
-        failed = builder.icmp_signed(
-            "<",
-            status,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"namespace.delitem.{key}.failed"),
-        )
-        err_bb = self.parent.current_function.append_basic_block(
-            name=self._fresh(f"namespace.delitem.{key}.err"),
-        )
-        ok_bb = self.parent.current_function.append_basic_block(
-            name=self._fresh(f"namespace.delitem.{key}.ok"),
-        )
-        builder.cbranch(failed, err_bb, ok_bb)
-        builder.position_at_end(err_bb)
-        cur_exc = builder.call(
-            self.parent.runtime["py_current_exception"],
-            [],
-            name=self._fresh(f"namespace.delitem.{key}.exc"),
-        )
-        self.parent._emit_exception_frame(cur_exc, span)
-        err_target = self.parent._current_try_err_block()
-        if err_target is None:
-            err_target = self.parent._ensure_fn_err_exit()
-        builder.branch(err_target)
-        builder.position_at_end(ok_bb)
-
-    def _emit_namespace_load_name_probe(
-        self,
-        ns_obj: ir.Value,
-        ns_info: Optional[ClassInfo],
-        name: str,
-        span,
-    ) -> None:
-        builder = self.parent.builder
-        if ns_info is not None and "__getitem__" in ns_info.methods:
-            key_obj = self.parent._emit_str_literal(name)
-            builder.call(
-                ns_info.methods["__getitem__"],
-                [ns_obj, key_obj],
-                name=self._fresh(f"namespace.loadname.{name}.ret"),
-            )
-        elif ns_info is None:
-            key_obj = self.parent._emit_str_literal(name)
-            builder.call(
-                self.parent.runtime["py_obj_getitem"],
-                [ns_obj, key_obj],
-                name=self._fresh(f"namespace.loadname.{name}.ret"),
-            )
-        else:
-            return
-        fn = self.parent.current_function
-        err_flag = builder.call(
-            self.parent.runtime["py_err_occurred"],
-            [],
-            name=self._fresh(f"namespace.loadname.{name}.err"),
-        )
-        has_err = builder.icmp_signed(
-            "!=",
-            err_flag,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"namespace.loadname.{name}.has_err"),
-        )
-        err_bb = fn.append_basic_block(
-            name=self._fresh(f"namespace.loadname.{name}.errbb"),
-        )
-        ok_bb = fn.append_basic_block(
-            name=self._fresh(f"namespace.loadname.{name}.ok"),
-        )
-        builder.cbranch(has_err, err_bb, ok_bb)
-
-        builder.position_at_end(err_bb)
-        cur_exc = builder.call(
-            self.parent.runtime["py_current_exception"],
-            [],
-            name=self._fresh(f"namespace.loadname.{name}.exc"),
-        )
-        key_cls = builder.call(
-            self.parent.runtime["py_exc_builtin_class"],
-            [ir.Constant(_I64, 4)],
-            name=self._fresh(f"namespace.loadname.{name}.key_cls"),
-        )
-        matches = builder.call(
-            self.parent.runtime["py_exc_matches"],
-            [cur_exc, key_cls],
-            name=self._fresh(f"namespace.loadname.{name}.is_key"),
-        )
-        is_key = builder.icmp_signed(
-            "!=",
-            matches,
-            ir.Constant(_I64, 0),
-            name=self._fresh(f"namespace.loadname.{name}.is_key_i1"),
-        )
-        clear_bb = fn.append_basic_block(
-            name=self._fresh(f"namespace.loadname.{name}.clear"),
-        )
-        propagate_bb = fn.append_basic_block(
-            name=self._fresh(f"namespace.loadname.{name}.propagate"),
-        )
-        builder.cbranch(is_key, clear_bb, propagate_bb)
-
-        builder.position_at_end(clear_bb)
-        builder.call(self.parent.runtime["py_clear_exception"], [])
-        builder.branch(ok_bb)
-
-        builder.position_at_end(propagate_bb)
-        self.parent._emit_exception_frame(cur_exc, span)
-        err_target = self.parent._current_try_err_block()
-        if err_target is None:
-            err_target = self.parent._ensure_fn_err_exit()
-        builder.branch(err_target)
-
-        builder.position_at_end(ok_bb)
-
-    def _emit_namespace_expr_object(self, expr: Expr) -> ir.Value:
-        raw = self.parent._emit_expr_with_native_callable_values(expr)
-        return marshal.marshal_to_object(
-            self.parent.builder,
-            self.parent.module,
-            self.parent.runtime,
-            raw,
-            expr.ty,
-        )
-
-    def _emit_namespace_method_object(
-        self,
-        cd: ClassDef,
-        fd: FuncDef,
-        info: ClassInfo,
-    ) -> Optional[ir.Value]:
-        method_fn = info.methods.get(fd.name)
-        if method_fn is None:
-            return None
-        runtime_args = tuple(a for a in fd.args if a.name != "")
-        body_adapter = self.parent._emit_native_func_adapter(
-            cd.name + "_" + fd.name + "_namespace",
-            method_fn,
-            runtime_args,
-            (),
-            fd.return_ty,
-        )
-        adapter = (
-            self.parent._emit_async_native_func_value_adapter(
-                cd.name + "_" + fd.name + "_namespace",
-                body_adapter,
-            )
-            if fd.is_async
-            else body_adapter
-        )
-        return self.parent._emit_rooted_native_callable(
-            adapter, runtime_args, (), self.parent._attr_name_ptr(_source_name(fd)),
-            self._class_source_qualname(cd) + "." + _source_name(fd), fd, "namespace.method",
-        )
-
-    def _emit_prepared_namespace_body_writes(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-        ns_obj: ir.Value,
-        ns_info: Optional[ClassInfo],
-        method_objects: dict[str, ir.Value],
-        namespace_root,
-    ) -> dict[str, ir.Value]:
-        precomputed: dict[str, ir.Value] = {}
-        self._emit_namespace_load_name_probe(
-            ns_obj,
-            ns_info,
-            "__name__",
-            cd.span,
-        )
-        module_name = "__main__"
-        if self.parent._skip_program_main and self.parent.ast_module.name:
-            module_name = self.parent.ast_module.name
-        self._emit_namespace_setitem(
-            ns_obj,
-            ns_info,
-            "__module__",
-            self.parent._emit_str_literal(module_name),
-        )
-        self._emit_namespace_setitem(
-            ns_obj,
-            ns_info,
-            "__qualname__",
-            self.parent._emit_str_literal(self._class_source_qualname(cd)),
-        )
-        first_lineno = info.firstlineno
-        first_lineno_expr = IntLit(
-            span=cd.span,
-            ty=IntType(name="int"),
-            value=int(first_lineno),
-        )
-        self._emit_namespace_setitem(
-            ns_obj,
-            ns_info,
-            "__firstlineno__",
-            self._emit_namespace_expr_object(first_lineno_expr),
-        )
-        missing_env = object()
-        saved_env = {}
-        for name in tuple(info.class_attrs) + tuple(info.methods):
-            saved_env[name] = self.parent.env.get(name, missing_env)
-        for statement in cd.body:
-            capture = _classgen_factory_capture_statement(statement)
-            if capture is not None:
-                name = capture.args[0].value
-                saved_env[name] = self.parent.env.get(name, missing_env)
-        factory_captures = []
-        previous_error_target = self.parent._current_try_err_block()
-        previous_namespace = getattr(self.parent, "_class_namespace_context", None)
-        self.parent._class_namespace_context = (
-            self.parent.current_function, namespace_root, {}, dict(self.parent.env), True,
-        )
-        try:
-            factory_captures = self._emit_prepared_namespace_statements(cd, info, ns_obj, ns_info, precomputed, method_objects)
-            if info.dataclass_init_args is not None and not info.dataclass_generated_init:
-                # Prepared constructors already transport method owners
-                # across __new__. Keep one explicit NEW tuple owner
-                # beside them until the class can own its declarations. Never
-                # expose this implementation value to the user namespace.
-                defaults = self._emit_dataclass_defaults_root(cd, info)
-                method_objects[_DATACLASS_PREPARED_DEFAULTS_OWNER] = self.parent._take_slot_call_root(defaults)
-        finally:
-            self.parent._class_namespace_context = previous_namespace
-            for capture_root, owns_capture in reversed(factory_captures):
-                value = self.parent.builder.call(self.parent.runtime["pcc_gc_load_ptr"], [ir.Constant(_PTR, None), capture_root], name=self._fresh("namespace.factory.current"))
-                self.parent._leave_container_temp_root(capture_root)
-                if owns_capture:
-                    self.parent._gc_release(value)
-            self.parent._try_err_block = previous_error_target
-            for method_name, method_obj in method_objects.items():
-                if method_name == _DATACLASS_PREPARED_DEFAULTS_OWNER:
-                    continue
-                target = self.parent._current_try_err_block()
-                if target is None:
-                    target = self.parent._ensure_fn_err_exit()
-                self.parent._try_err_block = self.parent._make_cpy_operand_cleanup_block(
-                    (), (), target, "namespace.method.after_factory.unwind",
-                    pinned_pcc=((method_obj, False),),
-                )
-            self.parent._try_err_block = self._prepared_dataclass_defaults_cleanup(
-                method_objects, self.parent._current_try_err_block(),
-            )
-            for name, old_env in saved_env.items():
-                if old_env is missing_env:
-                    self.parent.env.pop(name, None)
-                else:
-                    self.parent.env[name] = old_env
-        if "__static_attributes__" not in precomputed:
-            self._emit_namespace_setitem(
-                ns_obj, ns_info, "__static_attributes__", self.parent._emit_empty_tuple("namespace.static.attrs"),
-            )
-        return precomputed
-
-    def _emit_prepared_namespace_statements(self, cd, info, ns_obj, ns_info, precomputed, method_objects):
-        factory_captures = []
-        for statement_index, stmt in enumerate(cd.body):
-            if (statement_index == 0 and _is_ast_node(stmt, ExprStmt)
-                    and _is_ast_node(stmt.expr, StrLit)):
-                value_obj = self._emit_namespace_expr_object(stmt.expr)
-                self._emit_namespace_setitem(ns_obj, ns_info, "__doc__", value_obj)
-                precomputed["__doc__"] = value_obj
-                if "__doc__" in info.class_attrs:
-                    global_var = info.class_attrs["__doc__"][0]
-                    self.parent.builder.store(value_obj, global_var)
-                    self.parent.env["__doc__"] = (global_var, _PTR, stmt.expr.ty)
-                    self.parent._class_namespace_context[2]["__doc__"] = (global_var, "__doc__")
-                continue
-            capture = _classgen_factory_capture_statement(stmt)
-            if capture is not None:
-                factory_captures.append(self._emit_dataclass_factory_capture(capture))
-                continue
-            if _is_ast_node(stmt, Assign) and len(stmt.targets) == 1:
-                if not stmt.has_value:
-                    self.parent._emit_assign(stmt)
-                    continue
-                target = stmt.targets[0]
-                if _is_ast_node(target, Name):
-                    # LOAD_NAME consumes the actual mapping result. A probe
-                    # followed by a cached value loses __getitem__/__missing__
-                    # substitutions and can retain a value deleted by a hook.
-                    value_obj = self._emit_namespace_expr_object(stmt.value)
-                    self._emit_namespace_setitem(
-                        ns_obj,
-                        ns_info,
-                        target.ident,
-                        value_obj,
-                    )
-                    precomputed[target.ident] = value_obj
-                    attr_name = self.mangle_private_attr_name(info, target.ident)
-                    if attr_name in info.class_attrs:
-                        global_var = info.class_attrs[attr_name][0]
-                        self.parent.builder.store(value_obj, global_var)
-                        self.parent.env[target.ident] = (global_var, _PTR, stmt.value.ty)
-                        self.parent._class_namespace_context[2][target.ident] = (global_var, target.ident)
-                    continue
-            if _is_ast_node(stmt, Delete):
-                for target in stmt.targets:
-                    if _is_ast_node(target, Name):
-                        self._emit_namespace_delitem(
-                            ns_obj,
-                            ns_info,
-                            target.ident,
-                            stmt.span,
-                        )
-                        precomputed.pop(target.ident, None)
-                continue
-            if _is_ast_node(stmt, FuncDef):
-                method_obj = self._emit_namespace_method_object(cd, stmt, info)
-                if method_obj is not None:
-                    method_error_target = self.parent._current_try_err_block()
-                    if method_error_target is None:
-                        method_error_target = self.parent._ensure_fn_err_exit()
-                    self.parent._try_err_block = self.parent._make_cpy_operand_cleanup_block(
-                        (), (), method_error_target, "namespace.method.pin.unwind",
-                        pinned_pcc=((method_obj, False),),
-                    )
-                    method_objects[stmt.name] = method_obj
-                    slot = self.parent._alloca_in_entry(_PTR, name=self._fresh("namespace.method.local"), init_null=True)
-                    self.parent.builder.store(method_obj, slot)
-                    self.parent.env[stmt.name] = (slot, _PTR, DynType(name="dyn"))
-                    self.parent._class_namespace_context[2][stmt.name] = (slot, stmt.name)
-                    self._emit_namespace_setitem(
-                        ns_obj,
-                        ns_info,
-                        stmt.name,
-                        method_obj,
-                    )
-        return factory_captures
-
-    def _maybe_emit_metaclass_prepared_namespace_constructor(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-        method_objects: dict[str, ir.Value],
-    ) -> Optional[tuple[ir.Value, dict[str, ir.Value]]]:
-        """Run the class body into the namespace that the class is built from,
-        or None when its metaclass here has neither ``__prepare__`` nor ``__new__``."""
-        if self._class_header_kwargs(cd):
-            return None
-        metaclass_name = info.metaclass_name
-        if metaclass_name is None:
-            return None
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None or not ("__new__" in meta_info.methods or "__prepare__" in meta_info.methods):
-            return None
-        ns_info = None
-        if "__prepare__" in meta_info.methods:
-            ns_info = self.classes.get(self._prepare_namespace_class_name(meta_info, cd))
-        if ns_info is None and self._class_metaclass_expr_needs_runtime_eval(cd):
-            return None
-        return self._emit_prepared_namespace_constructor(cd, info, meta_info, ns_info, method_objects)
-
-    def _emit_prepared_namespace_constructor(self, cd, info, meta_info, ns_info, method_objects):
-        parent = self.parent
-        previous = parent._current_try_err_block()
-        target = previous if previous is not None else parent._ensure_fn_err_exit()
-        saved_cpy = parent._cpy_operand_cleanup_block
-        # Register outputs before the hook runs; __prepare__ publishes its
-        # NEW owner at the return instruction, before argument cleanup.
-        result_root = parent._new_slot_call_root("namespace.class.result")
-        namespace_root = parent._new_slot_call_root("class.definition.namespace.prepared")
-        cleanup = parent._slot_call_cleanup_block((result_root, namespace_root), target)
-        parent._try_err_block = cleanup
-        parent._cpy_operand_cleanup_block = cleanup
-        meta_cls_ptr = self._load_class_object(meta_info, f".meta.{meta_info.name}")
-        name_expr = self._class_name_expr(cd)
-        bases_expr = self._class_bases_tuple_expr(cd)
-        try:
-            if "__prepare__" in meta_info.methods:
-                parent._emit_direct_method_call(
-                    meta_info.methods["__prepare__"], meta_cls_ptr, meta_info,
-                    "__prepare__", (name_expr, bases_expr), kwargs=(),
-                    result_slot=namespace_root,
-                )
-                parent._guard_cpy_value_not_null(parent.builder.load(namespace_root))
-                parent._slot_call_check_status(
-                    parent.builder.call(
-                        parent.runtime["py_class_check_prepared_namespace"],
-                        [meta_cls_ptr, parent.builder.load(namespace_root)],
-                        name=self._fresh("namespace.prepared.check"),
-                    ),
-                    "prepared namespace", cd.span,
-                )
-            else:
-                # type.__prepare__ returns an empty dict.
-                parent.builder.store(
-                    parent.builder.call(parent.runtime["py_dict_new"], [], name=self._fresh("namespace.new")),
-                    namespace_root,
-                )
-            parent._guard_cpy_value_not_null(parent.builder.load(namespace_root))
-            # Existing mapping hook ABIs accept raw operands. One counted
-            # lease keeps the namespace address stable for the entire body;
-            # default readers independently acquire values from this owner.
-            # One collector: an address lease is token 0 and its release answers 0.
-            token = ir.Constant(_I64, 0)
-            parent._slot_call_check_status(token, "prepared namespace lease", cd.span)
-            leased_cleanup = parent._slot_call_cleanup_block(
-                (result_root, namespace_root), target, ((namespace_root, token),),
-            )
-            parent._try_err_block = leased_cleanup
-            parent._cpy_operand_cleanup_block = leased_cleanup
-            ns_obj = parent.builder.load(namespace_root, name=self._fresh("namespace.body.current"))
-            precomputed = self._emit_prepared_namespace_body_writes(
-                cd, info, ns_obj, ns_info, method_objects, namespace_root,
-            )
-            parent._cpy_operand_cleanup_block = parent._current_try_err_block()
-            name_obj = parent._emit_str_literal(cd.name)
-            bases_obj = parent._emit_as_object(bases_expr)
-            arguments = [meta_cls_ptr, name_obj, bases_obj, ns_obj]
-            new_owner = parent._resolve_method_mro(meta_info.name, "__new__")
-            if new_owner is not None:
-                parent._call_user(
-                    new_owner.methods["__new__"], arguments,
-                    self._fresh(f"{meta_info.name}.__new__.ret"), cd.span,
-                    result_slot=result_root,
-                )
-            else:
-                # type.__new__, which the metaclass inherits.
-                parent.builder.store(
-                    parent.builder.call(
-                        parent.runtime["py_type_new_from_objects"], arguments,
-                        name=self._fresh(f"{meta_info.name}.type.new.ret"),
-                    ),
-                    result_root,
-                )
-                parent._guard_cpy_value_not_null(parent.builder.load(result_root))
-            # The class result stays owned while retiring the mapping lease
-            # and namespace root can dispose user objects.
-            # One collector: an address lease is token 0 and its release answers 0.
-            released = ir.Constant(_I64, 0)
-            parent._try_err_block = cleanup
-            parent._try_err_block = self._prepared_dataclass_defaults_cleanup(method_objects, cleanup)
-            parent._cpy_operand_cleanup_block = parent._try_err_block
-            parent._slot_call_check_status(released, "prepared namespace release", cd.span)
-            parent._release_slot_call_roots((namespace_root,))
-            result = parent._take_slot_call_root(result_root)
-        finally:
-            parent._try_err_block = previous
-            parent._cpy_operand_cleanup_block = saved_cpy
-        # Published methods remain pinned until the outer class-body
-        # transaction copies them. Its error edge no longer owns these roots.
-        for method_name, method_obj in method_objects.items():
-            if method_name == _DATACLASS_PREPARED_DEFAULTS_OWNER:
-                continue
-            method_target = parent._current_try_err_block()
-            if method_target is None:
-                method_target = parent._ensure_fn_err_exit()
-            parent._try_err_block = parent._make_cpy_operand_cleanup_block(
-                (), (), method_target, "namespace.method.after_namespace.unwind",
-                pinned_pcc=((method_obj, False),),
-            )
-        parent._try_err_block = self._prepared_dataclass_defaults_cleanup(
-            method_objects, parent._current_try_err_block(),
-        )
-        return result, precomputed
-
-    def _maybe_emit_metaclass_dynamic_constructor(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-    ) -> Optional[ir.Value]:
-        if self._class_header_kwargs(cd):
-            return None
-        if not self._class_metaclass_expr_needs_runtime_eval(cd):
-            return None
-        metaclass_name = info.metaclass_name
-        if metaclass_name is None:
-            return None
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
-            return None
-        if "__new__" not in meta_info.methods:
-            return None
-        metaclass_expr = self._class_metaclass_expr(cd)
-        if metaclass_expr is None:
-            return None
-        meta_cls_ptr = self.parent._emit_as_object(metaclass_expr)
-        name_expr = self._class_name_expr(cd)
-        bases_expr = self._class_bases_tuple_expr(cd)
-        if "__prepare__" in meta_info.methods:
-            self.parent._emit_direct_method_call(
-                meta_info.methods["__prepare__"],
-                meta_cls_ptr,
-                meta_info,
-                "__prepare__",
-                (name_expr, bases_expr),
-                kwargs=(),
-            )
-        ns_expr = self._class_namespace_expr(cd, info)
-        result = self.parent._emit_direct_method_call(
-            meta_info.methods["__new__"],
-            meta_cls_ptr,
-            meta_info,
-            "__new__",
-            (name_expr, bases_expr, ns_expr),
-            kwargs=(),
-        )
-        result_ty = _classgen_value_type_or_none(result)
-        if result_ty is not None and _classgen_ir_type_is_pointer(result_ty):
-            return result
-        return None
-
-    def _maybe_emit_metaclass_keyword_constructor(
-        self,
-        cd: ClassDef,
-        info: ClassInfo,
-    ) -> Optional[ir.Value]:
-        header_kwargs = self._class_header_kwargs(cd)
-        if not header_kwargs:
-            return None
-        metaclass_name = info.metaclass_name
-        if metaclass_name is None:
-            return None
-        meta_info = self.classes.get(metaclass_name)
-        if meta_info is None:
-            return None
-        builder = self.parent.builder
-        meta_cls_ptr = self._load_class_object(
-            meta_info,
-            f".meta.{metaclass_name}",
-        )
-        name_expr = self._class_name_expr(cd)
-        bases_expr = self._class_bases_tuple_expr(cd)
-        if "__prepare__" in meta_info.methods:
-            self.parent._emit_direct_method_call(
-                meta_info.methods["__prepare__"],
-                meta_cls_ptr,
-                meta_info,
-                "__prepare__",
-                (name_expr, bases_expr),
-                kwargs=header_kwargs,
-            )
-        if "__new__" not in meta_info.methods:
-            return None
-        ns_expr = self._class_namespace_expr(cd, info)
-        result = self.parent._emit_direct_method_call(
-            meta_info.methods["__new__"],
-            meta_cls_ptr,
-            meta_info,
-            "__new__",
-            (name_expr, bases_expr, ns_expr),
-            kwargs=header_kwargs,
-        )
-        result_ty = _classgen_value_type_or_none(result)
-        if result_ty is not None and _classgen_ir_type_is_pointer(result_ty):
-            return result
         return None
 
     # -- small-object globals ------------------------------------------
@@ -9820,8 +8897,9 @@ class ClassLowering:
         if idx is None:
             runtime_attr_name = self.private_field_key(attr_name)
             name_ptr = self._cname_ptr(runtime_attr_name)
+            through_object = not info.valueclass and self.is_generated_init_store(info, attr_name)
             return builder.call(
-                runtime["py_obj_setattr"],
+                runtime["py_obj_generic_setattr" if through_object else "py_obj_setattr"],
                 [self_val, name_ptr, value],
                 name=self._fresh(f"self.setattr.{attr_name}"),
             ), True
@@ -9944,6 +9022,7 @@ class ClassLowering:
         then raises CPython's free-variable NameError.
         """
         parent = self.parent
+        owned = False
         if "__class__" in parent.env:
             from pcc.frontends.python.codegen.closure_cell_lowering import emit_closure_cell_expr
 
@@ -9960,6 +9039,13 @@ class ClassLowering:
             return parent.builder.load(enclosing.global_var, name=self._fresh(".super.from")), False
         builder = parent.builder
         value = builder.load(cell_var, name=self._fresh(".class.cell"))
+        if enclosing.calls_metaclass:
+            # type.__new__ fills this cell, a list of one item.
+            value = builder.call(
+                parent.runtime["py_list_getitem"], [value, ir.Constant(_I64, 0)],
+                name=self._fresh(".class.cell.item"),
+            )
+            owned = True
         filled = builder.icmp_unsigned(
             "!=", value, ir.Constant(value.type, None), name=self._fresh("class.cell.filled"),
         )
@@ -9974,8 +9060,9 @@ class ClassLowering:
             span,
         )
         builder.position_at_end(ready)
-        parent._note_global_backed_value(value, cell_var)
-        return value, False
+        if not owned:
+            parent._note_global_backed_value(value, cell_var)
+        return value, owned
 
     def emit_super_lookup_from_start(
         self,

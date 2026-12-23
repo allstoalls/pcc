@@ -8,6 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
+from pcc.frontends.python.class_body_statements import BLOCK_NAME_PREFIX
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_call_effects import (
     ENTRY_POLL_RUNTIME_FUNCTIONS as _ENTRY_POLL_RUNTIME_FUNCTIONS,
@@ -50,6 +51,7 @@ from pcc.frontends.python.py_ast import (
     While,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_exc_tag_or_missing
 from pcc.frontends.python.codegen.call_object_lowering import (
     direct_call_argument_is_gate_free,
     direct_call_argument_is_managed,
@@ -2706,6 +2708,13 @@ class UserFunctionLoweringMixin:
         binding = bindings.get(expr.ident)
         entry = self.env.get(expr.ident)
         prepared = len(context) > 4 and context[4]
+        if prepared and binding is None and (
+                expr.ident in context[5] or "." in expr.ident
+                or expr.ident.startswith(BLOCK_NAME_PREFIX)):
+            # A global or nonlocal of the class body, a temporary of the
+            # lowering, or a name that class_body_statements gave to a
+            # statement's function.
+            return None
         if prepared and binding is None:
             # A prepared mapping can supply names through __missing__ or
             # override a global/builtin. LOAD_NAME must ask it first even
@@ -2794,6 +2803,8 @@ class UserFunctionLoweringMixin:
                     or expr.ident in getattr(self, "_native_module_aliases", {})
                     or expr.ident in getattr(self, "_native_module_constant_bindings", {})
                     or self._name_returns_native_builtin_callable_value(expr.ident)
+                    or self._native_builtin_value_for_name(expr.ident) is not None
+                    or builtin_exc_tag_or_missing(expr.ident) >= 0
                     or expr.ident in ("__name__", "__file__", "__package__")
                 )
                 if known:

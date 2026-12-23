@@ -209,9 +209,8 @@ class _Lifter:
     def _stmt_ClassDef(self, node: _py_ast.ClassDef) -> pa.ClassDef:
         bases = tuple(self.lift_expr(b) for b in node.bases)
         keywords: tuple[tuple[str, pa.Expr], ...] = tuple(
-            (kw.arg, self.lift_expr(kw.value))
+            ("**" if kw.arg is None else kw.arg, self.lift_expr(kw.value))
             for kw in node.keywords
-            if kw.arg is not None
         )
         body_stmts = mangle_class_body(
             node.name, with_static_attributes(tuple(self.lift_stmt(s) for s in node.body))

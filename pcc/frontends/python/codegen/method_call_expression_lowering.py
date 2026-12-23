@@ -188,6 +188,36 @@ def _method_ident(node) -> Optional[str]:
     return str(ident)
 
 
+def _super_new_is_type_new(codegen, info) -> bool:
+    """Whether ``super().__new__`` in the class ``info`` is ``type.__new__``.
+
+    Its declared bases say so: one of them is ``type``, or ABCMeta, whose own
+    work the runtime's type.__new__ does, or a class whose bases say so and
+    that has no ``__new__`` of its own.
+    """
+    lowering = codegen.class_lowering
+    pending = [info]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current.name in seen:
+            continue
+        seen.add(current.name)
+        for base in getattr(current, "bases_ast", None) or ():
+            if lowering._abc_marker(base) == "abc.ABCMeta":
+                return True
+        for name in lowering._class_declared_base_names(current):
+            if name == "type":
+                return True
+            parent = lowering.classes.get(codegen._resolve_class_alias(name))
+            if parent is None:
+                continue
+            if "__new__" in parent.methods:
+                return False
+            pending.append(parent)
+    return False
+
+
 def _literal_super_arguments(codegen, expr, method, skip_self):
     """Flatten only literal packs with a complete, ordered parent binding.
 
@@ -1927,7 +1957,7 @@ class MethodCallExpressionLoweringMixin:
             if (
                 from_class is not None
                 and attr.name == "__new__"
-                and "type" in self.class_lowering._class_declared_base_names(from_class)
+                and _super_new_is_type_new(self, from_class)
                 and len(expr.args) >= 4
                 and not expr.kwargs
             ):

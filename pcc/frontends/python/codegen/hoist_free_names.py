@@ -12,9 +12,52 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
     CELL_UNBOUND,
+    FUNCTION_REDEFINE,
+    GLOBAL_READ,
     collect_scope_bindings,
     function_local_bindings,
     scope_declared_names,
+)
+
+# Parser sentinel names the codegen special-cases at Call
+# position (comprehensions, walrus, yield). They never
+# refer to a user binding, so never count as a capture.
+SENTINEL_NAMES = (
+    CELL_CAPTURE,
+    CELL_READ,
+    CELL_UNBOUND,
+    FUNCTION_REDEFINE,
+    GLOBAL_READ,
+    "__listcomp__",
+    "_list_comp",
+    "_gen_comp",
+    "__genexpr__",
+    "__setcomp__",
+    "_set_comp",
+    "__dictcomp__",
+    "_dict_comp",
+    "_walrus",
+    "__walrus__",
+    "_yield",
+    "__yield__",
+    "_yield_from",
+    "__yield_from__",
+    "__await__",
+    "_gen_clause",
+    "__starred__",
+    # dataclasses.replace aliases are lowered as a native
+    # codegen helper, not a runtime callable capture.
+    "replace",
+    "_replace",
+    # Treat bare ``_`` as a discard binding for closure
+    # analysis. The pcc codebase uses it pervasively in
+    # tuple-unpack / loop-target throwaway positions; if it
+    # leaks into a propagated capture set, hoisted sibling
+    # calls end up demanding an outer ``_`` binding that
+    # doesn't semantically exist.
+    "_",
+    "*",
+    "**",
 )
 
 
@@ -91,48 +134,10 @@ def compute_free_names(
     global_names = scope_declared_names(fd.body, True, False)
     extend_names_once(module_names, global_names)
 
-    # Parser sentinel names the codegen special-cases at Call
-    # position (comprehensions, walrus, yield). They never
-    # refer to a user binding, so never count as a capture.
-    sentinel_ns = (
-        CELL_CAPTURE,
-        CELL_READ,
-        CELL_UNBOUND,
-        "__listcomp__",
-        "_list_comp",
-        "_gen_comp",
-        "__genexpr__",
-        "__setcomp__",
-        "_set_comp",
-        "__dictcomp__",
-        "_dict_comp",
-        "_walrus",
-        "__walrus__",
-        "_yield",
-        "__yield__",
-        "_yield_from",
-        "__yield_from__",
-        "__await__",
-        "_gen_clause",
-        "__starred__",
-        # dataclasses.replace aliases are lowered as a native
-        # codegen helper, not a runtime callable capture.
-        "replace",
-        "_replace",
-        # Treat bare ``_`` as a discard binding for closure
-        # analysis. The pcc codebase uses it pervasively in
-        # tuple-unpack / loop-target throwaway positions; if it
-        # leaks into a propagated capture set, hoisted sibling
-        # calls end up demanding an outer ``_`` binding that
-        # doesn't semantically exist.
-        "_",
-        "*",
-        "**",
-    )
     local_scope = []
     extend_names_once(local_scope, function_local_bindings(fd))
     extend_names_once(local_scope, module_names)
-    extend_names_once(local_scope, sentinel_ns)
+    extend_names_once(local_scope, SENTINEL_NAMES)
     builtins_ns = _PY_BUILTINS_NS
     # Membership index for the walk.  The scope and builtin sets are fixed for
     # the whole body walk, and the compiled per-Name ``name_in`` list scan over

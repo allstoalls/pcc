@@ -616,6 +616,8 @@ class _Lifter:
                         self.lift_expr(b.value),
                     )
                 )
+            elif isinstance(b, pp._Starred) and b.is_kw:
+                keywords.append(("**", self.lift_expr(b.value)))
             else:
                 bases.append(self.lift_expr(b))
         deco_list = []
