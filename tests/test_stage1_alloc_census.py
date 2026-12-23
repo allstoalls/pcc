@@ -1,6 +1,9 @@
 """The opt-in census must reject drift, not manufacture allocation totals."""
 import hashlib
 from pathlib import Path
+import shutil
+import struct
+import subprocess
 import sys
 
 import pytest
@@ -47,7 +50,7 @@ def test_alloc_census_rejects_empty_or_truncated_export(tmp_path):
 
 
 @pytest.mark.parametrize('relative', sorted(sources.OWNERS))
-def test_allocation_overlay_matches_current_owner(relative):
+def test_allocation_overlay_applies_to_current_source(relative):
     raw = (ROOT / relative).read_bytes()
     overlay = sources.overlay_source(relative, raw)
     if Path(relative).name.startswith('py_'):
@@ -56,10 +59,84 @@ def test_allocation_overlay_matches_current_owner(relative):
         assert overlay == raw  # The allocator and _start only receive IR edits.
 
 
-def test_owner_drift_rejected():
-    for rel in sources.OWNERS:
-        with pytest.raises(ValueError, match='owner drift'):
-            sources.overlay_source(rel, b'changed source')
+OVERLAID = [rel for rel in sources.OWNERS if Path(rel).name.startswith('py_')]
+
+
+@pytest.mark.parametrize('relative', OVERLAID)
+def test_overlay_follows_unrelated_edits_and_rejects_moved_anchors(relative):
+    raw = (ROOT / relative).read_bytes()
+    comment = b'\n# An edit the diagnostic does not observe.\n'
+    assert sources.overlay_source(relative, raw + comment) == sources.overlay_source(relative, raw) + comment
+    with pytest.raises(ValueError, match='anchor'):
+        sources.overlay_source(relative, b'changed = 1\n')
+
+
+def test_overlay_rejects_a_source_it_does_not_instrument():
+    with pytest.raises(ValueError, match='not an allocation diagnostic source'):
+        sources.overlay_source('pcc/runtime/py/py_list.py', b'')
+
+
+# Stands in for the runtime around the real counters and exporter. Each case
+# adds one allocation that an out-of-date overlay would observe wrongly.
+CENSUS_DRIVER = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+int32_t pcc_world_init_state_py = 2, pcc_thread_stop_requested, pcc_thread_world_stop_py;
+static int64_t allocations;
+int64_t pcc_thread_registered(void) { return 1; }
+int64_t pcc_thread_is_running(void) { return 1; }
+int64_t pcc_thread_no_park_depth(void) { return 0; }
+int64_t pcc_thread_live_count(void) { return 1; }
+int64_t pcc_gc_metric_allocation_count(void) { return allocations; }
+const char *pcc_platform_getenv(const char *name) { (void)name; return "91:class_gen"; }
+int64_t pcc_platform_write(int64_t fd, const void *p, int64_t n) {
+    (void)fd; return (int64_t)fwrite(p, 1, (size_t)n, stdout);
+}
+int64_t pcc_perf_alloc_begin(int32_t tag, int64_t size);
+void pcc_perf_alloc_end(int64_t receipt, int64_t size, int32_t success);
+void pcc_perf_alloc_route_note(int64_t size, int64_t origin, int64_t req, int64_t usable, int64_t success);
+void pcc_perf_alloc_whole_finish(void);
+static void allocator(int64_t size) { allocations++; pcc_perf_alloc_route_note(size, -3, size, size, 1); }
+int main(int argc, char **argv) {
+    (void)argc;
+    for (int i = 0; i < 1000; i++) {
+        int64_t receipt = pcc_perf_alloc_begin(5, 48);
+        allocator(48);
+        pcc_perf_alloc_end(receipt, 48, 1);
+    }
+    if (!strcmp(argv[1], "exit without end")) (void)pcc_perf_alloc_begin(5, 48);
+    if (!strcmp(argv[1], "allocation not observed")) allocator(48);
+    if (!strcmp(argv[1], "wrong size")) {
+        int64_t receipt = pcc_perf_alloc_begin(5, 48);
+        allocator(64);
+        pcc_perf_alloc_end(receipt, 48, 1);
+    }
+    pcc_perf_alloc_whole_finish();
+    return 0;
+}
+"""
+
+
+@pytest.mark.pcc_gate(unavailable=None if shutil.which('cc') else 'requires a host C compiler')
+def test_census_reports_nothing_when_an_allocation_is_missed(tmp_path):
+    driver = tmp_path / 'driver.c'
+    driver.write_text(CENSUS_DRIVER)
+    program = tmp_path / 'census'
+    research = ROOT / 'scripts/research'
+    subprocess.run([shutil.which('cc'), '-O1', '-o', str(program), str(driver),
+                    str(research / 'alloc_census_whole.c'), str(research / 'alloc_census_whole_export.c')],
+                   check=True, capture_output=True, text=True, timeout=60)
+
+    def export(case):
+        return subprocess.run([str(program), case], check=True, capture_output=True, timeout=60).stdout
+
+    complete = export('complete')
+    assert struct.unpack_from('<Q', complete)[0] == decode.MAGIC
+    assert struct.unpack_from('<2Q', complete, 64) == (1000, 48000)
+    assert struct.unpack('<Q', complete[-8:])[0] == decode.TERM
+    for case in ('exit without end', 'allocation not observed', 'wrong size'):
+        assert export(case) == b'', case
 
 
 def test_workflow_requires_three_markers_and_only_advisory_artifacts():

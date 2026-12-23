@@ -1,8 +1,13 @@
-"""Exact owner-bound source overlays for opt-in allocation diagnostic only."""
+"""Source overlays for the opt-in allocation diagnostic only.
+
+The overlays are not tied to one version of the sources. An edit whose anchor
+moved raises here. An allocation the overlay does not observe leaves the
+counters unbalanced, or unequal to the allocator's own count, and the exporter
+then writes no complete report.
+"""
 import ast,hashlib
 from pathlib import Path
-OWNERS={'pcc/runtime/py/py_obj.py':'d57d3b4505f64286b52d5045a61119178daf1445','pcc/runtime/py/py_class.py':'be58f2ed65e7459145f98473bba186e1dfcaff65','pcc/runtime/py/py_tuple.py':'15a45917fcdc39bd0e6287b454b8f096483039a3','pcc/runtime/py/py_str.py':'bed81000795291cc5a67992f30146f324393203b','pcc/runtime/py/freestanding_c_linux_start.py':'057afe2b220e08c1c8d770c0d42eb8b8f9c3a3d0'}
-OWNERS['pcc/runtime/py/freestanding_allocator.py']='e19b57489a17ae134a27709ddb9daeea9f1e01a9'
+OWNERS=('pcc/runtime/py/py_obj.py','pcc/runtime/py/py_class.py','pcc/runtime/py/py_tuple.py','pcc/runtime/py/py_str.py','pcc/runtime/py/freestanding_c_linux_start.py','pcc/runtime/py/freestanding_allocator.py')
 def blob(raw:bytes)->str:return hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
 def exact(s,a,b,n=1):
     if s.count(a)!=n:raise ValueError(f'anchor {a!r} expected {n}, got {s.count(a)}')
@@ -70,7 +75,7 @@ def edit_string(s):
     return edit_fn(s,'py_str_new',edit)
 
 def overlay_source(relative, raw):
-    if relative not in OWNERS or blob(raw)!=OWNERS[relative]:raise ValueError('allocation diagnostic owner drift: '+relative)
+    if relative not in OWNERS:raise ValueError('not an allocation diagnostic source: '+relative)
     s=raw.decode('utf8')
     if relative.endswith('py_obj.py'):v=edit_obj(s)
     elif relative.endswith('py_class.py'):v=edit_class(s)

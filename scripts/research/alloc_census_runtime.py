@@ -70,8 +70,9 @@ def build(original_root,overlay,archive,out,helper,exporter):
         members[name]=record
         if name[:-2] in SELECTED:original_ir[name[:-2]]=ir
     need(set((context/'image-local-globals.txt').read_text().splitlines())==image_local,'original image-local context')
-    for rel,h in OWNERS.items():
-        raw=(original_root/rel).read_bytes();need(blob(raw)==h and (overlay/rel).read_bytes()==overlay_source(rel,raw),'runtime diagnostic owner '+rel)
+    observed={}
+    for rel in OWNERS:
+        raw=(original_root/rel).read_bytes();need((overlay/rel).read_bytes()==overlay_source(rel,raw),'runtime diagnostic source '+rel);observed[rel]=blob(raw)
     config={'threads':True,'refcount':'atomic'};runtime=overlay/'pcc/runtime';passes=runtime_ir_passes(str(runtime));replaced={}
     for name in SELECTED:
         if name=='freestanding_c_linux_start':ir=start_overlay(original_ir[name],members[name+'.o']['ir_sha256'])
@@ -85,5 +86,5 @@ def build(original_root,overlay,archive,out,helper,exporter):
         old=next(p for n,p in payloads if n==name+'.o');need(defs(old)==defs(data),'diagnostic public symbols differ '+name)
         (out/(name+'.diagnostic.ll')).write_bytes(ir);(out/(name+'.diagnostic.o')).write_bytes(data);replaced[name+'.o']=data
     a=helper.read_bytes();b=exporter.read_bytes();ordered=[(n,replaced.get(n,p))for n,p in payloads]+[('pcc_perf_alloc_whole.o',a),('pcc_perf_alloc_whole_export.o',b)];data=write_archive(ordered);need(read_archive_payloads(data)==ordered,'diagnostic archive bytes');(out/'diagnostic-runtime.a').write_bytes(data)
-    (out/'receipt.json').write_text(json.dumps({'scope':'DIAGNOSTIC_ONLY_NOT_PRODUCTION','original_archive_sha256':sha(archive.read_bytes()),'diagnostic_archive_sha256':sha(data),'unchanged_members':len(payloads)-len(replaced),'changed_members':{n:sha(p)for n,p in replaced.items()},'helper_sha256':sha(a),'exporter_sha256':sha(b)},indent=2)+'\n')
+    (out/'receipt.json').write_text(json.dumps({'scope':'DIAGNOSTIC_ONLY_NOT_PRODUCTION','observed_source_blobs':observed,'original_archive_sha256':sha(archive.read_bytes()),'diagnostic_archive_sha256':sha(data),'unchanged_members':len(payloads)-len(replaced),'changed_members':{n:sha(p)for n,p in replaced.items()},'helper_sha256':sha(a),'exporter_sha256':sha(b)},indent=2)+'\n')
 if __name__=='__main__':build(*sys.argv[1:])
