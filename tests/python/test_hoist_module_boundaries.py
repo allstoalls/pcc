@@ -127,7 +127,10 @@ def test_hoist_pass_keeps_analysis_and_boxing_out_of_orchestrator():
     # +30: a class body reads an enclosing function's cell only for a name it
     # does not bind or declare global; its statements, method decorators and
     # defaults, and a nested class's header are boxed with those cells.
-    assert combined_lines <= 5941
+    # +13: a function that calls locals() keeps the binding of a nested
+    # function it only calls, and a direct exec or eval lists the names an
+    # assignment expression binds.
+    assert combined_lines <= 5954
 
 
 def test_hoist_exception_handlers_use_stage_safe_field_access():

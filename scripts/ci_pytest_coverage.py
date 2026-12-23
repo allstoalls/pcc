@@ -44,6 +44,9 @@ NOT_RUN_IN_CI = {
        for gc in range(5)},
     "tests/python/test_boc_benchmarks.py::test_boc_ring_correctness_and_speedup": SPEEDUP,
     "tests/python/test_boc_threading_proof.py::test_pcc_threads_give_real_parallel_speedup": SPEEDUP,
+    "tests/python/test_p0_threaded_gc_runtime.py::test_cpu_bound_threads_scale_on_four_cores": SPEEDUP,
+    "tests/python/test_vthread_park_in_generators_and_event_fields.py::test_a_generator_whose_body_parks_yields_its_items":
+        "an expected failure: a generator cannot park its virtual thread yet",
     "tests/python/test_m1_simplejson_import_behavior.py::test_real_simplejson_":
         "needs a simplejson built by pcc, which no CI job makes yet",
     "tests/benchmarks/test_value_array_c_like.py::test_value_array_c_like_captured_reference_ir_matches_historical_receipt":

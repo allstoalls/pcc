@@ -130,8 +130,8 @@ def test_exact_container_getitem_former_entrypoints_emit_same_raising_shape(
     # An int element reaches the owner through the exact-int object boundary,
     # a str element through ordinary expression lowering.  A subscript that is
     # an operand of arithmetic or of a list display is a slot-call operand
-    # instead: py_obj_subscript, which does not take the annotation as proof
-    # of an exact receiver.
+    # instead. That of a list parameter reads through py_obj_subscript, which
+    # takes any index object; that of a dict parameter reads the dict.
     source = (
         "def list_value(xs: list[int], i: int) -> int:\n"
         "    return xs[i]\n"
@@ -183,9 +183,9 @@ def test_exact_container_getitem_former_entrypoints_emit_same_raising_shape(
         assert "@py_dict_getitem" in body
         assert "@py_err_occurred" in body
         assert "subscript.dict.getitem" in body
-    for name in ("list_operand", "dict_operand"):
+    for name, getter in (("list_operand", "py_obj_subscript"), ("dict_operand", "py_dict_getitem")):
         body = function_body(name)
-        call = re.search(r"= call ptr \(ptr, ptr\) @py_obj_subscript\(.*\n.*\n.*@py_err_occurred\(\)", body)
+        call = re.search(rf"= call ptr \(ptr, ptr\) @{getter}\(.*\n.*\n.*@py_err_occurred\(\)", body)
         assert call, body
 
 

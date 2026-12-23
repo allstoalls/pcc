@@ -353,12 +353,12 @@ def _runtime_signatures_part_8():
     # float.fromhex(str) -> float; may raise ValueError / OverflowError.
     "py_float_fromhex": (_PYOBJ, [_PYOBJ], False),
     "py_float_add": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_float_round_ndigits": (_PYOBJ, [_DOUBLE, _I64], False),
     }
 
 
 def _runtime_signatures_part_9():
     return {
+    "py_float_round_ndigits": (_PYOBJ, [_DOUBLE, _I64], False),
     "py_float_format_fixed": (_PYOBJ, [_PYOBJ, _I64], False),
     # math.sqrt's ValueError "<prefix><repr(value)>"; returns NULL.
     "py_raise_value_error_float": (_PYOBJ, [_CSTR, _DOUBLE], False),
