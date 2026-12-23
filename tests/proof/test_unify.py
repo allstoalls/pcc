@@ -7,20 +7,21 @@ from pathlib import Path
 
 import pytest
 
-from pcc.proof import rules_unify as rules
+from pcc.proof import unify as rules
 from pcc.proof.kernel import CLASH, OK, STUCK, Context, Kernel
 from pcc.proof.machine import VCon, VNeutral, var
 from pcc.proof.session import CheckError, Session
 from pcc.proof.terms import Const, Pi, Sort, Var
+from tests.proof.support import check, rejects
 
 #: What the answers mean, written without the definitions of the proof.
 CLAIMS = """
 from pcc.proof.prelude import And, Both, Empty, Eq, Exists, Pair
 from pcc.proof.runtime import Fn, Nat, Pi, Type
-from pcc.proof.rules_unify import (
+from pcc.proof.unify import (
     Clash, Defs, Env, Equation, Meets, NoEquations, Pattern, Solved, What, fill, fill_meets, fill_same, unify, value,
 )
-from pcc.proof.rules_unify import Answer
+from pcc.proof.unify import Answer
 
 
 def told(p: Pattern, q: Pattern, a: Answer[Equation(p, q, NoEquations())]) -> Type:
@@ -182,3 +183,27 @@ def test_the_kernel_answers_the_same(seed):
                 written_out(rules.Hole(x), given) for x in range(VARIABLES)
             ]
     assert min(seen.values()) > 10, seen
+
+
+def test_a_case_is_left_out_only_with_a_proof(monkeypatch, tmp_path):
+    source = """
+class Fin[n: Nat](Data):
+    pass
+
+@dataclass(frozen=True)
+class Top[n: Nat](Fin[suc(n)]):
+    pass
+
+def none(x: Fin[0]) -> Empty:
+    return impossible(x)
+"""
+    check(tmp_path, source)
+    monkeypatch.setattr(rules, "unify", lambda fuel, eqs: rules.Stuck())
+    rejects(tmp_path, source, "cannot decide whether|not impossible")
+
+
+def test_large_numerals_are_told_apart(tmp_path):
+    check(tmp_path, """
+def apart(e: Eq[100000, 100001]) -> Empty:
+    return impossible(e)
+""")

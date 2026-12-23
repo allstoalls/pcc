@@ -144,8 +144,9 @@ These are targets that are still open.
 
 - A proof about the source the user reads. Verified systems commonly start
   after the front end, whose errors then escape the theorem.
-- Proofs that the kernel's rules are consistent, checked by the kernel itself as
-  far as that is possible.
+- A proof that the kernel's rules are consistent with inductive families
+  included. For the core without them it is done, one number of universes at a
+  time.
 - One file that is both the running program and the proof, with the agreement
   of the two readings proved instead of tested.
 - Run-time guards where unverified callers enter verified code, so that a

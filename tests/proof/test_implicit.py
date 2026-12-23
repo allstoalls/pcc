@@ -168,3 +168,35 @@ def first[u: Level, A: Type[u], B: Fn[A, Type[u]]](x: Exists[A, B]) -> A:
 def both[u: Level, I: Type[u]](b: Box[I], c: Box[I]) -> Box[I]:
     return IsBox(Exists[b.S, lambda _: c.S], lambda s: b.P(first(s)))
 """)
+
+
+def test_a_waiting_comparison_gets_its_least_level(tmp_path):
+    check(tmp_path, """
+from pcc.proof.runtime import Level
+
+def picked[u: Level](low: Fn[Nat, Type[u]], i: Nat, d: Dec[Eq[i, 0]]) -> Type[u + 1]:
+    match d:
+        case Yes(_):
+            return Type[u]
+        case No(_):
+            return low(i)
+
+def apart(i: Nat, e: Eq[suc(i), 0]) -> Empty:
+    return impossible(e)
+
+def tested(i: Nat) -> Dec[Eq[i, 0]]:
+    match i:
+        case 0:
+            return Yes(Refl())
+        case _:
+            return No(lambda e: apart(i - 1, e))
+
+def raised[u: Level](low: Fn[Nat, Type[u]], i: Nat) -> Type[u + 1]:
+    return picked(low, i, tested(i))
+
+def same[u: Level](low: Fn[Nat, Type[u]], i: Nat, h: raised(low, i)) -> raised(low, i):
+    return h
+
+def twice[u: Level](low: Fn[Nat, Type[u]]) -> Pi[Nat, lambda i: Fn[raised(low, i), raised(low, i)]]:
+    return lambda i: lambda h: same(low, i, h)
+""")

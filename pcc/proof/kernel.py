@@ -20,7 +20,8 @@ There is no way to add an axiom.  Every declaration is checked from scratch:
   the value's fields, and a case tree that splits on it needs no constructor;
 * a case tree must split only on undetermined variables of data type, give
   exactly the branches whose indices can match (coverage), and end in leaves
-  of the goal type;
+  of the goal type; a branch is left out only when a program proved right
+  agrees that it can never be reached (``unify.py``);
 * recursive calls must terminate by the size-change principle: along every
   endless sequence of calls some argument would have to shrink forever.  The
   decision is made by a program that this kernel has checked, together with a
@@ -57,7 +58,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from pcc.proof import terminate
+from pcc.proof import terminate, unify
 from pcc.proof.machine import Machine
 from pcc.proof.prelude import Cons, Just, Nil
 from pcc.proof.pretty import show
@@ -97,6 +98,7 @@ from pcc.proof.terms import (
     tree_terms,
     unapply,
     var,
+    VNat,
 )
 
 
@@ -106,6 +108,9 @@ STUCK = "stuck"
 
 #: Distinct call paths a termination check may visit before it gives up.
 SIZE_CHANGE_LIMIT = 5000
+#: Larger numerals inside an index count as computed values.
+NUMERAL_LIMIT = 200
+UNIFY_STEPS = 10_000
 
 
 class KernelError(Exception):
@@ -345,6 +350,62 @@ def _listed(items):
     for item in reversed(items):
         result = Cons(item, result)
     return result
+
+
+def _shrinking_positions(calls):
+    """For each function, the parameters that can shrink on the way round.
+
+    A parameter is worth following only if calls can lead from it back to it
+    and make it smaller on the way.  The answer maps a function to
+    ``{position: number of its circle}``.
+    """
+    following = {}
+    for caller, callee, rows in calls:
+        for i, row in enumerate(rows):
+            for j, relation in enumerate(row):
+                if relation:
+                    after = following.setdefault((caller, i), {})
+                    after[(callee, j)] = max(relation, after.get((callee, j), 0))
+    circles = {}
+    order, lowest, stack, waiting = {}, {}, [], []
+    for start in following:
+        if start in order:
+            continue
+        waiting.append((start, iter(following[start])))
+        order[start] = lowest[start] = len(order)
+        stack.append(start)
+        while waiting:
+            node, targets = waiting[-1]
+            target = next(targets, None)
+            if target is not None:
+                if target not in order:
+                    order[target] = lowest[target] = len(order)
+                    stack.append(target)
+                    waiting.append((target, iter(following.get(target, ()))))
+                elif target not in circles:
+                    lowest[node] = min(lowest[node], order[target])
+                continue
+            waiting.pop()
+            if waiting:
+                parent = waiting[-1][0]
+                lowest[parent] = min(lowest[parent], lowest[node])
+            if lowest[node] == order[node]:
+                while True:
+                    member = stack.pop()
+                    circles[member] = order[node]
+                    if member == node:
+                        break
+    shrinking = {
+        circles[node]
+        for node, after in following.items()
+        for target, relation in after.items()
+        if relation == 2 and circles[node] == circles[target]
+    }
+    useful = {}
+    for name, position in sorted(circles):
+        if circles[name, position] in shrinking:
+            useful.setdefault(name, {})[position] = circles[name, position]
+    return useful
 
 
 def read_level(level, nlevels):
@@ -977,6 +1038,23 @@ class Kernel:
             self.sig.functions[name] = FunInfo(name, type_term, arity, None, nlevels)
         self._pending = ("function", names)
 
+    def announce_more(self, name, type_term, arity):
+        """Add one function to the group that is being declared."""
+        if self._pending is None or self._pending[0] != "function":
+            raise KernelError(f"{name}: no functions are being declared")
+        names = self._pending[1]
+        nlevels = self.sig.functions[names[0]].nlevels
+        type_term = read_term(type_term, nlevels)
+        _exact(arity, int, "arity")
+        self._fresh_name(name)
+        if any(mentions_const(type_term, other) for other in names):
+            raise KernelError(f"{name}: a type mentions a function that is still being declared")
+        self._closed_type(name, type_term)
+        if arity < 0:
+            raise KernelError(f"{name}: negative arity")
+        self.sig.functions[name] = FunInfo(name, type_term, arity, None, nlevels)
+        self._pending = ("function", names + (name,))
+
     def finish_functions(self, bodies):
         """Check a case tree for each announced function, in the same order."""
         bodies = tuple(bodies)
@@ -1218,13 +1296,64 @@ class Kernel:
             telescope = machine.apply_closure(telescope.closure, var(level_here))
         result = machine.force(telescope)
         index_types = self._index_types(self.machine(current), data.at(scrutinee_type.levels), params, indices)
+        before = current
         status, current = self._unify_all(
             current, result.args[data.nparams :], indices, index_types
         )
+        if status == CLASH and not self._never_equal(before, result.args[data.nparams :], indices):
+            status = STUCK
         if status == OK:
             built = VCon(cname, params + tuple(var(new) for new in new_levels), scrutinee_type.levels)
             current = current.define(level, built)
         return status, current, new_levels
+
+    def _never_equal(self, ctx, lefts, rights):
+        """Whether the proved program agrees that the equations have no solution.
+
+        :func:`unify.unify` answers ``Clash`` only together with a proof that
+        nothing solves the equations.  This writes the values as its patterns:
+        an open variable is a hole, a constructor keeps its arguments without
+        the parameters, and whatever else a value is, it is computed from the
+        variables it mentions.
+        """
+        machine = self.machine(ctx)
+        names, computed = {}, {}
+
+        def pattern(value):
+            value = machine.force(value)
+            level = self._flexible(ctx, value)
+            if level is not None:
+                return unify.Hole(level)
+            number = machine.literal(value) if isinstance(value, VCon) else None
+            if number is not None and number <= NUMERAL_LIMIT:
+                found = unify.Made(names.setdefault("zero", len(names)), unify.NoParts())
+                for _ in range(number):
+                    found = unify.Made(names.setdefault("suc", len(names)), unify.Part(found, unify.NoParts()))
+                return found
+            if number is None and self._saturated(value):
+                nparams = self.sig.constructors[value.name].nparams
+                return unify.Made(
+                    names.setdefault(value.name, len(names)), parts([pattern(arg) for arg in value.args[nparams:]])
+                )
+            term = machine.quote(value, ctx.size)
+            mentioned = sorted(free_levels(term, ctx.size))
+            return unify.Other(computed.setdefault(term, len(computed)), parts([unify.Hole(x) for x in mentioned]))
+
+        def parts(patterns):
+            found = unify.NoParts()
+            for item in reversed(patterns):
+                found = unify.Part(item, found)
+            return found
+
+        equations = unify.NoEquations()
+        for left, right in reversed(list(zip(lefts, rights))):
+            one, other = machine.literal(left), machine.literal(right)
+            if one is not None and other is not None:
+                # Equal numbers of ``suc`` are taken off both sides.
+                least = min(one, other)
+                left, right = VNat(min(one - least, 1)), VNat(min(other - least, 1))
+            equations = unify.Equation(pattern(left), pattern(right), equations)
+        return isinstance(unify.unify(UNIFY_STEPS, equations), unify.Clash)
 
     @staticmethod
     def _index_types(machine, data, params, indices):
@@ -1444,7 +1573,9 @@ class Kernel:
         A call is ``(caller, callee, rows)`` where ``rows[i][j]`` relates the
         caller's parameter ``i`` to argument ``j``: ``2`` when the argument is
         a strict part of the parameter, ``1`` when it is equal, else ``0``.
-        This only lists the paths that the calls make.  Whether they rule out
+        Only parameters that some run could shrink again and again are looked
+        at; to know nothing about the others claims less.  This method lists
+        the paths that the calls make.  Whether they rule out
         an endless run is decided by :func:`terminate.terminates`, which
         :func:`terminate.no_endless_run` proves right.
         """
@@ -1452,12 +1583,17 @@ class Kernel:
             return
         numbers = {}
         steps = []
+        useful = _shrinking_positions(calls)
+        width = max((len(places) for places in useful.values()), default=0)
         for caller, callee, rows in calls:
             for name in (caller, callee):
                 numbers.setdefault(name, len(numbers))
-            step = terminate.Call(
-                numbers[caller], numbers[callee], _listed([_listed(row) for row in rows])
-            )
+            step = terminate.Call(numbers[caller], numbers[callee], _listed([
+                _listed([
+                    rows[i][j] if useful[caller][i] == useful[callee][j] else 0 for j in useful.get(callee, ())
+                ])
+                for i in useful.get(caller, ())
+            ]))
             if step not in steps:
                 steps.append(step)
         # A dict keeps the order, so the function a rejection names is fixed.
@@ -1476,7 +1612,6 @@ class Kernel:
                         )
                     paths[longer] = None
                     waiting.append(longer)
-        width = max(max(len(rows), *map(len, rows)) if rows else 0 for _, _, rows in calls)
         answer = terminate.terminates(width, _listed(steps), _listed(list(paths)))
         if isinstance(answer, Just):
             return

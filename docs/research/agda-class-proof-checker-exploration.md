@@ -549,10 +549,40 @@ What is not covered:
 - These rules leave out inductive families, case trees, level parameters and
   numerals. What is proved about them stands in the next sections, apart from
   these rules.
-- That reduction of typed terms ends is not proved, so consistency is not
-  either: a proof of falsity would have to be a term that reduces for ever.
+- That reduction of typed terms ends is not proved. Consistency is, without it,
+  in the next section.
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
-  not by a proof about their source.
+  not by a proof about their source. Two of the kernel's decisions are made by
+  proved programs: that recursion ends, and that a branch can be left out.
+
+### A condition inside a function can be used in its proof
+
+`if x < y:` inside a function distinguishes the cases of a computed value. The
+elaborator gives such a distinction a function of its own (`pcc/proof/lift.py`)
+whose last argument is that value. A call that cannot go on then shows what it
+waits for, and a proof that writes `if x < y:` again gets both cases reduced.
+The kernel checks the new function like any other. If it refuses one, the whole
+declaration is read again in the plain form.
+
+This makes more functions call each other. Termination checking therefore looks
+only at parameters that can shrink on the way round and claims nothing about the
+others, which can only make it refuse more.
+
+### The core proves no falsehood
+
+`pcc/proof/rules_consistent.py` reads each type as the terms that belong to it. A
+free variable that stands for a type is read as a type without members. Every
+typing rule leads from terms that belong to their types to a term that belongs to
+its type (`sound`), so a closed term of type "everything" would belong to a type
+without members (`nothing_proves_all`). This speaks of all closed terms, also
+those that still compute, where `rules_falsity.py` spoke of finished ones.
+
+How the types of one universe are read is said in a larger universe of this
+language. `stage_0` and `next_stage` build the readings one universe at a time,
+and `none_so_high` turns `n` of them into a proof for every derivation that
+speaks of at most `n` universes. Each derivation speaks of finitely many. A
+single proof for all of them at once is out of reach for any such system, because
+it would prove its own consistency. `tests/proof/test_consistent.py` builds five.
 
 ### Why recursion ends, proved and run
 
@@ -568,7 +598,7 @@ refused, and compares the answers with the usual form of the principle.
 ### Which cases a match has, proved
 
 A match must cover every constructor whose indices can agree with those of the
-value. `pcc/proof/rules_unify.py` settles such equations as the kernel does.
+value. `pcc/proof/unify.py` settles such equations as the kernel does.
 Values are finite trees there, and a function application may stand for any tree
 that depends only on its arguments. It is proved that
 
@@ -579,7 +609,9 @@ that depends only on its arguments. It is proved that
 - whatever the remaining variables are, the solved ones can be given values that
   fit, and every solution arises in this way.
 
-Types play no part, so the kernel's restriction on equations between equal things
+The kernel leaves out a branch only when this program agrees that it can never be
+reached. Its own search still finds the solutions. Types play no part, so the
+kernel's restriction on equations between equal things
 is not covered. `tests/proof/test_unify.py` compares the answers with those of
 the kernel on random equations.
 

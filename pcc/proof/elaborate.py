@@ -23,6 +23,7 @@ from dataclasses import dataclass, fields, is_dataclass
 
 from pcc.proof.kernel import CLASH, STUCK, UNUSED, Context, KernelError, uses_last
 from pcc.proof import equal_search
+from pcc.proof.lift import Lift
 from pcc.proof.linear_search import INTEGER, LINEAR, LinearProof, NoProof
 from pcc.proof.machine import Machine, MachineError
 from pcc.proof.pretty import show
@@ -91,6 +92,7 @@ from pcc.proof.terms import (
     make_level,
     map_levels,
     own_levels,
+    unapply,
     var,
 )
 
@@ -569,6 +571,9 @@ class Elaborator:
         self.checked = []
         self.open_holes = []  # (term, local, goal, line) in the current expression
         self.goals = []  # of the current declaration
+        self.lifting = None  # name of the function whose case distinctions are lifted
+        self.lifted = []  # (name, tree) of the functions made from them
+        self.fates = {}  # of the cases in the current declaration, by identity
 
     # -- helpers -------------------------------------------------------------
 
@@ -1094,18 +1099,25 @@ class Elaborator:
                 progress = True
             waiting = remaining
             if waiting and not progress:
-                # The least levels so far decide the types that contain them.
-                busy = set()
-                for local, _, type_value in waiting:
-                    kind = self.machine(local).force_type(type_value)
-                    if isinstance(kind, VSort):
-                        busy.update(level_unknowns(self.metas.level(kind.level)))
-                progress = self.metas.raise_levels(busy)
+                progress = self.least_levels(waiting)
         self.metas.typings = waiting
         failed = self.metas.settle_levels()
         if failed is not None:
             left, right = (show(Sort(level), (), tuple(self.level_names)) for level in failed[:2])
             self.fail(line, f"this needs {left} {failed[2]} {right}")
+
+    def least_levels(self, waiting):
+        """Fix levels that nothing but lower bounds restrict.
+
+        They decide the types that contain them.  The levels of the types of
+        ``waiting`` typings may still get more bounds, so they are left open.
+        """
+        busy = set()
+        for local, _, type_value in waiting:
+            kind = self.machine(local).force_type(type_value)
+            if isinstance(kind, VSort):
+                busy.update(level_unknowns(self.metas.level(kind.level)))
+        return self.metas.raise_levels(busy)
 
     def finish_expression(self, line):
         progress = True
@@ -1126,7 +1138,7 @@ class Elaborator:
                     remaining.append(item)
             self.pending = remaining
             if not progress:
-                progress = self.guess()
+                progress = self.guess() or bool(self.pending) and self.least_levels(self.metas.typings)
         if self.open_holes:
             # What is missing may decide the rest.
             self.solve_levels(line)
@@ -1148,6 +1160,9 @@ class Elaborator:
             names = []
             fits = []
             for name, (value, kind) in local.scope.items():
+                if kind is None:
+                    # A case distinction may have given the name a new type.
+                    kind = self.kernel.type_of_value(local.ctx, value)
                 shown = self.show_value(local, value)
                 names.append((name, self.show_value(local, kind), None if shown == name else shown))
                 if name not in local.erased and self.fits(machine, kind, goal, local.depth, False):
@@ -2086,16 +2101,42 @@ class Elaborator:
             columns.append(value)
         local = local.capture(node.subjects)
         rows = [
-            _Row([self.pattern(pattern) for pattern in case.patterns], case.body, {}, case.line, _Fate())
+            _Row([self.pattern(pattern) for pattern in case.patterns], case.body, {}, case.line, self.fate(case))
             for case in node.cases
         ]
         tree = self.compile(local, columns, rows, goal, node.line)
-        for row in rows:
-            if row.fate.impossible and not row.fate.reached:
-                self.fail(row.line, f"case {row.fate.impossible} is impossible here; remove it")
+        if wrappers and not any(rebinds for _, _, rebinds, _ in wrappers):
+            call = self.lift(local, tree, goal, [term for term, _, _, _ in wrappers])
+            if call is not None:
+                return call
         for term, motive, rebinds, _ in reversed(wrappers):
             tree = With(term, motive, tree, rebinds)
         return tree
+
+    def fate(self, case):
+        """What became of ``case`` in every copy of the code around it."""
+        return self.fates.setdefault(id(case), (case, _Fate()))[1]
+
+    def require_possible(self):
+        """Reject a case that is impossible wherever its code was used."""
+        for case, fate in self.fates.values():
+            if fate.impossible and not fate.reached:
+                self.fail(case.line, f"case {fate.impossible} is impossible here; remove it")
+
+    def lift(self, local, tree, goal, scrutinees):
+        """Declare the cases of computed values as a function and call it."""
+        if self.lifting is None or self.goals:
+            return None
+        machine = self.kernel.machine(local.ctx)
+        lift = Lift(self.kernel, local.ctx, local.depth - len(scrutinees), scrutinees)
+        made = lift.function(tree, machine.quote(goal, local.depth))
+        if made is None:
+            return None
+        type_term, arity, body, arguments = made
+        name = f"{self.lifting}.case{len(self.lifted) + 1}"
+        self.kernel.announce_more(name, type_term, arity)
+        self.lifted.append((name, body))
+        return Leaf(apps(Const(name, own_levels(len(self.level_names))), arguments))
 
     def generalize(self, local, subject, goal, columns):
         """Abstract the goal and the context over the expression ``subject``.
@@ -2288,7 +2329,7 @@ class Elaborator:
         for cname in data.constructors:
             status, refined, new_levels = self.kernel.split_branch(local.ctx, level, cname)
             if status == CLASH:
-                # Another branch may still reach the case, so match() decides.
+                # Another branch may still reach the case, so the end of the declaration decides.
                 for candidate in rows:
                     pattern, _ = self._strip(candidate.patterns[pick], column, candidate.bindings)
                     if pattern[0] == "con" and pattern[1] == cname:
@@ -2389,7 +2430,38 @@ class Elaborator:
         return result
 
     def functions(self, group):
-        """Declare functions that may call each other."""
+        """Declare functions that may call each other.
+
+        Case distinctions on computed values become functions of their own
+        where the kernel accepts that.
+        """
+        names = [declaration.name for declaration in group]
+        checked, assigned = len(self.checked), self.assigned
+        try:
+            self.declare_functions(group, True)
+            return
+        except (ElabError, KernelError, MachineError):
+            if not self.lifted:
+                raise
+        self.kernel.abort()
+        self.goals = []
+        self.assigned = assigned
+        del self.checked[checked:]
+        for name in names:
+            self.scope.pop(name, None)
+        self.declare_functions(group, False)
+
+    def _proves(self, result):
+        """Whether a result type says something instead of holding data."""
+        while isinstance(result, Pi):
+            result = result.codomain
+        head, _ = unapply(result)
+        prelude = self.session.prelude_module
+        return isinstance(head, Const) and head.name in (f"{prelude}.Eq", f"{prelude}.Empty")
+
+    def declare_functions(self, group, lifting):
+        self.lifted = []
+        self.fates = {}
         headers = []
         level_names = []
         for declaration in group:
@@ -2438,15 +2510,18 @@ class Elaborator:
                     local.scope
                 )
                 goal = self.kernel.machine(local.ctx).evaluate(result, local.env)
+                self.lifting = name if lifting and not self._proves(result) else None
                 bodies.append((name, self.body(local, declaration.body, goal, declaration.line)))
+            self.require_possible()
             self.require_no_goals()
-            self.kernel.finish_functions(bodies)
+            self.kernel.finish_functions(bodies + self.lifted)
         except Exception:
             for name, _ in entries:
                 del self.scope[name]
             raise
         finally:
             self.assigned = frozenset()
+            self.lifting = None
         for name, entry in entries:
             self.declared(name, entry)
 
