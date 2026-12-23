@@ -111,15 +111,16 @@ def test_upstream_capacity_native_c_abi_values(tmp_path, monkeypatch):
     observer.write_text(c)
     def forbidden(*args, **kwargs):
         raise AssertionError("owned compiler/link attempted external process")
+    # The C observer may go through the native compiler of a CI job.
+    compiler = CEvaluator(backend="self", target_triple="x86_64-unknown-linux-gnu")
+    units = compiler.compile_translation_units(
+        [TranslationUnit(observer.name, str(observer), c)], use_system_cpp=False, use_compile_cache=False)
+    output = tmp_path / "observer.o"
+    compiler.emit_compiled_units(units, emit_obj=str(output), optimize=False)
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, "Popen", forbidden)
         result = compile_rust(source, experimental_rustc_checked=True)
         obj = result.emit_object()
-        compiler = CEvaluator(backend="self", target_triple="x86_64-unknown-linux-gnu")
-        units = compiler.compile_translation_units(
-            [TranslationUnit(observer.name, str(observer), c)], use_system_cpp=False, use_compile_cache=False)
-        output = tmp_path / "observer.o"
-        compiler.emit_compiled_units(units, emit_obj=str(output), optimize=False)
         startup = assemble_file(""".intel_syntax noprefix
 .text
 .globl _start

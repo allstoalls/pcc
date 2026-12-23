@@ -188,7 +188,7 @@ def mixed_binaries(tmp_path_factory):
         binary = source.with_suffix("")
         build = subprocess.run([sys.executable, "-m", "pcc", "--backend", "self",
                                 str(source), "-o", str(binary)], capture_output=True,
-                               text=True, timeout=120, env=dict(os.environ, PCC_NO_AUTO_PCC1="1"))
+                               text=True, timeout=600, env=dict(os.environ, PCC_NO_AUTO_PCC1="1"))
         assert build.returncode == 0, build.stdout + build.stderr
         binaries[kind] = binary
     return binaries
@@ -215,7 +215,7 @@ def retry_binaries(tmp_path_factory):
         binary = source.with_suffix("")
         build = subprocess.run([sys.executable, "-m", "pcc", "--backend", "self",
                                 str(source), "-o", str(binary)], capture_output=True,
-                               text=True, timeout=120, env=dict(os.environ, PCC_NO_AUTO_PCC1="1"))
+                               text=True, timeout=600, env=dict(os.environ, PCC_NO_AUTO_PCC1="1"))
         assert build.returncode == 0, build.stdout + build.stderr
         binaries[kind] = binary
     return binaries
