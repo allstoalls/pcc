@@ -3047,10 +3047,10 @@
       }
     },
     "tests/rust/test_rust_closure_syntax.py": {
-      "test_actual_rustc_accepts_closure_family_originals_with_explicit_owned_gap": {
+      "test_actual_rustc_check_admits_closure_family_originals": {
         "activity": "mandatory-same-input-certification-and-owned-contract",
         "reason": [
-          "Calls tests.rust.certification_support.certify_source on unchanged Fn-family bound, closure and prelude-pattern originals; the owned compilation of each certified source keeps an explicit closure-trait, closure or core Option/Result gap."
+          "Calls tests.rust.certification_support.certify_source on unchanged Fn-family bound, closure and prelude-pattern originals; the owned compiler must emit an object for each certified source."
         ]
       },
       "test_actual_rustc_rejects_invalid_closure_family_originals": {

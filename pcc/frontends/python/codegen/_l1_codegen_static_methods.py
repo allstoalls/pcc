@@ -565,15 +565,16 @@ def _part_46(out):
 def _part_47(out):
     _append_method(out, '_clear_exception_selection_owner_slot', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_emit_exception_class_match', (('self', 'pos', False), ('expr', 'pos', False), ('frame_slot', 'pos', True)))
+    _append_method(out, '_generator_boxes_python_ints', (('self', 'pos', False), ('fd', 'pos', False)))
     _append_method(out, '_generator_tuple_build_name', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_generator_expr_may_suspend', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_suspending_tuple_literal', (('self', 'pos', False), ('expr', 'pos', False), ('build_slot', 'pos', False), ('item_slot', 'pos', False)))
     _append_method(out, '_emit_cancel_pending_return_roots', (('self', 'pos', False), ('loop_exit', 'pos', True), ('root_base', 'pos', True), ('only_slot', 'pos', True)))
     _append_method(out, '_emit_owned_return_through_finally', (('self', 'pos', False), ('value', 'pos', False), ('stmt', 'pos', False), ('source_slot', 'pos', True)))
-    _append_method(out, '_emit_generator_yield_expr', (('self', 'pos', False), ('expr', 'pos', False)))
 
 
 def _part_48(out):
+    _append_method(out, '_emit_generator_yield_expr', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_builtin_exception_and_branch', (('self', 'pos', False), ('exc_name', 'pos', False), ('message', 'pos', False), ('span', 'pos', False), ('', 'kw_only', False), ('open_dead_continuation', 'kw_only', True)))
     _append_method(out, '_owned_operands', (('self', 'pos', False), ('operands', 'pos', False)))
     _append_method(out, '_call_releasing_operands', (('self', 'pos', False), ('runtime_name', 'pos', False), ('args', 'pos', False), ('operands', 'pos', False), ('span', 'pos', False), ('name', 'pos', True)))
@@ -581,10 +582,10 @@ def _part_48(out):
     _append_method(out, '_release_operands', (('self', 'pos', False), ('values', 'pos', False)))
     _append_method(out, '_extern_enter_root', (('self', 'pos', False), ('value', 'pos', False), ('owned', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_extern_load_root', (('self', 'pos', False), ('root', 'pos', False)))
-    _append_method(out, '_extern_take_root', (('self', 'pos', False), ('root', 'pos', False)))
 
 
 def _part_49(out):
+    _append_method(out, '_extern_take_root', (('self', 'pos', False), ('root', 'pos', False)))
     _append_method(out, '_extern_release_roots', (('self', 'pos', False), ('roots', 'pos', False)))
     _append_method(out, '_extern_cleanup_block', (('self', 'pos', False), ('roots', 'pos', False), ('target', 'pos', False), ('leases', 'pos', True)))
     _append_method(out, '_extern_release_foreign_leases', (('self', 'pos', False), ('leases', 'pos', False)))
@@ -592,10 +593,10 @@ def _part_49(out):
     _append_method(out, '_extern_raise_pending', (('self', 'pos', False), ('error_block', 'pos', False), ('owned_result', 'pos', True)))
     _append_method(out, '_new_slot_call_root', (('self', 'pos', False), ('label', 'pos', False), ('synchronous_lexical', 'pos', True)))
     _append_method(out, '_slot_call_root_is_registered', (('self', 'pos', False), ('slot', 'pos', False)))
-    _append_method(out, '_slot_call_root_record', (('self', 'pos', False), ('slot', 'pos', False)))
 
 
 def _part_50(out):
+    _append_method(out, '_slot_call_root_record', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_emit_root_slot_move', (('self', 'pos', False), ('destination', 'pos', False), ('source', 'pos', False), ('', 'kw_only', False), ('label', 'kw_only', True), ('name', 'kw_only', True), ('private_destination', 'kw_only', True)))
     _append_method(out, '_slot_call_result_sink', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_slot_call_note_published', (('self', 'pos', False), ('slot', 'pos', False)))
@@ -603,10 +604,10 @@ def _part_50(out):
     _append_method(out, '_slot_call_cleanup_block', (('self', 'pos', False), ('roots', 'pos', False), ('target', 'pos', False), ('leases', 'pos', True)))
     _append_method(out, '_slot_call_check_status', (('self', 'pos', False), ('status', 'pos', False), ('operation', 'pos', False), ('span', 'pos', True)))
     _append_method(out, '_slot_call_copy_source', (('self', 'pos', False), ('destination', 'pos', False), ('source', 'pos', False), ('borrowed', 'pos', True), ('span', 'pos', True)))
-    _append_method(out, '_slot_call_name_source', (('self', 'pos', False), ('expr', 'pos', False)))
 
 
 def _part_51(out):
+    _append_method(out, '_slot_call_name_source', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_publish_slot_call_owned', (('self', 'pos', False), ('slot', 'pos', False), ('value', 'pos', False), ('', 'kw_only', False), ('label', 'kw_only', True)))
     _append_method(out, '_emit_slot_call_operand', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('borrow_stable', 'pos', True), ('callee', 'pos', True)))
     _append_method(out, '_emit_slot_call_operand_lowered', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('borrow_stable', 'pos', True), ('callee', 'pos', True)))
@@ -614,10 +615,10 @@ def _part_51(out):
     _append_method(out, '_super_call_needs_runtime_binding', (('self', 'pos', False), ('args', 'pos', False), ('kwargs', 'pos', False), ('fd', 'pos', False), ('skip_self', 'pos', False)))
     _append_method(out, '_emit_runtime_bound_user_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('return_type', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True), ('method_receiver', 'kw_only', True)))
     _append_method(out, '_emit_direct_user_function_call', (('self', 'pos', False), ('', 'kw_only', False), ('display_name', 'kw_only', False), ('fn', 'kw_only', False), ('ast_func_def', 'kw_only', False), ('args', 'kw_only', False), ('kwargs', 'kw_only', False), ('hoist_capture_name', 'kw_only', True)))
-    _append_method(out, '_native_class_method_def', (('self', 'pos', False), ('class_info', 'pos', False), ('method_name', 'pos', False)))
 
 
 def _part_52(out):
+    _append_method(out, '_native_class_method_def', (('self', 'pos', False), ('class_info', 'pos', False), ('method_name', 'pos', False)))
     _append_method(out, '_func_c_abi_export_symbol', (('self', 'pos', False), ('fd', 'pos', False)))
     _append_method(out, '_finish_native_callable_metadata', (('self', 'pos', False), ('output', 'pos', False), ('qualname', 'pos', False), ('span', 'pos', False)))
     _append_method(out, '_slot_call_published_module_ref', (('self', 'pos', False), ('expr', 'pos', False)))
@@ -625,10 +626,10 @@ def _part_52(out):
     _append_method(out, '_emit_slot_call_module_value', (('self', 'pos', False), ('module_name', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('label', 'pos', False), ('name_expr', 'pos', True)))
     _append_method(out, '_emit_slot_call_conditional', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_short_circuit', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('need_truth', 'pos', True)))
-    _append_method(out, '_take_slot_call_root', (('self', 'pos', False), ('slot', 'pos', False), ('source_expr', 'pos', True)))
 
 
 def _part_53(out):
+    _append_method(out, '_take_slot_call_root', (('self', 'pos', False), ('slot', 'pos', False), ('source_expr', 'pos', True)))
     _append_method(out, '_slot_call_runtime_call', (('self', 'pos', False), ('runtime_name', 'pos', False), ('roots', 'pos', False), ('', 'kw_only', False), ('result_slot', 'kw_only', True), ('suffix_args', 'kw_only', True), ('argument_order', 'kw_only', True), ('span', 'kw_only', True), ('exception_slot', 'kw_only', True)))
     _append_method(out, '_emit_slot_call_sequence', (('self', 'pos', False), ('elems', 'pos', False), ('label', 'pos', False), ('tuple_result', 'pos', False)))
     _append_method(out, '_emit_slot_call_args_tuple', (('self', 'pos', False), ('args', 'pos', False), ('label', 'pos', True)))
@@ -636,10 +637,10 @@ def _part_53(out):
     _append_method(out, '_finish_slot_call_deferred_star', (('self', 'pos', False), ('args_root', 'pos', False), ('span', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_set', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_slot_call_split_operands', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_slot_call_object', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', True), ('module_name', 'pos', True), ('attr_name', 'pos', True), ('receiver_slot', 'pos', True), ('result_slot', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True)))
 
 
 def _part_54(out):
+    _append_method(out, '_emit_slot_call_object', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', True), ('module_name', 'pos', True), ('attr_name', 'pos', True), ('receiver_slot', 'pos', True), ('result_slot', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True)))
     _append_method(out, '_emit_slot_call_static_import', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False)))
     _append_method(out, '_emit_slot_call_guarded_native', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('fd', 'pos', False), ('adapter_name', 'pos', False)))
     _append_method(out, '_emit_static_user_function_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('ast_func_def', 'pos', True)))
@@ -647,10 +648,10 @@ def _part_54(out):
     _append_method(out, '_native_builtin_compiled_export_info', (('self', 'pos', False), ('alias_name', 'pos', False), ('attr_name', 'pos', False)))
     _append_method(out, '_dynamic_export_call_value', (('self', 'pos', False), ('expr', 'pos', False), ('result', 'pos', False)))
     _append_method(out, '_emit_slot_call_from_roots', (('self', 'pos', False), ('callable_root', 'pos', False), ('positional_roots', 'pos', False), ('keyword_roots', 'pos', False), ('output', 'pos', False), ('held_roots', 'pos', False), ('target', 'pos', False), ('span', 'pos', False), ('label', 'pos', False), ('deferred', 'pos', True)))
-    _append_method(out, '_static_import_call_abi', (('self', 'pos', False), ('fn', 'pos', False)))
 
 
 def _part_55(out):
+    _append_method(out, '_static_import_call_abi', (('self', 'pos', False), ('fn', 'pos', False)))
     _append_method(out, '_emit_slot_call_dict', (('self', 'pos', False), ('pairs', 'pos', False), ('span', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_subscript', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_int_constructor', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
@@ -658,10 +659,10 @@ def _part_55(out):
     _append_method(out, '_emit_owned_unary_runtime_call', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False), ('receiver_tags', 'pos', True)))
     _append_method(out, '_emit_owned_descriptor_constructor', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False), ('arity', 'pos', False)))
     _append_method(out, '_emit_owned_object_constructor', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_owned_set_constructor', (('self', 'pos', False), ('expr', 'pos', False)))
 
 
 def _part_56(out):
+    _append_method(out, '_emit_owned_set_constructor', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_dict_get_uses_owned_slots', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_rooted_dict_get', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_owned_os_getenv_call', (('self', 'pos', False), ('expr', 'pos', False)))
@@ -669,10 +670,10 @@ def _part_56(out):
     _append_method(out, '_emit_owned_list_pop', (('self', 'pos', False), ('expr', 'pos', False), ('list_ty', 'pos', True)))
     _append_method(out, '_maybe_emit_owned_str_result', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_owned_bytes_decode', (('self', 'pos', False), ('expr', 'pos', False), ('dynamic', 'pos', False)))
-    _append_method(out, '_emit_owned_decode', (('self', 'pos', False), ('expr', 'pos', False), ('receiver_expr', 'pos', False), ('operands', 'pos', False), ('dynamic', 'pos', False)))
 
 
 def _part_57(out):
+    _append_method(out, '_emit_owned_decode', (('self', 'pos', False), ('expr', 'pos', False), ('receiver_expr', 'pos', False), ('operands', 'pos', False), ('dynamic', 'pos', False)))
     _append_method(out, '_emit_owned_complex_constant', (('self', 'pos', False), ('expr', 'pos', False), ('real', 'pos', False), ('imag', 'pos', False)))
     _append_method(out, '_emit_owned_os_runtime_call', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False), ('arguments', 'pos', True), ('sequence', 'pos', True), ('field_index', 'pos', True), ('scalar', 'pos', True)))
     _append_method(out, '_emit_os_path_slot_operand', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
@@ -680,10 +681,10 @@ def _part_57(out):
     _append_method(out, '_emit_slot_call_os_uname_attr', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_native_namespace_projection', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_native_sys_attribute_projection', (('self', 'pos', False), ('name', 'pos', False)))
-    _append_method(out, '_inplace_binop_code', (('self', 'pos', False), ('expr', 'pos', False)))
 
 
 def _part_58(out):
+    _append_method(out, '_inplace_binop_code', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_object_binop_call', (('self', 'pos', False), ('runtime_fn', 'pos', False), ('lhs_obj', 'pos', False), ('rhs_obj', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_namespace_attribute', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_namespace_value', (('self', 'pos', False), ('projection', 'pos', False), ('name', 'pos', False), ('span', 'pos', False), ('label', 'pos', False)))
@@ -691,10 +692,10 @@ def _part_58(out):
     _append_method(out, '_emit_slot_call_program_argv', (('self', 'pos', False), ('span', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_owned_native_join_call', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_owned_format_call', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_slot_call_binary_runtime', (('self', 'pos', False), ('expr', 'pos', False), ('object_boundary', 'pos', True)))
 
 
 def _part_59(out):
+    _append_method(out, '_slot_call_binary_runtime', (('self', 'pos', False), ('expr', 'pos', False), ('object_boundary', 'pos', True)))
     _append_method(out, '_emit_slot_call_binary', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('runtime_name', 'pos', False)))
     _append_method(out, '_emit_slot_call_attribute', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_attribute_projection', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
@@ -702,10 +703,10 @@ def _part_59(out):
     _append_method(out, '_emit_slot_call_method_target', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('snapshot_required', 'pos', True)))
     _append_method(out, '_emit_slot_call_kwargs_object', (('self', 'pos', False), ('kwargs', 'pos', False), ('kwargs_expr', 'pos', False), ('span', 'pos', False), ('label', 'pos', True), ('callable_root', 'pos', True)))
     _append_method(out, '_emit_class_cell_root', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
-    _append_method(out, '_emit_defining_class_into', (('self', 'pos', False), ('origin', 'pos', False), ('from_class', 'pos', False), ('span', 'pos', False)))
 
 
 def _part_60(out):
+    _append_method(out, '_emit_defining_class_into', (('self', 'pos', False), ('origin', 'pos', False), ('from_class', 'pos', False), ('span', 'pos', False)))
     _append_method(out, '_foreign_super_initializer_base', (('self', 'pos', False), ('info', 'pos', False)))
     _append_method(out, '_emit_foreign_super_init_slots', (('self', 'pos', False), ('expr', 'pos', False), ('from_class', 'pos', False), ('super_args', 'pos', False), ('base', 'pos', False)))
     _append_method(out, '_slot_call_literal_integer_kind', (('self', 'pos', False), ('expr', 'pos', False)))
@@ -713,10 +714,10 @@ def _part_60(out):
     _append_method(out, '_emit_rooted_native_callable', (('self', 'pos', False), ('adapter', 'pos', False), ('original_args', 'pos', False), ('capture_exprs', 'pos', False), ('display_name_ptr', 'pos', False), ('qualname', 'pos', False), ('fd', 'pos', False), ('label', 'pos', False), ('cache_gv', 'pos', True), ('enclosing_capture_names', 'pos', True), ('nested_scope', 'pos', True), ('bridge_capture', 'pos', True)))
     _append_method(out, '_emit_native_func_default_root', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_class_namespace_name_root', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
-    _append_method(out, '_slot_call_valueclass_field_source', (('self', 'pos', False), ('payload_slot', 'pos', False), ('path', 'pos', False), ('module_source', 'pos', False)))
 
 
 def _part_61(out):
+    _append_method(out, '_slot_call_valueclass_field_source', (('self', 'pos', False), ('payload_slot', 'pos', False), ('path', 'pos', False), ('module_source', 'pos', False)))
     _append_method(out, '_emit_slot_call_valueclass_field', (('self', 'pos', False), ('payload_slot', 'pos', False), ('path', 'pos', False), ('field_ty', 'pos', False), ('module_source', 'pos', False), ('label', 'pos', False), ('span', 'pos', False)))
     _append_method(out, '_emit_slot_call_valueclass_name', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_call_valueclass_attribute', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
@@ -724,10 +725,10 @@ def _part_61(out):
     _append_method(out, '_slot_call_unary_runtime', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_slot_call_unary', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('runtime_name', 'pos', False)))
     _append_method(out, '_set_call_operands', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_set_algebra_call', (('self', 'pos', False), ('expr', 'pos', False), ('dynamic', 'pos', True), ('', 'kw_only', False), ('receiver_slot', 'kw_only', True), ('output_slot', 'kw_only', True), ('algebra_method', 'kw_only', True)))
 
 
 def _part_62(out):
+    _append_method(out, '_emit_set_algebra_call', (('self', 'pos', False), ('expr', 'pos', False), ('dynamic', 'pos', True), ('', 'kw_only', False), ('receiver_slot', 'kw_only', True), ('output_slot', 'kw_only', True), ('algebra_method', 'kw_only', True)))
     _append_method(out, '_emit_for_unpack_assign', (('self', 'pos', False), ('stmt', 'pos', False), ('name', 'pos', False)))
     _append_method(out, '_emit_generator_yield_value', (('self', 'pos', False), ('value', 'pos', False), ('', 'kw_only', False), ('resume_err_target', 'kw_only', True), ('resume_args_target', 'kw_only', True), ('result_slot', 'kw_only', True)))
     _append_method(out, '_emit_generator_take_send', (('self', 'pos', False),))
@@ -735,10 +736,10 @@ def _part_62(out):
     _append_method(out, '_generator_frame_take', (('self', 'pos', False), ('frame', 'pos', False), ('index', 'pos', False), ('name', 'pos', False)))
     _append_method(out, '_generator_current_object', (('self', 'pos', False), ('ctx', 'pos', False)))
     _append_method(out, '_generator_current_frame', (('self', 'pos', False), ('ctx', 'pos', False)))
-    _append_method(out, '_iterator_builtin_is_shadowed', (('self', 'pos', False), ('name', 'pos', False)))
 
 
 def _part_63(out):
+    _append_method(out, '_iterator_builtin_is_shadowed', (('self', 'pos', False), ('name', 'pos', False)))
     _append_method(out, '_emit_iterator_callable_operand', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_iterator_install_cleanup', (('self', 'pos', False), ('roots', 'pos', False), ('target', 'pos', False)))
     _append_method(out, '_emit_next_owned_step', (('self', 'pos', False), ('iterator', 'pos', False), ('output', 'pos', False), ('pending', 'pos', False), ('stop_class', 'pos', False), ('default', 'pos', False), ('span', 'pos', False), ('found', 'pos', False), ('exhausted', 'pos', False), ('allow_exhaustion', 'pos', False)))
@@ -746,10 +747,10 @@ def _part_63(out):
     _append_method(out, '_emit_next_filter_truth', (('self', 'pos', False), ('output', 'pos', False), ('predicate', 'pos', False), ('call_args', 'pos', False), ('pred_result', 'pos', False), ('none_obj', 'pos', False), ('span', 'pos', False)))
     _append_method(out, '_emit_owned_padding_method', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_owned_strip_method', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_ellipsis_literal', (('self', 'pos', False), ('expr', 'pos', False)))
 
 
 def _part_64(out):
+    _append_method(out, '_emit_ellipsis_literal', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_virtual_thread_continuation_slot', (('self', 'pos', False), ('output', 'pos', False), ('arguments', 'pos', False), ('resume', 'pos', False)))
     _append_method(out, '_emit_virtual_thread_generator_slot', (('self', 'pos', False), ('output', 'pos', False), ('fn', 'pos', False), ('formals', 'pos', False), ('arguments', 'pos', False)))
     _append_method(out, '_emit_virtual_thread_spawn_allocation_check', (('self', 'pos', False), ('output', 'pos', False)))
@@ -757,10 +758,10 @@ def _part_64(out):
     _append_method(out, '_clear_owned_valueclass_payload', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_copy_valueclass_payload', (('self', 'pos', False), ('destination', 'pos', False), ('value', 'pos', False), ('ty', 'pos', False), ('module_destination', 'pos', True)))
     _append_method(out, '_copy_valueclass_payload_fields', (('self', 'pos', False), ('destination', 'pos', False), ('destination_path', 'pos', False), ('value', 'pos', False), ('ty', 'pos', False), ('module_destination', 'pos', True)))
-    _append_method(out, '_emit_owned_valueclass_cleanup', (('self', 'pos', False), ('skip_payload', 'pos', True)))
 
 
 def _part_65(out):
+    _append_method(out, '_emit_owned_valueclass_cleanup', (('self', 'pos', False), ('skip_payload', 'pos', True)))
     _append_method(out, '_emit_valueclass_return', (('self', 'pos', False), ('value', 'pos', False), ('ty', 'pos', False)))
     _append_method(out, '_load_valueclass_payload', (('self', 'pos', False), ('slot', 'pos', False), ('ty', 'pos', False), ('path', 'pos', True), ('module_source', 'pos', True)))
     _append_method(out, '_new_owned_valueclass_payload', (('self', 'pos', False), ('ty', 'pos', False), ('label', 'pos', False)))
@@ -768,10 +769,10 @@ def _part_65(out):
     _append_method(out, '_valueclass_payload_owned_roots', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_valueclass_payload_source', (('self', 'pos', False), ('value', 'pos', False)))
     _append_method(out, '_ensure_valueclass_error_owner', (('self', 'pos', False),))
-    _append_method(out, '_emit_valueclass_payload_expr', (('self', 'pos', False), ('expr', 'pos', False), ('ty', 'pos', False)))
 
 
 def _part_66(out):
+    _append_method(out, '_emit_valueclass_payload_expr', (('self', 'pos', False), ('expr', 'pos', False), ('ty', 'pos', False)))
     _append_method(out, '_emit_valueclass_payload_from_root', (('self', 'pos', False), ('source', 'pos', False), ('ty', 'pos', False)))
     _append_method(out, '_emit_native_adapter_scalar_from_root', (('self', 'pos', False), ('source_root', 'pos', False), ('target_ty', 'pos', False)))
     _append_method(out, '_emit_native_aggregate_adapter_body', (('self', 'pos', False), ('adapter_ir', 'pos', False), ('full_fn', 'pos', False), ('original_args', 'pos', False), ('free_names', 'pos', False), ('return_ty', 'pos', False), ('adapter_fd', 'pos', False)))
@@ -779,10 +780,10 @@ def _part_66(out):
     _append_method(out, '_emit_rooted_valueclass_indexed_loop', (('self', 'pos', False), ('iterable', 'pos', False), ('target', 'pos', False), ('statement', 'pos', True), ('comprehension', 'pos', True)))
     _append_method(out, '_emit_direct_method_receiver', (('self', 'pos', False), ('expression', 'pos', False), ('info', 'pos', False), ('method_name', 'pos', False)))
     _append_method(out, '_slot_call_status_report_helper', (('self', 'pos', False),))
-    _append_method(out, '_guard_integer_power_operand_provenance', (('self', 'pos', False), ('lhs', 'pos', False), ('rhs', 'pos', False)))
 
 
 def _part_67(out):
+    _append_method(out, '_guard_integer_power_operand_provenance', (('self', 'pos', False), ('lhs', 'pos', False), ('rhs', 'pos', False)))
     _append_method(out, '_slot_call_power_provenance_expr', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_shared_return_pinned_cleanup', (('self', 'pos', False), ('slots', 'pos', False), ('target', 'pos', False)))
     _append_method(out, '_emit_frame_rooted_object_compare', (('self', 'pos', False), ('expr', 'pos', False)))
@@ -790,10 +791,10 @@ def _part_67(out):
     _append_method(out, '_emit_frame_rooted_membership', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
     _append_method(out, '_try_inline_error_edge', (('self', 'pos', False), ('condition', 'pos', False), ('target', 'pos', False), ('span', 'pos', False), ('payload', 'pos', False)))
     _append_method(out, '_failure_report_helper', (('self', 'pos', False), ('attribute', 'pos', False)))
-    _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
 
 
 def _part_68(out):
+    _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
     _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True)))
     _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
 

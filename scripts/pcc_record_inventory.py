@@ -126,6 +126,7 @@ DATA_PLANE_CLASS_CONTRACT = {
     # rows or publish a projected per-instruction object/packed arena.
     "self_backend_x86_64_linux.py:_X86FunctionEmitDetail": "phase_shell",
     "self_backend_x86_64_linux.py:_X86FunctionLineCensus": "phase_shell",
+    "self_backend_x86_mir.py:X86MIRABI": "semantic_record",
     "self_backend_x86_mir.py:X86MIRValue": "semantic_record",
     "self_backend_x86_mir.py:X86MIRInstruction": "semantic_record",
     "self_backend_x86_mir.py:X86MIRBlock": "phase_shell",
@@ -137,6 +138,7 @@ DATA_PLANE_CLASS_CONTRACT = {
     "self_backend_x86_mir_emit.py:Location": "semantic_record",
     "self_backend_x86_mir_emit.py:Lowerer": "phase_shell",
     "self_backend_x86_mir_frame.py:X86MIRFrame": "phase_shell",
+    "self_backend_x86_mir_select.py:X86MIRSelection": "phase_shell",
     "self_backend_module_symbols.py:PreparedModuleSymbols": "phase_shell",
     "self_backend_prepare.py:PreparedSelfBackendModule": "phase_shell",
     # Text legalization owners: one module scope for lines/type/helper tables
