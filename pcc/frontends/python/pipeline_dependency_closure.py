@@ -496,8 +496,17 @@ def _package_import_targets(
                 continue
             base_pkg = current_pkg[: len(current_pkg) - up]
             if module_name:
+                # ``from .sub.deep import x`` executes ``sub`` before
+                # ``sub.deep``. The packages above the dots already hold the
+                # importer; those between the dots and the leaf are named here.
+                spec_parts = module_name.split(".")
+                for index in range(1, len(spec_parts)):
+                    parent_mod = _join_dotted_parts(base_pkg + spec_parts[:index])
+                    parent_src = _resolve_module_src_for_import(root_dir, parent_mod)
+                    if parent_src is not None and os.path.basename(parent_src) == "__init__.py":
+                        candidate_mods.append(parent_mod)
                 candidate_mods.append(
-                    _join_dotted_parts(base_pkg + module_name.split("."))
+                    _join_dotted_parts(base_pkg + spec_parts)
                 )
                 for imported_name in imported_names:
                     candidate_mods.append(
