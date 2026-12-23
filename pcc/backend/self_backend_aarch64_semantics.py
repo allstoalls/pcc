@@ -69,6 +69,8 @@ OPCODE_NAMES = (
     "cnt", "addv", "umov", "movi",
     "uxtw",
     "prfm",
+    "sha256h", "sha256h2", "sha256su0", "sha256su1",
+    "add.4s", "mov.16b", "rev32.16b",
 )
 _OPCODE_IDS = {name: index for index, name in enumerate(OPCODE_NAMES)}
 

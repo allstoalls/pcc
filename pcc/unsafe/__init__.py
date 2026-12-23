@@ -138,6 +138,16 @@ def logical_shift_left_i64(value: int, bits: int) -> int:
     _trap("logical_shift_left_i64")
 
 
+def sha256_compress_block(state: Any, block: Any, constants: Any) -> int:
+    """Compress one 64-byte block with the target's SHA-256 instructions.
+
+    ``state`` is eight native 32-bit words, updated in place; ``constants`` is
+    the 64-word round table. Returns 1 when done. On a target without
+    guaranteed instructions it is the constant 0 and touches nothing.
+    """
+    _trap("sha256_compress_block")
+
+
 def unsigned_div_i64(value: int, divisor: int) -> int:
     """Return raw i64 unsigned division; caller proves divisor is nonzero."""
     _trap("unsigned_div_i64")
@@ -1641,6 +1651,7 @@ __all__ = [
     "wrapping_mul_i64",
     "logical_shift_right_i64",
     "logical_shift_left_i64",
+    "sha256_compress_block",
     "unsigned_div_i64",
     "unsigned_rem_i64",
     "unsigned_greater_i64",

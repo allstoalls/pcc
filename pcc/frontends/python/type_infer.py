@@ -701,6 +701,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "wrapping_mul_i64": TYPE_INT,
     "logical_shift_right_i64": TYPE_INT,
     "logical_shift_left_i64": TYPE_INT,
+    "sha256_compress_block": TYPE_INT,
     "unsigned_div_i64": TYPE_INT,
     "unsigned_rem_i64": TYPE_INT,
     "unsigned_greater_i64": TYPE_BOOL,

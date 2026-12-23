@@ -2769,6 +2769,13 @@ def emit_call_instruction(
         if dest is not None and parsed_function_has_value_slot(func, dest):
             lines.extend(store_value_regs_to_value_slot(func, dest, 10))
         return lines
+    if not is_indirect and callee == "llvm.pcc.sha256.block":
+        from .self_backend_aarch64_sha256 import emit_sha256_block_call
+
+        lines = emit_sha256_block_call(func, args, module_symbols)
+        if dest is not None and parsed_function_has_value_slot(func, dest):
+            lines.extend(store_value_regs_to_value_slot(func, dest, 9))
+        return lines
     if not is_indirect and callee.startswith("llvm.frameaddress."):
         # Every prologue saves the caller's x29/x30 and points x29 at them; a
         # call keeps even a leaf off the frameless path, so x29 is this frame.

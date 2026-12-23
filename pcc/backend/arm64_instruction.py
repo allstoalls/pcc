@@ -106,6 +106,67 @@ def _vreg8b(tok: str) -> int:
     raise EncodeError(f"bad vector register {tok!r} (only vN.8b is proven)")
 
 
+# FEAT_SHA256 rounds and schedule, plus the three full-vector operations they
+# need. Suffixed names keep vector operands away from the scalar spellings.
+SHA256_VECTOR_OPERATIONS = {
+    "sha256h": (0x5E004000, True),
+    "sha256h2": (0x5E005000, True),
+    "sha256su0": (0x5E282800, False),
+    "sha256su1": (0x5E006000, True),
+    "add.4s": (0x4EA08400, True),
+    "mov.16b": (0x4EA01C00, False),
+    "rev32.16b": (0x6E200800, False),
+}
+
+
+def encode_sha256_vector(operation: str, destination: int, left: int, right: int = -1) -> int:
+    if operation not in SHA256_VECTOR_OPERATIONS:
+        raise EncodeError("unsupported SHA-256 vector operation")
+    base, takes_right = SHA256_VECTOR_OPERATIONS[operation]
+    if not 0 <= destination <= 31 or not 0 <= left <= 31:
+        raise EncodeError("SHA-256 vector register index out of range")
+    if takes_right != (right >= 0) or right > 31:
+        raise EncodeError("invalid SHA-256 vector operand count")
+    if operation == "mov.16b":  # ORR (vector) with both sources equal
+        right = left
+    word = base | (left << 5) | destination
+    return word | (right << 16) if right >= 0 else word
+
+
+def sha256_vector_operands(operation: str, destination: int, left: int, right: int = -1) -> list[str]:
+    """Assembly spelling of the operands, shared by the emitter and parser."""
+    if operation in ("sha256h", "sha256h2"):
+        return ["q" + str(destination), "q" + str(left), "v" + str(right) + ".4s"]
+    lanes = ".16b" if operation in ("mov.16b", "rev32.16b") else ".4s"
+    names = ["v" + str(destination) + lanes, "v" + str(left) + lanes]
+    if right >= 0:
+        names.append("v" + str(right) + lanes)
+    return names
+
+
+def _parse_sha256_vector(mnemonic: str, ops: list[str]) -> int:
+    """Encode a SHA-256 vector instruction, or -1 for any other line."""
+    operation = mnemonic
+    if not mnemonic.startswith("sha256"):
+        if not ops or ops[0][:1].lower() != "v" or mnemonic not in ("add", "mov", "rev32"):
+            return -1
+        operation = mnemonic + (".4s" if mnemonic == "add" else ".16b")
+    numbers = []
+    for op in ops:
+        digits = op.strip().lower()[1:].split(".")[0]
+        if not digits.isdigit():
+            raise EncodeError("bad SHA-256 vector operand " + repr(op))
+        numbers.append(int(digits))
+    if len(numbers) not in (2, 3):
+        raise EncodeError("invalid SHA-256 vector operand count")
+    right = numbers[2] if len(numbers) == 3 else -1
+    word = encode_sha256_vector(operation, numbers[0], numbers[1], right)
+    if [op.strip().lower() for op in ops] != sha256_vector_operands(
+            operation, numbers[0], numbers[1], right):
+        raise EncodeError("SHA-256 vector arrangement is not supported")
+    return word
+
+
 def _vector_register(tok: str) -> int:
     t = tok.strip().lower()
     if t[:1] == "q" and t[1:].isdigit() and int(t[1:]) <= 31:
@@ -698,6 +759,10 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
 
     if mn == "ret":
         return 0xD65F03C0
+    if mn in ("add", "mov", "rev32") or mn.startswith("sha256"):
+        vector_word = _parse_sha256_vector(mn, ops)
+        if vector_word >= 0:
+            return vector_word
     if mn == "nop":
         if ops:
             raise EncodeError(f"nop takes no operands: {line!r}")

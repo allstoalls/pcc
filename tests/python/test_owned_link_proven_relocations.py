@@ -497,3 +497,109 @@ def test_native_macho_row_kernels_match_cpython(tmp_path, pcc_runtime_archive, p
     result = subprocess.run([str(output)], capture_output=True, text=True, check=True)
     assert result.stdout == reference.stdout
     assert result.stderr == ""
+
+
+_NATIVE_PATCH_PROGRAM = '''
+import struct
+import sys
+from pcc.unsafe import (
+    abi_constant, free, int_to_ptr, load_i8, load_i32, load_i64, load_ptr,
+    malloc, null, ptr_is_null, ptr_to_int, store_i32, store_i64,
+)
+
+class LinkError(Exception):
+    pass
+
+@AVAILABLE@
+_NATIVE_PATCH_WORDS = _native_patch_words_available()
+
+@APPLY@
+def main():
+    fields = open(sys.argv[1]).read().split("\\n")
+    rows = bytes.fromhex(fields[0])
+    data = bytearray(bytes.fromhex(fields[1]))
+    names = fields[2].split(",")
+    addresses = {}
+    for item in fields[3].split(","):
+        name, value = item.split("=")
+        addresses[name] = int(value)
+    count = len(rows) // 12
+    # Two runs: the later one is visited first.
+    left = _apply_native_text_rows(
+        rows, ((0, count // 3), (count // 3, count - count // 3)),
+        data, 0x100004000, names, addresses)
+    print(left)
+    print(bytes(data).hex())
+    try:
+        _apply_native_text_rows(rows, ((0, count + 1),), data, 0, names, addresses)
+    except LinkError as error:
+        print(error)
+
+main()
+'''
+
+
+@pytest.mark.integration
+def test_native_text_patches_match_the_host_pass(tmp_path, pcc_runtime_archive, python_program_compiler):
+    import inspect
+    import random
+    import struct
+    import subprocess
+    from pcc.backend import macho_exec
+    from pcc.backend.macho_host_text import apply_defined_text_rows
+
+    base = 0x100004000
+    chooser = random.Random(20261223)
+    names = ["_s" + str(index) for index in range(40)]
+    addresses = {}
+    for index, name in enumerate(names[:36]):  # the last four are imports
+        addresses[name] = base + chooser.randrange(1 << 26) * 4 + (index % 5 == 0) * 2
+    addresses[names[1]] = base + (1 << 29)  # beyond branch reach
+    # add; byte, half, word, doubleword and Q loads and stores
+    loads = (0x91000000, 0x39400000, 0x79400000, 0xB9400000, 0xF9400000,
+             0x3DC00000, 0x3D800000, 0xF9000000, 0xBD400000, 0xFD400000)
+    words, packed = [], []
+    for index in range(3000):
+        kind = chooser.choice((2, 2, 3, 4, 4, 5, 6))
+        opcode = {2: 0x94000000, 3: 0x90000000, 5: 0x90000000, 6: 0xF9400000}.get(kind)
+        words.append((chooser.choice(loads) if kind == 4 else opcode) | chooser.randrange(1024))
+        packed.append((index * 4, chooser.randrange(40), kind << 24 | 0x10000))
+    rows = b"".join(struct.pack("<III", *row) for row in packed)
+    payload = struct.pack("<3000I", *words)
+
+    expected = bytearray(payload)
+    left = apply_defined_text_rows(
+        rows, expected, base, [addresses.get(name) for name in names],
+        macho_exec._pageoff12, macho_exec.LinkError)
+    assert 0 < len(left) < 3000 and bytes(expected) != payload
+    kinds_left = {packed[index][2] >> 24 for index in left}
+    assert kinds_left == {2, 3, 4, 5, 6}
+
+    program = _NATIVE_PATCH_PROGRAM
+    for marker, function in (
+        ("@AVAILABLE@", macho_exec._native_patch_words_available),
+        ("@APPLY@", macho_exec._apply_native_text_rows),
+    ):
+        program = program.replace(marker, inspect.getsource(function))
+    source = tmp_path / "patch_rows.py"
+    source.write_text(program, encoding="utf-8")
+    case = tmp_path / "case.txt"
+    case.write_text("\n".join((
+        rows.hex(), payload.hex(), ",".join(names),
+        ",".join(name + "=" + str(value) for name, value in addresses.items()))), encoding="utf-8")
+    output = tmp_path / "patch_rows"
+    python_program_compiler(str(source), str(output), backend="self",
+                            runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
+    result = subprocess.run([str(output), str(case)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    ordered = [index for index in left if index >= 1000] + [index for index in left if index < 1000]
+    assert result.stdout.splitlines() == [
+        str(ordered), expected.hex(), "text relocation run is outside its rows"]
+
+
+def test_native_text_patches_decline_on_a_host():
+    from pcc.backend import macho_exec
+
+    data = bytearray(4)
+    assert macho_exec._apply_native_text_rows(bytes(12), ((0, 1),), data, 0, ["_x"], {"_x": 0}) is None
+    assert data == bytearray(4)

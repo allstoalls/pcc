@@ -9,9 +9,11 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import c_abi_export, c_int64, c_ptr, extern
 from pcc.unsafe import (
-    cstr, define_global_i64_array, global_addr, load_i8, load_i64,
+    cstr, define_global_i32_array, define_global_i64_array, global_addr,
+    load_i8, load_i32, load_i64,
     logical_shift_left_i64, logical_shift_right_i64, memcpy, memset,
-    null, open_readonly, ptr_add, ptr_is_null, stack_alloc, store_i8, store_i64,
+    null, open_readonly, ptr_add, ptr_is_null, sha256_compress_block,
+    stack_alloc, store_i8, store_i32, store_i64,
 )
 
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -23,7 +25,9 @@ pcc_platform_read = extern("pcc_platform_read", (c_int64, c_ptr, c_int64), c_int
 pcc_platform_close = extern("pcc_platform_close", (c_int64,), c_int64)
 
 
-define_global_i64_array(
+# A context is 144 bytes: eight 32-bit state words, 32 reserved bytes, the bit
+# length at 64, the staged byte count at 72 and the staged block at 80.
+define_global_i32_array(
     "pcc_sha256_round_constants",
     0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5,
     0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5,
@@ -53,6 +57,9 @@ def _rotr32(value: int, shift: int) -> int:
 
 
 def _sha256_transform(context, block) -> None:
+    constants = global_addr("pcc_sha256_round_constants")
+    if sha256_compress_block(context, block, constants) != 0:
+        return
     words = stack_alloc(512)
     index: int = 0
     while index < 16:
@@ -87,15 +94,14 @@ def _sha256_transform(context, block) -> None:
         store_i64(words, index * 8, word)
         index = index + 1
 
-    a: int = load_i64(context, 0) & 0xFFFFFFFF
-    b: int = load_i64(context, 8) & 0xFFFFFFFF
-    c: int = load_i64(context, 16) & 0xFFFFFFFF
-    d: int = load_i64(context, 24) & 0xFFFFFFFF
-    e: int = load_i64(context, 32) & 0xFFFFFFFF
-    f: int = load_i64(context, 40) & 0xFFFFFFFF
-    g: int = load_i64(context, 48) & 0xFFFFFFFF
-    h: int = load_i64(context, 56) & 0xFFFFFFFF
-    constants = global_addr("pcc_sha256_round_constants")
+    a: int = load_i32(context, 0) & 0xFFFFFFFF
+    b: int = load_i32(context, 4) & 0xFFFFFFFF
+    c: int = load_i32(context, 8) & 0xFFFFFFFF
+    d: int = load_i32(context, 12) & 0xFFFFFFFF
+    e: int = load_i32(context, 16) & 0xFFFFFFFF
+    f: int = load_i32(context, 20) & 0xFFFFFFFF
+    g: int = load_i32(context, 24) & 0xFFFFFFFF
+    h: int = load_i32(context, 28) & 0xFFFFFFFF
     index = 0
     while index < 64:
         sigma1 = _rotr32(e, 6) ^ _rotr32(e, 11) ^ _rotr32(e, 25)
@@ -104,7 +110,7 @@ def _sha256_transform(context, block) -> None:
             h
             + sigma1
             + choice
-            + load_i64(constants, index * 8)
+            + (load_i32(constants, index * 4) & 0xFFFFFFFF)
             + load_i64(words, index * 8)
         ) & 0xFFFFFFFF
         sigma0 = _rotr32(a, 2) ^ _rotr32(a, 13) ^ _rotr32(a, 22)
@@ -119,27 +125,27 @@ def _sha256_transform(context, block) -> None:
         b = a
         a = (temp1 + temp2) & 0xFFFFFFFF
         index = index + 1
-    store_i64(context, 0, (load_i64(context, 0) + a) & 0xFFFFFFFF)
-    store_i64(context, 8, (load_i64(context, 8) + b) & 0xFFFFFFFF)
-    store_i64(context, 16, (load_i64(context, 16) + c) & 0xFFFFFFFF)
-    store_i64(context, 24, (load_i64(context, 24) + d) & 0xFFFFFFFF)
-    store_i64(context, 32, (load_i64(context, 32) + e) & 0xFFFFFFFF)
-    store_i64(context, 40, (load_i64(context, 40) + f) & 0xFFFFFFFF)
-    store_i64(context, 48, (load_i64(context, 48) + g) & 0xFFFFFFFF)
-    store_i64(context, 56, (load_i64(context, 56) + h) & 0xFFFFFFFF)
+    store_i32(context, 0, (load_i32(context, 0) + a) & 0xFFFFFFFF)
+    store_i32(context, 4, (load_i32(context, 4) + b) & 0xFFFFFFFF)
+    store_i32(context, 8, (load_i32(context, 8) + c) & 0xFFFFFFFF)
+    store_i32(context, 12, (load_i32(context, 12) + d) & 0xFFFFFFFF)
+    store_i32(context, 16, (load_i32(context, 16) + e) & 0xFFFFFFFF)
+    store_i32(context, 20, (load_i32(context, 20) + f) & 0xFFFFFFFF)
+    store_i32(context, 24, (load_i32(context, 24) + g) & 0xFFFFFFFF)
+    store_i32(context, 28, (load_i32(context, 28) + h) & 0xFFFFFFFF)
 
 
 def _sha256_init(context) -> None:
     # Context snapshots include the partial block; never publish stack bytes.
     memset(context, 0, 144)
-    store_i64(context, 0, 0x6A09E667)
-    store_i64(context, 8, 0xBB67AE85)
-    store_i64(context, 16, 0x3C6EF372)
-    store_i64(context, 24, 0xA54FF53A)
-    store_i64(context, 32, 0x510E527F)
-    store_i64(context, 40, 0x9B05688C)
-    store_i64(context, 48, 0x1F83D9AB)
-    store_i64(context, 56, 0x5BE0CD19)
+    store_i32(context, 0, 0x6A09E667)
+    store_i32(context, 4, 0xBB67AE85)
+    store_i32(context, 8, 0x3C6EF372)
+    store_i32(context, 12, 0xA54FF53A)
+    store_i32(context, 16, 0x510E527F)
+    store_i32(context, 20, 0x9B05688C)
+    store_i32(context, 24, 0x1F83D9AB)
+    store_i32(context, 28, 0x5BE0CD19)
     store_i64(context, 64, 0)
     store_i64(context, 72, 0)
 
@@ -197,7 +203,7 @@ def _sha256_final(context, digest) -> None:
     _sha256_transform(context, ptr_add(context, 80))
     index = 0
     while index < 8:
-        value: int = load_i64(context, index * 8)
+        value: int = load_i32(context, index * 4) & 0xFFFFFFFF
         store_i8(digest, index * 4, logical_shift_right_i64(value, 24) & 255)
         store_i8(digest, index * 4 + 1, logical_shift_right_i64(value, 16) & 255)
         store_i8(digest, index * 4 + 2, logical_shift_right_i64(value, 8) & 255)
