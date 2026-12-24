@@ -295,7 +295,7 @@ def test_every_platform_needs_its_owner_jobs(tmp_path, owner):
         coverage.coverage(root, COMMIT, files, "integration")
     # A shard may leave out only the tests that have an owner.
     root = artifacts(tmp_path / "dropped", files, ran, marker="integration")
-    path = next(root.glob("pytest-marker-macos-arm64-integration-1-of-12*/**/inventory-gw0.json"))
+    path = next(root.glob("pytest-marker-macos-arm64-integration-1-of-*/**/inventory-gw0.json"))
     inventory = json.loads(path.read_text())
     inventory["transferred"].append("tests/test_1.py::test_dropped")
     path.write_text(json.dumps(inventory))

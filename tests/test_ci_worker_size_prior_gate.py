@@ -2913,7 +2913,7 @@ def test_elf_input_sources_strict_modules_and_workflow_are_bound():
         assert workflow.count('      - "' + path + '"') == 2, path
     # This control reads the final test source; it neither imports the ELF
     # test modules nor calls their object emitters or native probes.
-    for path, expected, native_count in ((gate.ELF_FORMAT_TEST, 74, 0),
+    for path, expected, native_count in ((gate.ELF_FORMAT_TEST, 75, 0),
                                           (gate.ELF_STAGING_TEST, 70, 2),
                                           (gate.ELF_RELOCATION_CONTEXT_TEST, 16, 0),
                                           (gate.ARM_CALL_VENEERS_TEST, 55, 0),
