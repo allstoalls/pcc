@@ -1,5 +1,6 @@
 """The East Asian codecs: all of them by name, and their streams."""
 import codecs
+import encodings.hz  # "hz" alone is an ordinary word to the link scan.
 import io
 
 NAMES = ("big5", "big5hkscs", "cp932", "cp949", "cp950", "euc_jis_2004", "euc_jisx0213", "euc_jp", "euc_kr", "gb18030",

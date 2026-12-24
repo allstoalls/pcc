@@ -100,7 +100,7 @@ class WeakBatch:
         names = {"_py_none", "_unlink", "py_weakref_new", "py_dealloc_weakref",
                  "_weakref_run_callback", "py_weakref_invalidate_gc0_candidates",
                  "py_weakref_clear_gc0_candidates",
-                 "py_weakref_invalidate", "py_weakref_call"}
+                 "py_weakref_invalidate", "py_weakref_call", "_incref_unless_dying"}
         # Model targets are bare addresses without a type header.
         ns["_weakref_target_refused"] = lambda target: 0
         load_functions(SOURCE, names, ns)
@@ -165,6 +165,8 @@ class WeakBatch:
             "pcc_weak_reverse_used": 0xE068,
             "pcc_weak_target_count": 0xE070,
             "pcc_weak_target_used": 0xE078,
+            # 0, as while more than one thread can count references.
+            "pcc_gc_refcount_fast": 0xE080,
         }[name]
 
     @property
