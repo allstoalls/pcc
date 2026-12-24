@@ -19,9 +19,11 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "base64", "codecs", "colorsys", "configparser", "filecmp", "fnmatch", "getopt", "gettext",
-    "graphlib", "hmac", "io", "locale", "netrc", "nturl2path", "numbers", "optparse", "pty", "quopri",
-    "reprlib", "sched", "secrets", "shlex", "stat", "textwrap", "tokenize", "tty", "weakref",
+    "_markupbase", "_weakrefset", "base64", "cmd", "codecs", "colorsys", "configparser", "filecmp", "fileinput",
+    "fnmatch", "getopt", "getpass", "gettext", "graphlib", "hmac", "html/__init__", "html/entities",
+    "html/parser", "io", "locale", "mimetypes", "netrc", "nturl2path", "numbers", "optparse", "pty", "quopri",
+    "reprlib", "sched", "secrets", "shlex", "stat", "stringprep", "tabnanny", "textwrap", "timeit", "tokenize",
+    "tty", "urllib/parse", "wave", "weakref", "webbrowser",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
