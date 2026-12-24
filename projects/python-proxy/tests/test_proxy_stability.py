@@ -532,6 +532,42 @@ def test_blackholed_ipv6_address_falls_back_to_ipv4(hop):
     run(scenario())
 
 
+def test_happy_eyeballs_is_requested_only_from_loops_that_support_it():
+    loop = asyncio.new_event_loop()
+    try:
+        assert server.happy_eyeballs(loop) == {"happy_eyeballs_delay": server.HAPPY_EYEBALLS_DELAY}
+    finally:
+        loop.close()
+    assert server.happy_eyeballs(asyncio.AbstractEventLoop()) == {}
+
+
+@pytest.mark.parametrize("hop", ["target", "upstream"])
+def test_outbound_connections_work_under_uvloop(hop):
+    """main() installs uvloop whenever it is importable, and uvloop accepts fewer
+    create_connection options than asyncio. Covers success and a refused connect."""
+    uvloop = pytest.importorskip("uvloop")
+
+    async def scenario():
+        async with network() as net:
+            target = await net.listen(echo)
+            remotes = []
+            if hop == "upstream":
+                remotes = [server.proxies_by_uri(f"socks5://127.0.0.1:{await net.proxy()}")]
+            proxy = await net.proxy(remotes)
+            reader, writer = await tunnel(net, proxy, target, "domain", b"loop")
+            assert await reader.readexactly(4) == b"loop"
+            with socket.socket() as unused:
+                unused.bind(("127.0.0.1", 0))
+                reader, writer = await net.tcp(proxy)
+                writer.write(b"\x05\x01\x00")
+                assert await reader.readexactly(2) == b"\x05\x00"
+                writer.write(b"\x05\x01\x00" + address("127.0.0.1", unused.getsockname()[1]))
+                assert await socks_reply(reader) != 0
+
+    with asyncio.Runner(loop_factory=uvloop.new_event_loop) as runner:
+        runner.run(asyncio.wait_for(scenario(), timeout=12))
+
+
 def reset_after_handshake(loop, port, reset_sent):
     """Let outbound connects to port finish the TCP handshake, then hold them
     until the peer has reset the connection, so asyncio builds the transport on

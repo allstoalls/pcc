@@ -14,6 +14,16 @@ ALIVE_PROBE_TIMEOUT = 3
 # host, and a path that silently drops IPv6 SYNs would otherwise hold the whole
 # connection until SOCKET_TIMEOUT instead of falling back to the next address.
 HAPPY_EYEBALLS_DELAY = 0.25
+
+def happy_eyeballs(loop):
+    """create_connection options that enable Happy Eyeballs on this loop.
+    uvloop's create_connection has no happy_eyeballs_delay parameter: passing it
+    raises TypeError and fails every outbound connection. uvloop tries the
+    resolved addresses one after another instead."""
+    if isinstance(loop, asyncio.BaseEventLoop):
+        return {'happy_eyeballs_delay': HAPPY_EYEBALLS_DELAY}
+    return {}
+
 # Once one direction of a tunnel has ended and its EOF was passed on as a
 # half-close, the tunnel ends when the other direction moves no data for this
 # long, like HAProxy's client-fin/server-fin timeouts. Without a deadline a
@@ -434,7 +444,7 @@ class ProxyDirect(object):
         return data
     def wait_open_connection(self, host, port, local_addr, family):
         return asyncio.open_connection(host=host, port=port, local_addr=local_addr, family=family,
-                                       happy_eyeballs_delay=HAPPY_EYEBALLS_DELAY)
+                                       **happy_eyeballs(asyncio.get_running_loop()))
     async def open_connection(self, host, port, local_addr, lbind, timeout=SOCKET_TIMEOUT):
         try:
             local_addr = local_addr if self.lbind == 'in' else (self.lbind, 0) if self.lbind else \
@@ -572,7 +582,7 @@ class ProxySimple(ProxyDirect):
             return asyncio.open_unix_connection(path=self.bind)
         else:
             return asyncio.open_connection(host=self.host_name, port=self.port, local_addr=local_addr, family=family,
-                                           happy_eyeballs_delay=HAPPY_EYEBALLS_DELAY)
+                                           **happy_eyeballs(asyncio.get_running_loop()))
     async def prepare_connection(self, reader_remote, writer_remote, host, port):
         reader_remote, writer_remote = proto.sslwrap(reader_remote, writer_remote, self.sslclient, False, self.host_name)
         _, writer_cipher_r = await prepare_ciphers(self.cipher, reader_remote, writer_remote, self.bind)
