@@ -40,7 +40,15 @@ static void program() {
     e.swap(c); printf("%d %d\n", int(e.index()), int(c.index())); swap(e, c); printf("%d %d\n", int(e.index()), int(c.index()));
     if (T *p = std::get_if<T>(&a)) p->v = 11; printf("%d %d\n", std::get<T>(a).v, std::get_if<long>(&a) == nullptr);
     printf("%d%d%d%d\n", b == d, b != d, a < b, a == a);
-    try { std::get<long>(a); } catch (const std::bad_variant_access &x) { printf("%s\n", x.what()[0] == 'b' ? "bad" : "other"); }
+    try { std::get<long>(a); } catch (const std::bad_variant_access &x) {
+#ifdef PCC_VARIANT_REFERENCE
+      // [variant.bad.access]: what() is an implementation-defined NTBS.
+      printf("%s\n", x.what() != nullptr ? "bad" : "other");
+#else
+      // Retain the PCC-owned library's chosen message contract.
+      printf("%s\n", x.what()[0] == 'b' ? "bad" : "other");
+#endif
+    }
   }
   printf("%d\n", live);
   std::variant<std::monostate, MoveOnly> o; printf("%d\n", int(o.index())); o.emplace<MoveOnly>(4); std::variant<std::monostate, MoveOnly> q(std::move(o)); printf("%d %d\n", *std::get<1>(q).p, std::get<1>(o).p == nullptr);
@@ -114,7 +122,10 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
-    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++17') == expected
+    # Compare the typed exception and its what() contract without imposing the
+    # spelling of the PCC/libc++ diagnostic on development libstdc++.
+    assert run_reference_cpp((('unit.cpp', '#define PCC_VARIANT_REFERENCE 1\n' + source),),
+                             tmp_path, 'c++17') == expected
 
 
 @pytest.mark.parametrize('source,code', INVALID)

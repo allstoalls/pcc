@@ -6,6 +6,10 @@ publishes names which cannot be assignment targets in Python.
 """
 from pcc.extern import c_int32, c_obj, extern
 
+# These functions stand for C code: they do not count toward the recursion
+# limit and have no frames.
+__pcc_recursion_counts__ = ()
+
 _import_level: "extern" = extern(
     "PyImport_ImportModuleLevelObject", (c_obj, c_obj, c_obj, c_obj, c_int32), c_obj)
 
@@ -16,12 +20,23 @@ def _import(name, globals=None, locals=None, fromlist=(), level=0):
 
 _import.__name__ = _import.__qualname__ = "__import__"
 
+
+def _break(*args, **kws):
+    """Call sys.breakpointhook(*args, **kws)."""
+    import _pcc_breakpoint
+
+    return _pcc_breakpoint.call_hook(args, kws)
+
+
+_break.__name__ = _break.__qualname__ = "breakpoint"
+
 globals().update({
     "False": False, "True": True, "None": None, "NotImplemented": NotImplemented,
     "Ellipsis": Ellipsis, "__debug__": True,
     "abs": abs, "all": all, "any": any, "ascii": ascii, "bin": bin,
-    "bool": bool, "bytearray": bytearray, "bytes": bytes, "callable": callable,
+    "bool": bool, "breakpoint": _break, "bytearray": bytearray, "bytes": bytes, "callable": callable,
     "chr": chr, "classmethod": classmethod, "compile": compile, "complex": complex,
+    "copyright": copyright, "credits": credits, "exit": exit, "help": help, "license": license, "quit": quit,
     "delattr": delattr, "dict": dict, "divmod": divmod, "enumerate": enumerate,
     "eval": eval, "exec": exec, "filter": filter, "float": float,
     "format": format, "frozendict": frozendict, "sentinel": sentinel, "frozenset": frozenset, "getattr": getattr,
@@ -65,4 +80,4 @@ globals().update({
     "Warning": Warning, "ZeroDivisionError": ZeroDivisionError, "EnvironmentError": OSError,
     "IOError": OSError, "__import__": _import,
 })
-del _import
+del _break, _import

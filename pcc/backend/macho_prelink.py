@@ -174,6 +174,18 @@ class _NameIndex:
                 high = middle
         return -1
 
+    def find_all(self, names: list[str]) -> list[int]:
+        """``find`` of every name. One search costs a dozen slices, one table row about one."""
+        if len(names) * 8 < self.count:
+            return [self.find(name) for name in names]
+        table = self.names
+        words = struct.unpack("<" + str(self.count * 2) + "I", self.rows)
+        known = {}
+        for row in range(self.count):
+            start = words[row * 2]
+            known[table[start:table.index(b"\0", start)].decode("utf-8")] = words[row * 2 + 1]
+        return [known.get(name, -1) for name in names]
+
 
 def _name_rows(encoded: list[bytes], starts: list[int], values: list[int]) -> bytes:
     words = []
@@ -198,14 +210,12 @@ class ArchiveIndex:
     def select(self, defined, pending) -> list[int]:
         """Member positions ``macho_archive.select_members`` would pull."""
         find = self.names.find
-        for name in defined:
-            _require(find(name) < 0, "an object replaces the runtime symbol " + name)
+        ours = list(defined)
+        members = self.names.find_all(ours)
+        for position in range(len(ours)):
+            _require(members[position] < 0, "an object replaces the runtime symbol " + ours[position])
         selected = [False] * self.member_count
-        work = []
-        for name in pending:
-            member = find(name)
-            if member >= 0:
-                work.append(member)
+        work = [member for member in self.names.find_all(list(pending)) if member >= 0]
         scanner = find(_RUNTIME_ROOT_SCANNER)
         startup = find(RUNTIME_MAIN_ENTRY)
         main = find("_main")
@@ -373,7 +383,13 @@ def _mark_uses(view, sections, symbol_count: int) -> bytes:
             free(flags)
     uses = bytearray(symbol_count)
     for section in sections:
-        for _place, symbol, shape in _ROW.iter_unpack(view.compact_relocation_rows(section)):
+        rows = view.compact_relocation_rows(section)
+        import sys as execution_runtime
+        if execution_runtime.implementation.name == "cpython":
+            from .native_object_host_rows import symbol_uses
+            if symbol_uses(rows, uses, branch, (got_page, got_offset)):
+                continue
+        for _place, symbol, shape in _ROW.iter_unpack(rows):
             if not (shape >> 16) & 0xFF:
                 continue
             _require(symbol < symbol_count, "relocation outside the symbol table")
@@ -870,11 +886,13 @@ def link_prelinked_executable(
     links = []  # per program symbol: runtime symbol number, or -1
     extra_called = 0
     user_undefined = []
+    for name in names:
+        _require(name and name.isascii() and "\0" not in name and name != RUNTIME_MAIN_ENTRY, "program symbol name")
+    runtime_numbers = runtime.index.find_all(names)
     for number in range(len(symbols)):
         symbol = symbols[number]
         name = names[number]
-        _require(name and name.isascii() and "\0" not in name and name != RUNTIME_MAIN_ENTRY, "program symbol name")
-        found = runtime.index.find(name)
+        found = runtime_numbers[number]
         reference = runtime.undefined_index.get(name, -1)
         if symbol["n_type"] & spec.N_TYPE == spec.N_UNDF:
             _require(found < 0 or found >= runtime.local_count, "a reference shares a runtime local's name")

@@ -12,6 +12,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from tests.python.process_timeout import run_process_tree_timeout
+
 import pytest
 
 
@@ -21,11 +23,12 @@ def _run_pcc_program(tmp_path: Path, source: str) -> str:
     exe = tmp_path / "prog_bin"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    build = subprocess.run(
+    build = run_process_tree_timeout(
         [
             "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=300, env=env,
+        evidence=None, max_output_bytes=None, kernel_states=os.name == "posix",
     )
     assert build.returncode == 0, build.stderr
     run = subprocess.run(

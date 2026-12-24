@@ -97,7 +97,7 @@ class FindMemory(str_support.StringMemory):
         }, constants=("_BUFFER_BYTES",))
         _load_functions(self.ns, "py_obj_ops_dispatch.py", {
             "_py_bound_method", "_py_bound_method_entry", "_cstr_append",
-        }, prefix=("_bound_method_",), constants=("_BOUND_METHOD_",))
+        }, prefix=("_bound_method_",), constants=("_BOUND_METHOD_", "_PROPERTY_"))
 
     def byte(self, pointer, offset):
         if isinstance(pointer, str):

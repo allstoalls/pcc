@@ -343,18 +343,16 @@ def sampled_emission(rows, result, window, tasks, modules, top):
 
 
 # These timers are sequential siblings in pipeline_frontend_parallel.py.
-# Export includes both summary and preload. The codegen_parallel timer
+# Export includes summary. The codegen_parallel timer
 # includes export AND worker_commands. Never sum all phase_totals_ms.
 EXPORT = "multi_frontend_export_parallel"
 SUMMARY = "multi_frontend_summary_workers"
-PRELOAD = "multi_frontend_unique_class_preload"
 WORKERS = "multi_frontend_codegen_worker_commands"
 LINKS = ("link_self_direct_native_object_driver", "link_self_direct_mixed_artifact_driver")
 NEXT_CHECK = {
     "worker_window": "Replay the largest matched modules and separate worker CPU, admission gaps and the last worker tail.",
     "exports_other": "Split export worker time from coordinator merging and wire I/O.",
     "summary_workers": "Compare effect-summary worker spans on unchanged AST input.",
-    "class_preload": "Measure preload analysis and publication separately on the same export graph.",
     "link_driver": "Replay the frozen object list and inspect relocation, layout and signing timings.",
 }
 
@@ -363,10 +361,8 @@ def rank_windows(phases, profile_ms, compile_ms, window, gap, link=None):
     costs = {}
     if EXPORT in phases:
         summary = phases.get(SUMMARY, 0)
-        preload = phases.get(PRELOAD, 0)
-        costs["exports_other"] = phases[EXPORT] - summary - preload
+        costs["exports_other"] = phases[EXPORT] - summary
         costs["summary_workers"] = summary
-        costs["class_preload"] = preload
     costs["link_driver"] = sum(phases.get(key, 0) for key in LINKS)
     costs["worker_window"] = phases.get(WORKERS, 0)
     require(min(costs.values()) >= 0 and sum(costs.values()) <= profile_ms,

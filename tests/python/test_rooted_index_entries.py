@@ -48,7 +48,7 @@ class IndexModel(SpecialCallModel):
         self.ns.update(
             global_load_ptr=lambda name: self.true if name == "py_True" else self.false if name == "py_False" else self.none,
             py_int_from_i64=self.integer,
-            py_int_to_i64=self.convert,
+            py_int_to_i64=self.convert, py_number_payload=lambda value: None,
             PyNumber_Index=self.extension_index,
             py_incref=lambda value: self.references.__setitem__(value, self.references[value] + 1),
             py_decref=self.drop_reference,

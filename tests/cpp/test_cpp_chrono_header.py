@@ -30,11 +30,26 @@ template<class C> inline bool advances() {
 using Frames = duration<int, std::ratio<1, 30>>;
 using Real = duration<double>;
 struct Meter { long n; };
+#ifdef PCC_CHRONO_REFERENCE
+// [time.syn]: the library chooses a signed representation for milliseconds.
+// [time.traits.specializations]: common duration uses the common rep and exact period.
+static_assert(std::is_same<std::common_type<milliseconds, Frames>::type,
+    duration<typename std::common_type<milliseconds::rep, Frames::rep>::type, std::ratio<1, 3000>>>::value, "");
+#else
 static_assert(std::is_same<std::common_type<milliseconds, Frames>::type, duration<long long, std::ratio<1, 3000>>>::value, "");
+#endif
 static_assert(std::is_convertible<seconds, milliseconds>::value && !std::is_convertible<milliseconds, seconds>::value, "");
 static_assert(std::is_convertible<milliseconds, Real>::value && !std::is_constructible<seconds, double>::value, "");
 static_assert(!std::is_convertible<int, seconds>::value && !std::is_convertible<Real, seconds>::value, "");
+#ifdef PCC_CHRONO_REFERENCE
+// [time.clock.hires]: high_resolution_clock may alias either clock.
+static_assert(std::is_same<system_clock::time_point::clock, system_clock>::value
+    && std::is_same<high_resolution_clock::time_point::clock, high_resolution_clock>::value
+    && std::ratio_less_equal<high_resolution_clock::period, system_clock::period>::value
+    && std::ratio_less_equal<high_resolution_clock::period, steady_clock::period>::value, "");
+#else
 static_assert(sizeof(system_clock::time_point) == 8 && std::is_same<high_resolution_clock, steady_clock>::value, "");
+#endif
 static_assert(steady_clock::is_steady && !system_clock::is_steady, "");
 static_assert(std::is_trivially_copyable<seconds>::value, "");
 
@@ -129,7 +144,10 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
-    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
+    # Check the same chrono contracts without assuming the PCC clock aliases
+    # and duration representations are the development library's choices.
+    assert run_reference_cpp((('unit.cpp', '#define PCC_CHRONO_REFERENCE 1\n' + source),),
+                             tmp_path, 'c++20') == expected
 
 
 @pytest.mark.parametrize('source', INVALID)

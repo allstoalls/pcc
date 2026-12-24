@@ -6,9 +6,9 @@ that module and the Python source disagree (an error's text, `InvalidStateError`
 for an exception that is no exception), this package follows the C module,
 because that is what a program sees.
 
-`base_futures`, `base_tasks`, `exceptions`, `locks`, `mixins`, `protocols`,
-`queues`, `staggered`, `taskgroups`, `threads`, `timeouts` and `transports` are
-unchanged. Differences in the others:
+`base_futures`, `base_tasks`, `constants`, `exceptions`, `locks`, `mixins`,
+`protocols`, `queues`, `staggered`, `taskgroups`, `threads`, `timeouts`,
+`transports` and `trsock` are unchanged. Differences in the others:
 
 - The loop waits with `pcc/runtime/py/py_asyncio_io_runtime.py` (kqueue, epoll
   or WSAPoll) instead of `selectors`. Every loop has a notifier of its own, so
@@ -17,25 +17,13 @@ unchanged. Differences in the others:
   interface; it is an extension of pcc.
 - pcc has no global interpreter lock. What other threads schedule goes through
   a list with a lock, and the running loop of each thread is kept per thread.
-- `_sockets.py` is the loop's socket class, because `socket.py` has none yet.
-  It resolves numeric addresses and the names of the system's host table; there
-  is no DNS client.
-- TLS needs a provider library (see `ssl.py`), which works on the connected
-  socket itself. `sslproto.TLSTransport` does what `SSLProtocol` and its
-  transport do together, for clients and servers. `sslproto.SSLProtocol` raises
-  `NotImplementedError`: there is no TLS over other transports. Clients verify
-  the server and its name; a context without these checks is refused. A server
-  has one certificate, answers clients that offer protocols (ALPN) with
-  `http/1.1` or refuses them, and reports a missing provider or an unusable
-  certificate when it starts. `get_extra_info()` knows `sslcontext`, but no
-  `peercert`, `cipher`, `compression` or `ssl_object`.
-- Child processes come from `_process.py`, because `subprocess.py` waits for a
-  child in a system call. The loop learns of a child's end from the kernel
-  (`EVFILT_PROC` or a pidfd) or, without either, looks every few milliseconds.
-  The options `preexec_fn`, `pass_fds`, `user`, `group`, `extra_groups`,
-  `umask`, `process_group` and `pipesize` raise `NotImplementedError`, and the
-  child inherits ignored signals. Windows has no child processes and pipes
-  here yet.
+- `ssl` and `sslproto` are imported by the first use of TLS, because `import
+  ssl` takes as long as the rest of the package. `sslproto` itself is
+  CPython's but for its logger.
+- The loop learns of a child's end from the kernel (`EVFILT_PROC` or a pidfd)
+  or, without either, looks every few milliseconds. `preexec_fn` needs a process
+  with one thread, as `os.fork()` does, so it fails once the default executor
+  has run. Windows has no child processes and pipes here yet.
 - `../_pcc_vthread_loop.py` has the loop that runs in a virtual thread, an
   extension of pcc; see `docs/virtual-threads.md`. `events.py`, `runners.py`
   and `tasks.py` keep the running loop, the current task and the current
@@ -51,10 +39,8 @@ unchanged. Differences in the others:
   `cr_frame`, so `repr(task)` names the coroutine without its line, and
   `Task.get_stack()` is empty for a suspended task.
 
-Absent: `sendfile`, `getnameinfo`, `sock_recvfrom`, `sock_recvfrom_into`,
-`sock_sendto`, the call graph functions of `graph.py`, `python -m asyncio` and
-the Windows proactor loop. The loop's methods among them raise
-`NotImplementedError`, as in `AbstractEventLoop`.
+Absent: the call graph functions of `graph.py`, `python -m asyncio` and the
+Windows proactor loop.
 
 Upstream SHA-256:
 
@@ -93,4 +79,5 @@ The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
 
 `tests/python/test_native_asyncio_package.py` runs a program for each part under
-CPython and as a native program; `test_native_asyncio_tls.py` does so for TLS.
+CPython and as a native program; `test_native_asyncio_network.py` does so for
+sockets and child processes and `test_native_asyncio_tls.py` for TLS.

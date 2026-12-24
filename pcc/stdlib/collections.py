@@ -1158,9 +1158,7 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
     """Returns a new subclass of tuple with named fields.
 
     CPython 3.15's function, except that ``__new__`` binds its arguments here
-    instead of in a lambda made with ``eval``, the fields are properties, and
-    the module recorded on the class is the ``module`` argument or
-    ``"__main__"``.
+    instead of in a lambda made with ``eval`` and the fields are properties.
     """
     # Validate the field names.  At the user's option, either generate an error
     # message or automatically replace the field name with a valid name.
@@ -1205,6 +1203,9 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
             raise TypeError('Got more default values than field names')
         field_defaults = dict(reversed(list(zip(reversed(field_names),
                                                 reversed(defaults)))))
+
+    if module is None:
+        module = _sys._getframe(1).f_globals.get('__name__', '__main__')
 
     field_names = tuple(field_names)
     num_fields = len(field_names)
@@ -1254,7 +1255,7 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
         '_asdict': _asdict,
         '__getnewargs__': __getnewargs__,
         '__match_args__': field_names,
-        '__module__': '__main__' if module is None else module,
+        '__module__': module,
     }
     for index, name in enumerate(field_names):
         class_namespace[name] = _field_getter(index)

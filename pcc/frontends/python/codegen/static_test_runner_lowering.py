@@ -5,22 +5,17 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
     AugAssign,
-    BoolLit,
-    BoolType,
     Call,
-    ClassDef,
     DynType,
     ExceptHandler,
     Expr,
     ExprStmt,
     FuncDef,
     FuncType,
-    If,
     IntLit,
     IntType,
     ListExpr,
@@ -28,8 +23,6 @@ from pcc.frontends.python.py_ast import (
     NoneType,
     SourceSpan,
     Stmt,
-    StrLit,
-    StrType,
     Try,
     TupleExpr,
     Type,
@@ -186,34 +179,12 @@ class StaticTestRunnerLoweringMixin:
     ) -> None:
         if not calls:
             return
-        self._emit_static_test_runner_groups(
-            ((None, calls),), span, exit_on_failure=exit_on_failure, skip_exc=None,
-        )
-
-    def _emit_static_test_runner_groups(
-        self,
-        groups: tuple[tuple[Optional[str], tuple[Call, ...]], ...],
-        span: SourceSpan,
-        *,
-        exit_on_failure: bool,
-        skip_exc: Optional[Expr],
-    ) -> None:
-        """Run each group's calls, counting passes, failures and skips.
-
-        A group named by a class is left out, its calls counted as skipped,
-        when the class carries unittest's ``__unittest_skip__`` mark, as
-        CPython's ``TestCase.run`` checks it. A call raising ``skip_exc`` is
-        a skip. The summary names skips only when there were some.
-        """
         int_ty = IntType(name="int")
         dyn = DynType(name="dyn")
         suffix = self._fresh("pytest_runner").replace(".", "_")
         passed_ref = Name(span=span, ty=int_ty, ident=f"__pcc_{suffix}_passed")
         failed_ref = Name(span=span, ty=int_ty, ident=f"__pcc_{suffix}_failed")
-        skipped_ref = Name(span=span, ty=int_ty, ident=f"__pcc_{suffix}_skipped")
         one = IntLit(span=span, ty=int_ty, value=1)
-        counts_skips = skip_exc is not None or any(name is not None for name, _calls in groups)
-        counters = (passed_ref, failed_ref, skipped_ref) if counts_skips else (passed_ref, failed_ref)
 
         stmts: list[Stmt] = [
             Assign(
@@ -222,107 +193,36 @@ class StaticTestRunnerLoweringMixin:
                 value=IntLit(span=span, ty=int_ty, value=0),
                 annotation=int_ty,
             )
-            for counter in counters
+            for counter in (passed_ref, failed_ref)
         ]
-        for class_name, calls in groups:
-            cases: list[Stmt] = []
-            for call in calls:
-                handlers = [
-                    ExceptHandler(
-                        span=span,
-                        exc_type=Name(span=span, ty=dyn, ident="AssertionError"),
-                        name=None,
-                        body=(AugAssign(span=span, target=failed_ref, op="+=", value=one),),
-                    ),
-                ]
-                if skip_exc is not None:
-                    handlers.append(ExceptHandler(
-                        span=span,
-                        exc_type=skip_exc,
-                        name=None,
-                        body=(AugAssign(span=span, target=skipped_ref, op="+=", value=one),),
-                    ))
-                cases.append(
-                    Try(
-                        span=span,
-                        body=(
-                            ExprStmt(span=span, expr=call),
-                            AugAssign(span=span, target=passed_ref, op="+=", value=one),
-                        ),
-                        handlers=tuple(handlers),
-                        else_body=(),
-                        finally_body=(),
-                    )
-                )
-            if class_name is None:
-                stmts.extend(cases)
-                continue
-            marked = Call(
-                span=span,
-                ty=dyn,
-                func=Name(span=span, ty=dyn, ident="getattr"),
-                args=(
-                    Name(span=span, ty=dyn, ident=class_name),
-                    StrLit(span=span, ty=StrType(name="str"), value="__unittest_skip__"),
-                    BoolLit(span=span, ty=BoolType(name="bool"), value=False),
-                ),
-                kwargs=(),
-                builtin_callee=True,
-            )
+        for call in calls:
             stmts.append(
-                If(
+                Try(
                     span=span,
-                    cond=marked,
                     body=(
-                        AugAssign(
+                        ExprStmt(span=span, expr=call),
+                        AugAssign(span=span, target=passed_ref, op="+=", value=one),
+                    ),
+                    handlers=(
+                        ExceptHandler(
                             span=span,
-                            target=skipped_ref,
-                            op="+=",
-                            value=IntLit(span=span, ty=int_ty, value=len(calls)),
+                            exc_type=Name(span=span, ty=dyn, ident="AssertionError"),
+                            name=None,
+                            body=(AugAssign(span=span, target=failed_ref, op="+=", value=one),),
                         ),
                     ),
-                    else_body=tuple(cases),
+                    else_body=(),
+                    finally_body=(),
                 )
             )
 
         self._emit_stmts(tuple(stmts))
         passed = self._emit_expr_as_i64(passed_ref)
         failed = self._emit_expr_as_i64(failed_ref)
-        summarized = None
-        if counts_skips:
-            skipped = self._emit_expr_as_i64(skipped_ref)
-            with_skips = self.current_function.append_basic_block(
-                name=self._fresh("pytest.summary.skips")
-            )
-            without_skips = self.current_function.append_basic_block(
-                name=self._fresh("pytest.summary")
-            )
-            summarized = self.current_function.append_basic_block(
-                name=self._fresh("pytest.summary.done")
-            )
-            self.builder.cbranch(
-                self.builder.icmp_signed(
-                    "!=", skipped, ir.Constant(_I64, 0), name=self._fresh("pytest.skipped"),
-                ),
-                with_skips,
-                without_skips,
-            )
-            self.builder.position_at_end(with_skips)
-            fmt = self._ptr_to_cstr(
-                self._cstr_global(
-                    "%lld passed, %lld failed, %lld skipped\n", ".fmt_pcc_pytest_skips",
-                )
-            )
-            self.builder.call(self._printf, [fmt, passed, failed, skipped])
-            self.builder.branch(summarized)
-            self.builder.position_at_end(without_skips)
         fmt = self._ptr_to_cstr(
             self._cstr_global("%lld passed, %lld failed\n", ".fmt_pcc_pytest")
         )
         self.builder.call(self._printf, [fmt, passed, failed])
-        if summarized is not None:
-            self.builder.branch(summarized)
-            self.builder.position_at_end(summarized)
 
         if exit_on_failure:
             is_fail = self.builder.icmp_signed(
@@ -372,73 +272,6 @@ class StaticTestRunnerLoweringMixin:
             funcs.append(fd)
         return tuple(funcs)
 
-    def _is_unittest_main_call(self, expr: Call) -> bool:
-        if expr.args or expr.kwargs:
-            return False
-        func = expr.func
-        return (
-            isinstance(func, Attr)
-            and func.name == "main"
-            and isinstance(func.obj, Name)
-            and func.obj.ident == "unittest"
-        )
-
-    def _is_unittest_testcase_base(self, base: Expr) -> bool:
-        if isinstance(base, Name):
-            return base.ident == "TestCase"
-        return (
-            isinstance(base, Attr)
-            and base.name == "TestCase"
-            and isinstance(base.obj, Name)
-            and base.obj.ident == "unittest"
-        )
-
-    def _unittest_discovered_case_calls(
-        self, span: SourceSpan,
-    ) -> tuple[tuple[str, tuple[Call, ...]], ...]:
-        """``ClassName().test_x()`` call exprs for every ``test*`` method on a
-        top-level ``unittest.TestCase`` subclass, in source order, grouped by
-        class name.
-
-        ``unittest.main()`` discovers tests by reflecting over the running
-        ``__main__`` module, which cannot see pcc-native classes; this static
-        mirror plays the same role as the ``pytest.main()`` lowering."""
-        dyn = DynType(name="dyn")
-        groups: list[tuple[str, tuple[Call, ...]]] = []
-        for stmt in self.ast_module.body:
-            if not isinstance(stmt, ClassDef):
-                continue
-            if not any(self._is_unittest_testcase_base(b) for b in stmt.bases):
-                continue
-            calls: list[Call] = []
-            for item in stmt.body:
-                if not isinstance(item, FuncDef):
-                    continue
-                # A decorated test method is split by py_lift; its decorated
-                # value is bound to the source name.
-                case_name = public_method_name(item.name)
-                if not case_name.startswith("test"):
-                    continue
-                inst = Call(
-                    span=span,
-                    ty=dyn,
-                    func=Name(span=span, ty=dyn, ident=stmt.name),
-                    args=(),
-                    kwargs=(),
-                )
-                calls.append(
-                    Call(
-                        span=span,
-                        ty=dyn,
-                        func=Attr(span=span, ty=dyn, obj=inst, name=case_name),
-                        args=(),
-                        kwargs=(),
-                    )
-                )
-            if calls:
-                groups.append((stmt.name, tuple(calls)))
-        return tuple(groups)
-
     def _is_pytest_main_call(self, expr: Call) -> bool:
         if expr.kwargs:
             return False
@@ -473,23 +306,6 @@ class StaticTestRunnerLoweringMixin:
                 exit_on_failure=True,
             )
             return True
-        if self._is_unittest_main_call(expr):
-            groups = self._unittest_discovered_case_calls(expr.span)
-            if groups:
-                dyn = DynType(name="dyn")
-                skip_exc = Attr(
-                    span=expr.span,
-                    ty=dyn,
-                    obj=Name(span=expr.span, ty=dyn, ident="unittest"),
-                    name="SkipTest",
-                )
-                self._emit_static_test_runner_groups(
-                    groups,
-                    expr.span,
-                    exit_on_failure=True,
-                    skip_exc=skip_exc,
-                )
-                return True
         return False
 
     # -- Expression statement -----------------------------------------

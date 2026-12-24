@@ -52,6 +52,7 @@ def render() -> str:
         row += item
     lines.append(f'    "{row.strip()}"')
     lines += [")", "", "# module: (codec name, characters)", "SINGLE_BYTE = {"]
+    tables = {"__init__", "aliases", "_win_cp_codecs"}
     for info in sorted(pkgutil.iter_modules(encodings.__path__), key=lambda item: item.name):
         try:
             module = importlib.import_module("encodings." + info.name)
@@ -60,6 +61,7 @@ def render() -> str:
         table = getattr(module, "decoding_table", None)
         if table is None:
             continue
+        tables.add(info.name)
         if table[:128] == ASCII:
             table = table[128:]
         lines.append(f"    {info.name!r}: ({module.getregentry().name!r},")
@@ -70,7 +72,7 @@ def render() -> str:
     lines += ["", "# The other modules of the encodings package that a program can hold.", "PACKAGE_CODECS = ("]
     row = ""
     for path in sorted((repo_root() / "pcc/stdlib/encodings").glob("*.py")):
-        if path.stem in ("__init__", "aliases"):
+        if path.stem in tables:
             continue
         if len(row) + len(path.stem) > 100:
             lines.append(f'    " {row.strip()}"')

@@ -10,6 +10,7 @@ pointer.  The only platform boundary is ``pcc.unsafe.page_alloc/page_free``.
 from pcc import i64
 from pcc.extern import c_abi_export, c_ptr
 from pcc.unsafe import (
+    call_c_abi,
     logical_shift_right_i64,
     atomic_cas_i64,
     cstr,
@@ -2351,6 +2352,7 @@ def pcc_allocator_allocate_raw(size: i64, alignment: i64) -> c_ptr:
     store_i64(user, GRANULE_USABLE_SIZE_OFFSET, usable)
     store_i64(user, GRANULE_ALIGNMENT_OFFSET, alignment)
     pcc_allocator_account_allocate(requested, usable, mapping_size)
+    _trace_block(global_load_ptr("pcc_allocator_trace"), user, requested)
     return user
 
 
@@ -3172,7 +3174,11 @@ MAGAZINE_STAT_USABLE = 392
 MAGAZINE_STAT_OBJECT_ALLOCATIONS = 400
 MAGAZINE_LINK_NEXT = 408
 MAGAZINE_LINK_PREVIOUS = 416
+# The function of a memory trace, or NULL: called with (block, size) for each
+# block handed out and (block, -1) for each one taken back.
+MAGAZINE_TRACE = 424
 
+define_global_ptr_null("pcc_allocator_trace")
 define_thread_local_ptr_null("pcc_allocator_object_magazine")
 define_thread_local_i32("pcc_allocator_object_magazine_enabled", 0)
 # Registered pages, linked under pcc_allocator_lock.
@@ -3222,6 +3228,7 @@ def pcc_gc_metric_allocation_count() -> i64:
 
 @c_abi_export("pcc_allocator_magazine_register_locked")
 def _magazine_register_locked(state) -> None:
+    store_ptr(state, MAGAZINE_TRACE, global_load_ptr("pcc_allocator_trace"))
     head = global_load_ptr("pcc_allocator_magazine_list")
     store_ptr(state, MAGAZINE_LINK_NEXT, head)
     store_ptr(state, MAGAZINE_LINK_PREVIOUS, null())
@@ -3249,6 +3256,27 @@ def _magazine_retire_locked(state) -> None:
         global_store_ptr("pcc_allocator_magazine_list", following)
     if ptr_is_null(following) == 0:
         store_ptr(following, MAGAZINE_LINK_PREVIOUS, previous)
+
+
+@c_abi_export("pcc_allocator_set_trace_function")
+def pcc_allocator_set_trace_function(function) -> None:
+    """Call a function for every block from now on, or none for NULL. The
+    other threads are stopped."""
+    pcc_allocator_lock_acquire()
+    global_store_ptr("pcc_allocator_trace", function)
+    state = global_load_ptr("pcc_allocator_magazine_list")
+    while ptr_is_null(state) == 0:
+        store_ptr(state, MAGAZINE_TRACE, function)
+        state = load_ptr(state, MAGAZINE_LINK_NEXT)
+    pcc_allocator_lock_release()
+
+
+@c_abi_export("pcc_allocator_trace_block")
+def _trace_block(function, block, size: i64) -> None:
+    # The trace is no part of the allocator, which also serves plain C
+    # programs: only its address is known here.
+    if ptr_is_null(function) == 0:
+        call_c_abi(function, "void", ("ptr", "i64"), (block, size), None)
 
 
 @c_abi_export("pcc_allocator_thread_cache_enter")
@@ -3577,9 +3605,13 @@ def pcc_allocator_alloc_object(size: i64) -> c_ptr:
                 magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS,
                 load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1, "relaxed",
             )
+            trace = load_ptr(magazine, MAGAZINE_TRACE)
         else:
             pcc_allocator_account_allocate(size, usable, 0)
             atomic_rmw_i64("add", global_addr("pcc_allocator_object_allocations"), 0, 1, "relaxed")
+            trace = global_load_ptr("pcc_allocator_trace")
+        if ptr_is_null(trace) == 0:
+            _trace_block(trace, user, size)
         return user
     atomic_rmw_i64("add", global_addr("pcc_allocator_object_allocations"), 0, 1, "relaxed")
     return pcc_allocator_allocate_raw(size, 16)
@@ -3605,8 +3637,12 @@ def pcc_malloc(size: i64) -> c_ptr:
         store_i64(user, GRANULE_REQUESTED_SIZE_OFFSET, size)
         if ptr_is_null(magazine) == 0:
             _magazine_account(magazine, size, usable)
+            trace = load_ptr(magazine, MAGAZINE_TRACE)
         else:
             pcc_allocator_account_allocate(size, usable, 0)
+            trace = global_load_ptr("pcc_allocator_trace")
+        if ptr_is_null(trace) == 0:
+            _trace_block(trace, user, size)
         return user
     return pcc_allocator_allocate_raw(size, 16)
 
@@ -3627,8 +3663,12 @@ def pcc_free(ptr) -> None:
         magazine = _object_magazine_current()
     if ptr_is_null(magazine) == 0:
         _magazine_account(magazine, 0 - requested, 0 - usable)
+        trace = load_ptr(magazine, MAGAZINE_TRACE)
     else:
         pcc_allocator_account_free(requested, usable)
+        trace = global_load_ptr("pcc_allocator_trace")
+    if ptr_is_null(trace) == 0:
+        _trace_block(trace, ptr, -1)
     if mapping_size <= 0:
         if mapping_size == RAW_SLAB_CACHE_MARKER and usable <= RAW_MAGAZINE_MAX_USABLE:
             if ptr_is_null(magazine) == 0:
@@ -3788,6 +3828,7 @@ def pcc_realloc(ptr, size: i64) -> c_ptr:
             size - old_size,
             "relaxed",
         )
+        _trace_block(global_load_ptr("pcc_allocator_trace"), ptr, size)
         return ptr
 
     alignment: i64 = 16

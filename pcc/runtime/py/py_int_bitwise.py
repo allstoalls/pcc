@@ -4,129 +4,96 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_int64, c_ptr
 from pcc.runtime.py.py_abi_constants import PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET
-from pcc.unsafe import calloc, free, load_i32, null, ptr_is_null, store_i32
+from pcc.unsafe import load_i32, memcpy, ptr_add, ptr_is_null, store_i32
 
 
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
 
 
-def _load_u32(obj, offset: int) -> int:
-    v: int = load_i32(obj, offset)
-    if v < 0:
-        v = v + 4294967296
-    return v
-
-
-def _store_u32(obj, offset: int, value: int) -> None:
-    store_i32(obj, offset, value)
-
-
-def _arr_load_u32(arr, idx: int) -> int:
-    return _load_u32(arr, idx * 4)
-
-
-def _arr_store_u32(arr, idx: int, value: int) -> None:
-    _store_u32(arr, idx * 4, value)
+_LIMB_MASK = 4294967295
 
 
 def _normalize(b) -> None:
     ndigits: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
-    while ndigits > 0 and _load_u32(b, PYINTOBJECT_DIGITS_OFFSET + (ndigits - 1) * 4) == 0:
+    while ndigits > 0 and load_i32(b, PYINTOBJECT_DIGITS_OFFSET + (ndigits - 1) * 4) == 0:
         ndigits = ndigits - 1
     store_i32(b, PYINTOBJECT_NDIGITS_OFFSET, ndigits)
     if ndigits == 0:
         store_i32(b, PYINTOBJECT_SIGN_OFFSET, 0)
-    elif load_i32(b, PYINTOBJECT_SIGN_OFFSET) == 0:
-        store_i32(b, PYINTOBJECT_SIGN_OFFSET, 1)
 
 
-def _encode_twos(src, out, n: int) -> None:
-    ndigits: int = load_i32(src, PYINTOBJECT_NDIGITS_OFFSET)
-    if load_i32(src, PYINTOBJECT_SIGN_OFFSET) >= 0:
-        i: int = 0
-        while i < ndigits:
-            _arr_store_u32(out, i, _load_u32(src, PYINTOBJECT_DIGITS_OFFSET + i * 4))
-            i = i + 1
-        return
-
-    carry: int = 0
-    i = 0
-    while i < n:
-        d: int = 0
-        if i < ndigits:
-            d = _load_u32(src, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        inv: int = 4294967295 - d
-        if i == 0:
-            inv = inv + 1
-        inv = inv + carry
-        _arr_store_u32(out, i, inv & 4294967295)
-        carry = inv >> 32
-        i = i + 1
+def _op_limb(x: int, y: int, op: int) -> int:
+    if op == 0:
+        return x & y
+    if op == 1:
+        return x | y
+    return x ^ y
 
 
 def _bitop(a, b, op: int):
+    """Two's complement limb by limb: a negative operand's limb is its
+    complement plus the carry of the + 1, and beyond its last limb an
+    operand continues with 0 or all ones."""
     na: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
     nb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
-    n: int = nb + 1
-    if na > nb:
-        n = na + 1
-
-    sa = calloc(n, 4)
-    sb = calloc(n, 4)
-    if ptr_is_null(sa) or ptr_is_null(sb):
-        free(sa)
-        free(sb)
-        return null()
-
-    _encode_twos(a, sa, n)
-    _encode_twos(b, sb, n)
-
-    sr = calloc(n, 4)
-    if ptr_is_null(sr):
-        free(sa)
-        free(sb)
-        return null()
-
-    i: int = 0
-    while i < n:
-        av: int = _arr_load_u32(sa, i)
-        bv: int = _arr_load_u32(sb, i)
-        rv: int = 0
+    sign_a: int = load_i32(a, PYINTOBJECT_SIGN_OFFSET)
+    sign_b: int = load_i32(b, PYINTOBJECT_SIGN_OFFSET)
+    n: int = na
+    if nb > na:
+        n = nb
+    if sign_a >= 0 and sign_b >= 0:
+        shared: int = na + nb - n
         if op == 0:
-            rv = av & bv
-        elif op == 1:
-            rv = av | bv
-        else:
-            rv = av ^ bv
-        _arr_store_u32(sr, i, rv)
-        i = i + 1
-
-    free(sa)
-    free(sb)
-
+            n = shared
+        r = py_bigint_alloc(n)
+        if ptr_is_null(r):
+            return r
+        offset: int = PYINTOBJECT_DIGITS_OFFSET
+        end: int = PYINTOBJECT_DIGITS_OFFSET + shared * 4
+        while offset < end:
+            store_i32(r, offset, _op_limb(load_i32(a, offset), load_i32(b, offset), op))
+            offset = offset + 4
+        if n > shared:
+            longer = a
+            if nb > na:
+                longer = b
+            memcpy(ptr_add(r, offset), ptr_add(longer, offset), (n - shared) * 4)
+        store_i32(r, PYINTOBJECT_SIGN_OFFSET, 1)
+        _normalize(r)
+        return r
+    # -2**(32 * n) | ... needs one limb more than its operands.
+    n = n + 1
     r = py_bigint_alloc(n)
     if ptr_is_null(r):
-        free(sr)
         return r
-
-    result_negative: bool = (_arr_load_u32(sr, n - 1) & 2147483648) != 0
-    if not result_negative:
-        i = 0
-        while i < n:
-            _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, _arr_load_u32(sr, i))
-            i = i + 1
-        store_i32(r, PYINTOBJECT_SIGN_OFFSET, 1)
-    else:
-        carry: int = 1
-        i = 0
-        while i < n:
-            inv = 4294967295 - _arr_load_u32(sr, i) + carry
-            _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, inv & 4294967295)
-            carry = inv >> 32
-            i = i + 1
-        store_i32(r, PYINTOBJECT_SIGN_OFFSET, -1)
-
-    free(sr)
+    flip_a: int = 0
+    flip_b: int = 0
+    if sign_a < 0:
+        flip_a = _LIMB_MASK
+    if sign_b < 0:
+        flip_b = _LIMB_MASK
+    # The result is negative exactly when its infinite sign extension is.
+    flip_r: int = _op_limb(flip_a, flip_b, op)
+    carry_a: int = flip_a & 1
+    carry_b: int = flip_b & 1
+    carry_r: int = flip_r & 1
+    i: int = 0
+    while i < n:
+        limb_a: int = 0
+        limb_b: int = 0
+        if i < na:
+            limb_a = load_i32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4) & _LIMB_MASK
+        if i < nb:
+            limb_b = load_i32(b, PYINTOBJECT_DIGITS_OFFSET + i * 4) & _LIMB_MASK
+        limb_a = (limb_a ^ flip_a) + carry_a
+        limb_b = (limb_b ^ flip_b) + carry_b
+        carry_a = limb_a >> 32
+        carry_b = limb_b >> 32
+        limb: int = ((_op_limb(limb_a, limb_b, op) & _LIMB_MASK) ^ flip_r) + carry_r
+        store_i32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, limb)
+        carry_r = limb >> 32
+        i = i + 1
+    store_i32(r, PYINTOBJECT_SIGN_OFFSET, -1 if flip_r != 0 else 1)
     _normalize(r)
     return r
 

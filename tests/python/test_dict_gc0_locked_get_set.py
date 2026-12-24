@@ -119,6 +119,9 @@ class Heap:
         self.calls.append(("decref", obj))
         self.refs[obj] -= 1
 
+    def incref(self, obj):
+        self.refs[obj] += 1
+
     def lock(self):
         assert self.depth == 0
         self.depth = 1
@@ -172,7 +175,7 @@ def _functions(heap, names):
         "pcc_container_lock": heap.table_lock,
         "pcc_container_unlock": heap.table_unlock,
         "pcc_gc_try_init_ptr_locked": heap.try_init,
-        "py_decref": heap.decref,
+        "py_decref": heap.decref, "py_incref": heap.incref,
         "_dict_fast0_hash": lambda key, kind: 77,
         "_dict_probe_fast0": heap.probe,
         "_maybe_grow": lambda d: heap.calls.append(("grow", d)),
@@ -224,7 +227,7 @@ def test_replacement_retains_inside_and_releases_after_the_transaction():
     key, old, new = heap.obj(), heap.obj(), heap.obj()
     d = heap.dict([(key, old)])
     ns = _functions(heap, SET_NAMES)
-    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 1
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2, 0) == 1
     assert _entry(heap, d, 0) == (key, new)
     assert heap.refs[new] == 2 and heap.refs[old] == 0
     assert heap.calls == _set_calls(d) + [("decref", old)]
@@ -235,7 +238,7 @@ def test_storing_the_same_value_changes_nothing():
     key, value = heap.obj(), heap.obj()
     d = heap.dict([(key, value)])
     ns = _functions(heap, SET_NAMES)
-    assert ns["_dict_set_gc0_locked"](d, key, value, 2) == 1
+    assert ns["_dict_set_gc0_locked"](d, key, value, 2, 0) == 1
     assert heap.refs[value] == 1
     assert heap.calls == _set_calls(d)
 
@@ -245,7 +248,7 @@ def test_insert_publishes_retained_key_and_value_then_grows_outside():
     key, value, other = heap.obj(), heap.obj(), heap.obj()
     d = heap.dict([(other, other)])
     ns = _functions(heap, SET_NAMES)
-    assert ns["_dict_set_gc0_locked"](d, key, value, 2) == 1
+    assert ns["_dict_set_gc0_locked"](d, key, value, 2, 0) == 1
     assert _entry(heap, d, 1) == (key, value)
     assert heap.refs[key] == 2 and heap.refs[value] == 2
     assert heap.load(d, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET) == 2
@@ -263,7 +266,7 @@ def test_full_table_takes_the_rooted_operation_unchanged():
     others = [heap.obj() for _ in range(2)]
     d = heap.dict([(o, o) for o in others], capacity=2)
     ns = _functions(heap, SET_NAMES)
-    assert ns["_dict_set_gc0_locked"](d, key, value, 2) == 0
+    assert ns["_dict_set_gc0_locked"](d, key, value, 2, 0) == 0
     assert heap.refs[key] == 1 and heap.refs[value] == 1
     assert heap.load(d, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET) == 2
 
@@ -274,11 +277,50 @@ def test_refused_value_retain_releases_the_key_after_the_transaction():
     d = heap.dict([(other, other)])
     heap.rejected.add(value)
     ns = _functions(heap, SET_NAMES)
-    assert ns["_dict_set_gc0_locked"](d, key, value, 2) == 0
+    assert ns["_dict_set_gc0_locked"](d, key, value, 2, 0) == 0
     assert _entry(heap, d, 1) == (0, 0)
     assert heap.refs[key] == 1 and heap.refs[value] == 1
     assert heap.load(d, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET) == 1
     assert heap.calls == _set_calls(d) + [("decref", key)]
+
+
+def test_setdefault_keeps_a_present_value_and_returns_it():
+    heap = Heap()
+    key, old, default = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, old)])
+    ns = _functions(heap, SET_NAMES)
+    kept = heap.alloc(8)
+    assert ns["_dict_set_gc0_locked"](d, key, default, 2, kept) == 1
+    assert _entry(heap, d, 0) == (key, old) and heap.load(kept) == old
+    assert heap.refs[old] == 2 and heap.refs[default] == 1 and heap.refs[key] == 1
+    assert heap.calls == _set_calls(d)
+
+
+def test_setdefault_inserts_and_returns_the_default_in_one_transaction():
+    heap = Heap()
+    key, default, other = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(other, other)])
+    ns = _functions(heap, SET_NAMES)
+    kept = heap.alloc(8)
+    assert ns["_dict_set_gc0_locked"](d, key, default, 2, kept) == 1
+    assert _entry(heap, d, 1) == (key, default) and heap.load(kept) == default
+    # The caller's reference, the dict's and the result's.
+    assert heap.refs[default] == 3 and heap.refs[key] == 2
+    assert heap.calls == _set_calls(d) + [("grow", d)]
+
+
+def test_setdefault_publishes_nothing_when_the_rooted_operation_must_decide():
+    heap = Heap()
+    key, old, default = heap.obj(), heap.obj(), heap.obj()
+    d = heap.dict([(key, old)])
+    heap.rejected.add(old)
+    ns = _functions(heap, SET_NAMES)
+    kept = heap.alloc(8)
+    assert ns["_dict_set_gc0_locked"](d, key, default, 2, kept) == 0
+    heap.needs_eq = True
+    assert ns["_dict_set_gc0_locked"](d, key, default, 2, kept) == 0
+    assert heap.load(kept) == 0 and _entry(heap, d, 0) == (key, old)
+    assert heap.refs[old] == 1 and heap.refs[default] == 1
 
 
 @pytest.mark.parametrize("flag,value", [
@@ -292,7 +334,7 @@ def test_unadmitted_transactions_change_nothing(flag, value):
     d = heap.dict([(key, old)])
     heap.flags[flag] = value
     ns = _functions(heap, SET_NAMES + ["_dict_get_gc0_locked"])
-    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 0
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2, 0) == 0
     out = heap.alloc(8)
     assert ns["_dict_get_gc0_locked"](d, key, 2, out) == -1
     assert _entry(heap, d, 0) == (key, old)
@@ -306,7 +348,7 @@ def test_equality_callbacks_take_the_rooted_operation():
     d = heap.dict([(key, old)])
     heap.needs_eq = True
     ns = _functions(heap, SET_NAMES + ["_dict_get_gc0_locked"])
-    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 0
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2, 0) == 0
     assert ns["_dict_get_gc0_locked"](d, key, 2, heap.alloc(8)) == -1
     assert heap.refs[new] == 1
 
@@ -337,7 +379,7 @@ def test_without_container_mode_every_transaction_is_a_graph_transaction():
     ns = _functions(heap, SET_NAMES + ["_dict_get_gc0_locked"])
     out = heap.alloc(8)
     assert ns["_dict_get_gc0_locked"](d, key, 2, out) == 1
-    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 1
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2, 0) == 1
     assert heap.load(out) == old and _entry(heap, d, 0) == (key, new)
     assert heap.calls == [("lock",), ("unlock",), ("lock",), ("unlock",), ("decref", old)]
 
@@ -438,7 +480,7 @@ def test_class_namespace_set_keeps_the_graph_lock():
     ns = _functions(heap, SET_NAMES + ["py_dict_mark_class_namespace"])
     ns["py_dict_mark_class_namespace"](d)
     assert heap.load(d, abi.PYOBJECTHEADER_FLAGS_OFFSET) == 2097152
-    assert ns["_dict_set_gc0_locked"](d, key, new, 2) == 1
+    assert ns["_dict_set_gc0_locked"](d, key, new, 2, 0) == 1
     assert _entry(heap, d, 0) == (key, new)
     assert heap.refs[new] == 2 and heap.refs[old] == 0
     assert heap.calls == _namespace_set_calls(d) + [("decref", old)]

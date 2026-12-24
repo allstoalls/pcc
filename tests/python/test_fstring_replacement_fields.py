@@ -2,8 +2,8 @@
 
 A field can reuse the enclosing quotes, span lines, hold comments and nest
 further f-strings, and its format specification can hold fields of its own.
-pcc's eval reads the same syntax tree as the compiler, so it is compared with
-CPython's here without a build; one program is compiled and run.
+The compiler's parser and pcc's eval are compared with CPython's here without
+a build; one program is compiled and run.
 """
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ import pytest
 
 from pcc.frontends.python.py_lex import LexError
 from pcc.frontends.python.py_lift import parse_and_lift
-from pcc.stdlib._pcc_eval import run_eval
+from pcc.frontends.python.py_parse import ParseError
+from tests.python import parser_tree_as_ast
+from tests.python.host_evaluator import run_eval
 
 # "\{" is an invalid escape that still opens a field.
 pytestmark = pytest.mark.filterwarnings("ignore::SyntaxWarning")
@@ -42,7 +44,9 @@ _EXPRESSIONS = [
 
 @pytest.mark.parametrize("source", _EXPRESSIONS)
 def test_fields_match_cpython(source):
-    assert run_eval((source, dict(_NAMES)), {}) == eval(source, dict(_NAMES))
+    expected = eval(source, dict(_NAMES))
+    assert run_eval((source, dict(_NAMES)), {}) == expected
+    assert parser_tree_as_ast.evaluate(source, dict(_NAMES)) == expected
 
 
 def _random_fstring(rnd, depth=0):
@@ -75,8 +79,11 @@ def test_random_fields_match_cpython():
         except (TypeError, ValueError, SyntaxError) as error:
             with pytest.raises(type(error)):
                 run_eval((source, dict(_NAMES)), {})
+            with pytest.raises((type(error), ParseError, LexError)):
+                parser_tree_as_ast.evaluate(source, dict(_NAMES))
             continue
         assert run_eval((source, dict(_NAMES)), {}) == expected, source
+        assert parser_tree_as_ast.evaluate(source, dict(_NAMES)) == expected, source
         valid += 1
     assert valid > 1000
 
@@ -85,8 +92,10 @@ def test_random_fields_match_cpython():
 def test_malformed_fields_are_refused(source):
     with pytest.raises(SyntaxError):
         eval(source, dict(_NAMES))
-    with pytest.raises((SyntaxError, LexError)):
+    with pytest.raises(SyntaxError):
         run_eval((source, dict(_NAMES)), {})
+    with pytest.raises((ParseError, LexError)):
+        parser_tree_as_ast.evaluate(source, dict(_NAMES))
 
 
 def test_an_unterminated_fstring_names_its_line():

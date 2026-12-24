@@ -87,7 +87,8 @@ def _join_strings(parts: list[str], sep: str) -> str:
 
 # What makes annotations readable at run time.
 _ANNOTATION_READERS = (
-    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "annotationlib",
+    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "get_annotations",
+    "annotationlib",
 )
 
 
@@ -145,6 +146,11 @@ class _Module:
     type_parameters: int = 0
     # Whether the source mentions a reader of annotations.
     reads_annotations: bool = False
+    # Whether it has a template string (py_lift imports their constructors).
+    template_strings: bool = False
+    # Whether it names get_overloads or clear_overloads: then its functions
+    # decorated with typing.overload are defined and registered.
+    keeps_overloads: bool = False
 
 
 @dataclass
@@ -808,6 +814,7 @@ class Parser:
         self.filename = filename
         self.source = src
         self.type_parameters = False
+        self.template_strings = False
         lexer = Lexer(src, filename)
         self.tokens: list[Token] = Lexer.tokenize(lexer)
         self.token_start_lines: list[int] = lexer.token_start_lines
@@ -961,7 +968,9 @@ class Parser:
         level = 0
         if self.type_parameters:
             level = 2 if reads else 1
-        return _Module(body=stmts, type_parameters=level, reads_annotations=reads)
+        overloads = "get_overloads" in self.source or "clear_overloads" in self.source
+        return _Module(body=stmts, type_parameters=level, reads_annotations=reads,
+                       template_strings=self.template_strings, keeps_overloads=overloads)
 
     # --------------------------------------------------- statements
 
@@ -3153,6 +3162,8 @@ class Parser:
             if parser.refusal is not None:
                 self.refusal = (parser.refusal[0], line, 0)
             raise
+        if parser.template_strings:
+            self.template_strings = True
         while Parser._peek(parser).kind == TK_NEWLINE:
             Parser._advance(parser)
         if Parser._peek(parser).kind != TK_EOF:
@@ -3389,6 +3400,7 @@ class Parser:
                 tparts = []
                 for tok in strings:
                     tparts.extend(self._parse_fstring_parts(tok.text, tok.line))
+                self.template_strings = True
                 return _TString(tparts, t.line)
             if bytes_literals and bytes_literals != len(strings):
                 raise ParseError(

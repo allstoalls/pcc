@@ -242,8 +242,8 @@ def test_general_decorators_become_a_class_body_assignment():
     # A list mixing a kind with a general decorator applies both, in order.
     mixed = body[4].value
     assert [mixed.func.ident, mixed.args[0].func.ident] == ["staticmethod", "deco"]
-    # It has no parameter for a receiver, so the hidden method is static.
-    assert [decorator.ident for decorator in body[3].decorators] == ["staticmethod"]
+    # The hidden method is the function that deco takes.
+    assert body[3].decorators == ()
     # An abstract marker among general decorators runs with them: the value
     # reads its own abstractness.
     required = body[6].value
@@ -381,7 +381,7 @@ def test_mixed_method_decorators_match_cpython(tmp_path, pcc_runtime_archive, py
     ("staticmethod", True), ("classmethod", True), ("property", True),
     ("functools.cached_property", False), ("abc.abstractmethod", True),
     ("functools.lru_cache", False), ("functools.cache", False), ("lru_cache", False),
-    ("memory.cache", True), ("value.setter", True), ("np.errstate", True),
+    ("memory.cache", False), ("value.setter", True), ("np.errstate", False), ("lex.TOKEN", False),
     ("unittest.skip", False), ("support.cpython_only", False), ("functools.wraps", False),
     ("register", False),
 ))

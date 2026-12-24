@@ -11,24 +11,38 @@ __all__ = (
 )
 
 import errno
+import functools
+import io
 import os
+import select
 import signal
+import socket
 import stat
+import subprocess
 import sys
 import warnings
 
-from . import _process
-from . import _sockets
 from . import base_events
 from . import base_subprocess
 from . import constants
 from . import coroutines
 from . import events
+from . import exceptions
 from . import futures
 from . import selector_events
 from . import tasks
 from . import transports
 from ._reports import logger
+
+
+def waitstatus_to_exitcode(status):
+    try:
+        return os.waitstatus_to_exitcode(status)
+    except ValueError:
+        # The child exited, but we don't understand its status.
+        # This shouldn't happen, but if it does, let's just
+        # return that status; perhaps that helps debug it.
+        return status
 
 
 class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
@@ -186,7 +200,7 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
                     'path and sock can not be specified at the same time')
 
             path = os.fspath(path)
-            sock = _sockets.Socket(_sockets.AF_UNIX, _sockets.SOCK_STREAM, 0)
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM, 0)
             try:
                 sock.setblocking(False)
                 await self.sock_connect(sock, path)
@@ -197,8 +211,8 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
         else:
             if sock is None:
                 raise ValueError('no path and sock were specified')
-            if (sock.family != _sockets.AF_UNIX or
-                    sock.type != _sockets.SOCK_STREAM):
+            if (sock.family != socket.AF_UNIX or
+                    sock.type != socket.SOCK_STREAM):
                 raise ValueError(
                     f'A UNIX Domain Stream Socket was expected, got {sock!r}')
             sock.setblocking(False)
@@ -226,16 +240,13 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
             raise ValueError(
                 'ssl_shutdown_timeout is only meaningful with ssl')
 
-        if ssl is not None:
-            self._check_server_ssl(ssl)
-
         if path is not None:
             if sock is not None:
                 raise ValueError(
                     'path and sock can not be specified at the same time')
 
             path = os.fspath(path)
-            sock = _sockets.Socket(_sockets.AF_UNIX, _sockets.SOCK_STREAM)
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 
             # Check for abstract socket. `str` and `bytes` paths are supported.
             if path[0] not in (0, '\x00'):
@@ -268,8 +279,8 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
                 raise ValueError(
                     'path was not specified, and no sock specified')
 
-            if (sock.family != _sockets.AF_UNIX or
-                    sock.type != _sockets.SOCK_STREAM):
+            if (sock.family != socket.AF_UNIX or
+                    sock.type != socket.SOCK_STREAM):
                 raise ValueError(
                     f'A UNIX Domain Stream Socket was expected, got {sock!r}')
 
@@ -293,6 +304,114 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
             await tasks.sleep(0)
 
         return server
+
+    async def _sock_sendfile_native(self, sock, file, offset, count):
+        try:
+            os.sendfile
+        except AttributeError:
+            raise exceptions.SendfileNotAvailableError(
+                "os.sendfile() is not available")
+        try:
+            fileno = file.fileno()
+        except (AttributeError, io.UnsupportedOperation):
+            raise exceptions.SendfileNotAvailableError("not a regular file")
+        try:
+            fsize = os.fstat(fileno).st_size
+        except OSError:
+            raise exceptions.SendfileNotAvailableError("not a regular file")
+        blocksize = count if count else fsize
+        if not blocksize:
+            return 0  # empty file
+
+        fut = self.create_future()
+        self._sock_sendfile_native_impl(fut, None, sock, fileno,
+                                        offset, count, blocksize, 0)
+        return await fut
+
+    def _sock_sendfile_native_impl(self, fut, registered_fd, sock, fileno,
+                                   offset, count, blocksize, total_sent):
+        fd = sock.fileno()
+        if registered_fd is not None:
+            # Remove the callback early.  It should be rare that the
+            # selector says the fd is ready but the call still returns
+            # EAGAIN, and I am willing to take a hit in that case in
+            # order to simplify the common case.
+            self.remove_writer(registered_fd)
+        if fut.cancelled():
+            self._sock_sendfile_update_filepos(fileno, offset)
+            return
+        if count:
+            blocksize = count - total_sent
+            if blocksize <= 0:
+                self._sock_sendfile_update_filepos(fileno, offset)
+                fut.set_result(total_sent)
+                return
+
+        # On 32-bit architectures truncate to 1GiB to avoid OverflowError
+        blocksize = min(blocksize, sys.maxsize//2 + 1)
+
+        try:
+            sent = os.sendfile(fd, fileno, offset, blocksize)
+        except (BlockingIOError, InterruptedError):
+            if registered_fd is None:
+                self._sock_add_cancellation_callback(fut, sock)
+            self.add_writer(fd, self._sock_sendfile_native_impl, fut,
+                            fd, sock, fileno,
+                            offset, count, blocksize, total_sent)
+        except OSError as exc:
+            if (registered_fd is not None and
+                    exc.errno == errno.ENOTCONN and
+                    type(exc) is not ConnectionError):
+                # If we have an ENOTCONN and this isn't a first call to
+                # sendfile(), i.e. the connection was closed in the middle
+                # of the operation, normalize the error to ConnectionError
+                # to make it consistent across all Posix systems.
+                new_exc = ConnectionError(
+                    "socket is not connected", errno.ENOTCONN)
+                new_exc.__cause__ = exc
+                exc = new_exc
+            if total_sent == 0:
+                # We can get here for different reasons, the main
+                # one being 'file' is not a regular mmap(2)-like
+                # file, in which case we'll fall back on using
+                # plain send().
+                err = exceptions.SendfileNotAvailableError(
+                    "os.sendfile call failed")
+                self._sock_sendfile_update_filepos(fileno, offset)
+                fut.set_exception(err)
+            else:
+                self._sock_sendfile_update_filepos(fileno, offset)
+                fut.set_exception(exc)
+        except (SystemExit, KeyboardInterrupt):
+            raise
+        except BaseException as exc:
+            self._sock_sendfile_update_filepos(fileno, offset)
+            fut.set_exception(exc)
+        else:
+            if sent == 0:
+                # EOF
+                self._sock_sendfile_update_filepos(fileno, offset)
+                fut.set_result(total_sent)
+            else:
+                offset += sent
+                total_sent += sent
+                if registered_fd is None:
+                    self._sock_add_cancellation_callback(fut, sock)
+                self.add_writer(fd, self._sock_sendfile_native_impl, fut,
+                                fd, sock, fileno,
+                                offset, count, blocksize, total_sent)
+
+    def _sock_sendfile_update_filepos(self, fileno, offset):
+        # After this helper runs, the source fd's lseek pointer is at offset."
+        os.lseek(fileno, offset, os.SEEK_SET)
+
+    def _sock_add_cancellation_callback(self, fut, sock):
+        def cb(fut):
+            if fut.cancelled():
+                fd = sock.fileno()
+                if fd != -1:
+                    self.remove_writer(fd)
+        fut.add_done_callback(cb)
 
     def _stop_serving(self, sock):
         # Is this a unix socket that needs cleanup?
@@ -483,11 +602,12 @@ class _UnixWritePipeTransport(transports._FlowControlMixin,
                              "pipes, sockets and character devices")
 
         os.set_blocking(self._fileno, False)
-        _process.prepare_writer(self._fileno)
         self._loop.call_soon(self._protocol.connection_made, self)
 
-        # The reader trick notifies when the read end of the pipe is closed.
-        # On macOS, the trick misfires for named FIFOs (but not for
+        # On AIX, the reader trick (to be notified when the read end of the
+        # socket is closed) only works for sockets. On other platforms it
+        # works for pipes and sockets. (Exception: OS X 10.4?  Issue #19294.)
+        # On macOS and Solaris, the trick misfires for named FIFOs (but not for
         # pipes created with os.pipe(), which have st_nlink == 0): the write
         # end polls as readable whenever unread data sits in the FIFO, and no
         # event is delivered when the read end is closed, so it can only
@@ -555,7 +675,7 @@ class _UnixWritePipeTransport(transports._FlowControlMixin,
         if not self._buffer:
             # Attempt to send it right away first.
             try:
-                n = _process.write(self._fileno, data)
+                n = os.write(self._fileno, data)
             except (BlockingIOError, InterruptedError):
                 n = 0
             except (SystemExit, KeyboardInterrupt):
@@ -577,7 +697,7 @@ class _UnixWritePipeTransport(transports._FlowControlMixin,
         assert self._buffer, 'Data should not be empty'
 
         try:
-            n = _process.write(self._fileno, self._buffer)
+            n = os.write(self._fileno, self._buffer)
         except (BlockingIOError, InterruptedError):
             pass
         except (SystemExit, KeyboardInterrupt):
@@ -670,9 +790,56 @@ class _UnixWritePipeTransport(transports._FlowControlMixin,
 class _UnixSubprocessTransport(base_subprocess.BaseSubprocessTransport):
 
     def _start(self, args, shell, stdin, stdout, stderr, bufsize, **kwargs):
-        self._proc = _process.Popen(
-            args, shell=shell, stdin=stdin, stdout=stdout, stderr=stderr,
-            universal_newlines=False, bufsize=bufsize, **kwargs)
+        stdin_w = None
+        if stdin == subprocess.PIPE and sys.platform.startswith('aix'):
+            # Use a socket pair for stdin on AIX, since it does not
+            # support selecting read events on the write end of a
+            # socket (which we use in order to detect closing of the
+            # other end).
+            stdin, stdin_w = socket.socketpair()
+        try:
+            self._proc = subprocess.Popen(
+                args, shell=shell, stdin=stdin, stdout=stdout, stderr=stderr,
+                universal_newlines=False, bufsize=bufsize, **kwargs)
+            if stdin_w is not None:
+                stdin.close()
+                self._proc.stdin = open(stdin_w.detach(), 'wb', buffering=bufsize)
+                stdin_w = None
+        finally:
+            if stdin_w is not None:
+                stdin.close()
+                stdin_w.close()
+
+
+def _watch_exit(pid):
+    """A descriptor that is readable once child PID has ended, and the call
+    that closes it. ProcessLookupError says that the child has already ended;
+    another OSError that the system has no such descriptor for it."""
+    if sys.platform == 'darwin':
+        queue = select.kqueue()
+        try:
+            queue.control([select.kevent(
+                pid, select.KQ_FILTER_PROC,
+                select.KQ_EV_ADD | select.KQ_EV_ONESHOT, select.KQ_NOTE_EXIT)], 0, 0)
+        except BaseException:
+            queue.close()
+            raise
+        return queue.fileno(), queue.close
+    fd = os.pidfd_open(pid)
+    return fd, functools.partial(os.close, fd)
+
+
+_ALREADY_READ = -256
+
+
+def _exit_code(pid, options):
+    """None while the child runs, _ALREADY_READ when another call has read
+    its status."""
+    try:
+        found, status = os.waitpid(pid, options)
+    except ChildProcessError:
+        return _ALREADY_READ
+    return waitstatus_to_exitcode(status) if found else None
 
 
 class _DescriptorChildWatcher:
@@ -685,24 +852,22 @@ class _DescriptorChildWatcher:
     def add_child_handler(self, pid, callback, *args):
         loop = events.get_running_loop()
         try:
-            fd = _process.watch_exit(pid)
+            fd, close = _watch_exit(pid)
+        except ProcessLookupError:
+            loop.call_soon(self._notify, pid, None, callback, args)
         except OSError:
             # An old kernel, or a security policy that forbids the call.
             self._poll(loop, 0.001, pid, callback, args)
-            return
-        if fd is None:
-            loop.call_soon(self._do_wait, pid, None, callback, args)
         else:
-            loop._add_reader(fd, self._do_wait, pid, fd, callback, args)
+            loop._add_reader(fd, self._do_wait, pid, fd, close, callback, args)
 
-    def _do_wait(self, pid, fd, callback, args):
-        if fd is not None:
-            events.get_running_loop()._remove_reader(fd)
-            os.close(fd)
-        self._notify(pid, _process.wait_for_exit(pid, True), callback, args)
+    def _do_wait(self, pid, fd, close, callback, args):
+        events.get_running_loop()._remove_reader(fd)
+        close()
+        self._notify(pid, None, callback, args)
 
     def _poll(self, loop, delay, pid, callback, args):
-        returncode = _process.wait_for_exit(pid, False)
+        returncode = _exit_code(pid, os.WNOHANG)
         if returncode is None:
             loop.call_later(delay, self._poll, loop, min(delay * 2, 0.05),
                             pid, callback, args)
@@ -710,9 +875,9 @@ class _DescriptorChildWatcher:
             loop.call_soon(self._notify, pid, returncode, callback, args)
 
     def _notify(self, pid, returncode, callback, args):
-        if returncode == _process.ALREADY_READ:
-            # The child process is already reaped
-            # (may happen if waitpid() is called elsewhere).
+        if returncode is None:
+            returncode = _exit_code(pid, 0)
+        if returncode == _ALREADY_READ:
             returncode = 255
             logger.warning(
                 "child process pid %d exit status already read: "

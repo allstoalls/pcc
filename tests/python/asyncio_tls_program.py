@@ -6,6 +6,7 @@ another certificate for localhost.
 
 import asyncio
 import os
+import socket
 import ssl
 import sys
 import tempfile
@@ -242,6 +243,66 @@ async def failures():
             print(type(error).__name__, error)
 
 
+async def details():
+    # A client with a certificate, one without checks, and what each side
+    # tells about its connection.
+    seen = asyncio.Queue()
+
+    async def handler(reader, writer):
+        connection = writer.get_extra_info('ssl_object')
+        peer = writer.get_extra_info('peercert')
+        await seen.put((type(connection).__name__, connection.server_side, bool(peer) and peer['subject'],
+                        connection.selected_alpn_protocol(), await reader.read()))
+        writer.close()
+
+    context = server_context()
+    context.set_alpn_protocols(['h2', 'http/1.1'])
+    context.verify_mode = ssl.CERT_OPTIONAL
+    context.load_verify_locations(OTHER)
+    server = await asyncio.start_server(handler, '127.0.0.1', 0, ssl=context)
+    async with server:
+        known = client_context()
+        known.load_cert_chain(OTHER, os.path.join(DIRECTORY, 'other.key'))
+        known.set_alpn_protocols(['http/1.1'])
+        known.maximum_version = ssl.TLSVersion.TLSv1_2
+        careless = ssl.create_default_context()
+        careless.check_hostname = False
+        careless.verify_mode = ssl.CERT_NONE
+        for client, name in ((known, 'localhost'), (careless, '')):
+            reader, writer = await asyncio.open_connection('127.0.0.1', port_of(server), ssl=client,
+                                                           server_hostname=name)
+            connection = writer.get_extra_info('ssl_object')
+            print(writer.get_extra_info('cipher') == connection.cipher(), writer.get_extra_info('compression'),
+                  writer.get_extra_info('peercert').get('subject'), connection.version(), connection.server_hostname,
+                  writer.get_extra_info('socket').family.name)
+            # A file goes through the TLS connection in pieces.
+            with tempfile.TemporaryFile() as file:
+                file.write(b'from a file')
+                print(await asyncio.get_running_loop().sendfile(writer.transport, file, 5))
+            try:
+                await asyncio.get_running_loop().sendfile(writer.transport, file, fallback=False)
+            except RuntimeError as error:
+                print(str(error).partition(' object at')[0])
+            writer.close()
+            await writer.wait_closed()
+            print(await seen.get())
+
+    # The loop's socket functions take plain sockets only.
+    loop = asyncio.get_running_loop()
+    with careless.wrap_socket(socket.socket()) as wrapped:
+        for call in (loop.sock_recv(wrapped, 1), loop.sock_connect(wrapped, ('127.0.0.1', 1)),
+                     loop.create_connection(asyncio.Protocol, sock=wrapped)):
+            try:
+                await call
+            except TypeError as error:
+                print(error)
+    for wrong in (None, 'context'):
+        try:
+            await loop.start_tls(writer.transport, asyncio.Protocol(), wrong)
+        except TypeError as error:
+            print(error)
+
+
 async def cut_off():
     # The client goes without saying goodbye.
     result = asyncio.get_running_loop().create_future()
@@ -266,7 +327,7 @@ async def cut_off():
 
 PARTS = {'streams': streams, 'server_ends': server_ends, 'protocols': protocols,
          'unix_sockets': unix_sockets, 'upgrade': upgrade, 'failures': failures,
-         'cut_off': cut_off}
+         'details': details, 'cut_off': cut_off}
 
 
 def main():

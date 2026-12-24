@@ -80,6 +80,18 @@ class ClassAliasLoweringMixin:
         """Whether a bare ``name`` denotes the class statement of that name."""
         return name in self.class_lowering.classes and not self._local_hides_class(name)
 
+    def _emit_class_receiver(self, info):
+        """The class object a direct call of a class method binds.
+
+        A class statement in a function binds a local; the module slot in the
+        record of such a class stays empty.
+        """
+        if self.current_func_def is not None and info.name in self.env:
+            return self._emit_expr(Name(span=None, ty=DynType(name="dyn"), ident=info.name))
+        value = self.builder.load(info.global_var, name=self._fresh(".cls.recv"))
+        self._note_global_backed_value(value, info.global_var)
+        return value
+
     def _class_object_hint_for_expr(self, expr) -> str | None:
         if isinstance(expr, Name):
             if self._local_hides_class(expr.ident):

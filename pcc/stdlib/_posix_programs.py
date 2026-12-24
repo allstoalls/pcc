@@ -9,6 +9,7 @@ from pcc.extern import c_int64, extern
 from pcc.unsafe import free, load_i32, malloc, ptr_is_null, stack_alloc, store_i64
 
 import _posixcall as _k
+from _thread import get_ident as _get_ident
 from pcc.stdlib import _structseq
 from posix import (
     O_CLOEXEC, O_NOCTTY, O_RDWR, _WITH_FD, _create_environ, _environ_snapshot, _exit, _owned,
@@ -22,6 +23,7 @@ else:
     from _posix_programs_linux import *
     from _posix_programs_linux import _prepare_pseudo_terminal, _pseudo_terminal_name
 
+_thread_signal = extern("pcc_thread_signal", (c_int64, c_int64), c_int64)
 _fork_exec = extern(
     "pcc_posix_fork_exec",
     (c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_int64)
@@ -715,6 +717,10 @@ def fork():
                            "use subprocess or os.posix_spawn()")
     _run_fork_hooks(_before_fork)
     pid = _k.call(57, 0, 0, 0, 0, 0, 0)
+    if pid == 0:
+        threading = _sys.modules.get("threading")
+        if threading is not None:
+            threading.main_thread()._set_native_id()
     _run_fork_hooks(_after_fork_in_child if pid == 0 else _after_fork_in_parent)
     return _k.check(pid)
 
@@ -748,8 +754,10 @@ def abort():
     This function 'dumps core' or otherwise fails in the hardest way possible
     on the hosting operating system.  This function never returns.
     """
-    _k.call(1050, 6, 0, 0, 0, 0, 0)
     unblocked = (32).to_bytes(8, "little")
     _k.call(14, 2 if _k.DARWIN else 1, _k.bytes_address(unblocked), 0, 8, 0, 0)
-    kill(getpid(), 6)
+    # The program's handler runs first; the default action follows.
+    _thread_signal(_get_ident(), 6)
+    _k.call(1050, 6, 0, 0, 0, 0, 0)
+    _thread_signal(_get_ident(), 6)
     _exit(127)

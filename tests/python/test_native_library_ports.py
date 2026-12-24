@@ -1,9 +1,9 @@
 """Library modules taken from CPython, compiled.
 
-The modules are CPython 3.15's own files; ``_csv``, which CPython
-writes in C, is a Python port. Each program prints the same under CPython
-and compiled with pcc's self backend. The port is also compared with
-CPython's ``_csv`` directly, over random dialects, lines and rows.
+The modules are CPython 3.15's own files; what CPython writes in C, such as
+``_csv`` or ``_lzma``, is a Python port. Each program prints the same under
+CPython and compiled with pcc's self backend. ``_csv`` is also compared with
+CPython's directly, over random dialects, lines and rows.
 """
 from __future__ import annotations
 
@@ -19,13 +19,24 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_markupbase", "_py_warnings", "_strptime", "_weakrefset", "base64", "calendar", "cmd", "codecs",
-    "colorsys", "configparser", "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "graphlib",
-    "hmac", "html/__init__", "html/entities", "html/parser", "io", "locale", "mimetypes", "netrc", "nturl2path",
-    "numbers", "optparse", "pty", "quopri", "reprlib", "sched", "secrets", "shlex", "stat", "stringprep",
-    "tabnanny", "textwrap", "timeit", "tokenize", "tty", "types", "urllib/parse", "warnings", "wave", "weakref",
-    "webbrowser",
-) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
+    "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support",
+    "_apple_support", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info", "_opcode_metadata",
+    "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio", "_pylong",
+    "_sitebuiltins", "_strptime", "_threading_local", "_weakrefset", "antigravity", "argparse", "base64",
+    "bz2", "calendar", "cmd", "code", "codecs", "codeop", "colorsys", "configparser", "difflib", "dis",
+    "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "glob", "graphlib", "gzip", "heapq",
+    "hmac", "html/__init__", "html/entities", "html/parser", "io", "json/__main__", "json/tool", "keyword",
+    "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
+    "optparse", "pickletools", "platform", "pprint", "pstats", "pty", "quopri", "reprlib", "rlcompleter",
+    "sched", "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "socket", "socketserver", "ssl",
+    "stat", "statistics", "string/__init__", "string/templatelib", "stringprep", "subprocess", "symtable",
+    "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc",
+    "tty", "types", "urllib/error", "urllib/parse", "urllib/response", "uuid", "warnings", "wave", "weakref",
+    "webbrowser", "zipapp",
+) + tuple(sorted(
+    path.relative_to(_STDLIB).with_suffix("").as_posix()
+    for folder in ("compression", "concurrent", "ctypes", "curses", "dbm", "email", "encodings", "pathlib", "sqlite3", "unittest", "zipfile", "zoneinfo")
+    for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
     "random": r'''
@@ -41,6 +52,9 @@ try: r.setstate((3, (1,), None))
 except ValueError as e: print(e)
 print(random.randrange(0, 10 ** 30), random.getrandbits(0))
 print(random.SystemRandom().random() < 1)
+r = random.Random(5)
+for bits in (33, 64, 65, 96, 97): print(r.getrandbits(bits))
+data = r.randbytes(5 << 20); print(len(data), data[:8], data[-8:], sum(data))
 ''',
     "marshal": r'''
 import marshal, io
@@ -197,14 +211,23 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
-              "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
-              "enum_module", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
-              "opcode_module", "types_module",
-              "warnings_module"):
+              "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
+              "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
+              "zipapp_module", "collections_module", "collections_abc_types", "contextlib_module", "copy_module", "enum_module",
+              "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
+              "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
+              "gc_module", "opcode_module", "string_module", "struct_complex_formats", "sys_tools", "template_strings",
+              "tracemalloc_module", "types_module",
+              "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
+              "descriptor_subclasses", "failed_name_members", "replaced_constructors",
+              "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
+              "library_itertools", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("file_control", "terminal_control", "posix_subprocess"):
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+if sys.platform == "darwin":
+    _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")
 # One program for each module that is CPython's own file.
 for _path in sorted(_FIXTURES.glob("library_*.py")):
     _PROGRAMS[_path.stem] = _path.read_text(encoding="utf-8")

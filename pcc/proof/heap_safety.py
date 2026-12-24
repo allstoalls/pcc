@@ -1,8 +1,9 @@
 """No interleaving of a program and its cycle collector frees a reachable object.
 
 ``Heap`` is the state both share. ``Move`` lists everything that can happen to
-it: a thread takes or drops a reference, writes or clears a field, allocates,
-registers a borrowed root, or frees an object whose count reached zero; the
+it: a thread takes or drops a reference, writes or clears a field, moves the
+reference of a field to itself or its own into a field, allocates, registers
+a borrowed root, or frees an object whose count reached zero; the
 collector takes a hold, drops it, or reclaims a batch. A run is any finite
 sequence of allowed moves, so every order in which threads and the collector
 can take turns is a run. A finalizer is a sequence of moves like any other.
@@ -153,6 +154,22 @@ class Unlink(Move):
 
 
 @dataclass(frozen=True)
+class Take(Move):
+    """Empty a field and keep the reference it had. No count changes."""
+
+    source: Nat
+    target: Nat
+
+
+@dataclass(frozen=True)
+class Give(Move):
+    """Store a reference that the thread owns and no longer own it. No count changes."""
+
+    source: Nat
+    target: Nat
+
+
+@dataclass(frozen=True)
 class Allocate(Move):
     target: Nat
 
@@ -211,6 +228,10 @@ def perform(h: Heap, move: Move) -> Heap:
             return State(
                 h.live, h.owners, lowered(h.counts, v), h.held, h.rooted, remove(h.edges, s, v)
             )
+        case Take(s, v):
+            return State(h.live, raised(h.owners, v), h.counts, h.held, h.rooted, remove(h.edges, s, v))
+        case Give(s, v):
+            return State(h.live, lowered(h.owners, v), h.counts, h.held, h.rooted, Cons(Ref(s, v), h.edges))
         case Allocate(v):
             return State(
                 with_one(h.live, v), raised(h.owners, v), raised(h.counts, v), h.held, h.rooted, h.edges
@@ -242,6 +263,10 @@ def Allowed(h: Heap, move: Move) -> Type:
             return And[Eq[h.live(s), True], Eq[h.live(v), True]]
         case Unlink(s, v):
             return Member[Ref(s, v), h.edges]
+        case Take(s, v):
+            return Member[Ref(s, v), h.edges]
+        case Give(s, v):
+            return And[Eq[h.live(s), True], Eq[1 <= h.owners(v), True]]
         case Allocate(v):
             return Eq[h.live(v), False]
         case Root(v):
@@ -330,6 +355,40 @@ def uncount_edge(
                     return lower_suc(c, suc(o + after), e)
                 case (True, False):
                     return lower_suc(c, o + after, e)
+
+
+def edge_to_owner(
+    hit: Bool, c: Nat, o: Nat, i: Nat, after: Nat, held: Bool, e: Eq[c, counted(o, i, held)],
+    cut: Eq[i, tally(hit, after)],
+) -> Eq[c, counted(tally(hit, o), after, held)]:
+    match cut:
+        case Refl():
+            match hit, held:
+                case (False, _):
+                    return e
+                case (True, True):
+                    return trans(e, owner_out(o, after, True))
+                case (True, False):
+                    return trans(e, owner_out(o, after, False))
+
+
+def owner_to_edge(
+    hit: Bool, c: Nat, o: Nat, i: Nat, held: Bool, e: Eq[c, counted(o, i, held)],
+    some: Fn[Eq[hit, True], Eq[1 <= o, True]],
+) -> Eq[c, counted(lower(hit, o), tally(hit, i), held)]:
+    match hit:
+        case False:
+            return e
+        case True:
+            match o:
+                case 0:
+                    return absurd(zero_owner(some(Refl())))
+                case _:
+                    match held:
+                        case True:
+                            return trans(e, sym(owner_out(o - 1, i, True)))
+                        case False:
+                            return trans(e, sym(owner_out(o - 1, i, False)))
 
 
 def count_hold(
@@ -884,6 +943,46 @@ def unlink_good(h: Heap, s: Nat, v: Nat, good: Sound[h], edge: Member[Ref(s, v),
             )
 
 
+def take_good(h: Heap, s: Nat, v: Nat, good: Sound[h], edge: Member[Ref(s, v), h.edges]) -> Sound[
+    perform(h, Take(s, v))
+]:
+    match good:
+        case Good(exact, sources, targets, owned, borrowed, holds):
+            return Good(
+                lambda x: edge_to_owner(
+                    v == x, h.counts(x), h.owners(x), into(h.edges, x), into(remove(h.edges, s, v), x),
+                    h.held(x), exact(x), remove_counts(h.edges, s, v, x, edge),
+                ),
+                lambda a: lambda b: lambda m: sources(a)(b)(removed_member(h.edges, s, v, Ref(a, b), m)),
+                lambda a: lambda b: lambda m: targets(a)(b)(removed_member(h.edges, s, v, Ref(a, b), m)),
+                lambda x: lambda some: raised_owned(
+                    h.live, h.owners, v, x, targets(s)(v)(edge), lambda e: owned(x)(e), some
+                ),
+                borrowed, holds,
+            )
+
+
+def give_good(
+    h: Heap, s: Nat, v: Nat, good: Sound[h], from_live: Eq[h.live(s), True], some: Eq[1 <= h.owners(v), True],
+) -> Sound[perform(h, Give(s, v))]:
+    match good:
+        case Good(exact, sources, targets, owned, borrowed, holds):
+            return Good(
+                lambda x: owner_to_edge(
+                    v == x, h.counts(x), h.owners(x), into(h.edges, x), h.held(x), exact(x),
+                    lambda same: moved_some(h.owners, v, x, same, some),
+                ),
+                lambda a: lambda b: lambda m: tail_edge(
+                    s, v, a, b, h.edges, lambda p: lambda q: h.live(p), m, from_live, sources(a)(b)
+                ),
+                lambda a: lambda b: lambda m: tail_edge(
+                    s, v, a, b, h.edges, lambda p: lambda q: h.live(q), m, owned(v)(some), targets(a)(b)
+                ),
+                lambda x: lambda e: owned(x)(lower_some(v == x, h.owners(x), e)),
+                borrowed, holds,
+            )
+
+
 def allocate_good(h: Heap, v: Nat, good: Sound[h]) -> Sound[perform(h, Allocate(v))]:
     match good:
         case Good(exact, sources, targets, owned, borrowed, holds):
@@ -1041,6 +1140,12 @@ def move_good(h: Heap, move: Move, good: Sound[h], allowed: Allowed(h, move)) ->
                     return link_good(h, s, v, good, from_live, to_live)
         case Unlink(s, v):
             return unlink_good(h, s, v, good, allowed)
+        case Take(s, v):
+            return take_good(h, s, v, good, allowed)
+        case Give(s, v):
+            match allowed:
+                case Both(from_live, some):
+                    return give_good(h, s, v, good, from_live, some)
         case Allocate(v):
             return allocate_good(h, v, good)
         case Root(v):

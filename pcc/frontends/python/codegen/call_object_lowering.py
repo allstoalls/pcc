@@ -1,6 +1,7 @@
 """Callable object materialization helpers for Layer-1 codegen."""
 from __future__ import annotations
 
+from dataclasses import replace as _replace
 from typing import Optional
 
 from pcc.ir.compat import ir
@@ -415,6 +416,10 @@ _ROOTS_CLEANUP_HELPERS = {
     4: "py_cleanup_four_roots_preserving_exception",
     5: "py_cleanup_five_roots_preserving_exception",
 }
+# Root names of a runtime call's operands, and how many parts of an f-string
+# py_str_concat_parts joins at once.
+_OPERAND_LABELS = (".left", ".right", ".third", ".fourth", ".fifth", ".sixth")
+_FSTRING_PARTS = 6
 
 
 def direct_call_argument_reads_stable_root(host, expr, target_ty) -> bool:
@@ -1061,6 +1066,8 @@ class CallObjectLoweringMixin:
         source_line = ir.Constant(_CSTR, None)
         line = ir.Constant(_I32, 0)
         carets = ir.Constant(_I64, 0)
+        if self._stands_for_c_code():
+            span = None
         if span is not None:
             function_name = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
             filename = self._pooled_cstr_ptr(span.file or "<unknown>", ".tb.file")
@@ -1586,7 +1593,7 @@ class CallObjectLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 operand = self._emit_slot_call_operand(
-                    argument_expr, runtime_name + (".left", ".right", ".third")[index],
+                    argument_expr, runtime_name + _OPERAND_LABELS[index],
                 )
                 roots.append(operand)
                 operands.append(operand)
@@ -1603,6 +1610,29 @@ class CallObjectLoweringMixin:
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+
+    def _emit_fstring_concat(self, expr):
+        """Join f-string parts, each a str or a str subclass, into an exact str.
+
+        Like CPython's BUILD_STRING it evaluates every part, left to right,
+        and then builds the result once. The runtime takes up to
+        ``_FSTRING_PARTS`` parts; more are joined in groups first.
+        """
+        parts = expr.args
+        if len(parts) == 2:
+            return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        while len(parts) > _FSTRING_PARTS:
+            groups = []
+            start = 0
+            while start < len(parts):
+                group = parts[start:start + _FSTRING_PARTS]
+                start += _FSTRING_PARTS
+                groups.append(group[0] if len(group) == 1 else _replace(expr, args=group))
+            parts = tuple(groups)
+        absent = tuple(ir.Constant(_CSTR, None) for _ in range(_FSTRING_PARTS - len(parts)))
+        return self._emit_owned_operand_runtime_call(
+            expr, "py_str_concat_parts", len(parts), operand_exprs=parts, suffix_args=absent,
+        )
 
     def _emit_owned_descriptor_constructor(self, expr, runtime_name, arity):
         """Retain accessors and publish the NEW descriptor before cleanup."""

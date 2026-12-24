@@ -26,7 +26,7 @@ class TrackingState:
     """
 
     def __init__(self, initial, update, *, inserted=1, owner=False, present=True,
-                 allocation=True, flag_mode=0):
+                 allocation=True, flag_mode=0, young_log=None):
         self.memory = HeaderMemory(initial)
         self.namespace = self.memory.namespace()
         self.layout = _layout_constants()
@@ -71,8 +71,11 @@ class TrackingState:
             "pcc_gc_tracking_materialized": {0: 0},
             # The immutable empty-tuple image object, skipped by address.
             "pcc_empty_tuple_storage": {8: 0, 12: 0},
+            # Set once this thread was admitted; NULL asks for its ID.
+            "pcc_tls_young_log_chunk": young_log,
         }
         self.events = []
+        self.admissions = 0
         self.expected_nontracked = initial & ~TRACKED
         self.namespace.update({
             "ptr_is_null": lambda obj: int(obj is None),
@@ -80,7 +83,7 @@ class TrackingState:
             "is_tagged_int": lambda obj: 0,
             "null": lambda: None,
             "pcc_threads_enabled": lambda: 1,
-            "pcc_current_thread_id": lambda: 99,
+            "pcc_current_thread_id": self.admit,
             "atomic_load_i64": self.load_owner,
             "atomic_load_i32": self.load32,
             "atomic_cas_i32": self.cas32,
@@ -109,6 +112,10 @@ class TrackingState:
                      "_tracked_node_recycle", "pcc_gc_default_unlink_tracked_node",
                      "py_gc_track", "py_gc_untrack"):
             _load(TRACKING, name, self.namespace)
+
+    def admit(self):
+        self.admissions += 1
+        return 99
 
     def head(self):
         return (self.globals["py_gc_head"] if self.owner
@@ -262,6 +269,17 @@ def test_flag_mode_track_is_one_header_bit_counted_once(update):
     assert _tracked_count(state) == 1
     assert state.events == []
     assert state.head() is None and state.pool() is None
+
+
+def test_a_thread_with_a_young_log_does_not_ask_for_its_id_again():
+    """Its log says it was admitted; only a newcomer has to be."""
+    for young_log, expected in (("chunk", 0), (None, 1)):
+        state = TrackingState(0, "finalized", flag_mode=1, young_log=young_log)
+        state.namespace["py_gc_track"](state.memory.obj)
+        assert state.admissions == expected
+        state.namespace["py_gc_untrack"](state.memory.obj)
+        assert state.admissions == 2 * expected
+        assert _tracked_count(state) == 0
 
 
 @pytest.mark.parametrize("update", UPDATES)

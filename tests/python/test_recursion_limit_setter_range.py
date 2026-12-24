@@ -15,7 +15,7 @@ RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_recursion_run
 @pytest.fixture
 def recursion_setter_model():
     """Execute the raw setter source with modeled memory and exception ABI."""
-    state = {"pcc_py_recursion_limit": 1000, "pcc_py_recursion_depth": 4}
+    state = {"pcc_py_recursion_limit": 1000, "pcc_py_frame_state": {8: 4}}
     errors = []
     writes = []
 
@@ -29,7 +29,8 @@ def recursion_setter_model():
         "c_abi_export": lambda name: lambda function: function,
         "cstr": lambda message: message,
         "global_addr": lambda name: name,
-        "load_i32": lambda address, offset: state[address],
+        "load_i64": lambda address, offset: state[address][offset],
+        "_STATE_DEPTH": 8,
         "atomic_store_i32": store,
         "py_exc_new": lambda code, message: (code, message),
         "py_raise_owned": errors.append,
@@ -69,7 +70,7 @@ def test_raw_recursion_limit_accepts_c_int_max(recursion_setter_model, limit):
     setter, state, errors, writes = recursion_setter_model
     assert setter(limit) == 1
     assert errors == []
-    assert state == {"pcc_py_recursion_limit": limit, "pcc_py_recursion_depth": 4}
+    assert state == {"pcc_py_recursion_limit": limit, "pcc_py_frame_state": {8: 4}}
     assert writes == [("pcc_py_recursion_limit", limit), "entry limit"]
 
 

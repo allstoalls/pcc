@@ -629,13 +629,14 @@ class MultiFileCompileTests(unittest.TestCase):
             r"call void \(ptr, ptr\) @pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?"
             r"\(ptr [%@][^,]+, ptr (?:" + "|".join(pending_slots) + r")\)",
         )
-        # The body ends where ``pending + 'x'`` starts: an inline
-        # %str.concat, or the rooted operands of the generic binary call.
+        # The body ends where ``pending + 'x'`` starts: an append to the
+        # variable's own string, an inline %str.concat, or the rooted operands
+        # of the generic binary call.
         borrowed_rebind = re.search(
             r"%pending\.local\.copy\.retain[^\n]+ = call ptr \(ptr\) "
             r"@pcc_gc_retain\(ptr %stripped\.[^\n]+\)"
-            r"(?P<body>(?:(?!%str\.concat|%binary\.object\.).)*?)"
-            r"(?:%str\.concat|%binary\.object\.)",
+            r"(?P<body>(?:(?!@py_str_append_local|%str\.concat|%binary\.object\.).)*?)"
+            r"(?:@py_str_append_local|%str\.concat|%binary\.object\.)",
             ir_text,
             flags=re.S,
         )

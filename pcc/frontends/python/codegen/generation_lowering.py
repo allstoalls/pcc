@@ -14,9 +14,11 @@ from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Rai
 from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_scalar_changes_type
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
+from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
+from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.codegen.hoist_lowering import hoist_nested_funcdefs
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
@@ -27,6 +29,7 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
 from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
 from pcc.frontends.python.codegen.str_default_cells import emit_module_str_default_cells
+from pcc.frontends.python.pipeline_import_policy import native_builtin_import_from_owns
 
 _UNSAFE_SCAFFOLD_MODULES = frozenset({"pcc.unsafe"})
 _TYPE_SCAFFOLD_MODULES = frozenset({"pcc"})
@@ -113,17 +116,20 @@ def _emit_exported_function_adapters(host) -> None:
     ``def`` (an import that fails earlier in the module, for instance).
     """
     exports = getattr(host, "_native_function_object_exports", {})
-    if not exports:
-        return
     module_defs = {}
     for stmt in host.ast_module.body:
         if isinstance(stmt, FuncDef):
             module_defs[stmt.name] = stmt
     duplicates = getattr(host, "_duplicate_module_function_names", set())
-    for name in exports:
-        fd = module_defs.get(name)
+    for name, fd in module_defs.items():
         fn = host.functions.get(name)
-        if fd is None or fd.is_async or name in duplicates or not isinstance(fn, ir.Function):
+        if fd.is_async or name in duplicates or not isinstance(fn, ir.Function):
+            continue
+        adapter = host.module.globals.get(fn.name + "_native_adapter")
+        if isinstance(adapter, ir.Function) and not adapter.is_declaration:
+            # The ``def`` defined it, whoever else uses the function.
+            continue
+        if not note_function_object(host.ast_module.name, name, exports.get(name, False)):
             continue
         runtime_args = tuple(arg for arg in fd.args if arg.name != "")
         host._emit_native_func_adapter(name, fn, runtime_args, (), fd.return_ty)
@@ -315,6 +321,7 @@ class GenerationLoweringMixin:
         setattr(self, "ast_module", module)
         setattr(self, "_ast_body", module.body)
         setattr(self, "_module_bound_builtin_names", module_bound_builtin_names(module))
+        setattr(self, "_recursion_counted_names", recursion_counted_names(module))
         setattr(self, "_try_err_block", None)
         if not reuse_initial_ir:
             setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))
@@ -338,6 +345,7 @@ class GenerationLoweringMixin:
         setattr(self, "_native_adapter_bodies", {})
         setattr(self, "_declared_method_adapters", {})
         setattr(self, "_live_method_dispatch", False)
+        setattr(self, "_exact_class_call", None)
         setattr(self, "_function_definition_ordinals", {})
         setattr(self, "_duplicate_module_function_names", set())
         setattr(self, "_c_abi_export_symbols", set())
@@ -405,6 +413,7 @@ class GenerationLoweringMixin:
         setattr(self, "_vthread_may_park_func_names", set())
         setattr(self, "_vthread_may_park_method_ids", set())
         setattr(self, "_vthread_may_park_method_keys", set())
+        setattr(self, "_vthread_may_park_method_names", set())
         setattr(self, "_vthread_rejected_park_boundaries", {})
         setattr(self, "current_class", None)
         setattr(self, "current_method_kind", None)
@@ -572,6 +581,9 @@ class GenerationLoweringMixin:
         setattr(self, "_vthread_may_park_func_names", may_park_names)
         setattr(self, "_vthread_may_park_method_ids", may_park_method_ids)
         setattr(self, "_vthread_may_park_method_keys", may_park_method_keys)
+        setattr(self, "_vthread_may_park_method_names", _generation_effects.collect_all_method_effect_names(
+            self.ast_module, self._native_module_exports, may_park_method_keys,
+        ))
         if not share_effect_rows:
             rejected_park_boundaries = classify_vthread_park_boundaries(
                 self.ast_module,
@@ -794,10 +806,7 @@ class GenerationLoweringMixin:
                         "time",
                         "string",
                         "platform",
-                        "subprocess",
-                        "tempfile",
                         "fileinput",
-                        "shutil",
                         "shlex",
                         "math",
                         "codecs",
@@ -832,10 +841,7 @@ class GenerationLoweringMixin:
                             "sys",
                             "os",
                             "platform",
-                            "subprocess",
-                            "tempfile",
                             "fileinput",
-                            "shutil",
                             "shlex",
                             "math",
                             "codecs",
@@ -900,12 +906,19 @@ class GenerationLoweringMixin:
                 # Function bodies are emitted before module initialization.
                 # Seed pcc's callable type markers before function bodies while
                 # keeping real exports on the normal predeclaration path.
-                if self._resolve_relative_import(stmt) == "pcc":
+                # So do the names of a line that builtin dispatch owns, such as
+                # RLock in "from threading import current_thread, RLock".
+                resolved_import = self._resolve_relative_import(stmt)
+                if resolved_import == "pcc" or any(
+                    native_builtin_import_from_owns(resolved_import, name)
+                    for name, _alias in _import_names_from_stmt(stmt)
+                ):
                     remaining_import_names = []
                     for binding in _import_names_from_stmt(stmt):
                         member_stmt = ImportFrom(stmt.span, stmt.module, (binding,), stmt.level)
-                        if not self._register_native_builtin_import_from_aliases(
-                            member_stmt, self._resolve_relative_import(stmt)
+                        if not (
+                            (resolved_import == "pcc" or native_builtin_import_from_owns(resolved_import, binding[0]))
+                            and self._register_native_builtin_import_from_aliases(member_stmt, resolved_import)
                         ):
                             remaining_import_names.append(binding)
                     stmt = ImportFrom(stmt.span, stmt.module, tuple(remaining_import_names), stmt.level)

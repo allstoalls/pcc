@@ -46,7 +46,8 @@ def test_gc_backend_capability_flags_match_design_intent():
     assert 'backend: i64 = 0' in collection
     assert 'store_i32(global_addr("pcc_gc_backend_selected"), 0, backend)' in collection
     assert 'define_global_i32("pcc_gc_full_concurrent", 2)' in state
-    assert 'mode == 0 or (mode == 2 and pcc_thread_live_count() <= 1)' in incremental
+    # A mode below zero ends the collector's thread for good.
+    assert 'mode <= 0 or (mode == 2 and pcc_thread_live_count() <= 1)' in incremental
     assert "Source policy only" in current.notes
 
 

@@ -541,6 +541,13 @@ class ClassModelLoweringMixin:
     def _resolve_property_mro(self, class_name: str, prop_name: str):
         return _declared_member_owner(self.class_lowering.classes, class_name, prop_name, "getter")
 
+    def _answers_missing_attributes(self, class_name: str) -> bool:
+        """Whether an instance of ``class_name`` or a subclass can have
+        ``__getattr__``, which a getter's AttributeError also reaches."""
+        info = self.class_lowering.classes.get(class_name)
+        return (self._resolve_method_mro(class_name, "__getattr__") is not None
+                or info is not None and self.class_lowering.method_overridden_by_subclass(info, "__getattr__"))
+
     def _class_has_property(self, class_name: str, attr_name: str) -> bool:
         """Whether ``attr_name`` is a property somewhere in the class's MRO.
 

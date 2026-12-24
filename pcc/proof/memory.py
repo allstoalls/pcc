@@ -147,6 +147,11 @@ class Raw(Cell):
     """Storage that nothing was written to yet."""
 
 
+@dataclass(frozen=True)
+class Zero(Cell):
+    """Storage that was cleared. Until it is written it holds zero, no flags or null."""
+
+
 class Memory(Data):
     pass
 
@@ -224,6 +229,8 @@ def as_count(m: Memory, c: Cell) -> Out[Int]:
     match c:
         case Count(n):
             return Done(m, n)
+        case Zero():
+            return Done(m, nonneg(0))
         case _:
             return Fault()
 
@@ -232,6 +239,8 @@ def as_flags(m: Memory, c: Cell) -> Out[Flags]:
     match c:
         case State(f):
             return Done(m, f)
+        case Zero():
+            return Done(m, Bits(False, False, False, False, False, False, False))
         case _:
             return Fault()
 
@@ -240,6 +249,8 @@ def as_ptr(m: Memory, c: Cell) -> Out[Ptr]:
     match c:
         case Link(p):
             return Done(m, p)
+        case Zero():
+            return Done(m, Null())
         case _:
             return Fault()
 
@@ -270,6 +281,8 @@ def same_kind(old: Cell, new: Cell) -> Bool:
         case (Link(_), Link(_)):
             return True
         case (Raw(), _):
+            return True
+        case (Zero(), _):
             return True
         case _:
             return False

@@ -50,6 +50,8 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_module_attr_set = extern("py_module_attr_set", (c_ptr, c_ptr, c_ptr), c_int64)
+py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
+py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
 py_sys_modules_find = extern("py_sys_modules_find", (c_ptr,), c_ptr)
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
@@ -540,6 +542,47 @@ def _create_compiled_module_node(name, slots):
     return node
 
 
+def _failed_imports():
+    """The namespace that maps each module whose initializer failed to the
+    exception. No module has this name."""
+    return cstr("<failed imports>")
+
+
+def _keep_import_failure(name, slots) -> None:
+    """Remember the pending exception of module ``name``, which stays
+    pending."""
+    error = ptr_add(slots, _MI_ERROR * C_POINTER_SIZE)
+    py_tls_exc_swap_slot(error)
+    py_module_attr_store(_failed_imports(), name, load_ptr(error, 0))
+    if py_err_occurred() != 0:
+        # Without memory for it a later import reports the other error.
+        py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    py_sys_modules_owner_drop(slots, _MI_ERROR)
+
+
+def _raise_already_run(name, state: int, slots) -> None:
+    """Import again a module that sys.modules no longer has, whose
+    initializer ran. CPython runs its code again; here the globals exist once,
+    so that a failed initializer (state -1) can only fail as it did, without
+    the traceback and context of the first time."""
+    if state < 0:
+        error = ptr_add(slots, _MI_ERROR * C_POINTER_SIZE)
+        store_ptr(error, 0, py_module_attr_get(_failed_imports(), name))
+        if not ptr_is_null(load_ptr(error, 0)):
+            none = global_load_ptr("py_None")
+            py_obj_setattr(load_ptr(error, 0), cstr("__traceback__"), none)
+            py_obj_setattr(load_ptr(error, 0), cstr("__context__"), none)
+            if py_err_occurred() == 0:
+                py_raise(load_ptr(error, 0))
+        py_sys_modules_owner_drop(slots, _MI_ERROR)
+        if py_err_occurred() != 0:
+            return
+    py_raise_owned(py_exc_new(7, cstr(
+        "compiled module reinitialization requires per-instance globals after sys.modules deletion"
+    )))
+
+
 def _compiled_module_import_into(name, slots) -> None:
     if ptr_is_null(name) or load_i8(name, 0) == 0:
         return
@@ -553,9 +596,7 @@ def _compiled_module_import_into(name, slots) -> None:
         return
     init_node = _lookup_init_node(name)
     if load_i32(init_node, 16) != 0:
-        py_raise_owned(py_exc_new(7, cstr(
-            "compiled module reinitialization requires per-instance globals after sys.modules deletion"
-        )))
+        _raise_already_run(name, load_i32(init_node, 16), slots)
         return
     if load_i32(init_node, _INIT_COMPONENT) == 0 and py_compiled_module_ensure_parent_packages(name) != 0:
         return
@@ -570,14 +611,13 @@ def _compiled_module_import_into(name, slots) -> None:
     # the execution owner after that callback before creating any new object.
     init_node = _lookup_init_node(name)
     if load_i32(init_node, 16) != 0:
-        py_raise_owned(py_exc_new(7, cstr(
-            "compiled module reinitialization requires per-instance globals after sys.modules deletion"
-        )))
+        _raise_already_run(name, load_i32(init_node, 16), slots)
         return
     node = _create_compiled_module_node(name, slots)
     if ptr_is_null(node):
         return
     if _run_compiled_module_init(name) != 0:
+        _keep_import_failure(name, slots)
         _discard_module_node(name, node)
         return
     # Completion consumes its own reference. This frame keeps the creator
@@ -687,7 +727,8 @@ def py_raise_module_not_found(name, parent) -> None:
 
 @c_abi_export("py_import_error_name")
 def py_import_error_name(name) -> None:
-    """Give the pending ImportError the ``name`` of the module it is about."""
+    """Give the pending ImportError the ``name`` of the module it is about,
+    or the pending NameError the ``name`` that has no value."""
     if py_err_occurred() == 0:
         return
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)

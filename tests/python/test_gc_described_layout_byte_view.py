@@ -7,6 +7,7 @@ operations on the production API. It deliberately keeps byte offsets and
 lengths as scalar C data and never retains a raw payload address across a
 safepoint. It does not qualify a Go frontend or a moving collector.
 """
+import os
 import platform
 import subprocess
 import sys
@@ -20,6 +21,8 @@ C_SOURCE = r'''
 #include <stdint.h>
 extern int64_t pcc_gc_granule_is_object_start(void *);
 extern int64_t pcc_gc_managed_pointer_index_contains(void *);
+extern int64_t pcc_py_gc_managed_pointer_count;
+extern int64_t pcc_gc_pointer_register_raw_into_root(PyObject *,PyObject **);
 extern void pcc_gc_store_field_ptr(PyObject *,PyObject **,PyObject *);
 extern void pcc_gc_young_request_set(int64_t);
 extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
@@ -28,7 +31,15 @@ extern int64_t pcc_gc_backend0_full_counter(int64_t);
 extern int64_t pcc_gc_backend0_full_begin(void);
 extern int64_t pcc_gc_backend0_full_step(void);
 extern int pcc_gc_full_phase;
+extern int pcc_gc_config_initialized;
+extern int pcc_diagnostics_runtime_log_fast_state;
+extern int pcc_gc_refcount_atomic;
+extern int pcc_gc_refcount_fast;
+extern int pcc_gc_refcount_provenance_probe;
+extern int64_t pcc_diagnostics_runtime_log_enabled(const char *);
 static const int64_t bytes_desc[] = {1,32,1,0,0};
+/* The separate V2 counted-object layout is not a V1 constructor input. */
+static const int64_t wrong_version_desc[] = {2,32,1,0,0};
 static const int64_t cycle_desc[] = {1,48,0,1,0,40};
 
 /* Test-only view data. The registered owner is always a base pointer;
@@ -37,6 +48,39 @@ typedef struct ByteView {
     PyObject *owner;
     int64_t offset, length, capacity;
 } ByteView;
+
+/* The source-bound proof covers only the actual configured/no-log fast path.
+   Observe the production words rather than assuming which entry branch ran. */
+static int in_proved_mode(void) {
+    return pcc_gc_backend()==0&&pcc_gc_config_initialized==1&&pcc_diagnostics_runtime_log_fast_state==0;
+}
+
+/* The described-copy proof follows the checked tail, not the ordinary
+   fast-tag retain. Confirm its actual threaded, no-probe premises and the
+   pointer-free described base header before invoking the real copy. */
+static int in_proved_copy_mode(ByteView *v) {
+    if(!in_proved_mode() || !pcc_threads_enabled() || pcc_gc_refcount_atomic!=1 ||
+       pcc_gc_refcount_fast!=0 || pcc_gc_refcount_provenance_probe!=0)return 0;
+    pcc_thread_no_park_enter();
+    PyObjectHeader *header=(PyObjectHeader *)v->owner;
+    int valid=header && header->type_tag==PY_TYPE_DESCRIBED_LAYOUT && header->flags==0 &&
+        header->refcount>0 && header->refcount<9223372036854775807LL;
+    pcc_thread_no_park_exit();
+    return valid;
+}
+
+/* Inspect the actual completed publication under a bounded no-park read:
+   initial counted owner and descriptor geometry, including the last byte
+   of both small and raw allocations, were initialized before returning. */
+static int initial_metadata(ByteView *v, int64_t capacity) {
+    pcc_thread_no_park_enter();
+    PyObjectHeader *h=(PyObjectHeader *)v->owner;
+    int valid=h && h->refcount==1 && h->type_tag==PY_TYPE_DESCRIBED_LAYOUT && h->flags==0 &&
+        *(const int64_t **)((char*)h+16)==bytes_desc && *(int64_t *)((char*)h+24)==capacity;
+    if(valid && capacity>0)valid=((unsigned char *)h)[32]==0 && ((unsigned char *)h)[31+capacity]==0;
+    pcc_thread_no_park_exit();
+    return valid;
+}
 
 static int64_t count(ByteView *v) {
     pcc_thread_no_park_enter();
@@ -98,27 +142,46 @@ static int exercise(int64_t capacity) {
     handles[4]=pcc_gc_scheduler_root_register_handle(&cycle);
     for(int i=0;i<5;i++)if(!handles[i])return 1;
     if(pcc_gc_scheduler_root_count()!=registered+5 || leases<0)return 2;
+    int64_t keys=pcc_py_gc_managed_pointer_count,depth=pcc_thread_no_park_depth();
+    if(pcc_gc_described_alloc_into_root(0,bytes_desc,sizeof(bytes_desc),capacity)||
+       pcc_gc_described_alloc_into_root(&producer.owner,0,sizeof(bytes_desc),capacity)||producer.owner)return 37;
+    if(pcc_gc_described_alloc_into_root(&producer.owner,wrong_version_desc,sizeof(wrong_version_desc),capacity)||producer.owner)return 38;
     if(pcc_gc_described_alloc_into_root(&producer.owner,bytes_desc,sizeof(bytes_desc),-1)||producer.owner)return 3;
     if(pcc_gc_described_alloc_into_root(&producer.owner,bytes_desc,sizeof(bytes_desc),9223372036854775776LL)||producer.owner)return 4;
+    if(pcc_py_gc_managed_pointer_count!=keys||pcc_thread_no_park_depth()!=depth)return 33;
     if(!pcc_gc_described_alloc_into_root(&producer.owner,bytes_desc,sizeof(bytes_desc),capacity))return 5;
     producer.length=capacity?capacity-1:0;
     producer.capacity=capacity;
     uintptr_t address=(uintptr_t)producer.owner;
     if(!address||count(&producer)!=1||py_gc_is_tracked(producer.owner))return 6;
+    if(!initial_metadata(&producer,capacity)||pcc_thread_no_park_depth()!=depth)return 34;
     if(capacity==20000) {
         if(pcc_gc_granule_is_object_start(producer.owner)!=-1||pcc_gc_managed_pointer_index_contains(producer.owner)!=1)return 7;
-    } else if(pcc_gc_granule_is_object_start(producer.owner)!=1)return 8;
+        /* Direct negative controls on the actual raw registration helper.
+           An existing live indexed owner is deliberately presented again.
+           No caller consumes a duplicate result or attempts to free it. */
+        if(pcc_py_gc_managed_pointer_count!=keys+1||
+           pcc_gc_pointer_register_raw_into_root(producer.owner,&caller.owner)!=0||caller.owner||
+           pcc_gc_pointer_register_raw_into_root(producer.owner,&producer.owner)!=-1||
+           pcc_gc_pointer_register_raw_into_root(0,&caller.owner)!=-1||
+           pcc_gc_pointer_register_raw_into_root(producer.owner,0)!=-1||
+           (uintptr_t)producer.owner!=address||count(&producer)!=1||
+           pcc_py_gc_managed_pointer_count!=keys+1||pcc_thread_no_park_depth()!=depth)return 35;
+    } else if(pcc_gc_granule_is_object_start(producer.owner)!=1||pcc_py_gc_managed_pointer_count!=keys)return 8;
     if(producer.length && read_byte(&producer,producer.length-1)!=0)return 9;
     if(producer.length)write_byte(&producer,producer.length-1,19);
+    if(!in_proved_mode())return 29;
     /* Transfer into the caller's previously registered empty root. */
     if(pcc_gc_root_move(&caller.owner,&producer.owner)||producer.owner||
        (uintptr_t)caller.owner!=address||count(&caller)!=1)return 10;
     caller.length=producer.length;caller.capacity=producer.capacity;
     producer.length=producer.capacity=0;
     if(caller.length && read_byte(&caller,caller.length-1)!=19)return 11;
+    if(!in_proved_copy_mode(&caller))return 31;
     /* Independent alias owns a reference but has separate scalar bounds. */
     if(pcc_gc_root_copy_local(&alias.owner,&caller.owner,0)||
        alias.owner!=caller.owner||count(&alias)!=2)return 12;
+    if(!in_proved_copy_mode(&alias)||count(&caller)!=2)return 32;
     alias.offset=capacity?capacity-5:0;
     alias.length=capacity?2:0;alias.capacity=capacity?3:0;
     if(alias.length && read_byte(&alias,0)!=0)return 13;
@@ -133,10 +196,16 @@ static int exercise(int64_t capacity) {
     if(pcc_gc_root_move(&other.owner,&alias.owner)!=-4 ||
        pcc_gc_root_copy_local(&other.owner,&alias.owner,0)!=-4 ||
        pcc_gc_root_move(&alias.owner,&alias.owner)!=-1 ||
-       pcc_gc_root_copy_local(&producer.owner,&alias.owner,2)!=-1)return 16;
+       pcc_gc_root_move(0,&alias.owner)!=-1 ||
+       pcc_gc_root_move(&producer.owner,0)!=-1 ||
+       pcc_gc_root_copy_local(&producer.owner,&alias.owner,2)!=-1 ||
+       pcc_gc_root_copy_local(&alias.owner,&alias.owner,0)!=-1 ||
+       pcc_gc_root_copy_local(0,&alias.owner,0)!=-1 ||
+       pcc_gc_root_copy_local(&producer.owner,0,0)!=-1)return 16;
     if(pcc_gc_described_alloc_into_root(&other.owner,bytes_desc,sizeof(bytes_desc),1)||
        (uintptr_t)other.owner!=other_address||producer.owner||
        (uintptr_t)alias.owner!=address||count(&alias)!=2||count(&other)!=1)return 17;
+    if(pcc_py_gc_managed_pointer_count!=keys+(capacity==20000?1:0)||pcc_thread_no_park_depth()!=depth)return 36;
     pcc_gc_store_root(&other.owner,0);
     if(other.owner||pcc_gc_granule_is_object_start((void *)other_address)!=-1)return 18;
     pcc_gc_store_root(&caller.owner,0);
@@ -145,6 +214,7 @@ static int exercise(int64_t capacity) {
     if((uintptr_t)alias.owner!=address||count(&alias)!=1||
        alias.offset!=(capacity?capacity-5:0)||alias.length!=(capacity?2:0)||alias.capacity!=(capacity?3:0))return 21;
     if(alias.length&&read_byte(&alias,0)!=71)return 22;
+    if(!in_proved_mode())return 30;
     if(pcc_gc_root_move(&producer.owner,&alias.owner)||alias.owner||
        (uintptr_t)producer.owner!=address||count(&producer)!=1)return 23;
     producer.offset=alias.offset;producer.length=alias.length;producer.capacity=alias.capacity;
@@ -162,6 +232,9 @@ static int exercise(int64_t capacity) {
 int main(void) {
     py_gc_init();py_gc_disable();
     if(pcc_current_thread_id()<=0)return 1;
+    /* Initialize the genuine runtime log configuration via its public query.
+       Prior to that query the fast state may be the uninitialized -1. */
+    if(pcc_diagnostics_runtime_log_enabled("gc")!=0)return 2;
     int status=exercise(0);if(status)return status+50;
     status=exercise(73);if(status)return status+90;
     status=exercise(20000);if(status)return status+130;
@@ -179,5 +252,8 @@ def test_described_byte_view_owners_native(tmp_path, pcc_runtime_archive):
     source.write_text(C_SOURCE)
     result = link_c_harness_bounded(source, exe, runtime_archive=pcc_runtime_archive)
     assert result.returncode == 0, (result.stdout, result.stderr)
-    run = subprocess.run([str(exe)], capture_output=True, timeout=30)
+    # No diagnostics logging: this is a real runtime configuration and the C
+    # control asserts the resulting production branch words are exactly 1/0.
+    env = dict(os.environ, PCC_LOG='', PCC_GC_REFCOUNT_PROVENANCE_PROBE='0')
+    run = subprocess.run([str(exe)], capture_output=True, timeout=30, env=env)
     assert (run.returncode, run.stdout, run.stderr) == (42, b'', b''), (run.returncode, run.stdout, run.stderr)

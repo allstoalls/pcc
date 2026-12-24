@@ -509,6 +509,66 @@ def _build(cls, record):
                             + "\n  " + repr(expected))
 
 
+class _MemberProperty:
+    """A property of the members whose name a member can have too: the class
+    answers with the member, or without one refuses the attribute."""
+
+    member = None
+
+    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
+        self.fget = fget
+        self.fset = fset
+        self.fdel = fdel
+        self.__doc__ = doc or fget.__doc__
+        self.overwrite_doc = doc is None
+        self.__isabstractmethod__ = getattr(fget, "__isabstractmethod__", False)
+
+    def __set_name__(self, ownerclass, name):
+        self.name = name
+        self.clsname = ownerclass.__name__
+
+    def __get__(self, instance, ownerclass=None):
+        if instance is None:
+            if self.member is not None:
+                return self.member
+            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name))
+        if self.fget is not None:
+            return self.fget(instance)
+        try:
+            return ownerclass._member_map_[self.name]
+        except KeyError:
+            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name)) from None
+
+    def __set__(self, instance, value):
+        if self.fset is not None:
+            return self.fset(instance, value)
+        raise AttributeError("<enum %r> cannot set attribute %r" % (self.clsname, self.name))
+
+    def __delete__(self, instance):
+        if self.fdel is not None:
+            return self.fdel(instance)
+        raise AttributeError("<enum %r> cannot delete attribute %r" % (self.clsname, self.name))
+
+    def getter(self, fget):
+        doc = fget.__doc__ if self.overwrite_doc else None
+        result = type(self)(fget, self.fset, self.fdel, doc or self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+    def setter(self, fset):
+        result = type(self)(self.fget, fset, self.fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+    def deleter(self, fdel):
+        result = type(self)(self.fget, self.fset, fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+
+_MemberProperty.__name__ = _MemberProperty.__qualname__ = "property"
+
+
 class EnumType(type):
     def __init__(cls, *arguments, **keywords):
         if "_member_map_" not in cls.__dict__:
@@ -570,6 +630,33 @@ class EnumType(type):
     @property
     def __members__(cls):
         return cls._member_map_.keys().mapping
+
+    @_MemberProperty
+    def __signature__(cls):
+        from inspect import Parameter, Signature
+        if cls._member_names_:
+            return Signature([Parameter('values', Parameter.VAR_POSITIONAL)])
+        return Signature([Parameter('new_class_name', Parameter.POSITIONAL_ONLY),
+                          Parameter('names', Parameter.POSITIONAL_OR_KEYWORD),
+                          Parameter('module', Parameter.KEYWORD_ONLY, default=None),
+                          Parameter('qualname', Parameter.KEYWORD_ONLY, default=None),
+                          Parameter('type', Parameter.KEYWORD_ONLY, default=None),
+                          Parameter('start', Parameter.KEYWORD_ONLY, default=1),
+                          Parameter('boundary', Parameter.KEYWORD_ONLY, default=None)])
+
+    def _convert_(cls, name, module, filter, source=None, *, boundary=None, as_global=False):
+        """
+        Create a new Enum subclass that replaces a collection of global constants
+        """
+        module_globals = _caller_module(module).__dict__
+        converted = _old_convert_(cls, name, module, filter, source, boundary=boundary)
+        type.__setattr__(converted, "__doc__", "An enumeration.")
+        if as_global:
+            global_enum(converted)
+        else:
+            module_globals.update(converted.__members__)
+        module_globals[name] = converted
+        return converted
 
     def __repr__(cls):
         kind = "flag" if _is_flag(cls) else "enum"
@@ -1174,6 +1261,73 @@ class verify:
         return enumeration
 
 
+def _simple_enum(etype=Enum, *, boundary=None, use_args=None):
+    """
+    Class decorator that converts a normal class into an :class:`Enum`.  No
+    safety checks are done, and some advanced behavior (such as
+    :func:`__init_subclass__`) is not available.  Enum creation can be faster
+    using :func:`_simple_enum`.
+
+        >>> from enum import Enum, _simple_enum
+        >>> @_simple_enum(Enum)
+        ... class Color:
+        ...     RED = auto()
+        ...     GREEN = auto()
+        ...     BLUE = auto()
+        >>> Color
+        <enum 'Color'>
+    """
+    # The decorator of a class statement does not come here: the statement is
+    # compiled as one over the enum class (enum_class_bodies).
+    def convert_class(cls):
+        record = _Members(etype, boundary)
+        namespace = {"_pcc_members_": record}
+        private = "_" + cls.__name__ + "__"
+        for name, value in cls.__dict__.items():
+            if name in ("__dict__", "__weakref__"):
+                continue
+            if not (_is_dunder(name) or name.startswith(private) or _is_reserved(name)
+                    or _is_descriptor(value)):
+                value = record.bind(name, value)
+            namespace[name] = value
+        if namespace.get("__doc__") is None:
+            namespace["__doc__"] = "An enumeration."
+        return type.__new__(type(etype), cls.__name__, (etype,), namespace)
+
+    return convert_class
+
+
+def _old_convert_(etype, name, module, filter, source=None, *, boundary=None):
+    """
+    Create a new Enum subclass that replaces a collection of global constants
+    """
+    source = source.__dict__ if source else _caller_module(module).__dict__
+    members = [(key, value) for key, value in source.items() if filter(key)]
+    try:
+        # sort by value
+        members.sort(key=lambda t: (t[1], t[0]))
+    except TypeError:
+        # unless some values aren't comparable, in which case sort by name
+        members.sort(key=lambda t: t[0])
+    return etype(name, members, module=module, boundary=boundary or KEEP)
+
+
+def _make_class_unpicklable(obj):
+    """
+    Make the given obj un-picklable.
+
+    obj should be either a dictionary, or an Enum
+    """
+    def _break_on_call_reduce(self, proto):
+        raise TypeError('%r cannot be pickled' % self)
+    if isinstance(obj, dict):
+        obj['__reduce_ex__'] = _break_on_call_reduce
+        obj['__module__'] = '<unknown>'
+    else:
+        setattr(obj, '__reduce_ex__', _break_on_call_reduce)
+        setattr(obj, '__module__', '<unknown>')
+
+
 def pickle_by_global_name(self, protocol):
     return self.name
 
@@ -1244,66 +1398,6 @@ def global_enum(cls, update_str=False):
 
 
 # The names below hide builtins from the rest of the module, so they are last.
-
-class _MemberProperty:
-    """A property of the members whose name a member can have too: the class
-    answers with the member, or without one refuses the attribute."""
-
-    member = None
-
-    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
-        self.fget = fget
-        self.fset = fset
-        self.fdel = fdel
-        self.__doc__ = doc or fget.__doc__
-        self.overwrite_doc = doc is None
-        self.__isabstractmethod__ = getattr(fget, "__isabstractmethod__", False)
-
-    def __set_name__(self, ownerclass, name):
-        self.name = name
-        self.clsname = ownerclass.__name__
-
-    def __get__(self, instance, ownerclass=None):
-        if instance is None:
-            if self.member is not None:
-                return self.member
-            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name))
-        if self.fget is not None:
-            return self.fget(instance)
-        try:
-            return ownerclass._member_map_[self.name]
-        except KeyError:
-            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name)) from None
-
-    def __set__(self, instance, value):
-        if self.fset is not None:
-            return self.fset(instance, value)
-        raise AttributeError("<enum %r> cannot set attribute %r" % (self.clsname, self.name))
-
-    def __delete__(self, instance):
-        if self.fdel is not None:
-            return self.fdel(instance)
-        raise AttributeError("<enum %r> cannot delete attribute %r" % (self.clsname, self.name))
-
-    def getter(self, fget):
-        doc = fget.__doc__ if self.overwrite_doc else None
-        result = type(self)(fget, self.fset, self.fdel, doc or self.__doc__)
-        result.overwrite_doc = self.overwrite_doc
-        return result
-
-    def setter(self, fset):
-        result = type(self)(self.fget, fset, self.fdel, self.__doc__)
-        result.overwrite_doc = self.overwrite_doc
-        return result
-
-    def deleter(self, fdel):
-        result = type(self)(self.fget, self.fset, fdel, self.__doc__)
-        result.overwrite_doc = self.overwrite_doc
-        return result
-
-
-_MemberProperty.__name__ = _MemberProperty.__qualname__ = "property"
-
 
 def _bin(num, max_bits=None):
     """

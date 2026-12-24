@@ -42,3 +42,11 @@ print(binascii.crc32(s), binascii.crc_hqx(s, 0), binascii.hexlify(s, ":"), binas
 import random, secrets
 random.seed("text"); print(random.random()); random.seed(b"b"); print(random.random()); random.seed(-7); print(random.random())
 print(len(secrets.token_bytes(5)), len(secrets.token_hex(4)), secrets.randbelow(1), secrets.choice([7]), secrets.compare_digest("a", "a"), len(secrets.token_urlsafe(16)), secrets.randbits(3) < 8)
+for n in ("md5", "sha1", "sha256", "sha512", "sha3_256", "blake2b", "blake2s"):
+    f = getattr(hashlib, n)
+    for a, k in (((None,), {}), ((), {"data": None}), ((5,), {}), (("x",), {}), ((), {})):
+        try: print(n, f(*a, **k).hexdigest())
+        except TypeError as e: print(n, e)
+for a in (("sha256", None), ("sha256", 5), ("sha256",)):
+    try: print(hashlib.new(*a).hexdigest())
+    except TypeError as e: print(e)

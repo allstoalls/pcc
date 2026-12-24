@@ -15,16 +15,19 @@ None``) or lists it in ``__all__``, the import itself fetches the object
 under its own name. ``from typing import *`` stands for the names that the
 module mentions, and ``getattr(typing, "Optional")`` for ``typing.Optional``.
 
-Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own, and
-a call ``cast(T, value)`` is ``value``. A read of a name that has no object
-(_WITHOUT_VALUE) is refused.
+Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own, a
+call ``cast(T, value)`` is ``value``, and ``@final`` puts ``__final__`` into
+the body of its class.
+
+``@overload`` is applied, and get_overloads finds the function, only in a
+module that names get_overloads or clear_overloads
+(py_parse._Module.keeps_overloads); elsewhere the lifter drops the stubs.
 """
 
 from __future__ import annotations
 
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.type_parameter_names import typing_value
-from pcc.frontends.python.types import PyFrontendError
 from pcc.frontends.python.py_ast import (
     Arg, Assign, Attr, BoolLit, BoolType, Call, ClassDef, ClassType, DynType, ExceptHandler, For, FuncDef, If,
     Import, ImportFrom, ListExpr, Module, Name, StrLit, Subscript, TupleExpr, Type,
@@ -43,8 +46,8 @@ def _value_modules() -> dict:
             "Annotated", "Any", "AnyStr", "ClassVar", "Dict", "Final", "FrozenSet", "List", "Literal",
             "LiteralString", "Never", "NewType", "NoReturn", "NotRequired", "Optional", "ReadOnly", "Required",
             "Self", "Set", "Text", "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union",
-            "assert_never", "assert_type", "cast", "dataclass_transform", "disjoint_base", "final", "get_args", "get_origin", "no_type_check",
-            "overload", "override", "reveal_type",
+            "assert_never", "assert_type", "cast", "clear_overloads", "dataclass_transform", "disjoint_base", "final",
+            "get_args", "get_origin", "get_overloads", "no_type_check", "overload", "override", "reveal_type",
         )),
         ("_typing", ("ForwardRef", "NoDefault", "TypeAliasType")),
         ("_typing_aliases", (
@@ -74,11 +77,10 @@ def _value_modules() -> dict:
 
 # typing's name -> the owned module that defines its run-time object.
 VALUE_MODULES = _value_modules()
-# What nothing at run time answers yet: a read of one is an error. typing
-# keeps no registry of overloads.
-_WITHOUT_VALUE = ("clear_overloads", "get_overloads")
 # Decorators that class and function lowering apply on their own.
 COMPILE_TIME_DECORATORS = ("final", "overload")
+FINAL_MARK = "__final__"
+_OVERLOAD_READERS = ("clear_overloads", "get_overloads")
 # As a base these contribute a builtin class or one of collections, which
 # the alias's __mro_entries__ gives at run time.
 CONTAINER_BASES = (
@@ -92,8 +94,11 @@ _FUNCTIONAL_FORMS = {
 _FUNCTION_MODULES = {
     "_functional_named_tuple": "_typing_tuples", "_functional_typed_dict": DICTS, "_new_type": FORMS,
 }
+# A call of one of these gets it as the argument ``_module``, for the object's
+# ``__module__``.
+_MADE_IN_MODULE = ("ParamSpec", "TypeAliasType", "TypeVar", "TypeVarTuple")
 # What ``from typing import *`` binds.
-_STAR_NAMES = frozenset(VALUE_MODULES) | frozenset(_WITHOUT_VALUE) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
+_STAR_NAMES = frozenset(VALUE_MODULES) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
 
 
 class _Uses:
@@ -105,6 +110,8 @@ class _Uses:
         self.bound = set()  # names that something else binds
         self.read = set()   # local names read outside annotations
         self.listed = set()  # the strings of ``__all__``
+        self.keeps_overloads = False  # whether ``@overload`` is applied
+        self.keeps_final = False  # whether ``@final`` marks a function
 
 
 def _walk(node, uses, visit) -> None:
@@ -162,12 +169,6 @@ def _takes_type_parameters(base, uses) -> bool:
     return isinstance(base, Subscript) and _typing_name(base.obj, uses) in ("Generic", "Protocol")
 
 
-def _without_value(name: str, span):
-    return PyFrontendError(
-        span, "PCC-PY-TYPING-VALUE-UNIMPLEMENTED: typing." + name + " has no run-time value",
-    )
-
-
 def _find_uses(node, uses) -> None:
     if isinstance(node, Name):
         uses.read.add(node.ident)
@@ -206,7 +207,7 @@ def _find_uses(node, uses) -> None:
     elif isinstance(node, (FuncDef, ClassDef)):
         uses.bound.add(node.name)
         for decorator in node.decorators:
-            if _typing_name(decorator, uses) not in COMPILE_TIME_DECORATORS:
+            if not _is_compile_time_decorator(decorator, uses):
                 _find_uses(decorator, uses)
         if isinstance(node, ClassDef):
             for base in node.bases:
@@ -299,8 +300,6 @@ class _Rewrite:
         if isinstance(node, Name):
             local = self.values.get(node.ident)
             if local is None:
-                if self.uses.names.get(node.ident) in _WITHOUT_VALUE and node.ident not in self.uses.bound:
-                    raise _without_value(node.ident, node.span)
                 return node
             return self.value(self.uses.names[node.ident], node.span)
         if isinstance(node, Attr):
@@ -309,8 +308,6 @@ class _Rewrite:
                 return BoolLit(node.span, BoolType(name="bool"), False)
             if name in VALUE_MODULES:
                 return self.value(name, node.span)
-            if name in _WITHOUT_VALUE:
-                raise _without_value(name, node.span)
         changes = {}
         member = _member_read(node, self.uses)
         if member is not node:
@@ -330,12 +327,22 @@ class _Rewrite:
                     "args": (Name(node.span, _DYN, "__name__"),) + self.nodes(node.args),
                     "kwargs": self.node(node.kwargs), "operand_order": (),
                 })
+            if name in _MADE_IN_MODULE and not (isinstance(node.func, Name) and node.func.ident in self.uses.bound):
+                changes["kwargs"] = self.node(node.kwargs) + (("_module", Name(node.span, _DYN, "__name__")),)
+                if node.operand_order:
+                    changes["operand_order"] = tuple(node.operand_order) + (("kw", len(node.kwargs)),)
         elif isinstance(node, If) and _typing_name(node.cond, self.uses) == _TYPE_CHECKING:
             changes["cond"] = node.cond
         elif isinstance(node, (FuncDef, ClassDef)):
-            changes["decorators"] = self.kept(node.decorators, _is_compile_time_decorator)
+            decorators = node.decorators
             if isinstance(node, ClassDef):
                 changes["bases"] = self.bases(node.bases)
+                decorators = tuple(item for item in decorators if _typing_name(item, self.uses) != "final")
+                if len(decorators) != len(node.decorators):
+                    changes["body"] = self.node(node.body) + (_final_mark(node.span),)
+                else:
+                    decorators = node.decorators
+            changes["decorators"] = self.kept(decorators, _is_compile_time_decorator)
         elif isinstance(node, Assign) and self.is_type_alias(node.annotation):
             changes["annotation"] = None
         changed = "annotation" in changes
@@ -382,7 +389,24 @@ class _Rewrite:
 
 
 def _is_compile_time_decorator(decorator, uses) -> bool:
-    return _typing_name(decorator, uses) in COMPILE_TIME_DECORATORS
+    name = _typing_name(decorator, uses)
+    if name == "overload":
+        return not uses.keeps_overloads
+    return name == "final" and not uses.keeps_final
+
+
+def _final_mark(span):
+    """What ``@final`` leaves on a class, in its body."""
+    return Assign(span, (Name(span, _DYN, FINAL_MARK),), BoolLit(span, BoolType(name="bool"), True))
+
+
+def _find_decorator_readers(node, uses) -> None:
+    """Whether the module reads what ``@overload`` or ``@final`` records."""
+    if _typing_name(node, uses) in _OVERLOAD_READERS:
+        uses.keeps_overloads = True
+    elif isinstance(node, Attr) and node.name == FINAL_MARK or isinstance(node, StrLit) and node.value == FINAL_MARK:
+        uses.keeps_final = True
+    _walk(node, uses, _find_decorator_readers)
 
 
 def _member_read(node, uses):
@@ -430,6 +454,8 @@ def lower_typing_values(module: Module) -> Module:
 
     if declares_raw_module(module):
         return module
+    if "overload" in uses.names.values() or "final" in uses.names.values() or uses.modules:
+        _find_decorator_readers(module.body, uses)
     _find_uses(module.body, uses)
     rewrite = _Rewrite(uses)
     for local, name in uses.names.items():

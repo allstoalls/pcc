@@ -203,9 +203,13 @@ def test_types_provider_keeps_its_actual_builtin_type_route(name, tuple_form):
     if name == "CodeType":
         assert "@py_func_code_class_cache" in body, body
         assert "@py_obj_isinstance(" in body
+    elif name == "FunctionType":
+        # The module binds it to type(function), as CPython's types.py does.
+        assert re.search(r"@py_module_attr_get_site\(ptr @\.pcc\.module\.attr\.site\.types\.FunctionType", body), body
+        assert "@py_obj_isinstance(" in body
+        assert "@.class.pcc_ir_ir.FunctionType" not in body
     else:
         assert "@py_obj_type_tag(" in body, body
-        assert "@.class.pcc_ir_ir.FunctionType" not in body
 
 
 @pytest.mark.parametrize("name", PROGRAMS)

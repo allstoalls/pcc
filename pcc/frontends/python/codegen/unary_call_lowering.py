@@ -207,9 +207,9 @@ _NATIVE_BUILTIN_TYPE_MEMBERS = {
 }
 # type's own methods, which every builtin type reaches through its metaclass
 # (py_class_getattr): type.__instancecheck__(int, x), int.__subclasscheck__(c),
-# type.mro(C), int.__subclasses__().
+# type.mro(C), int.__subclasses__(), dict.__call__(a=1).
 _NATIVE_METACLASS_TYPE_MEMBERS = frozenset((
-    "__instancecheck__", "__subclasscheck__", "__subclasses__", "mro"))
+    "__call__", "__instancecheck__", "__subclasscheck__", "__subclasses__", "mro"))
 
 
 def folded_int_literal(expr: Expr) -> object:

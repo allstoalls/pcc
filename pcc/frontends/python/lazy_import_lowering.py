@@ -86,13 +86,16 @@ class LazyImports:
         self.names: list = []
         # name -> [(module, level, attribute or "", alias or None), ...]
         self.sources: dict = {}
+        # name -> the span of its first statement
+        self.spans: dict = {}
         # The lifted statements, still in their places.
         self.placed: list = []
 
-    def note(self, name: str, source) -> None:
+    def note(self, name: str, source, span) -> None:
         if name not in self.sources:
             self.names.append(name)
             self.sources[name] = []
+            self.spans[name] = span
         self.sources[name].append(source)
 
     def place(self, statement):
@@ -100,9 +103,9 @@ class LazyImports:
         self.placed.append(statement)
         for first, alias in statement.names:
             if isinstance(statement, pa.Import):
-                self.note(alias or first.split(".")[0], (first, 0, "", alias))
+                self.note(alias or first.split(".")[0], (first, 0, "", alias), statement.span)
             else:
-                self.note(alias or first, (statement.module, statement.level, first, alias))
+                self.note(alias or first, (statement.module, statement.level, first, alias), statement.span)
         return statement
 
     def without(self, node, dropped):
@@ -268,15 +271,23 @@ def _getattr_source(imports: LazyImports, parameter: str) -> str:
     lines = ["def __getattr__(" + parameter + "):"]
     for name in imports.names:
         lines.append("    if " + parameter + " == " + repr(name) + ":")
-        for module_name, level, attribute, alias in imports.sources[name]:
-            text = "import " + (attribute or module_name)
-            if attribute:
-                text = "from " + "." * level + module_name + " " + text
-            lines.append("        " + text + ((" as " + alias) if alias else ""))
         lines.append("        return " + name)
     lines.append("    raise AttributeError('module ' + repr(__name__) + ' has no attribute ' + repr("
                  + parameter + "))")
     return "\n".join(lines) + "\n"
+
+
+def _reader(imports: LazyImports, parameter: str, lift):
+    """A module ``__getattr__`` that imports each name before it returns it.
+    The imports have the places of their statements, whose file tells what a
+    relative one starts from."""
+    function = lift(_getattr_source(imports, parameter))
+    body = list(function.body)
+    for index in range(len(imports.names)):
+        name = imports.names[index]
+        found = imports.statements(name, imports.spans[name])
+        body[index] = _py_ast_node_replace(body[index], {"body": tuple(found) + tuple(body[index].body)})
+    return _py_ast_node_replace(function, {"body": tuple(body)})
 
 
 def lower_lazy_imports(body, imports: LazyImports, lift) -> tuple:
@@ -296,13 +307,14 @@ def lower_lazy_imports(body, imports: LazyImports, lift) -> tuple:
         if name in wanted:
             kept.names.append(name)
             kept.sources[name] = imports.sources[name]
+            kept.spans[name] = imports.spans[name]
     rewritten = _Scope(kept, wanted).block(body, ())
     result: list = []
     own = None
     for statement in rewritten:
         if isinstance(statement, pa.FuncDef) and statement.name == "__getattr__" and statement.args:
             own = statement
-    reader = lift(_getattr_source(kept, own.args[0].name if own is not None else "name"))
+    reader = _reader(kept, own.args[0].name if own is not None else "name", lift)
     for statement in rewritten:
         if statement is own:
             # The module's own function answers every other name.

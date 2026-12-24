@@ -3,6 +3,8 @@ import platform
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler
 

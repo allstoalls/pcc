@@ -32,6 +32,7 @@ def _source() -> str:
         "T_TUPLE": a["object.type.tuple"],
         "T_DICT": a["object.type.dict"],
         "T_FUNC": a["object.type.func"],
+        "T_FILE": a["object.type.file"],
         "CLS": a["object.instance.cls_offset"],
         "FIELDS": a["object.instance.fields_offset"],
         "N_FIELDS": a["object.class.n_fields_offset"],
@@ -51,10 +52,13 @@ def _source() -> str:
 #include <string.h>
 
 extern int64_t pcc_gc_visit_object_slots(void *, void *, void *);
+extern int64_t pcc_gc_object_slots_visit_fixed_owner_slots(void *, void *, void *);
 extern int64_t pcc_gc_visit_object_slots_slice(void *, int64_t, int64_t, void *, void *, void *);
 
 static int64_t object_words[32];
 static int64_t aux_words[32];
+/* A definition descriptor is static raw storage, not a managed object. */
+static int64_t definition_words[16];
 static unsigned char *object_bytes;
 static unsigned char *aux_bytes;
 static void *seen_slot[64];
@@ -155,6 +159,41 @@ static void check(const char *name, int64_t total) {
     }
 }
 
+/* The independent fixed-owner entry and the public full/sliced entry's
+   exact addresses and roles must all match the documented ownership map.
+   Check every valid cursor including end and beyond, plus rejected entry
+   conditions. The source-checked theorem covers arbitrary positive budgets. */
+static void check_fixed(const char *name, const int64_t *offsets, int64_t total) {
+    seen = 0;
+    int64_t handled = pcc_gc_object_slots_visit_fixed_owner_slots(object_bytes, visitor, 0);
+    if (handled != 1 || seen != total) failures++;
+    for (int64_t i = 0; i < total && i < seen; ++i) {
+        if (seen_slot[i] != object_bytes + offsets[i] || seen_role[i] != 1) failures++;
+    }
+    for (int64_t cursor = 0; cursor <= total + 1; ++cursor) {
+        for (int64_t limit = 1; limit <= total + 1; ++limit) {
+            int64_t state[2] = {123, 456};
+            int64_t remaining = cursor < total ? total - cursor : 0;
+            int64_t count = remaining < limit ? remaining : limit;
+            int64_t next = cursor + count < total ? cursor + count : -1;
+            seen = 0;
+            handled = pcc_gc_visit_object_slots_slice(object_bytes, cursor, limit, visitor, 0, state);
+            if (handled != 1 || seen != count || state[0] != next || state[1] != count) failures++;
+            for (int64_t i = 0; i < count && i < seen; ++i) {
+                if (seen_slot[i] != object_bytes + offsets[cursor + i] || seen_role[i] != 1) failures++;
+            }
+        }
+    }
+    int64_t state[2] = {123, 456};
+    seen = 0;
+    if (pcc_gc_visit_object_slots_slice(object_bytes, -1, 1, visitor, 0, state) != 0
+            || seen || state[0] != -1 || state[1] != 0) failures++;
+    state[0] = 123; state[1] = 456;
+    if (pcc_gc_visit_object_slots_slice(object_bytes, 0, 0, visitor, 0, state) != 0
+            || seen || state[0] != -1 || state[1] != 0) failures++;
+    printf("%s fixed exact\n", name);
+}
+
 int main(void) {
     object_bytes = (unsigned char *)object_words;
     aux_bytes = (unsigned char *)aux_words;
@@ -209,7 +248,20 @@ int main(void) {
 
     reset();
     put32(object_bytes, TAG, T_FUNC);
-    check("func", 6);
+    put64(object_bytes, 40, (int64_t)(intptr_t)definition_words);
+    const int64_t func_offsets[5] = {24, 32, 64, 80, 88};
+    for (int i = 0; i < 5; ++i) put64(object_bytes, func_offsets[i], 1 + i * 4);
+    check("func", 5);
+    check_fixed("func", func_offsets, 5);
+    if (*(void **)(object_bytes + 40) != (void *)definition_words) failures++;
+
+    reset();
+    put32(object_bytes, TAG, T_FILE);
+    const int64_t file_offsets[2] = {56, 64};
+    put64(object_bytes, 56, 1);
+    put64(object_bytes, 64, 5);
+    check("file", 2);
+    check_fixed("file", file_offsets, 2);
 
     printf("failures %d\n", failures);
     return failures != 0;
@@ -242,6 +294,9 @@ def test_slices_continue_the_whole_visit(tmp_path, pcc_runtime_archive):
         "itemless h1\n"
         "tuple h1 o24r1 o32r1 o40r1\n"
         "dict h1 a8r1 a16r1 a56r1 a64r1\n"
-        "func h1 o24r1 o32r1 o40r1 o64r1 o80r1 o88r1\n"
+        "func h1 o24r1 o32r1 o64r1 o80r1 o88r1\n"
+        "func fixed exact\n"
+        "file h1 o56r1 o64r1\n"
+        "file fixed exact\n"
         "failures 0\n"
     )

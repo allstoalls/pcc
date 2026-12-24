@@ -78,7 +78,8 @@ def _write_type_error(text):
     return null()
 
 
-def _write_failure_errno(result: int) -> int:
+@c_abi_export("py_write_failure_errno")
+def py_write_failure_errno(result: int) -> int:
     # Darwin libSystem calls return -1 and publish errno; Linux raw syscalls
     # return the negated errno.
     if result == -1 and load_i8(target_sys_platform(), 0) == 100:
@@ -97,7 +98,7 @@ def _write_fd(fd: int, text):
         # across the system call.
         wrote: int = pcc_platform_write_text(fd, ptr_add(py_str_utf8(text), done), total - done)
         if wrote < 0:
-            number: int = _write_failure_errno(wrote)
+            number: int = py_write_failure_errno(wrote)
             if number != 4:
                 # EINTR (4 on Darwin and Linux) retries; others raise OSError.
                 py_os_raise_errno(number)

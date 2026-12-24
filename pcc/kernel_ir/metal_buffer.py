@@ -8,7 +8,7 @@ mark a launch packet's buffer slots as native-buffer-ready.
 
 from __future__ import annotations
 
-import ctypes
+lazy import ctypes
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path

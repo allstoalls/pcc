@@ -3,8 +3,9 @@
 ``python -m pcc.proof.extract`` reads the collector's source and prints
 ``pcc/proof/collector_source.py``, and with the argument ``disposal`` it prints
 ``pcc/proof/collector_disposal_source.py``, with ``groups``
-``pcc/proof/collector_groups_source.py``. A test repeats this, so the source
-cannot change without its proofs being checked against the new text.
+``pcc/proof/collector_groups_source.py`` and with ``transfers``
+``pcc/proof/transfer_source.py``. A test repeats this, so the source cannot
+change without its proofs being checked against the new text.
 
 This translator is trusted, so it is small and refuses what it does not know.
 Each function becomes one expression over ``pcc.proof.memory``:
@@ -105,10 +106,18 @@ PENDING = {"py_user_del_pending": 0, "pcc_capi_cext_finalize_pending": 1}
 #: How the full collection joins the garbage that references connect.
 GROUPS = ("freestanding_gc_backend0_incremental.py", ("_group_root", "_group_join"))
 
+#: How a program's own operations move a reference without counting it.
+TRANSFERS = (
+    ("py_set.py", ("_set_call_bump_version", "_set_take_entry_locked")),
+    ("py_obj_ops_compare.py", ("_sorted_key_moved",)),
+)
+#: Where the runtime's sources take the offsets of object fields from.
+OFFSETS = "py_abi_constants"
+
 PAIR = "And[Int, Int]"
 LOADS = {"load_i64": "Int", "load_i32": "Flags", "load_ptr": "Ptr"}
 CELLS = {"store_i64": ("Count", "Int"), "store_i32": ("State", "Flags"), "store_ptr": ("Link", "Ptr")}
-ANNOTATIONS = {"i64": "Int", "c_ptr": "Ptr", "pair": PAIR}
+ANNOTATIONS = {"i64": "Int", "int": "Int", "c_ptr": "Ptr", "pair": PAIR}
 COMPARE = {ast.Eq: "==", ast.Lt: "<", ast.LtE: "<="}
 RESERVED = re.compile(r"m|w|fuel|slot|_|t\d+")  # names that the translation binds itself
 TAKEN = {"item"}  # a name that the generated module imports
@@ -180,6 +189,22 @@ def live(body):
     return needed
 
 
+def numbers(tree):
+    """The names that a module sets to a whole number."""
+    return {
+        target.id: item.value.value
+        for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign))
+        for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
+        if isinstance(target, ast.Name) and isinstance(item.value, ast.Constant) and type(item.value.value) is int
+    }
+
+
+def offsets(names):
+    with open(os.path.join(RUNTIME, f"{OFFSETS}.py"), encoding="utf-8") as handle:
+        known = numbers(ast.parse(handle.read(), OFFSETS))
+    return [(one.asname or one.name, known[one.name]) for one in names if one.name in known]
+
+
 class Module:
     """The constants of one source file and the functions written so far."""
 
@@ -194,11 +219,11 @@ class Module:
         with open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read(), path)
         self.constants = {
-            target.id: item.value.value
-            for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign))
-            for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
-            if isinstance(target, ast.Name) and isinstance(item.value, ast.Constant) and type(item.value.value) is int
+            name: value for item in tree.body
+            if isinstance(item, ast.ImportFrom) and item.module == f"pcc.runtime.py.{OFFSETS}"
+            for name, value in offsets(item.names)
         }
+        self.constants.update(numbers(tree))
         return {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
 
     def read(self, path, names):
@@ -265,6 +290,9 @@ def cut(function, loops):
 
 
 class Function:
+    given = "w"  # what a translated function takes before the memory, and its declaration
+    declared = "w: World"
+
     def __init__(self, module, node):
         self.module = module
         self.node = node
@@ -294,8 +322,7 @@ class Function:
         node = self.node
         env = {}
         for argument in node.args.args:
-            annotation = argument.annotation
-            env[argument.arg] = ANNOTATIONS[annotation.id] if annotation is not None else "Ptr"
+            env[argument.arg] = self.parameter(argument)
         returned = node.returns
         if isinstance(returned, ast.Constant) and returned.value is None:
             result = "Unit"
@@ -322,10 +349,13 @@ class Function:
         for decorator in node.decorator_list:
             self.module.exported[decorator.args[0].value] = self.name
 
+    def parameter(self, argument):
+        return ANNOTATIONS[argument.annotation.id] if argument.annotation is not None else "Ptr"
+
     def define(self, name, env, result, body):
         fuel = "fuel: Nat, " if self.fuel else ""
         parameters = "".join(f", {v}: {t}" for v, t in env.items())
-        self.module.lines.append(f"def {name}({fuel}w: World, m: Memory{parameters}) -> Out[{result}]:\n{body}\n")
+        self.module.lines.append(f"def {name}({fuel}{self.declared}, m: Memory{parameters}) -> Out[{result}]:\n{body}\n")
 
     def stepped(self, text):
         return (
@@ -364,7 +394,8 @@ class Function:
                 name in self.masked or not self.number(first.value)
             ):
                 kind = "Flags"
-            kind = kind or self.kind(first.value, env) or ("Int" if self.literal(first.value) is not None else None)
+            kind = self.word_kind(name, first.value) or kind or self.kind(first.value, env) or (
+                "Int" if self.literal(first.value) is not None else None)
             after = dict(env)
             after[name] = kind
             return self.value(first.value, env, kind, lambda text: (
@@ -377,6 +408,10 @@ class Function:
         if isinstance(first, ast.While):
             return self.loop(first, rest, env, end)
         raise Unsupported(first, type(first).__name__)
+
+    def word_kind(self, name, value):
+        """A kind that comes from how the function uses ``name``, or None."""
+        return None
 
     def local_array(self, node, rest, env, end):
         """The rest of the function runs with the block, which then ends."""
@@ -433,6 +468,8 @@ class Function:
         both = f"({', '.join(sorted(changed))})"
         if len(changed) == 2 and env[changed[0]] == env[changed[1]] == "Int" and [ast.unparse(s) for s in rest] == [f"return {both}"]:
             kind, left = PAIR, f"Both({', '.join(sorted(changed))})"
+        elif len(changed) == 2 and env[changed[0]] == env[changed[1]] == "Int":
+            kind, left = "both", f"Both({', '.join(sorted(changed))})"
         elif len(changed) > 1:
             raise Unsupported(node, "a loop that leaves several names")
         else:
@@ -440,19 +477,25 @@ class Function:
         arguments = "".join(f", {v}" for v in state)
 
         def again(_):
-            return f"{name}(fuel - 1, w, m{arguments})"
+            return f"{name}(fuel - 1, {self.given}, m{arguments})"
 
         again.needs = set(state)
         text = self.value(node.test, state, "Bool", lambda test: (
             f"({self.block(node.body, state, again)} if {test}"
             f" else Done(m, {left}))"
         ))
-        self.define(name, state, kind, self.stepped(text))
+        self.define(name, state, PAIR if kind == "both" else kind, self.stepped(text))
         if kind == PAIR:
             t = self.temporary()
-            return f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {t}: Done(m, {t}))"
+            return f"bind({name}(fuel, {self.given}, m{arguments}), lambda m: lambda {t}: Done(m, {t}))"
+        if kind == "both":
+            t, (a, b) = self.temporary(), sorted(changed)
+            return (
+                f"bind({name}(fuel, {self.given}, m{arguments}), lambda m: lambda {t}: bind(Done(m, {t}.left), lambda m: "
+                f"lambda {a}: bind(Done(m, {t}.right), lambda m: lambda {b}: {self.block(rest, env, end)})))"
+            )
         return (
-            f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
+            f"bind({name}(fuel, {self.given}, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
             f"{self.block(rest, env, end)})"
         )
 
@@ -483,6 +526,9 @@ class Function:
             return OUTSIDE.get(name, "Ptr")
         return None
 
+    def flags(self, value):
+        return flags(value)
+
     def number(self, node):
         """Whether ``node`` loads a 32-bit word by itself, which may then be a number."""
         return isinstance(node, ast.Call) and node.func.id == "load_i32"
@@ -509,7 +555,7 @@ class Function:
             if kind == "Int":
                 return then(f"nonneg({number})")
             if kind == "Flags":
-                return then(flags(number))
+                return then(self.flags(number))
             raise Unsupported(node, f"a number as {kind}")
         if isinstance(node, ast.Name):
             if env.get(node.id) != kind:
@@ -581,6 +627,8 @@ class Function:
         def text(a, b):
             if isinstance(operator, ast.Gt):
                 return f"({b} < {a})"
+            if isinstance(operator, ast.GtE):
+                return f"({b} <= {a})"
             if isinstance(operator, ast.NotEq):
                 return f"(not ({a} == {b}))"
             if type(operator) not in COMPARE:
@@ -624,6 +672,9 @@ class Function:
             t = self.temporary()
             return self.place(args[0], args[1], env, lambda p, o: (
                 f"bind({name}(m, {p}, {o}), lambda m: lambda {t}: {then(t)})"))
+        if name in ("atomic_store_i64", "atomic_store_ptr") and ast.literal_eval(args[3]) == "release":
+            # Another thread reads it later. The words are those of a plain store.
+            name, args = name.removeprefix("atomic_"), args[:3]
         if name in CELLS:
             cell, kind = CELLS[name]
             if name == "store_i32" and self.kind(args[2], env) == "Int":
@@ -708,7 +759,7 @@ class Function:
         fuel = self.fuel_for(target, needs_fuel)
         name = self.temporary() if result != "Unit" else "_"
         arguments = "".join(f", {text}" for text in texts)
-        return f"bind({target}({fuel}w, m{arguments}), lambda m: lambda {name}: {then(name)})"
+        return f"bind({target}({fuel}{self.given}, m{arguments}), lambda m: lambda {name}: {then(name)})"
 
 
 HEADER = '''"""The collector's verdict, translated from the runtime's source.
@@ -811,5 +862,33 @@ def translate_groups(root=RUNTIME):
     return GROUPS_HEADER.format(file=name) + "\n\n".join(module.lines)
 
 
+TRANSFER_HEADER = '''"""The runtime's moves of a reference between a container and its user, translated from the source.
+
+Written by ``python -m pcc.proof.extract transfers``. Do not edit: change
+{files} and write it again.
+{symbols}"""
+from __future__ import annotations
+
+from pcc.proof.integer import int_add, int_eq, int_le, int_mul, int_sub
+from pcc.proof.memory import Count, Done, Global, Link, Memory, Null, Out, Ptr, World, bind, is_null, item, load_i64, load_ptr, store
+from pcc.proof.prelude import Tt, Unit
+from pcc.proof.runtime import Int, nonneg
+
+
+'''
+
+
+def translate_transfers(root=RUNTIME):
+    module = Module()
+    for name, functions in TRANSFERS:
+        module.read(os.path.join(root, name), functions)
+    symbols = "".join(f"\n``Global({number})`` is ``{name}``." for name, number in module.globals.items())
+    files = " or\n".join(f"``{name}``" for name, _ in TRANSFERS)
+    return TRANSFER_HEADER.format(files=files, symbols=symbols + "\n") + "\n\n".join(module.lines)
+
+
+TRANSLATIONS = {"": translate, "disposal": translate_disposal, "groups": translate_groups, "transfers": translate_transfers}
+
+
 if __name__ == "__main__":
-    sys.stdout.write({"disposal": translate_disposal, "groups": translate_groups}.get("".join(sys.argv[1:]), translate)())
+    sys.stdout.write(TRANSLATIONS["".join(sys.argv[1:])]())

@@ -470,11 +470,4 @@ class NativeFilesLoweringMixin:
         return True
 
 
-    def _emit_native_tempdir_with(self, stmt: With) -> bool:
-        # TemporaryDirectory is an ordinary managed class. The generic context
-        # path keeps the manager separate from __enter__'s stable name string,
-        # honors delete=False, and owns cleanup across every control-flow exit.
-        return False
-
-
 __all__ = ["NativeFilesLoweringMixin"]

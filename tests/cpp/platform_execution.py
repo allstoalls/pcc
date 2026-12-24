@@ -16,6 +16,7 @@ from tests.cpp.owned_execution import (
     HostArtifact,
     compile_host_cpp,
     entry_definition,
+    generate_owned_cpp_unit,
 )
 
 DARWIN_TARGET = "arm64-apple-darwin"
@@ -45,8 +46,6 @@ def native_target() -> str:
 def compile_target_objects(units, *, target: str) -> TargetObjects:
     """Only parse/lower/emit; never pretend a cross object was executed."""
     from pcc.backend.owned_object_emit import emit_owned_object
-    from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
-    from pcc.frontends.c.passes.context import PassContext
     from pcc.frontends.cpp import CppParser
 
     if target not in TARGETS:
@@ -63,11 +62,7 @@ def compile_target_objects(units, *, target: str) -> TargetObjects:
             if entry is not None:
                 raise ValueError("C++ project defines its entry more than once")
             entry = selected
-        generator = CCodeGenerator(
-            translation_unit_name=filename,
-            pass_ctx=PassContext(opt_level=0, target_triple=target),
-        )
-        generator.generate_code(ast)
+        generator = generate_owned_cpp_unit(ast, source, filename, target)
         ir = str(generator.module)
         ir_texts.append(ir)
         objects.append(emit_owned_object(ir, target))
@@ -145,7 +140,7 @@ def linux_x86_main_object(data, support=(), memory=()):
         [startup, *(parse_relocatable(obj) for obj in (data, *support, *memory))], entry="_start")
 
 
-def link_main_object(data, target, ir_texts=()):
+def link_main_object(data, target, ir_texts=(), *, test_support_objects=()):
     """Link a program defining main, with no extra writes to stdout.
 
     ``ir_texts`` is its IR, which tells whether it needs the C++ runtime.
@@ -153,13 +148,17 @@ def link_main_object(data, target, ir_texts=()):
     if target == DARWIN_TARGET:
         from pcc.backend.macho_exec import link_executable
 
+        if test_support_objects:
+            raise ValueError("explicit ELF test support is not a Darwin runtime")
         return link_executable([data, *exception_support(ir_texts)])
     from tests.cpp.static_runtime import memory_objects, runtime_objects
     support, memory = runtime_objects(target, ir_texts), memory_objects(target, ir_texts)
+    # Explicit observer/test objects do not select the thread-storage runtime.
+    extras = (*memory, *test_support_objects)
     if target == LINUX_ARM_TARGET:
-        return linux_arm_executable((data, *support, *memory), "main", observe=False, thread_storage=bool(support))
+        return linux_arm_executable((data, *support, *extras), "main", observe=False, thread_storage=bool(support))
     if target == LINUX_TARGET:
-        return linux_x86_main_object(data, support, memory)
+        return linux_x86_main_object(data, support, extras)
     raise ValueError("unsupported C++ test target: " + target)
 
 

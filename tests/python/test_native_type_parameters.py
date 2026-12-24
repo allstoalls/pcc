@@ -268,12 +268,6 @@ def test_programs_agree_with_cpython(tmp_path, program):
     assert _native(tmp_path, program) == expected
 
 
-@pytest.mark.parametrize("source", [
-    "class C[*Ts]: pass\n",
-    "def f[**P]():\n    return P\n",
-    "type A[*Ts] = tuple[*Ts]\n",
-    "class C:\n    Item = int\n    type A = Item\n",
-])
-def test_what_has_no_run_time_value_is_reported(source):
+def test_an_alias_of_a_class_body_name_is_reported():
     with pytest.raises(LiftError, match="PCC-PY-TYPE-PARAMS-UNIMPLEMENTED"):
-        parse_and_lift(source, "source.py", "source")
+        parse_and_lift("class C:\n    Item = int\n    type A = Item\n", "source.py", "source")

@@ -77,6 +77,8 @@ class Runtime:
             pcc_gc_take_slot=self.take_slot, pcc_platform_abort=lambda: pytest.fail('owner contract aborted'),
             py_tls_exc_swap_slot=self.swap, py_clear_exception=lambda: setattr(self,'error',None),
             py_current_exception=lambda: self.error, py_raise=lambda e: setattr(self,'error',e),
+            py_obj_raise_not_exception=lambda o: setattr(self,'error',TypeError(o)),
+            py_obj_raise_not_awaitable=lambda o: setattr(self,'error',TypeError(o)),
             py_raise_owned=lambda e: setattr(self,'error',e),
             py_exc_new=lambda tag,msg: exception_kinds[tag](msg or ''),
             py_exc_new_with_value=lambda tag,value: StopIteration(value),

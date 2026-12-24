@@ -342,9 +342,48 @@ CI_CONTRACT_INTEGRATION_SINGLETON_NODES = (
 # batch exceeded the unchanged 1-GiB process tree cap. These independent,
 # ungrouped witnesses compile into their own tmp_path and require no shared
 # fixture state; preserve all other module/group components.
+# #48 (51636084066): ordinary batch-018 peaked at 1,175,818,240
+# bytes while two compile subtrees lived beside six pytest workers; shared
+# integration batch-014 peaked at 1,216,823,296 bytes beside two native
+# compilers. The errno pcc1 singleton and JSON reference pcc1 also reported
+# real compiler admission failures, before their semantic checks. Each of
+# these exact ungrouped owners has independent temporary outputs. Do not
+# widen any inner compiler here.
+SHARED_PRESSURE_SINGLETON_NODES = {
+    "ordinary": (
+        "tests/python/test_elf_x86_packed_classification_lowering.py::test_exact_packed_generator_and_consumer_lower_with_owned_struct[default-inline]",
+        "tests/python/test_elf_x86_packed_classification_lowering.py::test_exact_packed_generator_and_consumer_lower_with_owned_struct[legacy-frame]",
+        "tests/python/test_freestanding_stdio_abi.py::test_a_long_argument_has_the_width_of_the_platform[False]",
+        "tests/python/test_freestanding_stdio_abi.py::test_a_long_argument_has_the_width_of_the_platform[True]",
+    ),
+    "integration": (
+        "tests/python/test_macho_native_symbol_rows.py::test_native_rows_match_the_generic_reader[pcc0]",
+        "tests/python/test_macho_native_symbol_rows.py::test_native_rows_match_the_generic_reader[pcc1]",
+        "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_macho_row_kernels_match_cpython[pcc0]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_macho_row_kernels_match_cpython[pcc1]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_text_patches_match_the_host_pass[pcc0]",
+        "tests/python/test_owned_link_proven_relocations.py::test_native_text_patches_match_the_host_pass[pcc1]",
+    ),
+    "reference": (
+        "tests/python/test_pcc_json_whole_string_paths.py::test_native_json_whole_string_paths_match_cpython[pcc0]",
+        "tests/python/test_pcc_json_whole_string_paths.py::test_native_json_whole_string_paths_match_cpython[pcc1]",
+    ),
+}
+
+
+# The remaining stdio tests are cheap, but still part of the exact file
+# inventory. Keep them on the original ordered residual route.
+SHARED_PRESSURE_RESIDUAL_NODES = (
+    "tests/python/test_freestanding_stdio_abi.py::test_stdio_abi_outputs_are_generated_from_one_spec",
+    "tests/python/test_freestanding_stdio_abi.py::test_freestanding_stdio_consumes_generated_abi_constants",
+)
+
+
 SHARED_SINGLETON_NODES = {
     "ordinary": (
         "tests/python/test_native_c_parse_driver.py::test_compiled_driver_builds_and_calls_native_action_table",
+        *SHARED_PRESSURE_SINGLETON_NODES["ordinary"],
     ),
     "integration": (
         # Run 50495016057 batch 003 exhausted its 90s guard with the
@@ -363,11 +402,13 @@ SHARED_SINGLETON_NODES = {
         "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
         "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        *SHARED_PRESSURE_SINGLETON_NODES["integration"],
         # Both start the admitted native compiler. Run 51303888732 already had
         # a ten-test batch of this lane at 970 of its 1024 MiB.
         "tests/python/test_native_text_buffer_compiled.py::test_receipt_pcc1_executes_current_native_text_buffer",
         "tests/python/test_pcc1_value_argument_field_abi.py::test_pcc1_value_arguments_and_nested_fields_execute",
     ),
+    "reference": SHARED_PRESSURE_SINGLETON_NODES["reference"],
 }
 
 
@@ -589,8 +630,10 @@ def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=()
         singleton_ids = set(SHARED_SINGLETON_NODES[lane])
         singleton_files = {node.split("::", 1)[0] for node in singleton_ids}
         witnesses = [row for row in rows if row["lane"] == lane and row["file"] in singleton_files]
-        if (len(witnesses) != len(singleton_ids) or
-                {row["canonical_nodeid"] for row in witnesses} != singleton_ids or
+        residual = set(SHARED_PRESSURE_RESIDUAL_NODES) if lane == "ordinary" else set()
+        expected = singleton_ids | residual
+        if (len(witnesses) != len(expected) or
+                {row["canonical_nodeid"] for row in witnesses} != expected or
                 any(row["groups"] for row in witnesses)):
             raise ValueError("shared singleton owner inventory changed")
     elif domain == "shared" and platform == "macos-arm64" and lane == "integration":
@@ -636,7 +679,42 @@ def campaign_batches(rows, domain, lane, *, resource_groups=(), compile_files=()
     return result
 
 
+def _useful_loadgroup_workers(batch, limit):
+    """Do not start idle pytest processes for fewer independent loadgroup keys.
+
+    Stock xdist appends the sorted, distinct group names to the nodeid. It
+    schedules the suffix after the last @ (outside a parameter's brackets)
+    or the ungrouped full nodeid. An empty raw marker name conservatively
+    shares the default group. No marker, node or order is changed.
+    """
+    scopes = set()
+    for row in batch:
+        nodeid = row["canonical_nodeid"]
+        groups = row["groups"]
+        if groups:
+            nodeid += "@" + "_".join(sorted({name or "default" for name in groups}))
+        scopes.add(nodeid.rsplit("@", 1)[-1] if nodeid.rfind("@") > nodeid.rfind("]") else nodeid)
+    if not scopes:
+        raise ValueError("cannot schedule an empty batch")
+    return min(limit, len(scopes))
+
+
 def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, *, platform=None):
+    declared = _configured_campaign_batch_workers(batch, domain, lane, compile_files,
+                                                  compile_workers, platform=platform)
+    if domain == "cpp" and lane == "ordinary" and platform == "linux-x86_64":
+        # Run 51680553789 batch-000: six pytest workers accounted for
+        # 833,556,480 bytes; clang/cc1 and the controller lifted the sampled
+        # tree to 1,092,190,208 bytes and tripped the 1-GiB guard. Reserve
+        # headroom without splitting modules/groups or widening existing
+        # compile-worker limits. The aggregate replays this same policy.
+        return min(declared, 4)
+    if domain == "shared" and platform == "linux-x86_64":
+        return _useful_loadgroup_workers(batch, declared)
+    return declared
+
+
+def _configured_campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, *, platform=None):
     if domain == "cpp" and lane == "reference" and platform == "linux-x86_64":
         actual = {row["canonical_nodeid"] for row in batch}
         for label, _file, _function, nodes in CPP_REFERENCE_EXACT_OWNERS:
@@ -691,7 +769,13 @@ def singleton_compile_environment(environment, batch, domain, lane):
         owners = CI_CONTRACT_INTEGRATION_SINGLETON_NODES
     else:
         owners = ()
-    if node not in owners or node.endswith("[pcc1]") or node in RECEIPT_COMPILER_NODES.values():
+    if (node not in owners or node in RECEIPT_COMPILER_NODES.values()
+            or (domain == "shared" and node in SHARED_PRESSURE_SINGLETON_NODES.get(lane, ()))):
+        return environment
+    # Parameterized owners put the compiler last: [pcc0] or [program-pcc0].
+    # Widen only an explicit host owner, not the native compiler.
+    _, bracket, params = node.rpartition("[")
+    if bracket and params.rsplit("-", 1)[-1] != "pcc0]":
         return environment
     return dict(environment, PCC_PY_FRONTEND_JOBS="3")
 

@@ -20,6 +20,7 @@ from pcc.frontends.python.py_ast import (
     Global,
     Nonlocal,
     DynType,
+    Expr,
     ExprStmt,
     For,
     FuncDef,
@@ -77,6 +78,48 @@ def local_method_capture_key(class_name, fd):
         return (class_name, fd.name, 0, 0)
     return (class_name, fd.name, span.line, span.col)
 
+
+def captured_cells(fd, names) -> tuple:
+    """Those of ``names``, variables that ``fd`` captures, that are cells: the
+    others are captured by value."""
+    found: list = []
+    _find_captured_cells(fd.body, tuple(names), found)
+    return tuple(name for name in names if name_in(found, name) or name == "__class__")
+
+
+def _find_captured_cells(node, names, found) -> None:
+    if not names or node is None or _is_scalar(node):
+        return
+    if isinstance(node, (tuple, list)):
+        for item in node:
+            _find_captured_cells(item, names, found)
+        return
+    if isinstance(node, Nonlocal):
+        for name in node.names:
+            if name_in(names, name):
+                append_name_once(found, name)
+        return
+    if isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident == CELL_READ:
+        cell = node.args[0]
+        if isinstance(cell, Name) and name_in(names, cell.ident):
+            append_name_once(found, cell.ident)
+        return
+    if isinstance(node, FuncDef):
+        for arg in node.args:
+            _find_captured_cells(arg.default, names, found)
+        _find_captured_cells(node.decorators, names, found)
+        local = function_local_bindings(node)
+        _find_captured_cells(node.body, tuple(name for name in names if not name_in(local, name)), found)
+        return
+    if isinstance(node, Lambda):
+        for param in node.params:
+            _find_captured_cells(param.default, names, found)
+            names = tuple(name for name in names if name != param.name)
+        _find_captured_cells(node.body, names, found)
+        return
+    for field in _dataclass_field_names(node):
+        if field != "span" and field != "ty":
+            _find_captured_cells(_dataclass_field_value(node, field, None), names, found)
 
 
 def _cell_unbound(span):
@@ -331,6 +374,27 @@ def function_import_conflict_names(fd):
         if len(keys) > 1 or name_in(others, name):
             append_name_once(conflicts, name)
     return tuple(conflicts)
+
+
+def module_import_conflict_names(statements):
+    """Names that imports of the module, in any function, take from different
+    providers. The static alias of such a name is the module's, so that the
+    functions would share one of the providers."""
+    providers = {}
+    pending = list(statements)
+    while pending:
+        node = pending.pop()
+        if node is None or _is_scalar(node) or isinstance(node, Expr):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+        elif _is_import_from_stmt(node) or isinstance(node, Import):
+            _collect_import_providers(node, providers, [])
+        else:
+            for field in _dataclass_field_names(node):
+                if field not in _CELL_SKIP_FIELDS:
+                    pending.append(_dataclass_field_value(node, field, None))
+    return frozenset(name for name, keys in providers.items() if len(keys) > 1)
 
 
 def stable_capture_parameters(body, param_names):

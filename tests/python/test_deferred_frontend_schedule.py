@@ -407,9 +407,8 @@ def _write_indexed_exports(path, payloads, dependencies):
     rows = [pipeline_exports._NATIVE_EXPORT_INDEXED_SCHEMA]
     for name, payload in payloads.items():
         rows.append("M\t" + name + "\t" + payload)
-        rows.append("U\t" + name + "\t[[], []]")
     rows.append("P\t" + json.dumps(pipeline_exports._native_export_to_wire(dependencies)))
-    for tag, value in (("D", {}), ("F", ()), ("T", ()), ("G", ())):
+    for tag, value in (("D", {}), ("F", ())):
         rows.append(tag + "\t" + json.dumps(pipeline_exports._native_export_to_wire(value)))
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 

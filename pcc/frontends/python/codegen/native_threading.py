@@ -88,12 +88,10 @@ class NativeThreadingLoweringMixin:
         if ty.name not in self._THREADING_CONSTRUCTOR_NAMES:
             return None
         # Avoid stealing a user-defined class that happens to be named
-        # Lock/Thread/etc. Native threading aliases are not registered in
-        # class_lowering.classes; local user classes are.
-        if (
-            hasattr(self, "class_lowering")
-            and ty.name in self.class_lowering.classes
-        ):
+        # Lock/Event/etc. Such a class, and threading's own where the module
+        # imports it from the compiled provider, is in class_lowering.classes.
+        info = self.class_lowering.classes.get(ty.name) if hasattr(self, "class_lowering") else None
+        if info is not None and info.owning_module != "threading":
             return None
         return ty.name
 
@@ -142,6 +140,8 @@ class NativeThreadingLoweringMixin:
         return inferred
 
     def _threading_kind_for_receiver_expr(self, expr: Expr) -> Optional[str]:
+        if isinstance(expr, Call) and isinstance(expr.func, Name) and expr.func.ident == "super":
+            return None  # typed as the base, but it reads an instance of a subclass
         if isinstance(expr, Name):
             kind = getattr(self, "_threading_env_flags", {}).get(expr.ident)
             if kind is not None:
@@ -310,6 +310,8 @@ class NativeThreadingLoweringMixin:
         if kind == "BoundedSemaphore":
             kind = "Semaphore"
         method = attr.name
+        if method in ("__enter__", "__exit__"):
+            return None
         parameters = self._threading_method_parameters(kind, method)
         arg_map: Optional[dict[str, Expr]] = None
         if kind == "Condition" and (
@@ -683,11 +685,6 @@ class NativeThreadingLoweringMixin:
                 return _void_call(prefix + "_release")
             if method == "locked":
                 return _flag_call("py_threading_lock_locked", "threading.locked")
-            if method == "__enter__":
-                self.builder.call(self.runtime[prefix + "_acquire"], [recv])
-                return recv
-            if method == "__exit__":
-                return _void_call(prefix + "_release")
         if kind == "Event":
             if method == "set":
                 return _void_call("py_threading_event_set")
@@ -730,13 +727,6 @@ class NativeThreadingLoweringMixin:
                 return _void_call("py_threading_condition_notify")
             if method == "notify_all":
                 return _void_call("py_threading_condition_notify_all")
-            if method == "__enter__":
-                self.builder.call(
-                    self.runtime["py_threading_condition_acquire"], [recv]
-                )
-                return recv
-            if method == "__exit__":
-                return _void_call("py_threading_condition_release")
         if kind == "Semaphore":
             if method == "acquire" and arg_map is not None:
                 raw = _args_call("py_threading_semaphore_acquire_args", "threading.sem.acquire")
@@ -755,13 +745,6 @@ class NativeThreadingLoweringMixin:
                     "py_threading_semaphore_acquire", "threading.sem.acquire"
                 )
             if method == "release":
-                return _void_call("py_threading_semaphore_release")
-            if method == "__enter__":
-                self.builder.call(
-                    self.runtime["py_threading_semaphore_acquire"], [recv]
-                )
-                return recv
-            if method == "__exit__":
                 return _void_call("py_threading_semaphore_release")
         return None
 

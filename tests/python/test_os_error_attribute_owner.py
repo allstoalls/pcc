@@ -98,7 +98,7 @@ class ErrorMemory(DecodeMemory):
         self.set_calls = []
         self.maps.update(pcc_raise_borrowed_frame_map=-2, pcc_raise_owned_frame_map=1,
                          pcc_exc_state_owned_frame_map=1,
-                         pcc_tempdir_frame_map=24)
+                         pcc_file_open_frame_map=24)
         names = {1: 'Exception', 2: 'ValueError', 3: 'TypeError', 6: 'AttributeError',
                  14: 'OSError', 19: 'MemoryError', 34: 'FileNotFoundError',
                  35: 'FileExistsError', 36: 'PermissionError', 37: 'IsADirectoryError',
@@ -162,7 +162,7 @@ class ErrorMemory(DecodeMemory):
         n['py_obj_getattr'] = dispatch['py_obj_getattr']
         n['py_obj_setattr'] = self.actual_setattr
         td = n.copy()
-        bodies(source / 'pcc/runtime/py/py_tempfile.py', td)
+        bodies(source / 'pcc/runtime/py/py_file_open.py', td)
         self.tempfile = td
         f = self.format_namespace
         f.update(py_os_error_get_field=n['py_os_error_get_field'],
@@ -209,7 +209,7 @@ class ErrorMemory(DecodeMemory):
         filename = self.string('/missing/owned', 0)
         # The actual tempfile caller already owns/pins the filename in its frame.
         self.pin(filename)
-        self.tempfile['_td_os_error'](status, filename)
+        self.tempfile['_fo_os_error'](status, filename)
         self.unpin(filename)
         self.decref(filename)
         return self.pending.fields[0]
@@ -356,7 +356,7 @@ def test_os_error_mutable_fields_preserve_independent_args(field, value):
 
 
 @pytest.mark.parametrize('module', ['py_exc_objects', 'py_format_runtime',
-    'py_obj_ops_dispatch', 'py_obj_stubs', 'py_tempfile', 'py_print_fmt'])
+    'py_obj_ops_dispatch', 'py_obj_stubs', 'py_file_open', 'py_print_fmt'])
 def test_os_error_changed_modules_lower_to_owned_ir(tmp_path, module):
     import re
     from pcc.frontends.python.pipeline import compile_python

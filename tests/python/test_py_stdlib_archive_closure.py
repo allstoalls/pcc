@@ -1,9 +1,8 @@
 """Archive/compression closure for STDLIB-P1-BUILD-TOOL-CLOSURE.
 
-The host-side cases compare the pure archive parsers with CPython.  Native
-codec calls are exercised by the compiled no-libpython differential because
-their production implementation intentionally crosses pcc.unsafe rather than
-calling a host extension module while interpreted.
+A native program reads the archives that CPython wrote. The programs
+tests/fixtures/native/{tarfile,zipfile,zipapp}_module.py cover the modules'
+whole surface.
 """
 from __future__ import annotations
 
@@ -22,9 +21,6 @@ import zipfile as host_zipfile
 import pytest
 
 from pcc.stdlib import binascii as port_binascii
-from pcc.stdlib import tarfile as port_tarfile
-from pcc.stdlib import zipfile as port_zipfile
-from pcc.stdlib import zlib as port_zlib
 
 
 @pytest.fixture
@@ -103,124 +99,12 @@ def archive_samples(tmp_path):
     return zip_path, tar_paths, compression_paths, payload, long_name
 
 
-def test_zipfile_read_surface_matches_cpython(archive_samples):
-    zip_path, _tar_paths, _compression_paths, _payload, _long_name = archive_samples
-    with port_zipfile.ZipFile(zip_path) as port_archive:
-        with host_zipfile.ZipFile(zip_path) as host_archive:
-            assert port_archive.namelist() == host_archive.namelist()
-            port_infos = port_archive.infolist()
-            host_infos = host_archive.infolist()
-            assert [info.filename for info in port_infos] == [
-                info.filename for info in host_infos
-            ]
-            assert [info.compress_type for info in port_infos] == [
-                info.compress_type for info in host_infos
-            ]
-            assert [info.file_size for info in port_infos] == [
-                info.file_size for info in host_infos
-            ]
-            assert port_archive.comment == host_archive.comment
-            for name in host_archive.namelist():
-                assert port_archive.read(name) == host_archive.read(name)
-            assert port_archive.testzip() == host_archive.testzip()
-
-
-@pytest.mark.parametrize("suffix", ["tar", "tar.gz", "tar.bz2", "tar.xz"])
-def test_tarfile_read_surface_matches_cpython(archive_samples, suffix):
-    _zip_path, tar_paths, _compression_paths, _payload, long_name = archive_samples
-    path = tar_paths[suffix]
-    with port_tarfile.open(path) as port_archive:
-        with host_tarfile.open(path) as host_archive:
-            assert port_archive.getnames() == host_archive.getnames()
-            assert [member.isfile() for member in port_archive] == [
-                member.isfile() for member in host_archive
-            ]
-            for name in ("root/plain.txt", long_name):
-                port_member = port_archive.getmember(name)
-                host_member = host_archive.getmember(name)
-                assert port_member.size == host_member.size
-                assert port_member.mode == host_member.mode
-                assert port_archive.extractfile(port_member).read() == (
-                    host_archive.extractfile(host_member).read()
-                )
-
-
-def test_archive_safe_content_extraction(archive_samples, tmp_path):
-    zip_path, tar_paths, _compression_paths, _payload, _long_name = archive_samples
-    zip_target = tmp_path / "zip-out"
-    with port_zipfile.ZipFile(zip_path) as archive:
-        archive.extractall(zip_target)
-    assert (zip_target / "root" / "stored.txt").read_bytes() == b"stored payload"
-
-    tar_target = tmp_path / "tar-out"
-    with port_tarfile.open(tar_paths["tar"]) as archive:
-        for member in archive.getmembers():
-            archive.extract(member, tar_target, set_attrs=False, filter="data")
-    assert (tar_target / "root" / "plain.txt").read_bytes() == b"plain tar payload"
-
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    zip_guard = tmp_path / "zip-guard"
-    zip_guard.mkdir()
-    os.symlink(outside, zip_guard / "redirect")
-    with pytest.raises(port_zipfile.BadZipFile, match="resolves outside"):
-        port_zipfile._safe_target(zip_guard, "redirect/escape.txt")
-
-    tar_guard = tmp_path / "tar-guard"
-    tar_guard.mkdir()
-    os.symlink(outside, tar_guard / "redirect")
-    with pytest.raises(port_tarfile.ExtractError, match="resolves outside"):
-        port_tarfile._safe_target(tar_guard, "redirect/escape.txt")
-
-    # Opening a broken link for writing would create the file it names.
-    for guard in (zip_guard, tar_guard):
-        os.symlink(tmp_path / "not-there", guard / "broken")
-    for name in ("broken", "broken/escape.txt"):
-        with pytest.raises(port_zipfile.BadZipFile, match="broken symbolic link"):
-            port_zipfile._safe_target(zip_guard, name)
-        with pytest.raises(port_tarfile.ExtractError, match="broken symbolic link"):
-            port_tarfile._safe_target(tar_guard, name)
-
-
-def test_zipfile_rejects_local_central_name_disagreement(archive_samples, tmp_path):
-    zip_path, _tar_paths, _compression_paths, _payload, _long_name = archive_samples
-    damaged = bytearray(zip_path.read_bytes())
-    assert damaged[:4] == b"PK\x03\x04"
-    damaged[30] = ord("X")
-    damaged_path = tmp_path / "name-mismatch.zip"
-    damaged_path.write_bytes(damaged)
-
-    with port_zipfile.ZipFile(damaged_path) as archive:
-        with pytest.raises(port_zipfile.BadZipFile, match="names disagree"):
-            archive.read("root/stored.txt")
-    with host_zipfile.ZipFile(damaged_path) as archive:
-        with pytest.raises(host_zipfile.BadZipFile):
-            archive.read("root/stored.txt")
-
-
 @pytest.mark.parametrize("seed", [0, -1, 1 << 32, (1 << 80) + 17])
 def test_archive_crc32_seed_matches_cpython(seed):
     payload = b"archive crc seed"
     assert port_binascii.crc32(payload, seed) == host_binascii.crc32(
         payload, seed
     )
-
-
-def test_archive_unsafe_and_unowned_boundaries_fail_closed(tmp_path):
-    with pytest.raises(port_zipfile.BadZipFile, match="parent traversal"):
-        port_zipfile._safe_target(tmp_path, "../escape")
-    unsafe_member = port_tarfile.TarInfo("../escape")
-    with pytest.raises(port_tarfile.ExtractError, match="parent traversal"):
-        port_tarfile.data_filter(unsafe_member, tmp_path)
-
-    with pytest.raises(NotImplementedError, match="creation"):
-        port_tarfile.open(tmp_path / "new.tar", "w")
-    with pytest.raises(NotImplementedError, match="decode error modes"):
-        port_tarfile.open(
-            tmp_path / "missing.tar", errors="surrogateescape"
-        )
-    with pytest.raises(ValueError, match="bufsize must be positive"):
-        port_zlib.decompress(b"", bufsize=0)
 
 
 @pytest.mark.parametrize(
@@ -231,7 +115,7 @@ def test_archive_ports_are_selected_by_recursive_stdlib_registry(module_name):
 
     source = pipeline._locate_native_stdlib_module_source(module_name)
     assert source is not None
-    assert Path(source).as_posix().endswith("/pcc/stdlib/" + module_name + ".py")
+    assert Path(source).as_posix().endswith(("/pcc/stdlib/" + module_name + ".py", "/pcc/stdlib/" + module_name + "/__init__.py"))
     assert module_name not in pipeline._NATIVE_BUILTIN_IMPORTS
 
 

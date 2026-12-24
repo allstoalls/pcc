@@ -248,6 +248,9 @@ def _initial_config_vars():
         "installed_platbase": base_prefix,
         "projectbase": prefix + "/bin",
         "userbase": _runtime_userbase(),
+        # Where zoneinfo looks for the system's time zones.
+        "TZPATH": "" if sys.platform == "win32" else (
+            "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo"),
         "platlibdir": "lib",
         "abiflags": "",
         "ABIFLAGS": "",
@@ -383,47 +386,100 @@ def get_config_h_filename():
     )
 
 
+# Keys for get_config_var() that are never converted to Python integers.
+_ALWAYS_STR = {"IPHONEOS_DEPLOYMENT_TARGET", "MACOSX_DEPLOYMENT_TARGET"}
+
+
+def _is_config_name(name):
+    if not name.startswith("_Py_") and not "A" <= name[:1] <= "Z":
+        return False
+    return len(name) > 1 and name.isascii() and name.replace("_", "a").isalnum()
+
+
 def parse_config_h(fp, vars=None):
-    raise NotImplementedError(
-        "parse_config_h requires an explicitly owned CPython pyconfig.h input"
+    """Parse a config.h-style file.
+
+    A dictionary containing name/value pairs is returned.  If an
+    optional dictionary is passed in as the second argument, it is
+    used instead of a new dictionary.
+    """
+    # CPython's patterns are applied by hand, so that the module does not link re.
+    if vars is None:
+        vars = {}
+    while True:
+        line = fp.readline()
+        if not line:
+            break
+        if not line.endswith("\n"):
+            continue
+        if line.startswith("#define "):
+            name, space, value = line[8:-1].partition(" ")
+            if not space or not _is_config_name(name):
+                continue
+            if len(value) > 1 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            if name not in _ALWAYS_STR:
+                try:
+                    value = int(value)
+                except ValueError:
+                    pass
+            vars[name] = value
+        elif line.startswith("/* #undef "):
+            name, end, _rest = line[10:].partition(" */\n")
+            if end and _is_config_name(name):
+                vars[name] = 0
+    return vars
+
+
+def _find_makefile_variable(text, opening, closing):
+    start = text.find(opening)
+    while start >= 0:
+        end = text.find(closing, start)
+        name = text[start + 2:end]
+        if end > 0 and name.isascii() and name[:1].isalpha() and name.replace("_", "a").isalnum():
+            return start, end + 1, name
+        start = text.find(opening, start + 1)
+    return None
+
+
+def expand_makefile_vars(s, vars):
+    """Expand Makefile-style variables -- "${foo}" or "$(foo)" -- in
+    'string' according to 'vars' (a dictionary mapping variable names to
+    values).  Variables not present in 'vars' are silently expanded to the
+    empty string.  The variable values in 'vars' should not contain further
+    variable expansions; if 'vars' is the output of 'parse_makefile()',
+    you're fine.  Returns a variable-expanded version of 's'.
+    """
+    import warnings
+    warnings.warn(
+        'sysconfig.expand_makefile_vars is deprecated and will be removed in '
+        'Python 3.16. Use sysconfig.get_paths(vars=...) instead.',
+        DeprecationWarning,
+        stacklevel=2,
     )
+    while True:
+        found = _find_makefile_variable(s, "$(", ")") or _find_makefile_variable(s, "${", "}")
+        if found is None:
+            return s
+        start, end, name = found
+        s = s[:start] + vars.get(name) + s[end:]
 
 
-def parse_makefile(filename, vars=None, keep_unresolved=True):
-    raise NotImplementedError(
-        "parse_makefile requires an explicitly owned CPython Makefile input"
-    )
-
-
-def expand_makefile_vars(value, vars):
-    raise NotImplementedError(
-        "Makefile variable expansion requires explicitly owned Makefile metadata"
-    )
-
-
-def is_python_build(check_home=None):
-    if check_home is not None:
-        raise NotImplementedError(
-            "source-tree probing is not part of the pcc-native target"
-        )
+def is_python_build():
+    """A pcc program never runs from CPython's source tree."""
     return False
 
 
 __all__ = [
-    "get_config_h_filename",
-    "get_config_var",
-    "get_config_vars",
-    "get_default_scheme",
-    "get_makefile_filename",
-    "get_path",
-    "get_path_names",
-    "get_paths",
-    "get_platform",
-    "get_preferred_scheme",
-    "get_python_version",
-    "get_scheme_names",
-    "expand_makefile_vars",
-    "is_python_build",
-    "parse_config_h",
-    "parse_makefile",
+    'get_config_h_filename',
+    'get_config_var',
+    'get_config_vars',
+    'get_makefile_filename',
+    'get_path',
+    'get_path_names',
+    'get_paths',
+    'get_platform',
+    'get_python_version',
+    'get_scheme_names',
+    'parse_config_h',
 ]

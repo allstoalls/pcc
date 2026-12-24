@@ -285,17 +285,7 @@ class ListMethodLoweringMixin:
                 return self._emit_list_sort_with_key_lifetime(
                     recv, sort_key_spec, sort_key_expr, sort_reverse_const,
                 )
-            working = self._begin_list_sort_transaction(recv, sort_reverse_const)
-            sorted_list = self.builder.call(
-                self.runtime["py_obj_sorted"],
-                [working],
-                name=self._fresh("dyn.list.sort.sorted"),
-            )
-            self._restore_list_sort_on_error(recv, working, sorted_list)
-            self._gc_release(working)
-            return self._finish_list_sort_transaction(
-                recv, sorted_list, sort_reverse_const
-            )
+            return self._emit_runtime_list_sort(recv, sort_reverse_const, expr.span)
 
         if name == "append":
             if len(expr.args) != 1:
@@ -988,39 +978,32 @@ class ListMethodLoweringMixin:
             elem_hint = self.env_list_elem_class_hint.get(expr.func.obj.ident)
         if elem_hint is not None:
             info = self._resolve_method_mro(elem_hint, "__lt__")
-            if info is None or not info.valueclass:
-                # An ordinary class's __lt__ runs arbitrary code, including
-                # a collection that moves objects: compare by rich
-                # comparison over the runtime's leased slots, as sorted()
-                # does. Valueclass boxes keep the direct __lt__ lane below.
-                self.builder.call(
-                    self.runtime["py_list_sort_keyed"],
-                    [recv, ir.Constant(_CSTR, None),
-                     ir.Constant(_I64, 1 if sort_reverse_const else 0)],
-                    name=self._fresh("list.sort.objects"),
+            if info is not None and info.valueclass:
+                # Valueclass boxes keep the direct __lt__ lane.
+                working = self._begin_list_sort_transaction(recv, sort_reverse_const)
+                self._emit_list_sort_with_dunder_lt(
+                    working,
+                    elem_hint,
+                    list_ty.elem,
                 )
-                self._emit_post_call_err_check(expr.span)
-                return self._emit_none_literal()
-        working = self._begin_list_sort_transaction(recv, sort_reverse_const)
-        if elem_hint is not None:
-            self._emit_list_sort_with_dunder_lt(
-                working,
-                elem_hint,
-                list_ty.elem,
-            )
-            return self._finish_list_sort_transaction(
-                recv, working, sort_reverse_const
-            )
-        sorted_list = self.builder.call(
-            self.runtime["py_obj_sorted"],
-            [working],
-            name=self._fresh("list.sort.sorted"),
+                return self._finish_list_sort_transaction(
+                    recv, working, sort_reverse_const
+                )
+        return self._emit_runtime_list_sort(recv, sort_reverse_const, expr.span)
+
+    def _emit_runtime_list_sort(self, recv, reverse, span):
+        """``recv.sort(reverse=reverse)`` in the runtime, as sorted() does it.
+
+        An item's ``__lt__`` may run arbitrary code: the runtime compares over
+        its own leased slots, and on an error the receiver keeps every item.
+        """
+        self.builder.call(
+            self.runtime["py_list_sort_keyed"],
+            [recv, ir.Constant(_CSTR, None), ir.Constant(_I64, 1 if reverse else 0)],
+            name=self._fresh("list.sort.items"),
         )
-        self._restore_list_sort_on_error(recv, working, sorted_list)
-        self._gc_release(working)
-        return self._finish_list_sort_transaction(
-            recv, sorted_list, sort_reverse_const
-        )
+        self._emit_post_call_err_check(span)
+        return self._emit_none_literal()
 
     def _maybe_emit_list_method(
         self,
@@ -1388,10 +1371,10 @@ class ListMethodLoweringMixin:
                 self._emit_post_call_err_check(None)
                 result = self._emit_none_literal()
             else:
-                working = self._begin_list_sort_transaction(recv, reverse)
+                working = self._begin_list_sort_transaction(recv)
                 failed = self._list_sort_failure_block(recv, working)
-                self._emit_list_sort_by_key(working, key_spec, failed)
-                result = self._finish_list_sort_transaction(recv, working, reverse)
+                self._emit_list_sort_by_key(working, key_spec, failed, reverse)
+                result = self._finish_list_sort_transaction(recv, working, False)
         finally:
             # Retire the callback after publishing the sorted receiver: its
             # captures can have finalizers which observe that receiver.
@@ -1414,32 +1397,6 @@ class ListMethodLoweringMixin:
             # (_finish_list_sort_transaction reverses the result).
             self.builder.call(self.runtime["py_list_reverse"], [working])
         return working
-
-    def _restore_list_sort_on_error(
-        self,
-        recv: ir.Value,
-        working: ir.Value,
-        ordered: ir.Value,
-    ) -> None:
-        """Propagate a comparison error from the runtime sort.
-
-        The sort answers NULL when an item comparison raised (unorderable
-        items, or an exception from ``__lt__``). As in CPython, the receiver
-        then holds every original item, without any added during the sort.
-        Clear and extend ignore the pending exception, unlike set_slice.
-        """
-        failed_bb = self._list_sort_failure_block(recv, working)
-        sorted_bb = self.current_function.append_basic_block(
-            name=self._fresh("list.sort.sorted"),
-        )
-        failed = self.builder.icmp_unsigned(
-            "==",
-            ordered,
-            ir.Constant(ordered.type, None),
-            name=self._fresh("list.sort.failed.i1"),
-        )
-        self.builder.cbranch(failed, failed_bb, sorted_bb)
-        self.builder.position_at_end(sorted_bb)
 
     def _list_sort_failure_block(self, recv: ir.Value, working: ir.Value):
         """A block that gives ``recv`` its items back and leaves the sort."""
@@ -1933,36 +1890,23 @@ class ListMethodLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_list_sort_by_key(self, recv, key_spec, failed):
-        """Sort ``recv`` by ``key_spec`` in ``O(n log n)`` comparisons.
+    def _emit_list_sort_by_key(self, recv, key_spec, failed, reverse):
+        """Sort the private list ``recv`` by ``key_spec``.
 
         Control leaves through ``failed`` when a key or a comparison raises.
 
-        Emits a Schwartzian transform: build ``(key(elem), index, elem)``
-        tuples, hand them to ``py_obj_sorted`` — the runtime's bottom-up stable
-        merge sort — and write the third field back. Tuple comparison is
-        lexicographic, so ordering is by key with the original index breaking
-        ties, which is exactly the stable order the insertion-sort path below
-        produced.
-
-        This replaces that insertion sort on the hot path.  Insertion sort costs
-        ``n**2 / 2`` comparisons and evaluates the key TWICE per comparison, so
-        a 354-element sort ran ~124000 key calls; stack-map planning does 12186
-        such sorts for one oversized module, i.e. ~1.5 billion key calls.  The
-        transform needs ``n`` key calls plus ~``n log n`` tuple comparisons.
-        Measured under pcc1 on that shape: **13787 ms -> 260 ms**, identical
-        output.  (The runtime's keyless `py_obj_sorted` had the same fix applied
-        for the same reason; see its comment about insertion sort dominating
-        codegen-worker profiles.)
+        Evaluates each item's key once, in order, into a parallel list, and
+        has the runtime rearrange the items by it. That sort compares keys
+        with ``<`` alone and keeps the items of equal keys in their order,
+        for reverse=True too, as CPython's does.
         """
         fn = self.current_function
         n_val = self.builder.call(
             self.runtime["py_list_len"], [recv], name=self._fresh("sortkey.n")
         )
-        pairs = self.builder.call(
-            self.runtime["py_list_new"], [n_val], name=self._fresh("sortkey.pairs")
+        keys = self.builder.call(
+            self.runtime["py_list_new"], [n_val], name=self._fresh("sortkey.keys")
         )
-        # ---- build pass: pairs[i] = (key(recv[i]), i, recv[i])
         bi_slot = self._alloca_in_entry(_I64, name="sortkey.bi.addr")
         self.builder.store(ir.Constant(_I64, 0), bi_slot)
         bcond = fn.append_basic_block(name=self._fresh("sortkey.bcond"))
@@ -1985,41 +1929,16 @@ class ListMethodLoweringMixin:
         )
         outer_error = self._current_try_err_block()
         self._try_err_block = self._make_cpy_operand_cleanup_block(
-            (), (), failed, "sortkey.error", ((elem, True), (pairs, True)),
+            (), (), failed, "sortkey.error", ((elem, True), (keys, True)),
         )
         try:
             key_val = self._emit_key_of(elem, key_spec)
         finally:
             self._try_err_block = outer_error
-        idx_obj = self.builder.call(
-            self.runtime["py_int_from_i64"],
-            [bi_cur],
-            name=self._fresh("sortkey.idx"),
-        )
-        triple = self.builder.call(
-            self.runtime["py_tuple_new"],
-            [ir.Constant(_I64, 3)],
-            name=self._fresh("sortkey.triple"),
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [triple, ir.Constant(_I64, 0), key_val],
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [triple, ir.Constant(_I64, 1), idx_obj],
-        )
-        self.builder.call(
-            self.runtime["py_tuple_set_item"],
-            [triple, ir.Constant(_I64, 2), elem],
-        )
-        # append, not set: py_list_new(n) makes a length-0 list with capacity n,
-        # so an indexed store would be out of range and silently drop every
-        # element.  py_list_append and py_tuple_set_item both take their own
-        # reference, so the four locals built here are all released.
-        self.builder.call(self.runtime["py_list_append"], [pairs, triple])
-        self._gc_release(triple)
-        self._gc_release(idx_obj)
+        # append, not set: py_list_new(n) makes a length-0 list with capacity
+        # n, so an indexed store would be out of range and drop every key.
+        # The append takes its own reference.
+        self.builder.call(self.runtime["py_list_append"], [keys, key_val])
         self._gc_release(key_val)
         self._gc_release(elem)
         self.builder.store(
@@ -2028,54 +1947,19 @@ class ListMethodLoweringMixin:
         )
         self.builder.branch(bcond)
         self.builder.position_at_end(bdone)
-        ordered = self.builder.call(
-            self.runtime["py_obj_sorted"], [pairs], name=self._fresh("sortkey.ordered")
+        status = self.builder.call(
+            self.runtime["py_list_sort_by_keys"],
+            [recv, keys, ir.Constant(_I64, 1 if reverse else 0)],
+            name=self._fresh("sortkey.status"),
         )
-        self._gc_release(pairs)
-        # NULL: comparing two keys raised.
+        self._gc_release(keys)
+        # Nonzero: comparing two keys raised.
         ordered_bb = fn.append_basic_block(name=self._fresh("sortkey.sorted"))
         self.builder.cbranch(
-            self.builder.icmp_unsigned(
-                "==", ordered, ir.Constant(ordered.type, None),
-                name=self._fresh("sortkey.failed"),
+            self.builder.icmp_signed(
+                "!=", status, ir.Constant(_I64, 0), name=self._fresh("sortkey.failed"),
             ),
             failed,
             ordered_bb,
         )
         self.builder.position_at_end(ordered_bb)
-        # ---- write-back pass: recv[i] = ordered[i][2]
-        wi_slot = self._alloca_in_entry(_I64, name="sortkey.wi.addr")
-        self.builder.store(ir.Constant(_I64, 0), wi_slot)
-        wcond = fn.append_basic_block(name=self._fresh("sortkey.wcond"))
-        wbody = fn.append_basic_block(name=self._fresh("sortkey.wbody"))
-        wdone = fn.append_basic_block(name=self._fresh("sortkey.wdone"))
-        self.builder.branch(wcond)
-        self.builder.position_at_end(wcond)
-        wi = self.builder.load(wi_slot, name=self._fresh("sortkey.wi"))
-        self.builder.cbranch(
-            self.builder.icmp_signed("<", wi, n_val, name=self._fresh("sortkey.wcmp")),
-            wbody,
-            wdone,
-        )
-        self.builder.position_at_end(wbody)
-        wi_cur = self.builder.load(wi_slot, name=self._fresh("sortkey.wi.cur"))
-        got = self.builder.call(
-            self.runtime["py_list_get"],
-            [ordered, wi_cur],
-            name=self._fresh("sortkey.got"),
-        )
-        elem_back = self.builder.call(
-            self.runtime["py_tuple_get_known"],
-            [got, ir.Constant(_I64, 2)],
-            name=self._fresh("sortkey.back"),
-        )
-        self.builder.call(self.runtime["py_list_set"], [recv, wi_cur, elem_back])
-        self._gc_release(elem_back)
-        self._gc_release(got)
-        self.builder.store(
-            self.builder.add(wi_cur, ir.Constant(_I64, 1), name=self._fresh("sortkey.wnext")),
-            wi_slot,
-        )
-        self.builder.branch(wcond)
-        self.builder.position_at_end(wdone)
-        self._gc_release(ordered)

@@ -82,7 +82,7 @@ def export_closure_bytes(exports_path, module_names):
     try:
         with open(exports_path, "r", encoding="utf-8") as stream:
             text = stream.read()
-        _metadata, _preloads, payloads, _order = _indexed_native_export_rows(text)
+        _metadata, payloads, _order = _indexed_native_export_rows(text)
         dependencies = _indexed_native_export_metadata(_metadata, "P")
     except (OSError, ValueError):
         return None

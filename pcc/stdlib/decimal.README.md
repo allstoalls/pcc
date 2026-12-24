@@ -34,3 +34,6 @@ Differences from CPython's C module that a program can see:
 
 `tests/python/test_native_decimal_module.py` compares a native program with
 CPython: conversions, errors, contexts, formats and random operations.
+The oracle requires CPython's C-accelerated module at the pinned release.
+If the host build lacks it, set `PCC_DECIMAL_ORACLE_PYTHON` to an absolute
+path to a same-platform, same-architecture accelerated CPython executable.

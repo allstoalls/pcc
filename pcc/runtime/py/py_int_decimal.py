@@ -12,6 +12,7 @@ from pcc.unsafe import (
     load_i8,
     load_i32,
     load_i64,
+    logical_shift_left_i64,
     malloc,
     memmove,
     null,
@@ -22,6 +23,8 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     strlen,
+    unsigned_div_i64,
+    wrapping_mul_i64,
 )
 
 
@@ -115,13 +118,17 @@ def _bigint_copy(a):
 
 def _divmod_small_inplace(a, divisor: int) -> int:
     rem: int = 0
-    i: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET) - 1
-    while i >= 0:
-        cur: int = rem * 4294967296 + _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        _store_u32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4, cur // divisor)
-        rem = cur % divisor
-        i = i - 1
-    _normalize(a)
+    ndigits: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
+    offset: int = PYINTOBJECT_DIGITS_OFFSET + (ndigits - 1) * 4
+    while offset >= PYINTOBJECT_DIGITS_OFFSET:
+        cur: int = logical_shift_left_i64(rem, 32) | (load_i32(a, offset) & 4294967295)
+        digit: int = unsigned_div_i64(cur, divisor)
+        store_i32(a, offset, digit)
+        rem = cur - wrapping_mul_i64(digit, divisor)
+        offset = offset - 4
+    # A divisor above 2**29 can clear at most the top limb.
+    if ndigits > 0 and load_i32(a, PYINTOBJECT_DIGITS_OFFSET + (ndigits - 1) * 4) == 0:
+        store_i32(a, PYINTOBJECT_NDIGITS_OFFSET, ndigits - 1)
     return rem
 
 
@@ -169,13 +176,15 @@ def py_bigint_to_cstr(b):
                 pos = _write_digit(buf, pos, 0)
             else:
                 while rem > 0:
-                    pos = _write_digit(buf, pos, rem % 10)
-                    rem = rem // 10
+                    tens: int = unsigned_div_i64(rem, 10)
+                    pos = _write_digit(buf, pos, rem - tens * 10)
+                    rem = tens
         else:
             k: int = 0
             while k < 9:
-                pos = _write_digit(buf, pos, rem % 10)
-                rem = rem // 10
+                tens = unsigned_div_i64(rem, 10)
+                pos = _write_digit(buf, pos, rem - tens * 10)
+                rem = tens
                 k = k + 1
     free(tmp)
 
@@ -194,8 +203,8 @@ def py_bigint_to_cstr(b):
 @c_abi_export("py_bigint_to_base_cstr")
 def py_bigint_to_base_cstr(b, base: int, prefix_ch: int):
     # Full base-{2,8,16} string for a bignum: "[-]0<prefix_ch><digits>"
-    # (lowercase a-f): repeated divmod by the small base, one digit per
-    # iteration.
+    # (lowercase a-f): each digit is the next 1, 3 or 4 bits of the
+    # magnitude, the lowest first (b is nonzero here).
     neg: int = 0
     if load_i32(b, PYINTOBJECT_SIGN_OFFSET) < 0:
         neg = 1
@@ -204,24 +213,29 @@ def py_bigint_to_base_cstr(b, base: int, prefix_ch: int):
     buf = malloc(bufsz)
     if ptr_is_null(buf):
         return buf
-    tmp = _bigint_copy(b)
-    if ptr_is_null(tmp):
-        free(buf)
-        return null()
-    store_i32(tmp, PYINTOBJECT_SIGN_OFFSET, 1)           # work on the magnitude (b is nonzero here)
+    width: int = 1
+    if base == 16:
+        width = 4
+    elif base == 8:
+        width = 3
     pos: int = bufsz - 1
     store_i8(buf, pos, 0)           # NUL
-    done: int = 0
-    while done == 0:
-        rem: int = _divmod_small_inplace(tmp, base)
+    pending: int = 0                # bits not written yet, fewer than 35
+    held: int = 0
+    i: int = 0
+    while i < ndigits or pending != 0:
+        if held < width and i < ndigits:
+            pending = pending | logical_shift_left_i64(_load_u32(b, PYINTOBJECT_DIGITS_OFFSET + i * 4), held)
+            held = held + 32
+            i = i + 1
+        rem: int = pending & (base - 1)
+        pending = pending >> width
+        held = held - width
         pos = pos - 1
         ch: int = 48 + rem          # '0' + rem
         if rem >= 10:
             ch = 97 + rem - 10      # 'a' + (rem - 10)
         store_i8(buf, pos, ch)
-        if load_i32(tmp, PYINTOBJECT_NDIGITS_OFFSET) == 0:
-            done = 1
-    free(tmp)
     pos = pos - 1
     store_i8(buf, pos, prefix_ch)
     pos = pos - 1

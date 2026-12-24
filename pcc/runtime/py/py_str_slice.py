@@ -29,6 +29,8 @@ from pcc.unsafe import (
 
 pcc_str_ascii_char = extern("pcc_str_ascii_char", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_len = extern("py_str_len", (c_ptr,), c_int64)
+py_str_byte_offset = extern("py_str_byte_offset", (c_ptr, c_int64), c_int64)
 py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
@@ -49,47 +51,6 @@ def _str_alloc(byte_len: int):
     store_i64(s, PYSTROBJECT_HASH_OFFSET, -1)
     store_i8(s, PYSTROBJECT_DATA_OFFSET + byte_len, 0)
     return s
-
-
-def _utf8_codepoint_count(data, byte_len: int) -> int:
-    count: int = 0
-    i: int = 0
-    while i < byte_len:
-        b: int = load_i8(data, i) & 255
-        if (b & 192) != 128:
-            count = count + 1
-        i = i + 1
-    return count
-
-
-def _str_cp_len(s) -> int:
-    cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    if cp < 0:
-        cp = _utf8_codepoint_count(ptr_add(s, PYSTROBJECT_DATA_OFFSET), load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET))
-        store_i64(s, PYSTROBJECT_CP_LEN_OFFSET, cp)
-    return cp
-
-
-def _utf8_byte_offset_for_codepoint(s, cp_idx: int) -> int:
-    if cp_idx <= 0:
-        return 0
-    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    cached_cp_len: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
-    if cached_cp_len == byte_len:
-        if cp_idx >= byte_len:
-            return byte_len
-        return cp_idx
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    seen: int = 0
-    i: int = 0
-    while i < byte_len:
-        b: int = load_i8(data, i) & 255
-        if (b & 192) != 128:
-            if seen == cp_idx:
-                return i
-            seen = seen + 1
-        i = i + 1
-    return byte_len
 
 
 def _utf8_codepoint_byte_len(s, byte_off: int) -> int:
@@ -150,7 +111,7 @@ def py_str_slice(s, lo, hi, step):
     if _type_of(s) != PY_TYPE_STR:
         # A subclass instance slices through its class's __getitem__.
         return py_obj_slice(s, lo, hi, step)
-    cp_len: int = _str_cp_len(s)
+    cp_len: int = py_str_len(s)
     step_v: int = 1
     if _is_none_or_null(step) == 0:
         step_v = py_method_bound_i64(step, 1)
@@ -177,8 +138,8 @@ def py_str_slice(s, lo, hi, step):
             return py_str_new(null(), 0)
 
         if step_v == 1:
-            bo_lo: int = _utf8_byte_offset_for_codepoint(s, lo_v)
-            bo_hi: int = _utf8_byte_offset_for_codepoint(s, hi_v)
+            bo_lo: int = py_str_byte_offset(s, lo_v)
+            bo_hi: int = py_str_byte_offset(s, hi_v)
             if bo_hi - bo_lo == 1:
                 c: int = load_i8(s, PYSTROBJECT_DATA_OFFSET + bo_lo) & 0xFF
                 if c < 128:
@@ -186,10 +147,13 @@ def py_str_slice(s, lo, hi, step):
                     cached = pcc_str_ascii_char(c)
                     if ptr_is_null(cached) == 0:
                         return cached
-            return _str_from_range(ptr_add(ptr_add(s, PYSTROBJECT_DATA_OFFSET), bo_lo), bo_hi - bo_lo)
+            part = _str_from_range(ptr_add(ptr_add(s, PYSTROBJECT_DATA_OFFSET), bo_lo), bo_hi - bo_lo)
+            if ptr_is_null(part) == 0:
+                store_i64(part, PYSTROBJECT_CP_LEN_OFFSET, hi_v - lo_v)
+            return part
 
-        bo_lo2: int = _utf8_byte_offset_for_codepoint(s, lo_v)
-        bo_hi2: int = _utf8_byte_offset_for_codepoint(s, hi_v)
+        bo_lo2: int = py_str_byte_offset(s, lo_v)
+        bo_hi2: int = py_str_byte_offset(s, hi_v)
         cap: int = bo_hi2 - bo_lo2
         out = _str_alloc(cap)
         if ptr_is_null(out) != 0:

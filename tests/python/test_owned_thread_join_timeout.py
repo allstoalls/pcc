@@ -62,7 +62,9 @@ def test_thread_join_provider_forwards_timeout_to_runtime(tmp_path):
         return set(re.findall(r"\bcall [^\n]*?@([\w.]+)\(", body[1]))
 
     assert "py_threading_thread_join_args" in calls("user__thread__ThreadHandle_join")
-    assert "strict.nolib.stub:" not in text
+    # The warnings module keeps functions whose imports this program leaves out.
+    stubs = re.findall(r"^define [^\n]+@(\w+)\([^\n]*\nstrict\.nolib\.stub:", text, re.MULTILINE)
+    assert [name for name in stubs if name.startswith(("user_threading_", "user__thread_"))] == []
 
 
 @pytest.mark.integration

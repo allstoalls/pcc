@@ -11,6 +11,7 @@ import os
 import sys
 from typing import Optional
 
+from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     annotate_descendant_class_facts,
@@ -43,6 +44,8 @@ from pcc.frontends.python.pipeline_exports import (
     module_value_binding_names,
     protocol_class_names,
     runtime_base_flags,
+    class_is_joined_at_run_time,
+    joins_classes_at_run_time,
 )
 from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
@@ -56,6 +59,15 @@ from pcc.frontends.python.pipeline_closed_world import (
 from pcc.frontends.python.pipeline_exports import annotation_module_bindings, _qualify_export_annotation_refs
 from pcc.frontends.python.pipeline_libpython import ast_field_value as _py_ast_field_value
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_counter as _profile_counter, profile_end as _profile_end
+
+
+def _module_field_stores(module, collected: list):
+    """The module's attribute stores, collected at the first field that asks."""
+    if not collected:
+        from pcc.frontends.python.field_stores import FieldStores
+
+        collected.append(FieldStores(module))
+    return collected[0]
 
 
 def build_closed_world_context(
@@ -81,7 +93,8 @@ def build_closed_world_context(
     ``global_writes_out``, when given, receives ``writes`` and
     ``assignable`` (see ``_closed_world_publish_assigned_globals``)
     and ``definitions`` (see ``replaced_definitions``) for a caller that
-    joins them with other modules' exports. Such a caller also passes the
+    joins them with other modules' exports, and as ``star_sources`` the
+    modules whose sources the star imports read. Such a caller also passes the
     source path of every module of the program as ``program_sources`` and
     the definitions that other modules assign as ``replaced_names``.
     """
@@ -165,7 +178,7 @@ def build_closed_world_context(
     from pcc.frontends.python.py_lift import lift_module as _lift_module
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
-    from pcc.frontends.python.star_import_names import StarImportNames
+    from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
 
     _profile_end(profile, "build_closed_world_context_import_py_lift", import_t)
     source_paths = {}
@@ -225,15 +238,19 @@ def build_closed_world_context(
                 + str(ex)
             )
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
-        raw_writes, changes_class = _closed_world_raw_module_attribute_writes(
+        raw_writes, needs_bodies = _closed_world_raw_module_attribute_writes(
             raw_mod, mod_name, os.path.basename(src) == "__init__.py",
         )
         module_attribute_writes.extend(raw_writes)
-        # A method outside __init__ may tie two layouts together. Every
-        # worker must export the same fields as the defining module.
-        full_lift = lift_index_set is None or module_index in lift_index_set or changes_class
+        # A method outside __init__ may tie two layouts together or store
+        # another type in a field. Every worker must export the same fields
+        # as the defining module.
+        full_lift = lift_index_set is None or module_index in lift_index_set or needs_bodies
         star_names = star_imports.names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
         outside = outside_names.get(mod_name, ())
+        if star_names and converts_constants(raw_mod):
+            constants = star_imports.assigned_names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
+            outside = sorted(constants.union(outside))
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -252,7 +269,7 @@ def build_closed_world_context(
         raw_mod = None
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
-        module_definitions[mod_name] = defined_names(ast_mod)
+        module_definitions[mod_name] = defined_names(ast_mod, star_names)
         exports = {}
         module_annotated_globals = set()
         known_scalar_names = {}
@@ -262,8 +279,9 @@ def build_closed_world_context(
         top_level_class_names = set()
         top_level_valueclass_names = set()
         ast_body = _py_ast_field_value(ast_mod, "body", ())
+        field_stores: list = []
         reassignment_fields = {}
-        if changes_class:
+        if needs_bodies:
             from pcc.frontends.python.pipeline_exports import class_reassignment_fields
 
             reassignment_fields = class_reassignment_fields(ast_body)
@@ -286,6 +304,7 @@ def build_closed_world_context(
         import_origins = module_import_origins(ast_body)
         rebound_names = module_value_names | top_level_class_names
         module_protocol_names = protocol_class_names(ast_mod)
+        run_time_joins = not raw_pointer_source and joins_classes_at_run_time(source)
 
         def decorator_root_name(expr):
             if _closed_world_is_node(expr, _Call):
@@ -938,6 +957,10 @@ def build_closed_world_context(
                                 "annotation": field_ann,
                                 "default": None,
                                 "has_default": False,
+                                # Only a declaration or a store with an
+                                # annotation states the field's type.
+                                "inferred": (target_name not in declared_field_annotations
+                                             and _export_annotation_or_none(init_stmt) is None),
                             }
                             if target_name not in field_defs:
                                 field_defs[target_name] = field_def
@@ -1027,6 +1050,13 @@ def build_closed_world_context(
                         nullable_field_def = dict(field_def)
                         nullable_field_def["annotation"] = _DynType(name="dyn")
                         field_defs[field_name] = nullable_field_def
+                    elif (field_def.get("inferred", False)
+                          and is_python_scalar_annotation(field_def["annotation"])
+                          and not _module_field_stores(ast_mod, field_stores).keeps(
+                              stmt_name, field_name, field_def["annotation"])):
+                        mixed_field_def = dict(field_def)
+                        mixed_field_def["annotation"] = _DynType(name="dyn")
+                        field_defs[field_name] = mixed_field_def
                     elif field_name in class_none_defaults:
                         # A plain class default affects reads, but it cannot
                         # create a new instance slot or modify a base schema.
@@ -1252,7 +1282,9 @@ def build_closed_world_context(
                 base_export = exports.get(_py_ast_field_value(base, "ident", ""))
                 if isinstance(base_export, dict) and base_export.get("runtime_layout", False):
                     runtime_layout = True
-            if runtime_layout:
+            joined = run_time_joins and class_is_joined_at_run_time(stmt)
+            if runtime_layout or joined:
+                runtime_layout = True
                 dynamic_field_layout = True
                 asks_metaclass = True
             is_protocol = stmt_name in module_protocol_names
@@ -1268,6 +1300,7 @@ def build_closed_world_context(
                 "field_types": tuple(field_types_table),
                 "dynamic_field_layout": dynamic_field_layout,
                 "runtime_layout": runtime_layout,
+                "joined_at_run_time": joined,
                 "asks_metaclass": asks_metaclass or is_protocol,
                 # typing.Protocol's metaclass, which the classes below share.
                 "protocol_metaclass": is_protocol,
@@ -1322,6 +1355,7 @@ def build_closed_world_context(
         global_writes_out["writes"] = list(module_attribute_writes)
         global_writes_out["assignable"] = assignable_globals
         global_writes_out["definitions"] = module_definitions
+        global_writes_out["star_sources"] = sorted(star_imports.bound)
     elif replaced_names is None:
         replaced = replaced_definitions(module_attribute_writes, module_definitions)
         if replaced:
@@ -1600,6 +1634,7 @@ def compile_contextual_per_module_fallback_counts(
     if entry_module is None and module_names:
         entry_module = module_names[0]
     sibling_inits = _order_module_inits(src_paths, module_names, entry_module) if module_names else []
+    set_program_modules(module_names or ())
     wanted = []
     for mod_name in contextual_modules:
         wanted.append(mod_name)

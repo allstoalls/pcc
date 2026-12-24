@@ -61,7 +61,7 @@ STRUCT_FIELDS: dict[str, tuple[str, ...]] = {
     "PyCpyHandleObject": ("foreign_ref", "c_owners"),
     "PyStrObject": ("byte_len", "cp_len", "hash", "data"),
     "PyListObject": ("length", "capacity", "items"),
-    "PyGenObject": ("qualname",),
+    "PyGenObject": ("code",),
     "PyInlineGenObject": ("length", "items"),
     "PyTupleObject": ("len", "items"),
     "PyDictObject": ("size", "capacity", "indices", "entries", "entries_used"),
@@ -137,8 +137,8 @@ FLAGS: tuple[str, ...] = (
     "PY_FLAG_CLASS_SLOTS_ONLY", "PY_FLAG_CLASS_DICT_SUBCLASS",
     "PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS",
     "PY_FLAG_ITER_DICT", "PY_FLAG_ITER_SET", "PY_FLAG_SET_FROZEN",
-    "PY_FLAG_EXC_ARGS_TUPLE", "PY_FLAG_STR_INTERNED",
-    "PY_FLAG_PROPERTY_GETTER_DOC",
+    "PY_FLAG_EXC_ARGS_TUPLE", "PY_FLAG_STR_INTERNED", "PY_FLAG_STR_APPENDED",
+    "PY_FLAG_PROPERTY_GETTER_DOC", "PY_FLAG_STR_OFFSETS",
 )
 
 RUNTIME_ABI_CONSTANTS: tuple[str, ...] = (

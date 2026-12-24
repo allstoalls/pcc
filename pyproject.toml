@@ -36,6 +36,17 @@ exclude = ["projects/", "c_tests/", "tests/"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["pcc", "utils"]
+# Only the hook's verified payload owns these wheel member names. The tracked
+# source C-API inventory can be older than the selected target runtime, and
+# Hatch does not replace an in-tree file merely because force_include maps a
+# different in-tree staging file to the same destination.
+exclude = [
+    "/pcc/runtime/libpy_runtime_pcc_py.a",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.capi_syms",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.target",
+    "/pcc/runtime/libpy_runtime_pcc_py.a.wheel",
+]
 # Make sure non-.py files needed by the runtime build / lazy first-run
 # rebuild are part of the wheel. hatchling auto-includes the package
 # directory tree, but we list these explicitly so future moves don't

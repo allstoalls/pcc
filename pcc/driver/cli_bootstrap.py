@@ -608,8 +608,6 @@ def _remove_bootstrap_run_tempdir(path: str) -> None:
     if os.path.islink(path):
         os.unlink(path)
     elif os.path.exists(path):
-        # shutil.rmtree is a compiler intrinsic backed by py_shutil_rmtree,
-        # not an import or subprocess of the host shutil implementation.
         shutil.rmtree(path)
 
 
@@ -10714,15 +10712,6 @@ def _bootstrap_cli_main_impl(
             )
             return 2
         return _run_python_multi_codegen_worker(raw_argv[1])
-    if len(raw_argv) > 0 and raw_argv[0] == "--pcc-preload-delta-worker":
-        if len(raw_argv) != 4:
-            _write_text(
-                "Error: --pcc-preload-delta-worker requires exports, roots and output paths",
-                err=True,
-            )
-            return 2
-        from pcc.frontends.python.preload_delta_worker import run as preload_delta_run
-        return preload_delta_run(raw_argv[1], raw_argv[2], raw_argv[3])
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-self-backend-emit-worker":
         if len(raw_argv) not in (3, 5):
             _write_text(

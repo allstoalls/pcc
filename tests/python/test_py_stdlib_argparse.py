@@ -5,6 +5,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
+from tests.python.process_timeout import run_process_tree_timeout
+
 from pcc.stdlib import argparse
 
 
@@ -15,7 +17,7 @@ def _run_pcc_program(tmp_path: Path, source: str, args: list[str] | None = None)
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_GC_BACKEND"] = "4"
-    build = subprocess.run(
+    build = run_process_tree_timeout(
         [
             "uv",
             "run",
@@ -31,6 +33,7 @@ def _run_pcc_program(tmp_path: Path, source: str, args: list[str] | None = None)
         capture_output=True,
         timeout=420,
         env=env,
+        evidence=None, max_output_bytes=None, kernel_states=os.name == "posix",
     )
     assert build.returncode == 0, build.stderr
     run = subprocess.run(

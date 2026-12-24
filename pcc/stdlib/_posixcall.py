@@ -1,9 +1,9 @@
-"""POSIX calls for the ports of ``posix``, ``fcntl``, ``termios`` and others.
+"""System calls for the ports of ``posix``, ``fcntl``, ``termios`` and others.
 
 ``call`` performs a numbered operation of the runtime (freestanding_darwin_posix
-and freestanding_linux_posix) and returns its result or a negative errno. The
-rest of the module converts arguments and reports errors as CPython's
-posixmodule.c does.
+and freestanding_linux_posix; freestanding_windows_socket has those of sockets)
+and returns its result or a negative errno. The rest of the module converts
+arguments and reports errors as CPython's posixmodule.c does.
 """
 import sys as _sys
 
@@ -22,13 +22,13 @@ call_blocking = extern(
 bytes_address = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 new_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
 error_pending = extern("py_err_occurred", (), c_int64)
-page_size = extern("getpagesize", (), c_int)
 _get_buffer = extern("PyObject_GetBuffer", (c_obj, c_rawptr, c_int), c_int)
 _release_buffer = extern("PyBuffer_Release", (c_rawptr,), c_void)
 _thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _int_to_i64 = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
+monotonic_ns = extern("py_time_monotonic_ns", (), c_obj)
 
 DARWIN = _sys.platform == "darwin"
 AT_FDCWD = -2 if DARWIN else -100
@@ -108,6 +108,40 @@ def int_argument(value):
     if number < -2147483648 or number > 2147483647:
         raise OverflowError("Python int too large to convert to C int")
     return number
+
+
+def short_integer(value, limit, name):
+    """An argument that CPython converts to an unsigned type of C."""
+    number = index(value)
+    if number < 0:
+        raise ValueError("Cannot convert negative int")
+    if number > limit:
+        raise OverflowError("Python int too large for C " + name)
+    return number
+
+
+def nanoseconds(value, unit=1000000000):
+    """A duration in nanoseconds. A fraction rounds away from zero, so that
+    no wait ends early."""
+    if isinstance(value, float):
+        if value != value:
+            raise ValueError("Invalid value NaN (not a number)")
+        scaled = value * unit
+        if not -9223372036854775808 <= scaled < 9223372036854775808:
+            raise OverflowError("timestamp out of range for C PyTime_t")
+        result = int(scaled)
+        if result < scaled:
+            return result + 1
+        return result - 1 if result > scaled else result
+    kind = type(value)
+    if not hasattr(kind, "__index__"):
+        if hasattr(kind, "__float__"):
+            return nanoseconds(float(value), unit)
+        raise TypeError("must be real number, not " + type_name(value))
+    result = index(value) * unit
+    if not -9223372036854775808 <= result <= 9223372036854775807:
+        raise OverflowError("timestamp out of range for C PyTime_t")
+    return result
 
 
 def type_name(value):
@@ -290,8 +324,10 @@ class Buffers:
 
 def signal_number(value):
     """A member of a signal set."""
-    number = int_argument(value)
+    number = index(value)
     if number < 1 or number >= SIGNAL_LIMIT:
+        if not -(1 << 63) <= number < 1 << 63:
+            number = -1
         raise ValueError("signal number " + str(number) + " out of range [1; "
                          + str(SIGNAL_LIMIT - 1) + "]")
     return number

@@ -90,10 +90,11 @@ def test_l1_and_c_codegen_builder_writes_stay_within_verified_facts():
     # 33 since ad326384e removed _emit_bound_class_method_value.
     # 35: the function that runs at program end is built with a builder of
     # its own, which _build_program_end swaps in and restores (6648659e2).
+    # 33: c87ecc4bb removed the adapter function of a bound str.join value.
     # CCodeGenerator keeps its initial None and the per-function IRBuilder;
     # b466088c removed _codegen_decl_before_forward_label's entry-block
     # builder swap and its restore.
-    expected_count = {"L1CodeGen": 35, "CCodeGenerator": 2}
+    expected_count = {"L1CodeGen": 33, "CCodeGenerator": 2}
     for root in (L1CodeGen, CCodeGenerator):
         writes = []
         for path, cls in _class_sources(root):

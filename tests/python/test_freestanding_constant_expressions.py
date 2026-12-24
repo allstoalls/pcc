@@ -1,7 +1,12 @@
 """Integer constant expressions at module scope in freestanding modules."""
 import pytest
 
-from pcc.frontends.python.freestanding_constants import collect_module_int_constants, constant_int_value
+from pcc.frontends.python.freestanding_constants import (
+    collect_module_int_constants,
+    constant_int_value,
+    fold_module_int_constants,
+)
+from pcc.frontends.python.py_ast import Assign
 from pcc.frontends.python.py_lift import lift_module
 from pcc.frontends.python.py_parse import parse
 
@@ -37,3 +42,15 @@ def test_rebound_name_is_not_a_constant():
 
 def test_unknown_expression_has_no_value():
     assert constant_int_value(object(), {}) is None
+
+
+def test_runtime_port_defines_a_computed_constant_with_its_value():
+    """A port has no module init that could compute it."""
+    source = (
+        "__pcc_runtime_port__ = True\nBASE = 8\nLONG = 1 << 56\nBOTH: int = LONG | BASE\nWORD = 'a'\n"
+        "def read():\n    return LONG\n"
+    )
+    module = fold_module_int_constants(lift_module(parse(source, filename="m.py"), "m.py", "m"))
+    values = {statement.targets[0].ident: statement.value for statement in module.body if isinstance(statement, Assign)}
+    assert (values["BASE"].value, values["LONG"].value, values["BOTH"].value) == (8, 1 << 56, 1 << 56 | 8)
+    assert values["WORD"].value == "a"
