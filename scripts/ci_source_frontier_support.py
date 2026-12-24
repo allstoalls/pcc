@@ -138,7 +138,7 @@ def mark_interrupted(value):
             mark_interrupted(child)
 
 
-def run_ci(root, fixture, script, initial_report, worker, argv=None):
+def run_ci(root, fixture, script, initial_report, worker, argv=None, *, bounded_acceptance=None):
     parser = argparse.ArgumentParser(description="CI-only original-source frontier; not project acceptance")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -203,7 +203,24 @@ def run_ci(root, fixture, script, initial_report, worker, argv=None):
         save(receipt, report)
         return 2
     report["runner"] = {"status": "PASS", "claim": "bounded report completed; NOT project acceptance"}
+    if bounded_acceptance is not None:
+        # Only explicitly scoped diagnostic jobs can accept a bounded witness.
+        # A complete report/guard alone never authorizes this exit code.
+        try:
+            bounded_acceptance(report, output)
+            if result.returncode != 0:
+                raise ValueError("bounded witness worker returned nonzero")
+        except Exception as error:
+            report["bounded_source_frontier"] = {"status": "FAIL", "diagnostic": str(error)}
+            save(receipt, report)
+            return 1
+        report["bounded_source_frontier"] = {
+            "status": "PASS", "parent_verified": True,
+            "claim": "bounded source diagnostic acceptance only; NOT project acceptance",
+        }
+        save(receipt, report)
+        return 0
     save(receipt, report)
-    # No green project check from successful reporting of an incomplete chain.
+    # Keep strict full-project checks red while their owned chain is incomplete.
     return 1
 
