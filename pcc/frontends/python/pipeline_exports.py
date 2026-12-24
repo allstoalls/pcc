@@ -2237,7 +2237,11 @@ def _write_indexed_native_exports_wire(
     contextual_modules,
     contextual_host_exports,
 ) -> None:
-    """Write one dependency-indexed file without a per-module file graph."""
+    """Write one dependency-indexed file without a per-module file graph.
+
+    The last two rows say where the other rows are, so a worker reads the few
+    that its module needs. A Stage1 file has 936 modules in 59 MB.
+    """
 
     dependencies = {}
     known_modules = set(native_exports)
@@ -2267,21 +2271,89 @@ def _write_indexed_native_exports_wire(
     metadata_lines = []
     for tag, value in metadata_rows:
         metadata_lines.append(tag + "\t" + json.dumps(_native_export_to_wire(value)) + "\n")
-    with open(path, "w", encoding="utf-8") as stream:
-        stream.write(_NATIVE_EXPORT_INDEXED_SCHEMA + "\n")
+    # Bytes: the places count them, and text would change newlines on Windows.
+    with open(path, "wb") as stream:
+        line = (_NATIVE_EXPORT_INDEXED_SCHEMA + "\n").encode("utf-8")
+        stream.write(line)
+        position = len(line)
+        metadata_places = {}
         for row_line in metadata_lines:
-            stream.write(row_line)
+            line = row_line.encode("utf-8")
+            stream.write(line)
+            metadata_places[row_line[:1]] = [position, len(line)]
+            position += len(line)
         row_line = ""
         metadata_lines.clear()
+        module_places = {}
         for module_name, exports in native_exports.items():
             clean_name = _native_export_indexed_module_name(module_name)
-            stream.write(
+            line = (
                 "M\t"
                 + clean_name
                 + "\t"
                 + json.dumps(_native_export_to_wire(exports))
                 + "\n"
-            )
+            ).encode("utf-8")
+            stream.write(line)
+            module_places[clean_name] = [position, len(line)]
+            position += len(line)
+        stream.write(("I\t" + json.dumps([metadata_places, module_places]) + "\n").encode("utf-8"))
+        stream.write(_indexed_export_end(position))
+
+
+def _indexed_export_end(position: int) -> bytes:
+    """The last row, of one length: where the row before it begins."""
+    digits = str(position)
+    return ("E\t" + "0" * (20 - len(digits)) + digits + "\n").encode("utf-8")
+
+
+class _PlacedExportRows:
+    """Rows of an open exports file by module or tag, read when asked for."""
+
+    def __init__(self, stream, places, prefix: str):
+        self._stream = stream
+        self._places = places
+        self._prefix = prefix
+
+    def __contains__(self, name) -> bool:
+        return name in self._places
+
+    def __getitem__(self, name) -> str:
+        start, size = self._places[name]
+        self._stream.seek(start)
+        row = self._stream.read(size)
+        begins = (self._prefix + name + "\t").encode("utf-8")
+        if len(row) != size or not row.startswith(begins) or row.find(b"\n") != size - 1:
+            raise ValueError("indexed frontend native export row is not in its place")
+        # As ``_indexed_native_export_rows`` keeps them: whole module rows.
+        return row[0 if self._prefix else len(begins) : size - 1].decode("utf-8")
+
+    def get(self, name):
+        return self[name] if name in self._places else None
+
+
+def _placed_native_export_rows(stream):
+    """``(metadata, modules, module order)`` of an open file, or None for one
+    without places."""
+    end_size = len(_indexed_export_end(0))
+    stream.seek(0, 2)
+    end_start = stream.tell() - end_size
+    if end_start <= 0:
+        return None
+    stream.seek(end_start)
+    end = stream.read(end_size)
+    if not end.startswith(b"E\t") or not end[2:-1].isdigit():
+        return None
+    start = int(end[2:-1])
+    if not 0 < start < end_start:
+        return None
+    stream.seek(start)
+    places = stream.read(end_start - start).decode("utf-8")
+    if not places.startswith("I\t"):
+        return None
+    metadata, modules = json.loads(places[2:])
+    return (_PlacedExportRows(stream, metadata, ""), _PlacedExportRows(stream, modules, "M\t"),
+            tuple(modules))
 
 
 def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
@@ -2328,7 +2400,7 @@ def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
                     "duplicate indexed frontend native export metadata"
                 )
             metadata[tag] = line[first_tab + 1 :]
-        else:
+        elif tag not in ("I", "E"):
             raise ValueError("invalid indexed frontend native export row")
     for required in ("D", "F", "P"):
         if required not in metadata:
@@ -2432,6 +2504,10 @@ def _indexed_module_row_payload(row: str) -> str:
 
 def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
     metadata, module_payloads, module_order = _indexed_native_export_rows(text, True)
+    return _indexed_native_export_view(metadata, module_payloads, module_order, root_module)
+
+
+def _indexed_native_export_view(metadata, module_payloads, module_order, root_module: str):
     derived_class_map = _indexed_native_export_metadata(metadata, "D")
     function_object_uses = _indexed_native_export_metadata(metadata, "F")
     module_dependencies = _indexed_native_export_metadata(metadata, "P")
@@ -2645,8 +2721,18 @@ def _read_native_exports_wire_for_module(path: str, module_name: str):
     export graph on the supported normal path.
     """
 
-    with open(path, "r", encoding="utf-8") as stream:
-        text = stream.read()
+    with open(path, "rb") as stream:
+        try:
+            placed = _placed_native_export_rows(stream)
+            if placed is not None:
+                native_exports, derived_class_map, _uses = _indexed_native_export_view(
+                    placed[0], placed[1], placed[2], module_name,
+                )
+                return native_exports, derived_class_map, None, True
+        except ValueError:
+            pass  # The reader of the whole file says what is wrong with it.
+        stream.seek(0)
+        text = stream.read().decode("utf-8")
     return _decode_native_exports_wire_for_module(text, module_name)
 
 

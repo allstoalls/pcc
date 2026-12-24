@@ -113,7 +113,7 @@ def test_native_export_manifest_roundtrip_is_deterministic(tmp_path):
 
 
 @pytest.mark.parametrize("indexed", (False, True))
-@pytest.mark.parametrize("reader", ("full", "full_with_uses", "module"))
+@pytest.mark.parametrize("reader", ("full", "full_with_uses"))
 def test_native_export_readers_read_wire_once(tmp_path, monkeypatch, indexed, reader):
     exports = {"root": {}, "dep": {}}
     derived = {"Base": ("dep", "Child")}
@@ -145,21 +145,82 @@ def test_native_export_readers_read_wire_once(tmp_path, monkeypatch, indexed, re
             return self.stream.read()
 
     monkeypatch.setattr(pipeline_exports, "open", TrackedReader, raising=False)
-    if reader == "module":
-        actual = pipeline_exports._read_native_exports_wire_for_module(path, "root")
-        # Inference finds an indexed module's unique classes itself.
-        preload = None if indexed else {"types": (), "keys": ()}
-        assert actual == (exports, derived, preload, indexed)
-    else:
-        include_uses = reader == "full_with_uses"
-        actual = pipeline_exports._read_native_exports_wire(path, include_uses)
-        assert actual == (
-            (exports, derived, uses) if include_uses else (exports, derived)
-        )
+    include_uses = reader == "full_with_uses"
+    actual = pipeline_exports._read_native_exports_wire(path, include_uses)
+    assert actual == (
+        (exports, derived, uses) if include_uses else (exports, derived)
+    )
     assert events == [
         ("open", (path, "r"), {"encoding": "utf-8"}),
         ("read",),
     ]
+
+
+def _module_exports_file(path):
+    exports = {
+        "root": {"f": {"kind": "function", "note": "\u00e9\n\t"}},
+        "unused": {"big": {"kind": "constant", "value": "x" * 100_000}},
+        "d\u00e9p": {"g": {"kind": "function"}},
+        "host": {"Host": {"kind": "class"}},
+    }
+    derived = {"Base": ("d\u00e9p", "Child")}
+    pipeline_exports._write_native_exports_wire(
+        path, exports, derived, (("root", "f"),),
+        module_dependencies={"root": ("d\u00e9p",)},
+        contextual_modules=("root",),
+        contextual_host_exports={"host": {"Host": {"kind": "class"}}},
+    )
+    return exports, derived
+
+
+def test_the_module_reader_reads_only_the_rows_it_needs(tmp_path, monkeypatch):
+    path = tmp_path / "native-exports.wire"
+    exports, derived = _module_exports_file(path)
+    read = []
+    original_open = open
+
+    class CountingReader:
+        def __init__(self, *args, **kwargs):
+            self.stream = original_open(*args, **kwargs)
+            self.seek, self.tell = self.stream.seek, self.stream.tell
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.stream.close()
+
+        def read(self, *size):
+            data = self.stream.read(*size)
+            read.append(len(data))
+            return data
+
+    monkeypatch.setattr(pipeline_exports, "open", CountingReader, raising=False)
+    actual = pipeline_exports._read_native_exports_wire_for_module(path, "root")
+    selected = {name: exports[name] for name in ("root", "d\u00e9p")}
+    assert actual == (dict(selected, host={"Host": {"kind": "class"}}), derived, None, True)
+    assert sum(read) < 2000 < path.stat().st_size
+
+
+def test_a_file_whose_places_do_not_fit_is_read_as_a_whole(tmp_path):
+    path = tmp_path / "native-exports.wire"
+    _module_exports_file(path)
+    whole = path.read_bytes()
+    expected = pipeline_exports._read_native_exports_wire_for_module(path, "root")
+    places = whole.rindex(b"\nI\t") + 1
+    end = whole.rindex(b"\nE\t") + 1
+    changed = whole.replace(b'"kind": "function"', b'"kind":  "function"', 1)
+    for damaged in (
+        whole[:places],                     # An earlier compiler's file.
+        whole[:end],
+        whole[:end] + b"E\t" + b"9" * 20 + b"\n",
+        whole[:end] + b"E\t" + b"x" * 20 + b"\n",
+        whole[:places] + whole[places:].replace(b"[", b"[1", 3),
+        whole[:places] + b"I\t{}\n" + whole[end:],
+        changed,                            # Every later row moved.
+    ):
+        path.write_bytes(damaged)
+        assert pipeline_exports._read_native_exports_wire_for_module(path, "root") == expected
 
 
 @pytest.mark.parametrize("indexed", (False, True))
