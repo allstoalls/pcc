@@ -1238,6 +1238,8 @@ def _populate_static_native_exports_8(out):
                         "end_col",
                     ),
                 ),
+                ("_TString", ("parts", "line", "start_line", "col", "end_line", "end_col")),
+                ("_TStringField", ("expr", "source", "conversion", "spec", "line")),
                 ("_Try", ("body", "handlers", "else_body", "finally_body", "line")),
                 ("_Tuple", ("elems", "line", "start_line", "col", "end_line", "end_col")),
                 ("_TypeAlias", ("name", "type_params", "value", "line")),
