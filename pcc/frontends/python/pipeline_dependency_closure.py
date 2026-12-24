@@ -2603,6 +2603,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "datetime": ("_strptime",),
     "enum": ("dataclasses",),  # a member whose value is a dataclass has the module
     "functools": ("collections",),
+    "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "operator": ("functools",),
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
@@ -2636,6 +2637,11 @@ _NAMED_PROVIDER_EDGES = (
     ("dataclass", "__dataclass_fields__", "dataclasses"),
     ("datetime", "strptime", "_strptime"),
     ("functools", "cache_info", "collections"),
+    ("gettext", "GNUTranslations", "_pcc_eval"),
+    ("gettext", "bindtextdomain", "_pcc_eval"),
+    ("gettext", "textdomain", "_pcc_eval"),
+    ("gettext", "install", "builtins"),
+    ("gettext", "translation", "_pcc_eval"),
     ("operator", "methodcaller", "functools"),
     ("time", "strptime", "_strptime"),
     ("warnings", "_setoption", "builtins"),
