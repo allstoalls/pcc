@@ -1,7 +1,7 @@
 """str.encode and bytes.decode through codecs and handlers without native code."""
 s = "aé€\U0001f600ł"
 for e in ("utf-16", "utf-32", "utf-16-le", "utf-32-be", "utf-7", "cp1252", "cp437", "koi8-r", "iso8859-15", "mac-roman", "utf-8-sig", "U8", "windows-1251", "hp-roman8", "tis-620"):
-    for h in ("strict", "ignore", "replace", "backslashreplace", "xmlcharrefreplace"):
+    for h in ("strict", "ignore", "replace", "backslashreplace", "xmlcharrefreplace", "namereplace"):
         try: b = s.encode(e, h); print(e, h, b, b.decode(e))
         except Exception as x: print(e, h, type(x).__name__, x, getattr(x, "__notes__", None))
 for e in ("nope", "hex", "rot13", "undefined", "utf-16"):

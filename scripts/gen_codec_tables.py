@@ -67,6 +67,16 @@ def render() -> str:
             lines.append(f"        {ascii(table[start:start + 32])}")
         lines[-1] += "),"
     lines.append("}")
+    lines += ["", "# The other modules of the encodings package that a program can hold.", "PACKAGE_CODECS = ("]
+    row = ""
+    for path in sorted((repo_root() / "pcc/stdlib/encodings").glob("*.py")):
+        if path.stem in ("__init__", "aliases"):
+            continue
+        if len(row) + len(path.stem) > 100:
+            lines.append(f'    " {row.strip()}"')
+            row = ""
+        row += path.stem + " "
+    lines += [f'    " {row.strip()} "', ")"]
     return "\n".join(lines) + "\n"
 
 

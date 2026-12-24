@@ -191,9 +191,16 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module",
-              "weakref_references", "weakref_containers"):
+for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
+              "unicode_database", "weakref_references", "weakref_containers"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))
+def test_generated_codec_and_character_tables_are_current(name):
+    checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
+                             capture_output=True, text=True, timeout=300)
+    assert checked.returncode == 0, checked.stdout + checked.stderr
 
 
 @pytest.mark.integration

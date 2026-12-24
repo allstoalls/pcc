@@ -13,7 +13,7 @@ import codecs
 
 from pcc.extern import c_obj, extern
 
-from _codec_tables import ALIASES, SINGLE_BYTE
+from _codec_tables import ALIASES, PACKAGE_CODECS, SINGLE_BYTE
 
 _linked_module = extern("pcc_linked_module", (c_obj,), c_obj)
 
@@ -347,12 +347,24 @@ def _unicode_info(module):
 
 _ASCII = "".join(map(chr, range(128)))
 
+# One CodecInfo for each module: every alias has the same functions.
+_found: dict = {}
+
 
 def search(name):
     """The CodecInfo for a normalized ``name``, or None for no codec."""
     module = canonical_name(name)
     if "." in module or not module:
         return None
+    info = _found.get(module)
+    if info is None:
+        info = _search_module(module)
+        if info is not None:
+            _found[module] = info
+    return info
+
+
+def _search_module(module):
     single = SINGLE_BYTE.get(module)
     if single is not None:
         table = _Table(single[1] if len(single[1]) == 256 else _ASCII + single[1])
@@ -363,3 +375,19 @@ def search(name):
     linked = _linked_module("encodings." + module)
     entry = getattr(linked, "getregentry", None)
     return None if entry is None else entry()
+
+
+def missing_codec(encoding, name, suggestion=""):
+    """The LookupError for a name no search function knows. CPython would find
+    the codecs of its encodings package; the note tells how this program can
+    hold them."""
+    module = canonical_name(name)
+    if module in _BYTES_CODECS and suggestion:
+        return LookupError(f"'{encoding}' is not a text encoding; use {suggestion} to handle arbitrary codecs")
+    error = LookupError("unknown encoding: " + encoding)
+    if module in _BYTES_CODECS or f" {module} " in PACKAGE_CODECS:
+        error.add_note(f"The program holds no encodings.{module}: import it, or write the codec's name as a string.")
+    return error
+
+
+_BYTES_CODECS = ("base64_codec", "bz2_codec", "hex_codec", "quopri_codec", "rot_13", "uu_codec", "zlib_codec")

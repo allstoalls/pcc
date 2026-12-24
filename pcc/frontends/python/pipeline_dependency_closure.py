@@ -609,6 +609,15 @@ def _program_function_import_targets(
     ]
 
 
+# What CPython has imported before it puts the script's directory on sys.path:
+# a file of the program with one of these names is never what an import finds.
+_STARTUP_MODULES = (
+    "_abc", "_codecs", "_collections_abc", "_io", "_sitebuiltins", "_stat", "_thread", "_warnings", "_weakref",
+    "abc", "builtins", "codecs", "encodings", "errno", "genericpath", "io", "linecache", "marshal", "os",
+    "posixpath", "site", "stat", "sys", "time", "zipimport",
+)
+
+
 def _collect_relative_module_closure(
     entry_src: str,
     *,
@@ -639,6 +648,7 @@ def _collect_relative_module_closure(
         # separate module named after the file (Cython's ``cython.py`` and
         # its ``Cython.Utils``'s ``import cython``).
         entry_imported = False
+        program = _native_stdlib_root_for_path(entry_src) is None
         while queue:
             src_path, mod_name = queue.pop(0)
             with open(src_path, "r", encoding="utf-8") as f:
@@ -685,6 +695,9 @@ def _collect_relative_module_closure(
                     _program_function_import_targets(root_dir, src_path, mod_name, source)
                 )
             for target_src, target_mod in targets:
+                if (program and target_mod in _STARTUP_MODULES
+                        and _native_stdlib_root_for_path(target_src) is None):
+                    continue
                 if target_mod == entry_mod and entry_mod != "__main__":
                     entry_imported = True
                 if target_mod in seen:
@@ -703,6 +716,8 @@ def _collect_relative_module_closure(
             ordered_mods[0] = "__main__"
             ordered_srcs.append(entry_src)
             ordered_mods.append(entry_mod)
+        elif program and entry_mod in _STARTUP_MODULES:
+            ordered_mods[0] = "__main__"
         return ordered_srcs, ordered_mods
 
     root_dir = _module_root_from_src(entry_src, entry_mod)

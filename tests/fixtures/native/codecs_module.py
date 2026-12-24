@@ -30,4 +30,5 @@ print(codecs.escape_decode(b"a\\n\\x41"), codecs.BOM_UTF8, codecs.charmap_build(
 s = codecs.EncodedFile(io.BytesIO("é".encode("latin-1")), "utf-8", "latin-1"); print(s.read())
 import encodings, encodings.aliases
 print(encodings.normalize_encoding("UTF 8"), encodings.aliases.aliases["u8"], "bücher".encode("punycode"), b"bcher-kva".decode("punycode"))
+print("bücher.example".encode("idna"), b"xn--bcher-kva.example".decode("idna"), "faß".encode("idna"))
 print(encodings.search_function("utf-8").name)
