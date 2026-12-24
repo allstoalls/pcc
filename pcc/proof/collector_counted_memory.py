@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.integer import int_eq
+from pcc.proof.integer import int_eq, int_mul
 from pcc.proof.memory import (
-    At, Bits, Cell, Count, Done, Fault, Flags, Global, Link, Mem, Memory, Null, Out, Ptr, State, Tagged, Zero, bind, cell, flags_and,
+    At, Bits, Cell, Count, Done, Fault, Flags, Global, Link, Mem, Memory, Null, Out, Ptr, State, Tagged, Zero, as_count, bind, cell, flags_and,
     flags_not, flags_or, is_gone, is_null, load_i32, load_number, store,
 )
 from pcc.proof.prelude import Tt, Unit, monus
@@ -104,6 +104,19 @@ def as_word(m: Memory, c: Cell) -> Out[Word]:
 def load_word(m: Memory, p: Ptr, offset: Nat) -> Out[Word]:
     """Eight bytes of which it is not known whether they are a number or an address."""
     return as_word(m, cell(m, p, offset))
+
+
+def times(m: Memory, n: Int, c: Cell) -> Out[Int]:
+    """``n`` times a word. Nothing times an address is nothing, and no other multiple of one is a number here."""
+    match c:
+        case Link(_):
+            return Done(m, nonneg(0)) if n == nonneg(0) else Fault()
+        case _:
+            return bind(as_count(m, c), lambda m: lambda v: Done(m, n * v))
+
+
+def load_times(m: Memory, n: Int, p: Ptr, offset: Nat) -> Out[Int]:
+    return times(m, n, cell(m, p, offset))
 
 
 # -- the host ----------------------------------------------------------------

@@ -10,6 +10,8 @@ It is ``pcc.proof.extract`` with the operations of
 
 * a name whose two lowest bits the source tests is a ``Word``, not a number;
 * a visitor is a function that already has its context;
+* a factor that is read from memory in the product itself may be an address, as
+  zero times it is zero;
 * 32-bit globals and type tags hold numbers, and the flags of an object's
   header are the bits that ``HEADER_FLAGS`` says;
 * a function that has cases for other objects ends in a ``Fault`` where these
@@ -106,6 +108,14 @@ class Counted(Function):
                 f"bind(load_word(m, {p}, {o}), lambda m: lambda {t}: {then(t)})"))
         return super().value(node, env, kind, then)
 
+    def binary(self, node, env, kind, then):
+        factor = node.right
+        if kind == "Int" and isinstance(node.op, ast.Mult) and isinstance(factor, ast.Call) and factor.func.id == "load_i64":
+            t = self.temporary()
+            return self.value(node.left, env, kind, lambda n: self.place(factor.args[0], factor.args[1], env, lambda p, o: (
+                f"bind(load_times(m, {n}, {p}, {o}), lambda m: lambda {t}: {then(t)})")))
+        return super().binary(node, env, kind, then)
+
     def compare(self, node, env, then):
         left, operator, right = node.left, node.ops[0], self.literal(node.comparators[0])
         test = None
@@ -198,7 +208,7 @@ These calls are taken to change nothing here: {silent}.
 from __future__ import annotations
 
 from pcc.proof.collector_counted_memory import (
-    Host, gate, load_word, set_flags, swap, track, untrack, word_plain, word_zero, zero,
+    Host, gate, load_times, load_word, set_flags, swap, track, untrack, word_plain, word_zero, zero,
 )
 from pcc.proof.integer import int_add, int_eq, int_le, int_lt, int_mul, int_sub
 from pcc.proof.memory import (

@@ -22,7 +22,7 @@ These calls are taken to change nothing here: ``pcc_gc_note_alloc``, ``pcc_gc_fi
 from __future__ import annotations
 
 from pcc.proof.collector_counted_memory import (
-    Host, gate, load_word, set_flags, swap, track, untrack, word_plain, word_zero, zero,
+    Host, gate, load_times, load_word, set_flags, swap, track, untrack, word_plain, word_zero, zero,
 )
 from pcc.proof.integer import int_add, int_eq, int_le, int_lt, int_mul, int_sub
 from pcc.proof.memory import (
@@ -42,7 +42,7 @@ def visit_counted_slots_loop1(fuel: Nat, w: World, h: Host, m: Memory, cursor: I
 
 
 def visit_counted_slots(fuel: Nat, w: World, h: Host, m: Memory, owner: Ptr, descriptor: Ptr, cursor: Int, limit: Int, visitor: Fn[Memory, Ptr, Int, Out[Unit]], context: Ptr, state_out: Ptr) -> Out[Int]:
-    return bind(load_i64(m, descriptor, 24), lambda m: lambda t1: bind(Done(m, item(owner, t1)), lambda m: lambda slots: bind(load_i64(m, descriptor, 32), lambda m: lambda t2: bind(load_i64(m, descriptor, 40), lambda m: lambda t3: bind(load_i64(m, owner, 24), lambda m: lambda t4: bind(Done(m, (t2 + (t3 * t4))), lambda m: lambda total: bind(Done(m, nonneg(0)), lambda m: lambda examined: bind(visit_counted_slots_loop1(fuel, w, h, m, cursor, limit, visitor, context, slots, total, examined), lambda m: lambda t6: bind(Done(m, t6.left), lambda m: lambda cursor: bind(Done(m, t6.right), lambda m: lambda examined: bind((bind(store(m, state_out, 0, Count(cursor)), lambda m: lambda _: Done(m, Tt())) if (cursor < total) else Done(m, Tt())), lambda m: lambda _: bind(store(m, state_out, 8, Count(examined)), lambda m: lambda _: Done(m, nonneg(1))))))))))))))
+    return bind(load_i64(m, descriptor, 24), lambda m: lambda t1: bind(Done(m, item(owner, t1)), lambda m: lambda slots: bind(load_i64(m, descriptor, 32), lambda m: lambda t2: bind(load_i64(m, descriptor, 40), lambda m: lambda t4: bind(load_times(m, t4, owner, 24), lambda m: lambda t3: bind(Done(m, (t2 + t3)), lambda m: lambda total: bind(Done(m, nonneg(0)), lambda m: lambda examined: bind(visit_counted_slots_loop1(fuel, w, h, m, cursor, limit, visitor, context, slots, total, examined), lambda m: lambda t6: bind(Done(m, t6.left), lambda m: lambda cursor: bind(Done(m, t6.right), lambda m: lambda examined: bind((bind(store(m, state_out, 0, Count(cursor)), lambda m: lambda _: Done(m, Tt())) if (cursor < total) else Done(m, Tt())), lambda m: lambda _: bind(store(m, state_out, 8, Count(examined)), lambda m: lambda _: Done(m, nonneg(1))))))))))))))
 
 
 def pcc_gc_described_visit_slots_slice(fuel: Nat, w: World, h: Host, m: Memory, owner: Ptr, cursor: Int, limit: Int, visitor: Fn[Memory, Ptr, Int, Out[Unit]], context: Ptr, state_out: Ptr) -> Out[Int]:

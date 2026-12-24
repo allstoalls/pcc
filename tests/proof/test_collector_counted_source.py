@@ -203,6 +203,8 @@ def random_object(rng):
         (2, 0): Count(1), (2, 8): Count(35), (2, 12): State(Bits(False, True, *[False] * 5)), (2, 16): Link(At(1, 0)), (2, 24): Count(elements),
     }
     heap |= {(2, 32 + 8 * i): Count(rng.randrange(100)) for i in range(raw)}
+    if not each and rng.random() < 0.5:  # A dead object that the code keeps: the word links the next one.
+        heap[2, 24] = Link(At(rng.choice(children), 0))
     for i in range(fixed + each * elements):
         heap[2, first + 8 * i] = rng.choice([
             Zero(), Link(Null()), Count(4 * rng.randrange(9) + rng.randrange(1, 4)), Link(Tagged(rng.randrange(9))),

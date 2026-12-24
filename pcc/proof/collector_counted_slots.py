@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import le_refl, nat_eq_refl, nat_eq_true, suc_add, zero_add
-from pcc.proof.collector_counted_memory import Address, Host, Number, Word, load_word, word_plain, word_zero
+from pcc.proof.collector_counted_memory import Address, Host, Number, Word, load_word, times, word_plain, word_zero
 from pcc.proof.collector_counted_source import (
     pcc_gc_described_visit_slots_slice, pcc_gc_visit_object_slots, pcc_gc_visit_object_slots_slice, visit_counted_slots,
     visit_counted_slots_loop1,
@@ -217,11 +217,27 @@ class Counted[m: Memory, b: Nat, s: Shape](Data):
 class AnObject[m: Memory, b: Nat, s: Shape](Counted[m, b, s]):
     tag: Eq[m.heap(b)(8), Count(nonneg(35))]
     kind: Eq[m.heap(b)(16), Link(At(s.descriptor, 0))]
-    elements: Eq[m.heap(b)(24), Count(nonneg(s.elements))]
+    elements: Pi[Memory, lambda n: Eq[times(n, nonneg(s.each), m.heap(b)(24)), Done(n, nonneg(s.each * s.elements))]]
     version: Eq[m.heap(s.descriptor)(0), Count(nonneg(2))]
     first: Eq[m.heap(s.descriptor)(24), Count(nonneg(s.start))]
     fixed: Eq[m.heap(s.descriptor)(32), Count(nonneg(s.fixed))]
     each: Eq[m.heap(s.descriptor)(40), Count(nonneg(s.each))]
+
+
+def has_elements(c: Cell, each: Nat, elements: Nat, e: Eq[c, Count(nonneg(elements))]) -> Pi[Memory, lambda n: Eq[
+    times(n, nonneg(each), c), Done(n, nonneg(each * elements))
+]]:
+    """The word holds the number of elements."""
+    match e:
+        case Refl():
+            return lambda n: Refl()
+
+
+def links_another(c: Cell, p: Ptr, e: Eq[c, Link(p)]) -> Pi[Memory, lambda n: Eq[times(n, nonneg(0), c), Done(n, nonneg(0 * 0))]]:
+    """Or it links a dead object that the code keeps to the next one. Such an object has no slots."""
+    match e:
+        case Refl():
+            return lambda n: Refl()
 
 
 def takes_number(c: Cell) -> Bool:
@@ -328,7 +344,7 @@ def counted_walks(
             return step(reads_count(m, At(s.descriptor, 0), 24, nonneg(s.start), first), step(
                 reads_count(m, At(s.descriptor, 0), 32, nonneg(s.fixed), fixed), step(
                     reads_count(m, At(s.descriptor, 0), 40, nonneg(s.each), each), step(
-                        reads_count(m, At(b, 0), 24, nonneg(s.elements), elements), trans(
+                        elements(m), trans(
                             cong(lambda out: bind(out, told_pair(q, total(s))), loop_walks(
                                 spare, w, h, m, visitor, context, b, 0 + s.start, c, 0, n, total(s), limit, last, seen, at, counted, room, enough, over
                             )),
@@ -345,7 +361,8 @@ def moved(m: Memory, after: Memory, b: Nat, s: Shape, object: Counted[m, b, s], 
     match object:
         case AnObject(tag, kind, elements, version, first, fixed, each):
             return AnObject(
-                trans(same(8), tag), trans(same(16), kind), trans(same(24), elements), trans(words(0), version), trans(words(24), first),
+                trans(same(8), tag), trans(same(16), kind),
+                lambda n: trans(cong(lambda c: times(n, nonneg(s.each), c), same(24)), elements(n)), trans(words(0), version), trans(words(24), first),
                 trans(words(32), fixed), trans(words(40), each),
             )
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import monus_back, nat_eq_refl, zero_add
 from pcc.proof.collector_counted_memory import Host, gate, track, tracked_bit, zero, zeroed
-from pcc.proof.collector_counted_slots import AnObject, Counted, Shape, Slots, total
+from pcc.proof.collector_counted_slots import AnObject, Counted, Shape, Slots, has_elements, total
 from pcc.proof.collector_counted_source import pcc_rt_object_alloc, prepare
 from pcc.proof.collector_counted_walk import holds, in_front, one_further, reported, word_at
 from pcc.proof.collector_refinement import both_false, branch, differ, missed, otherwise, poked_other, reads_count, step
@@ -519,7 +519,10 @@ def is_object(n: Memory, f: Form, elements: Nat, there: Described[n, f], known: 
             return AnObject(
                 own_word(n, f, elements, 8, Count(nonneg(35)), Refl(), branch(nat_eq_refl(n.next), Refl())),
                 own_word(n, f, elements, 16, Link(At(f.descriptor, 0)), Refl(), branch(nat_eq_refl(n.next), Refl())),
-                own_word(n, f, elements, 24, Count(nonneg(elements)), Refl(), branch(nat_eq_refl(n.next), Refl())),
+                has_elements(
+                    made(n, f, elements).heap(n.next)(24), f.each, elements,
+                    own_word(n, f, elements, 24, Count(nonneg(elements)), Refl(), branch(nat_eq_refl(n.next), Refl())),
+                ),
                 trans(made_other(n, f, elements, f.descriptor, 0, below_new(f.descriptor, n.next, known)), version),
                 trans(made_other(n, f, elements, f.descriptor, 24, below_new(f.descriptor, n.next, known)), first),
                 trans(made_other(n, f, elements, f.descriptor, 32, below_new(f.descriptor, n.next, known)), fixed),
