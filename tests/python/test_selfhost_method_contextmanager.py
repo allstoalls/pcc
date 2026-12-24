@@ -63,6 +63,7 @@ class _Host:
         self._typedef_ast_types = ChainMap({"T": "outer-alias"})
         self._scope_id_counter = 7
         self._current_scope_id = 7
+        self._unwind = None  # no C++ unwind regions
 
     def new_scope(self):
         return self._new_scope(self)

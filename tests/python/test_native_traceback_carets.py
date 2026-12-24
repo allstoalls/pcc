@@ -135,7 +135,7 @@ def test_traceback_display_preserves_unpacked_long_runs():
             assert display == (source + "\n" + " " * len(prefix) + "^" * width, 0)
 
 
-@pytest.mark.parametrize("module", ["datetime", "asyncio", "fractions"])
+@pytest.mark.parametrize("module", ["datetime", "asyncio/base_events", "fractions"])
 def test_frame_display_matches_cpython_formatter_on_stdlib_port(module):
     total, mismatches = _display_mismatches(
         Path(__file__).resolve().parents[2] / "pcc" / "stdlib" / (module + ".py")
