@@ -142,29 +142,31 @@ def _parse_bigint(s: c_ptr, start: int, base: int, negative: int):
     # Bigint fallback for decimals/values that exceed int64. Accumulates with
     # the general int ops (py_int_mul / py_int_add), which handle bignum.
     # ``start`` is the first digit position (after sign/prefix).
-    base_obj = py_int_from_i64(base)
     acc = py_int_from_i64(0)
     i: int = start
     done: int = 0
     while done == 0:
-        ch: int = _byte_at(s, i)
-        if ch == 0:
-            done = 1
-        else:
-            d: int = _digit_value(ch)
-            if d < 0:
-                done = 1
-            elif d >= base:
+        # As many digits as keep the scale below 2**62, for one step of the
+        # long arithmetic: 2**62 // 36 leaves room for a digit of any base.
+        part: int = 0
+        scale: int = 1
+        while done == 0 and scale < 128102389400760775:
+            d: int = _digit_value(_byte_at(s, i))
+            if d < 0 or d >= base:
                 done = 1
             else:
-                prod = py_int_mul(acc, base_obj)
-                py_decref(acc)
-                dobj = py_int_from_i64(d)
-                acc = py_int_add(prod, dobj)
-                py_decref(prod)
-                py_decref(dobj)
+                part = part * base + d
+                scale = scale * base
                 i = i + 1
-    py_decref(base_obj)
+        if scale > 1:
+            scale_obj = py_int_from_i64(scale)
+            prod = py_int_mul(acc, scale_obj)
+            py_decref(acc)
+            py_decref(scale_obj)
+            part_obj = py_int_from_i64(part)
+            acc = py_int_add(prod, part_obj)
+            py_decref(prod)
+            py_decref(part_obj)
     # Trailing: optional whitespace then NUL, matching the int64 path.
     while _is_space(_byte_at(s, i)) != 0:
         i = i + 1
