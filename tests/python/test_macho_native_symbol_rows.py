@@ -7,6 +7,7 @@ rows the host's generic reader returns, or fail where it fails.
 
 from __future__ import annotations
 
+import os
 import shutil
 import struct
 import subprocess
@@ -14,6 +15,7 @@ import sys
 
 import pytest
 
+import pcc
 from pcc.backend import macho_spec
 from pcc.backend.macho_parallel import (
     OrderedSymbolDefinitions,
@@ -107,8 +109,11 @@ def test_native_rows_match_the_generic_reader(tmp_path, pcc_runtime_archive, pyt
     source = tmp_path / "read_rows.py"
     source.write_text(_PROGRAM, encoding="utf-8")
 
+    # The copied module imports pcc, which CI does not install.
+    root = os.path.dirname(os.path.dirname(pcc.__file__))
     expected = subprocess.run(
-        [sys.executable, str(source), str(case)], capture_output=True, text=True, check=True).stdout
+        [sys.executable, str(source), str(case)], capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": root}).stdout
     assert expected.count("raised") >= 3 and "caf\\xe9" in ascii(expected)
 
     output = tmp_path / "read_rows"
