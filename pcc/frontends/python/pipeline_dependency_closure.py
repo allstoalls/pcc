@@ -8,6 +8,7 @@ import sys
 import zlib
 from typing import Optional
 
+from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_codec_links as _pipeline_codec_links
 from pcc.frontends.python import pipeline_os_links as _pipeline_os_links
@@ -15,6 +16,7 @@ from pcc.frontends.python import pipeline_import_policy as _pipeline_import_poli
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_packages as _pipeline_packages
+from pcc.frontends.python import source_answers as _source_answers
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
@@ -1058,6 +1060,16 @@ def _host_find_spec_origin(mod_name: str) -> str:
         if parent_origin.endswith(".py") and os.path.basename(parent_origin) != "__init__.py":
             _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = ""
             return ""
+    if sys.implementation.name == "cpython" and os.name == "posix":
+        from pcc.frontends.python import host_interpreter
+
+        try:
+            origin = host_interpreter.module_origin(py_cmd, mod_name).strip()
+        except (OSError, ValueError):
+            # Not cached: a transient spawn failure is retried as before.
+            return ""
+        _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = origin
+        return origin
     probe = (
         "import importlib.util,sys\n"
         "try:\n"
@@ -1070,7 +1082,6 @@ def _host_find_spec_origin(mod_name: str) -> str:
     try:
         out = subprocess.check_output([py_cmd, "-c", probe, mod_name], text=True)
     except Exception:
-        # Not cached: a transient spawn failure is retried as before.
         return ""
     origin = out.strip()
     _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = origin
@@ -1085,6 +1096,16 @@ def _host_sysconfig_roots(keys: list[str]) -> list[str]:
     if _owned_stdlib_discovery_only():
         return []
     py_cmd = str(os.environ.get("PCC_HOST_PYTHON", "") or sys.executable).strip()
+    if sys.implementation.name == "cpython" and os.name == "posix":
+        from pcc.frontends.python import host_interpreter
+
+        found: list[str] = []
+        try:
+            for path in host_interpreter.library_roots(py_cmd, keys):
+                _append_unique_path(found, path)
+        except (OSError, ValueError):
+            return []
+        return found
     probe = (
         "import os,sys,sysconfig\n"
         "paths=sysconfig.get_paths()\n"
@@ -1421,6 +1442,10 @@ def _locate_native_stdlib_module_source(mod_name: str) -> Optional[str]:
     that the target platform does not have is not there."""
     if not provider_exists(mod_name):
         return None
+    return _module_lookup.look("provider", mod_name, _find_native_stdlib_module_source)
+
+
+def _find_native_stdlib_module_source(mod_name: str) -> Optional[str]:
     rel = provider_file_name(mod_name).replace(".", os.sep)
     for pcc_package_dir in _pcc_package_dir_candidates():
         for dirname in ("stdlib",):
@@ -1486,6 +1511,10 @@ def _locate_stdlib_module_source(mod_name: str) -> Optional[str]:
 
 
 def _native_stdlib_root_for_path(path: str) -> Optional[str]:
+    return _module_lookup.look("provider root", path, _find_native_stdlib_root_for_path)
+
+
+def _find_native_stdlib_root_for_path(path: str) -> Optional[str]:
     normalized = os.path.abspath(path)
     candidates = _pcc_package_dir_candidates()
     for pcc_package_dir in candidates:
@@ -1765,6 +1794,13 @@ def _source_absolute_imports_for_discovery_with_field_state(
     Class bodies remain part of module initialization.  Function bodies are
     included only for the narrower pcc-owned-provider decision.
     """
+    return list(_source_answers.answer(
+        "modules imported in any scope" if include_function_bodies else "modules imported", source,
+        lambda: _find_absolute_imports(source, include_function_bodies, field_state),
+    ))
+
+
+def _find_absolute_imports(source: str, include_function_bodies: bool, field_state) -> list[str]:
     ordinary_source = type(source) is str
     source = _without_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)
@@ -2610,32 +2646,43 @@ _UNLINKED_PROVIDER_EDGES = {
     "_pcc_eval": ("types",),  # only the reference interpreter needs it
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
-    "_typing": ("_pcc_eval", "annotationlib", "builtins"),  # ForwardRef.evaluate
+    # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
+    "_typing": ("_pcc_eval", "_pcc_type_alias", "annotationlib", "builtins"),
     "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
     "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
     "ast": ("inspect",),  # get_docstring
     "base64": ("getopt", "io", "sys"),  # its command line
+    "builtins": ("_pcc_breakpoint",),
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
+    "concurrent.futures": (  # each kind of executor
+        "concurrent.futures.interpreter", "concurrent.futures.process", "concurrent.futures.thread"),
     "contextlib": ("os",),
     "datetime": ("_strptime",),
-    "enum": ("dataclasses",),  # a member whose value is a dataclass has the module
+    # A member whose value is a dataclass has the module; __signature__, which inspect reads.
+    "enum": ("dataclasses", "inspect"),
     "functools": ("collections",),
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name
+    "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
+    "pathlib": ("urllib", "warnings"),  # as_uri, from_uri
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
+    "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
+    "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_sys_tools",),
+    "sys": ("_pcc_breakpoint", "_sys_tools", "_sys_windows"),
     "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
+    "tokenize": ("_colorize", "argparse"),  # its command line
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
@@ -2667,6 +2714,9 @@ _NAMED_PROVIDER_EDGES = tuple([
 ]) + (
     ("ast", "get_docstring", "inspect"),
     ("collections", "UserDict", "copy"),
+    ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
+    ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
+    ("concurrent", "ThreadPoolExecutor", "concurrent.futures.thread"),
     ("contextlib", "chdir", "os"),
     # The attribute's value is made by the module; the word itself holds "dataclass".
     ("dataclass", "__dataclass_fields__", "dataclasses"),
@@ -2679,7 +2729,27 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("gettext", "translation", "_pcc_eval"),
     ("gzip", ".main", "argparse"),
     ("importlib", "import_module", "builtins"),
+    ("inspect", "BlockFinder", "tokenize"),
+    ("inspect", "getblock", "tokenize"),
+    ("inspect", "getsource", "tokenize"),
+    ("inspect", "getsourcelines", "tokenize"),
     ("operator", "methodcaller", "functools"),
+    ("pathlib", "as_uri", "urllib.parse"),
+    ("pathlib", "as_uri", "urllib.request"),
+    ("sysconfig", "expand_makefile_vars", "warnings"),
+    ("pathlib", "as_uri", "warnings"),
+    ("pathlib", "from_uri", "urllib.error"),
+    ("pathlib", "from_uri", "urllib.request"),
+    ("platform", ".architecture", "subprocess"),
+    ("platform", ".architecture", "struct"),
+    ("platform", ".ios_ver", "_ios_support"),
+    ("platform", ".mac_ver", "plistlib"),
+    ("platform", ".node", "socket"),
+    ("platform", ".platform", "plistlib"),
+    ("platform", ".platform", "subprocess"),
+    ("platform", ".processor", "subprocess"),
+    ("platform", ".uname", "socket"),
+    ("platform", ".uname", "subprocess"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2690,7 +2760,11 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("shutil", "unregister_archive_format", "tarfile"),
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
+    ("sys", "breakpointhook", "_pcc_breakpoint"),
+    ("sys", ".getwindowsversion", "_sys_windows"),
     ("time", "strptime", "_strptime"),
+    ("tokenize", "._main", "argparse"),
+    ("tokenize", "._main", "_colorize"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
@@ -2714,7 +2788,7 @@ _COMPUTED_PROVIDER_EDGES = {
 def _linked_provider_edges(module_name, names):
     skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
     if skipped is not None:
-        names = [name for name in names if name.split(".", 1)[0] not in skipped]
+        names = [name for name in names if name not in skipped and name.split(".", 1)[0] not in skipped]
     return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
 
@@ -3038,26 +3112,6 @@ def _relative_import_targets(
     )
 
 
-def _init_import_specs(source, scope_state):
-    if type(source) is str and _iter_source_import_specs is _INIT_IMPORT_SPECS:
-        return _pipeline_import_scan._iter_source_import_specs_with_scope_state(
-            source, top_level_only=True, scope_state=scope_state,
-        )
-    return _iter_source_import_specs(source, top_level_only=True)
-
-
-def _init_import_from_specs(source, scope_state):
-    try:
-        if type(source) is str and _iter_source_import_from_specs is _INIT_IMPORT_FROM_SPECS:
-            return _pipeline_import_scan._iter_source_import_from_specs_with_scope_state(
-                source, top_level_only=True, scope_state=scope_state,
-            )
-        return _iter_source_import_from_specs(source, top_level_only=True)
-    finally:
-        # Returning the statement list no longer needs the shared scope rows.
-        scope_state.clear()
-
-
 def _order_module_init_deps_for(
     mod_name: str,
     module_to_src,
@@ -3079,25 +3133,17 @@ def _order_module_init_deps_for(
         if dep_mod in module_set and dep_mod != mod_name and dep_mod not in deps:
             deps.append(dep_mod)
 
-    # Keep the two hooks at their original positions. The only cached value
-    # is one owned scope-row list, cleared before relative-file resolution.
-    scope_state = []
-    try:
-        for dep_mod in _init_import_specs(source, scope_state):
-            add_dep(dep_mod)
-            top_mod = dep_mod.split(".", 1)[0]
-            add_dep(top_mod)
-        for module_spec, imported_names in _init_import_from_specs(source, scope_state):
-            if module_spec.startswith("."):
-                continue
-            add_dep(module_spec)
-            for imported_name in imported_names:
-                if imported_name and imported_name != "*":
-                    add_dep(module_spec + "." + imported_name)
-    finally:
-        # Also release after a scanner/dependency callback raises; do not keep
-        # the extra owner through an exception traceback.
-        scope_state.clear()
+    for dep_mod in _iter_source_import_specs(source, top_level_only=True):
+        add_dep(dep_mod)
+        top_mod = dep_mod.split(".", 1)[0]
+        add_dep(top_mod)
+    for module_spec, imported_names in _iter_source_import_from_specs(source, top_level_only=True):
+        if module_spec.startswith("."):
+            continue
+        add_dep(module_spec)
+        for imported_name in imported_names:
+            if imported_name and imported_name != "*":
+                add_dep(module_spec + "." + imported_name)
 
     for _dep_src, dep_mod in _relative_import_targets(
         src_path,

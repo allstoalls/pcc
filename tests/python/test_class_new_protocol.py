@@ -17,6 +17,7 @@ survived: the singleton case looked correct.
 from __future__ import annotations
 
 import subprocess
+import sys
 
 
 _SOURCE = '''
@@ -104,7 +105,7 @@ def _build_and_run(tmp_path, name, source):
         [str(exe)], text=True, capture_output=True, timeout=180, check=True
     )
     reference = subprocess.run(
-        ["python3", str(src)], text=True, capture_output=True, timeout=180, check=True
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=180, check=True
     )
     assert run.stdout == reference.stdout, (
         "pcc:\n" + run.stdout + "\ncpython:\n" + reference.stdout

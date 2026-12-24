@@ -231,7 +231,7 @@ def test_default_off_mode_auto_routes_available_native_stdlib():
 
 
 def test_recursive_off_mode_routes_warnings_filter_calls_native():
-    """The closed stdlib graph must execute the pcc-owned warnings provider.
+    """The closed stdlib graph must hold CPython's warnings module, compiled.
 
     Emit-only requests deliberately do not auto-close their stdlib graph, so
     request the recursive closure explicitly here.  Executable compilation
@@ -251,9 +251,9 @@ def test_recursive_off_mode_routes_warnings_filter_calls_native():
     )
     assert "call ptr @py_cpy_import" not in ir_text
     assert "@.cpy.mod.warnings" not in ir_text
-    assert "@user_warnings_warn" in ir_text
-    assert "@user_warnings_filterwarnings" in ir_text
-    assert "@user_warnings_simplefilter" in ir_text
+    assert "@user__py_warnings_warn(" in ir_text
+    assert "@user__py_warnings_filterwarnings(" in ir_text
+    assert "@user__py_warnings_simplefilter(" in ir_text
 
 
 def test_contextvar_constructor_and_sys_maxsize_stay_native():

@@ -869,11 +869,26 @@ def py_func_attach_code_metadata(func, signature, name) -> int:
         py_decref(names)
         py_decref(kinds)
         return -1
-    rc: int = py_obj_setattr(func, cstr("__code__"), code)
-    py_decref(code)
     py_decref(names)
     py_decref(kinds)
-    return rc
+    # The function has no definition, so ``func.__code__ = code`` would be
+    # refused: its code object is one of its own members.
+    members = pcc_gc_load_ptr(func, ptr_add(func, 88))
+    if ptr_is_null(members):
+        members = py_dict_new()
+        if ptr_is_null(members):
+            py_decref(code)
+            return -1
+        pcc_gc_store_ptr(func, ptr_add(func, 88), members)
+        py_decref(members)
+    key = py_str_new(cstr("__code__"), 8)
+    if ptr_is_null(key):
+        py_decref(code)
+        return -1
+    py_dict_set(members, key, code)
+    py_decref(key)
+    py_decref(code)
+    return -1 if py_err_occurred() != 0 else 0
 
 
 def _signature_from_captures(captures, out_actual_slot):
@@ -2928,6 +2943,30 @@ def _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out):
             entry_name,
             cstr("compiled native function returned NULL without exception")
         )
+    return result
+
+
+@c_abi_export("py_func_vector_tuple_entry")
+def py_func_vector_tuple_entry(entry, captures, args, count: i64):
+    """Enter the vector body ``entry`` with the bound argument tuple ``args``.
+
+    The adapter of a function whose body reads a vector frame. The caller
+    owns ``captures`` and ``args`` for the whole call.
+    """
+    n: int = int(count)
+    if n < 0 or n > _VECTOR_FRAME_MAX_ARGS or py_tuple_len(args) != n:
+        return _func_type_error(cstr("function argument binding failed"))
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    memset(frame, 0, _VECTOR_FRAME_BYTES)
+    pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, captures)
+    index: int = 0
+    while index < n:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE,
+                  _tuple_borrow_known(args, index))
+        index = index + 1
+    result = call_ptr1(entry, frame)
+    pcc_gc_frame_leave(frame)
     return result
 
 

@@ -28,6 +28,37 @@ def test_pipeline_export_metadata_facade_is_thin():
         assert getattr(pipeline, name) is getattr(pipeline_exports, name)
 
 
+def test_a_module_selects_its_imports_and_what_their_exports_name(tmp_path):
+    """Not everything its imports import, which was most of the program."""
+    def class_export(owner, name, *bases):
+        return {"kind": "class", "class_name": name, "owning_module": owner,
+                "base_names": bases, "field_names": (), "field_types": ()}
+
+    function = {"kind": "func", "params": (), "return_ty": ("dyn",)}
+    exports = {
+        "root": {"main": dict(function)},
+        "dep": {"Sub": class_export("dep", "Sub", "Middle"),
+                "make": dict(function, return_ty=("class", "Result", "results"))},
+        "middle": {"Middle": class_export("middle", "Middle", "bases.Base")},
+        "bases": {"Base": class_export("bases", "Base")},
+        "results": {"Result": class_export("results", "Result")},
+        "helper": {"help": dict(function)},
+    }
+    path = tmp_path / "native-exports.indexed"
+    pipeline_exports._write_native_exports_wire(
+        path, exports, {},
+        module_dependencies={"root": ("dep",), "dep": ("middle", "results", "helper"),
+                             "middle": ("bases", "helper")},
+    )
+
+    def selected(module):
+        return set(pipeline_exports._read_native_exports_wire_for_module(path, module)[0])
+
+    assert selected("root") == {"root", "dep", "middle", "bases", "results"}
+    assert selected("dep") == set(exports) - {"root"}
+    assert selected("bases") == {"bases"}
+
+
 def test_nested_annotation_text_normalises_without_driver_state():
     annotation = pipeline_exports._normalise_export_annotation_text(
         "dict[str, list[tuple[int, bytes]]]"
@@ -82,7 +113,7 @@ def test_native_export_manifest_roundtrip_is_deterministic(tmp_path):
 
 
 @pytest.mark.parametrize("indexed", (False, True))
-@pytest.mark.parametrize("reader", ("full", "full_with_uses", "module"))
+@pytest.mark.parametrize("reader", ("full", "full_with_uses"))
 def test_native_export_readers_read_wire_once(tmp_path, monkeypatch, indexed, reader):
     exports = {"root": {}, "dep": {}}
     derived = {"Base": ("dep", "Child")}
@@ -92,9 +123,6 @@ def test_native_export_readers_read_wire_once(tmp_path, monkeypatch, indexed, re
     if indexed:
         options = {
             "module_dependencies": {"root": ("dep",)},
-            "unique_class_preload_index": (
-                type_infer.build_unique_external_class_preload_index(exports)
-            ),
         }
     pipeline_exports._write_native_exports_wire(path, exports, derived, uses, **options)
     events = []
@@ -117,24 +145,82 @@ def test_native_export_readers_read_wire_once(tmp_path, monkeypatch, indexed, re
             return self.stream.read()
 
     monkeypatch.setattr(pipeline_exports, "open", TrackedReader, raising=False)
-    if reader == "module":
-        actual = pipeline_exports._read_native_exports_wire_for_module(path, "root")
-        preload = (
-            {"types": (), "base_keys": (), "drop_keys": (), "set_keys": ()}
-            if indexed
-            else {"types": (), "keys": (), "dependencies": ()}
-        )
-        assert actual == (exports, derived, preload, indexed)
-    else:
-        include_uses = reader == "full_with_uses"
-        actual = pipeline_exports._read_native_exports_wire(path, include_uses)
-        assert actual == (
-            (exports, derived, uses) if include_uses else (exports, derived)
-        )
+    include_uses = reader == "full_with_uses"
+    actual = pipeline_exports._read_native_exports_wire(path, include_uses)
+    assert actual == (
+        (exports, derived, uses) if include_uses else (exports, derived)
+    )
     assert events == [
         ("open", (path, "r"), {"encoding": "utf-8"}),
         ("read",),
     ]
+
+
+def _module_exports_file(path):
+    exports = {
+        "root": {"f": {"kind": "function", "note": "\u00e9\n\t"}},
+        "unused": {"big": {"kind": "constant", "value": "x" * 100_000}},
+        "d\u00e9p": {"g": {"kind": "function"}},
+        "host": {"Host": {"kind": "class"}},
+    }
+    derived = {"Base": ("d\u00e9p", "Child")}
+    pipeline_exports._write_native_exports_wire(
+        path, exports, derived, (("root", "f"),),
+        module_dependencies={"root": ("d\u00e9p",)},
+        contextual_modules=("root",),
+        contextual_host_exports={"host": {"Host": {"kind": "class"}}},
+    )
+    return exports, derived
+
+
+def test_the_module_reader_reads_only_the_rows_it_needs(tmp_path, monkeypatch):
+    path = tmp_path / "native-exports.wire"
+    exports, derived = _module_exports_file(path)
+    read = []
+    original_open = open
+
+    class CountingReader:
+        def __init__(self, *args, **kwargs):
+            self.stream = original_open(*args, **kwargs)
+            self.seek, self.tell = self.stream.seek, self.stream.tell
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.stream.close()
+
+        def read(self, *size):
+            data = self.stream.read(*size)
+            read.append(len(data))
+            return data
+
+    monkeypatch.setattr(pipeline_exports, "open", CountingReader, raising=False)
+    actual = pipeline_exports._read_native_exports_wire_for_module(path, "root")
+    selected = {name: exports[name] for name in ("root", "d\u00e9p")}
+    assert actual == (dict(selected, host={"Host": {"kind": "class"}}), derived, None, True)
+    assert sum(read) < 2000 < path.stat().st_size
+
+
+def test_a_file_whose_places_do_not_fit_is_read_as_a_whole(tmp_path):
+    path = tmp_path / "native-exports.wire"
+    _module_exports_file(path)
+    whole = path.read_bytes()
+    expected = pipeline_exports._read_native_exports_wire_for_module(path, "root")
+    places = whole.rindex(b"\nI\t") + 1
+    end = whole.rindex(b"\nE\t") + 1
+    changed = whole.replace(b'"kind": "function"', b'"kind":  "function"', 1)
+    for damaged in (
+        whole[:places],                     # An earlier compiler's file.
+        whole[:end],
+        whole[:end] + b"E\t" + b"9" * 20 + b"\n",
+        whole[:end] + b"E\t" + b"x" * 20 + b"\n",
+        whole[:places] + whole[places:].replace(b"[", b"[1", 3),
+        whole[:places] + b"I\t{}\n" + whole[end:],
+        changed,                            # Every later row moved.
+    ):
+        path.write_bytes(damaged)
+        assert pipeline_exports._read_native_exports_wire_for_module(path, "root") == expected
 
 
 @pytest.mark.parametrize("indexed", (False, True))
@@ -172,9 +258,6 @@ def test_native_export_text_decoder_matches_reader_without_file_access(
     if indexed:
         options = {
             "module_dependencies": {},
-            "unique_class_preload_index": (
-                type_infer.build_unique_external_class_preload_index(exports)
-            ),
         }
     pipeline_exports._write_native_exports_wire(path, exports, derived, uses, **options)
     expected = pipeline_exports._read_native_exports_wire(path, include_uses)
@@ -283,7 +366,7 @@ def test_legacy_export_optional_fields_remain_optional(tmp_path):
     assert pipeline_exports._read_native_exports_wire_for_module(path, "root") == (
         {},
         {},
-        {"types": (), "keys": (), "dependencies": ()},
+        {"types": (), "keys": ()},
         False,
     )
 
@@ -352,9 +435,6 @@ def test_indexed_native_export_wire_materializes_only_the_required_closure(
         exports,
         {},
         module_dependencies=dependencies,
-        unique_class_preload_index=(
-            type_infer.build_unique_external_class_preload_index(exports)
-        ),
     )
 
     full, _derived = pipeline_exports._read_native_exports_wire(path)
@@ -362,7 +442,7 @@ def test_indexed_native_export_wire_materializes_only_the_required_closure(
     assert pipeline_exports._read_native_exports_wire_raw_modules(path) == (
         pipeline_exports._native_export_to_wire(exports)
     )
-    selected, _derived, unique_preload, indexed = (
+    selected, _derived, preload, indexed = (
         pipeline_exports._read_native_exports_wire_for_module(path, "root")
     )
 
@@ -370,27 +450,10 @@ def test_indexed_native_export_wire_materializes_only_the_required_closure(
     assert tuple(selected) == (
         "root",
         "dep",
-        "leaf",
         "metadata.owner",
     )
     assert selected == {name: exports[name] for name in selected}
-    expected_preload = type_infer.build_unique_external_class_preload(
-        {name: value for name, value in exports.items() if name != "root"}
-    )
-    dropped = set(unique_preload["drop_keys"])
-    actual_by_key = {
-        key: unique_preload["types"][type_id]
-        for key, type_id in unique_preload["base_keys"]
-        if key not in dropped
-    }
-    for key, type_id in unique_preload["set_keys"]:
-        actual_by_key[key] = unique_preload["types"][type_id]
-    expected_by_key = {
-        key: expected_preload["types"][type_id]
-        for key, type_id in expected_preload["keys"]
-    }
-    assert actual_by_key == expected_by_key
-    assert "Solo" in actual_by_key
+    assert preload is None
     assert "unrelated" not in selected
     assert "unique.owner" not in selected
     assert "dup.a" not in selected
@@ -404,9 +467,6 @@ def test_indexed_native_export_wire_rejects_stale_dependency(tmp_path):
         {"root": {}},
         {},
         module_dependencies={"root": ()},
-        unique_class_preload_index=(
-            type_infer.build_unique_external_class_preload_index({"root": {}})
-        ),
     )
     text = path.read_text(encoding="utf-8")
     path.write_text(
@@ -442,9 +502,6 @@ def test_indexed_contextual_host_surface_is_lazy_and_root_scoped(tmp_path):
         exports,
         {},
         module_dependencies={name: () for name in exports},
-        unique_class_preload_index=(
-            type_infer.build_unique_external_class_preload_index(exports)
-        ),
         contextual_modules=("contextual",),
         contextual_host_exports={"host.module": {"Host": class_info}},
     )
@@ -472,7 +529,6 @@ def test_indexed_writer_releases_each_wire_metadata_row_before_converting_next(
     exports = {"root": {}, "dep": {}}
     derived = {"Base": ("dep", "Child")}
     uses = (("dep", "f"),)
-    preload = type_infer.build_unique_external_class_preload_index(exports)
     converted = []
     original = pipeline_exports._native_export_to_wire
     depth = 0
@@ -505,9 +561,8 @@ def test_indexed_writer_releases_each_wire_metadata_row_before_converting_next(
     pipeline_exports._write_native_exports_wire(
         path, exports, derived, uses,
         module_dependencies={"root": ("dep",)},
-        unique_class_preload_index=preload,
     )
-    assert len(converted) == 7 + 2 * len(exports)
+    assert len(converted) == 5 + len(exports)
     assert pipeline_exports._read_native_exports_wire(
         path, include_function_object_uses=True,
     ) == (exports, derived, uses)
@@ -518,7 +573,6 @@ def test_indexed_module_reader_slices_only_selected_payload_rows(tmp_path):
     path = tmp_path / "exports.indexed"
     pipeline_exports._write_native_exports_wire(
         path, exports, {}, module_dependencies={"root": ("dep",)},
-        unique_class_preload_index=type_infer.build_unique_external_class_preload_index(exports),
     )
     observed = []
 
@@ -527,7 +581,7 @@ def test_indexed_module_reader_slices_only_selected_payload_rows(tmp_path):
             # Only the final JSON payload slice, not the row headers.
             if isinstance(key, slice) and key.stop is None:
                 first, sep, rest = self.partition("\t")
-                if sep and first in ("M", "U"):
+                if sep and first == "M":
                     module, sep, payload = rest.partition("\t")
                     if sep and key.start == len(first) + len(module) + 2:
                         observed.append((first, module))
@@ -541,14 +595,14 @@ def test_indexed_module_reader_slices_only_selected_payload_rows(tmp_path):
     actual = pipeline_exports._decode_native_exports_wire_for_module(raw, "root")
     assert actual[0] == {"root": {}, "dep": {}}
     assert actual[3] is True
-    assert sorted(observed) == [("M", "dep"), ("M", "root"), ("U", "root")]
+    assert sorted(observed) == [("M", "dep"), ("M", "root")]
     observed.clear()
-    _metadata, preloads, modules, order = pipeline_exports._indexed_native_export_rows(raw)
+    _metadata, modules, order = pipeline_exports._indexed_native_export_rows(raw)
     # The other index consumers still see raw payload strings and a complete
     # inventory, not the reader's internal complete-row representation.
     assert order == ("root", "dep", "unrelated")
-    assert all(isinstance(value, str) for value in (*preloads.values(), *modules.values()))
-    assert len(observed) == 6
+    assert all(isinstance(value, str) for value in modules.values())
+    assert len(observed) == 3
 
 
 def test_owned_wire_fused_references_match_compatibility_scan():
@@ -574,7 +628,7 @@ def test_owned_wire_fused_references_match_compatibility_scan():
     assert len(actual) == len(set(actual))
 
 
-def test_indexed_fused_reference_closure_matches_legacy_order_and_preload(tmp_path):
+def test_indexed_fused_reference_closure_matches_legacy_order(tmp_path):
     # Different pending discovery order is harmless: publication uses the
     # original module inventory, not traversal order.
     exports = {
@@ -587,10 +641,9 @@ def test_indexed_fused_reference_closure_matches_legacy_order_and_preload(tmp_pa
     path = tmp_path / "wire"
     pipeline_exports._write_native_exports_wire(
         path, exports, {}, module_dependencies={"z": ("b",)},
-        unique_class_preload_index=type_infer.build_unique_external_class_preload_index(exports),
     )
     selected, derived, preload, indexed = pipeline_exports._read_native_exports_wire_for_module(path, "z")
     assert tuple(selected) == ("z", "a", "b", "c")
     assert selected == {name: exports[name] for name in selected}
     assert derived == {} and indexed
-    assert preload is not None
+    assert preload is None

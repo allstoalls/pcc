@@ -18,13 +18,17 @@ def _type_repr(obj):
         return "None"
     if isinstance(obj, (GenericAlias, Union)):
         return repr(obj)
-    if isinstance(obj, type):
-        module = getattr(obj, "__module__", "builtins")
-        qualname = getattr(obj, "__qualname__", None) or obj.__name__
-        if module == "builtins":
-            return qualname
-        return module + "." + qualname
-    return repr(obj)
+    if isinstance(obj, list):
+        return "[" + ", ".join([_type_repr(item) for item in obj]) + "]"
+    if hasattr(obj, "__origin__") and hasattr(obj, "__args__"):
+        return repr(obj)
+    qualname = getattr(obj, "__qualname__", None)
+    module = getattr(obj, "__module__", None)
+    if qualname is None or module is None:
+        return repr(obj)
+    if module == "builtins":
+        return str(qualname)
+    return str(module) + "." + str(qualname)
 
 
 def _make_parameters(args):
@@ -47,6 +51,13 @@ def _make_parameters(args):
             if parameter not in parameters:
                 parameters.append(parameter)
     return tuple(parameters)
+
+
+# What an alias does not read from its origin.
+_OWN_ATTRIBUTES = (
+    "__args__", "__bases__", "__class__", "__copy__", "__deepcopy__", "__mro_entries__", "__origin__",
+    "__parameters__", "__reduce__", "__reduce_ex__", "__typing_unpacked_tuple_args__", "__unpacked__",
+)
 
 
 class GenericAlias:
@@ -157,8 +168,8 @@ E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,)."""
         return _union(other, self)
 
     def __getattr__(self, name):
-        if name.startswith("__") and name.endswith("__"):
-            raise AttributeError(name)
+        if name in _OWN_ATTRIBUTES:
+            raise AttributeError("'types.GenericAlias' object has no attribute '" + name + "'")
         return getattr(self.__origin__, name)
 
 

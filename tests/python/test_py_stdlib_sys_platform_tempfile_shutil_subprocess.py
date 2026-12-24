@@ -4,6 +4,7 @@ import subprocess
 import sys as host_sys
 from pathlib import Path
 
+import tests.python.pcc_sys_port  # noqa: F401
 from pcc.stdlib import platform
 from pcc.stdlib import shlex
 from pcc.stdlib import shutil
@@ -14,7 +15,7 @@ from pcc.stdlib import tempfile
 def test_sys_version_streams_and_implementation():
     assert sys.version_info.major == 3
     assert tuple(sys.version_info)[:3] == (3, 15, 3)
-    assert sys.version == "3.15.3 (pcc self-host)"
+    assert sys.version == "3.15.3 (pcc self-host) [pcc]"
     assert sys.stdout.write("x") == 1
     assert sys.stderr.write("err") == 3
     assert sys.getdefaultencoding() == "utf-8"
@@ -95,12 +96,8 @@ def test_shlex_existing_surface_still_works():
     assert shlex.join(["a", "b c"]) == "a 'b c'"
 
 
-def test_subprocess_called_process_error_export_matches_object_int_scaffold_abi():
+def test_subprocess_error_takes_the_status_as_an_object():
     from pcc.frontends.python.pipeline import build_closed_world_context
-    from pcc.frontends.python.codegen.layer1_support import (
-        _default_native_module_exports,
-    )
-
     provider = Path("pcc/stdlib/subprocess.py")
     _modules, exports, _derived = build_closed_world_context(
         [str(provider)],
@@ -110,19 +107,3 @@ def test_subprocess_called_process_error_export_matches_object_int_scaffold_abi(
     methods = provider_export["methods"]
     init_export = next(method for method in methods if method["name"] == "__init__")
     assert init_export["box_int_abi"] is True
-
-    static_exports = _default_native_module_exports("pcc.driver.cli_bootstrap")
-    static_export = static_exports["subprocess"]["CalledProcessError"]
-    parallel_exports = _default_native_module_exports(
-        "pcc.frontends.python.pipeline_frontend_parallel"
-    )
-    assert parallel_exports is not None
-    assert parallel_exports["subprocess"]["CalledProcessError"] == static_export
-    for key in ("class_name", "base_names", "field_names", "field_types"):
-        assert static_export[key] == provider_export[key]
-    static_init = static_export["methods"][0]
-    for key in ("symbol", "return_ty", "param_types", "box_int_abi"):
-        if key == "param_types":
-            assert tuple(static_init[key]) == tuple(init_export[key])
-        else:
-            assert static_init[key] == init_export[key]

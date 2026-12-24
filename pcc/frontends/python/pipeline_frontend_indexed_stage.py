@@ -94,7 +94,8 @@ def run_host_indexed_stage(commands, manifest_paths, result_paths, chunks,
                       and str(os.environ.get(HOST_PRIOR_V4_ENV, "") or "").strip().lower() == "adaptive")
     frontend_tasks = [dict(task) for task in frontend_tasks]
     for task in frontend_tasks:
-        if task.get("startup_prior_model", "") in ("host-codegen-v1", "host-codegen-module-v1"):
+        if task.get("startup_prior_model", "") in (
+                "host-codegen-v1", "host-codegen-module-v1", "host-codegen-module-v2"):
             task["startup_prior_model"] = frontend_model
     order, _bands = resource_task_order(frontend_tasks)
     width = min(jobs, count)

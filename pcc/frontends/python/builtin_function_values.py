@@ -85,14 +85,15 @@ _HELPERS = {
             raise TypeError("argument for " + name + "() given by name ('" + keyword + "') and position (" + str(position + 1) + ")")
     return values
 ''',
-    # site puts its Quitter objects in builtins; pcc keeps them in the
-    # _sitebuiltins module, imported the first time a name is read.
+    # The objects that site puts in builtins: their module is imported the
+    # first time a name is read.
     "site": \
 '''def __pcc_builtin_site(name):
-    import _sitebuiltins
-    if name == "quit":
-        return _sitebuiltins.quit
-    return _sitebuiltins.exit
+    if name == "copyright" or name == "credits" or name == "license":
+        import _pcc_site_texts
+        return getattr(_pcc_site_texts, name)
+    import _pcc_site
+    return getattr(_pcc_site, name)
 ''',
     "async_generator": \
 '''def __pcc_builtin_async_generator(function, arguments, name):
@@ -151,11 +152,15 @@ _HELPERS = {
 }
 
 
-def _exactly_one(name):
-    return (("exactly_one",),
-            "def " + BUILTIN_VALUE_PREFIX + name + "(*args, **kwargs):\n"
-            "    __pcc_builtin_exactly_one(\"" + name + "\", args, kwargs)\n"
-            "    return " + name + "(args[0])\n")
+def _fixed(name, parameters, statement="return "):
+    """A builtin of a fixed argument count.
+
+    Its positional-only formals are CPython's, so a call of the value needs
+    no argument tuple or keyword dict; the runtime words the TypeError of a
+    call that does not bind (py_func.py, _builtin_signature_error).
+    """
+    return ((), "def " + BUILTIN_VALUE_PREFIX + name + "(" + parameters + ", /):\n"
+                "    " + statement + name + "(" + parameters + ")\n")
 
 
 def _positional(name, low, high, bodies):
@@ -202,29 +207,36 @@ _SOURCES = {
                "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
                "    " + _no_frame("locals") + "\n"),
     "vars": _positional("vars", 0, 1, {0: _no_frame("vars"), 1: "return vars(args[0])"}),
-    "abs": _exactly_one("abs"),
-    "all": _exactly_one("all"),
-    "any": _exactly_one("any"),
-    "ascii": _exactly_one("ascii"),
-    "bin": _exactly_one("bin"),
-    "callable": _exactly_one("callable"),
-    "chr": _exactly_one("chr"),
-    "hash": _exactly_one("hash"),
-    "hex": _exactly_one("hex"),
-    "id": _exactly_one("id"),
-    "len": _exactly_one("len"),
-    "oct": _exactly_one("oct"),
-    "ord": _exactly_one("ord"),
-    "repr": _exactly_one("repr"),
-    "delattr": _positional("delattr", 2, 2, {2: "delattr(args[0], args[1])"}),
-    "divmod": _positional("divmod", 2, 2, {2: "return divmod(args[0], args[1])"}),
+    "breakpoint": ((),
+                   "def " + BUILTIN_VALUE_PREFIX + "breakpoint(*args, **kws):\n"
+                   "    import sys\n"
+                   "    hook = getattr(sys, \"breakpointhook\", None)\n"
+                   "    if hook is None:\n"
+                   "        raise RuntimeError(\"lost sys.breakpointhook\")\n"
+                   "    return hook(*args, **kws)\n"),
+    "abs": _fixed("abs", "number"),
+    "all": _fixed("all", "iterable"),
+    "any": _fixed("any", "iterable"),
+    "ascii": _fixed("ascii", "obj"),
+    "bin": _fixed("bin", "integer"),
+    "callable": _fixed("callable", "obj"),
+    "chr": _fixed("chr", "i"),
+    "hash": _fixed("hash", "obj"),
+    "hex": _fixed("hex", "integer"),
+    "id": _fixed("id", "obj"),
+    "len": _fixed("len", "obj"),
+    "oct": _fixed("oct", "integer"),
+    "ord": _fixed("ord", "character"),
+    "repr": _fixed("repr", "obj"),
+    "delattr": _fixed("delattr", "obj, name", ""),
+    "divmod": _fixed("divmod", "x, y"),
     "format": _positional("format", 1, 2, {1: "return format(args[0])",
                                             2: "return format(args[0], args[1])"}),
     "getattr": _positional("getattr", 2, 3, {2: "return getattr(args[0], args[1])",
                                               3: "return getattr(args[0], args[1], args[2])"}),
-    "hasattr": _positional("hasattr", 2, 2, {2: "return hasattr(args[0], args[1])"}),
-    # The text streams do all the work, as in CPython when they are not a
-    # terminal; on a terminal CPython may edit the line with readline.
+    "hasattr": _fixed("hasattr", "obj, name"),
+    # The text streams do the work, but a program that has imported readline
+    # edits the line on a terminal.
     "input": (("positional",),
               "def " + BUILTIN_VALUE_PREFIX + "input(*args, **kwargs):\n"
               "    import sys\n"
@@ -235,6 +247,11 @@ _SOURCES = {
               "        raise RuntimeError(\"lost sys.stdin\")\n"
               "    if output is None:\n"
               "        raise RuntimeError(\"lost sys.stdout\")\n"
+              "    editor = sys.modules.get(\"readline\")\n"
+              "    if editor is not None:\n"
+              "        line = editor._input(str(args[0]) if args else \"\")\n"
+              "        if line is not None:\n"
+              "            return line\n"
               "    if args:\n"
               "        output.write(str(args[0]))\n"
               "    output.flush()\n"
@@ -246,11 +263,11 @@ _SOURCES = {
               "    if line[-1] == \"\\n\":\n"
               "        return line[:-1]\n"
               "    return line\n"),
-    "isinstance": _positional("isinstance", 2, 2, {2: "return isinstance(args[0], args[1])"}),
-    "issubclass": _positional("issubclass", 2, 2, {2: "return issubclass(args[0], args[1])"}),
+    "isinstance": _fixed("isinstance", "obj, class_or_tuple"),
+    "issubclass": _fixed("issubclass", "cls, class_or_tuple"),
     "iter": _positional("iter", 1, 2, {1: "return iter(args[0])", 2: "return iter(args[0], args[1])"}),
     "next": _positional("next", 1, 2, {1: "return next(args[0])", 2: "return next(args[0], args[1])"}),
-    "setattr": _positional("setattr", 3, 3, {3: "setattr(args[0], args[1], args[2])"}),
+    "setattr": _fixed("setattr", "obj, name, value", ""),
     "max": (("min_max",),
             "def " + BUILTIN_VALUE_PREFIX + "max(*args, **kwargs):\n"
             "    return __pcc_builtin_min_max(\"max\", args, kwargs, True)\n"),
@@ -348,9 +365,16 @@ _SOURCES = {
 }
 
 
-# The builtins site adds: objects of _sitebuiltins, read through the
-# "site" helper.
-SITE_BUILTIN_NAMES = ("exit", "quit")
+# The builtins site adds and the module of each: the "site" helper reads them.
+SITE_BUILTIN_MODULES = {
+    "copyright": "_pcc_site_texts",
+    "credits": "_pcc_site_texts",
+    "exit": "_pcc_site",
+    "help": "_pcc_site",
+    "license": "_pcc_site_texts",
+    "quit": "_pcc_site",
+}
+SITE_BUILTIN_NAMES = tuple(SITE_BUILTIN_MODULES)
 
 # The builtin classes that are written in Python and the module of each: a
 # module that names one without binding it imports it from there.
@@ -396,7 +420,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext")
+_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext", "breakpoint")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -954,9 +978,9 @@ def inject_builtin_function_values(module: Module) -> Module:
             if name not in module_bound_names(module.body) and _reads_global(module.body, name):
                 imports.append(ImportFrom(
                     module.body[0].span, PYTHON_BUILTIN_CLASSES[name], ((name, None),)))
-    if module.name == "_sitebuiltins":
-        # It defines the objects the helper reads from it.
-        for name in SITE_BUILTIN_NAMES:
+    for name in SITE_BUILTIN_NAMES:
+        # The module that defines the object is where the helper reads it.
+        if module.name == SITE_BUILTIN_MODULES[name]:
             found.discard(name)
     if timing:
         profile_end(None, "lift_builtin_discovery", started, None)

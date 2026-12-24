@@ -40,7 +40,6 @@ from pcc.runtime.py.py_abi_constants import (
     PYMEMORYVIEWOBJECT_BASE_OFFSET,
     PYMEMORYVIEWOBJECT_DIMS_OFFSET,
     PYMEMORYVIEWOBJECT_EXPORTS_OFFSET,
-    PYMEMORYVIEWOBJECT_FORMAT_OFFSET,
     PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET,
     PYMEMORYVIEWOBJECT_NBYTES_OFFSET,
     PYMEMORYVIEWOBJECT_NDIM_OFFSET,
@@ -92,6 +91,7 @@ py_memoryview_is_fortran_contiguous = extern("py_memoryview_is_fortran_contiguou
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_buffer_method_view = extern("py_buffer_method_view", (c_ptr,), c_ptr)
+py_memoryview_format = extern("py_memoryview_format", (c_ptr,), c_ptr)
 py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -293,7 +293,7 @@ def _view_describe(obj, view, flags: int) -> None:
     store_i64(view, 24, load_i64(obj, PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET))
     store_i32(view, 32, load_i32(obj, PYMEMORYVIEWOBJECT_READONLY_OFFSET))
     if (flags & 0x0004) != 0:
-        store_ptr(view, 40, ptr_add(obj, PYMEMORYVIEWOBJECT_FORMAT_OFFSET))
+        store_ptr(view, 40, py_memoryview_format(obj))
     if (flags & 0x0008) != 0:
         store_i32(view, 36, ndim)
         # A 0-dimension view publishes no shape; the record starts zeroed.
@@ -358,14 +358,19 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     lease_owner = pcc_gc_resolve_borrowed_root_slot_unlocked(roots, _GET_LEAF)
     # Sample once, at registration, never across the metadata allocation.
     # A bytearray's pointer and length are one pair under its payload lock.
-    py_bytearray_payload_lock(lease_owner)
-    buf = py_bytes_data_ptr(lease_owner)
-    length: int = load_i64(lease_owner, 16)
-    if load_i32(lease_owner, 8) == PY_TYPE_BYTEARRAY:
-        count: int = load_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
-        store_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count + 1)
-    py_bytearray_payload_unlock(lease_owner)
-    readonly: int = 1 if load_i32(lease_owner, 8) == PY_TYPE_BYTES else 0
+    # Another owner holds memory that only its view describes.
+    leaf_type: int = load_i32(lease_owner, 8)
+    buf = null()
+    length: int = 0
+    if leaf_type == PY_TYPE_BYTES or leaf_type == PY_TYPE_BYTEARRAY:
+        py_bytearray_payload_lock(lease_owner)
+        buf = py_bytes_data_ptr(lease_owner)
+        length = load_i64(lease_owner, 16)
+        if leaf_type == PY_TYPE_BYTEARRAY:
+            count: int = load_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+            store_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count + 1)
+        py_bytearray_payload_unlock(lease_owner)
+    readonly: int = 1 if leaf_type == PY_TYPE_BYTES else 0
     store_i64(meta, 0, length)  # shape
     store_i64(meta, 8, 1)  # strides
     store_ptr(meta, 16, lease_owner)

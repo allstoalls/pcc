@@ -35,6 +35,7 @@ from pcc.frontends.python.class_body_statements import (
     run_function_declared_names,
 )
 from pcc.frontends.python.codegen.class_body_scope import class_nested_scope_env
+from pcc.frontends.python.codegen.code_descriptors import public_module_name
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
 from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
@@ -528,9 +529,7 @@ class _Body:
         parent = self.parent
         cd = self.cd
         span = cd.span
-        module_name = "__main__"
-        if parent._skip_program_main and parent.ast_module.name:
-            module_name = parent.ast_module.name
+        module_name = public_module_name(parent, int(span.line) if span is not None else 0)
         self.bind("__module__", _text(span, module_name), span)
         self.bind("__qualname__", _text(span, self.lowering._class_source_qualname(cd)), span)
         self.bind("__firstlineno__", IntLit(span, IntType(name="int"), self.info.firstlineno), span)

@@ -135,6 +135,8 @@ def test_failed_pool_evidence_uses_latest_accepted_peer_charge(tmp_path, monkeyp
     monkeypatch.delenv(policy.TREE_STATE_ENV, raising=False)
     monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "0")
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: owner)
+    # A compile of another test may have left the process that forks workers.
+    monkeypatch.setattr(pool, "_host_fork_server_bytes", lambda: 0)
     monkeypatch.setattr(pool, "time", clock)
     monkeypatch.setattr(policy, "time", clock)
     monkeypatch.setattr(pool, "_start_resource_worker", start)
@@ -232,6 +234,7 @@ def task(model="host-indexed-frontend-v1", source=100, ast=200, exports=300):
     ("host-summary-v1", 192 * MIB + 5 * (200 + 300)),
     ("host-codegen-v1", 128 * MIB + 224 * (100 + 200) + 43 * 300),
     ("host-codegen-module-v1", 256 * MIB + 256 * (100 + 200) + 4 * 300),
+    ("host-codegen-module-v2", 160 * MIB + 144 * (100 + 200)),
     ("host-indexed-frontend-v1", 128 * MIB + 80 * (100 + 200) + 11 * 300),
 ])
 def test_phase_models_use_bytes_and_apply_existing_margin_once(model, working):
@@ -639,15 +642,16 @@ def test_only_the_actual_cpython_worker_prefix_receives_a_host_prior(tmp_path, m
         assert policy.task_startup_prior_bytes(item) == 0
 
 
-def test_module_codegen_prior_covers_exactly_one_module():
-    item = task("host-codegen-module-v1")
+@pytest.mark.parametrize("model", ["host-codegen-module-v1", "host-codegen-module-v2"])
+def test_module_codegen_prior_covers_exactly_one_module(model):
+    item = task(model)
     item["inputs"][5] = 2
     with pytest.raises(policy.WorkerMemoryError, match="exactly one module"):
         policy.task_startup_prior_bytes(item)
 
 
 @pytest.mark.parametrize("owner,count,model", [
-    ("host", 1, "host-codegen-module-v1"),
+    ("host", 1, "host-codegen-module-v2"),
     ("host", 2, "host-codegen-v1"),
     ("native", 1, "host-codegen-module-v1"),
     ("native", 2, "host-codegen-v1"),
@@ -767,7 +771,9 @@ def test_backend_prior_byte_binding_is_exact_and_detects_stale_task_mutation():
 
 
 @pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
-@pytest.mark.parametrize("frontend_model", ["host-codegen-v1", "host-codegen-module-v1"])
+@pytest.mark.parametrize("frontend_model", [
+    "host-codegen-v1", "host-codegen-module-v1", "host-codegen-module-v2",
+])
 @pytest.mark.parametrize("frontend_host,backend_host", [(False, False), (False, True), (True, False), (True, True)])
 def test_split_models_classify_frontend_and_backend_prefixes_independently(
         tmp_path, monkeypatch, frontend_host, backend_host, frontend_model, target):
@@ -898,8 +904,8 @@ def test_direct_singleton_prior_includes_full_peak_margin():
 
 @pytest.mark.parametrize("platform,guard,model", [
     ("darwin", True, "host-direct-module-v1"),
-    ("darwin", False, "host-codegen-module-v1"),
-    ("linux", True, "host-codegen-module-v1"),
+    ("darwin", False, "host-codegen-module-v2"),
+    ("linux", True, "host-codegen-module-v2"),
 ])
 def test_small_tree_prior_requires_guarded_host_direct_codegen(
     tmp_path, monkeypatch, platform, guard, model,
@@ -930,4 +936,4 @@ def test_small_tree_prior_requires_guarded_host_direct_codegen(
     assert workers.resource_tasks_for_commands([command])[0]["startup_prior_model"] == model
     monkeypatch.setenv("PCC_HOST_INDEXED_PROCESS_SPLIT", "1")
     split = workers.resource_tasks_for_commands([command])[0]
-    assert split["startup_prior_model"] == "host-codegen-module-v1"
+    assert split["startup_prior_model"] == "host-codegen-module-v2"

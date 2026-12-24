@@ -217,7 +217,7 @@ def test_importing_modules_outline_after_the_object_phase_import(tmp_path):
                                        "mem2reg,sroa,dce")
     assert build._without_pass(passes, build.OUTLINE_PASS) == "mem2reg,sroa,instcombine,dce"
     names = xinline.IMPORT_PASSES.split(",")
-    assert names.index("outline-slow-paths") == len(names) - 2 and names[-1] == "dce"
+    assert names[-3:] == ["outline-slow-paths", "share-tls-address", "dce"]
     assert names.index("outline-slow-paths") > max(
         index for index, name in enumerate(names) if name.startswith("inline"))
 

@@ -182,6 +182,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         raise LiftError(refused[1] + " (" + filename + ", line " + str(refused[0].line) + ")")
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
+    L.keeps_overloads = mod.keeps_overloads
     L.enter_marker_scope(mod.body, False, None)
     if not _is_raw(mod.body):
         L.annotate_module(mod.body)
@@ -349,7 +350,9 @@ class _Lifter:
         self.typed_dicts: set = set()  # the TypedDict classes lifted so far
         # Local names of typing.overload and of the typing module, from the
         # imports lifted so far (method_decorators.drop_superseded_overloads).
+        # Empty in a module that keeps them.
         self.overload_names: set[str] = set()
+        self.keeps_overloads = False
         # Local names bound by imports from the pcc package: c_abi_export
         # and the other compile-time markers of runtime modules.
         self.pcc_names: set[str] = set()
@@ -888,7 +891,7 @@ class _Lifter:
         for m, a in s.names:
             names_list.append((m, a))
             self.dataclass_imports.note_import(m, a)
-            if m == "typing" or m == "typing_extensions":
+            if (m == "typing" or m == "typing_extensions") and not self.keeps_overloads:
                 self.typing_aliases.add(a if a else m)
             if m == "pcc" or m.startswith("pcc."):
                 self.pcc_names.add(a if a else m.split(".")[0])
@@ -905,6 +908,7 @@ class _Lifter:
             if (
                 m == "overload"
                 and not s.level
+                and not self.keeps_overloads
                 and (s.module == "typing" or s.module == "typing_extensions")
             ):
                 self.overload_names.add(a if a else m)
@@ -1178,22 +1182,19 @@ class _Lifter:
             )
         if not pieces:
             return pa.StrLit(span, pa.StrType("str"), "")
+        if len(pieces) == 1:
+            return pieces[0]
         # CPython joins the parts with BUILD_STRING: the formatted parts are
         # str (``format`` raises otherwise) and are concatenated by value,
         # never through a str subclass's ``__add__``, into an exact str.
-        out = pieces[0]
-        i = 1
-        while i < len(pieces):
-            out = pa.Call(
-                span,
-                pa.StrType("str"),
-                pa.Name(span, _DYN, "__pcc_fstring_concat"),
-                (out, pieces[i]),
-                (),
-                builtin_callee=True,
-            )
-            i += 1
-        return out
+        return pa.Call(
+            span,
+            pa.StrType("str"),
+            pa.Name(span, _DYN, "__pcc_fstring_concat"),
+            tuple(pieces),
+            (),
+            builtin_callee=True,
+        )
 
     def _e_TString(self, e: pp._TString) -> pa.Expr:
         """``_template(strings, interpolations)``, whose strings are one more
@@ -2171,6 +2172,10 @@ def _lift_type_in(node, lifter) -> pa.Type:
         ty = _lookup_type_name(name)
         if ty is not None:
             return ty
+        for part in name.split("."):
+            if not part.isidentifier():
+                # "Node | None" or "ClassVar[int]" is no class's name.
+                return _DYN
         return _class_type(name)
     return _DYN
 

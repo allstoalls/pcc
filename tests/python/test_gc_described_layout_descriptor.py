@@ -234,7 +234,88 @@ static void record(void *slot,int64_t role,void *context) {
     t->count++;
     *p=0;
 }
+
+typedef struct RepeatedTrace {
+    int64_t *base; const int64_t *all; int64_t cursor; int64_t want;
+    int64_t count; int64_t bad; int64_t value;
+} RepeatedTrace;
+static void record_repeated(void *slot,int64_t role,void *context) {
+    RepeatedTrace *t=(RepeatedTrace *)context;
+    int64_t *p=(int64_t *)slot;
+    if(role!=1 || t->count>=t->want ||
+       (p-t->base)*8!=t->all[t->cursor+t->count] || *p!=t->value) {
+        t->bad=1;return;
+    }
+    t->count++; *p=0;
+}
+static int repeated_slices(const int64_t *desc,int64_t size,int64_t repeats,
+                           const int64_t *all,int64_t extent,int64_t total) {
+    if(pcc_gc_described_extent(desc,size,repeats)!=extent ||
+       pcc_gc_described_slot_count(desc,size,repeats)!=total)return 1;
+    for(int64_t k=0;k<total;k++)
+        if(pcc_gc_described_slot_offset(desc,size,repeats,k)!=all[k])return 2;
+    if(pcc_gc_described_slot_offset(desc,size,repeats,-1)!=-1 ||
+       pcc_gc_described_slot_offset(desc,size,repeats,total)!=-1)return 3;
+    for(int64_t cursor=0;cursor<=total+1;cursor++){
+        for(int64_t step=1;step<=5;step++){
+            int64_t budget=step==5?9223372036854775807LL:step;
+            int64_t want=cursor<total?total-cursor:0;
+            if(want>budget)want=budget;
+            int64_t owner[15]={7,11,0,0};
+            if(!pcc_gc_described_initialize_private(owner,extent,desc,size,repeats))return 4;
+            int64_t value=(int64_t)(void*)owner;
+            for(int64_t k=4;k<extent/8;k++)owner[k]=value;
+            RepeatedTrace t;t.base=owner;t.all=all;t.cursor=cursor;t.want=want;
+            t.count=0;t.bad=0;t.value=value;
+            int64_t state[2]={99,99};
+            if(!pcc_gc_described_visit_slots_slice(owner,cursor,budget,record_repeated,&t,state))return 5;
+            if(t.bad || t.count!=want || state[1]!=want ||
+               state[0]!=(cursor+want<total?cursor+want:-1))return 6;
+            for(int64_t k=4;k<extent/8;k++){
+                int seen=0;
+                for(int64_t j=0;j<want;j++)if(all[cursor+j]==k*8)seen=1;
+                if(owner[k]!=(seen?0:value))return 7;
+            }
+            if(owner[0]!=7 || owner[1]!=11 || owner[2]!=(int64_t)(void*)desc || owner[3]!=repeats)return 8;
+        }
+    }
+    return 0;
+}
+static int repeated_controls(void) {
+    const int64_t both[]={1,48,24,2,2,32,40,0,16};
+    const int64_t both_map[]={32,40,48,64,72,88,96,112};
+    const int64_t just_elements[]={1,32,16,0,2,0,8};
+    const int64_t element_map[]={32,40,48,56,64,72};
+    const int64_t primitive[]={1,32,1,0,0};
+    const int64_t reversed[]={1,48,24,1,2,40,16,0};
+    const int64_t duplicate[]={1,48,24,1,2,40,0,0};
+    const int64_t unaligned[]={1,48,24,1,2,40,1,16};
+    const int64_t bad_prefix[]={1,49,24,1,2,40,0,16};
+    const int64_t bad_stride[]={1,48,25,1,2,40,0,16};
+    const int64_t outside[]={1,48,24,1,2,40,0,24};
+    if(repeated_slices(both,sizeof(both),0,both_map,48,2))return 1;
+    if(repeated_slices(both,sizeof(both),1,both_map,72,4))return 2;
+    if(repeated_slices(both,sizeof(both),3,both_map,120,8))return 3;
+    if(repeated_slices(just_elements,sizeof(just_elements),0,element_map,32,0))return 4;
+    if(repeated_slices(just_elements,sizeof(just_elements),1,element_map,48,2))return 5;
+    if(repeated_slices(just_elements,sizeof(just_elements),3,element_map,80,6))return 6;
+    if(repeated_slices(primitive,sizeof(primitive),8,element_map,40,0))return 7;
+    if(pcc_gc_described_extent(reversed,sizeof(reversed),1)!=-1 ||
+       pcc_gc_described_extent(duplicate,sizeof(duplicate),1)!=-1 ||
+       pcc_gc_described_extent(unaligned,sizeof(unaligned),1)!=-1 ||
+       pcc_gc_described_extent(bad_prefix,sizeof(bad_prefix),0)!=-1 ||
+       pcc_gc_described_extent(bad_stride,sizeof(bad_stride),0)!=-1 ||
+       pcc_gc_described_extent(outside,sizeof(outside),1)!=-1)return 8;
+    const int64_t n=576460752303423485LL;
+    const int64_t max_extent=9223372036854775792LL;
+    if(pcc_gc_described_extent(just_elements,sizeof(just_elements),n)!=max_extent ||
+       pcc_gc_described_slot_count(just_elements,sizeof(just_elements),n)!=n*2 ||
+       pcc_gc_described_slot_offset(just_elements,sizeof(just_elements),n,n*2-1)!=max_extent-8 ||
+       pcc_gc_described_extent(just_elements,sizeof(just_elements),n+1)!=-1)return 9;
+    return 0;
+}
 int main(void) {
+    int controls=repeated_controls(); if(controls)return 70+controls;
     const int64_t bytes[] = {PCC_DESCRIBED_DESCRIPTOR_VERSION,32,1,0,0};
     const int64_t mixed[] = {1,48,24,1,2,40,0,16};
     const int64_t bad[] = {1,56,0,2,0,32,32};

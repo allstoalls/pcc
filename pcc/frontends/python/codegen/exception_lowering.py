@@ -41,6 +41,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_generator_context_leaves, emit_generator_terminal_frame_clear, funcdef_has_source_yield,
 )
+from pcc.frontends.python.module_inputs import note_source_file
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
 from pcc.frontends.python.codegen.stmt_dispatch_lowering import statement_bound_names
@@ -1175,7 +1176,7 @@ class ExceptionLoweringMixin:
         span: Optional[SourceSpan],
         *,
         open_dead_continuation: bool = False,
-        module_name: str = "",
+        about: str = "",
     ) -> None:
         tag = _BUILTIN_EXC_TAG[exc_name]
         span = self._error_site_span(span)
@@ -1187,11 +1188,11 @@ class ExceptionLoweringMixin:
         )
         self.builder.call(self.runtime["py_raise"], [exc])
         self._gc_release(exc)  # TLS retained the NEW constructor result.
-        if module_name:
-            # An ImportError says which module it is about.
+        if about:
+            # The ``name`` of an ImportError, NameError or AttributeError.
             self.builder.call(
                 self.runtime["py_import_error_name"],
-                [self._pooled_cstr_ptr(module_name, ".exc.module")],
+                [self._pooled_cstr_ptr(about, ".exc.module")],
             )
         _leave_with_raised(self, span, open_dead_continuation)
 
@@ -1795,6 +1796,7 @@ class ExceptionLoweringMixin:
             # leaves `source_line` empty exactly as the OSError path did.
             cached_lines = self._source_file_lines_cache.get(file_name)
             if cached_lines is None:
+                note_source_file(file_name)
                 try:
                     with open(
                         file_name, "r", encoding="utf-8"
@@ -1975,7 +1977,7 @@ class ExceptionLoweringMixin:
         exc: ir.Value,
         span: Optional[SourceSpan],
     ) -> None:
-        if span is None:
+        if span is None or self._stands_for_c_code():
             return
         span = self._error_site_span(span)
         func_ptr = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
@@ -2045,7 +2047,7 @@ class ExceptionLoweringMixin:
             return
         # The innermost expression (or statement) being lowered: the
         # error still passes through this frame at that line.
-        span = self._error_site_span(span)
+        span = None if self._stands_for_c_code() else self._error_site_span(span)
         err_target = self._current_try_err_block()
         function_exit_edge = err_target is None
         if function_exit_edge:

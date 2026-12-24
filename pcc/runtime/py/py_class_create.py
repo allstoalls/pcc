@@ -55,6 +55,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,
@@ -155,6 +156,7 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+pcc_gc_free_dead_instance = extern("pcc_gc_free_dead_instance", (c_ptr,), c_int64)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
@@ -349,9 +351,10 @@ def _dealloc_ptr_is_instance(o) -> bool:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset
-    and ReferenceType ``cls``'s MRO holds: each keeps its value or its items
-    in the one appended payload owner, so two conflict."""
+    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset,
+    property, staticmethod, classmethod and ReferenceType ``cls``'s MRO holds:
+    each keeps its value or its items in the one appended payload owner, so
+    two conflict."""
     if not _ptr_is_class(cls):
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -362,6 +365,7 @@ def _class_payload_bases(cls) -> int:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
                 or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_WEAKREF):
             count = count + 1
         index = index + 1
@@ -499,7 +503,7 @@ def py_instance_dealloc(o) -> None:
                 o,
                 ptr_add(fields_base, i * C_POINTER_SIZE),
             )
-            if ptr_is_null(v) == 0:
+            if ptr_is_null(v) == 0 and is_tagged_int(v) == 0:
                 # Null the slot before decref so a finalizer that re-enters
                 # py_instance_dealloc (its __del__ arg-tuple holds self and
                 # drops self back to 0 on free) reads NULL and does not
@@ -510,11 +514,14 @@ def py_instance_dealloc(o) -> None:
         # Detach before deferred decref/finalizers, including slots-only
         # protocol backing stores. The store owner resolves forwarding and
         # preserves the NULL-before-reentrant-cleanup invariant.
-        pcc_gc_store_ptr(o, _instance_reserved_owner_slot(o, cls), null())
+        # Most instances never had a dict: nothing is stored there.
+        owner_slot = _instance_reserved_owner_slot(o, cls)
+        if ptr_is_null(load_ptr(owner_slot, 0)) == 0:
+            pcc_gc_store_ptr(o, owner_slot, null())
         payload_slot = _instance_builtin_payload_slot(o, cls)
-        if ptr_is_null(payload_slot) == 0:
+        if ptr_is_null(payload_slot) == 0 and ptr_is_null(load_ptr(payload_slot, 0)) == 0:
             payload = pcc_gc_load_ptr(o, payload_slot)
-            if (ptr_is_null(payload) == 0 and is_tagged_int(payload) == 0
+            if (is_tagged_int(payload) == 0
                     and load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_WEAKREF):
                 py_weakref_disown(payload)
             pcc_gc_store_ptr(o, payload_slot, null())
@@ -524,7 +531,8 @@ def py_instance_dealloc(o) -> None:
         store_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET, null())
         if ptr_is_null(owner_class) == 0:
             py_decref(owner_class)
-    delayed_zpage_note: int = 0
+    if pcc_gc_free_dead_instance(o) != 0:
+        return
     pcc_gc_note_object_freeing(o)
     py_gc_untrack(o)
     pcc_gc_free_object_memory(o)
@@ -1442,6 +1450,7 @@ def _class_mark_builtin_roles(cls) -> None:
         if tag == PY_TYPE_DICT or (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
             py_class_mark_dict_subclass(cls)
         if (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG
+                or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0):
             py_class_mark_builtin_container_subclass(cls)
         index = index + 1
@@ -2283,8 +2292,8 @@ def py_value_is_abstract(value) -> int:
 def _abc_value_is_abstract(value) -> int:
     """CPython's ``getattr(value, "__isabstractmethod__", False)`` for the
     values a class body binds: a function, a classmethod or staticmethod
-    (abstract with its function) and a property (abstract when an accessor
-    is). Other values are not abstract."""
+    (abstract with its function), a property (abstract when an accessor is)
+    and an instance of a class. Other values are not abstract."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return 0
     if not _ptr_can_have_header(value):
@@ -2308,8 +2317,9 @@ def _abc_value_is_abstract(value) -> int:
             result = _abc_function_is_abstract(
                 pcc_gc_load_ptr(value, ptr_add(value, PYPROPERTYOBJECT_FDEL_OFFSET)))
         return result
-    if _is_extension_value(value):
-        # A C extension's function type, such as Cython's.
+    if _is_extension_value(value) or tag == PY_TYPE_INSTANCE or (
+            tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        # A C extension's function type, such as Cython's, is one of them.
         flag = py_obj_getattr(value, cstr("__isabstractmethod__"))
         if ptr_is_null(flag) != 0:
             if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
@@ -3128,6 +3138,12 @@ def py_obj_call_loaded_method_owned_roots(method_slot, receiver_slot, sources, c
     return i64(status)
 
 
+def _is_function(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC else 0
+
+
 @c_abi_export("py_obj_call_vector_borrowed_roots")
 def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, count: i64, result_slot, loaded_method: i64) -> i64:
     """Non-consuming invocation using private activation roots.
@@ -3182,6 +3198,17 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
                                             current_receiver, load_ptr(args, 0))
                 store_ptr(result_slot, 0, result)
                 if ptr_is_null(result) == 0 and pcc_gc_publish_owned_root(result_slot) == 0:
+                    status = 0
+            elif py_err_occurred() == 0 and _is_function(load_ptr(callable_slot, 0)) != 0:
+                # A function without a vector entry: these roots already
+                # hold it and its arguments, as py_obj_call_slots's would.
+                result = py_func_call_kwargs(load_ptr(callable_slot, 0), load_ptr(args, 0), null())
+                store_ptr(result_slot, 0, result)
+                if ptr_is_null(result) != 0:
+                    _special_error(cstr("call failed without an exception"))
+                elif py_err_occurred() != 0:
+                    pcc_gc_store_root(result_slot, null())
+                elif pcc_gc_publish_owned_root(result_slot) == 0:
                     status = 0
             else:
                 status = py_obj_call_slots(callable_slot, args, null(), result_slot)

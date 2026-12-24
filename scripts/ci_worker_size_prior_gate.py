@@ -360,7 +360,7 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
 # Reconcile source hashes and node identities before updating this receipt;
 # collection is not execution evidence and UNRUN is never counted as PASS.
 HOST_COUNTS = (
-    150, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
+    164, 3, 350, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
     4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55,
     92, 12, 32, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
     116, 43, 10, 1, 38, 43, 41, 46, 41, 32, 25, 43, 24, 7,
@@ -744,10 +744,7 @@ def admission_metrics(text, compile_wall, *, dedicated=False):
     for row in events:
         if "module_count" in row:
             assert len(row["modules"]) == row["module_count"]
-            if row["phase"] == "preload-delta":
-                assert row["indices"] == []  # Existing module-only full-graph diagnostics.
-            else:
-                assert len(row["indices"]) == row["module_count"]
+            assert len(row["indices"]) == row["module_count"]
         event, stamp = row["event"], row["monotonic_s"]
         key, task = (row["phase"], row["task"], row["pid"]), (row["phase"], row["task"])
         indices = tuple(row["indices"])

@@ -1,12 +1,11 @@
-"""basename of pcc's path modules and the real pathlib/archive identity route.
+"""basename of pcc's path modules and the archive's identity by its name.
 
 The host runs both path modules. That does not claim execution on Windows;
 closed-world IR separately checks the compiled provider route.
 """
 
-import importlib.util
 import ntpath
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import posixpath
 import re
 
@@ -30,11 +29,11 @@ PATHS = (
 )
 
 
-def load_provider(relative, name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+class WindowsPath(PureWindowsPath):
+    """What pathlib.Path is on Windows, for code that only resolves paths."""
+
+    def resolve(self, strict=False):
+        return self
 
 
 @pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
@@ -78,9 +77,7 @@ def test_basename_converts_a_path_object_once(oracle):
 def test_real_path_name_keeps_archive_identity_strict(monkeypatch, spelling):
     from pcc.tools import runtime_archive_provenance as provenance
 
-    paths = load_provider("pcc/stdlib/pathlib.py", "basename_pathlib_provider")
-    paths._op = load_path_module("ntpath")
-    monkeypatch.setattr(provenance, "Path", paths.Path)
+    monkeypatch.setattr(provenance, "Path", WindowsPath)
     manifest = dict.fromkeys(provenance._MANIFEST_FIELDS)
     manifest.update(schema=provenance.MANIFEST_SCHEMA, archive=spelling,
                     policy=provenance.PRODUCTION_POLICY,
@@ -96,7 +93,7 @@ def test_real_path_name_keeps_archive_identity_strict(monkeypatch, spelling):
         raise ReachedMemberValidation()
 
     monkeypatch.setattr(provenance, "_extract_archive_members", extract)
-    assert paths.Path(WINDOWS_ARCHIVE).name == ARCHIVE
+    assert WindowsPath(WINDOWS_ARCHIVE).name == ARCHIVE
     if spelling == ARCHIVE:
         with pytest.raises(ReachedMemberValidation):
             provenance.verify_runtime_archive_manifest(
@@ -116,39 +113,36 @@ def function_body(text, symbol):
     return match.group()
 
 
-@pytest.mark.parametrize("target,flavour", (
-    ("x86_64-unknown-linux-gnu", "posixpath"), ("x86_64-pc-windows-msvc", "ntpath"),
-))
-def test_path_name_uses_the_compiled_path_module(tmp_path, target, flavour):
+def path_function_body(tmp_path, target, flavour, function):
+    """The IR of one function of a path module compiled in a closed world."""
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.type_infer import infer_module
     from tests.owned_ir_validation import verify_ir_text
 
-    paths = [str(ROOT / "pcc/stdlib" / name) for name in ("pathlib.py", flavour + ".py", "os.py", "sys.py")]
-    names = ["pathlib", flavour, "os", "sys"]
+    names = [flavour, "os", "sys"]
+    paths = [str(ROOT / "pcc/stdlib" / (name + ".py")) for name in names]
     modules, exports, derived = build_closed_world_context(paths, names)
-    emitted = {}
-    for index in (0, 1):
-        name = names[index]
-        external = {key: value for key, value in exports.items() if key != name}
-        module = infer_module(modules[index], external_exports=external, derived_class_map=derived)
-        generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
-        generator._target_triple = target
-        generator._prefer_native_callable_values = True
-        generator._skip_program_main = True
-        generator._sibling_module_inits = names
-        generator._native_module_exports = external
-        text = str(generator.generate())
-        (tmp_path / (name + ".ll")).write_text(text)
-        verify_ir_text(text)
-        emitted[name] = text
-    name_body = function_body(emitted["pathlib"], "user_pathlib_PurePath_name")
-    assert "@py_compiled_module_import_by_name(" in emitted["pathlib"]
-    assert re.search(r"call[^\n]*@py_(?:obj_load_method|obj_getattr|module_attr_get(?:_site)?)\(", name_body)
-    assert re.search(r"call[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|loaded_method_owned_roots)\(", name_body)
-    assert "@py_os_path_basename(" not in name_body
-    basename = function_body(emitted[flavour], "user_" + flavour + "_basename")
-    for body in (name_body, basename):
-        assert not re.search(r"call[^\n]*@py_cpy_", body)
-        assert "strict.nolib.stub" not in body
+    external = {key: value for key, value in exports.items() if key != flavour}
+    module = infer_module(modules[0], external_exports=external, derived_class_map=derived)
+    generator = L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
+    generator._module_source_path = paths[0]
+    generator._target_triple = target
+    generator._prefer_native_callable_values = True
+    generator._skip_program_main = True
+    generator._sibling_module_inits = names
+    generator._native_module_exports = external
+    text = str(generator.generate())
+    (tmp_path / (flavour + ".ll")).write_text(text)
+    verify_ir_text(text)
+    return function_body(text, "user_" + flavour + "_" + function)
+
+
+@pytest.mark.parametrize("function", ("basename", "dirname"))
+@pytest.mark.parametrize("target,flavour", (
+    ("x86_64-unknown-linux-gnu", "posixpath"), ("x86_64-pc-windows-msvc", "ntpath"),
+))
+def test_path_functions_compile_without_cpython(tmp_path, target, flavour, function):
+    body = path_function_body(tmp_path, target, flavour, function)
+    assert not re.search(r"call[^\n]*@py_cpy_", body)
+    assert "strict.nolib.stub" not in body

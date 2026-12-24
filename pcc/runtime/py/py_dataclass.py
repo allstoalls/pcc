@@ -379,9 +379,10 @@ def py_dataclass_doc(cls):
 
 
 @c_abi_export("pcc_dataclass_fields")
-def pcc_dataclass_fields(cls, stored):
-    """NEW ``cls.__dataclass_fields__``. The dataclasses module makes a
-    compiled dataclass's Field objects from its text when they are first read.
+def pcc_dataclass_fields(cls, stored, reader):
+    """NEW ``cls.__dataclass_fields__``, or ``cls.__dataclass_params__`` for
+    the dataclasses module's function ``_params_of`` as ``reader``. The module
+    makes a compiled dataclass's objects from its text when they are first read.
     ``stored`` (NEW, or NULL) is what the class namespaces hold: it answers for
     another class, and when the program does not have the module."""
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -397,7 +398,7 @@ def pcc_dataclass_fields(cls, stored):
     module = py_compiled_module_import_by_name(cstr("dataclasses"))
     if ptr_is_null(module) != 0:
         return stored
-    function = py_obj_getattr(module, cstr("_declared_of"))
+    function = py_obj_getattr(module, reader)
     py_decref(module)
     found = null()
     arguments = py_tuple_new(1)

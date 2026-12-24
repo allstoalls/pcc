@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import subprocess
+import sys
+
+import pytest
 
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler
@@ -111,7 +114,7 @@ int main(void) {
 def test_production_archive_plan_includes_freestanding_strtoint() -> None:
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,

@@ -49,6 +49,8 @@ class DeallocationModel(FinalizerModel):
             pcc_gc_load_ptr=lambda owner, slot: self.load(slot),
             pcc_gc_store_ptr=lambda owner, slot, value: self.store(slot, 0, value),
             pcc_gc_free_object_memory=self.free,
+            # A recorded object leaves the one-step free to the full disposal.
+            pcc_gc_free_dead_instance=lambda value: 0,
         )
         load_functions(RUNTIME / 'py_obj.py', {'_py_decref_finish'}, self.ns)
         load_functions(joined_source_path(RUNTIME / 'py_class.py'), {

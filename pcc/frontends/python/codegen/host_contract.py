@@ -27,6 +27,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_annotation_module_bindings_cache",
     "_ast_body",
     "_async_body_depth",
+    "_async_body_descriptors",
     "_attr_pool",
     "_box_int_locals",
     "_c_abi_export_symbols",
@@ -145,6 +146,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_vthread_may_park_func_names",
     "_vthread_may_park_method_ids",
     "_vthread_may_park_method_keys",
+    "_vthread_may_park_method_names",
     "_vthread_rejected_park_boundaries",
     "_hoist_wrap_caps",
     "_hoisted_capture_cells",
@@ -201,6 +203,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_native_adapter_bodies",
     "_declared_method_adapters",
     "_live_method_dispatch",
+    "_exact_class_call",
     "_native_vector_descriptors",
     "_native_vector_specs",
     "_manual_pointer_abi_functions",
@@ -494,6 +497,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_gc_one_slot_frame_map",
     "_gc_release",
     "_note_global_backed_value",
+    "_emit_class_receiver",
     "_value_available_at_insertion_point",
     "_gc_release_if_owned",
     "_emit_bit_as_bool_object",
@@ -762,6 +766,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_owned_descriptor_constructor",
     "_emit_owned_object_constructor",
     "_emit_owned_set_constructor",
+    "_emit_set_pop_call",
     "_dict_get_uses_owned_slots",
     "_emit_rooted_dict_get",
     "_emit_owned_os_getenv_call",
@@ -861,6 +866,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_attribute_failure",
     "_emit_error_releases",
     "_call_is_int_builtin",
+    "_stands_for_c_code",
 )
 
 

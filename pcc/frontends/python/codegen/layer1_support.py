@@ -408,17 +408,6 @@ def _populate_static_native_exports_0(out):
             (_export_arg("plan_path"),),
         ),
     }
-    out["pcc.frontends.python.preload_delta_worker"] = {
-        "run": _function_export(
-            ("int", 64, True),
-            (("str",), ("str",), ("str",)),
-            (
-                _export_arg("exports_path", ("str",)),
-                _export_arg("roots_path", ("str",)),
-                _export_arg("out_path", ("str",)),
-            ),
-        ),
-    }
     # ``cli_bootstrap.py`` consumes this self-host-safe package contract in
     # standalone as well as closed-world builds.  Keep the imported constants
     # and helpers native in the raw per-module probe; otherwise every call is
@@ -1186,7 +1175,7 @@ def _populate_static_native_exports_8(out):
                     ),
                 ),
                 ("_List", ("elems", "line", "start_line", "col", "end_line", "end_col")),
-                ("_Module", ("body", "type_parameters", "reads_annotations", "template_strings")),
+                ("_Module", ("body", "type_parameters", "reads_annotations", "template_strings", "keeps_overloads")),
                 ("_Name", ("ident", "line", "start_line", "col", "end_line", "end_col")),
                 ("_None", ("line", "start_line", "col", "end_line", "end_col")),
                 ("_Nonlocal", ("names", "line")),
@@ -1238,6 +1227,8 @@ def _populate_static_native_exports_8(out):
                         "end_col",
                     ),
                 ),
+                ("_TString", ("parts", "line", "start_line", "col", "end_line", "end_col")),
+                ("_TStringField", ("expr", "source", "conversion", "spec", "line")),
                 ("_Try", ("body", "handlers", "else_body", "finally_body", "line")),
                 ("_Tuple", ("elems", "line", "start_line", "col", "end_line", "end_col")),
                 ("_TypeAlias", ("name", "type_params", "value", "line")),
@@ -2248,6 +2239,7 @@ def _populate_owned_optimizer_exports(out):
         ("pcc.ir.optimization.instcombine", "instcombine_text", 'Apply local InstCombine-style peepholes; return (new_ir, changed).'),
         ("pcc.ir.optimization.jump_thread", "jump_thread_text", 'Thread constant-decided branches and merge straight-line blocks.'),
         ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", 'Outline frame-forcing slow paths of every eligible definition.'),
+        ("pcc.ir.optimization.share_tls_address", "share_tls_address_text", 'Drop thread-local lookups that an equal lookup dominates.'),
     ):
         out[owner] = {
             name: _native_function_object_export(

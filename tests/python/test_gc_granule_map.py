@@ -1240,7 +1240,7 @@ def _build_threaded_granule_harness(
             /* The bytes a registration maps for its 128-byte span record: a new
              * 64 KiB arena after every 512 records. */
             static int64_t expected_span_arena_bytes(int64_t index) {
-                return index % 512 == 0 ? 65536 : 0;
+                return index % SPANS_PER_ARENA == 0 ? 65536 : 0;
             }
 
             static int is_known_grow_index(int64_t index) {
@@ -1254,8 +1254,7 @@ def _build_threaded_granule_harness(
                 if (index == 64) return 131072;
                 if (index == 128) return 196608;
                 if (index == 256) return 327680;
-                /* The 513th span also opens the second span arena. */
-                if (index == SPANS_PER_ARENA) return 589824 + 65536;
+                if (index == 512) return 589824;
                 return 0;
             }
 

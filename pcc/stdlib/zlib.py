@@ -18,12 +18,14 @@ objects support decompress() and flush()."""
 # library the checksums still work, and everything else raises ``error``.
 from __future__ import annotations
 
-from _compression_library import (
-    Codec as _Codec, Decompressor as _Decompressor, Output as _Output, State as _State,
+from _clibrary import (
     bits_argument as _bits_argument, c_text as _c_text, int_argument as _int_argument,
     library_function as _library_function, octets as _octets, octets_address as _octets_address,
-    open_library as _open_library, refuse_subclass as _refuse_subclass, signed as _signed,
-    size_argument as _size_argument,
+    open_library as _open_library, signed as _signed, size_argument as _size_argument,
+)
+from _compression_library import (
+    Codec as _Codec, Decompressor as _Decompressor, Output as _Output, State as _State,
+    refuse_subclass as _refuse_subclass,
 )
 from pcc.unsafe import (
     call_c_abi as _call_c_abi, call_i64_ptr2 as _call_i64_ptr2, call_i32_ptr_i32 as _call_i32_ptr_i32,

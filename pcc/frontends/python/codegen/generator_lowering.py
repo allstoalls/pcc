@@ -77,7 +77,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
 )
 from pcc.frontends.python.codegen.return_lowering import emit_return_handoff
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
-from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key
+from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name, vthread_method_owner_for_funcdef, vthread_proven_direct_name_call, vthread_proven_export_method_call_key, vthread_proven_method_call_key, vthread_proven_suspension_call_key, vthread_unproven_method_call_key
 from pcc.frontends.python.codegen.vthread_tcp_frame import TCP_ARGUMENTS, TCP_FIELDS
 
 _I1 = ir.IntType(1)
@@ -1297,6 +1297,20 @@ _SPILL_FIXED_METHOD_TYPES = ("list", "dict", "set", "frozenset", "str", "bytes",
                              "bytearray", "tuple", "int", "float", "bool", "complex")
 
 
+def looked_up_parking_method_key(host, call, fd, owner_class_name) -> Optional[str]:
+    """The key of a method call that the resumable function ``fd`` makes on an
+    object of unknown class, and that may find a parking method."""
+    names = getattr(host, "_vthread_may_park_method_names", None)
+    if (not names or fd is None
+            or id(fd) not in getattr(host, "_vthread_may_park_func_ids", ())
+            and id(fd) not in getattr(host, "_vthread_may_park_method_ids", ())):
+        return None
+    return vthread_unproven_method_call_key(
+        call, names, host.ast_module, getattr(host, "_native_module_exports", None),
+        owner_class_name, fd, getattr(host, "_vthread_binding_cache", None),
+    )
+
+
 def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
     """Whether ``node`` can park its resumable caller.
 
@@ -1339,7 +1353,7 @@ def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
             return True
         return vthread_proven_export_method_call_key(
             node, getattr(host, "_native_module_exports", None), host.ast_module, cache,
-        ) is not None
+        ) is not None or looked_up_parking_method_key(host, node, fd, owner_class_name) is not None
     return False
 
 
@@ -3020,6 +3034,13 @@ class GeneratorLoweringMixin:
                                 names.append(hidden)
                             if delegate_sites is not None:
                                 delegate_sites.add(hidden)
+                    looked_up_key = looked_up_parking_method_key(self, node, fd, current_class_name)
+                    if looked_up_key is not None:
+                        hidden = vthread_delegate_frame_name(node, looked_up_key)
+                        if hidden not in names:
+                            names.append(hidden)
+                        if delegate_sites is not None:
+                            delegate_sites.add(hidden)
                 for slot_name in _dataclass_field_names(node):
                     if slot_name == "span":
                         continue

@@ -36,6 +36,7 @@ _PROVIDER_PLATFORMS = {
     "_socket_linux": ("linux",),
     "_socket_windows": ("win32",),
     "_subprocess_windows": ("win32",),
+    "_sys_windows": ("win32",),
     "_termios_darwin": ("darwin",),
     "_termios_linux": ("linux",),
     "_time_darwin": ("darwin",),

@@ -484,6 +484,15 @@ class X86ModuleBuilder:
                 if current is None:
                     raise X86EncodeError("data directive before any section")
                 directive, rest = line.split(None, 1)
+                if directive == ".byte":
+                    # The emitters write static bytes as lines of integers.
+                    try:
+                        raw = bytes([int(item, 0) for item in rest.split(",")])
+                    except ValueError:
+                        raw = b""  # a label difference, negative or malformed: below
+                    if raw:
+                        _append_data(current, raw)
+                        continue
                 width = {".byte": 1, ".short": 2, ".long": 4, ".quad": 8}[directive]
                 for item in _data_items(rest):
                     try:

@@ -7,10 +7,6 @@ contracts formerly mixed into ``pcc_threads.c``.
 """
 
 __pcc_runtime_port__ = True
-# The layout offsets and masks below are compile-time constants: their uses
-# in the lock, no-park and native-frame paths take immediates instead of
-# loading module variables that share cache lines with lock words.
-__pcc_fold_private_int_constants__ = True
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -149,7 +145,11 @@ _THREAD_LOCAL_ROOT_ARENA: int = 72
 _THREAD_ROOT_REGISTERS: int = 80
 _THREAD_ROOT_REGISTER_BYTES: int = 128
 _THREAD_NATIVE_FRAME_HEAD: int = 208
-_THREAD_RECORD_BYTES: int = 216
+# Where to send this thread a signal, and the address of its innermost
+# frame record. faulthandler reads the second from a signal handler.
+_THREAD_SYSTEM: int = 216
+_THREAD_FRAME_TOP: int = 224
+_THREAD_RECORD_BYTES: int = 232
 
 # Only contended acquisitions use these cold structures. A context is keyed by
 # the actual lock-word address, not a hash bucket: unrelated lock critical
@@ -211,6 +211,9 @@ pthread_cond_timedwait = extern(
 pthread_cond_signal = extern("pthread_cond_signal", (c_ptr,), c_int64)
 pthread_cond_broadcast = extern("pthread_cond_broadcast", (c_ptr,), c_int64)
 sched_yield = extern("sched_yield", (), c_int64)
+pcc_system_thread_identity = extern("pcc_system_thread_identity", (), c_int64)
+pcc_system_thread_signal = extern("pcc_system_thread_signal", (c_int64, c_int64), c_int64)
+py_frame_top_address = extern("py_frame_top_address", (), c_ptr)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
@@ -718,6 +721,8 @@ def _thread_record_link(thread_id: int) -> None:
     store_i64(record, _THREAD_ROOT_CAPACITY, 0)
     store_ptr(record, _THREAD_LOCAL_ROOT_ARENA, null())
     store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, null())
+    store_i64(record, _THREAD_SYSTEM, pcc_system_thread_identity())
+    store_ptr(record, _THREAD_FRAME_TOP, py_frame_top_address())
     global_store_ptr("pcc_thread_records_head_py", record)
     global_store_ptr("pcc_tls_thread_record_py", record)
 
@@ -846,6 +851,35 @@ def pcc_thread_safepoint_gate() -> None:
     store_i64(record, 40, 1)
     pcc_thread_safepoint()
     store_i64(record, 40, 0)
+
+
+@c_abi_export("pcc_thread_current_record")
+def pcc_thread_current_record():
+    """This thread's entry in the list of threads, or NULL."""
+    return global_load_ptr("pcc_tls_thread_record_py")
+
+
+@c_abi_export("pcc_thread_signal")
+def pcc_thread_signal(thread_id: int, number: int) -> int:
+    """Send a signal to the thread that pcc_current_thread_id names. 0 or a
+    negative errno, ESRCH for no such thread."""
+    if thread_id == pcc_current_thread_id():
+        # After a fork the record has the parent's identity.
+        return pcc_system_thread_signal(pcc_system_thread_identity(), number)
+    if _world_init() != 0:
+        return -3
+    lock = global_load_ptr("pcc_world_lock_py")
+    # A thread cannot end while this lock is held: it leaves the list first.
+    pthread_mutex_lock(lock)
+    result: int = -3
+    node = global_load_ptr("pcc_thread_records_head_py")
+    while ptr_is_null(node) == 0:
+        if load_i64(node, 8) == thread_id:
+            result = pcc_system_thread_signal(load_i64(node, _THREAD_SYSTEM), number)
+            break
+        node = load_ptr(node, 0)
+    pthread_mutex_unlock(lock)
+    return result
 
 
 @c_abi_export("pcc_thread_all_stopped_at_gates")

@@ -304,13 +304,14 @@ def _record_identity(tree: SourceTree, path: str, header: str, value: str, start
             return
         lines.append(kind + "\t" + _state_text(state) + "\t" + relative)
     lines.append("end")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = path + "." + str(os.getpid()) + ".tmp"
     with open(temporary, "w", encoding="utf-8") as stream:
         stream.write("\n".join(lines))
     os.replace(temporary, path)
 
 
-def current_runtime_compiler_sha256(root: str | Path | None = None) -> str:
+def current_runtime_compiler_sha256(root: str | Path | None = None, record_directory: str = "") -> str:
     """``runtime_compiler_sha256`` without reading unchanged sources again.
 
     Every compile in a checkout asks whether the runtime archive is still this
@@ -318,13 +319,19 @@ def current_runtime_compiler_sha256(root: str | Path | None = None) -> str:
     name them, so it is recorded beside the archives with the inode, size and
     write and change times of each. An edit, a new or removed module, another
     compiler or an unreadable record computes it again. Without the archive
-    directory, as in an installed tree, nothing is written.
+    directory, as in an installed tree, the record goes into
+    ``record_directory``, a cache of the user; "" writes nothing.
     """
     directory = Path(repo_root() if root is None else root).resolve()
     record = os.path.join(str(directory), *_IDENTITY_RECORD_DIRECTORY.split("/"))
+    name = "compiler-identity-" + sys.implementation.name
     if not os.path.isdir(record):
-        return runtime_compiler_sha256(directory)
-    record = os.path.join(record, "compiler-identity-" + sys.implementation.name + ".txt")
+        if not record_directory:
+            return runtime_compiler_sha256(directory)
+        record = record_directory
+        # Several trees may share it.
+        name += "-" + hashlib.sha256(str(directory).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    record = os.path.join(record, name + ".txt")
     header = ""
     try:
         header = _identity_record_header()

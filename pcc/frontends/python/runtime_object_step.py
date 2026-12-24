@@ -29,6 +29,10 @@ _NO_IMPLICIT_POLL_MODULES = (
     # A new process runs these between fork and exec, where a poll could wait
     # for a collector that only the parent has.
     "freestanding_posix_process", "freestanding_darwin_posix", "freestanding_linux_posix",
+    # A signal handler and a thread unknown to the runtime run these.
+    "freestanding_fault_report", "freestanding_posix_faults",
+    # The allocator calls this one under any lock.
+    "freestanding_memory_trace",
 )
 
 
@@ -219,7 +223,7 @@ def link_time_ir(ir_text: str, name: str, imports_definitions: bool, deferred: b
         if copies:
             return optimize_ir(imported, IMPORT_PASSES if deferred else _without_pass(IMPORT_PASSES, OUTLINE_PASS))
     if deferred:
-        return optimize_ir(ir_text, OUTLINE_PASS + ",dce")
+        return optimize_ir(ir_text, OUTLINE_PASS + ",share-tls-address,dce")
     return ir_text
 
 

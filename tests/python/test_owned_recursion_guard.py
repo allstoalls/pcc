@@ -90,16 +90,16 @@ def test_only_the_listed_functions_count():
               "def around():\n    def outer(n):\n        return n\n    return outer\n")
     typed = infer_module(parse_and_lift(source, "counts.py", "counts"))
     text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
-    entries = {}
-    for part in text.split("\ndefine ")[1:]:
-        code = part.partition("@.pcc.frame.code.")[2].partition(" ")[0]
-        if code:
-            entries[code.strip(",)")] = "@py_recursion_enter(" in part, "@py_frame_push(" in part
-    counted = {name for name, (enters, _) in entries.items() if enters}
-    pushed = {name for name, (_, pushes) in entries.items() if pushes}
-    assert not counted & pushed
+    parts = text.split("\ndefine ")[1:]
+    counted = [part.partition("(")[0] for part in parts if "@py_recursion_enter(" in part]
     assert len(counted) == 3 and all("outer" in name or "method" in name for name in counted), counted
-    assert any("helper" in name for name in pushed) and any("other" in name for name in pushed), pushed
+    # Like C code, the functions have no frames and are in no traceback.
+    for part in parts:
+        if "@py_recursion_enter(" in part:
+            assert "@py_recursion_enter(ptr null, ptr null)" in part, part
+        if "_status_report" not in part.partition("(")[0]:
+            assert "@py_exc_append_current_frame(" not in part and "@py_exc_append_frame_carets(" not in part, part
+    assert len([line for line in text.splitlines() if " call " in line and "@py_frame_push(" in line]) == 1
 
 
 @pytest.mark.integration

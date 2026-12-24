@@ -102,6 +102,7 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     define_global_i64,
+    define_global_null_ptr_array,
     define_global_ptr_null,
     define_thread_local_i32,
     define_thread_local_ptr_null,
@@ -134,6 +135,7 @@ from pcc.unsafe import (
     strlen,
 )
 
+py_class_special_thread_exit = extern("py_class_special_thread_exit", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -172,9 +174,13 @@ py_class_type_flags = extern("py_class_type_flags", (c_ptr,), c_int64)
 py_class_type_params = extern("py_class_type_params", (c_ptr,), c_ptr)
 pcc_builtin_attributes = extern("pcc_builtin_attributes", (c_ptr,), c_ptr)
 pcc_class_slot_member = extern("pcc_class_slot_member", (c_ptr, c_ptr), c_ptr)
+pcc_descriptor_is_attribute = extern("pcc_descriptor_is_attribute", (c_ptr,), c_int64)
+pcc_descriptor_new = extern("pcc_descriptor_new", (c_int64, c_ptr), c_ptr)
 pcc_class_slot_kept = extern("pcc_class_slot_kept", (c_ptr, c_ptr), c_int64)
 pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
 pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
+pcc_slot_descriptor_access = extern("pcc_slot_descriptor_access", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
+pcc_slot_descriptor_kind = extern("pcc_slot_descriptor_kind", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
@@ -270,7 +276,7 @@ py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_dataclass_doc = extern("py_dataclass_doc", (c_ptr,), c_ptr)
-pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr), c_ptr)
+pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_new_checked = extern("pcc_capi_new_checked", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_cleanup_one_root_preserving_exception = extern(
     "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void,
@@ -368,6 +374,8 @@ _builtin_member = extern("pcc_class_builtin_member", (c_ptr, c_ptr, c_int64), c_
 _SLOT_FIELDS_CLASS_FLAG = 134217728
 # frozenset's py_builtin_type_class_tag: a set object, it has no tag of its own.
 _FROZENSET_CLASS_TAG = -6
+# The native namespace of property; staticmethod's and classmethod's follow.
+_DESCRIPTOR_NAMESPACE = 14
 _EXCEPTION_SUBCLASS_CLASS_FLAG = 16777216
 _SPECIAL_SETATTR = 13
 _SPECIAL_DELATTR = 14
@@ -410,6 +418,7 @@ define_global_ptr_null("pcc_syntaxerror_namespace")
 define_global_ptr_null("pcc_stopiteration_namespace")
 define_global_ptr_null("pcc_systemexit_namespace")
 define_global_ptr_null("pcc_frozenset_namespace")
+define_global_null_ptr_array("pcc_descriptor_namespaces", 3)
 define_global_i32("pcc_builtin_namespaces_registered", 0)
 define_global_i32("pcc_class_construct_owned_frame_map", 5)
 define_global_i32("pcc_class_construct_borrowed_frame_map", -2)
@@ -814,6 +823,8 @@ def _class_lookup_in_mro(cls, name):
             if ptr_is_null(member) == 0:
                 # The published namespace keeps its members alive.
                 py_decref(member)
+                if pcc_is_slot_member(member) != 0:
+                    return null()  # _class_attr_lookup_in_mro has it.
                 return member
         elif ptr_is_null(m) == 0:
             n_methods_i32: int = load_i32(m, PYCLASSOBJECT_N_METHODS_OFFSET)
@@ -2700,6 +2711,7 @@ def _instance_dict_attr(inst, cls, name):
 
 
 _INSTANCE_LOOKUP_VARS = 3
+_INSTANCE_LOOKUP_GETATTR = 4
 
 
 @c_abi_export("py_instance_vars")
@@ -2922,6 +2934,7 @@ def _class_attr_lookup_in_mro(cls, name):
         owned = 1
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
     dict_base = _class_dict_base(cls)
     exception: int = _exception_defines(cls, name)
     found = null()
@@ -2932,6 +2945,14 @@ def _class_attr_lookup_in_mro(cls, name):
             i = n_mro
         elif exception != 0 and _exception_answers(m, name) != 0:
             i = n_mro
+        elif (ptr_is_null(m) == 0 and container != 0
+              and _container_namespace_index(m) >= _DESCRIPTOR_NAMESPACE
+              and pcc_descriptor_is_attribute(name) != 0):
+            # What a property, staticmethod or classmethod reads from its
+            # object, the instance of a subclass reads the same way.
+            attrs = pcc_builtin_attributes(m)
+            if ptr_is_null(attrs) == 0:
+                found = py_dict_get(attrs, key)
         elif ptr_is_null(m) == 0:
             attrs = py_class_attrs_dict(m, 0)
             if ptr_is_null(attrs) == 0:
@@ -2953,7 +2974,9 @@ def _class_attr_lookup_in_mro(cls, name):
     if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
         return _generated_doc(pcc_gc_load_ptr(cls, ptr_add(mro, (i - 1) * 8)), found)
     if _strs_eq(name, cstr("__dataclass_fields__")) != 0:
-        return pcc_dataclass_fields(cls, found)
+        return pcc_dataclass_fields(cls, found, cstr("_declared_of"))
+    if _strs_eq(name, cstr("__dataclass_params__")) != 0:
+        return pcc_dataclass_fields(cls, found, cstr("_params_of"))
     return found
 
 
@@ -3110,7 +3133,7 @@ def _descriptor_is_data(descriptor) -> bool:
         return True
     if ptr_is_null(_descriptor_method(descriptor, cstr("__delete__"))) == 0:
         return True
-    return False
+    return pcc_slot_descriptor_kind(descriptor) >= 0
 
 
 @c_abi_export("pcc_class_descriptor_call_get")
@@ -3172,7 +3195,7 @@ def _descriptor_call_get(descriptor, obj, owner):
                 return out
     method = _descriptor_method(descriptor, cstr("__get__"))
     if ptr_is_null(method) != 0:
-        return null()
+        return pcc_slot_descriptor_access(descriptor, obj, null(), 0)
     args = py_tuple_new(3)
     if ptr_is_null(args) != 0:
         return _class_require_result(
@@ -3191,6 +3214,19 @@ def _descriptor_call_get(descriptor, obj, owner):
     )
     py_decref(args)
     return out
+
+
+def _slot_descriptor_store(descriptor, obj, value, missing) -> int:
+    """Store through a descriptor whose class has no method ``missing``: one
+    of py_slot_members' own, or AttributeError."""
+    operation: int = 1 if ptr_is_null(value) == 0 else 2
+    stored = pcc_slot_descriptor_access(descriptor, obj, value, operation)
+    if ptr_is_null(stored) == 0:
+        py_decref(stored)
+        return 0
+    if py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(6, missing))
+    return -1
 
 
 @c_abi_export("pcc_class_descriptor_call_set")
@@ -3230,8 +3266,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
                 return 0
     method = _descriptor_method(descriptor, cstr("__set__"))
     if ptr_is_null(method) != 0:
-        py_raise_owned(py_exc_new(6, cstr("__set__")))
-        return -1
+        return _slot_descriptor_store(descriptor, obj, value, cstr("__set__"))
     args = py_tuple_new(3)
     if ptr_is_null(args) != 0:
         _class_require_result(
@@ -3292,8 +3327,7 @@ def _descriptor_call_delete(descriptor, obj) -> int:
                 return 0
     method = _descriptor_method(descriptor, cstr("__delete__"))
     if ptr_is_null(method) != 0:
-        py_raise_owned(py_exc_new(6, cstr("__delete__")))
-        return -1
+        return _slot_descriptor_store(descriptor, obj, null(), cstr("__delete__"))
     args = py_tuple_new(2)
     if ptr_is_null(args) != 0:
         _class_require_result(
@@ -3566,6 +3600,28 @@ def _object_new_c_type(cls, args):
     return result
 
 
+def _object_new_unsafe(cls) -> c_ptr:
+    """``object.__new__(cls)`` of a class whose instances a builtin makes."""
+    # The first class after every __new__ that is a Python function.
+    other = cls
+    index: int = 0
+    while index < load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET) - 1:
+        entry = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), index * C_POINTER_SIZE))
+        index = index + 1
+        if ((load_i32(entry, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0
+                and _class_own_member(entry, cstr("__new__")) != 0):
+            other = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), index * C_POINTER_SIZE))
+    return _new_unsafe_error(global_load_ptr("py_object_root_cache"), cls, other)
+
+
+@c_abi_export("py_object_new")
+def py_object_new(cls) -> c_ptr:
+    """``object.__new__(cls)`` with no other argument."""
+    if _ptr_is_class(cls) and not _object_allocator_supports_class(cls):
+        return _object_new_unsafe(cls)
+    return py_instance_new(cls)
+
+
 def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     if py_tuple_len(args) != 3:
         py_raise_owned(py_exc_new(3, cstr("object.__new__() requires a class argument")))
@@ -3595,8 +3651,8 @@ def _object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         py_decref(shown)
         return null()
     if not _object_allocator_supports_class(cls):
+        _object_new_unsafe(cls)
         py_decref(cls)
-        py_raise_owned(py_exc_new(11, cstr("owned object allocator does not implement this builtin class layout")))
         return null()
     if has_excess != 0:
         if not _object_new_accepts_excess(cls):
@@ -3637,6 +3693,18 @@ def _list_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 def _set_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _container_new(PY_TYPE_SET, args)
+
+
+def _property_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return pcc_descriptor_new(PY_TYPE_PROPERTY, args)
+
+
+def _staticmethod_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return pcc_descriptor_new(PY_TYPE_STATICMETHOD, args)
+
+
+def _classmethod_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return pcc_descriptor_new(PY_TYPE_CLASSMETHOD, args)
 
 
 def _frozenset_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -3801,14 +3869,16 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 @c_abi_export("pcc_class_has_cached_new")
 def _has_cached_new(owner) -> int:
     """Whether ``owner`` is a builtin class whose ``__new__`` is made when
-    something first asks for it: object, type, str, dict, list, set, frozenset
-    and the exceptions."""
+    something first asks for it: object, type, str, dict, list, set, frozenset,
+    property, staticmethod, classmethod and the exceptions."""
     if ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
         return 1
     tag: int = py_builtin_type_class_tag(owner)
     if tag == PY_TYPE_STR or tag == PY_TYPE_CLASS:
         return 1
     if tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG:
+        return 1
+    if tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
         return 1
     return _is_builtin_exception_class(owner)
 
@@ -3842,6 +3912,12 @@ def _object_new_cache_fill(root, result_slot) -> None:
                     function = py_func_new_bound(_set_new_entry, captures, cstr("__new__"), null())
                 elif tag == _FROZENSET_CLASS_TAG:
                     function = py_func_new_bound(_frozenset_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_PROPERTY:
+                    function = py_func_new_bound(_property_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_STATICMETHOD:
+                    function = py_func_new_bound(_staticmethod_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_CLASSMETHOD:
+                    function = py_func_new_bound(_classmethod_new_entry, captures, cstr("__new__"), null())
                 else:
                     function = py_func_new_bound(_object_new_entry, captures, cstr("__new__"), null())
             py_decref(captures)
@@ -4124,11 +4200,17 @@ def py_class_getattr(cls, name):
     """``cls.name``, NEW; NULL without an exception when nothing answers. The
     metaclass's ``__getattr__`` is asked last."""
     found = _class_getattr_found(cls, name)
-    if ptr_is_null(found) == 0 or py_err_occurred() != 0 or not _ptr_is_class(cls):
+    if ptr_is_null(found) == 0 or not _ptr_is_class(cls):
         return found
     metaclass = _metaclass(cls)
     if ptr_is_null(metaclass) != 0 or ptr_is_null(name) != 0:
         return null()
+    if py_err_occurred() != 0:
+        # An AttributeError that a descriptor raised asks the method too.
+        if (ptr_is_null(_class_lookup_in_mro(metaclass, cstr("__getattr__"))) != 0
+                or py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0):
+            return null()
+        py_clear_exception()
     hook = _class_attr_lookup_in_mro(metaclass, cstr("__getattr__"))
     if ptr_is_null(hook) != 0:
         return null()
@@ -4267,7 +4349,7 @@ def _class_getattr_found(cls, name):
         # (CPython keeps none in int.__dict__).
         if _strs_eq(name, cstr("__module__")) != 0:
             return _builtin_type_name_part(cls, 1)
-    if py_err_occurred() == 0 and _type_method_name(name) != 0:
+    if py_err_occurred() == 0 and (_type_method_name(name) != 0 or _strs_eq(name, cstr("__call__")) != 0):
         # Any other class binds them (its metaclass is type), as no class or
         # metaclass before type defines them.
         type_member = _type_namespace_get(name)
@@ -5364,6 +5446,18 @@ _FIELD_SITE_ENTRIES = 16384
 _FIELD_SITE_ENTRY_SIZE = 24
 
 
+@c_abi_export("py_class_thread_exit")
+def py_class_thread_exit() -> None:
+    """Free the attribute tables of a thread that ends."""
+    free(global_load_ptr("py_attr_resolution_table"))
+    global_store_ptr("py_attr_resolution_table", null())
+    free(global_load_ptr("py_attr_no_getattribute_table"))
+    global_store_ptr("py_attr_no_getattribute_table", null())
+    free(global_load_ptr("py_field_site_table"))
+    global_store_ptr("py_field_site_table", null())
+    py_class_special_thread_exit()
+
+
 def _field_site_slot(table, cls, name):
     slot: int = (
         (ptr_to_int(cls) >> 4) ^ ptr_to_int(name)
@@ -5580,7 +5674,8 @@ def _instance_lookup_rooted(inst, idx: int, name, lookup_kind: int):
 
     A nonnegative index resolves an unbound physical field's stable name;
     otherwise the caller supplies the attribute name. Lookup kinds are normal
-    (0), default (1), custom __getattribute__ (2), and vars (3).  The vars
+    (0), default (1), custom __getattribute__ (2), vars (3) and __getattr__
+    after a descriptor raised the pending AttributeError (4).  The vars
     route selects a canonical module namespace after input admission; other
     instances retain the existing fixed-field snapshot path.
     """
@@ -5789,7 +5884,9 @@ def _instance_getattr_default_rooted(inst, cls, name, custom_lookup: int):
         store_ptr(handles, count * C_POINTER_SIZE, handle)
         count = count + 1
     if count == 8:
-        if custom_lookup != 0:
+        if custom_lookup == _INSTANCE_LOOKUP_GETATTR - 1:
+            result = _descriptor_read_failed(inst, cls, name, slots, owned)
+        elif custom_lookup != 0:
             result = _instance_getattr_custom_body(inst, cls, name, slots, owned)
         else:
             result = _instance_getattr_default_body(inst, cls, name, slots, owned, null())
@@ -5847,7 +5944,7 @@ def _instance_lookup_descriptor(descriptor, inst, cls, slots, owned):
     else:
         method = _descriptor_method(descriptor, cstr("__get__"))
         if ptr_is_null(method) != 0:
-            return null()
+            return pcc_slot_descriptor_access(descriptor, inst, null(), 0)
     method = _instance_lookup_hold(slots, owned, 4, method, 1)
     args = _instance_lookup_hold(slots, owned, 6, py_tuple_new(count), 0)
     if ptr_is_null(args) != 0:
@@ -5928,6 +6025,30 @@ def _instance_getattr_custom_body(inst, cls, name, slots, owned):
     return null()
 
 
+def _descriptor_read_failed(inst, cls, name, slots, owned):
+    """What a lookup gives after ``__get__`` raised: NULL or, for an
+    AttributeError of a class with ``__getattr__``, that method's answer."""
+    if (ptr_is_null(_class_lookup_in_mro(cls, cstr("__getattr__"))) != 0
+            or py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0):
+        return null()
+    if ptr_is_null(slots) != 0:
+        return _instance_lookup_rooted(inst, -1, name, _INSTANCE_LOOKUP_GETATTR)
+    py_clear_exception()
+    # The failed read is done with its temporaries.
+    index: int = 6
+    while index > 0:
+        _instance_lookup_release(slots, owned, index)
+        index = index - 1
+    hook = _instance_lookup_hold(slots, owned, 4, _class_lookup_in_mro(cls, cstr("__getattr__")), 1)
+    key = _instance_lookup_hold(slots, owned, 5, py_str_new(name, strlen(name)), 0)
+    if ptr_is_null(key) != 0:
+        return null()
+    return _class_require_result(
+        _instance_lookup_call(hook, inst, key, slots, owned, 6), cstr("__getattr__"),
+        cstr("class callback returned NULL without setting an exception"),
+    )
+
+
 def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
     """`py_instance_getattr_default` for an instance the caller validated,
     with its class `cls` and a non-NULL `name`."""
@@ -6005,7 +6126,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                     return bound_value
                 if py_err_occurred() != 0:
                     py_decref(class_value)
-                    return null()
+                    return _descriptor_read_failed(inst, cls, name, slots, owned)
                 return class_value
         if kind == _ATTR_RES_ABSENT:
             return _instance_dict_attr(inst, cls, name)
@@ -6022,7 +6143,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 if ptr_is_null(got_hit) == 0:
                     return got_hit
                 if py_err_occurred() != 0:
-                    return null()
+                    return _descriptor_read_failed(inst, cls, name, slots, owned)
     outcome_epoch: int = _class_attr_cache_epoch()
     if _cstr_is_dunder_class(name) != 0 and (
             _answers_dunder_class(cls) == 0 or pcc_class_object_overrides(cls, name) == 0):
@@ -6056,7 +6177,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
             if py_err_occurred() != 0:
                 if field_fallback_rooted == 0:
                     py_decref(class_attr)
-                return null()
+                return _descriptor_read_failed(inst, cls, name, slots, owned)
     idx: int = _lookup_field_index(cls, name)
     if idx >= 0:
         # A data descriptor without __get__ leaves the read to the field, but
@@ -6145,7 +6266,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
         if py_err_occurred() != 0:
             if field_fallback_rooted == 0:
                 py_decref(class_attr)
-            return null()
+            return _descriptor_read_failed(inst, cls, name, slots, owned)
         if field_fallback_rooted != 0:
             # The temporary frame owns the lookup reference until cleanup.
             py_incref(class_attr)

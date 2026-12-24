@@ -274,12 +274,46 @@ def _calls(tree):
     return calls
 
 
-@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_annotation_text"])
+def _entries(error):
+    """What the traceback of ``error`` and of those it is chained to must say."""
+    chain = []
+    while error is not None and error not in chain:
+        chain.append(error)
+        error = error.__cause__ or error.__context__
+    return chain
+
+
+def test_tracebacks_are_cpythons():
+    """The frames of the source that an error passes, for every source of the
+    fixture. The evaluator tells the runtime of them; here it fills a list,
+    which cannot follow the group that ``except*`` makes of what is left."""
+    from tests.fixtures.native.evaluated_tracebacks import SOURCES, entries
+
+    frames = host_evaluator.frames
+    for source in SOURCES:
+        if "except*" in source:
+            continue
+        with pytest.raises(BaseException) as expected:
+            exec(compile(source, "<s>", "exec"), {})
+        frames.recorded[0] = told = []
+        try:
+            with pytest.raises(BaseException) as found:
+                host_evaluator.run_exec((_ours(source, "<s>", "exec"), {}), {})
+        finally:
+            frames.recorded[0] = None
+        assert [(type(error), [entry[1:4:2] for entry in reversed(told) if entry[0] is error])
+                for error in _entries(found.value)] == [
+                    (type(error), entries(error)) for error in _entries(expected.value)], source
+
+
+@pytest.mark.parametrize("name", ["_ast_parser", "_pcc_symbols", "_pcc_compile", "_pcc_eval", "_pcc_annotation_text",
+                                  "_pcc_frames", "_symtable"])
 def test_every_cycle_of_calls_has_a_function_that_counts(name):
     """Without one, a deep source would overflow the native stack."""
     tree = ast.parse((host_evaluator.STDLIB / (name + ".py")).read_text(encoding="utf-8"))
     counted, = (ast.literal_eval(statement.value) for statement in tree.body
-                if isinstance(statement, ast.Assign) and statement.targets[0].id == "__pcc_recursion_counts__")
+                if isinstance(statement, ast.Assign)
+                and ast.unparse(statement.targets[0]) == "__pcc_recursion_counts__")
     calls = _calls(tree)
     assert set(counted) <= set(calls)
     # A binary operator's right side binds more tightly: six levels at most.

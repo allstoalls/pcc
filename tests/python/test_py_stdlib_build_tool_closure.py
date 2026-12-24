@@ -496,14 +496,14 @@ def test_difflib_close_matches_matches_cpython():
     ],
 )
 def test_difflib_differ_ndiff_and_restore_match_cpython(before, after):
-    port_delta = port_difflib.Differ().compare(before, after)
+    port_delta = list(port_difflib.Differ().compare(before, after))
     host_delta = list(host_difflib.Differ().compare(before, after))
     assert port_delta == host_delta
-    assert port_difflib.ndiff(before, after) == list(
+    assert list(port_difflib.ndiff(before, after)) == list(
         host_difflib.ndiff(before, after)
     )
     for which in (1, 2):
-        assert port_difflib.restore(port_delta, which) == list(
+        assert list(port_difflib.restore(port_delta, which)) == list(
             host_difflib.restore(host_delta, which)
         )
 
@@ -737,13 +737,11 @@ def test_uuid4_has_cpython_version_variant_and_value_shape():
     assert 0 <= value.int < (1 << 128)
 
 
-def test_uuid_unowned_algorithms_fail_closed():
-    with pytest.raises(NotImplementedError, match="clock state"):
-        port_uuid.uuid1()
-    with pytest.raises(NotImplementedError, match="correct native MD5"):
-        port_uuid.uuid3(port_uuid.NAMESPACE_URL, "name")
-    with pytest.raises(NotImplementedError, match="hardware-address"):
-        port_uuid.getnode()
+def test_uuid_time_and_name_based_uuids():
+    assert port_uuid.uuid1().version == 1 and 0 < port_uuid.getnode() < 1 << 48
+    assert port_uuid.uuid3(port_uuid.NAMESPACE_URL, "name").version == 3
+    assert (port_uuid.uuid5(port_uuid.NAMESPACE_URL, "name").bytes
+            == host_uuid.uuid5(host_uuid.NAMESPACE_URL, "name").bytes)
 
 
 CONFIG_TEXT = """\
@@ -996,10 +994,24 @@ def test_sysconfig_unowned_cpython_build_metadata_fails_closed():
         port_sysconfig.get_makefile_filename()
     with pytest.raises(NotImplementedError, match="pyconfig.h"):
         port_sysconfig.get_config_h_filename()
-    with pytest.raises(NotImplementedError, match="Makefile variable"):
-        port_sysconfig.expand_makefile_vars("$(prefix)/lib", {"prefix": "/usr"})
-    with pytest.raises(NotImplementedError, match="source-tree"):
-        port_sysconfig.is_python_build(check_home=True)
+    assert port_sysconfig.is_python_build() is False
+
+
+@pytest.mark.parametrize("text", [
+    "#define HAVE_A 1\n#define NAME \"text\"\n/* #undef HAVE_B */\n#define _Py_C -3\n#define EMPTY\n",
+    "#define MACOSX_DEPLOYMENT_TARGET 11\n#define lower 1\n#define X \"\"\n#define Y \"\n#define Z 0x10\n",
+    "/* #undef  TWO */\n#define A_B  spaced \nint x;\n#define TAIL 5",
+])
+def test_parse_config_h_matches_cpython(text):
+    assert port_sysconfig.parse_config_h(io.StringIO(text), {"old": 1}) == (
+        host_sysconfig.parse_config_h(io.StringIO(text), {"old": 1}))
+
+
+@pytest.mark.parametrize("text", ["$(prefix)/lib", "a${A}b$(B)", "$(1) ${} $(A", "$(A)$(A)", "plain"])
+def test_expand_makefile_vars_matches_cpython(text):
+    names = {"prefix": "/usr", "A": "x${B}", "B": "y"}
+    with pytest.warns(DeprecationWarning):
+        assert port_sysconfig.expand_makefile_vars(text, names) == host_sysconfig.expand_makefile_vars(text, names)
 
 
 def test_signal_constants_names_and_valid_set_match_cpython():
@@ -1119,7 +1131,6 @@ def test_pwd_lookup_input_validation_matches_cpython():
         "runpy",
         "pwd",
         "ntpath",
-        "msvcrt",
     ],
 )
 def test_build_tool_ports_are_selected_by_recursive_stdlib_registry(module_name):
@@ -1131,15 +1142,29 @@ def test_build_tool_ports_are_selected_by_recursive_stdlib_registry(module_name)
     assert module_name not in pipeline._NATIVE_BUILTIN_IMPORTS
 
 
-def test_windows_msvcrt_provider_is_compile_owned_but_non_windows_fail_closed(tmp_path):
-    from pcc.frontends.python import pipeline
+@pytest.fixture
+def windows_target():
+    from pcc.frontends.python import provider_platform
 
-    source = pipeline._locate_native_stdlib_module_source("msvcrt")
-    assert source is not None
-    with open(source, "r", encoding="utf-8") as stream:
-        provider_text = stream.read()
-    assert 'if sys.platform != "win32"' in provider_text
-    assert 'raise ImportError("No module named \'msvcrt\'")' in provider_text
+    previous = provider_platform.select_provider_platform("x86_64-pc-windows-msvc")
+    yield
+    provider_platform.restore_provider_platform(previous)
+
+
+def test_msvcrt_exists_on_windows_only():
+    from pcc.frontends.python import pipeline, provider_platform
+
+    for target, exists in (("x86_64-pc-windows-msvc", True), ("arm64-apple-darwin", False)):
+        previous = provider_platform.select_provider_platform(target)
+        try:
+            source = pipeline._locate_native_stdlib_module_source("msvcrt")
+        finally:
+            provider_platform.restore_provider_platform(previous)
+        assert (source is not None) == exists
+
+
+def test_a_windows_program_links_msvcrt_behind_its_platform_test(tmp_path, windows_target):
+    from pcc.frontends.python import pipeline
 
     entry = tmp_path / "conditional_windows_import.py"
     entry.write_text(
@@ -1203,11 +1228,12 @@ def test_type_checking_http_client_is_not_a_runtime_stdlib_dependency(tmp_path):
         )
 
 
-def test_measured_build_tool_gap_has_exact_owned_or_excluded_disposition():
+def test_measured_build_tool_gap_has_exact_owned_or_excluded_disposition(windows_target):
     from pcc.frontends.python import pipeline
 
     assert len(MEASURED_BUILD_TOOL_GAP) == 34
-    excluded = {"http"}
+    # CPython has pwd on POSIX systems only.
+    excluded = {"http", "pwd"}
     owned = MEASURED_BUILD_TOOL_GAP - excluded
     for module_name in sorted(owned):
         source = pipeline._locate_native_stdlib_module_source(module_name)

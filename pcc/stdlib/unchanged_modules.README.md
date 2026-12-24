@@ -5,18 +5,32 @@ a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
 `_bz2`, `_lzma`, `_zstd`, `_socket` and `select`. `hashlib` itself is pcc's,
-because CPython's writes functions with `exec`. A program holds the
-single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
-`encodings.<name>` modules are not here.
+because CPython's writes functions with `exec`. A program that
+only uses a single-byte codec holds its table (`_codec_tables`,
+`_codec_fallback`); the codec's `encodings.<name>` module is for a program
+that imports it.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
 | `Lib/__hello__.py` | 227 | `a8ce70b199497950f0f06def93115a6814daf1f961934457f59046909901487f` |
+| `Lib/_aix_support.py` | 4021 | `0982f187c62fbfc1e8d368c8eb4104b56df71009a6b2823565a699e7b4cd945c` |
+| `Lib/_android_support.py` | 7417 | `2892865f6914f27885d4290d71690336f13210fb1465ae7e47ae1cb3e13c0a5e` |
+| `Lib/_apple_support.py` | 2256 | `3bde7533b66dafa0c755c92bf09b30932a723ca58905a3fac670d53e3149f47b` |
 | `Lib/_colorize.py` | 21205 | `d43930e23704a39ba9a4c554652b3776732537b81df46152487064adf9a50362` |
+| `Lib/_ios_support.py` | 2897 | `9ea3cf1835d877cdc944c7167e5460d9f8174c1aa4a601e0afa40dc894bc92ea` |
 | `Lib/_markupbase.py` | 14695 | `01046da4883344a898fb1261a0805a7ab1bae371e95ade31311ac03b43b33c98` |
+| `Lib/_missing_stdlib_info.py` | 1731 | `beb9c03521900f21eada77e56f2e7ffe6ed7b4f5b363d910947612cf9f8feb5f` |
 | `Lib/_opcode_metadata.py` | 10135 | `3a451ba73726b21e47424721df8fb42dc43b7e9cc29579cd60e36e9bc2157d7e` |
+| `Lib/_osx_support.py` | 22065 | `8ffcbc9e7f5edcd77c1f78505b41fb75aa9049156988bea7d442af8067b29417` |
+| `Lib/_py_abc.py` | 6426 | `1cb1d58564945345e5dd6c8efda3c30022c43c90d465a742d79f99ce35f691d8` |
 | `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
+| `Lib/_pydatetime.py` | 95835 | `cad9e300babb2be2d7afe38e43413db11d35194084bc064cce1b55a69b67b0bc` |
+| `Lib/_pydecimal.py` | 233146 | `917649061c5ca546fe06e5734f2f86412e44205b090a4df5e9aadf7b022cc46d` |
+| `Lib/_pyio.py` | 97276 | `4b82172a28d9c5c10e870308357077b3509c55eb5ddbffd0f2ae3e6165898290` |
+| `Lib/_pylong.py` | 28356 | `3c82c3d1f8ed6058fc9b2c1362634d6fdfb8db9db207a980f702fedde5cb93ff` |
+| `Lib/_sitebuiltins.py` | 3007 | `90f81ebf8ec61dd3f79d642cbab7c6e92c6dfd746cbd121fb11f83cf5647d47c` |
 | `Lib/_strptime.py` | 36884 | `19929250bbd4494d586343214961c035a935fcc6f46352ce88390f460d9b8ee3` |
+| `Lib/_threading_local.py` | 4357 | `1bc7e6396d22859404f7c9cb606256201c07bf75b7a8e4a0355aff13cf52699c` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/antigravity.py` | 500 | `8a5ee63e1b79ba2733e7ff4290b6eefea60e7f3a1ccb6bb519535aaf92b44967` |
 | `Lib/argparse.py` | 114307 | `4857acfc44ee2339b2ae856df66fadda22cf7a437395d9c792db7bf66998e154` |
@@ -24,7 +38,9 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/bz2.py` | 11845 | `ecbba72ba4e8b36a8552d3fc972c8c504bb7fae3b8e4b5bce40ba6ebd718fa93` |
 | `Lib/calendar.py` | 32396 | `af59a85ff831a28bc9d37b0fabcd260b198e55b09db32fb170536f0e2f8daf1c` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
+| `Lib/code.py` | 13386 | `69c888362e47838ffbe9e5d31af204fcf2b23e614d629f4e343402b4c8a0f66b` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
+| `Lib/codeop.py` | 5892 | `439aee4fb7caea581d11fdcaeb5cba9fcf98ebc1407e72e95970defac16c3e04` |
 | `Lib/colorsys.py` | 4062 | `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d` |
 | `Lib/configparser.py` | 57307 | `833ab776ea575dc42f3a2278844eb440cf07c8999a66bf140f5a473f0954d95c` |
 | `Lib/difflib.py` | 85247 | `aaa3d1ccdb8d8f0d2e8c99fe1a320a983b770fad94779f1dd417cdd37c033159` |
@@ -44,6 +60,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/keyword.py` | 1085 | `c19283cfc26952b350c9dfb75c51bd7d2670c08587dd19b8c63f71179e836ea2` |
 | `Lib/locale.py` | 87460 | `95fcbdfe551ee96930369721788a07b3f707e8bf381a69345dd3c31fb925475e` |
 | `Lib/lzma.py` | 13463 | `4ac31098514566f93903177acfa39a4b3e7d895a13cbc19c4e81d6cd449fc0cd` |
+| `Lib/mailbox.py` | 81651 | `591f05345a91252fbe109734c298108f1b1ce26a18cb3e36ed91092692e88ec4` |
 | `Lib/mimetypes.py` | 27655 | `0e4233cbc6001d55527adf7c7ab87e7d53a3905f839661fb5a108e7cc5b41c64` |
 | `Lib/netrc.py` | 7154 | `665f4535ebee3e8ddb90b1a149bfe78005c1eeab8c4c42c75324d9033f2e6e51` |
 | `Lib/nturl2path.py` | 2818 | `2d367c4edde6bdbb85c32a20afaec5a49b3979e8c423896fb41144f04e362f1b` |
@@ -51,6 +68,8 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/opcode.py` | 3598 | `2afb1b49a8f0e8f41e70b5d9192181ea31cb2844c9b298275722f4e698cd0b39` |
 | `Lib/optparse.py` | 60217 | `632248c623b68e40332762c27712154ec25cd34d3965a53e2d2f3286e89a10b3` |
 | `Lib/pickletools.py` | 95082 | `6f8b8bdd681d07e3d27add2d92e13d5b49492232d4c110fe8d64265226480d94` |
+| `Lib/platform.py` | 46704 | `6eea3ae748e936f61d298469b77086c07c0387117809f4864dfd48002648463c` |
+| `Lib/pprint.py` | 35949 | `fa053614940cf0021d688cf30bef1cdf6bd571887340931cea98b0ab3824f0fa` |
 | `Lib/pstats.py` | 31997 | `c241927ca87fccdbae862e84fc1d34d46855952b096267829c7278687c77cf63` |
 | `Lib/pty.py` | 5212 | `655814df6302412a3991305d05a301e0a2514d1363b7465a30898513a53bddfc` |
 | `Lib/quopri.py` | 7159 | `744ae69027b180e7155b8be70ea2bb264c2358f7ea4e3af986a215d4c743390f` |
@@ -59,19 +78,25 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
 | `Lib/selectors.py` | 19457 | `4b8a60cfbb619d080f87dffe1578372e56e8c0ac826f043224a154cf7b77606d` |
+| `Lib/shelve.py` | 9648 | `79c518486265716cefe12673055269af73b82397992c4326fcd58e0c04a63135` |
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
+| `Lib/signal.py` | 2495 | `0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a` |
 | `Lib/socket.py` | 37843 | `5505ab72fad4d3f96becab4510cf3c6c9df902078a0b3d170f53cf0bfe641d28` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/statistics.py` | 62238 | `a37d2238bf63d464b16aaa76e017061bd06061a56b7d49ebf9da987513382bc5` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
+| `Lib/subprocess.py` | 102766 | `73010bcf88746953cd8d59f4118efd985e35d8bd4e8ba0ac4b6ccc72a257721a` |
+| `Lib/symtable.py` | 14889 | `a8a4cc5fd2486963d03eef78a0ff604afa24c9d722520aa983125029ce3fa4f0` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
 | `Lib/tarfile.py` | 123255 | `f5bcac71ef3ffff786a92fabe16dfd93b9ef9497a39d2843ebecb99179fdaa26` |
+| `Lib/tempfile.py` | 36270 | `a3ca0b904a5d0d0cf11bb37a6082a93e1a8ead185434c977db093f55498ea681` |
 | `Lib/textwrap.py` | 19382 | `7f05d89c983f5aa8cefcff707a9cc561ed60c51fc8a68e2e3ab61cc6dfa84544` |
 | `Lib/this.py` | 1003 | `481d0cb3de511eae0b5713dad18542b07eafd9c013bb7690f7497bad49923a71` |
 | `Lib/timeit.py` | 14642 | `70b6223460556d89eb9455f8c79d8c8d3de993189f31e3e586621d4f7e2465a3` |
 | `Lib/tokenize.py` | 23365 | `3253bdce27b31649cc31c04e9bae6a74f5a59abd89077153f405aa77c792dfcb` |
 | `Lib/trace.py` | 29631 | `914775ca3a1ddc86c3bbdeadeb0389d553c8d672517a8555fb70c494722e7839` |
+| `Lib/tracemalloc.py` | 18047 | `c2cc84a05b824df79840c98729a0e94ef8909b11c528a1b2c5a00aa436b97b25` |
 | `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
 | `Lib/types.py` | 11744 | `9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58` |
 | `Lib/uuid.py` | 38384 | `bab6d1ad54f2b6e7faaa8485404fd3a092aa05f1ff32c33fe3355c754de01758` |
@@ -87,6 +112,12 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/compression/gzip.py` | 64 | `20c9914eeadab67976d460979f111c0679f6c515ad2430df605a592bac71f7e8` |
 | `Lib/compression/lzma.py` | 64 | `b9c1d0a5a84f0af8c022db06732a2a9331186cb1fc589123ab39d53525491352` |
 | `Lib/compression/zlib.py` | 64 | `421ce16560784b698eeda5052235308e80807889847393845eeec9ffc4f4f7d7` |
+| `Lib/concurrent/__init__.py` | 38 | `87ad5c8954dd56fbbca04517bf87477ff4dce575170c7dd1281d7ef1f4214ac8` |
+| `Lib/dbm/__init__.py` | 6024 | `64576a77d107294ffcb7be37049c2bedb6b61d102526d31e5ca1d8d5aa138459` |
+| `Lib/dbm/dumb.py` | 12736 | `55fbd4d3e053609ad8f8d8ea73fe66ee479bd075cc6dd81fa4cfa27c845c51b8` |
+| `Lib/dbm/gnu.py` | 72 | `36cd4904f50e00c4df4ad9d450b3970e150957425f47c00cf979ba73eff49778` |
+| `Lib/dbm/ndbm.py` | 70 | `1bcc2d9b2fad1901f3421a174eeecb5b8ccc6763283b87bbe0705b404c71904b` |
+| `Lib/dbm/sqlite3.py` | 4356 | `abab5d52e8c92a06036f75e7fdf5a57cf1cfd95c31a1fba72715e7c04702ebb7` |
 | `Lib/email/__init__.py` | 1759 | `dafca994154b9a6eb2b69d0e6e69e7596f397c2aec9bc62702259f4b39bd111a` |
 | `Lib/email/_encoded_words.py` | 8542 | `a3c3de0ee744eef46a351d6b1eb21abd6c47aa1a534a52339bca4c6100c357d7` |
 | `Lib/email/_header_value_parser.py` | 115793 | `1d8984280159778b11e8da7824b146cbcd1b8ff0112778e83bfb84f4131b99b8` |
@@ -108,6 +139,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/email/quoprimime.py` | 9866 | `d5cadc6903aa0e977d44b46d21608ed7dc4ba99ab6d910a052826402bbda8e14` |
 | `Lib/email/utils.py` | 16602 | `5d11b79625396853b83605ab88e5cea3cb2ede41b4c2b53228b13e38fbb557ea` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
+| `Lib/encodings/_win_cp_codecs.py` | 1229 | `a10ef385d2096ff10a4ed00e7adfb7750fefcd10aa8eea1b573846145c9abad7` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |
 | `Lib/encodings/ascii.py` | 1248 | `578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3` |
 | `Lib/encodings/base64_codec.py` | 1533 | `cf9ac7a464f541492486241d1b4bf33e37b45c6499275cc4d69c5a8e564e5976` |
@@ -115,6 +147,43 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/encodings/big5hkscs.py` | 1039 | `21d051a00fb5c6a86ba187e0c50e811d659ce00991fd5f5b408f71ebb2ef0f16` |
 | `Lib/encodings/bz2_codec.py` | 2249 | `1181a2a89102a2b1d2b2f1f4473236d5d1ececdd0be8fdaa498a3dbe21a185ab` |
 | `Lib/encodings/charmap.py` | 2084 | `1b8b5fdb36ce3becc62a6115ed904a17083949ec8aaef5a80f7078cec232f43b` |
+| `Lib/encodings/cp037.py` | 13121 | `fda6ca994d710e4e0c760e0204c29a4273fc0f14ebe3169306d2eb54c9953f58` |
+| `Lib/encodings/cp1006.py` | 13568 | `eaded38b427841bdf280e878f1e26da506e743eaa9429075332af60cce429473` |
+| `Lib/encodings/cp1026.py` | 13113 | `f5227237dd7ce5005b16a8e4d8342f0d193193c878e3cf35b9305d22b3b1aaf9` |
+| `Lib/encodings/cp1125.py` | 34597 | `f84c7d30ce222e6a50cff1a4c9737173411da108cbd2c9bb57c854480103c470` |
+| `Lib/encodings/cp1140.py` | 13105 | `3379d78b244aa905ffe1171a968caaf41b9a0154d1ddc76c05a2abaca2b289fd` |
+| `Lib/encodings/cp1250.py` | 13686 | `ebcec1adf9167863fb0bab29708c546300c80a77ef07838c9e0437a59e265970` |
+| `Lib/encodings/cp1251.py` | 13361 | `d57f8cfa34494c5acb6692ddb31f616ae2dd89a075d2af6d36b0b7ec2ffe7af1` |
+| `Lib/encodings/cp1252.py` | 13511 | `19aa5bee667f5fb387924a813aec9fa1dda47769d09e8483a748bdb202be6a84` |
+| `Lib/encodings/cp1253.py` | 13094 | `8c27696dcfb6894b378869bc89f113703fbd1e9b13a83934463d5999b055d1e8` |
+| `Lib/encodings/cp1254.py` | 13502 | `06517ec2f74f1c6562d0a1a500c48ba43f2e6e9d0c3d28356d747f274f1a4c8d` |
+| `Lib/encodings/cp1255.py` | 12466 | `54a1b5087578fa78e5bdd0afa6a9e80e8c5467c1e4226cf6e586cfe7a674a653` |
+| `Lib/encodings/cp1256.py` | 12814 | `ad3768ac2fef2a646b3301c20af705f4d4a1544f22fa8a84241bada27ab84133` |
+| `Lib/encodings/cp1257.py` | 13374 | `d9149d2925b3f719809ef2297e541461079f15c658af207a3e498be314ab2c6b` |
+| `Lib/encodings/cp1258.py` | 13364 | `672e05b51952a82c8dbd5603769195fcedf565e457bb86c0d5bae04955d04630` |
+| `Lib/encodings/cp273.py` | 14132 | `6c6aec3b213ea3aebc2c526dd4d121c95d4a25a2fc928a87cd80f8448988185f` |
+| `Lib/encodings/cp424.py` | 12055 | `30414c2186ea0802bbf3db034122ddec1f8a10061b97c50871e14b74ee36d0ca` |
+| `Lib/encodings/cp437.py` | 34564 | `5c2a5015cd36cf7f561269f33dec4c323093d3d88b0673969accdabdcb9ce2cb` |
+| `Lib/encodings/cp500.py` | 13121 | `630f503f9110d98ea3e1529f2f965ebc275a2f78d3de47f8e9b69d35589d764b` |
+| `Lib/encodings/cp720.py` | 13686 | `395496001271b92efe5df07fc0ae7c3410d1dd2bdfebbd3e4d8e806c8166beb0` |
+| `Lib/encodings/cp737.py` | 34681 | `be3ca1785a3970ec62310710eaf7de82932181b04d06fe4528f8adaba9fb8c4b` |
+| `Lib/encodings/cp775.py` | 34476 | `e0dba85b99329d7f16907e620adada06be5216abcb964406c827b569b2cf1aeb` |
+| `Lib/encodings/cp850.py` | 34105 | `257e29f235e2a8790dd68cee45668776648bab809ce8584f893cdd8fd007993c` |
+| `Lib/encodings/cp852.py` | 35002 | `cc6faaa9dc4a933127da0aaacd1dc7a44c09266051af56bfe3215ff228636b6b` |
+| `Lib/encodings/cp855.py` | 33850 | `7b25c61c9e8c47b218d3fbb801541a2861926ac712843d2113fff90e2074f5ba` |
+| `Lib/encodings/cp856.py` | 12423 | `2e52ec5cb1eafa6739b5569b0b98ee89df5f7358b84ccdc8da64e86f017d359f` |
+| `Lib/encodings/cp857.py` | 33908 | `8d1b769058bfccdb3c6c70c49a104f5081a2fcc9fad68f7b5eb3e4f67f0b33da` |
+| `Lib/encodings/cp858.py` | 34015 | `a24930c4a6ad0ff66dde9a69f2027e4b92c2c9c61dcda2992e940654c606577b` |
+| `Lib/encodings/cp860.py` | 34681 | `2dfae7e31d3d9aa3013cff44a4d7ad842f257ac63765a9998436701b629cd86a` |
+| `Lib/encodings/cp861.py` | 34633 | `701930d77a2177497586e99bc3fe60f2d4beffb645608f167c76874a72ff405e` |
+| `Lib/encodings/cp862.py` | 33370 | `15a2844b6ed9544c6400cf7299b42d0c2bef93c9bee70a9e89f66b8610ad6d6d` |
+| `Lib/encodings/cp863.py` | 34252 | `a3d57f61fce1b98fc81ea8e4ebebaf402fae40bbcdd35d4b8297b9bb49a79aa2` |
+| `Lib/encodings/cp864.py` | 33663 | `15ad8f1fdfdd842c7522241372e7eddda7df687e815692a89157c5f256f21a08` |
+| `Lib/encodings/cp865.py` | 34618 | `bdbaded987242ed2a8de7133ec2f61ddcc1c2e9de27816ab7cd0a4c678a3a907` |
+| `Lib/encodings/cp866.py` | 34396 | `9efcc8e85bbd1687272a0991f6d0429a4c06679db2d114b2ac95db27a70f9d13` |
+| `Lib/encodings/cp869.py` | 32965 | `52582d9fb769b24eac7154f18d7dae856588297d6da98f37fb5efd8da883826d` |
+| `Lib/encodings/cp874.py` | 12595 | `fe4752fa2e65741e08a563a31ff914fe71068942ce9c6f4070b1dfd7b25e5e7f` |
+| `Lib/encodings/cp875.py` | 12854 | `2fe72632015db2cba2bb4367055551da6fe22051b96d170c7b96fa271c46b257` |
 | `Lib/encodings/cp932.py` | 1023 | `99748e28113d2d49f5d666b49b78accd2c6e10a7852f7dd6dece9b5b71aa83c4` |
 | `Lib/encodings/cp949.py` | 1023 | `950a7d29467ce0590b4a1137830d43d88d8f20e4035dcaaa8b2a5c3c3f1de962` |
 | `Lib/encodings/cp950.py` | 1023 | `27811178b450731fc955b1247656a605d04e5ee98e0d585e4596b94b703a27f6` |
@@ -126,6 +195,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/encodings/gb2312.py` | 1027 | `3d2d567d8d079b78f3f3b566ed52ad2f38af61bf832b7dc28858b0039a032d6b` |
 | `Lib/encodings/gbk.py` | 1015 | `eff9b8cbc9ad2ef2e10e96afa83d3db1f775ea044aed275b7a35574ae0d8645b` |
 | `Lib/encodings/hex_codec.py` | 1508 | `fc5f0a31b59efe990b86efb98936769f33dd91d912ce55b49a5a4cfc516cd047` |
+| `Lib/encodings/hp_roman8.py` | 13475 | `c43cce763d12e8f71a63dbc16641bd87147eaf5f9d9054ea856864b216b2735b` |
 | `Lib/encodings/hz.py` | 1011 | `025a9531e3046e52d3e039c0be04f9a5a74651d7683a13c7c7ebd4c7dfb5996a` |
 | `Lib/encodings/idna.py` | 13315 | `1999184eda1e9ce4617dfe60d48eaf9afc856747c66c760256789d166a6d691e` |
 | `Lib/encodings/iso2022_jp.py` | 1053 | `461a0e7f72eccb8b29f351c4e7926cfbda58e0edd6d0770bd82e0b36c5febe77` |
@@ -135,8 +205,41 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/encodings/iso2022_jp_3.py` | 1061 | `3aceaa5661909de14e2861d864443b8472460ce39b99cce5c6965346d47aa5ac` |
 | `Lib/encodings/iso2022_jp_ext.py` | 1069 | `f4c9ed8f3031995faa224bcb10153d2b6144944477d1f27d1a6cc4a879fac34c` |
 | `Lib/encodings/iso2022_kr.py` | 1053 | `1c86362e17944f0bcf68db02f4995bdeea605867795fff7ab4079073f96705e4` |
+| `Lib/encodings/iso8859_1.py` | 13176 | `b5cebd515e057d670bf54e10b8a6f162ef3daa7f21b146aee3249160caf3c32d` |
+| `Lib/encodings/iso8859_10.py` | 13589 | `54c886b41819ebb7f4fb34b8dbae1c45f4fc0864f019ecd772676ccfac5fae7b` |
+| `Lib/encodings/iso8859_11.py` | 12335 | `ed5a964470a241b4da7a6cfb718e4149d09644933af38f0497602baab6e563ef` |
+| `Lib/encodings/iso8859_13.py` | 13271 | `7312237e8e5d201d920b4130f057cfdf1b0be9baafaa246826e6d93204fcc206` |
+| `Lib/encodings/iso8859_14.py` | 13652 | `82778b995a0ee87c5f1180fcc52900359eee15bd9a6e3a0e25f0d963e0b2a343` |
+| `Lib/encodings/iso8859_15.py` | 13212 | `01976a81811873dc9a0c79db9fc00d1c30103487f3c6bc3a6d81b4043cd48e02` |
+| `Lib/encodings/iso8859_16.py` | 13557 | `b5ac8f5a5d8f84c0f903b2b7c342184758d590d8bcf810d561f942fe5b372d66` |
+| `Lib/encodings/iso8859_2.py` | 13404 | `2b57cab6111cae9021505e3ae1b2adbbfc344ec48165fda322f6b069fbb18adc` |
+| `Lib/encodings/iso8859_3.py` | 13089 | `4ffdf89004bf0c5230caa7079f7ca3142fc112f8b923ddb2c7358369d2d3c242` |
+| `Lib/encodings/iso8859_4.py` | 13376 | `87bd130daa0eaef3e4cb465e10cffb2bcd194ff74097e0c186b4b8eb7be41ac5` |
+| `Lib/encodings/iso8859_5.py` | 13015 | `9961d96cc7b9fdf011ebcaaeaeca7b50b8670fadbd7b75fde66192f8c1f68f30` |
+| `Lib/encodings/iso8859_6.py` | 10833 | `4840e68014346517680f593ca22f67133c39ba7e46f34b9be62c980a728448c6` |
+| `Lib/encodings/iso8859_7.py` | 12844 | `b352eca3b819488f64fb3338fd93f39c1e30f32bb13f2f9c577925e58f2960e4` |
+| `Lib/encodings/iso8859_8.py` | 11036 | `4cf9e8a8bbe04accb1c1a80853efb19ae0772d18f81e270adefc1b2386cb368e` |
+| `Lib/encodings/iso8859_9.py` | 13156 | `84d9b15263e81685f7513c5ab45caf80b2f73c301c68e659f7162c1b1882d359` |
 | `Lib/encodings/johab.py` | 1023 | `9586615917afd3d848c1c4328656603b2834af6115f2aec932fccc935e1a60fb` |
+| `Lib/encodings/koi8_r.py` | 13779 | `4d4e353aee8039bb71e2145a6e68fe1e6833a1b4250b70ee0ac5ec70bbb8c51d` |
+| `Lib/encodings/koi8_t.py` | 13193 | `9c9043814abdbe7dc39ff98f3857d5d110a84c978ad2304158d810a4e9eacef1` |
+| `Lib/encodings/koi8_u.py` | 13762 | `d449f9858e357fa8c2edbd4b9fe739337e9f201cac3ded20f99bfcecd4970ff7` |
+| `Lib/encodings/kz1048.py` | 13723 | `76beb30e98a911f72f97609a2373782573c17c88a5fb3537db338aa382979ffc` |
 | `Lib/encodings/latin_1.py` | 1264 | `b75503e532a27c636477396c855209ff5f3036536d2a4bede0a576c89382b60c` |
+| `Lib/encodings/mac_arabic.py` | 36467 | `5eafd9a3136abfbd8ed52df9c90203c7a283e7429ed60502a87a02511e0fb777` |
+| `Lib/encodings/mac_croatian.py` | 13633 | `a880cd05c82a8d11a29c65ee86a396def3344465dd71441b0bb4a73826024953` |
+| `Lib/encodings/mac_cyrillic.py` | 13454 | `83616786a1c6308b03a0dc82536908d24d0974b2248d67393d613fe558cea4bd` |
+| `Lib/encodings/mac_farsi.py` | 15170 | `f5763c38fb4ab0423fafe2fdca34d6f9932ac7f1a74c0cd8109d60234c7dc624` |
+| `Lib/encodings/mac_greek.py` | 13721 | `63016a323ddf98cb3aa9cfa78f3bab4768bedbfe9a5262a36a5aecb13d291f6e` |
+| `Lib/encodings/mac_iceland.py` | 13498 | `753cc1ac635caa7e1b4630fbcebef8db8db332c098154a5b11f652912bf64f37` |
+| `Lib/encodings/mac_latin2.py` | 14118 | `31670da18ce8b5394cd53fe6bf216268e7e8eae4c0247532e420e2e103727d50` |
+| `Lib/encodings/mac_roman.py` | 13480 | `230367d96aef8e8d7f185b4acfb84923714f39ddbcbf9cf38a06bf6f5d621c22` |
+| `Lib/encodings/mac_romanian.py` | 13661 | `49630cf035c19e896a123ed6e5fee18b5e485123daf2f15da38bf727ff387bee` |
+| `Lib/encodings/mac_turkish.py` | 13513 | `99758a5cad2825cb3be3fa5d031e0821e4eba910a46f417fd890207b9b6be77b` |
+| `Lib/encodings/mbcs.py` | 1211 | `f6ed445ed537c9f856d8defe8b56505727737d0dc9348d0a877abedab4bdd864` |
+| `Lib/encodings/oem.py` | 1019 | `481656d3a35f792d0e5109e3f821e6dbfcf097163a19b0cdfcbff3b3db99292f` |
+| `Lib/encodings/palmos.py` | 13552 | `79b4edcfaede8f7deb25b278d60e472217c0ff55e830ef1ccd2c408413742fa0` |
+| `Lib/encodings/ptcp154.py` | 14015 | `0eabcb2c287d335e86b71b0abe5718bd6ddc9aaee234f0f0f2363845d2926d8d` |
 | `Lib/encodings/punycode.py` | 7643 | `3c89c0d87227daf0cb3eb988a30e3ebbe8c282ea46e8282c2b52d01dbe2155d0` |
 | `Lib/encodings/quopri_codec.py` | 1525 | `502a213c34c05a94ed063ee03f47680bd6efbb35036e06fb4dc809bf398cfa64` |
 | `Lib/encodings/raw_unicode_escape.py` | 1332 | `fa6328486b8f5a5cbd10e377e80adb8cf94acbbe19c38b4e1bf708d831a80a3a` |
@@ -144,6 +247,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/encodings/shift_jis.py` | 1039 | `ad4ac50ebf58294304e412cc0f1b12980988dd6edc414e4110029c0a1abbe966` |
 | `Lib/encodings/shift_jis_2004.py` | 1059 | `d21c5930f21063ea78fea3b0f76dfb8fd92858d2a4a200064a52126a43dd1a99` |
 | `Lib/encodings/shift_jisx0213.py` | 1059 | `2c8d0b93bb36edf31c1236b1b4d1c0008553868bd2fc9137570115b96b834f2e` |
+| `Lib/encodings/tis_620.py` | 12300 | `647c4719e2c1a7375105e15a89b377c66f6b699977dcabbb71d923a4607b7902` |
 | `Lib/encodings/undefined.py` | 1301 | `0e1e3e7c1dbc4690b71494099541e73de23c9010a54b6822f3867aec35a74a62` |
 | `Lib/encodings/unicode_escape.py` | 1304 | `507e7ca8f18df639fd823d7cc23ce4028a3550ceefdfa40b3c76f81d1a94531d` |
 | `Lib/encodings/utf_16.py` | 5280 | `08437559c8d255a5ba1449c1c75beaa62b0834fe4259d161ecf8699381e4c8e1` |
@@ -160,15 +264,50 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/html/__init__.py` | 4775 | `923d82d821e75e8d235392c10c145ab8587927b3faf9c952bbd48081eebd8522` |
 | `Lib/html/entities.py` | 75512 | `d9c65fb2828dbc1f3e399058a341d51e9375ec5bca95a8e92599c41bd5b78bde` |
 | `Lib/html/parser.py` | 23058 | `5c5ed245889135564e75dfed9a47aeb6b4d3e5a2e9614d918a986767e3747539` |
+| `Lib/json/__main__.py` | 421 | `2135d18ded78bcb96b7b96e144b822039c90c37609fe6311ee239af2424a003a` |
+| `Lib/json/tool.py` | 4679 | `b8eea9965a36526f582bb7f3e6e2a36a7a30221d5efa3ccdb389507f1f3f7fac` |
+| `Lib/pathlib/__init__.py` | 54405 | `5aa0c2ede47406f28d38c02c82fc573270fd6fab2744c1d9b3ff9b28d8f0d8fd` |
+| `Lib/pathlib/_local.py` | 262 | `dd1067a4fc49212d10583e0a340cd87eb638a7d70725203d40834b70272fa675` |
+| `Lib/pathlib/_os.py` | 9517 | `dd6ab97af30fe5e1714c5a0e23404324821404abe352a50bb83a465e2284c53b` |
+| `Lib/pathlib/types.py` | 16482 | `ed1a949483928bba20387e0655ff97c5997cbe0db3152a3f4be600e8d5d11cda` |
+| `Lib/sqlite3/__init__.py` | 2014 | `24b0d5e0b2c2ddee085bc316a71164a8f40b84d3f173cfecbdcc7787fb0e1d83` |
+| `Lib/sqlite3/__main__.py` | 5378 | `6a44968d6d955f88479dda0266b7f37f363d45d50158d2ca83dd2273382043e7` |
+| `Lib/sqlite3/_completer.py` | 3793 | `e438b509dc37dc505d8a410cc5cb2a326c5da01d8a95befbf56e3c807b91316b` |
+| `Lib/sqlite3/dbapi2.py` | 3120 | `a79d47b93dba1aa26c3908d0d960b513e498e125bb54812cb52fbc75ec0e9f3a` |
+| `Lib/sqlite3/dump.py` | 4370 | `ebbe93df602f6bde103d48835df31a099924d1564e2b393556189f22c2d27bc2` |
 | `Lib/string/__init__.py` | 12659 | `76fa02fa29f029cf1b0a25ab635fe0d5b859c6981d8be9832636fd8d2a565ba5` |
 | `Lib/string/templatelib.py` | 956 | `cafa8b20e15ffc8839a93aacd64f9e28b6596055a04e0ece4d789575ab36b057` |
+| `Lib/unittest/__init__.py` | 3246 | `2698f2daf7a02609a6825b89cd459ebaa283dec2403c7b846315a0701bc74a0d` |
+| `Lib/unittest/__main__.py` | 472 | `ff6b9a100d32001715b40d61bc4d613623b139edb1fdc3566427b83c331caae3` |
+| `Lib/unittest/_log.py` | 2815 | `2531f42c18879500cc6fe514f90a791875371983a86a589ffdc81f63972cc746` |
+| `Lib/unittest/async_case.py` | 6007 | `5e8265cb20ead3877aef870cda91f2462acf107513933f84b4f3419028e8746f` |
+| `Lib/unittest/case.py` | 65290 | `17330ded38827cf8ba771af42643763765cf43594a6ad7e2c6daf9785022334c` |
+| `Lib/unittest/loader.py` | 21159 | `b993c1631e000d5f13256cdd71e40f6453974b90074eddec929f3685c59e0855` |
+| `Lib/unittest/main.py` | 11646 | `d12476964f88bd7d57e9d26b0b8e4443ee64740a579c633a9246924d350a2828` |
+| `Lib/unittest/mock.py` | 112558 | `6fb14a6d9516c2b622b02fc29211e302b6efb24eb0044de03c618e97d8f556e1` |
+| `Lib/unittest/result.py` | 9269 | `813415b331a53acc1bd88ffebadfcb46886dba1ff2bbda2908533e24548db50c` |
+| `Lib/unittest/runner.py` | 11387 | `f59df4f4808ab38b7c61cc6a33bc773fb467addfa4c7c48589fa9e905ea4ff23` |
+| `Lib/unittest/signals.py` | 2403 | `f8286e818ca56e10e03745bc056cdfd31147678f9a1dc8cb6b0fe96ef9a4362a` |
+| `Lib/unittest/suite.py` | 14242 | `8b4873f4af13ee0732763d9341a5c63c534b6c5548e5dcdd924fe7810e98d982` |
+| `Lib/unittest/util.py` | 5624 | `0d5d48f31ad69f19c7175a8c08f558bd25ede2944c7469aa5928e9295f0ccdcf` |
+| `Lib/urllib/error.py` | 2410 | `90d331bf4720fb538b121fd3893dece0067e0483ec3c820f2dde6d9027f8f924` |
 | `Lib/urllib/parse.py` | 51074 | `178fce6bb504b9e544ac22015778554234c63865d94374913f988bb731e0d825` |
+| `Lib/urllib/response.py` | 2361 | `7e6c3b6d7a95f0d74f5968f51a87adae8a51bf42390cdfec98c7a99203e7bb76` |
 | `Lib/zipfile/__init__.py` | 92928 | `210a63aaad3105c3c8d22cbe4abd6690407f3f9e220ab01eba232436a7394316` |
 | `Lib/zipfile/__main__.py` | 58 | `e418cdbb27adf0063e3cec28179ac6b7bdb6ac743bb49d157f450551fcf38be2` |
+| `Lib/zoneinfo/__init__.py` | 917 | `9091c902b8d0385f835e9d393017f03b68f92fae7cbe1e31833b2911d65947e6` |
+| `Lib/zoneinfo/_common.py` | 6132 | `fb95e2ed9f25dff4898aa3409a99b86762c60e9faabc4e61f5102fee075dc7b7` |
+| `Lib/zoneinfo/_tzpath.py` | 6452 | `4a3edfc8f634e837156152ef1186099af0d09433108cbbf29a30ed3ddffe1198` |
+| `Lib/zoneinfo/_zoneinfo.py` | 25052 | `41beeb5d7c75dd64479a16416fbb5dc286bacab3a9bff6587a9257c5ddeab984` |
 | `Lib/compression/_common/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
 | `Lib/compression/_common/_streams.py` | 8902 | `c09f01c7bec582849c0c7b3b35d67bd68ee61938d5d70be25c33821da19c0f76` |
 | `Lib/compression/zstd/__init__.py` | 8597 | `ebba0072efbdc07a7c4a9ea31d3314824d463e494609b248f44c939ab9dd2180` |
 | `Lib/compression/zstd/_zstdfile.py` | 12325 | `84da3160987a2ee10f3b99813a68e70f16ec42a52612fef32581eb628aabc720` |
+| `Lib/concurrent/futures/__init__.py` | 1450 | `6be0eb257a564a219c0c8f0b69663d42fff992e35a7eaeabb84389cef26b832b` |
+| `Lib/concurrent/futures/_base.py` | 25421 | `3967a432db22b9be89a4bcd2ef8dfbe03a112559178db66a652fa97085dfec03` |
+| `Lib/concurrent/futures/interpreter.py` | 4024 | `424fac5bf71743b4e02cfa8150919cac1a9e53e2e5173729f7ba75dd2da78e1e` |
+| `Lib/concurrent/futures/process.py` | 44580 | `99c0fb6fd4f238829a52f982405f3de47b406f0c5096e34da34db77d690a8df4` |
+| `Lib/concurrent/futures/thread.py` | 9833 | `7f95079dda8064cd372c9c0ea60c7e172b34c8f2aa0c3d9213e85b8584aa033c` |
 | `Lib/email/mime/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
 | `Lib/email/mime/application.py` | 1316 | `84cd51ceac08e42b7fd0af9dbaad59afee9a62fb7ba3adeb54c28728a32fcb87` |
 | `Lib/email/mime/audio.py` | 2999 | `5dcd137f6fa1548648c0a4120eebee5a5d0aee5329d3e33f5d7ae917574e1e7b` |
@@ -181,6 +320,11 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
 | `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |
+| `Lib/curses/__init__.py` | 3470 | `4e236c4f25a5eab3d9e5b277dfa817cb2e67f1f093f3b24d4c70e255d5f0358c` |
+| `Lib/curses/ascii.py` | 2543 | `780dd8bbaf0ee7e832f164c1772953e694a9cd1031d1ab1471af65344d3645e6` |
+| `Lib/curses/has_key.py` | 5644 | `008211a5f708abb0d48311bc17942cba51b9655a94495ba99962f82d5c116eb6` |
+| `Lib/curses/panel.py` | 87 | `13ef404a30da1825a612ca3e453db88c305d45deef4441c4c9e2ef7ee0ef50c7` |
+| `Lib/curses/textpad.py` | 9337 | `a62185f0041a70132426f7d1a2660c1d1b76da2f314d644b310697182d06d343` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).

@@ -16,6 +16,7 @@ from __future__ import annotations
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import Assign, FuncDef, Name, StrLit, StrType, TupleExpr, TupleType
+from pcc.frontends.python.type_parameter_names import written_name
 from pcc.frontends.python.type_parameters import copied, rename_reads
 
 ANNOTATE_FUNCTION = "__annotate_func__"
@@ -134,6 +135,21 @@ def module_annotate_function(statements, texts):
     return _annotate_definition("__annotate__", before + _returned(statements, keys, values, ran, line), [], line)
 
 
+def evaluate_function(name, value, reads, line):
+    """``def name(format=1)`` that returns ``value``, the bound, constraints or
+    default of a type parameter or the value of a ``type`` statement. With
+    ``reads`` it can give the source text too (annotationlib)."""
+    def build(shown):
+        return [pp._Return(value=shown[0], line=line)]
+
+    before = []
+    if reads:
+        before = with_fake_globals([value], lambda ident: _name(ident, line), build, line)
+    made = _annotate_definition(name, before + build([value]), [], line)
+    made.params = [("", "format", None, _number(1, line))]
+    return made
+
+
 def _annotation_values(statements, texts, line) -> list:
     if texts is None:
         return [statement.annotation for statement, _order in statements]
@@ -195,7 +211,7 @@ def with_fake_globals(values, value_of, build, line) -> list:
     body = []
     for name in read:
         variable = _name(_FAKE_VALUE + name, line)
-        given = pp._Subscript(obj=source, idx=_text(name, line), line=line)
+        given = pp._Subscript(obj=source, idx=_text(written_name(name), line), line=line)
         body.append(pp._If(
             cond=pp._Attr(obj=_name("format", line), name="every", line=line),
             body=[_store(variable, given, line)],

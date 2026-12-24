@@ -170,9 +170,10 @@ def _set_table_lock(s) -> None:
     In container mode (GC0 without the provenance probe) every transaction
     on a set's size, capacity, fill or table holds this lock, readers and
     writers alike, and so does the concurrent collector's scan of the set.
-    A contains or an add of a tagged int or an exact str holds it alone
-    (_set_read_lock, _set_scalar_gc0_locked), so carriers working on
-    different sets do not queue on the graph lock. Every other transaction
+    A pop, and a contains, a remove or an add of a tagged int or an exact
+    str, hold it alone (_set_read_lock, _set_pop_gc0_locked,
+    _set_scalar_gc0_locked), so carriers working on different sets do not
+    queue on the graph lock. Every other transaction
     takes the graph lock outside it (_set_graph_table_lock), which also keeps
     a table replacement (_rehash frees the old table) excluded from both.
     The holder takes no other lock, runs no user code and allocates nothing.
@@ -254,22 +255,64 @@ def _set_gc0_admitted_locked() -> int:
     return 1
 
 
-def _set_scalar_gc0_locked(s, item, kind: int, hash_value: int, mode: int) -> int:
-    """Contains (mode 0) or add (mode 2) of a tagged-int or exact-str item in
-    one transaction on ``s``'s table.
+def _set_take_entry_locked(s, entries, capacity: int, position: int):
+    """Empty the live slot ``position`` and return its key with the
+    reference the table had. The caller holds ``s``'s table lock."""
+    key = load_ptr(entries, position * 16 + 8)
+    store_ptr(entries, position * 16 + 8, global_load_ptr("py_set_dummy"))
+    atomic_store_i64(s, 16, load_i64(s, 16) - 1, "release")
+    _set_call_bump_version(entries, capacity)
+    return key
 
-    Returns 1 when the item is present, 0 when it is absent (contains) or was
-    inserted (add), and -1, with the set unchanged, when the rooted operation
-    must decide: an equal-hash entry of another type needs py_obj_eq, the
-    table is past its growth threshold, the retain is refused, or the GC0
-    retain does not apply. The insert retains the item inside the
-    transaction; the insert that crosses the growth threshold grows the
-    table after it, under the graph lock.
+
+def _set_pop_gc0_locked(s):
+    """Take any entry of ``s`` in one transaction on its table, or return NULL
+    with the set unchanged when it is empty or the rooted pop must decide.
+
+    A pop hashes and compares nothing, so it runs no callback, and the
+    table's reference becomes the caller's.
+    """
+    taken = null()
+    _set_read_lock(s)
+    entries = load_ptr(s, 40)
+    capacity: int = load_i64(s, 24)
+    if (_set_gc0_admitted_locked() != 0 and ptr_is_null(entries) == 0
+            and capacity > 0 and load_i64(s, 16) > 0):
+        dummy = global_load_ptr("py_set_dummy")
+        # Start after the slot of the last pop, as _set_pop_owned does.
+        position: int = load_i64(entries, capacity * 16 + 8)
+        probes: int = 0
+        while probes < capacity:
+            if position >= capacity:
+                position = 0
+            key = load_ptr(entries, position * 16 + 8)
+            if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
+                taken = _set_take_entry_locked(s, entries, capacity, position)
+                store_i64(entries, capacity * 16 + 8, position + 1)
+                break
+            position = position + 1
+            probes = probes + 1
+    _set_read_unlock(s)
+    return taken
+
+
+def _set_scalar_gc0_locked(s, item, kind: int, hash_value: int, mode: int) -> int:
+    """Contains (mode 0), remove (mode 1) or add (mode 2) of a tagged-int or
+    exact-str item in one transaction on ``s``'s table.
+
+    Returns 1 when the item is present (remove: was, and is removed), 0 when
+    it is absent or was inserted (add), and -1, with the set unchanged, when
+    the rooted operation must decide: an equal-hash entry of another type
+    needs py_obj_eq, the table is past its growth threshold, the retain is
+    refused, or the GC0 retain does not apply. The insert retains the item
+    inside the transaction; the insert that crosses the growth threshold
+    grows the table after it, under the graph lock.
     """
     sources = stack_alloc(8)
     store_ptr(sources, 0, item)
     status: int = -1
     crossed: int = 0
+    removed = null()
     _set_read_lock(s)
     entries = load_ptr(s, 40)
     capacity: int = load_i64(s, 24)
@@ -285,7 +328,7 @@ def _set_scalar_gc0_locked(s, item, kind: int, hash_value: int, mode: int) -> in
             key = load_ptr(entries, position * 16 + 8)
             if ptr_is_null(key) != 0:
                 searching = 0
-                if mode == 0:
+                if mode != 2:
                     status = 0
                 else:
                     fill: int = load_i64(s, 32)
@@ -329,7 +372,11 @@ def _set_scalar_gc0_locked(s, item, kind: int, hash_value: int, mode: int) -> in
                 perturb = _perturb_shift5(perturb)
                 position = (position * 5 + perturb + 1) & mask
                 probes = probes + 1
+        if mode == 1 and status == 1:
+            removed = _set_take_entry_locked(s, entries, capacity, position)
     _set_read_unlock(s)
+    if ptr_is_null(removed) == 0:
+        py_decref(removed)
     # Only the insert that crossed the threshold looks again: _maybe_grow
     # reads under the graph lock. A later insert finds the table past its
     # threshold and takes the rooted operation, which grows it.
@@ -934,6 +981,10 @@ def py_set_clear(s) -> None:
 
 @c_abi_export("py_set_pop")
 def py_set_pop(s):
+    if _ptr_is_set(s):
+        taken = _set_pop_gc0_locked(s)
+        if ptr_is_null(taken) == 0:
+            return taken
     return _set_pop_owned(s)
 
 
@@ -1882,10 +1933,10 @@ def _set_scalar_rooted(a, b, mode: int, hash_value: int, hash_known: int) -> int
     # Modes 0..2 are contains/remove/add, 3..6 are the public legacy mutating
     # algebra ABI and mode 7 is clear (no source). One lookup authority also
     # owns all variadic/captured mutator paths.
-    # A contains or an add of a tagged int or an exact str is one transaction
-    # on the table: neither its hash nor its equality runs a callback, so no
-    # operand needs a root slot (_set_scalar_gc0_locked).
-    if (mode == 0 or mode == 2) and ptr_is_null(b) == 0 and _ptr_is_set(a):
+    # A contains, a remove or an add of a tagged int or an exact str is one
+    # transaction on the table: neither its hash nor its equality runs a
+    # callback, so no operand needs a root slot (_set_scalar_gc0_locked).
+    if mode <= 2 and ptr_is_null(b) == 0 and _ptr_is_set(a):
         kind: int = _set_scalar_key_kind(b)
         if kind != 0:
             if hash_known == 0:

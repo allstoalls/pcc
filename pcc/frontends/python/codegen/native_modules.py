@@ -12,8 +12,9 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
+from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
-from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
+from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit, Try, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import (
@@ -1635,11 +1636,11 @@ class NativeModuleAliasMixin:
             # definition carries ``<sym>_native_adapter`` as its entry.
             static_entries = self._cross_module_static_entries
             if (self.current_func_def is None
-                    and bool(info.get("needs_object", False))
                     and bool(info.get("single_definition", False))
                     and not bool(info.get("manual_pointer_abi", False))
                     and not bool(info.get("is_async", False))
-                    and not bool(info.get("may_park", False))):
+                    and not bool(info.get("may_park", False))
+                    and note_function_object(src_module, attr_name, info.get("needs_object", False))):
                 static_entries[local_name] = sym + "_native_adapter"
             elif self.current_func_def is None:
                 static_entries.pop(local_name, None)
@@ -1885,9 +1886,13 @@ class NativeModuleAliasMixin:
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
                 published: list[tuple[str, Optional[str]]] = []
+                variables: list[str] = []
                 for export_name, export_info in _native_star_export_items(exports):
                     if self._star_name_is_variable(export_name, export_info):
-                        published.append((export_name, None))
+                        if export_info.get("kind") == "module_global":
+                            variables.append(export_name)
+                        else:
+                            published.append((export_name, None))
                         continue
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
@@ -1916,6 +1921,8 @@ class NativeModuleAliasMixin:
                         # Another statement assigns these names too, so the
                         # module reads its own variable, not the provider's.
                         self._emit_compiled_module_import_from(src_module, published)
+                    for variable in variables:
+                        self._import_star_variable(variable, src_module)
                 continue
             local_name = as_name or attr_name
             info = exports.get(attr_name)
@@ -2002,6 +2009,28 @@ class NativeModuleAliasMixin:
                 stmt, src_module, [(attr_name, as_name)],
             ):
                 return
+
+    def _import_star_variable(self, name: str, src_module: str) -> None:
+        """Import a variable that a star import binds and the module assigns
+        too. The provider may have left it unbound, as in one branch of an
+        ``if``; the star import then skips it."""
+        builder = self.builder
+        value = builder.call(
+            self.runtime["py_module_attr_get"],
+            [self._pooled_cstr_ptr(src_module, ".import.star.source"), self._attr_name_ptr(name)],
+            name=self._fresh("star.import.variable"),
+        )
+        bound = self.current_function.append_basic_block(self._fresh("star.import.bound"))
+        done = self.current_function.append_basic_block(self._fresh("star.import.unbound"))
+        builder.cbranch(
+            builder.icmp_unsigned("!=", value, ir.Constant(_CSTR, None), name=self._fresh("star.import.found")),
+            bound, done,
+        )
+        builder.position_at_end(bound)
+        self._gc_release(value, self._release_context_label("star_import_probe"))
+        self._emit_compiled_module_import_from(src_module, [(name, None)])
+        self.builder.branch(done)
+        self.builder.position_at_end(done)
 
     def _fill_star_import_from_namespace(self, local_name: str, src_module: str) -> None:
         """Give a star-imported name the value in the provider's namespace
@@ -2298,8 +2327,10 @@ class NativeModuleAliasMixin:
     def _program_module_variable(self, module_name: Optional[str], attr_name: str) -> bool:
         """Whether every module of the program shares the variable
         ``attr_name`` of its module ``module_name`` for reads and writes.
-        Reads of sys project its names (_native_sys_attribute_projection)."""
-        if module_name in (None, "sys") or module_name not in getattr(self, "_sibling_module_inits", ()):
+        The runtime has some of the names of sys itself."""
+        if module_name is None or module_name not in getattr(self, "_sibling_module_inits", ()):
+            return False
+        if module_name == "sys" and not self._sys_attribute_lives_on_module(attr_name):
             return False
         info = (self._native_module_exports or {}).get(module_name, {}).get(attr_name)
         return (info is not None and info.get("kind") == "module_global"
@@ -2379,6 +2410,7 @@ class NativeModuleAliasMixin:
             "AttributeError",
             f"module {module_name!r} has no attribute {attr_name!r}",
             span,
+            about=attr_name,
         )
         self.builder.position_at_end(ok_bb)
         return value
@@ -2840,116 +2872,6 @@ class NativeModuleAliasMixin:
         if self._native_module_name_for_object_expr(expr.obj.args[0]) is None:
             return None
         return self._emit_str_literal("module")
-
-    def _inspect_module_call_name(self, expr: Call) -> Optional[str]:
-        if not isinstance(expr.func, Attr) or expr.kwargs:
-            return None
-        attr = expr.func
-        if not isinstance(attr.obj, Name):
-            return None
-        if (
-            self._native_module_aliases.get(attr.obj.ident) != "inspect"
-            and self._native_builtin_module_for_name(attr.obj.ident) != "inspect"
-        ):
-            return None
-        return attr.name
-
-    def _inspect_funcdef_for_expr(self, expr: Expr) -> Optional[FuncDef]:
-        if not isinstance(expr, Name):
-            return None
-        try:
-            return self._find_user_funcdef(expr.ident)
-        except Exception:
-            return None
-
-    def _emit_inspect_getsource(self, expr: Call) -> Optional[ir.Value]:
-        if len(expr.args) != 1:
-            return None
-        target = expr.args[0]
-        fd = self._inspect_funcdef_for_expr(target)
-        if fd is None:
-            return None
-        src_path = fd.span.file or target.span.file
-        if not src_path:
-            return self._emit_str_literal("")
-        try:
-            with open(src_path, "r", encoding="utf-8") as f:
-                return self._emit_str_literal(f.read())
-        except OSError:
-            return self._emit_str_literal("")
-
-    def _emit_inspect_getmro(self, expr: Call) -> Optional[ir.Value]:
-        if len(expr.args) != 1:
-            return None
-        target = expr.args[0]
-        if not isinstance(target, Name):
-            return None
-        if not self._names_class(target.ident):
-            return None
-        info = self.class_lowering.classes[target.ident]
-        cls_obj = self.builder.load(
-            info.global_var,
-            name=self._fresh(f"inspect.mro.{target.ident}"),
-        )
-        return self.builder.call(
-            self.runtime["py_obj_getattr"],
-            [cls_obj, self._attr_name_ptr("__mro__")],
-            name=self._fresh("inspect.mro"),
-        )
-
-    def _maybe_emit_native_inspect_call(self, expr: Call) -> Optional[ir.Value]:
-        if len(expr.args) != 1:
-            return None
-        attr_name = self._inspect_module_call_name(expr)
-        if attr_name is None:
-            return None
-        if attr_name == "getsource":
-            return self._emit_inspect_getsource(expr)
-        if attr_name == "getmro":
-            return self._emit_inspect_getmro(expr)
-        if attr_name in ("isfunction", "isclass", "ismethod"):
-            # Answer at compile time only what the source proves: a def of
-            # this module, a native module's exported function or a class
-            # of this module. Any other value (an imported module's
-            # function, a builtin type, a bound method) is asked at run
-            # time through the inspect module's own predicate.
-            target = expr.args[0] if len(expr.args) == 1 else None
-            known = None
-            if attr_name == "isfunction" and target is not None:
-                if self._inspect_funcdef_for_expr(target) is not None:
-                    known = True
-                elif isinstance(target, Attr):
-                    export = self._native_module_object_export_info(
-                        target.obj,
-                        target.name,
-                    )
-                    if export is not None:
-                        known = export[1].get("kind") == "function"
-            elif attr_name == "isclass" and target is not None:
-                if isinstance(target, Name) and self._names_class(target.ident):
-                    known = True
-            if known is None:
-                return None
-            return self.builder.call(
-                self.runtime["py_bool_from_bit"],
-                [ir.Constant(_I32, 1 if known else 0)],
-                name=self._fresh("inspect." + attr_name),
-            )
-        if attr_name not in ("getdoc", "isfunction"):
-            return None
-        target = expr.args[0]
-        if not isinstance(target, Attr):
-            return None
-        export = self._native_module_object_export_info(target.obj, target.name)
-        if export is None:
-            return None
-        _module_name, info = export
-        is_func = info.get("kind") == "function"
-        if attr_name == "isfunction":
-            return ir.Constant(_I1, 1 if is_func else 0)
-        if not is_func:
-            return self._emit_none_literal()
-        return self._emit_str_literal(str(info.get("docstring") or ""))
 
     def _emit_native_module_constant(self, info: dict) -> ir.Value:
         value_kind = info.get("value_kind", info.get("kind"))
@@ -3451,12 +3373,12 @@ class NativeModuleAliasMixin:
                         and self._native_module_attr_global_if_exists(module_name, attr.name) is None):
                     return self._emit_extern_call(info["declaration"], expr.args, expr)
                 if (info.get("kind") == "function"
-                        and bool(info.get("needs_object", False))
                         and bool(info.get("single_definition", False))
                         and not bool(info.get("semantic_decorator", False))
                         and not bool(info.get("manual_pointer_abi", False))
                         and not bool(info.get("is_async", False))
-                        and not bool(info.get("may_park", False))):
+                        and not bool(info.get("may_park", False))
+                        and note_function_object(module_name, attr.name, info.get("needs_object", False))):
                     fn = self._declare_extern_user_function(module_name, attr.name, info)
                     fd = self._extern_info_to_funcdef(attr.name, info)
                     direct = self._emit_slot_call_guarded_native(

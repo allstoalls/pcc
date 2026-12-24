@@ -44,6 +44,7 @@ UNSAFE_INTRINSICS = frozenset(
         "define_global_ptr_null",
         "define_thread_local_ptr_null",
         "define_thread_local_i32",
+        "define_thread_local_i64_block",
         "define_global_ptr_to_global",
         "define_global_cstr",
         "define_global_ptr_array",
@@ -1144,6 +1145,13 @@ class UnsafeIntrinsicMixin:
             name = self._unsafe_symbol_literal_arg(expr.args[0])
             value = self._unsafe_const_i64_arg(expr.args[1])
             gv = self._define_global(name, _I32, ir.Constant(_I32, value))
+            gv.storage_class = self._unsafe_tls_storage_class()
+            return True
+        if intrinsic == "define_thread_local_i64_block":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            name = self._unsafe_symbol_literal_arg(expr.args[0])
+            block_ty = ir.ArrayType(_I64, self._unsafe_const_i64_arg(expr.args[1]))
+            gv = self._define_global(name, block_ty, ir.Constant(block_ty, None))
             gv.storage_class = self._unsafe_tls_storage_class()
             return True
         if intrinsic == "define_global_ptr_to_global":

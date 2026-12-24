@@ -2480,15 +2480,48 @@ class UserFunctionLoweringMixin:
             self.current_function = saved_current_function
             self._current_entry_block = saved_entry_block
             self._try_err_block = saved_try_err_block
+        descriptor = self._new_vector_descriptor(name, vector_ir, len(original_args))
+        descriptors[name] = descriptor
+        return descriptor
+
+    def _load_vector_frame_slot(self, frame, index: int, label: str) -> ir.Value:
+        """One word of a vector entry's argument frame, borrowed."""
+        slot = self.builder.gep(frame, [ir.Constant(_I64, index)], name=self._fresh(label + ".slot"))
+        return self.builder.load(slot, name=self._fresh(label))
+
+    def _emit_vector_body_adapter(self, body_fn, arity: int) -> ir.Function:
+        """The tuple adapter of a function whose body is its vector entry.
+
+        The runtime moves the bound arguments into a vector frame. The body
+        is recorded as the adapter's vector descriptor, so an exact-arity
+        call enters it directly.
+        """
+        adapter = ir.Function(
+            self.module, ir.FunctionType(_CSTR, [_CSTR, _CSTR]), name=body_fn.name + "_tuple",
+        )
+        adapter.linkage = "internal"
+        builder = ir.IRBuilder(adapter.append_basic_block(name="entry"))
+        builder.ret(builder.call(
+            self.runtime["py_func_vector_tuple_entry"],
+            [body_fn.bitcast(_CSTR), adapter.args[0], adapter.args[1], ir.Constant(_I64, arity)],
+            name="vector.result",
+        ))
+        descriptors = getattr(self, "_native_vector_descriptors", None)
+        if descriptors is None:
+            descriptors = {}
+            self._native_vector_descriptors = descriptors
+        descriptors[adapter.name] = self._new_vector_descriptor(adapter.name, body_fn, arity)
+        return adapter
+
+    def _new_vector_descriptor(self, name: str, entry_fn, arity: int) -> ir.GlobalVariable:
+        """The static `{vector entry, arity}` words a function object points at."""
         descriptor_ty = ir.LiteralStructType([_CSTR, _I64])
         descriptor = ir.GlobalVariable(self.module, descriptor_ty, name=name + ".vector.desc")
         descriptor.linkage = "internal"
         descriptor.global_constant = True
         descriptor.initializer = ir.Constant(
-            descriptor_ty,
-            [vector_ir.bitcast(_CSTR), ir.Constant(_I64, len(original_args))],
+            descriptor_ty, [entry_fn.bitcast(_CSTR), ir.Constant(_I64, arity)],
         )
-        descriptors[name] = descriptor
         return descriptor
 
     def _emit_native_adapter_forward(
@@ -2842,7 +2875,7 @@ class UserFunctionLoweringMixin:
                     self.builder.cbranch(absent, missing_name, found)
                     self.builder.position_at_end(missing_name)
                     self._emit_builtin_exception_and_branch(
-                        "NameError", "name '" + expr.ident + "' is not defined", expr.span,
+                        "NameError", "name '" + expr.ident + "' is not defined", expr.span, about=expr.ident,
                     )
                     self.builder.position_at_end(found)
             finally:
@@ -3853,7 +3886,7 @@ class UserFunctionLoweringMixin:
         self.builder.position_at_end(err_bb)
         # The shared raise releases the exception after py_raise retains it.
         self._emit_builtin_exception_and_branch(
-            "NameError", "name '" + name + "' is not defined", span,
+            "NameError", "name '" + name + "' is not defined", span, about=name,
         )
         self.builder.position_at_end(ok_bb)
         return value

@@ -1789,22 +1789,6 @@ def test_mapping_pages_preserve_all_modules_and_count_scalars_once():
 
 
 
-def test_preload_module_only_pages_keep_duration_without_source_double_count():
-    text = ""
-    for action, stamp in (("start", 0), ("retire", 1)):
-        for offset in (0, 16):
-            modules = ["m" + str(i) for i in range(offset, min(offset + 16, 20))]
-            row = event(action, "preload-delta", 0, 1, stamp, [])
-            row = row.replace("mapping_offset=0", "mapping_offset=" + str(offset))
-            text += row.rstrip() + " modules=" + repr(modules) + " module_count=20\n"
-    text += (event("start", "export", 0, 2, 1, [0]) + event("retire", "export", 0, 2, 2, [0])
-             + event("start", "codegen", 0, 3, 2, [0]) + event("retire", "codegen", 0, 3, 4, [0]))
-    result = gate.admission_metrics(text, 4)
-    assert result["worker_seconds"] == 4 and result["events"]["retire"] == 3
-    assert result["planned_modules"] == result["completed_modules"] == 1
-    assert result["source_bytes_total"] == result["source_bytes_complete"] == 10
-
-
 def workflow_job(text, name):
     match = re.search(r"(?ms)^  " + name + r":\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)", text)
     assert match is not None
