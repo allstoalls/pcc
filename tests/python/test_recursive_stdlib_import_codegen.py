@@ -159,7 +159,7 @@ def test_owned_urljoin_provider_and_result_handoff_ir(tmp_path, monkeypatch):
     )
     text = output.read_text(encoding="utf-8")
     has_public_provider = "@user_urllib_parse_urljoin" in text
-    has_resolution_helper = "@user_urllib_parse__urljoin_text" in text
+    has_resolution_helper = "@user_urllib_parse__urlsplit" in text
     assert has_public_provider, "owned urljoin export is missing"
     assert has_resolution_helper, "owned URL resolution body is missing"
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
