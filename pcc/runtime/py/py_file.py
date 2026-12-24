@@ -2656,7 +2656,8 @@ def py_file_flush(file):
     if _file_foreign(file) != 0:
         return _file_foreign_call(file, cstr("flush"), 0, null(), null())
     # Only a buffered file that is written has a message of its own.
-    f = _file_open_for(file, cstr("flush of closed file") if (load_i64(file, 32) & 512) != 0 else null())
+    buffered: int = 1 if (load_i64(file, 32) & (512 | _FILE_RAW)) == 512 else 0
+    f = _file_open_for(file, cstr("flush of closed file") if buffered != 0 else null())
     if ptr_is_null(f):
         return null()
     if fflush(load_ptr(f, 16)) != 0:
