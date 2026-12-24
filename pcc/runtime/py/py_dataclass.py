@@ -24,7 +24,7 @@ from pcc.unsafe import (
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
@@ -394,7 +394,7 @@ def pcc_dataclass_fields(cls, stored):
     if ptr_is_null(spec) != 0:
         return stored
     py_decref(spec)
-    module = py_compiled_module_import_by_name(cstr("dataclasses"))
+    module = py_linked_module_import(cstr("dataclasses"))
     if ptr_is_null(module) != 0:
         return stored
     function = py_obj_getattr(module, cstr("_declared_of"))

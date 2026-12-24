@@ -4,7 +4,7 @@ Bare references reuse the compiler's ordinary builtin function wrappers,
 exception classes and type caches. Updating the live module dictionary also
 publishes names which cannot be assignment targets in Python.
 """
-from pcc.extern import c_int32, c_obj, extern
+from pcc.extern import c_int32, c_int64, c_obj, extern
 
 # These functions stand for C code: they do not count toward the recursion
 # limit and have no frames.
@@ -12,10 +12,15 @@ __pcc_recursion_counts__ = ()
 
 _import_level: "extern" = extern(
     "PyImport_ImportModuleLevelObject", (c_obj, c_obj, c_obj, c_obj, c_int32), c_obj)
+_set_original: "extern" = extern("py_import_set_original", (c_obj,), c_int32)
+_error_pending: "extern" = extern("py_err_occurred", (), c_int64)
 
 
 def _import(name, globals=None, locals=None, fromlist=(), level=0):
-    return _import_level(name, globals, locals, fromlist, level)
+    module = _import_level(name, globals, locals, fromlist, level)
+    if _error_pending():
+        raise
+    return module
 
 
 _import.__name__ = _import.__qualname__ = "__import__"
@@ -80,4 +85,6 @@ globals().update({
     "Warning": Warning, "ZeroDivisionError": ZeroDivisionError, "EnvironmentError": OSError,
     "IOError": OSError, "__import__": _import,
 })
+# Import statements call what the program puts in its place.
+_set_original(_import)
 del _break, _import

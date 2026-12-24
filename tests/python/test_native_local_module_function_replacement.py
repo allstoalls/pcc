@@ -139,7 +139,8 @@ def test_local_module_function_write_real_ir(tmp_path, statement):
                          + r"\(.*?^}", text, re.M | re.S)
         assert body is not None, name
         assert "@py_compiled_module_import_by_name(" in body.group(0), name
-        assert "@py_obj_setattr(" in body.group(0), name
+        # A definition that another module assigns is a variable of its module.
+        assert "@py_module_attr_set(" in body.group(0), name
         assert ".modvar.localmod_entry.pipeline" not in body.group(0), name
     assert "strict.nolib.stub" not in text
 

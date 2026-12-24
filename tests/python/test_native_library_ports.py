@@ -29,7 +29,7 @@ _UNCHANGED = (
     "signal", "socket", "stat", "statistics", "string/__init__", "string/templatelib", "stringprep",
     "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize",
     "trace", "tracemalloc", "tty", "types", "urllib/parse", "uuid", "warnings", "wave", "weakref",
-    "webbrowser", "zipapp",
+    "webbrowser", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ("compression", "dbm", "email", "encodings", "pathlib", "unittest", "zipfile", "zoneinfo") for path in (_STDLIB / folder).rglob("*.py")))
@@ -217,7 +217,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
-              "warnings_module"):
+              "replaced_import_function", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("faulthandler_module", "file_control", "mmap_module", "signal_module", "system_log", "terminal_control", "posix_subprocess"):

@@ -35,7 +35,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_refcount_forget = extern("pcc_refcount_forget", (c_ptr,), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 PyModule_GetDict = extern("PyModule_GetDict", (c_ptr,), c_ptr)
 pcc_thread_blocking_enter = extern(
     "pcc_thread_blocking_enter", (c_ptr,), c_int64
@@ -61,7 +61,7 @@ def pcc_py_type_of(obj) -> int:
 def PyEval_GetBuiltins():
     """The builtins module's dictionary, a borrowed reference: the module
     cache keeps the module as long as the process runs."""
-    module = py_compiled_module_import_by_name(cstr("builtins"))
+    module = py_linked_module_import(cstr("builtins"))
     if not ptr_is_null(module):
         namespace = PyModule_GetDict(module)
         py_decref(module)

@@ -11,6 +11,7 @@ from typing import Optional
 from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_codec_links as _pipeline_codec_links
+from pcc.frontends.python import pipeline_import_links as _pipeline_import_links
 from pcc.frontends.python import pipeline_os_links as _pipeline_os_links
 from pcc.frontends.python import pipeline_import_policy as _pipeline_import_policy
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
@@ -559,6 +560,8 @@ def _package_import_targets(
                     )
         for target_mod in candidate_mods:
             if not target_mod or target_mod in seen_targets:
+                continue
+            if not provider_exists(target_mod) and _native_stdlib_root_for_path(src_path) is not None:
                 continue
             target_src = _resolve_module_src_for_import(root_dir, target_mod)
             if target_src is None:
@@ -2662,27 +2665,40 @@ _UNLINKED_PROVIDER_EDGES = {
     "enum": ("dataclasses", "inspect"),
     "functools": ("collections",),
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
-    "gzip": ("argparse",),  # its command line
-    "importlib": ("builtins",),  # import_module of a computed name
+    "gzip": ("argparse", "runpy"),  # its command line
+    # A source file is run or read, a package's data is read, metadata.
+    "_frozen_importlib": ("_pcc_eval", "builtins"),
+    "_frozen_importlib_external": (
+        "_pcc_eval", "_pcc_frozendict", "builtins", "csv", "importlib", "json", "struct", "tokenize",
+    ),
+    "importlib.abc": ("_pcc_eval",),  # a loader of the program calls it
+    # RECORD, direct_url.json, distributions in a zip file, the metadata template of a caller
+    "importlib.metadata": ("csv", "inspect", "json", "zipfile"),
+    "importlib.util": ("_pcc_eval", "builtins", "threading", "tokenize"),  # LazyLoader, decode_source
     "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
-    "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
+    "marshal": ("_pcc_frozendict", "struct"),  # floats, frozendict; no import needs them
     "operator": ("functools",),
     "pathlib": ("urllib", "warnings"),  # as_uri, from_uri
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
+    "pkgutil": ("builtins", "inspect", "zipimport"),  # iter_modules; modules in a zip file
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_pcc_breakpoint", "_sys_tools"),
-    "tarfile": ("argparse",),  # its command line
+    "site": ("atexit", "readline", "rlcompleter", "textwrap"),  # the interactive prompt; its command line
+    "sys": ("_imp", "_pcc_breakpoint", "_sys_tools"),
+    "tarfile": ("argparse", "runpy"),  # its command line
+    "_thread": ("_pcc_site",),  # its exit is its own function
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
+    "trace": ("runpy",),  # its command line, for a module
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
-    "zipfile": ("argparse",),  # its command line
+    "zipfile": ("argparse", "runpy"),  # its command line
+    "zipimport": ("importlib",),  # its get_resource_reader
 }
 
 # What sys.__getattr__ takes from _sys_tools.
@@ -2697,8 +2713,9 @@ _SYS_TOOL_NAMES = (
 
 # (library module, a name that a program writes to reach the import, the module
 # imported): these edges of the table above come back when it does. A name
-# with a dot must be read from the module or imported from it; another counts
-# wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
+# with a dot must be read from the module or imported from it, and "import"
+# stands for any import of it; another counts wherever it is a whole word.
+# Whoever calls copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = tuple([
     (provider, name, target)
     for provider, name in (
@@ -2721,17 +2738,25 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("gettext", "install", "builtins"),
     ("gettext", "translation", "_pcc_eval"),
     ("gzip", ".main", "argparse"),
-    ("importlib", "import_module", "builtins"),
+    ("gzip", ".main", "runpy"),
+    ("importlib.metadata", "files", "csv"),
+    ("importlib.metadata", "load", "_pcc_eval"),
+    ("importlib.metadata", "origin", "json"),
+    ("importlib.metadata", "packages_distributions", "csv"),
     ("inspect", "BlockFinder", "tokenize"),
     ("inspect", "getblock", "tokenize"),
     ("inspect", "getsource", "tokenize"),
     ("inspect", "getsourcelines", "tokenize"),
+    ("marshal", "import", "_pcc_frozendict"),
+    ("marshal", "import", "struct"),
     ("operator", "methodcaller", "functools"),
     ("pathlib", "as_uri", "urllib.parse"),
     ("pathlib", "as_uri", "urllib.request"),
     ("pathlib", "as_uri", "warnings"),
     ("pathlib", "from_uri", "urllib.error"),
     ("pathlib", "from_uri", "urllib.request"),
+    ("pkgutil", "iter_modules", "inspect"),
+    ("pkgutil", "walk_packages", "inspect"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2742,10 +2767,15 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("shutil", "unregister_archive_format", "tarfile"),
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
+    ("tarfile", ".main", "runpy"),
     ("sys", "breakpointhook", "_pcc_breakpoint"),
+    ("sys", ".meta_path", "_imp"),
+    ("sys", ".path_hooks", "_imp"),
+    ("sys", ".path_importer_cache", "_imp"),
     ("time", "strptime", "_strptime"),
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),
+    ("trace", ".main", "runpy"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
@@ -2757,12 +2787,14 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("weakref", "__deepcopy__", "copy"),
     ("zipapp", ".main", "argparse"),
     ("zipfile", ".main", "argparse"),
+    ("zipfile", ".main", "runpy"),
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 
 # Modules that a provider imports by a name it computes.
 _COMPUTED_PROVIDER_EDGES = {
     "dbm": ("dbm.dumb", "dbm.ndbm"),
+    "importlib.resources": ("importlib.readers",),  # the reader of a loader, which it asks
 }
 
 
@@ -2781,9 +2813,23 @@ def _named_provider_edges(module_name, source):
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
                 or provider not in source.replace("__weakref__", "")):
             continue
-        if _reads_module_member(source, provider, name[1:]) if name[0] == "." else _has_word(source, name):
+        if name[0] == ".":
+            used = _reads_module_member(source, provider, name[1:])
+        elif name == "import":
+            used = _imports_module(source, provider)
+        else:
+            used = _has_word(source, name)
+        if used:
             found.append(target)
     return found
+
+
+def _imports_module(source, module):
+    for line in source.splitlines():
+        line = line.strip()
+        if line.startswith(("import ", "from ")) and _has_word(line, module):
+            return True
+    return False
 
 
 def _reads_module_member(source, module, name):
@@ -2812,6 +2858,34 @@ def _has_word(text, word):
             return True
         at = text.find(word, end)
     return False
+
+
+def _own_import_system_modules(module_name, source, import_names, seen):
+    """What a module of the program's own, not of a library, needs of the
+    import system (pipeline_import_links.py)."""
+    if module_name.split(".", 1)[0] == "pcc":
+        return []
+    found = _pipeline_import_links.linked_import_modules(source)
+    if "importlib" in source:
+        for name in _pipeline_import_links.looked_up_names(source):
+            if _locate_native_stdlib_module_source(name) is not None:
+                found.append(name)
+    if "__import__" in source and "builtins" in source:
+        # A replaced builtins.__import__ sees the import of a module whose
+        # names the compiler knows, and may import it.
+        for name in sorted(_NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER):
+            if name not in import_names and _imports_module(source, name):
+                found.append(name)
+    if _pipeline_import_links.changes_sys_path(source):
+        for name in import_names:
+            top = name.split(".", 1)[0]
+            if (top not in seen and top != "pcc" and top not in _NATIVE_BUILTIN_IMPORTS
+                    and top not in _COMPILE_TIME_ONLY_IMPORT_MODULES
+                    and _locate_stdlib_module_source(top) is None
+                    and _resolve_pcc_native_extension_path(name) is None):
+                found.extend(_pipeline_import_links.linked_path_modules(source))
+                break
+    return found
 
 
 def _library_source(module_name):
@@ -2905,6 +2979,7 @@ def _expand_recursive_stdlib(
         import_names, lazy_import_names = _source_absolute_import_discovery_pair(source)
         if _native_stdlib_root_for_path(cur_src) is None:
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+            import_names.extend(_own_import_system_modules(cur_mod, source, import_names + lazy_import_names, seen))
         elif ("sys" in import_names and "sys" not in seen
                 and not _pipeline_import_scan.sys_import_needs_module(source)):
             import_names.remove("sys")
@@ -3026,6 +3101,7 @@ def _expand_required_native_builtin_providers(
         )
         if _native_stdlib_root_for_path(src_path) is None:
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+            import_names.extend(_own_import_system_modules(mod_name, source, import_names, seen))
         else:
             import_names = _linked_provider_edges(mod_name, import_names)
         import_names.extend(_named_provider_edges(mod_name, source))

@@ -303,7 +303,7 @@ py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_metaclass_call = extern("py_class_metaclass_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_setattr = extern("py_class_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -1898,7 +1898,7 @@ def _type_ctor(union: int):
     ctor = _registered_type_ctor(union)
     if ptr_is_null(ctor) == 0:
         return ctor
-    module = py_compiled_module_import_by_name(cstr("_pcc_type_alias"))
+    module = py_linked_module_import(cstr("_pcc_type_alias"))
     if ptr_is_null(module) != 0:
         py_clear_exception()
         return null()
@@ -1912,7 +1912,7 @@ def py_typing_attr(name):
     reference. pcc resolves typing imports at compile time; the values live
     in the owned _typing module, which a program whose source uses them
     contains. NULL with the import's exception when it is missing."""
-    module = py_compiled_module_import_by_name(cstr("_typing"))
+    module = py_linked_module_import(cstr("_typing"))
     if ptr_is_null(module) != 0:
         return null()
     value = py_obj_getattr(module, name)

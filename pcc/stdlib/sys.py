@@ -4,10 +4,11 @@ codegen/attr_load_lowering.py answers the common names (``argv``, ``path``,
 ``platform``, ...) itself; a program that uses another one, or the module as
 a value, has this module (pipeline_import_scan.sys_import_needs_module).
 
-_sys_tools has the names that few programs use. Those of the bytecode
-interpreter's machinery are missing, so that a program cannot rely on them:
-import hooks (``meta_path``, ``path_hooks``), the frames and exceptions of
-other threads, and the memory allocator's statistics.
+_sys_tools has the names that few programs use, and _imp gives ``meta_path``,
+``path_hooks`` and ``path_importer_cache`` to a program that names one of
+them. Those of the bytecode interpreter's machinery are missing, so that a
+program cannot rely on them: the frames and exceptions of other threads, and
+the memory allocator's statistics.
 """
 
 from __future__ import annotations
@@ -468,10 +469,17 @@ def setrecursionlimit(limit, /) -> None:
         raise
 
 
+_IMPORT_SYSTEM_NAMES = ("meta_path", "path_hooks", "path_importer_cache")
+
+
 def __getattr__(name):
-    """A name of _sys_tools, which only a program that writes the name links
-    (pipeline_dependency_closure.py)."""
+    """A name of _sys_tools, or of the import system, which only a program
+    that writes the name links (pipeline_dependency_closure.py)."""
     try:
+        if name in _IMPORT_SYSTEM_NAMES:
+            import _imp  # its start sets them
+
+            return globals()[name]
         import _sys_tools
         if name in _sys_tools._SYS_NAMES:
             return getattr(_sys_tools, name)
