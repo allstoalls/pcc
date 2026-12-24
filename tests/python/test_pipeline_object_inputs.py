@@ -273,9 +273,7 @@ def test_raw_link_args_are_not_reclassified_as_object_inputs(tmp_path, monkeypat
 def test_object_validator_has_strict_owned_codegen(tmp_path):
     """Exact added validator body, real provider export metadata; host IR only."""
     from pcc.frontends.python import pipeline_self_backend_link
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen
-    from pcc.frontends.python.pipeline_context import build_closed_world_context
-    from pcc.frontends.python.type_infer import infer_module
+    from pcc.frontends.python.pipeline_context import compile_contextual_per_module_fallback_counts
     from tests.owned_ir_validation import verify_ir_text
 
     owner = Path(pipeline_self_backend_link.__file__)
@@ -289,18 +287,15 @@ def test_object_validator_has_strict_owned_codegen(tmp_path):
     extracted.write_text("import os\n" + "\n\n".join(definitions) + "\n")
     root = Path(__file__).resolve().parents[2]
     leaves = ("self_backend_target_match", "coff_x86_64", "elf_x86_64", "macho_spec")
-    names = ["validator", "os"] + ["pcc.backend." + leaf for leaf in leaves]
-    paths = [str(extracted), str(root / "pcc/stdlib/os.py")] + [
+    provider = ("os", "posix", "_posix_darwin", "_posixcall", "posixpath", "genericpath", "stat")
+    names = ["validator", *provider] + ["pcc.backend." + leaf for leaf in leaves]
+    paths = [str(extracted)] + [str(root / "pcc/stdlib" / (name + ".py")) for name in provider] + [
         str(root / "pcc/backend" / (leaf + ".py")) for leaf in leaves
     ]
-    modules, exports, _ = build_closed_world_context(paths, names)
-    typed = infer_module(modules[0], external_exports=exports)
-    codegen = L1CodeGen(typed, ir_scaffold_mode="on")
-    codegen._prefer_native_callable_values = True
-    codegen._native_module_exports = exports
-    codegen._skip_program_main = True
-    ir = str(codegen.generate(typed))
-    (tmp_path / "validator.ll").write_text(ir)
+    counts = compile_contextual_per_module_fallback_counts(
+        paths, names, ["validator"], ir_scaffold_mode="on", emit_ir_dir=str(tmp_path))
+    assert counts == {"validator": 0}
+    ir = (tmp_path / "validator.ll").read_text()
     verify_ir_text(ir)
     assert "strict.nolib.stub" not in ir
     assert not re.search(r"\bcall [^\n]*@py_cpy_", ir)

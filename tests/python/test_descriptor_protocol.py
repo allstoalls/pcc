@@ -101,6 +101,8 @@ def test_property_fget_can_alias_an_instance_method(tmp_path):
 
 def test_cached_property_getter_basic(tmp_path):
     result = _compile_and_run(tmp_path, """
+        from functools import cached_property
+
         class Box:
             def __init__(self, v):
                 self._v = v

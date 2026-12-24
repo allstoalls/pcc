@@ -5,16 +5,14 @@ that inherits from the ABC, one passed to ``register``, and, for the ABCs with
 a ``__subclasshook__``, one that defines the ABC's methods. The other methods
 are the mixins a subclass inherits.
 
-Two things are pcc's own. pcc has no separate mappingproxy type for a class
-namespace, so types.MappingProxyType alone is registered as a Mapping. And the
-namespaces of some builtin types do not list their special methods;
+The namespaces of some builtin types do not list their special methods here;
 ``_check_methods`` knows those.
 """
 from __future__ import annotations
 
 import sys
 from abc import ABCMeta, abstractmethod
-from types import GenericAlias, MappingProxyType
+from _pcc_type_alias import GenericAlias
 
 __all__ = [
     "Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator", "AsyncGenerator",
@@ -968,7 +966,7 @@ del _iterator
 Generator.register(_generator)
 Set.register(frozenset)
 MutableSet.register(set)
-Mapping.register(MappingProxyType)
+Mapping.register(type(type.__dict__))  # mappingproxy
 if "_pcc_frozendict" in sys.modules:
     Mapping.register(sys.modules["_pcc_frozendict"].frozendict)
 MutableMapping.register(dict)

@@ -35,6 +35,7 @@ def test_program_matches_cpython(name, tmp_path, pcc_runtime_archive, monkeypatc
 
 
 @pytest.mark.integration
-@pytest.mark.skipif(sys.version_info < (3, 15, 3), reason="CPython closes these connections since 3.15.3")
+@pytest.mark.pcc_gate(
+    unavailable="CPython closes these connections since 3.15.3" if sys.version_info < (3, 15, 3) else None)
 def test_server_callbacks_match_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
     _compare("asyncio_server_callbacks_program.py", tmp_path, pcc_runtime_archive, monkeypatch)

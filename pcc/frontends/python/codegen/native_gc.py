@@ -5,6 +5,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.pipeline_import_policy import native_gc_call
 from pcc.frontends.python.py_ast import Attr, Call, Expr, Name
 
 
@@ -22,6 +23,8 @@ class NativeGcLoweringMixin:
             or self._native_builtin_module_for_name(attr.obj.ident) != "gc"
         ):
             return None
+        if not native_gc_call(attr.name, expr.args, expr.kwargs):
+            return None  # the compiled gc module checks the arguments
         return self._emit_native_gc_value_call(
             "gc." + attr.name,
             expr.args,
@@ -103,20 +106,18 @@ class NativeGcLoweringMixin:
                 name=self._fresh("gc.isenabled.i32"),
             )
             return self._emit_bit_as_bool_object(enabled_i32, "gc.isenabled")
-        if kind == "gc.is_tracked" and len(args) == 1:
+        if kind in ("gc.is_tracked", "gc.is_finalized") and len(args) == 1:
             tracked = self.builder.call(
-                self.runtime["py_gc_is_tracked"],
+                self.runtime["py_" + kind.replace(".", "_")],
                 [self._emit_as_object(args[0])],
-                name=self._fresh("gc.is_tracked.i64"),
+                name=self._fresh(kind + ".i64"),
             )
             tracked_i32 = self.builder.trunc(
                 tracked,
                 _I32,
-                name=self._fresh("gc.is_tracked.i32"),
+                name=self._fresh(kind + ".i32"),
             )
-            return self._emit_bit_as_bool_object(tracked_i32, "gc.is_tracked")
-        if kind == "gc.is_finalized" and len(args) == 1:
-            return self._emit_bit_as_bool_object(ir.Constant(_I32, 0), "gc.is_finalized")
+            return self._emit_bit_as_bool_object(tracked_i32, kind)
         if kind == "gc.get_count" and not args:
             return self._emit_gc_i64_3tuple("py_gc_get_count", expr)
         if kind == "gc.get_threshold" and not args:
@@ -264,15 +265,6 @@ class NativeGcLoweringMixin:
                 index += 1
 
         return self._emit_gc_built_result(expr, "gc.tuple", build)
-
-    def _emit_gc_garbage(self) -> ir.Value:
-        garbage = self.builder.call(
-            self.runtime["py_list_new"],
-            [ir.Constant(_I64, 0)],
-            name=self._fresh("gc.garbage"),
-        )
-        self._note_owned_object_value(garbage)
-        return garbage
 
     def _emit_gc_stats(self, expr=None) -> ir.Value:
         # CPython's shape: one dict per generation (three), each with these

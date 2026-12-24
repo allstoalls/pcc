@@ -82,8 +82,9 @@ NATIVE_OBJECT_NAMESPACE_MEMBERS = frozenset((
 ))
 NATIVE_DICT_NAMESPACE_MEMBERS = frozenset((
     "__init__", "__getitem__", "__setitem__", "__delitem__", "__contains__",
-    "__len__", "__iter__", "__repr__", "__eq__", "__ne__", "__lt__", "__le__",
-    "__gt__", "__ge__", "__or__", "__ror__", "__ior__", "get", "keys",
+    "__len__", "__iter__", "__reversed__", "__repr__", "__eq__", "__ne__",
+    "__lt__", "__le__", "__gt__", "__ge__", "__or__", "__ror__", "__ior__",
+    "get", "keys",
     "values", "items", "pop", "popitem", "setdefault", "update", "clear",
     "copy",
 ))

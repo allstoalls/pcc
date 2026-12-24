@@ -768,6 +768,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[captured-and-discarded-values]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constructor-lists-and-own-class]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6299,6 +6306,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operators-without-a-candidate-are-removed]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[pack-deduced-through-a-function-pointer]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

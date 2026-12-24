@@ -18,12 +18,16 @@ layouts; the second runs a native program against CPython.
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
+
+_STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 
 # (sys.platform, machine, triple, kernel call, struct stat byte offsets of
 # st_mode, st_ino, st_dev, st_nlink, st_uid, st_gid, st_size, atime s/ns,
@@ -134,22 +138,6 @@ try:
     os.stat_result((1, 2, 3))
 except TypeError as error:
     print("TypeError", error)
-# The stat record carries signed i64 bit patterns for unsigned C fields.
-# Exercise the actual owned conversion and the device NODEV sentinel without
-# requiring a filesystem to have a particular high-bit inode/device number.
-if sys.implementation.name == "pcc":
-    for value in (-9223372036854775808, -9223372036854775807, -2, -1, 0, 1, 9223372036854775807):
-        unsigned = os._unsigned_64(value)
-        device = os._stat_device(value)
-        print("unsigned", str(unsigned), str(device), isinstance(unsigned, int), isinstance(device, int))
-else:
-    for value in (-9223372036854775808, -9223372036854775807, -2, -1, 0, 1, 9223372036854775807):
-        # Python's arbitrary precision arithmetic is the independent oracle;
-        # use the bit pattern's decimal reference directly, not a wide native
-        # immediate or another PCC conversion.
-        expected = value & int("18446744073709551615")
-        device = -1 if value == -1 else expected
-        print("unsigned", str(expected), str(device), isinstance(expected, int), isinstance(device, int))
 '''
 
 
@@ -176,18 +164,40 @@ def test_native_fd_operations_match_cpython(tmp_path):
     assert result.stdout.splitlines() == reference.stdout.splitlines()
 
 
+_WORDS = (-9223372036854775808, -9223372036854775807, -2, -1, 0, 1, 9223372036854775807)
+
+
+def test_stat_words_become_unsigned(tmp_path):
+    """The stat record carries signed 64-bit patterns of unsigned C fields.
+    No file system has to have such a device or inode number."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    text = (_STDLIB / "posix.py").read_text(encoding="utf-8")
+    helpers = [ast.get_source_segment(text, node) for node in ast.parse(text).body
+               if isinstance(node, ast.FunctionDef) and node.name in ("_unsigned", "_device")]
+    assert len(helpers) == 2
+    source = tmp_path / "words.py"
+    source.write_text("\n\n\n".join(helpers) + "\n\n\nfor value in " + repr(_WORDS)
+                      + ":\n    print(_unsigned(value), _device(value))\n", encoding="utf-8")
+    expected = [f"{value & 2 ** 64 - 1} {-1 if value == -1 else value & 2 ** 64 - 1}" for value in _WORDS]
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
+    assert reference.stdout.splitlines() == expected
+    executable = tmp_path / "words"
+    compile_python(str(source), str(executable), ir_scaffold_mode="on", backend="self")
+    result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout.splitlines() == expected
+
+
 @pytest.mark.parametrize("triple", ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"))
 def test_stat_unsigned_helper_emits_owned_x64_object(triple, tmp_path):
-    import ast
-    from pathlib import Path
-
     from pcc.backend.self_backend_parse import parse_self_backend_module
     from pcc.backend.target_objects import emit_x86_64_streamed_module
     from pcc.frontends.python import pipeline
 
     # Compile the production helper bodies, not a replacement implementation.
     # A wide machine immediate used to fail at the real x64 object writer.
-    os_source = (Path(__file__).resolve().parents[2] / "pcc" / "stdlib" / "os.py").read_text()
+    os_source = (_STDLIB / "nt.py").read_text(encoding="utf-8")
     tree = ast.parse(os_source)
     selected = [
         node for node in tree.body

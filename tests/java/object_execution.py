@@ -74,19 +74,23 @@ def forbidden(*args, **kwargs):
     raise AssertionError("a Java object program started an external build tool")
 
 
-@functools.lru_cache(maxsize=None)
-def observer_object():
-    """Host object bytes of the observer, compiled once per test process."""
+def c_object(name, path, text, **options):
+    """Host object bytes of C code, compiled by PCC."""
     from pcc.driver.project import TranslationUnit
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
     evaluator = CEvaluator(backend="self", target_triple=HOST)
-    text = OBSERVER.read_text(encoding="utf-8")
-    units = evaluator.compile_translation_units([TranslationUnit(OBSERVER.name, str(OBSERVER), text)],
-                                                use_system_cpp=False, use_compile_cache=False)
-    with tempfile.TemporaryDirectory(prefix="pcc_java_observer_") as directory:
-        path = Path(directory) / "observer.o"
-        evaluator.emit_compiled_units(units, emit_obj=str(path))
-        return path.read_bytes()
+    units = evaluator.compile_translation_units([TranslationUnit(name, str(path), text)],
+                                                use_system_cpp=False, use_compile_cache=False, **options)
+    with tempfile.TemporaryDirectory(prefix="pcc_test_c_") as directory:
+        output = Path(directory) / "code.o"
+        evaluator.emit_compiled_units(units, emit_obj=str(output))
+        return output.read_bytes()
+
+
+@functools.lru_cache(maxsize=None)
+def observer_object():
+    """The observer, compiled once per test process."""
+    return c_object(OBSERVER.name, OBSERVER, OBSERVER.read_text(encoding="utf-8"))
 
 
 def link_program(compilation):
@@ -119,10 +123,11 @@ class Outcome:
 
     def __init__(self, process):
         self.status, self.output = process.returncode, process.stdout.decode("utf-8")
-        self.errors, self.growth = process.stderr.decode("utf-8"), None
-        counts = re.search(r"observed allocations \d+ growth (-?\d+) (-?\d+)\n\Z", self.errors)
+        self.errors, self.growth, self.allocations = process.stderr.decode("utf-8"), None, None
+        counts = re.search(r"observed allocations (\d+) growth (-?\d+) (-?\d+)\n\Z", self.errors)
         if counts:
-            self.errors, self.growth = self.errors[:counts.start()], (int(counts[1]), int(counts[2]))
+            self.errors, self.growth = self.errors[:counts.start()], (int(counts[2]), int(counts[3]))
+            self.allocations = int(counts[1])
 
 
 def compile_and_link(sources, entry_class, directory, assertions=False):

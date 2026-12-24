@@ -381,12 +381,19 @@ class StmtDispatchLoweringMixin:
             if self.current_func_def is None and id(stmt) in getattr(
                 self, "_module_block_funcdef_ids", set()
             ):
-                fn_obj = self._emit_native_func_value(
-                    stmt.name,
-                    stmt.name,
-                    stmt_fn,
-                    (),
-                )
+                if self._decorators_are_native_functions(stmt):
+                    fn_obj = self._emit_decorated_user_function_value(
+                        name=stmt.name,
+                        fn=stmt_fn,
+                        ast_func_def=stmt,
+                    )
+                else:
+                    fn_obj = self._emit_native_func_value(
+                        stmt.name,
+                        stmt.name,
+                        stmt_fn,
+                        (),
+                    )
                 self._store_value_at_name(
                     Name(
                         span=stmt.span,

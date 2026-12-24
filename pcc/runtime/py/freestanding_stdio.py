@@ -39,6 +39,7 @@ from pcc.unsafe import (
     mul_overflow_i64,
     null,
     open_file,
+    open_file_flags,
     ptr_add,
     ptr_diff,
     ptr_is_null,
@@ -230,9 +231,13 @@ def fopen(path, mode) -> c_ptr:
         return null()
 
     offset: i64 = 1
+    close_on_exec: i64 = 0
     while load_i8(mode, offset) != 0:
         marker = load_i8(mode, offset)
-        if marker == 43:
+        if marker == 101:
+            # The "e" of the BSD and GNU libraries.
+            close_on_exec: i64 = 1
+        elif marker == 43:
             access: i64 = 2
             flags = abi_constant("stdio.flag.readable") | abi_constant(
                 "stdio.flag.writable"
@@ -244,7 +249,23 @@ def fopen(path, mode) -> c_ptr:
     if first == 97:
         flags = flags | abi_constant("stdio.flag.append")
 
-    fd = open_file(path, access, disposition)
+    platform = load_i8(target_sys_platform(), 0)
+    if close_on_exec != 0 and platform != 119:
+        # O_CREAT, O_TRUNC, O_APPEND, O_EXCL and O_CLOEXEC of Darwin and Linux.
+        darwin: i64 = 1 if platform == 100 else 0
+        native: i64 = access | (16777216 if darwin != 0 else 524288)
+        if disposition != 0:
+            native = native | (512 if darwin != 0 else 64)
+        if disposition == 1:
+            native = native | (1024 if darwin != 0 else 512)
+        elif disposition == 2:
+            native = native | (8 if darwin != 0 else 1024)
+        elif disposition == 3:
+            native = native | (2048 if darwin != 0 else 128)
+        fd = open_file_flags(path, native, 438, -2 if darwin != 0 else -100)
+    else:
+        # No child process inherits a handle that Windows opens here.
+        fd = open_file(path, access, disposition)
     if fd < 0:
         # The owned syscall ABI returns -errno. Linux does not update the
         # separate libc-style TLS slot; publish the captured failure here.

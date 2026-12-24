@@ -873,6 +873,7 @@ def _runtime_signatures_part_20():
     "py_module_attr_get_site": (_PYOBJ, [_PTR, _CSTR, _CSTR], False),
     "py_module_import_star": (_I64, [_CSTR, _PYOBJ], False),
     "py_compiled_module_register_init": (_I64, [_CSTR, _PTR], False),
+    "py_compiled_module_register_component": (_I64, [_CSTR, _PTR], False),
     "py_main_module_publish": (_I64, [_CSTR], False),
     "py_main_module": (_PYOBJ, [], False),
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
@@ -908,8 +909,6 @@ def _runtime_signatures_part_21():
     "py_func_new_bound": (_PYOBJ, [_PTR, _PYOBJ, _CSTR, _PYOBJ], False),
     "py_func_call": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_func_call_kwargs": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_functools_partial": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_functools_partial_kw": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_functools_update_wrapper": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # ---- Native generator objects ----------------------------------
     "py_gen_frame_new": (_PYOBJ, [_I64], False),
@@ -1169,8 +1168,6 @@ def _runtime_signatures_part_27():
     "py_sys_executable_str": (_PYOBJ, [], False),
     "py_sys_prefix_str": (_PYOBJ, [_I64], False),
     "py_os_getpid": (_PYOBJ, [], False),
-    "py_fcntl_flock": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_fcntl_getfl": (_I64, [_I64, _PYOBJ], False),
     "py_msvcrt_locking": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_os_kill": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_subprocess_check_output": (_PYOBJ, [_PYOBJ], False),
@@ -1431,6 +1428,7 @@ def _runtime_signatures_part_32():
     "py_gc_disable": (_VOID, [], False),
     "py_gc_is_enabled": (_I64, [], False),
     "py_gc_is_tracked": (_I64, [_PYOBJ], False),
+    "py_gc_is_finalized": (_I64, [_PYOBJ], False),
     }
 
 
@@ -1703,6 +1701,7 @@ RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {
     "py_err_occurred": _READONLY_RUNTIME_ATTRS,
     "py_gc_is_enabled": _READONLY_RUNTIME_ATTRS,
     "py_gc_is_tracked": _READONLY_RUNTIME_ATTRS,
+    "py_gc_is_finalized": _READONLY_RUNTIME_ATTRS,
     "py_gc_get_count": _READONLY_RUNTIME_ATTRS,
     "py_gc_get_threshold": _READONLY_RUNTIME_ATTRS,
     # Not pcc_gc_backend / pcc_gc_telemetry: their first call initializes the

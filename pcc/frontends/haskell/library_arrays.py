@@ -88,7 +88,7 @@ instance (Ix i, Ord e) => Ord (UArray i e) where compare (UArray a) (UArray b) =
 
 class Monad m => World# m where action# :: (World -> Result a) -> m a
 instance World# IO where action# = IO
-instance World# (ST s) where action# = ST
+instance World# (ST s) where action# f = ST (coerce# f)
 class World# m => MArray a e m where
   wrap# :: Array i e -> m (a i e)
   unwrap# :: a i e -> m (Array i e)
@@ -102,6 +102,8 @@ newArray :: (MArray a e m, Ix i) => (i, i) -> e -> m (a i e)
 newArray (l, u) e = action# (\world -> case rangeSize (l, u) of !n -> case newArray# n e of !a -> Result (Array l u n a)) >>= wrap#
 newArray_ :: (MArray a e m, Ix i) => (i, i) -> m (a i e)
 newArray_ b = newArray b (coerce# (0 :: Int))
+unsafeNewArray_ :: (MArray a e m, Ix i) => (i, i) -> m (a i e)
+unsafeNewArray_ = newArray_
 newListArray :: (MArray a e m, Ix i) => (i, i) -> [e] -> m (a i e)
 newListArray b es = action# (\world -> case listArray b es of !a -> Result a) >>= wrap#
 newGenArray :: (MArray a e m, Ix i) => (i, i) -> (i -> m e) -> m (a i e)

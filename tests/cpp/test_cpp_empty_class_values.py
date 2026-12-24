@@ -138,6 +138,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'struct E{};int f(E,int a){return a;}int run(){E e;int k=0;int r=f((k++,e),3);return r*10+k;}',
     'struct S{};S f(){S s;return s;}',
     'struct S{};S f();',
     'struct S{};int f(){S a=S();return 0;}',

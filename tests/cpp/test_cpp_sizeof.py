@@ -15,6 +15,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import traceback
 
 import pytest
@@ -28,6 +29,8 @@ from tests.cpp.sizeof_execution import (
 )
 
 
+# macOS gives long double the format of double.
+LONG_DOUBLE_SIZE = 8 if sys.platform == 'darwin' else 16
 CASES = (
     ('fundamental-type', 'int cpp_test_entry(){return int(sizeof(int))+38;}'),
     ('character-types', 'int cpp_test_entry(){return int(sizeof(char)+sizeof(signed char)+sizeof(unsigned char))+39;}'),
@@ -64,7 +67,7 @@ CASES = (
     ('const-member-address-keeps-cv', 'int pick(int*);long long pick(const int*);struct S{int x;int f()const;};int S::f()const{return int(sizeof(pick(&x))+sizeof(pick(&(S::x))))+26;}int cpp_test_entry(){const S s{0};const S*p=&s;return p->f();}'),
     ('member-call-not-odr-used', 'struct S{int f()const;};int cpp_test_entry(){const S*p=nullptr;return int(sizeof(p->f()))+38;}'),
     ('template-call-body-not-instantiated', 'template<class T>T invalid_when_instantiated(T x){return x%2;}int cpp_test_entry(){return int(sizeof(invalid_when_instantiated(1.0)))+34;}'),
-    ('long-double-storage-only', 'int cpp_test_entry(){return int(sizeof(long double))+26;}'),
+    ('long-double-storage-only', f'int cpp_test_entry(){{return int(sizeof(long double))+{42-LONG_DOUBLE_SIZE};}}'),
     ('tinyxml-size-of-error-expression', 'enum Error{OK=0};int cpp_test_entry(){Error error=OK;if(sizeof(error)>sizeof(int))return 1;return int(sizeof(char))+41;}'),
 )
 

@@ -2969,6 +2969,10 @@ class IRBuilder:
     def mul(self, a: Value, b: Value, name: str = "") -> Value:
         return self._int_binop("mul", a, b, name)
 
+    def umulh(self, a: Value, b: Value, name: str = "") -> Value:
+        """The high 64 bits of the product of two unsigned 64-bit words, which only pcc's own backends accept."""
+        return self._int_binop("umulh", a, b, name)
+
     def sdiv(self, a: Value, b: Value, name: str = "") -> Value:
         return self._int_binop("sdiv", a, b, name)
 

@@ -92,26 +92,22 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertIn("@.modvar.pcc_provider.BASE = global i64 0", ir_text)
         self.assertIn("@.modvar.pcc_provider.EXTRA = global i64 0", ir_text)
         self.assertIn("@.modvar.pcc_consumer.FLAG = global i64 0", ir_text)
-        self.assertIn("@.modvar.pcc_consumer.COMBINED = global i64 0", ir_text)
         binding_functions = []
         for function_match in re.finditer(r"(?m)^define [^{]+ \{", ir_text):
             function_body = ir_text[function_match.start() :]
             function_body = function_body[: function_body.index("\n}")]
-            if "@.modvar.pcc_consumer.COMBINED" not in function_body:
-                continue
-            if "store i64" not in function_body and "@pcc_gc_store_root" not in function_body:
-                continue
-            binding_functions.append(function_body)
+            if re.search(r"store i64 [^,]+, ptr @\.modvar\.pcc_consumer\.FLAG", function_body):
+                binding_functions.append(function_body)
         self.assertEqual(len(binding_functions), 1)
-        binding_function = binding_functions[0]
-        binding = binding_function.rindex("@.modvar.pcc_consumer.COMBINED")
-        binding_window = binding_function[max(0, binding - 800) : binding + 400]
-        self.assertNotIn("@pcc_gc_pin", binding_window)
-        self.assertNotIn("@pcc_gc_store_root", binding_window)
+        # The copy goes from slot to slot, never through an object.
         self.assertRegex(
-            binding_window,
-            r"store i64 [^,]+, ptr @\.modvar\.pcc_consumer\.COMBINED",
+            binding_functions[0],
+            r"(%\S+) = load i64, ptr @\.modvar\.pcc_provider\.FLAG\n"
+            r"  store i64 \1, ptr @\.modvar\.pcc_consumer\.FLAG\n",
         )
+        # The export table cannot type an expression over imported names, so
+        # an importer of COMBINED loads an object, and this module stores one.
+        self.assertIn("@.modvar.pcc_consumer.COMBINED = global ptr null", ir_text)
         consumer_fini = re.search(
             r"(?m)^define (?:external )?void @_pcc_py_module_fini_pcc_consumer\(",
             ir_text,

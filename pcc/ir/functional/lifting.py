@@ -30,6 +30,7 @@ class Function:
     body: object
     closure: bool  # The first machine parameter is the closure itself.
     arity: int = 0
+    delayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,7 @@ class Lifting:
     def delay(self, term, scope):
         captures = self.captured(self.free.of(term), scope)
         symbol = self.fresh("delayed")
-        self.functions.append(Function(symbol, (), captures, self.lift(term.body, scope), True))
+        self.functions.append(Function(symbol, (), captures, self.lift(term.body, scope), True, delayed=True))
         return Closure(symbol, captures, True)
 
     def define(self, name, term, captures):

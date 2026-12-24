@@ -267,7 +267,8 @@ def pcc_file_lower_operation(file, code: int, operand, size: int):
     if code == _DETACH:
         return _detach(file)
     if code == _READALL:
-        if ptr_is_null(pcc_file_open_for(file, null())) != 0:
+        # A raw file's message, whatever a buffered file would say.
+        if ptr_is_null(pcc_file_open_for(file, cstr(""))) != 0:
             return null()
         if (load_i64(file, _METADATA) & _READABLE) == 0:
             return pcc_file_unsupported(cstr("File not open for reading"))
@@ -281,8 +282,6 @@ def pcc_file_lower_operation(file, code: int, operand, size: int):
 
 def _detach(file):
     """Give the file below away; this one is of no use from then on."""
-    if ptr_is_null(pcc_file_open_for(file, null())) != 0:
-        return null()
     flushed = py_file_flush(file)
     if ptr_is_null(flushed) != 0:
         return null()

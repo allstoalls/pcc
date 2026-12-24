@@ -1805,6 +1805,9 @@ class MethodCallExpressionLoweringMixin:
                         return result
                 if builtin_module == "builtins" and self._builtin_function_wrapper(attr.name) is not None:
                     return self._emit_slot_call_object(expr, "builtins." + attr.name + ".call")
+                if self._native_export_module_in_program(builtin_module):
+                    # A callable that the module holds as a value: sys.__excepthook__(...).
+                    return self._emit_slot_call_object(expr, builtin_module + "." + attr.name + ".call")
                 return self._emit_cpy_method_call_src(
                     self._emit_cpython_module_value(builtin_module),
                     attr.name,

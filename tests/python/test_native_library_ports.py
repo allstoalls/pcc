@@ -19,8 +19,12 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "io", "nturl2path", "optparse", "quopri",
-    "reprlib", "sched", "secrets", "weakref",
+    "_markupbase", "_py_warnings", "_strptime", "_weakrefset", "base64", "calendar", "cmd", "codecs",
+    "colorsys", "configparser", "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "graphlib",
+    "hmac", "html/__init__", "html/entities", "html/parser", "io", "locale", "mimetypes", "netrc", "nturl2path",
+    "numbers", "optparse", "pty", "quopri", "reprlib", "sched", "secrets", "shlex", "stat", "stringprep",
+    "tabnanny", "textwrap", "timeit", "tokenize", "tty", "types", "urllib/parse", "warnings", "wave", "weakref",
+    "webbrowser",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
@@ -193,12 +197,22 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
-              "io_file_codecs", "io_file_errors"):
+              "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
+              "enum_module", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
+              "opcode_module", "types_module",
+              "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+if sys.platform != "win32":
+    for _name in ("file_control", "terminal_control", "posix_subprocess"):
+        _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+# One program for each module that is CPython's own file.
+for _path in sorted(_FIXTURES.glob("library_*.py")):
+    _PROGRAMS[_path.stem] = _path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))
-def test_generated_codec_and_character_tables_are_current(name):
+@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data",
+                                  "gen_builtin_docs", "gen_opcode_tables"))
+def test_generated_tables_are_current(name):
     checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
                              capture_output=True, text=True, timeout=300)
     assert checked.returncode == 0, checked.stdout + checked.stderr

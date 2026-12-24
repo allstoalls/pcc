@@ -1,4 +1,6 @@
 """Programs written directly in the terms of the functional middle layer."""
+import struct
+
 import pytest
 
 from pcc.ir.functional import (
@@ -6,9 +8,11 @@ from pcc.ir.functional import (
     Raise, Special, Spread, Stop, Switch, Text, Try, Var, compile_program,
 )
 
-from .execution import HOST, UNAVAILABLE, execute
+from pcc.ir.functional.memory import c_address, c_function
 
-pytestmark = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+from .execution import HOST, UNAVAILABLE, c_object, execute
+
+pytestmark = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 V, I, L = Var, Int, Lambda
 
 
@@ -48,7 +52,7 @@ def test_a_loop_neither_allocates_nor_grows_the_stack(tmp_path):
         Call(V("loop"), (p("subtract", V("i"), I(1)), p("add", V("sum"), V("i"))))))),),
         Call(V("loop"), (I(1000000), I(0))))
     module = compile_program(Program(((None, show(loop)),)), HOST)
-    assert "pcc_rt_managed_ref_store" not in str(module)
+    assert "pcc_rt_object_alloc" not in str(module)
     outcome = execute(module, tmp_path)
     assert outcome.output == "500000500000\n" and outcome.growth == (0, 0)
 
@@ -156,12 +160,216 @@ def test_integers_wrap_to_63_bits_and_report_overflow(tmp_path):
     check(tmp_path, "".join(f"{value}\n" for _, value in cases), *[(None, show(term)) for term, _ in cases])
 
 
+EDGES = (0, 1, -1, -10, 1 << 30, (1 << 62) - 1, 1 << 62, -(1 << 62) - 1, -(1 << 63))
+
+
+def test_wide_integers_have_64_bits(tmp_path):
+    signed = lambda value: (value + (1 << 63)) % (1 << 64) - (1 << 63)
+    natural = lambda value: value % (1 << 64)
+    wide = lambda value: p("wide_join", I(value >> 32), I(value & 0xFFFFFFFF))
+    divided = lambda left, right: abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)
+    operations = {
+        "wide_add": lambda a, b: a + b, "wide_subtract": lambda a, b: a - b, "wide_multiply": lambda a, b: a * b,
+        "wide_and": lambda a, b: a & b, "wide_or": lambda a, b: a | b, "wide_xor": lambda a, b: a ^ b,
+        "wide_quotient": divided, "wide_remainder": lambda a, b: a - b * divided(a, b),
+        "wide_quotient_unsigned": lambda a, b: natural(a) // natural(b),
+        "wide_remainder_unsigned": lambda a, b: natural(a) % natural(b),
+        "wide_equal": lambda a, b: a == b, "wide_not_equal": lambda a, b: a != b, "wide_less": lambda a, b: a < b,
+        "wide_less_equal": lambda a, b: a <= b, "wide_below": lambda a, b: natural(a) < natural(b),
+        "wide_below_equal": lambda a, b: natural(a) <= natural(b),
+        "wide_high_product": lambda a, b: a * b >> 64,
+        "wide_high_product_unsigned": lambda a, b: natural(a) * natural(b) >> 64,
+    }
+    shifts = {"wide_shift_left": lambda a, k: a << k, "wide_shift_right": lambda a, k: a >> k,
+              "wide_shift_right_logical": lambda a, k: natural(a) >> k}
+    counts = {"wide_ones": lambda a: natural(a).bit_count(), "wide_leading_zeros": lambda a: 64 - natural(a).bit_length(),
+              "wide_trailing_zeros": lambda a: ((a & -a).bit_length() - 1) % 65}
+    cases = [(name, (wide(a), wide(b)), signed(int(value(a, b)))) for name, value in operations.items() for a in EDGES
+             for b in EDGES if b or "quotient" not in name and "remainder" not in name]
+    cases += [(name, (wide(a), I(k)), signed(value(a, k))) for name, value in shifts.items() for a in EDGES
+              for k in (0, 1, 31, 62, 63)]
+    cases += [(name, (wide(a),), value(a)) for name, value in counts.items() for a in EDGES]
+    # Each case computes twice, so the operands are used again after a box was read.
+    wrong = [(None, If(p("wide_equal", Let("x", p(name, *arguments), p("wide_add", V("x"), I(0))), wide(expected)), I(0),
+                       show(I(index)))) for index, (name, arguments, expected) in enumerate(cases)]
+    outcome = execute(compile_program(Program(tuple(wrong)), HOST), tmp_path, 2)
+    failed = [(cases[int(line)][0], cases[int(line)][2]) for line in outcome.output.split()]
+    assert (outcome.status, failed, outcome.errors, outcome.growth) == (0, [], "", (0, 0))
+
+
+def test_a_loop_over_wide_integers_allocates_only_for_large_ones(tmp_path):
+    loop = LetRec((("loop", L(("i", "sum"), If(
+        p("wide_equal", V("i"), I(0)), V("sum"),
+        Call(V("loop"), (p("wide_subtract", V("i"), I(1)), p("wide_add", V("sum"), V("i"))))))),),
+        Call(V("loop"), (I(1000000), I(0))))
+    check(tmp_path, "500000500000\n", (None, show(loop)))
+
+
 def test_texts_arrays_and_mutation(tmp_path):
-    body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), Text(b"abc")), Let(
-        "_", p("copy_text", p("field_at", V("a"), I(1)), I(1), Text(b"QR"), I(0), I(2)), Let(
-            "_", p("write", p("field_at", V("a"), I(1))), show(p("add", p("length", V("a")),
-                                                               p("text_byte", p("field_at", V("a"), I(1)), I(2))))))))
+    text = lambda: p("field_at", V("a"), I(1))
+    body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), p("new_text", I(3))), Let(
+        "_", p("set_text_byte", text(), I(0), I(97)), Let("_", p("copy_text", text(), I(1), Text(b"QR"), I(0), I(2)), Let(
+            "_", p("write", text()), show(p("add", p("length", V("a")), p("text_byte", text(), I(2)))))))))
     check(tmp_path, "aQR85\n", (None, body))
+
+
+def in_order(*steps):
+    """The value of the last term, after the others."""
+    *first, last = steps
+    for step in reversed(first):
+        last = Let("_", step, last)
+    return last
+
+
+def every(*checks):
+    """1 when every term is not zero."""
+    result = I(1)
+    for item in reversed(checks):
+        result = If(item, result, I(0))
+    return result
+
+
+STORED = {  # name of the number: (its format, values and what is read back).
+    "u8": ("B", {200: 200, 0x1FF: 0xFF, -1: 255}), "i8": ("b", {200: -56, 127: 127, -1: -1}),
+    "u16": ("H", {0xFEDC: 0xFEDC, -2: 0xFFFE}), "i16": ("h", {0xFEDC: 0xFEDC - 0x10000, -2: -2}),
+    "u32": ("I", {0xFEDCBA98: 0xFEDCBA98, -3: 0xFFFFFFFD}), "i32": ("i", {0xFEDCBA98: 0xFEDCBA98 - (1 << 32), -3: -3}),
+}
+
+
+@pytest.mark.parametrize("block", ["text", "memory"])
+def test_numbers_in_bytes(tmp_path, block):
+    """At odd offsets, between bytes that stay as they are."""
+    base = V("t") if block == "text" else p("text_address", V("t"))
+    byte = lambda at: p("text_byte", V("t"), I(at))
+    checks = []
+
+    def stored(name, value, format_, number, same):
+        data = b"\0" + struct.pack("<" + format_, number) + b"\0"
+        checks.append(in_order(
+            p(f"{block}_set_{name}", base, I(1), value), same(p(f"{block}_get_{name}", base, I(1)))))
+        checks.extend(p("equal", byte(at), I(item)) for at, item in enumerate(data))
+        checks.append(in_order(p("fill_text", V("t"), I(0), I(10), I(0)), I(1)))
+    for name, (format_, values) in STORED.items():
+        for value, found in values.items():
+            stored(name, I(value), format_, found, lambda read, found=found: p("equal", read, I(found)))
+    for value in (5, -1, -(1 << 63), 0x0123456789ABCDEF, (1 << 62) + 3):
+        wide = p("wide_join", I(value >> 32), I(value & 0xFFFFFFFF))
+        stored("u64", wide, "q", value, lambda read, wide=wide: p("wide_equal", read, wide))
+    for name, format_, value in (("f64", "d", 0.1), ("f32", "f", -2.5)):
+        stored(name, Float(value), format_, value, lambda read, value=value: p("float_equal", read, Float(value)))
+    check(tmp_path, "1\n", (None, Let("t", p("new_text", I(10)), in_order(show(every(*checks)), p("keep", V("t"))))))
+
+
+@pytest.mark.parametrize("target, source", [
+    ("text", "text"), ("memory", "memory"), ("memory", "text"), ("text", "memory")])
+def test_blocks_of_bytes(tmp_path, target, source):
+    at = {"text": V, "memory": lambda name: p("text_address", V(name))}
+    sign = lambda left, right: If(p("less", left, right), I(1), If(p("equal", left, right), I(2), I(3)))
+    compare = lambda left, right, count: sign(p(f"compare_{source}", at[source]("a"), I(left), at[source]("a"), I(right), I(count)), I(0))
+    copy = {("text", "text"): "copy_text", ("memory", "memory"): "copy_memory"}.get(
+        (target, source), f"copy_{source}_to_{target}")
+    body = Let("a", p("new_text", I(40)), in_order(
+        p(f"fill_{target}", at[target]("a"), I(1), I(38), I(0x141)), p("text_set_u8", V("a"), I(11), I(0x42)),
+        p(copy, at[target]("a"), I(20), at[source]("a"), I(1), I(19)), p("text_set_u8", V("a"), I(0), I(0x3E)),
+        p("text_set_u8", V("a"), I(39), I(0x3C)), p("write", V("a")), show(compare(1, 20, 19)), show(compare(1, 2, 19)),
+        show(compare(2, 1, 19)), show(compare(3, 9, 0)), p("shorten_text", V("a"), I(13)), p("write", V("a")),
+        show(p("length", V("a")))))
+    check(tmp_path, ">" + "A" * 10 + "B" + "A" * 18 + "B" + "A" * 8 + "<2\n1\n3\n2\n>" + "A" * 10 + "BA13\n", (None, body))
+
+
+def test_the_bits_of_floats(tmp_path):
+    bits = 0xBFF8000000000000 - (1 << 64)
+    wide = p("wide_join", I(bits >> 32), I(bits & 0xFFFFFFFF))
+    check(tmp_path, "1\n", (None, show(every(
+        p("wide_equal", p("bits_of_f64", Float(-1.5)), wide), p("float_equal", p("f64_of_bits", wide), Float(-1.5)),
+        p("equal", p("bits_of_f32", Float(-1.5)), I(0xBFC00000)),
+        p("float_equal", p("f32_of_bits", I(0xBFC00000)), Float(-1.5))))))
+
+
+def test_a_file_in_parts(tmp_path):
+    """Errors come back as negative numbers, and every place of the file can be read and written again."""
+    path, here = Text(b"part.bin\0"), V("d")
+    opened = lambda name, body, at=path: Let("d", p(name, at), in_order(*body, p("close", here)))
+    whole = in_order(p("fill_text", V("t"), I(0), I(12), I(46)), show(p("read_text", here, V("t"), I(1), I(11))), p("write", V("t")))
+    steps = (
+        show(p("open_update", Text(b"missing.bin\0"))),
+        opened("open_output", [show(p("write_text", here, Text(b"abcdefgh"), I(1), I(6)))]),
+        opened("open_append", [show(p("write_memory", here, p("text_address", Text(b"XYZ\0")), I(1), I(2)))]),
+        opened("open_input", [whole, show(p("read_text", here, V("t"), I(0), I(4)))]),
+        opened("open_update", [
+            show(p("seek", here, I(-3), I(2))), show(p("write_text", here, Text(b"--"), I(0), I(2))),
+            show(p("seek", here, I(0), I(1))), show(p("seek", here, I(1), I(0))), whole,
+            show(p("less", p("seek", here, I(-1), I(0)), I(0)))]))
+    check(tmp_path, "-2\n6\n2\n8\n.bcdefgYZ...0\n5\n2\n7\n1\n7\n.cdef--Z....1\n",
+          (None, Let("t", p("new_text", I(12)), in_order(*steps, p("keep", V("t"))))))
+
+
+def test_functions_and_data_of_c(tmp_path):
+    source = """
+    unsigned char sum8(unsigned char a, signed char b) { return a + b; }
+    short negated(short a) { return -a; }
+    long long wide(unsigned long long a, int b) { return a * b; }
+    double half(float a, double b) { return (a + b) / 2; }
+    float third(double a) { return a / 3; }
+    int count(const unsigned char *text, unsigned long size, int wanted) {
+        int found = 0;
+        for (unsigned long i = 0; i < size; i++) found += text[i] == wanted;
+        return found;
+    }
+    void put(char *at, char item) { *at = item; }
+    const unsigned char table[4] = {7, 8, 9, 10};
+    int calls = 0;
+    int next(void) { return ++calls; }
+    """
+    c = lambda name, parameters, result, *arguments: p(c_function(name, tuple(parameters.split()), result), *arguments)
+    text = Text(b"abracadabra")
+    module = compile_program(Program(((None, Let("t", p("new_text", I(3)), in_order(
+        show(c("sum8", "u8 i8", "u8", I(250), I(-3))), show(c("sum8", "u8 i8", "u8", I(250), I(9))),
+        show(c("negated", "i16", "i16", I(-7))), show(c("wide", "u64 i32", "u64", I(1 << 40), I(-3))),
+        show(p("integer_of_float", c("half", "f32 f64", "f64", Float(2.5), Float(5.5)))),
+        show(p("integer_of_float", p("float_multiply", c("third", "f64", "f32", Float(1.5)), Float(10.0)))),
+        show(c("count", "text u64 i32", "i32", text, I(11), I(97))),
+        show(c("count", "address u64 i32", "i32", p("add", p(c_address("table")), I(1)), I(3), I(9))),
+        c("put", "text i8", None, V("t"), I(33)), p("write", V("t")),
+        show(p("add", c("next", "", "i32"), p("multiply", c("next", "", "i32"), I(10))))))),)), HOST)
+    outcome = execute(module, tmp_path, objects=(c_object("numbers.c", "numbers.c", source),))
+    assert (outcome.status, outcome.output, outcome.growth) == (
+        0, "247\n3\n7\n-3298534883328\n4\n5\n5\n1\n!\0\x0021\n", (0, 0))
+
+
+def test_constants_are_static_data(tmp_path):
+    body = Let("t", Text(b"hello"), Let("f", Float(2.5), Let("g", Global("same"), Let(
+        "_", p("write", V("t")), show(p("identical", Call(V("g"), (V("f"),)), V("f")))))))
+    outcome = run(tmp_path, ("same", L(("x",), V("x"))), (None, body))
+    assert (outcome.status, outcome.output, outcome.allocations) == (0, "hello1\n" * 2, 0)
+
+
+def test_deep_data_ends_without_a_stack(tmp_path):
+    check(tmp_path, "1\n", UPTO, (None, Let("l", Call(Global("upto"), (I(300000),)), show(Field(V("l"), 0)))))
+
+
+@pytest.mark.parametrize("taken", [(), (0,), (3,), (1, 3), (0, 1), (0, 1, 2, 3)])
+@pytest.mark.parametrize("shared", [False, True])
+def test_taking_an_object_apart(tmp_path, taken, shared):
+    """The last owner moves the fields that it needs and drops the others."""
+    made = Make(5, tuple(Make(1, (I(10 ** index),)) for index in range(4)))
+    result = I(0)
+    for index in taken:
+        result = p("add", result, Field(V(f"part{index}"), 0))
+    for index in reversed(range(4)):
+        result = Let(f"part{index}", Field(V("o"), index), result)
+    total = sum(10 ** index for index in taken)
+    body = ("apart", L(("o",), result))
+    first = Call(Global("apart"), (V("x"),))
+    count = p("field_count", V("x"))
+    program = Let("x", Call(Global("make"), ()), show(p("add", first, count) if shared else first))
+    check(tmp_path, f"{total + 4 * shared}\n", ("make", L((), made)), body, (None, program))
+
+
+def test_an_array_with_owned_fields_is_taken_apart(tmp_path):
+    body = Let("a", p("new_array", I(3), Make(1, (I(7),))), Let("first", Field(V("a"), 0), Let(
+        "last", Field(V("a"), 2), show(p("add", Field(V("first"), 0), Field(V("last"), 0))))))
+    check(tmp_path, "14\n", (None, body))
 
 
 def test_stop_ends_the_process_at_once(tmp_path):
@@ -174,6 +382,18 @@ def test_every_target_with_owned_output_accepts_the_layer(target):
     from pcc.backend.owned_object_emit import emit_owned_object
     program = Program((UPTO, SUM, MAP, (None, show(Call(Global("sum"), (Call(Global("map"), (
         L(("x",), V("x")), Call(Global("upto"), (I(10),)))),))))), curried=True)
+    assert emit_owned_object(str(compile_program(program, target)), target)
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin"])
+def test_every_target_has_files_and_an_end_of_the_program(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    here, text = V("d"), Text(b"part")
+    uses = in_order(p("write_text", here, text, I(0), I(4)), p("seek", here, I(0), I(0)),
+                    p("read_text", here, p("fill_text", text, I(0), I(4), I(46)), I(0), I(4)), p("close", here))
+    program = Program((
+        *((None, Let("d", p(name, Text(b"part.bin\0")), uses)) for name in ("open_input", "open_output", "open_append", "open_update")),
+        ("leave", L(("n",), p("exit", p("add", V("n"), I(1))))), (None, Call(Global("leave"), (I(2),)))))
     assert emit_owned_object(str(compile_program(program, target)), target)
 
 

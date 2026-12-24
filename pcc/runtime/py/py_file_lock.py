@@ -1,12 +1,12 @@
-"""Owned stdlib locks: return None or an owned exception to ordinary Python raise.
+"""msvcrt.locking: return None or an owned exception to ordinary Python raise.
 
-Arguments remain registered across __index__ callbacks. flock keeps its original
-file owner alive. Bounded nonblocking attempts allow stop-the-world safepoints.
+Arguments remain registered across __index__ callbacks. Bounded nonblocking
+attempts allow stop-the-world safepoints.
 """
 __pcc_runtime_port__ = True
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    cstr, fd_control, file_flock, file_lock_region, seek_file, global_load_ptr, load_ptr,
+    cstr, file_lock_region, seek_file, global_load_ptr, load_ptr,
     null, ptr_add, ptr_is_null, stack_alloc, store_ptr,
 )
 py_index_i64_checked = extern("py_index_i64_checked", (c_ptr,), c_int64)
@@ -73,72 +73,6 @@ def _wait_piece() -> int:
     pcc_platform_sleep_ns(5000000)
     pcc_thread_safepoint()
     return 1 if py_err_occurred() == 0 else 0
-
-
-@c_abi_export("py_fcntl_getfl")
-def py_fcntl_getfl(fd: int, keeper) -> int:
-    """Read F_GETFL without changing descriptor state or its ownership.
-
-    Ordinary Python performs integer conversions before this scalar boundary.
-    The original file owner remains registered across syscall retries; only a
-    scalar status crosses retirement, so no raw managed result can relocate.
-    """
-    slots = stack_alloc(24)
-    handles = stack_alloc(24)
-    store_ptr(slots, 0, keeper)
-    store_ptr(slots, 8, null())
-    store_ptr(slots, 16, null())
-    if _root(slots, handles) == 0:
-        return -12
-    status: int = fd_control(fd, 3, 0)
-    while status == -4:
-        status = fd_control(fd, 3, 0)
-    _unroot(handles)
-    return status
-
-
-@c_abi_export("py_fcntl_flock")
-def py_fcntl_flock(fd_object, operation_object, keeper):
-    slots = stack_alloc(24)
-    handles = stack_alloc(24)
-    store_ptr(slots, 0, fd_object)
-    store_ptr(slots, 8, operation_object)
-    store_ptr(slots, 16, keeper)
-    if _root(slots, handles) == 0:
-        return py_exc_new(19, cstr("could not root file-lock arguments"))
-    fd: int = py_index_i64_checked(load_ptr(slots, 0))
-    if py_err_occurred() != 0:
-        _unroot(handles)
-        return _error_value()
-    if fd < 0:
-        _unroot(handles)
-        return py_exc_new(2, cstr("file descriptor cannot be negative"))
-    if fd > 2147483647:
-        _unroot(handles)
-        return py_exc_new(15, cstr("file descriptor does not fit C int"))
-    operation: int = py_index_i64_checked(load_ptr(slots, 8))
-    if py_err_occurred() != 0:
-        _unroot(handles)
-        return _error_value()
-    if operation < -2147483648 or operation > 2147483647:
-        _unroot(handles)
-        return py_exc_new(15, cstr("lock operation does not fit C int"))
-    basic: int = operation & ~4
-    if basic != 1 and basic != 2 and basic != 8:
-        _unroot(handles)
-        return _lock_error(-22)
-    blocking: int = 1 if (operation & 4) == 0 and basic != 8 else 0
-    attempt: int = basic | 4 if blocking != 0 else operation
-    status: int = file_flock(fd, attempt)
-    while status == -4 or (blocking != 0 and status == -11):
-        if _wait_piece() == 0:
-            _unroot(handles)
-            return _error_value()
-        status = file_flock(fd, attempt)
-    _unroot(handles)
-    if status != 0:
-        return _lock_error(status)
-    return global_load_ptr("py_None")
 
 
 @c_abi_export("py_msvcrt_locking")

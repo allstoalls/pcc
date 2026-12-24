@@ -12,16 +12,16 @@ import struct
 
 from ..inference import prune
 from .core import (
-    Abstraction, Apply, Bang, Binder, Bindings, Build, Choice, Core, Deconstruct, Equals, Evidence, Failure, Fall,
+    Abstraction, Apply, Bang, Binder, Bindings, Build, Bytes, Choice, Core, Deconstruct, Equals, Evidence, Failure, Fall,
     Literal, Match, Method, Named, Number, Occurrence, Operation, Selection, Sequence, String, Test, Variable, View,
-    Wildcard, components,
+    Wildcard, bound_names, components,
 )
-from .types import DOUBLE, FLOAT, INT, INTEGER, same
+from .types import DOUBLE, FLOAT, INT, INTEGER, is_state, same
 
 DICTIONARY, WORLD = "dictionary.", "world."
 SMALL = 14
 MANY = 1000
-LIMIT = 1 << 62
+LIMIT, WIDE = 1 << 62, 1 << 63
 
 
 class Real(Core):
@@ -32,11 +32,14 @@ class Real(Core):
 
 
 class Suspended:
-    """An argument that is simplified where it is used."""
-    __slots__ = ("core", "env")
+    """An argument that is simplified where it is used.
 
-    def __init__(self, core, env):
-        self.core, self.env = core, env
+    `expanding` belongs to the place where it was written: an argument is no part of the function it is given to.
+    """
+    __slots__ = ("core", "env", "expanding")
+
+    def __init__(self, core, env, expanding):
+        self.core, self.env, self.expanding = core, env, expanding
 
 
 class Overloaded:
@@ -107,6 +110,29 @@ def uses_of(core):
     return counts
 
 
+def uses_within(core):
+    """What `uses_of` gives for `core`, for the body of each function inside and for each `Bindings`, in one pass.
+
+    Returns the counts, and the terms they hold for. Each name has one binder, so one table is enough. It counts
+    a mention as `MANY` when a function lies between it and the binder.
+    """
+    counts, places, depths, pending = {}, [core], {}, [(core, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, Variable):
+            counts[item.name] = counts.get(item.name, 0) + (1 if depths.get(item.name, 0) == depth else MANY)
+            continue
+        if isinstance(item, Abstraction):
+            places.append(item.body)
+            depths.update(dict.fromkeys(item.parameters, depth + 1))
+        elif isinstance(item, Bindings):
+            places.append(item)
+            depths.update((name, depth) for name, _ in item.values)
+        for child, inside in children(item):
+            pending.append((child, depth + inside))
+    return counts, places
+
+
 def size_of(core, limit):
     """The number of nodes, counted up to a limit."""
     total, pending = 0, [core]
@@ -121,18 +147,24 @@ def is_atomic(core):
     return isinstance(core, (Variable, Named, Number, Real)) or isinstance(core, Build) and not core.arguments
 
 
+def is_evaluated(core):
+    return isinstance(core, (Number, Real, Build, Bytes, Abstraction, String)) \
+        or isinstance(core, Variable) and core.name.startswith(WORLD)
+
+
 def head_and_arguments(core):
     return (core.function, core.arguments) if isinstance(core, Apply) else (core, ())
 
 
 class Simplifier:
-    def __init__(self, definitions, dictionaries, basis):
+    def __init__(self, definitions, dictionaries, basis, without_states):
+        self.without_states = without_states  # The constructor of what is left of an unboxed tuple.
         self.originals = {name: flat(core) for name, core in definitions}
         self.environments = {}  # The dictionaries of a copy, for its original term.
         self.instances = {item.instance.name: item for item in dictionaries}
         self.basis = basis
         self.done, self.active = {}, set()
-        self.expanding = []  # Functions whose calls are being expanded, so that functions that call each other end.
+        self.expanding = ()  # Functions whose calls are being expanded, so that functions that call each other end.
         self.uses = {}
         self.serial = 0
         self.kept = []  # Terms whose identity is a key of `uses`.
@@ -150,7 +182,9 @@ class Simplifier:
         if name in self.active:
             return None
         self.active.add(name)
+        outer, self.expanding = self.expanding, ()
         result = self.function(self.simplify(self.originals[name], {}))
+        self.expanding = outer
         self.active.discard(name)
         self.done[name] = result
         return result
@@ -158,7 +192,8 @@ class Simplifier:
     def count_uses(self, core):
         found = self.uses.get(id(core))
         if found is None:
-            found = self.uses[id(core)] = uses_of(core)
+            found, places = uses_within(core)
+            self.uses.update((id(item), found) for item in places)
             self.kept.append(core)
         return found
 
@@ -167,7 +202,7 @@ class Simplifier:
         body = core.body if isinstance(core, Abstraction) else core
         if not self.is_action(body):
             return core
-        world = self.fresh(WORLD)
+        world = self.fresh("world")
         body = self.simplify(body, {}, [Variable(world)])
         return Abstraction((*(core.parameters if isinstance(core, Abstraction) else ()), world), body)
 
@@ -219,7 +254,15 @@ class Simplifier:
     # Terms ----------------------------------------------------------------
 
     def value(self, item):
-        return self.simplify(item.core, item.env) if isinstance(item, Suspended) else item
+        return self.resume(item, ()) if isinstance(item, Suspended) else item
+
+    def resume(self, item, arguments):
+        if is_atomic(item.core):  # It can be used more than once, so that a function could be given to itself for ever.
+            return self.simplify(item.core, item.env, arguments)
+        outer, self.expanding = self.expanding, item.expanding
+        result = self.simplify(item.core, item.env, arguments)
+        self.expanding = outer
+        return result
 
     def simplify(self, core, env, arguments=()):
         return getattr(self, "on_" + type(core).__name__.lower())(core, env, list(arguments))
@@ -245,7 +288,7 @@ class Simplifier:
         if isinstance(found, Overloaded):
             return self.overloaded(found, arguments)
         if isinstance(found, Suspended):
-            return self.simplify(found.core, found.env, arguments)
+            return self.resume(found, arguments)
         if isinstance(found, Named):
             return self.on_named(found, env, arguments)
         return self.applied(found, arguments)
@@ -267,9 +310,9 @@ class Simplifier:
                 arguments = given + arguments[count:]
         found = self.definition(name)
         if found is not None and name not in self.expanding and self.is_small(name, found, len(arguments)):
-            self.expanding.append(name)
+            outer, self.expanding = self.expanding, (*self.expanding, name)
             result = self.expand(found, arguments, {}) if isinstance(found, Abstraction) else self.applied(found, arguments)
-            self.expanding.pop()
+            self.expanding = outer
             return result
         return self.applied(Named(name), arguments)
 
@@ -284,7 +327,9 @@ class Simplifier:
             self.environments[new] = environment
             self.active.add(new)
             self.done[new] = None
+            outer, self.expanding = self.expanding, ()
             result = self.function(self.simplify(body, environment))
+            self.expanding = outer
             self.active.discard(new)
             self.done[new] = result
         return new
@@ -362,12 +407,13 @@ class Simplifier:
         return self.function(self.merged(names, self.simplify(core.body, env)))
 
     def on_apply(self, core, env, arguments):
-        return self.simplify(core.function, env, [Suspended(item, env) for item in core.arguments] + arguments)
+        return self.simplify(core.function, env, [
+            Suspended(item, env, self.expanding) for item in core.arguments] + arguments)
 
     def on_number(self, core, env, arguments):
         return core
 
-    on_string = on_fall = on_failure = on_real = on_number
+    on_string = on_bytes = on_fall = on_failure = on_missing = on_real = on_number
 
     def on_literal(self, core, env, arguments):
         type_, value = prune(core.type), core.value
@@ -401,14 +447,15 @@ class Simplifier:
         if -LIMIT <= value < LIMIT:
             return Number(value)
         if wrap:
-            return Number((value + LIMIT) % (2 * LIMIT) - LIMIT)
+            return Number(_wrapped(value))
         return Apply(Named(self.basis["integerFromText"].name), (String(str(value)),))
 
     def on_evidence(self, core, env, arguments):
         return self.simplify(core.solution, env, arguments)
 
     def on_occurrence(self, core, env, arguments):
-        return self.simplify(core.value, env, [Suspended(Variable(name), env) for name in core.group.parameters] + arguments)
+        return self.simplify(core.value, env, [
+            Suspended(Variable(name), env, self.expanding) for name in core.group.parameters] + arguments)
 
     def on_selection(self, core, env, arguments):
         dictionary = self.simplify(core.dictionary, env)
@@ -425,7 +472,16 @@ class Simplifier:
     def on_build(self, core, env, arguments):
         if core.constructor.newtype:
             return self.simplify(core.arguments[0], env, arguments)
-        return Build(core.constructor, tuple(self.simplify(item, env) for item in core.arguments))
+        values = tuple(self.simplify(item, env) for item in core.arguments)
+        states = [is_state(type_) for type_ in core.types]
+        if not any(states):
+            return Build(core.constructor, values)
+        result = Build(self.without_states(states.count(False)), tuple(
+            value for value, state in zip(values, states) if not state))
+        for value, state in zip(values, states):
+            if state and not is_evaluated(value):
+                result = Sequence(value, result)
+        return result
 
     def on_operation(self, core, env, arguments):
         values = tuple(self.simplify(item, env) for item in core.arguments)
@@ -433,12 +489,10 @@ class Simplifier:
             return self.applied(values[0], arguments)
         if core.name == "seq":
             return self.on_sequence(Sequence(*values), {}, arguments)
-        if core.name == "same_dictionary":
-            keys = [self.closed(item) for item in values]
-            if None not in keys:
-                return Number(int(keys[0] == keys[1]))
         if len(values) == 2 and all(isinstance(item, Number) for item in values) and core.name in FOLDED:
             return Number(FOLDED[core.name](values[0].value, values[1].value))
+        if core.name == "is_integer" and isinstance(values[0], Number) and -WORDS <= values[0].value < WORDS:
+            return Number(1)
         return self.applied(Operation(core.name, values), arguments)
 
     # Choices --------------------------------------------------------------
@@ -477,7 +531,7 @@ class Simplifier:
 
     def on_sequence(self, core, env, arguments):
         first = self.simplify(core.first, env)
-        if isinstance(first, (Number, Real, Build, Abstraction, String)):
+        if is_evaluated(first):
             return self.simplify(core.second, env, arguments)
         return Sequence(first, self.simplify(core.second, env, arguments))
 
@@ -533,9 +587,12 @@ class Simplifier:
                 return None
             bound.append((pattern.name, subject))
             return inner
+        if isinstance(pattern, Bang) and is_evaluated(subject):
+            return self.fits(pattern.pattern, subject, bound)
         if isinstance(pattern, Deconstruct):
             if pattern.constructor.newtype:
                 return self.fits(pattern.fields[0], subject, bound)
+            pattern, states = self.stateless(pattern)
             if not isinstance(subject, Build):
                 return None
             if subject.constructor is not pattern.constructor:
@@ -543,6 +600,7 @@ class Simplifier:
             if any(pattern.constructor.strict) or pattern.dictionaries:
                 return None
             result = True
+            bound.extend((name, Number(0)) for name in states)
             for field, value in zip(pattern.fields, subject.arguments):
                 part = self.fits(field, value, bound)
                 if part is False:
@@ -552,6 +610,15 @@ class Simplifier:
         if isinstance(pattern, Equals) and pattern.equal is None and isinstance(subject, Number):
             return subject.value == pattern.literal.value
         return None
+
+    def stateless(self, pattern):
+        """(the pattern without its parts for states, the names that these bind)."""
+        states = [is_state(type_) for type_ in pattern.types]
+        if not any(states):
+            return pattern, ()
+        fields = [field for field, state in zip(pattern.fields, states) if not state]
+        return Deconstruct(self.without_states(len(fields)), (), tuple(fields)), [
+            name for field, state in zip(pattern.fields, states) if state for name in bound_names(field)]
 
     def clause(self, patterns, body, env, arguments):
         env = dict(env)
@@ -565,6 +632,8 @@ class Simplifier:
         if isinstance(pattern, Deconstruct):
             if pattern.constructor.newtype:
                 return self.pattern(pattern.fields[0], env)
+            pattern, states = self.stateless(pattern)
+            env.update((name, Number(0)) for name in states)
             names = tuple(self.renamed(name, env) for name in pattern.dictionaries)
             return Deconstruct(pattern.constructor, names, tuple(self.pattern(item, env) for item in pattern.fields))
         if isinstance(pattern, Bang):
@@ -573,10 +642,15 @@ class Simplifier:
         if isinstance(pattern, View):
             return View(self.simplify(pattern.function, env), self.pattern(pattern.pattern, env))
         if isinstance(pattern, Equals):
+            if isinstance(pattern.equal, Abstraction):  # It was simplified before.
+                return Equals(pattern.literal, self.simplify(pattern.equal, env))
             literal = self.simplify(pattern.literal, env)
             if isinstance(literal, Number) and (pattern.equal is None or same(pattern.literal.type, INT)
                                                 or same(pattern.literal.type, INTEGER)):
-                return Equals(literal, None)
+                if -LIMIT <= literal.value < LIMIT:
+                    return Equals(literal, None)
+                subject = self.fresh("subject")
+                return Equals(literal, Abstraction((subject,), Operation("wide_equal", (Variable(subject), literal))))
             subject = self.fresh("subject")
             test = self.simplify(pattern.equal, env, [Variable(subject), literal])
             return Equals(literal, Abstraction((subject,), test))
@@ -595,17 +669,17 @@ class Simplifier:
                     continue
                 if not (isinstance(value, Abstraction) and value.parameters[0].startswith(DICTIONARY)):
                     if count == 1 or isinstance(value, (Variable, Named)):
-                        env = {**env, name: Suspended(value, env)}
+                        env = {**env, name: Suspended(value, env, self.expanding)}
                         continue
             elif not any(uses.get(name, 0) for name, _ in group):
                 continue
-            result.append(self.local_group(group, env))
+            result.append(self.local_group(group, env, recursive))
         inner = self.simplify(core.body, env, arguments)
         for build in reversed(result):
             inner = build(inner)
         return inner
 
-    def local_group(self, group, env):
+    def local_group(self, group, env, recursive):
         """Enter one group into `env`. Returns a function that puts it around the simplified body."""
         overloaded, plain = [], []
         for name, value in group:
@@ -620,6 +694,13 @@ class Simplifier:
             else:
                 plain.append((self.renamed(name, env), value))
         simple = [(name, self.simplify(value, env)) for name, value in plain]
+        if recursive:  # An action that repeats itself is a loop, and no value that refers to itself.
+            simple = [(name, self.function(value)) for name, value in simple]
+            if not overloaded and len(simple) == 1 and isinstance(simple[0][1], Build):
+                parts = self.taken_apart(*simple[0])
+                if parts is not None:
+                    values, env[group[0][0]] = parts
+                    return lambda body: Bindings(values, body)
         if not overloaded and len(simple) == 1 and is_atomic(simple[0][1]) and group[0][0] in env:
             env[group[0][0]] = simple[0][1]
             return lambda body: body
@@ -642,6 +723,24 @@ class Simplifier:
                         values.append((name, self.simplify(value, inner)))
             return Bindings(tuple(values), body) if values else body
         return around
+
+    def taken_apart(self, name, core):
+        """A constructor whose functions mention it, without a value that refers to itself.
+
+        `loop = Partial (\\x -> … loop …)` becomes the function `f x = … Partial f …` and `Partial f` for `loop`.
+        Returns the bindings and the constructor, or None if a part that is no function mentions it.
+        """
+        recursive = [name in uses_of(item) for item in core.arguments]
+        if not all(isinstance(item, Abstraction) for item, found in zip(core.arguments, recursive) if found):
+            return None
+        values, arguments = [], []
+        for item in core.arguments:
+            if not is_atomic(item):
+                values.append((self.fresh("part"), item))
+                item = Variable(values[-1][0])
+            arguments.append(item)
+        new = Build(core.constructor, tuple(arguments), core.types)
+        return tuple((key, self.simplify(item, {name: new})) for key, item in values), new
 
     def overloaded(self, item, arguments):
         given = [self.value(argument) for argument in arguments[:item.count]]
@@ -729,10 +828,12 @@ def single(value):
 
 
 def _wrapped(value):
-    return (value + LIMIT) % (2 * LIMIT) - LIMIT
+    return (value + WIDE) % (2 * WIDE) - WIDE
 
 
+WORDS = 1 << 62  # The numbers from here on are objects.
 FOLDED = {
-    "add": lambda a, b: _wrapped(a + b), "subtract": lambda a, b: _wrapped(a - b),
-    "multiply": lambda a, b: _wrapped(a * b), "equal": lambda a, b: int(a == b), "less": lambda a, b: int(a < b),
+    "wide_add": lambda a, b: _wrapped(a + b), "wide_subtract": lambda a, b: _wrapped(a - b),
+    "wide_multiply": lambda a, b: _wrapped(a * b), "wide_equal": lambda a, b: int(a == b),
+    "wide_less": lambda a, b: int(a < b),
 }

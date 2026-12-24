@@ -201,6 +201,7 @@ def test_waitset_port_executes_after_self_backend_emission(tmp_path: Path) -> No
 
 /* The thread kernel is not linked: like an unregistered thread in the real
  * kernel, the live wait never enters the exited state here. */
+int32_t pcc_signal_pending = 0;
 int64_t pcc_thread_blocking_enter(void *frame) {
     (void)frame;
     return 0;

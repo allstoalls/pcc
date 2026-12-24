@@ -38,6 +38,8 @@ _UNKEYED = frozenset((
     "PCC_PY_FRONTEND_JOBS", "PCC_SELF_BACKEND_JOBS", "PCC_MACHO_LINK_JOBS",
     "PCC_PY_FRONTEND_WORKER_TIMING", "PCC_NO_AUTO_PCC1", "PCC_PACKAGE_SITE",
     "PCC_LOG",
+    # The archive that the finished objects are linked with.
+    "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE",
 ))
 
 

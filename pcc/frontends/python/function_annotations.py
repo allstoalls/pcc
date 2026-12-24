@@ -191,8 +191,7 @@ def _annotating_decorator(node, name, lifter) -> list:
     for decorator in node.decorators:
         if isinstance(decorator, pp._Name) and decorator.ident in lifter.overload_names:
             return []
-        # A cached property does not hold its function here.
-        if _decorator_name(decorator) in ("overload", "cached_property"):
+        if _decorator_name(decorator) == "overload":
             return []
     if not entries or isinstance(last, pp._Name) and last.ident == ANNOTATED_PREFIX + key:
         return []

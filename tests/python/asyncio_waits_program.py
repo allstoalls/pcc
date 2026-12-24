@@ -222,6 +222,8 @@ async def interrupted_sleep():
         raise
 
 
+# A program that a shell starts in the background inherits an ignored SIGINT.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 try:
     asyncio.run(interrupted_sleep())
 except KeyboardInterrupt:

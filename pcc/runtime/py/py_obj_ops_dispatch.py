@@ -30,6 +30,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_EXC_SUPPRESS_CONTEXT,
+    PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
@@ -133,6 +134,7 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_mul_slots = extern("py_obj_mul_slots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+strncmp = extern("strncmp", (c_ptr, c_ptr, c_int64), c_int32)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_obj_as_int_object = extern("py_obj_as_int_object", (c_ptr, c_int64), c_ptr)
@@ -298,6 +300,7 @@ py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_
 py_class_new_from_objects = extern("py_class_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
@@ -474,6 +477,10 @@ py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, c_ptr), c_ptr)
+py_function_call_member = extern("py_function_call_member", (), c_ptr)
+py_member_owner_class = extern("py_member_owner_class", (c_ptr,), c_ptr)
+py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
+pcc_builtin_doc = extern("pcc_builtin_doc", (c_ptr, c_ptr, c_int64), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
 py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
@@ -549,7 +556,7 @@ pcc_diagnostics_runtime_log_event_code = extern(
 
 
 define_global_ptr_null("pcc_type_cls_none")
-# types.GenericAlias, the | of types and the union class (pcc/stdlib/types.py).
+# types.GenericAlias, the | of types and the union class (pcc/stdlib/_pcc_type_alias.py).
 define_global_ptr_null("pcc_type_alias_ctor")
 define_global_ptr_null("pcc_type_union_ctor")
 define_global_ptr_null("pcc_type_union_class")
@@ -558,6 +565,9 @@ define_global_ptr_null("pcc_type_cls_notimplemented")
 define_global_ptr_null("pcc_type_cls_function")
 define_global_ptr_null("pcc_type_cls_builtin_function")
 define_global_ptr_null("pcc_type_cls_method")
+define_global_ptr_null("pcc_type_cls_wrapper_descriptor")
+define_global_ptr_null("pcc_type_cls_method_wrapper")
+define_global_ptr_null("pcc_type_cls_method_descriptor")
 define_global_ptr_null("pcc_type_cls_bool")
 define_global_ptr_null("pcc_type_cls_int")
 define_global_ptr_null("pcc_type_cls_float")
@@ -572,7 +582,6 @@ define_global_ptr_null("pcc_type_cls_complex")
 define_global_ptr_null("pcc_type_cls_bytes")
 define_global_ptr_null("pcc_type_cls_bytearray")
 define_global_ptr_null("pcc_type_cls_memoryview")
-define_global_ptr_null("pcc_type_cls_coroutine")
 # The classes of iterator and generator objects, by _iter_kind.
 define_global_null_ptr_array("pcc_type_cls_iterators", 16)
 define_global_ptr_null("pcc_type_cls_staticmethod")
@@ -591,6 +600,9 @@ define_global_struct_words(
     "pcc_type_cls_function",
     "pcc_type_cls_builtin_function",
     "pcc_type_cls_method",
+    "pcc_type_cls_wrapper_descriptor",
+    "pcc_type_cls_method_wrapper",
+    "pcc_type_cls_method_descriptor",
     "pcc_type_cls_bool",
     "pcc_type_cls_int",
     "pcc_type_cls_float",
@@ -605,7 +617,6 @@ define_global_struct_words(
     "pcc_type_cls_bytes",
     "pcc_type_cls_bytearray",
     "pcc_type_cls_memoryview",
-    "pcc_type_cls_coroutine",
     "pcc_type_cls_staticmethod",
     "pcc_type_cls_classmethod",
     "pcc_type_cls_property",
@@ -1859,14 +1870,14 @@ def _registered_type_ctor(union: int):
 
 
 def _type_ctor(union: int):
-    """The types module's GenericAlias (``union`` 0) or ``|`` of types (1);
-    the first use imports the compiled ``types`` module, whose initialization
+    """types.GenericAlias (``union`` 0) or ``|`` of types (1); the first use
+    imports the compiled ``_pcc_type_alias`` module, whose initialization
     registers both. NULL without an exception when the program does not
     contain that module."""
     ctor = _registered_type_ctor(union)
     if ptr_is_null(ctor) == 0:
         return ctor
-    module = py_compiled_module_import_by_name(cstr("types"))
+    module = py_compiled_module_import_by_name(cstr("_pcc_type_alias"))
     if ptr_is_null(module) != 0:
         py_clear_exception()
         return null()
@@ -2041,7 +2052,14 @@ def py_builtin_generic_alias(cls, key):
     """``cls[key]`` for list, tuple, dict, set, type, memoryview and
     ReferenceType: a types.GenericAlias (NEW). NULL without an exception for
     anything else."""
-    tag: int = py_builtin_type_class_tag(cls)
+    return py_inherited_generic_alias(cls, cls, key)
+
+
+@c_abi_export("py_inherited_generic_alias")
+def py_inherited_generic_alias(base, cls, key):
+    """``cls[key]`` where ``cls`` gets ``__class_getitem__`` from its builtin
+    ``base``; py_builtin_generic_alias's answer."""
+    tag: int = py_builtin_type_class_tag(base)
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT
             and tag != PY_TYPE_SET and tag != -6 and tag != PY_TYPE_CLASS
             and tag != PY_TYPE_MEMORYVIEW and tag != PY_TYPE_WEAKREF):
@@ -2208,6 +2226,12 @@ def _type_name_cstr_for_tag(tag: int):
         return cstr("method")
     if tag == -6:
         return cstr("frozenset")
+    if tag == -7:
+        return cstr("wrapper_descriptor")
+    if tag == -8:
+        return cstr("method-wrapper")
+    if tag == -9:
+        return cstr("method_descriptor")
     if tag == PY_TYPE_NOTIMPLEMENTED:
         return cstr("NotImplementedType")
     if tag == PY_TYPE_NONE:
@@ -2403,14 +2427,44 @@ def _c_type_name(type_obj):
     return name
 
 
+@c_abi_export("py_func_type_tag")
 def _func_type_tag(o) -> int:
-    """PY_TYPE_FUNC, or the synthetic builtin (-4) / bound method (-5) tag."""
+    """PY_TYPE_FUNC, or the synthetic tag of another function type: -4 for
+    builtin_function_or_method, -5 method, -7 wrapper_descriptor, -8
+    method-wrapper and -9 method_descriptor."""
     kind: int = py_func_kind(o)
     if kind == 1:
         return -4
     if kind == 2:
-        return -5
-    return PY_TYPE_FUNC
+        function = py_bound_method_function(o)
+        member: int = _native_member_tag(function)
+        if ptr_is_null(function) == 0:
+            py_decref(function)
+        if member == 0:
+            return -5
+        return -8 if member == -7 else -4
+    member = _native_member_tag(o)
+    return PY_TYPE_FUNC if member == 0 else member
+
+
+def _native_member_tag(function) -> int:
+    """The type tag of an unbound method of a builtin type; 0 for any other
+    object. CPython makes a wrapper_descriptor for a slot of the type."""
+    if ptr_is_null(function) != 0 or is_tagged_int(function) != 0 or load_i32(function, 8) != PY_TYPE_FUNC:
+        return 0
+    if (load_i32(function, 12) & PY_FLAG_FUNC_NATIVE_MEMBER) == 0:
+        return 0
+    name = load_ptr(function, 72)
+    if ptr_is_null(name) != 0:
+        return -9
+    if strcmp(name, cstr("__new__")) == 0 or strcmp(name, cstr("maketrans")) == 0:
+        return -4
+    if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
+        return -9
+    if (_names_contain(cstr(" __repr__ __hash__ __call__ __str__ __getattribute__ __setattr__ __delattr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __next__ __get__ __set__ __delete__ __init__ __del__ __buffer__ __release_buffer__ __await__ __aiter__ __anext__ __len__ __getitem__ __setitem__ __delitem__ __contains__ __bool__ __int__ __float__ __index__ "), name) != 0
+            or _names_contain(cstr(" __add__ __radd__ __iadd__ __sub__ __rsub__ __isub__ __mul__ __rmul__ __imul__ __mod__ __rmod__ __imod__ __divmod__ __rdivmod__ __pow__ __rpow__ __ipow__ __neg__ __pos__ __abs__ __invert__ __lshift__ __rlshift__ __ilshift__ __rshift__ __rrshift__ __irshift__ __and__ __rand__ __iand__ __xor__ __rxor__ __ixor__ __or__ __ror__ __ior__ __floordiv__ __rfloordiv__ __truediv__ __rtruediv__ __matmul__ __rmatmul__ "), name) != 0):
+        return -7
+    return -9
 
 
 @c_abi_export("py_obj_type_name")
@@ -3365,6 +3419,27 @@ def _builtin_type_class_for_tag(tag: int):
             if ptr_is_null(cls) == 0:
                 global_store_ptr("pcc_type_cls_method", cls)
         return _return_builtin_type(cls)
+    if tag == -7:
+        cls = global_load_ptr("pcc_type_cls_wrapper_descriptor")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("wrapper_descriptor"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_wrapper_descriptor", cls)
+        return _return_builtin_type(cls)
+    if tag == -8:
+        cls = global_load_ptr("pcc_type_cls_method_wrapper")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("method-wrapper"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_method_wrapper", cls)
+        return _return_builtin_type(cls)
+    if tag == -9:
+        cls = global_load_ptr("pcc_type_cls_method_descriptor")
+        if ptr_is_null(cls) != 0:
+            cls = py_class_new_builtin(cstr("method_descriptor"), null(), 0, null(), 0)
+            if ptr_is_null(cls) == 0:
+                global_store_ptr("pcc_type_cls_method_descriptor", cls)
+        return _return_builtin_type(cls)
     if tag == PY_TYPE_NONE:  # PY_TYPE_NONE
         cls = global_load_ptr("pcc_type_cls_none")
         if ptr_is_null(cls) != 0:
@@ -3441,12 +3516,7 @@ def _builtin_type_class_for_tag(tag: int):
         # Its namespace carries the members (py_memoryview_runtime).
         return py_number_type_new(tag)
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
-        cls = global_load_ptr("pcc_type_cls_coroutine")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("coroutine"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_coroutine", cls)
-        return _return_builtin_type(cls)
+        return _return_builtin_type(py_coroutine_class())
     if tag == PY_TYPE_STATICMETHOD:
         cls = global_load_ptr("pcc_type_cls_staticmethod")
         if ptr_is_null(cls) != 0:
@@ -3728,6 +3798,12 @@ def py_builtin_type_class_tag(value) -> int:
         return -4
     if ptr_eq(value, global_load_ptr("pcc_type_cls_method")) != 0:
         return -5
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_wrapper_descriptor")) != 0:
+        return -7
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_method_wrapper")) != 0:
+        return -8
+    if ptr_eq(value, global_load_ptr("pcc_type_cls_method_descriptor")) != 0:
+        return -9
     if ptr_eq(value, global_load_ptr("pcc_type_cls_none")) != 0:
         return PY_TYPE_NONE
     if ptr_eq(value, global_load_ptr("pcc_type_cls_bool")) != 0:
@@ -4842,6 +4918,12 @@ _BOUND_METHOD_ERROR = 7
 _BOUND_METHOD_SLOT_COUNT = 8
 _BOUND_METHOD_INPUT_COUNT = 2
 _BOUND_METHOD_FUNCTION_GET = 39
+# The operations of a property object's methods, which only its type binds.
+_PROPERTY_SET = 60
+_PROPERTY_DELETE = 61
+_PROPERTY_GETTER = 62
+_PROPERTY_SETTER = 63
+_PROPERTY_DELETER = 64
 
 define_global_i32("pcc_bound_method_borrowed_map", -2)
 define_global_i32("pcc_bound_method_owned_map", 8)
@@ -5026,6 +5108,16 @@ def _bound_method_operation(tag: int, name) -> int:
 def _bound_method_name(operation: int):
     if operation == _BOUND_METHOD_FUNCTION_GET:
         return cstr("__get__")
+    if operation == _PROPERTY_SET:
+        return cstr("__set__")
+    if operation == _PROPERTY_DELETE:
+        return cstr("__delete__")
+    if operation == _PROPERTY_GETTER:
+        return cstr("getter")
+    if operation == _PROPERTY_SETTER:
+        return cstr("setter")
+    if operation == _PROPERTY_DELETER:
+        return cstr("deleter")
     if operation == 1:
         return cstr("get")
     if operation == 2:
@@ -5580,6 +5672,16 @@ def _unbound_type_name(tag: int):
         return cstr("frozenset")
     if tag == PY_TYPE_BYTEARRAY:
         return cstr("bytearray")
+    if tag == PY_TYPE_FUNC:
+        return cstr("function")
+    if tag == -5:
+        return cstr("method")
+    if tag == PY_TYPE_PROPERTY:
+        return cstr("property")
+    if tag == PY_TYPE_STATICMETHOD:
+        return cstr("staticmethod")
+    if tag == PY_TYPE_CLASSMETHOD:
+        return cstr("classmethod")
     return cstr("bytes")
 
 
@@ -5616,6 +5718,7 @@ def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
     free(buf)
 
 
+@c_abi_export("pcc_unbound_method_entry")
 def _py_unbound_method_entry(captures, args):
     # ``set.intersection(a, *rest)``: the builtin type's method descriptor.
     # The first argument must be an instance of that builtin type; its bound
@@ -5634,6 +5737,8 @@ def _py_unbound_method_entry(captures, args):
         receiver_tag = load_i32(receiver, 8)  # the header type tag
         if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
             receiver_tag = -6  # frozenset's descriptors take only frozensets
+        elif receiver_tag == PY_TYPE_FUNC and py_func_kind(receiver) == 2:
+            receiver_tag = -5
     if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == -6):
         # A subclass instance: act on the container it holds, past an override.
         held = py_container_subclass_storage(receiver, tag)
@@ -5646,7 +5751,10 @@ def _py_unbound_method_entry(captures, args):
         _raise_unbound_method_error(tag, operation, receiver)
         py_decref(receiver)
         return null()
-    bound = _py_bound_method(receiver, operation)
+    if operation == _BOUND_METHOD_FUNCTION_GET or operation >= _PROPERTY_SET:
+        bound = py_obj_getattr(receiver, _bound_method_name(operation))
+    else:
+        bound = _py_bound_method(receiver, operation)
     py_decref(receiver)
     if ptr_is_null(bound) != 0:
         return null()
@@ -5666,6 +5774,20 @@ def _py_unbound_method_entry(captures, args):
     return result
 
 
+def _descriptor_type_operation(tag: int, name) -> int:
+    """The operation behind ``name`` of a builtin descriptor type: function,
+    method, property, staticmethod or classmethod."""
+    if strcmp(name, cstr("__get__")) == 0:
+        return _BOUND_METHOD_FUNCTION_GET
+    if tag == PY_TYPE_PROPERTY:
+        operation: int = _PROPERTY_SET
+        while operation <= _PROPERTY_DELETER:
+            if strcmp(name, _bound_method_name(operation)) == 0:
+                return operation
+            operation = operation + 1
+    return 0
+
+
 def _builtin_type_unbound_method(cls, name):
     """A builtin container type's method is its unbound descriptor
     (``set.intersection``), for the methods its instances bind; NULL
@@ -5679,10 +5801,17 @@ def _builtin_type_unbound_method(cls, name):
         if _set_mutator_name(name) != 0:
             return null()
         builtin_tag = PY_TYPE_SET
-    # bytes and bytearray, too, keep every method in their namespaces.
-    if builtin_tag != PY_TYPE_LIST and builtin_tag != PY_TYPE_SET:
-        return null()
-    operation: int = _bound_method_operation(builtin_tag, name)
+    operation: int = 0
+    if ((builtin_tag == PY_TYPE_FUNC or builtin_tag == -4 or builtin_tag == -5
+            or builtin_tag == -7 or builtin_tag == -8 or builtin_tag == -9)
+            and strcmp(name, cstr("__call__")) == 0):
+        return py_function_call_member()
+    if (builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == PY_TYPE_PROPERTY
+            or builtin_tag == PY_TYPE_STATICMETHOD or builtin_tag == PY_TYPE_CLASSMETHOD):
+        operation = _descriptor_type_operation(builtin_tag, name)
+    elif builtin_tag == PY_TYPE_LIST or builtin_tag == PY_TYPE_SET:
+        # bytes and bytearray, too, keep every method in their namespaces.
+        operation = _bound_method_operation(builtin_tag, name)
     if operation == 0:
         return null()
     return _py_unbound_method(descriptor_tag, operation)
@@ -5923,9 +6052,11 @@ def _names_contain(table, name) -> int:
 def _builtin_type_special(o, name):
     """NEW special method a builtin object has from its type, or NULL without
     an exception. The tables of methods by name leave these to the type."""
-    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+    if ptr_is_null(o) != 0:
         return null()
-    tag: int = load_i32(o, 8)
+    tag: int = PY_TYPE_INT if is_tagged_int(o) != 0 else load_i32(o, 8)
+    if _cstr_is_dunder_doc(name) != 0:
+        return _type_doc(o)
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
             and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
@@ -5951,6 +6082,192 @@ def _builtin_type_special(o, name):
     bound = py_instance_bind_method(found, o, null())
     py_decref(found)
     return bound
+
+
+def _type_doc(o):
+    """NEW docstring that ``o`` has from its type, or NULL."""
+    cls = py_type_builtin(o)
+    if ptr_is_null(cls) != 0:
+        return null()
+    found = py_obj_getattr_maybe(cls, cstr("__doc__"))
+    py_decref(cls)
+    return found
+
+
+@c_abi_export("py_member_owner")
+def _member_owner(function):
+    """BORROWED class that an unbound method of a builtin type belongs to,
+    CPython's ``__objclass__``; NULL when pcc does not record it."""
+    entry = load_ptr(function, 56)
+    if ptr_eq(entry, function_addr("pcc_unbound_method_entry")) != 0:
+        captures = pcc_gc_load_ptr(function, ptr_add(function, 64))
+        return _builtin_type_class_for_tag(py_int_to_i64(py_tuple_get(captures, 0), null()))
+    if ptr_eq(entry, global_addr("pcc_str_method_entry")) != 0:
+        return _builtin_type_class_for_tag(PY_TYPE_STR)
+    owner = py_native_member_owner(function)
+    if ptr_is_null(owner) != 0:
+        return py_member_owner_class(function)
+    if strcmp(owner, cstr("str")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_STR)
+    if strcmp(owner, cstr("bytes")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_BYTES)
+    if strcmp(owner, cstr("bytearray")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_BYTEARRAY)
+    if strcmp(owner, cstr("memoryview")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_MEMORYVIEW)
+    if strcmp(owner, cstr("int")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_INT)
+    if strcmp(owner, cstr("float")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_FLOAT)
+    if strcmp(owner, cstr("complex")) == 0:
+        return _builtin_type_class_for_tag(PY_TYPE_COMPLEX)
+    return null()
+
+
+def _native_function_lacks(tag: int, name) -> int:
+    """Whether a function type of ``tag``, neither function nor method, is
+    without the member ``name`` that pcc's one function layout could answer."""
+    if _names_contain(cstr(" __code__ __defaults__ __kwdefaults__ __annotations__ __annotate__ __type_params__ __globals__ __closure__ __builtins__ __dict__ __func__ "), name) != 0:
+        return 1
+    if tag == -4:
+        return 1 if strcmp(name, cstr("__objclass__")) == 0 else 0
+    return 1 if strcmp(name, cstr("__module__")) == 0 else 0
+
+
+def _builtin_text(owner, name, part: int):
+    """NEW signature (``part`` 1) or docstring (2) of a builtin member, None when CPython has none."""
+    text = pcc_builtin_doc(owner, name, part)
+    if ptr_is_null(text) != 0 and py_err_occurred() == 0:
+        text = global_load_ptr("py_None")
+        py_incref(text)
+    return text
+
+
+def _module_function_text(o, name, part: int):
+    """_builtin_text of a function of builtins; NULL without an exception for
+    a function of another module, which brings its own docstring."""
+    module = py_obj_getattr_maybe(o, cstr("__module__"))
+    if ptr_is_null(module) != 0:
+        py_clear_exception()
+        return null()
+    own: int = 1
+    if is_tagged_int(module) == 0 and _type_of(module) == PY_TYPE_STR:
+        own = strcmp(py_str_utf8(module), cstr("builtins"))
+    py_decref(module)
+    return _builtin_text(cstr(""), name, part) if own == 0 else null()
+
+
+def _native_function_attribute(o, tag: int, name):
+    """NEW ``__qualname__``, ``__objclass__``, docstring or signature of a
+    builtin function or method, or the ``__module__`` None of a builtin type's
+    method; NULL without an exception for anything else."""
+    if tag == -4 and strcmp(name, cstr("__module__")) == 0:
+        bound_to = pcc_gc_load_ptr(o, ptr_add(o, 80))
+        if ptr_is_null(load_ptr(o, 16)) == 0 or ptr_is_null(bound_to) != 0:
+            return null()
+        bound_type = py_type_builtin(bound_to)
+        py_decref(bound_type)
+        if ptr_eq(bound_type, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+            return null()
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    qualname: int = 1 if strcmp(name, cstr("__qualname__")) == 0 else 0
+    part: int = 0
+    if _cstr_is_dunder_doc(name) != 0:
+        part = 2
+    elif strcmp(name, cstr("__text_signature__")) == 0:
+        part = 1
+    elif qualname == 0 and strcmp(name, cstr("__objclass__")) != 0:
+        return null()
+    owner = null()
+    text = load_ptr(o, 72)
+    if part != 0 and (tag == -7 or tag == -9) and ptr_is_null(text) == 0:
+        # The owner's name is enough: asking for the class would build int,
+        # float, complex or memoryview, whose properties read this docstring
+        # while the class is being built.
+        owner = py_native_member_owner(o)
+        if ptr_is_null(owner) == 0:
+            return _builtin_text(owner, text, part)
+    if tag == -7 or tag == -9:
+        owner = _member_owner(o)
+    elif ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
+        return null()
+    elif tag == -8:
+        function = py_bound_method_function(o)
+        owner = _member_owner(function)
+        text = load_ptr(function, 72)
+        py_decref(function)
+    else:
+        receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
+        owner = py_native_member_owner(o)
+        if part != 0 and ptr_is_null(owner) == 0 and ptr_is_null(text) == 0:
+            return _builtin_text(owner, text, part)  # str.maketrans
+        if ptr_is_null(receiver) != 0:
+            if part != 0 and ptr_is_null(text) == 0:
+                return _module_function_text(o, text, part)
+            return null()
+        if is_tagged_int(receiver) == 0 and _type_of(receiver) == PY_TYPE_CLASS:
+            owner = receiver
+        else:
+            owner = py_type_builtin(receiver)
+            py_decref(owner)  # the receiver keeps its class
+            if ptr_eq(owner, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+                if part != 0 and ptr_is_null(text) == 0:
+                    return _builtin_text(cstr(""), text, part)
+                return null()
+    if ptr_is_null(owner) != 0 or ptr_is_null(text) != 0:
+        return null()
+    if part != 0:
+        return _builtin_text(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), text, part)
+    if qualname == 0:
+        py_incref(owner)
+        return owner
+    result = py_obj_getattr(owner, cstr("__qualname__"))
+    dotted = py_str_new(cstr("."), 1)
+    tail = py_str_new(text, strlen(text))
+    if ptr_is_null(result) == 0:
+        joined = py_str_concat(result, dotted)
+        py_decref(result)
+        result = joined
+    if ptr_is_null(result) == 0:
+        joined = py_str_concat(result, tail)
+        py_decref(result)
+        result = joined
+    py_decref(dotted)
+    py_decref(tail)
+    return result
+
+
+def _execution_attribute(name, created, running, suspended, closed, state: int):
+    """A NEW state attribute of a generator or coroutine, or NULL. ``name`` is
+    without its ``gi_`` or ``cr_``: running, suspended, state and, once it is
+    finished, frame. ``state`` is 0 created, 1 running, 2 suspended or 3 closed."""
+    truth: int = -1
+    if strcmp(name, cstr("running")) == 0:
+        truth = 1 if state == 1 else 0
+    elif strcmp(name, cstr("suspended")) == 0:
+        truth = 1 if state == 2 else 0
+    if truth >= 0:
+        flag = global_load_ptr("py_False")
+        if truth == 1:
+            flag = global_load_ptr("py_True")
+        py_incref(flag)
+        return flag
+    if strcmp(name, cstr("state")) == 0:
+        text = created
+        if state == 1:
+            text = running
+        elif state == 2:
+            text = suspended
+        elif state == 3:
+            text = closed
+        return py_str_new(text, strlen(text))
+    if state == 3 and strcmp(name, cstr("frame")) == 0:
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    return null()
 
 
 def _getattr_missing(o, name, fallback):
@@ -6059,7 +6376,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             func = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
             py_incref(func)
             return func
-        if _names_contain(cstr(" __module__ __name__ __qualname__ __doc__ __annotations__ "), name) != 0:
+        if _names_contain(cstr(" __module__ __name__ __qualname__ __doc__ __annotations__ __annotate__ "), name) != 0:
             # CPython copies these from the function when it wraps it.
             wrapped = pcc_gc_load_ptr(o, ptr_add(o, func_offset))
             py_incref(wrapped)
@@ -6129,6 +6446,11 @@ def _py_obj_getattr_impl(o, name, fallback):
         bound_operation: int = _bound_method_operation(tag, name)
         if bound_operation != 0:
             return _py_bound_method(o, bound_operation)
+        if tag == PY_TYPE_DICT and strcmp(name, cstr("fromkeys")) == 0:
+            dict_type = py_type_builtin(o)
+            fromkeys = py_class_getattr(dict_type, name)
+            py_decref(dict_type)
+            return fromkeys
 
     if tag == PY_TYPE_STR:
         result = py_str_getattr(o, name)
@@ -6141,6 +6463,11 @@ def _py_obj_getattr_impl(o, name, fallback):
             return result
 
     if tag == PY_TYPE_TUPLE:
+        if _cstr_is_dunder_doc(name) != 0:
+            owner = py_type_builtin(o)
+            result = py_class_getattr(owner, name)
+            py_decref(owner)
+            return result
         result = py_tuple_getattr(o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
@@ -6164,6 +6491,14 @@ def _py_obj_getattr_impl(o, name, fallback):
             return result
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
+        if load_i8(name, 0) == 95 and load_i8(name, 1) == 95:
+            native_tag: int = _func_type_tag(o)
+            if native_tag != PY_TYPE_FUNC and native_tag != -5:
+                if _native_function_lacks(native_tag, name) != 0:
+                    return _getattr_missing(o, name, fallback)
+                native_value = _native_function_attribute(o, native_tag, name)
+                if ptr_is_null(native_value) == 0 or py_err_occurred() != 0:
+                    return native_value
         if _cstr_is_dunder_dict(name) != 0:
             owner = null()
             if py_func_kind(o) == 2:
@@ -6265,6 +6600,22 @@ def _py_obj_getattr_impl(o, name, fallback):
             return py_coroutine_bound_method(o, 1)
         if strcmp(name, cstr("close")) == 0:
             return py_coroutine_bound_method(o, 2)
+        if strncmp(name, cstr("gi_"), 3) == 0:
+            # Word 40 holds the done and running bits, word 32 the resume
+            # index (py_gen.py).
+            bits: int = load_i64(o, 40)
+            gen_state: int = 0
+            if (bits & 2) != 0:
+                gen_state = 1
+            elif (bits & 1) != 0:
+                gen_state = 3
+            elif load_i64(o, 32) != 0:
+                gen_state = 2
+            found = _execution_attribute(
+                ptr_add(name, 3), cstr("GEN_CREATED"), cstr("GEN_RUNNING"), cstr("GEN_SUSPENDED"),
+                cstr("GEN_CLOSED"), gen_state)
+            if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+                return found
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
         result = null()
         if _cstr_is_dunder_class(name) != 0:
@@ -6281,11 +6632,25 @@ def _py_obj_getattr_impl(o, name, fallback):
         elif strcmp(name, cstr("__name__")) == 0:
             coro_name = _cstr_after_last_dot(load_ptr(o, 16))
             return py_str_new(coro_name, strlen(coro_name))
-        elif strcmp(name, cstr("cr_running")) == 0:
-            # -3 is the state of a coroutine that runs (py_coroutine.py).
-            result = global_load_ptr("py_False")
-            if load_i32(o, 60) == -3:
-                result = global_load_ptr("py_True")
+        elif strncmp(name, cstr("cr_"), 3) == 0:
+            # Word 60: 1 done, 0 and -1 new, -2 suspended, -3 running; word 56
+            # is set once it is closed (py_coroutine.py).
+            word: int = load_i32(o, 60)
+            coro_state: int = 0
+            if word == -3:
+                coro_state = 1
+            elif word == 1 or load_i32(o, 56) != 0:
+                coro_state = 3
+            elif word == -2:
+                coro_state = 2
+            found = _execution_attribute(
+                ptr_add(name, 3), cstr("CORO_CREATED"), cstr("CORO_RUNNING"), cstr("CORO_SUSPENDED"),
+                cstr("CORO_CLOSED"), coro_state)
+            if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+                return found
+            if strcmp(name, cstr("cr_origin")) == 0:
+                # Origins are not recorded (sys.set_coroutine_origin_tracking_depth).
+                result = global_load_ptr("py_None")
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result
@@ -8185,6 +8550,11 @@ def _class_call_new(callable_obj, args, kwargs):
     ``py_class_lookup`` finds only user-declared methods, so a class without
     its own ``__new__`` takes the allocation path unchanged.
     """
+    assigned = py_class_new_override(callable_obj)
+    if ptr_is_null(assigned) == 0:
+        created = _class_call_new_method(assigned, callable_obj, args, kwargs)
+        py_decref(assigned)
+        return created
     new_method = py_class_lookup(callable_obj, cstr("__new__"))
     if ptr_is_null(new_method) != 0 and py_class_is_str_subclass(callable_obj) != 0:
         return py_str_subclass_new(callable_obj, args, kwargs)
@@ -8207,6 +8577,11 @@ def _class_call_new(callable_obj, args, kwargs):
             cstr("py_instance_new"),
             cstr("py_instance_new returned NULL without setting an exception"),
         )
+    return _class_call_new_method(new_method, callable_obj, args, kwargs)
+
+
+def _class_call_new_method(new_method, callable_obj, args, kwargs):
+    """``new_method(cls, *args, **kwargs)``."""
     argc: int = 0
     if ptr_is_null(args) == 0:
         argc = py_tuple_len(args)
@@ -8224,7 +8599,10 @@ def _class_call_new(callable_obj, args, kwargs):
         py_tuple_set_item(full_args, index + 1, item)
         py_decref(item)
         index = index + 1
-    created = py_func_call_kwargs(new_method, full_args, kwargs)
+    if load_i32(new_method, 8) == PY_TYPE_FUNC:
+        created = py_func_call_kwargs(new_method, full_args, kwargs)
+    else:
+        created = py_obj_call(new_method, full_args, kwargs)
     py_decref(full_args)
     return _require_call_result(
         created,
@@ -8878,6 +9256,8 @@ def _instance_of_class(o, cls) -> int:
         if tag == PY_TYPE_CLASS:
             return 1
         return pcc_capi_is_type_object_value(o)
+    if tag == PY_TYPE_COROUTINE and ptr_eq(py_coroutine_class(), cls) != 0:
+        return 1
     if tag == PY_TYPE_FILE:
         # The file classes share one tag too.
         if _file_class_derives(py_file_type_kind(o), cls) != 0:
@@ -8886,12 +9266,17 @@ def _instance_of_class(o, cls) -> int:
         return 1 if tag == PY_TYPE_ELLIPSIS else 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_notimplemented")) != 0:
         return 1 if tag == PY_TYPE_NOTIMPLEMENTED else 0
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_function")) != 0:
-        return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 0 else 0
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_builtin_function")) != 0:
-        return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 1 else 0
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_method")) != 0:
-        return 1 if tag == PY_TYPE_FUNC and py_func_kind(o) == 2 else 0
+    if tag == PY_TYPE_FUNC and ptr_is_null(cls) == 0:
+        wanted: int = py_builtin_type_class_tag(cls)
+        if wanted == PY_TYPE_FUNC or wanted == -4 or wanted == -5 or wanted == -7 or wanted == -8 or wanted == -9:
+            return 1 if _func_type_tag(o) == wanted else 0
+    if (ptr_eq(cls, global_load_ptr("pcc_type_cls_function")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_builtin_function")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_method")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_wrapper_descriptor")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_method_wrapper")) != 0
+            or ptr_eq(cls, global_load_ptr("pcc_type_cls_method_descriptor")) != 0):
+        return 0
     if ptr_eq(cls, global_load_ptr("pcc_type_cls_staticmethod")) != 0:
         if tag == PY_TYPE_STATICMETHOD:
             return 1

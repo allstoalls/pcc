@@ -15,9 +15,13 @@ not rebuilding all of CPython.
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
 | `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
-| `os` | finite port | Environment, paths, files, directories, file descriptors and `pipe`. No `fork`, `exec` or `dup2`. On Windows `dup`, `fstat`, `pipe`, `chdir` and `rename` raise `NotImplementedError`. |
+| `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
+| `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
+| `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
 | `errno` | finite port | The names that Linux and macOS share, with each system's values |
-| `os.path` | skeleton | join, basename, dirname, exists |
+| `posixpath`, `ntpath`, `genericpath` | port | CPython 3.15's files; `expandvars` scans the text without `re`, and `commonprefix` warns without `warnings` |
+| `stat` | port | CPython 3.15's file, unchanged; see `unchanged_modules.README.md` |
+| `pwd`, `grp` | port | macOS: the re-entrant functions of libSystem. Linux: `/etc/passwd` and `/etc/group`, without other name services. |
 | `io` | port | `StringIO`, `BytesIO`, builtin `open` and `TextIOWrapper` over binary streams. The wrapper handles UTF-8, UTF-16, ASCII and Latin-1. Arbitrary codec state and opaque seek cookies are not implemented. |
 | `asyncio` | port | CPython 3.15's `Lib/asyncio` on kqueue (macOS arm64), epoll (Linux x86_64 and arm64) or WSAPoll (Windows x86_64); see `asyncio.README.md` for what is absent. [Programs for each part](../../tests/python/test_native_asyncio_package.py) are compared with CPython; [stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |
 | `re` | port | CPython 3.15 `Lib/re` over `_sre.py` and a port of the `_sre` engine; see `re.README.md` |
@@ -31,28 +35,28 @@ not rebuilding all of CPython.
 | `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
-| `warnings` | skeleton+ | `warn`, filters with CPython's defaults of a release build |
+| `warnings`, `_py_warnings`, `_warnings` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_warnings`. `sys.warnoptions` is always empty. A program that only calls `warn` links no `re`: `filterwarnings` does |
+| `linecache` | port | CPython 3.15.3's `Lib/linecache.py` without `os` and `tokenize`; its header lists the differences |
 | `importlib` | skeleton+ | `import_module`; `util.spec_from_file_location`, `module_from_spec` and `SourceFileLoader.exec_module`, which runs a source file through `_pcc_eval` |
 | `importlib.metadata` | finite port | Reads `.dist-info` and `.egg-info` directories on `sys.path`: `distribution`, `version`, `metadata`, `requires`, `files`, `entry_points` and `origin`. No zip archives and no `sys.meta_path` finders. |
 | `heapq` | port | The functions of CPython 3.15 `Lib/heapq.py`, `merge`, `nsmallest`, `nlargest` and the max-heap ones included |
 | `concurrent.futures` | finite port | `Future`, `wait`, `as_completed` and a `ThreadPoolExecutor` over native threads. `ProcessPoolExecutor` makes each call at once in the calling process. |
 | `json` | port | CPython 3.15's `json` package without `json.tool`; see `json.README.md` |
 | `math` | stub | binds libm via extern (sqrt, pow, floor, ...) |
-| `functools` | skeleton | lru_cache, wraps, partial |
-| `contextlib` | skeleton+ | `contextmanager`, `asynccontextmanager`, `closing`, `aclosing`, `nullcontext`, `suppress` and a basic `ExitStack` |
+| `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
+| `contextlib` | port | CPython 3.15.3's `Lib/contextlib.py`; its header lists the differences. A `with` over a generator with a static `@contextmanager` is lowered by the compiler |
 | `_pcc_async` | provider | Async generator objects and the builtins `aiter` and `anext`; the compiler adds it to programs that need it |
 | `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
 | `_pcc_frozendict` | provider | The builtin `frozendict` of CPython 3.15; the compiler adds it to programs that name it |
 | `_pcc_sentinel` | provider | The builtin `sentinel` of CPython 3.15; the compiler adds it to programs that name it |
 | `itertools` | skeleton | chain, repeat, islice |
-| `collections` | skeleton | OrderedDict, defaultdict, Counter without its multiset operators, deque; `namedtuple` builds its class as CPython's does |
+| `collections` | port | `Counter`, `ChainMap`, `UserDict`, `UserList` and `UserString` of CPython 3.15.3; `OrderedDict`, `defaultdict` and `deque`, C classes in CPython, are Python classes. `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.3's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.3/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |
 | `decimal` | port | CPython 3.15 `Lib/_pydecimal.py` with the results and messages of the C module; see `decimal.README.md` |
 | `array` | port | `array` with every type code of CPython 3.15, over a bytearray; `memoryview(a)` shares its items. Not safe to resize while another thread uses it. |
 | `fractions` | port | CPython 3.15 `Fraction`; see `fractions.README.md` |
 | `pathlib` | skeleton | PurePath, Path |
-| `ntpath` | finite port | lexical Windows path operations used by cross-platform build tools |
 | `msvcrt` | platform boundary | compile-owned Windows import; non-Windows import parity and unowned CRT operations fail closed |
 | `__future__` | copy | CPython 3.15 `Lib/__future__.py`, unchanged; bound by `import __future__` (a `from __future__` import stays a compiler directive) |
 | `unicodedata` | finite port | Complete Unicode 17.0.0 name lookup, general categories, combining classes, decompositions and NFC/NFD/NFKC/NFKD normalization; bounded East-Asian-width used by Meson terminal formatting |
@@ -63,16 +67,23 @@ not rebuilding all of CPython.
 | `threading` | finite port | CPython 3.15's `Thread`, `Timer`, `Barrier`, `local`, `excepthook` and iterator helpers over native threads. `Lock`, `RLock`, `Event`, `Condition` and the semaphores are runtime objects without a class. No trace or profile hooks. |
 | `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
 | `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
-| `resource` | finite port | `getrusage`, `getrlimit`, `setrlimit` and `getpagesize` on macOS and Linux |
+| `resource` | port | macOS and Linux, with `prlimit` on Linux |
+| `fcntl`, `termios` | port | macOS and Linux |
+| `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
+| `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
 | `string` | finite port | constants, `capwords`, `Template` with the default syntax, `Formatter` |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
 | `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
 | `typing` | noop+ | Generic/Protocol/TypeVar/NewType/Annotated markers, get_origin/get_args |
-| `types` | skeleton | SimpleNamespace, MappingProxyType, marker type aliases; `ModuleType` is the class of module objects |
+| `types`, `_types`, `_namespace` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`; `_namespace` has `SimpleNamespace`, which `sys.implementation` is. A code object made by `CodeType(...)` cannot be executed, so `FunctionType` makes no function from one; functions have no `__closure__`, and `await` refuses the generator of a `types.coroutine` function |
+| `copy` | finite port | The runtime's copier under CPython's names |
+| `operator` | port | Python functions. Their messages for a wrong number of arguments are a Python function's, not those of CPython's C module, and `length_hint` gives the default for a builtin iterator, which has no `__length_hint__` in pcc |
+| `contextvars`, `_contextvars` | port | CPython 3.15.3's `Lib/contextvars.py` over a Python `_contextvars`. `Context` is not registered as a `collections.abc.Mapping`, which would link that package |
+| `_pcc_type_alias` | pcc | `types.GenericAlias` and `typing.Union`, which `list[int]` and `int \| str` make |
 | `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
-| `enum` | finite port | `Enum`, `IntEnum`, `StrEnum`, `Flag`, `IntFlag`, `ReprEnum`, `auto`, `member`, `nonmember`, `unique`, `verify`, the `Enum("Name", ...)` call and base enums of another module. A module that uses `enum` only for literal `Enum` and `IntEnum` classes has them expanded in place (`intenum_classes`) and does not compile this module in. No `enum.property`, `global_enum`, `EnumDict` or `bin` |
+| `enum` | finite port | The whole public API of CPython 3.15.3's `Lib/enum.py`, written anew over the compiler's reading of the class body. A module that uses `enum` only for literal `Enum` and `IntEnum` classes has them expanded in place (`intenum_classes`) and does not compile this module in. No `__signature__` for `inspect`. `EnumType(name, bases, namespace)` also takes a plain dict, which CPython refuses |
 | Literal `IntEnum` subclasses | finite port | Direct module definitions with integer literals preserve member methods, aliases and value lookup. Custom construction and decorated classes are outside this lowering. |
 | `inspect` | skeleton | signature, predicates including isbuiltin, dynamic getmro, getmembers/getdoc/unwrap |
 | `weakref`, `_weakrefset` | CPython's file | see `unchanged_modules.README.md`; a call `weakref.ref(x)` goes to the runtime directly |

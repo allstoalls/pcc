@@ -706,9 +706,11 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "logical_shift_right_i64": TYPE_INT,
     "logical_shift_left_i64": TYPE_INT,
     "sha256_compress_block": TYPE_INT,
+    "unsigned_mul_high_i64": TYPE_INT,
     "unsigned_div_i64": TYPE_INT,
     "unsigned_rem_i64": TYPE_INT,
     "unsigned_greater_i64": TYPE_BOOL,
+    "unsigned_less_i64": TYPE_INT,
     "mul_overflow_i64": TYPE_BOOL,
     "float_to_i64": TYPE_INT,
     "i64_to_float": TYPE_FLOAT,
@@ -895,6 +897,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "atomic_fence": TYPE_NONE,
     "atomic_test_and_set": TYPE_INT,
     "atomic_clear": TYPE_NONE,
+    "publish_environ": TYPE_NONE,
     "windows_full_path": TYPE_DYN,
     "windows_real_path": TYPE_DYN,
     "windows_socket_poll_many": TYPE_INT,
@@ -1032,7 +1035,6 @@ class _InferCtx:
     contextual_host_params: dict
     dataclasses_replace_aliases: set[str]
     import_fallbacks: dict
-    functools_module_aliases: set[str]
     weakref_value_aliases: set[str]
     pcc_module_aliases: set[str]
     pcc_i64_buffer_aliases: set[str]
@@ -1107,6 +1109,11 @@ class _InferCtx:
             own_exports,
             self.module_name,
         )
+        # Those of them that other modules assign: any object may be there.
+        self.assigned_outside: set = _globals_assigned_outside(own_exports)
+        # Module-scope names that an assignment or a function's ``global``
+        # can rebind: an import of one does not decide what it names.
+        self.rebound_globals: set = _rebound_module_names(module.body)
         # Multi-file compile: ``{base_class_name: (derived_module,
         # derived_class_name)}``. When a class C in this module is the
         # sole base of some derived class D anywhere in the closure,
@@ -1134,12 +1141,6 @@ class _InferCtx:
         # ``except ImportError`` alternatives must not replace a try-body
         # import that resolves in the closure: only the try import runs.
         self.import_fallbacks: dict = import_fallbacks(module.body)
-        # Syntax-level module aliases stay reliable in a self-hosted
-        # inference pass even when a recursive provider export temporarily
-        # gives ``functools.partial`` a ClassType.  The lowered value is a
-        # runtime PyFuncObject, not an instance of the provider's scaffold
-        # ``class partial``.
-        self.functools_module_aliases: set[str] = set()
         # ``pcc.extern`` is a compile-time declaration surface.  Track the
         # imported factory and C type-marker aliases so an ``extern(...)``
         # binding can carry the ABI-compatible return type into ordinary
@@ -2562,28 +2563,10 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     kwargs=new_kwargs,
                     ty=inferred,
                 )
-            # ``functools.partial`` is represented by the native runtime as a
-            # PyFuncObject, even when recursive multi-file inference can see
-            # the pcc-Python provider's ``class partial`` export.  Keeping the
-            # provider ClassType here makes a later ``bound(...)`` emit a
-            # direct call to ``partial.__call__`` with that PyFuncObject as
-            # ``self``.  Preserve the callable's dynamic runtime projection.
-            if (
-                method == "partial"
-                and isinstance(callee.obj, Name)
-                and _name_ident(callee.obj) in ctx.functools_module_aliases
-            ):
-                return replace(
-                    expr,
-                    func=callee,
-                    args=new_args,
-                    kwargs=new_kwargs,
-                    ty=TYPE_DYN,
-                )
         if expr.builtin_callee:
             ret_ty = callee.ty.ret if isinstance(callee.ty, FuncType) else TYPE_DYN
         else:
-            ret_ty = _call_result_type(ctx, callee)
+            ret_ty = _call_result_type(ctx, scope, callee)
         return replace(
             expr,
             func=callee,
@@ -2881,7 +2864,7 @@ def _binop_result(op: str, a: Type, b: Type, span: SourceSpan) -> Type:
     return TYPE_DYN
 
 
-def _call_result_type(ctx: _InferCtx, callee: Expr) -> Type:
+def _call_result_type(ctx: _InferCtx, scope: _Scope, callee: Expr) -> Type:
     """Best-effort return type for a ``Call`` whose callee has been typed."""
     # Direct by name: look up user-defined function.
     if isinstance(callee, Name):
@@ -2896,6 +2879,11 @@ def _call_result_type(ctx: _InferCtx, callee: Expr) -> Type:
     if isinstance(callee.ty, FuncType):
         return callee.ty.ret
     if isinstance(callee.ty, ClassType):
+        # A class makes an instance; calling an instance runs its __call__.
+        if isinstance(callee, Call):
+            return TYPE_DYN
+        if isinstance(callee, Name) and callee.ident != "cls" and not scope.is_class_object(callee.ident):
+            return TYPE_DYN
         return callee.ty
     return TYPE_DYN
 
@@ -4352,14 +4340,13 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 ctx.pcc_module_aliases.add(local_name)
                 scope.update(local_name, DynType(name="module:pcc"))
                 continue
+            if scope is ctx.globals and (as_name or mod_name.split(".", 1)[0]) in ctx.rebound_globals:
+                scope.update(as_name or mod_name.split(".", 1)[0], TYPE_DYN)
+                continue
             if mod_name == "math":
                 local_name = as_name or mod_name.split(".", 1)[0]
                 scope.update(local_name, DynType(name="module:math"))
                 continue
-            if mod_name == "functools":
-                local_name = as_name or mod_name.split(".", 1)[0]
-                scope.update(local_name, DynType(name="module:functools"))
-                ctx.functools_module_aliases.add(local_name)
             # Cross-module class registration: when ``mod_name`` was
             # supplied through the multi-file pre-pass (or pulled in by
             # the recursive_stdlib walker), eagerly bind each exported
@@ -4482,18 +4469,6 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
             _bind_external_import_exports(
                 ctx, scope, resolved, _import_names_not_shadowed(ctx, stmt),
             )
-        if resolved == "functools":
-            for attr_name, as_name in stmt.names:
-                if attr_name != "partial":
-                    continue
-                local_name = as_name or attr_name
-                ft = FuncType(
-                    name="callable",
-                    params=(TYPE_DYN,),
-                    ret=TYPE_DYN,
-                )
-                scope.update(local_name, ft)
-                ctx.func_types[local_name] = ft
         return stmt
     if isinstance(stmt, (Break, Continue)):
         # The innermost loop joins the types at this exit or back edge.
@@ -10000,13 +9975,33 @@ def _published_module_binding_type(ctx: _InferCtx, ident, ty: Type) -> Type:
     (``FLAG = sys.implementation.name == "cpython"``), and importers load
     ``.modvar.<module>.FLAG`` as that object, so an unboxed bool or float
     slot here would be read as a pointer. Ints negotiate their slot through
-    ``box_int_abi`` and keep their inferred type.
+    ``box_int_abi`` and keep their inferred type. A variable that another
+    module assigns can hold any value when this module reads it.
     """
+    if ident in ctx.assigned_outside:
+        return TYPE_DYN
     if ident not in ctx.published_object_globals or isinstance(ty, IntType):
         return ty
     if _typeconf_storage_class(ty) == "object":
         return ty
     return TYPE_DYN
+
+
+def _rebound_module_names(body) -> set:
+    from pcc.frontends.python.pipeline_exports import function_declared_module_names, module_value_binding_names
+
+    return function_declared_module_names(body) | module_value_binding_names(body)
+
+
+def _globals_assigned_outside(own_exports) -> set:
+    """Names of this module that other modules of the program assign."""
+    names = set()
+    if isinstance(own_exports, dict):
+        for export_name, info in own_exports.items():
+            if (isinstance(info, dict) and info.get("assigned_outside")
+                    and info.get("kind") == "module_global" and info.get("storage_owner") == "managed"):
+                names.add(export_name)
+    return names
 
 
 def _published_object_module_globals(own_exports, module_name: str) -> set:

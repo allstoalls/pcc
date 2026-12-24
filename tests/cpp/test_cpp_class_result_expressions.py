@@ -28,9 +28,11 @@ def parse(source):
     'H g(){return H(f());}',
     'H g(){return H(H(42));}',
     'H g(){return H(1).get();}',
-    'int g(){return (f(),42);}', 'H g(){return (0,f());}', 'H g(){return (H(1),H(2));}',
     'void g(){H x(1);x=f();}',
     'void g(){for(int i=0;i<1;f()){i+=1;}}',
+    'int g(){return (f(),42);}',
+    'H g(){return (0,f());}',
+    'H g(){return (H(1),H(2));}',
 ])
 def test_result_has_a_complete_destination(source):
     parse(source)

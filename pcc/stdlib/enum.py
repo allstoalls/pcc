@@ -7,7 +7,17 @@ the values of ``auto()`` and refuses a name bound twice. The record's
 before ``__init_subclass__`` and the class decorators run. A class whose
 statement did not show that its base is an enum has no record: its members
 come from its namespace.
-"""
+
+``enum.property`` is no types.DynamicClassAttribute here: a program that only
+declares an enum does not link types. """
+
+__all__ = [
+    "EnumType", "EnumMeta", "EnumDict", "Enum", "IntEnum", "StrEnum", "Flag", "IntFlag", "ReprEnum",
+    "auto", "unique", "property", "verify", "member", "nonmember", "FlagBoundary", "STRICT", "CONFORM",
+    "EJECT", "KEEP", "global_flag_repr", "global_enum_repr", "global_str", "global_enum", "EnumCheck",
+    "CONTINUOUS", "NAMED_FLAGS", "UNIQUE", "pickle_by_global_name", "pickle_by_enum_name",
+    "show_flag_values", "bin",
+]
 
 
 class nonmember:
@@ -43,6 +53,8 @@ class auto:
 
 
 _DATA_TYPES = (int, str, float, bytes, tuple, complex)
+
+_builtin_property = property
 
 # Reserved names a class body may assign, which bind no member.
 _HOOKS = ("_generate_next_value_", "_missing_", "_numeric_repr_", "_iter_member_",
@@ -179,6 +191,47 @@ class _Members:
     def __set_name__(self, cls, name):
         type.__delattr__(cls, name)
         _build(cls, self)
+
+
+class EnumDict(dict):
+    """The namespace of a class body whose names become members: it chooses
+    the values of auto() and refuses a name bound twice."""
+
+    def __init__(self, cls_name=None):
+        super().__init__()
+        self._cls_name = cls_name
+        self._record = _Members(Enum)
+
+    def __setitem__(self, key, value):
+        if self._cls_name is not None and key.startswith("_" + self._cls_name.lstrip("_") + "__"):
+            pass
+        elif key in ("_order_", "__order__"):
+            key = "_order_"
+            self._record.order(value)
+        elif key == "_ignore_":
+            self._record.ignore(value)
+        elif not _is_dunder(key):
+            value = self._record.bind(key, value, self.get(key))
+        super().__setitem__(key, value)
+
+    @property
+    def _member_names(self):
+        return dict.fromkeys(self._record.values)
+
+    @property
+    def _last_values(self):
+        return self._record.last
+
+    @property
+    def member_names(self):
+        return list(self._record.values)
+
+    def update(self, members, **more_members):
+        items = members.items() if hasattr(members, "keys") else members
+        for name, value in items:
+            self[name] = value
+        for name, value in more_members.items():
+            self[name] = value
 
 
 def _record_of_namespace(cls):
@@ -352,6 +405,7 @@ def _prepare(cls, record):
     type.__setattr__(cls, "_member_type_", _data_type(cls))
     type.__setattr__(cls, "_new_member_", _new_member(cls))
     type.__setattr__(cls, "_value_repr_", _data_repr(cls))
+    type.__setattr__(cls, "_use_args_", cls._new_member_ is not None or cls._member_type_ is not object)
     if ReprEnum in cls.__bases__:
         if cls._member_type_ is object:
             raise TypeError("ReprEnum subclasses must be mixed with a data type "
@@ -498,13 +552,11 @@ class EnumType(type):
         return len(cls._member_names_)
 
     def __dir__(cls):
-        names = {"__class__", "__contains__", "__doc__", "__getitem__", "__iter__", "__len__",
+        names = {"__class__", "__contains__", "__doc__", "__getitem__", "__init_subclass__", "__iter__", "__len__",
                  "__members__", "__module__", "__name__", "__qualname__"}
         names.update(cls._member_map_ if _is_flag(cls) else cls._member_names_)
         if cls._new_member_ is not None or cls._member_type_ is not object:
             names.add("__new__")
-        if _definer(cls, "__init_subclass__") is not object:
-            names.add("__init_subclass__")
         if cls._member_type_ is not object:
             names.update(dir(cls._member_type_))
         return sorted(names)
@@ -545,11 +597,13 @@ def _expands_literals(cls, subclass):
     return cls is Enum or cls is IntEnum and type.__subclasscheck__(int, subclass)
 
 
-def _caller_module():
-    """The name of the module that called ``Enum("Name", names)``."""
-    # An import here, read only for that function, adds no module to the program.
+def _caller_module(wanted=None):
+    """The module ``wanted``, or the name of the one that called ``Enum("Name", names)``."""
+    # An import here, read only for these two, adds no module to the program.
     import sys
 
+    if wanted is not None:
+        return sys.modules[wanted]
     frame = sys._getframe(1)
     while frame is not None:
         name = frame.f_globals.get("__name__")
@@ -619,6 +673,7 @@ class Enum(metaclass=EnumType):
     _member_type_ = object
     _new_member_ = None
     _value_repr_ = None
+    _use_args_ = False
 
     def __init__(self, *arguments):
         pass
@@ -687,7 +742,7 @@ class Enum(metaclass=EnumType):
             for name, value in base.__dict__.items():
                 if name[0] == "_":
                     continue
-                if name not in members or isinstance(value, property):
+                if name not in members or isinstance(value, (_builtin_property, _MemberProperty)):
                     names.add(name)
         return sorted(names)
 
@@ -1125,3 +1180,146 @@ def pickle_by_global_name(self, protocol):
 
 def pickle_by_enum_name(self, protocol):
     return getattr, (type(self), self._name_)
+
+
+def global_enum_repr(self):
+    """
+    use module.enum_name instead of class.enum_name
+
+    the module is the last module in case of a multi-module name
+    """
+    module = self.__class__.__module__.split('.')[-1]
+    return '%s.%s' % (module, self._name_)
+
+
+def global_flag_repr(self):
+    """
+    use module.flag_name instead of class.flag_name
+
+    the module is the last module in case of a multi-module name
+    """
+    module = self.__class__.__module__.split('.')[-1]
+    cls_name = self.__class__.__name__
+    if self._name_ is None:
+        return "%s.%s(%r)" % (module, cls_name, self._value_)
+    if _is_single_bit(self._value_):
+        return '%s.%s' % (module, self._name_)
+    if self._boundary_ is not FlagBoundary.KEEP:
+        return '|'.join(['%s.%s' % (module, name) for name in self.name.split('|')])
+    else:
+        name = []
+        for n in self._name_.split('|'):
+            if n[0].isdigit():
+                name.append(n)
+            else:
+                name.append('%s.%s' % (module, n))
+        return '|'.join(name)
+
+
+def global_str(self):
+    """
+    use enum_name instead of class.enum_name
+    """
+    if self._name_ is None:
+        cls_name = self.__class__.__name__
+        return "%s(%r)" % (cls_name, self._value_)
+    else:
+        return self._name_
+
+
+def global_enum(cls, update_str=False):
+    """
+    decorator that makes the repr() of an enum member reference its module
+    instead of its class; also exports all members to the enum's module's
+    global namespace
+    """
+    if issubclass(cls, Flag):
+        cls.__repr__ = global_flag_repr
+    else:
+        cls.__repr__ = global_enum_repr
+    if not issubclass(cls, ReprEnum) or update_str:
+        cls.__str__ = global_str
+    _caller_module(cls.__module__).__dict__.update(cls.__members__)
+    return cls
+
+
+# The names below hide builtins from the rest of the module, so they are last.
+
+class _MemberProperty:
+    """A property of the members whose name a member can have too: the class
+    answers with the member, or without one refuses the attribute."""
+
+    member = None
+
+    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
+        self.fget = fget
+        self.fset = fset
+        self.fdel = fdel
+        self.__doc__ = doc or fget.__doc__
+        self.overwrite_doc = doc is None
+        self.__isabstractmethod__ = getattr(fget, "__isabstractmethod__", False)
+
+    def __set_name__(self, ownerclass, name):
+        self.name = name
+        self.clsname = ownerclass.__name__
+
+    def __get__(self, instance, ownerclass=None):
+        if instance is None:
+            if self.member is not None:
+                return self.member
+            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name))
+        if self.fget is not None:
+            return self.fget(instance)
+        try:
+            return ownerclass._member_map_[self.name]
+        except KeyError:
+            raise AttributeError("%r has no attribute %r" % (ownerclass, self.name)) from None
+
+    def __set__(self, instance, value):
+        if self.fset is not None:
+            return self.fset(instance, value)
+        raise AttributeError("<enum %r> cannot set attribute %r" % (self.clsname, self.name))
+
+    def __delete__(self, instance):
+        if self.fdel is not None:
+            return self.fdel(instance)
+        raise AttributeError("<enum %r> cannot delete attribute %r" % (self.clsname, self.name))
+
+    def getter(self, fget):
+        doc = fget.__doc__ if self.overwrite_doc else None
+        result = type(self)(fget, self.fset, self.fdel, doc or self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+    def setter(self, fset):
+        result = type(self)(self.fget, fset, self.fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+    def deleter(self, fdel):
+        result = type(self)(self.fget, self.fset, fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
+
+
+_MemberProperty.__name__ = _MemberProperty.__qualname__ = "property"
+
+
+def _bin(num, max_bits=None):
+    """
+    Like built-in bin(), except negative values are represented in
+    twos-complement, and the leading bit always indicates sign
+    (0=positive, 1=negative).
+
+    >>> bin(10)
+    '0b0 1010'
+    >>> bin(~10)   # ~10 is -11
+    '0b1 0101'
+    """
+    num = num.__index__()
+    return _signed_bits(num, num.bit_length() if max_bits is None else max_bits)
+
+
+_bin.__name__ = _bin.__qualname__ = "bin"
+property = _MemberProperty
+bin = _bin

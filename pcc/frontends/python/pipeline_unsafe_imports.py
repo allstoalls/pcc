@@ -39,8 +39,8 @@ _RAW_FIELDS = {
     "_For": ("target", "iter", "body", "else_body", "is_async"),
     "_Break": (),
     "_Continue": (),
-    "_Import": ("names",),
-    "_ImportFrom": ("module", "names", "level"),
+    "_Import": ("names", "is_lazy"),
+    "_ImportFrom": ("module", "names", "level", "is_lazy"),
     "_ClassDef": ("name", "bases", "body", "decorators", "type_params"),
     "_Raise": ("exc", "cause"),
     "_Try": ("body", "handlers", "else_body", "finally_body"),
@@ -91,7 +91,7 @@ def _only_consumed_unsafe_imports(module) -> bool:
     for index, statement in enumerate(module.body):
         if type(statement).__name__ != "_ImportFrom":
             continue
-        if statement.module != "pcc.unsafe" or statement.level != 0:
+        if statement.module != "pcc.unsafe" or statement.level != 0 or statement.is_lazy:
             return False
         if not statement.names:
             return False

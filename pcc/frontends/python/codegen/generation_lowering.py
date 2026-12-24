@@ -10,7 +10,7 @@ from typing import Optional
 from pcc.frontends.c.codegen.c_varargs import postprocess_varargs_ir
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Raise, DynType, ExprStmt, For, FuncDef, If, ImportFrom, Module, Name, Stmt, StrLit, Try, While, With
+from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Raise, DynType, ExprStmt, For, FuncDef, Global, If, ImportFrom, Module, Name, Pass, Stmt, StrLit, Try, While, With
 from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_scalar_changes_type
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
@@ -377,6 +377,7 @@ class GenerationLoweringMixin:
         setattr(self, "_unsafe_bindings", {})
         setattr(self, "_extern_decls", {})
         setattr(self, "_boxed_int_module_global_names", set())
+        setattr(self, "_star_function_names", set())
         setattr(self, "_native_module_aliases", {})
         setattr(self, "_native_module_constant_bindings", {})
         setattr(self, "_native_builtin_module_aliases", {})
@@ -1114,6 +1115,8 @@ class GenerationLoweringMixin:
                             self.class_lowering.declare_class(decl)
                             module_block_decls.append(decl)
                 main_body.append(stmt)
+            elif isinstance(stmt, (Global, Pass)):
+                pass
             else:
                 mod_name = self.ast_module.name or "<mod>"
                 raise NotImplementedError(

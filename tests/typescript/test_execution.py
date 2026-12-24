@@ -12,11 +12,11 @@ import pytest
 from pcc.frontends.source_tree import SourceError
 from pcc.frontends.typescript.lowering import compile_source
 from pcc.frontends.typescript.modules import read_import
-from tests.functional.execution import HOST, UNAVAILABLE, execute
+from tests.functional.execution import HOST, UNAVAILABLE, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
 TARGETS = ("arm64-apple-macosx", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
-native = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 
 
 def run(source, directory):
@@ -24,7 +24,7 @@ def run(source, directory):
 
 
 @native
-@pytest.mark.parametrize("name", sorted(path.stem for path in PROGRAMS.glob("*.ts")))
+@pytest.mark.parametrize("name", programs(PROGRAMS, ".ts", "mathematics"))
 def test_a_program_prints_what_node_prints(tmp_path, name):
     path = PROGRAMS / (name + ".ts")
     outcome = execute(compile_source(path.read_text(), str(path), HOST, read_import), tmp_path, 2)

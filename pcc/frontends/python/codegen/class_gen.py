@@ -2274,6 +2274,9 @@ class ClassInfo:
         # instance layout from its bases at run time and keeps its own
         # attributes in the instance dictionary.
         self.runtime_bases: tuple = ()
+        # Whether only the running program knows the class's metaclass, which
+        # a base that is a run-time value has.
+        self.run_time_metaclass = False
         self.dynamic_layout = False
         # ``__slots__`` of a dynamic-layout class, laid out when its class
         # statement runs (None: it declares none), and whether they list
@@ -3021,6 +3024,17 @@ class ClassLowering:
         )
         self.parent._slot_call_check_status(status, "__init_subclass__", cd.span)
 
+    def emit_struct_sequence_seal(self, class_value) -> None:
+        """Make a class whose body has the literal ``__pcc_struct_sequence__``
+        marker one whose instances only _structseq.new makes."""
+        seal = self.parent.module.globals.get("py_class_mark_structseq")
+        if seal is None:
+            seal = ir.Function(self.parent.module,
+                ir.FunctionType(ir.VoidType(), [_PTR]),
+                name="py_class_mark_structseq")
+        self.parent.builder.call(seal, [class_value])
+        self.parent._emit_post_call_err_check()
+
     def _emit_class_set_names(self, cd: ClassDef, class_root, abort_flag) -> None:
         """Call ``__set_name__`` of each value the class body bound.
 
@@ -3379,7 +3393,6 @@ class ClassLowering:
                 source_name=cd.source_name,
             )
         metaclass_name = self._resolve_metaclass_name_for_class(cd)
-        calls_metaclass = statement_calls_metaclass(self, cd, metaclass_name)
 
         module = self.parent.module
         g_name = self._class_global_name(cd.name)
@@ -3411,6 +3424,13 @@ class ClassLowering:
             runtime_attributes, cd,
         )
         self._reject_owned_module_bases(cd, runtime_bases)
+        # Such a base brings its metaclass with it, for this class and for
+        # those that derive from it.
+        run_time_metaclass = any(runtime_bases)
+        for base_expr in cd.bases:
+            if _is_ast_node(base_expr, Name) and base_expr.ident in self.classes:
+                run_time_metaclass = run_time_metaclass or self.classes[base_expr.ident].run_time_metaclass
+        calls_metaclass = run_time_metaclass or statement_calls_metaclass(self, cd, metaclass_name)
         if not runtime_bases:
             for base_expr in cd.bases:
                 if not _is_ast_node(base_expr, Name):
@@ -3459,6 +3479,7 @@ class ClassLowering:
                         info.struct_sequence = True
         info.metaclass_name = metaclass_name
         info.calls_metaclass = calls_metaclass
+        info.run_time_metaclass = run_time_metaclass
         info.ordinary_metaclass = metaclass_is_ordinary(self, cd, metaclass_name, info.runtime_bases)
         if calls_metaclass:
             info.namespace_names = bound_namespace_names(cd.body)
@@ -4832,11 +4853,7 @@ class ClassLowering:
             elif self.parent._native_builtin_value_kind_for_expr(dec) in (
                     "pcc.virtual_thread.continuation_factory", "pcc.virtual_thread.transparent_call"):
                 continue
-            elif (
-                _classgen_name_eq(dname, "property")
-                or _classgen_name_eq(dname, "cached_property")
-                or _classgen_name_eq(dname, "functools.cached_property")
-            ):
+            elif _classgen_name_eq(dname, "property"):
                 kind = "property_getter"
             elif _classgen_name_endswith(dname, ".setter"):
                 # ``@<name>.setter`` — Phase-3 follow-up: pair with the
@@ -7439,15 +7456,8 @@ class ClassLowering:
                     [cls_ptr, self._cname_ptr("__hash__"), none_obj],
                 )
         if info.struct_sequence:
-            seal = self.parent.module.globals.get("py_class_mark_structseq")
-            if seal is None:
-                seal = ir.Function(self.parent.module,
-                    ir.FunctionType(ir.VoidType(), [_PTR]),
-                    name="py_class_mark_structseq")
-            current_class = builder.load(class_body_root,
-                name=self._fresh("structseq.class.current"))
-            builder.call(seal, [current_class])
-            self.parent._emit_post_call_err_check()
+            self.emit_struct_sequence_seal(builder.load(
+                class_body_root, name=self._fresh("structseq.class.current")))
         self._emit_class_set_names(cd, class_body_root, class_abort_flag)
         self._emit_class_init_subclass(cd, info, class_body_root, class_abort_flag)
         self._emit_class_abc_init(cd, info, class_body_root)

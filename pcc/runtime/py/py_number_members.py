@@ -25,7 +25,7 @@ the type does not accept, as int's and float's slots do.
 Operations 60-61 are int.from_bytes and float.fromhex, classmethods in
 CPython: the class the descriptor binds is their receiver, and a subclass
 gets ``cls(value)`` as int_from_bytes_impl and float_fromhex build it.
-Operation 62 is complex.__complex__.
+Operation 62 is complex.__complex__, 63 the from_number of float and complex.
 
 The installing entry has already checked that the receiver belongs to the
 owning type (an int, a tagged int, a bool or an int subclass instance for
@@ -119,6 +119,8 @@ py_builtin_round = extern("py_builtin_round", (c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 py_int_from_bytes_signed = extern("py_int_from_bytes_signed", (c_ptr, c_ptr, c_int64), c_ptr)
 py_float_fromhex = extern("py_float_fromhex", (c_ptr,), c_ptr)
+py_real_number = extern("py_real_number", (c_ptr,), c_ptr)
+py_complex_from_object = extern("py_complex_from_object", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_from_f64_exact = extern("py_int_from_f64_exact", (c_double,), c_ptr)
 floor_c = extern("floor", (c_double,), c_double)
@@ -168,6 +170,7 @@ _NUMBER_RPOW = 27
 _NUMBER_FROM_BYTES = 60
 _NUMBER_FROMHEX = 61
 _NUMBER_COMPLEX = 62  # complex.__complex__
+_NUMBER_FROM_NUMBER = 63
 # Arithmetic codes shared by a forward operator and its reflection.
 _ARITH_DIVMOD = 6
 _ARITH_POW = 7
@@ -207,6 +210,8 @@ def py_number_member_name(operation: int):
         return cstr("fromhex")
     if operation == _NUMBER_COMPLEX:
         return cstr("__complex__")
+    if operation == _NUMBER_FROM_NUMBER:
+        return cstr("from_number")
     if operation >= _NUMBER_SPECIAL_FIRST:
         return _special_name(operation)
     if operation == _NUMBER_MEMBER_REAL:
@@ -254,7 +259,9 @@ def py_number_member_is_slot(operation: int) -> int:
 
 @c_abi_export("py_number_member_is_class")
 def py_number_member_is_class(operation: int) -> int:
-    """Whether member ``operation`` is a classmethod (from_bytes, fromhex)."""
+    """Whether member ``operation`` is a classmethod (from_bytes, fromhex, from_number)."""
+    if operation == _NUMBER_FROM_NUMBER:
+        return 1
     return 1 if operation == _NUMBER_FROM_BYTES or operation == _NUMBER_FROMHEX else 0
 
 
@@ -266,6 +273,8 @@ def py_number_member_owned(operation: int, tag: int) -> int:
     hex or fromhex; complex has the arithmetic without // and %."""
     if operation == _NUMBER_COMPLEX:
         return 1 if tag == PY_TYPE_COMPLEX else 0
+    if operation == _NUMBER_FROM_NUMBER:
+        return 1 if tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX else 0
     if tag == PY_TYPE_COMPLEX:
         return _complex_owned(operation)
     if operation == _NUMBER_FROM_BYTES:
@@ -307,7 +316,7 @@ def _formal_count(operation: int) -> int:
         return 1
     if operation == _NUMBER_MEMBER_TO_BYTES or operation == _NUMBER_FROM_BYTES:
         return 4
-    if operation == _NUMBER_FROMHEX:
+    if operation == _NUMBER_FROMHEX or operation == _NUMBER_FROM_NUMBER:
         return 2
     if operation == _NUMBER_POW or operation == _NUMBER_RPOW:
         return 3
@@ -338,6 +347,8 @@ def py_number_member_signature(operation: int):
         status = status | py_member_formal(signature, 1, cstr("format_spec"), _SIG_POSITIONAL_ONLY, null())
     elif operation == _NUMBER_FROMHEX:
         status = status | py_member_formal(signature, 1, cstr("string"), _SIG_POSITIONAL_ONLY, null())
+    elif operation == _NUMBER_FROM_NUMBER:
+        status = status | py_member_formal(signature, 1, cstr("number"), _SIG_POSITIONAL_ONLY, null())
     elif operation == _NUMBER_FROM_BYTES:
         # int.from_bytes(bytes, byteorder='big', *, signed=False)
         status = status | py_member_formal(signature, 1, cstr("bytes"), _SIG_POSITIONAL, null())
@@ -796,9 +807,20 @@ def py_number_member_call(operation: int, owner: int, receiver, args):
     return _int_member(operation, receiver, args)
 
 
+def _from_number(owner: int, number):
+    """The float or complex that ``number`` stands for, NEW. Text is none."""
+    if is_tagged_int(number) == 0 and load_i32(number, PYOBJECTHEADER_TYPE_TAG_OFFSET) == owner:
+        py_incref(number)
+        return number
+    if owner == PY_TYPE_COMPLEX and ptr_is_null(py_str_payload(number)) != 0:
+        return py_complex_from_object(number)
+    return py_real_number(number)
+
+
 @c_abi_export("py_number_class_member_call")
-def py_number_class_member_call(operation: int, cls, args):
-    """int.from_bytes or float.fromhex for the class ``cls`` the classmethod
+def py_number_class_member_call(operation: int, owner: int, cls, args):
+    """int.from_bytes, float.fromhex or the from_number of float and complex
+    (``owner`` is the type's tag) for the class ``cls`` the classmethod
     bound; ``args`` is the bound argument tuple, cls first. The exact type
     gets the value; a subclass gets cls(value), as CPython builds it. NEW,
     or NULL with the exception set."""
@@ -818,6 +840,14 @@ def py_number_class_member_call(operation: int, cls, args):
             py_decref(order)
         if ptr_is_null(data) == 0:
             py_decref(data)
+    elif operation == _NUMBER_FROM_NUMBER:
+        exact = global_load_ptr("pcc_type_cls_float")
+        if owner == PY_TYPE_COMPLEX:
+            exact = global_load_ptr("pcc_type_cls_complex")
+        number = py_tuple_get(args, 1)
+        if ptr_is_null(number) == 0:
+            value = _from_number(owner, number)
+            py_decref(number)
     else:
         exact = global_load_ptr("pcc_type_cls_float")
         text = py_tuple_get(args, 1)

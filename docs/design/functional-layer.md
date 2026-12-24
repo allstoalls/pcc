@@ -1,10 +1,11 @@
 # A shared layer for functions, closures and data
 
 Status 2026-12-24: built, and used by OCaml, Scheme, Prolog, TypeScript and
-Haskell. Their programs run in tests on macOS arm64. The tests replace the
-managed runtime by an [observer](../../tests/java/object_execution.py) that counts
-every object. The layer has not run on the real managed runtime, and no command
-of pcc reaches it. "What is missing" below lists the rest.
+Haskell. Their programs run in tests on macOS arm64, and those of Haskell that
+need no C library also ran on x86-64 Linux. The tests replace the managed runtime
+by an [observer](../../tests/java/object_execution.py) that counts every object.
+The layer has not run on the real managed runtime, and no command of pcc reaches
+it. "What is missing" below lists the rest.
 
 ## Why it exists
 
@@ -20,6 +21,8 @@ layer, `pcc/ir/functional`, provides each of them once:
 | Raised values and handlers | OCaml | Scheme, TypeScript, Haskell |
 | Continuations that can be entered again | Scheme | |
 | Values that are computed when needed, once | OCaml's `lazy` | Haskell, everywhere |
+| Integers of all 64 bits (`wide.py`) | Haskell | |
+| Bytes, addresses, files in parts and C functions (`memory.py`) | Haskell | |
 
 A frontend checks its program and settles evaluation order, types and names.
 Then it writes `terms`. The layer makes closures explicit (`lifting.py`), places
@@ -33,11 +36,39 @@ A value is one 64-bit word:
 
 - lowest bit 1: an integer of 63 bits;
 - lowest bits `10`: a constant without fields, such as `[]` or `True`;
-- lowest bits `00`: a handle of the [managed contract](../../pcc/ir/managed.py).
+- lowest bits `00`: the address of a [counted object](../../pcc/ir/objects.py).
 
 So integers and constants never allocate, are never counted and are never
-scanned. Everything else is a managed object, whose references live in slots
-that the collector traces.
+scanned. OCaml's `int` has the 63 bits of a word. An `Int` of Haskell has 64: its
+operations test for the usual case where they stand, and only a result that
+does not fit in 63 bits goes into a box. Unsigned numbers use the same boxes.
+
+An object has four words before its fields: the count of its owners, a word of
+the runtime, its descriptor and the number of its elements. A field is one word.
+The descriptor is static data and tells the collector where the slots are. That
+of a function also holds the code, so a closure has only its captured values.
+
+Most objects live briefly, so these rules keep them cheap:
+
+- Generated code counts owners itself, without a call of the runtime.
+- The program keeps some dead objects of each size up to 16 words, and a new
+  object takes the last one of its size. The runtime sets the limit and gets all
+  of them back at the end.
+- When the last owner takes an object apart, the fields move to it. Nothing is
+  counted.
+- Texts, floating-point constants and functions without captured values are
+  static data.
+- A delayed value gives its captured values to its code, so a long list can be
+  freed while it is computed.
+- Data of any depth is freed without recursion.
+
+**Bytes.** A text is an object whose elements are bytes, and arrays of numbers use the
+same one. Objects never move, so the bytes have an address that C code can take.
+`memory.py` reads and writes numbers of each width, and fills, copies and compares
+blocks, both in an object and at an address. An object lives while a variable
+names it, so `keep` marks the last use of its address. The operation
+`c_function(symbol, parameters, result)` calls C code, which gets addresses,
+numbers of a fixed width and no counted object.
 
 ## Memory with and without a collector
 
@@ -48,14 +79,15 @@ both kinds. The rule:
 1. **One allocator, two kinds of ownership.** Both kinds of memory come from the
    same allocator. An object belongs to its language or to the collector, and
    never changes sides.
-2. **The collector looks only at its own objects.** It finds references in the
-   traced slots of managed objects and in handles. It never scans the memory of
-   C, C++ or Rust, so their pointers cost it nothing.
-3. **References cross through handles.** Code outside the managed heap holds a
-   managed object through a handle, a registered cell. An owned handle is dropped
-   exactly once: by the destructor in C++, by `Drop` in Rust, by generated code in
-   the managed languages. A managed object that owns outside memory frees it in
-   its finalizer.
+2. **The collector looks only at its own objects.** It follows their slots. A
+   count that no slot explains has its owner outside, in a frame, a global or
+   another language, and keeps the object alive. So the collector never scans
+   frames or the memory of C, C++ or Rust.
+3. **A reference that crosses is an owned count.** It is given back exactly once:
+   by the destructor in C++, by `Drop` in Rust, by generated code in the managed
+   languages. Java holds its count in a [handle](../../pcc/ir/managed.py), a
+   registered cell. A managed object that owns outside memory frees it in its
+   finalizer.
 4. **Counting first, scanning only for cycles.** An object whose last reference
    goes is freed at once. The scan exists for objects that refer to each other.
    A program whose data has no cycles needs none.
@@ -82,7 +114,7 @@ cannot raise have no test.
 continuation-passing style, and in it only the functions that can reach a capture.
 Its recursion then uses the heap.
 
-**Delayed values** hold their code until they are first needed, then the value.
+**Delayed values** know their code until they are first needed, then the value.
 Haskell's frontend finds the arguments that are always needed and does not delay
 them.
 
@@ -103,13 +135,18 @@ is not a tail call needs a stack that grows, which is separate work.
 
 ## What is missing
 
-- **The real runtime.** pcc links the managed runtime only on Linux x86-64, and no
-  command links it for these languages. Before one does, the time of Stage1 and
-  Stage2 with and without them has to be measured.
-- **Speed of allocation.** A new object takes about 0.2 µs with the observer, a
-  field takes two words, and copying a handle allocates a cell. Programs that
-  mostly allocate are therefore much slower than those of `ghc` or `ocamlopt`.
+- **The real runtime.** It does not have the functions and the descriptor of
+  counted objects yet, which only the observer supplies. pcc links the managed
+  runtime only on Linux x86-64, and no command links it for these languages.
+  Before one does, the time of Stage1 and Stage2 with and without them has to be
+  measured.
+- **Speed.** Allocation no longer dominates. The table below shows where three
+  programs of `nofib` stand. The rest of the distance to `ghc -O0` is mostly
+  calls of functions that are known only at run time, such as the methods of a
+  type class. An object that ends just before a new one of its size could also
+  be written in place.
 - **Large integers** exist only in Haskell's library, written in Haskell.
+  [One kernel](shared-integers.md) for all languages exists, but the layer does not use it yet.
 - **Cycles** wait for the collector's scan.
 - **Threads.** A raised value is kept in one global.
 - **A recursion that is too deep** ends the process without a message.
@@ -117,6 +154,15 @@ is not a tail call needs a stack that grows, which is separate work.
   platform's library.
 - **Compile time.** A small program takes 5 to 20 seconds in the host compiler,
   most of it in the backend.
+
+Instructions executed on an Apple M-series Mac, 2026-12-24, with the observer as
+the runtime:
+
+| Program | pcc | `ghc -O0` | `ghc -O1` |
+| --- | --- | --- | --- |
+| `puzzle` | 2.1 G | 2.4 G | 0.6 G |
+| `cryptarithm1` | 17 G | 18 G | 3.6 G |
+| `kahan` | 15 G | 1.2 G | 0.07 G |
 
 Each language lists its own limits: [OCaml](../../pcc/frontends/ocaml/README.md),
 [Scheme](../../pcc/frontends/scheme/README.md),

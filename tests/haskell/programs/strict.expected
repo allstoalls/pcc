@@ -1,0 +1,26 @@
+argument: used
+lazy argument: done
+inside of a pair: done
+inside of Just: done
+field: used
+lazy field: done
+record: done
+newtype: used
+local: used
+lazy local: done
+overloaded local: done
+local pair: used
+part of a local pair: done
+local function: done
+where: used
+case: used
+lazy case: done
+lambda: used
+comprehension: used
+lazy comprehension: done
+guard: used
+module: done
+conditional: done
+statement: used
+(500.5,6)
+--- status 0

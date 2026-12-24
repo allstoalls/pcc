@@ -16,8 +16,11 @@ TARGETS = {
 }
 
 
-def countdown(target, steps, *, extra=0, local=False):
-    """step(self, n, sum) calls itself through its first argument, a code pointer."""
+def countdown(target, steps, *, extra=0, local=False, direct=False, floating=False):
+    """step(self, n, sum) calls itself through its first argument, a code pointer.
+
+    `floating` adds n to the sum as a double: the typed x86-64 route leaves such a function to the ordinary one.
+    """
     module = ir.Module(name="tail")
     module.triple = target
     dtype = ir.FunctionType(I64, [POINTER, I64, I64] + [I64] * extra)
@@ -31,8 +34,12 @@ def countdown(target, steps, *, extra=0, local=False):
     builder.ret(step.args[2])
     builder.position_at_end(more)
     rest = builder.sub(step.args[1], ir.Constant(I64, 1))
-    total = builder.add(step.args[2], step.args[1])
-    builder.ret_tail_call(builder.bitcast(step.args[0], dtype.as_pointer()),
+    if floating:
+        double = ir.DoubleType()
+        total = builder.fptosi(builder.fadd(builder.sitofp(step.args[2], double), builder.sitofp(step.args[1], double)), I64)
+    else:
+        total = builder.add(step.args[2], step.args[1])
+    builder.ret_tail_call(step if direct else builder.bitcast(step.args[0], dtype.as_pointer()),
                           [step.args[0], rest, total, *step.args[3:]])
     main = ir.Function(module, ir.FunctionType(I32, []), "main")
     builder = ir.IRBuilder(main.append_basic_block("entry"))
@@ -51,7 +58,25 @@ def test_an_indirect_tail_call_is_a_jump(target):
 
 
 @pytest.mark.parametrize("target", TARGETS)
-@pytest.mark.parametrize("shape", [{"extra": 6}, {"local": True}])
+@pytest.mark.parametrize("direct", [True, False])
+def test_a_function_with_a_floating_value_makes_tail_calls(target, direct):
+    module = str(countdown(target, 3, direct=direct, floating=True))
+    lines = [line.strip() for line in emit_self_asm(module, target).splitlines()]
+    calls = [line for line in lines if line.startswith(("call ", "bl ", "blr "))]
+    assert len(calls) == 1, "main calls step, and step jumps"
+    assert emit_owned_object(module, target)
+
+
+def test_the_unwind_rows_follow_the_released_frame(monkeypatch):
+    monkeypatch.setenv("PCC_SELF_X86_64_UNWIND_TABLES", "1")
+    lines = [line.strip() for line in emit_self_asm(str(countdown(LINUX, 3, floating=True)), LINUX).splitlines()]
+    jump = next(position for position, line in enumerate(lines) if line == "jmp r11")
+    assert lines[jump - 3:jump + 2] == ["pop rbp", ".cfi_def_cfa 7, 8", ".cfi_restore 6", "jmp r11", ".cfi_restore_state"]
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("shape", [{"extra": 6}, {"local": True}, {"extra": 6, "floating": True},
+                                   {"local": True, "floating": True}])
 def test_a_call_that_needs_the_frame_is_refused(target, shape):
     with pytest.raises(BackendUnavailable, match="required tail call in 'step'"):
         emit_owned_object(str(countdown(target, 3, **shape)), target)
@@ -72,9 +97,10 @@ def test_the_requirement_is_part_of_the_text():
     assert "musttail call i64" in str(countdown(DARWIN, 3))
 
 
-@pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
-def test_five_million_calls_use_one_frame(tmp_path):
-    obj = emit_owned_object(str(countdown(HOST, 5_000_000)), HOST)
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+@pytest.mark.parametrize("shape", [{}, {"floating": True}, {"floating": True, "direct": True}])
+def test_five_million_calls_use_one_frame(tmp_path, shape):
+    obj = emit_owned_object(str(countdown(HOST, 5_000_000, **shape)), HOST)
     if HOST == DARWIN:
         from pcc.backend import macho_exec
         image = macho_exec.link_executable([obj])

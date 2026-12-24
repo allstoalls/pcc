@@ -326,12 +326,14 @@ int main(void) {
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(dep='resource')
 def test_long_graph_waits_sleep_and_hand_the_lock_over(tmp_path, threaded_pcc_runtime_archive):
+    import resource
+
     source = tmp_path / 'sleeping_graph.c'
     source.write_text(SLEEPING_SOURCE)
     binary = tmp_path / 'sleeping_graph'
     compile_owned_c_with_runtime(source, binary, runtime_archive=threaded_pcc_runtime_archive)
-    resource = pytest.importorskip('resource')
 
     def cpu_seconds():
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)

@@ -1,6 +1,6 @@
 """Part of the base library: what everything else is made of: types, functions, errors and the classes of values."""
 TEXT = r'''
-{-# LANGUAGE MagicHash, StandaloneDeriving, BangPatterns, ExistentialQuantification, ScopedTypeVariables #-}
+{-# LANGUAGE MagicHash, UnboxedTuples, FunctionalDependencies, FlexibleInstances, StandaloneDeriving, BangPatterns, ExistentialQuantification, ScopedTypeVariables #-}
 module Prelude where
 
 infixr 9 .
@@ -29,10 +29,18 @@ data Double
 data Float
 data Char
 data Text
-data World
+data State# s
+data RealWorld
+type World = State# RealWorld
+type Result a = (# World, a #)
 data Type
 data Constraint
 data Array# a
+class Equal# a b | a -> b, b -> a
+instance Equal# a a
+class Coercible a b
+coerce :: Coercible a b => a -> b
+coerce x = coerce# x
 
 data Bool = False | True
 data Ordering = LT | EQ | GT
@@ -49,21 +57,39 @@ foreign import prim "raise" raise# :: SomeException -> a
 foreign import prim "catch" catch# :: (World -> Result a) -> (SomeException -> World -> Result a) -> World -> Result a
 foreign import prim "coerce" coerce# :: a -> b
 foreign import prim "identical" same# :: a -> a -> Bool
-foreign import prim "same_dictionary" sameDictionary# :: (Exception a, Exception b) => a -> b -> Bool
-foreign import prim "add" plusInt :: Int -> Int -> Int
-foreign import prim "subtract" minusInt :: Int -> Int -> Int
-foreign import prim "multiply" timesInt :: Int -> Int -> Int
-foreign import prim "quotient" quotInt# :: Int -> Int -> Int
-foreign import prim "remainder" remInt# :: Int -> Int -> Int
-foreign import prim "equal" eqInt :: Int -> Int -> Bool
-foreign import prim "not_equal" neInt :: Int -> Int -> Bool
-foreign import prim "less" lessInt :: Int -> Int -> Bool
-foreign import prim "less_equal" leInt :: Int -> Int -> Bool
-foreign import prim "bit_and" andInt :: Int -> Int -> Int
-foreign import prim "bit_or" orInt :: Int -> Int -> Int
-foreign import prim "bit_xor" xorInt :: Int -> Int -> Int
-foreign import prim "shift_left" shiftLeft# :: Int -> Int -> Int
-foreign import prim "shift_right" shiftRight# :: Int -> Int -> Int
+foreign import prim "wide_add" plusInt :: Int -> Int -> Int
+foreign import prim "wide_subtract" minusInt :: Int -> Int -> Int
+foreign import prim "wide_multiply" timesInt :: Int -> Int -> Int
+foreign import prim "wide_quotient" quotInt# :: Int -> Int -> Int
+foreign import prim "wide_remainder" remInt# :: Int -> Int -> Int
+foreign import prim "wide_equal" eqInt :: Int -> Int -> Bool
+foreign import prim "wide_not_equal" neInt :: Int -> Int -> Bool
+foreign import prim "wide_less" lessInt :: Int -> Int -> Bool
+foreign import prim "wide_less_equal" leInt :: Int -> Int -> Bool
+foreign import prim "wide_and" andInt :: Int -> Int -> Int
+foreign import prim "wide_or" orInt :: Int -> Int -> Int
+foreign import prim "wide_xor" xorInt :: Int -> Int -> Int
+foreign import prim "wide_shift_left" shiftLeft# :: Int -> Int -> Int
+foreign import prim "wide_shift_right" shiftRight# :: Int -> Int -> Int
+foreign import prim "wide_shift_right_logical" shiftRightLogical# :: Int -> Int -> Int
+foreign import prim "wide_quotient_unsigned" quotWord# :: Int -> Int -> Int
+foreign import prim "wide_remainder_unsigned" remWord# :: Int -> Int -> Int
+foreign import prim "wide_below" below# :: Int -> Int -> Bool
+foreign import prim "wide_below_equal" belowEqual# :: Int -> Int -> Bool
+foreign import prim "wide_ones" ones# :: Int -> Int
+foreign import prim "wide_leading_zeros" leadingZeros# :: Int -> Int
+foreign import prim "wide_trailing_zeros" trailingZeros# :: Int -> Int
+foreign import prim "is_integer" isNarrow# :: Int -> Bool
+-- For numbers that are known to stay small.
+foreign import prim "add" plus# :: Int -> Int -> Int
+foreign import prim "subtract" minus# :: Int -> Int -> Int
+foreign import prim "multiply" times# :: Int -> Int -> Int
+foreign import prim "quotient" quot# :: Int -> Int -> Int
+foreign import prim "remainder" rem# :: Int -> Int -> Int
+foreign import prim "equal" eq# :: Int -> Int -> Bool
+foreign import prim "less" less# :: Int -> Int -> Bool
+foreign import prim "bit_and" and# :: Int -> Int -> Int
+foreign import prim "shift_right" shr# :: Int -> Int -> Int
 foreign import prim "sum_overflows" sumOverflows :: Int -> Int -> Bool
 foreign import prim "difference_overflows" differenceOverflows :: Int -> Int -> Bool
 foreign import prim "product_overflows" productOverflows :: Int -> Int -> Bool
@@ -75,8 +101,8 @@ foreign import prim "float_divide" divideDouble :: Double -> Double -> Double
 foreign import prim "float_equal" eqDouble :: Double -> Double -> Bool
 foreign import prim "float_less" lessDouble :: Double -> Double -> Bool
 foreign import prim "float_less_equal" leDouble :: Double -> Double -> Bool
-foreign import prim "float_of_integer" doubleOfInt :: Int -> Double
-foreign import prim "integer_of_float" intOfDouble :: Double -> Int
+foreign import prim "float_of_wide" doubleOfInt :: Int -> Double
+foreign import prim "wide_of_float" intOfDouble :: Double -> Int
 foreign import prim "float_sqrt" sqrtDouble :: Double -> Double
 foreign import prim "float_exp" expDouble :: Double -> Double
 foreign import prim "float_log" logDouble :: Double -> Double
@@ -94,11 +120,9 @@ foreign import prim "float_acosh" acoshDouble :: Double -> Double
 foreign import prim "float_atanh" atanhDouble :: Double -> Double
 foreign import prim "float_pow" powDouble :: Double -> Double -> Double
 foreign import prim "float_single" single# :: Double -> Double
-foreign import prim "read" readBytes# :: Int -> Text -> Int
 foreign import prim "open_input" openInput# :: Text -> Int
 foreign import prim "open_output" openOutput# :: Text -> Int
 foreign import prim "open_append" openAppend# :: Text -> Int
-foreign import prim "write_to" writeTo# :: Int -> Text -> Int
 foreign import prim "close" close# :: Int -> Int
 foreign import prim "arguments" programArguments# :: Text
 foreign import prim "new_text" newText# :: Int -> Text
@@ -109,7 +133,7 @@ foreign import prim "write" write# :: Text -> Int
 foreign import prim "write_error" writeError# :: Text -> Int
 foreign import prim "exit" exit# :: Int -> Int
 foreign import prim "new_array" newArray# :: Int -> a -> Array# a
-foreign import prim "read_field" readArray# :: Array# a -> Int -> Result a
+foreign import prim "read_field" readArray# :: Array# a -> Int -> (# State# s, a #)
 foreign import prim "assign_field" writeArray# :: Array# a -> Int -> a -> Int
 
 -- Functions and data ------------------------------------------------------
@@ -171,11 +195,37 @@ swap (a, b) = (b, a)
 
 -- Errors ------------------------------------------------------------------
 
-class Show e => Exception e where
+-- The solver makes the instance of every type constructor.
+data TypeRep = TypeRep# String String [TypeRep]
+data Proxy t = Proxy
+class Typeable a where typeRep# :: Proxy a -> TypeRep
+typeName# :: String -> String -> Proxy a -> TypeRep
+typeName# m n _ = TypeRep# m n []
+instance (Typeable f, Typeable a) => Typeable (f a) where
+  typeRep# p = case typeRep# (applied# p) of TypeRep# m n ts -> TypeRep# m n (ts ++ [typeRep# (argument# p)])
+applied# :: Proxy (f a) -> Proxy f
+applied# _ = Proxy
+argument# :: Proxy (f a) -> Proxy a
+argument# _ = Proxy
+proxyOf# :: p a -> Proxy a
+proxyOf# _ = Proxy
+instance Eq TypeRep where TypeRep# m n ts == TypeRep# m' n' ts' = n == n' && m == m' && ts == ts'
+instance Ord TypeRep where compare (TypeRep# m n ts) (TypeRep# m' n' ts') = compare (n, m, ts) (n', m', ts')
+instance Show TypeRep where
+  showsPrec _ (TypeRep# _ "[]" [t]) = showString "[" . showsPrec 0 t . showString "]"
+  showsPrec d (TypeRep# _ "->" [a, b]) = showParen (d > 8) (showsPrec 9 a . showString " -> " . showsPrec 8 b)
+  showsPrec _ (TypeRep# _ n@('(':',':r) (t:ts)) | length r == length ts =
+    showString "(" . showsPrec 0 t . foldr (\u s -> showString "," . showsPrec 0 u . s) id ts . showString ")"
+  showsPrec _ (TypeRep# _ n []) = showString n
+  showsPrec d (TypeRep# _ n ts) = showParen (d > 9) (showString n . foldr (\t s -> showString " " . showsPrec 10 t . s) id ts)
+cast :: (Typeable a, Typeable b) => a -> Maybe b
+cast x = r where r = if typeRep# (proxyOf# (Just x)) == typeRep# (proxyOf# r) then Just (coerce# x) else Nothing
+
+class (Typeable e, Show e) => Exception e where
   toException :: e -> SomeException
   toException = SomeException
   fromException :: SomeException -> Maybe e
-  fromException (SomeException e) = case coerce# e of r -> if sameDictionary# e r then Just r else Nothing
+  fromException (SomeException e) = cast e
   displayException :: e -> String
   displayException = show
 
@@ -185,26 +235,12 @@ data ArithException = Overflow | Underflow | LossOfPrecision | DivideByZero | De
   deriving (Eq, Ord)
 data ArrayException = IndexOutOfBounds String | UndefinedElement String deriving (Eq, Ord)
 data PatternMatchFail = PatternMatchFail String
-data IOException = IOError String | EndOfFile String | FileError String
 data ExitCode = ExitSuccess | ExitFailure Int deriving (Eq, Ord, Show)
-type IOError = IOException
 
 instance Show SomeException where showsPrec d (SomeException e) = showsPrec d e
 instance Show ErrorCall where showsPrec _ (ErrorCall s) = showString s
 instance Eq ErrorCall where ErrorCall a == ErrorCall b = a == b
 instance Show PatternMatchFail where showsPrec _ (PatternMatchFail s) = showString s
-instance Show IOException where
-  showsPrec _ (IOError s) = showString ("user error (" ++ s ++ ")")
-  showsPrec _ (EndOfFile s) = showString ("Prelude." ++ s ++ ": end of file")
-  showsPrec _ (FileError s) = showString s
-isEOFError, isUserError, isDoesNotExistError :: IOError -> Bool
-isDoesNotExistError (FileError _) = True
-isDoesNotExistError _ = False
-isEOFError (EndOfFile _) = True
-isEOFError _ = False
-isUserError (IOError _) = True
-isUserError _ = False
-deriving instance Eq IOException
 instance Show ArrayException where
   showsPrec _ (IndexOutOfBounds s) = showString "array index out of range" . showString s
   showsPrec _ (UndefinedElement s) = showString "undefined array element" . showString s
@@ -224,7 +260,6 @@ instance Exception ErrorCall
 instance Exception ArithException
 instance Exception ArrayException
 instance Exception PatternMatchFail
-instance Exception IOException
 instance Exception ExitCode
 
 throw :: Exception e => e -> a
@@ -331,7 +366,7 @@ instance Ord a => Ord (Down a) where compare (Down a) (Down b) = compare b a
 instance Show a => Show (Down a) where showsPrec d (Down a) = showParen (d > 10) (showString "Down " . showsPrec 11 a)
 
 class Bounded a where minBound, maxBound :: a
-instance Bounded Int where { minBound = -4611686018427387904; maxBound = 4611686018427387903 }
+instance Bounded Int where { minBound = -9223372036854775808; maxBound = 9223372036854775807 }
 instance Bounded Char where { minBound = '\0'; maxBound = '\1114111' }
 deriving instance Bounded Bool
 deriving instance Bounded Ordering
@@ -370,17 +405,18 @@ badSucc = error "succ: bad argument"
 badPred = error "pred: bad argument"
 
 instance Enum Int where
-  succ = plusInt 1
-  pred n = minusInt n 1
+  succ n = if eqInt n maxBound then errorWithoutStackTrace "Prelude.Enum.succ{Int}: tried to take `succ' of maxBound" else plusInt n 1
+  pred n = if eqInt n minBound then errorWithoutStackTrace "Prelude.Enum.pred{Int}: tried to take `pred' of minBound" else minusInt n 1
   toEnum n = n
   fromEnum n = n
-  enumFrom n = n : enumFrom (plusInt n 1)
-  enumFromTo a b = if lessInt b a then [] else a : enumFromTo (plusInt a 1) b
-  enumFromThen a b = a : enumFromThen b (minusInt (plusInt b b) a)
-  enumFromThenTo a b c = go a where
-    step = minusInt b a
-    go !n | leInt 0 step = if lessInt c n then [] else n : go (plusInt n step)
-          | otherwise = if lessInt n c then [] else n : go (plusInt n step)
+  enumFrom n = enumFromTo n maxBound
+  enumFromTo a b = if lessInt b a then [] else go a where go !n = n : (if eqInt n b then [] else go (plusInt n 1))
+  enumFromThen a b = enumFromThenTo a b (if leInt a b then maxBound else minBound)
+  enumFromThenTo a b c  -- No step may leave the range of Int.
+    | leInt a b = if lessInt c b then (if lessInt c a then [] else [a]) else case minusInt b a of
+        !step -> case minusInt c step of !last -> let up !n = if lessInt last n then [n] else n : up (plusInt n step) in a : up b
+    | otherwise = if lessInt b c then (if lessInt a c then [] else [a]) else case minusInt b a of
+        !step -> case minusInt c step of !last -> let down !n = if lessInt n last then [n] else n : down (plusInt n step) in a : down b
 instance Enum Integer where
   succ n = n + 1
   pred n = n - 1

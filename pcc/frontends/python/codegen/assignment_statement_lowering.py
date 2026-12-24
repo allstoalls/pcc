@@ -2669,7 +2669,8 @@ class AssignmentStatementLoweringMixin:
                 self._release_operands(owned)
                 return
 
-            if isinstance(target.obj, Name) and target.obj.ident == "self":
+            if isinstance(target.obj, Name) and (
+                    target.obj.ident == "self" or self._shared_module_variable(target) is not None):
                 cur = self._emit_attr(target)
                 cur_obj = self._note_scalar_box(cur, marshal.marshal_to_object(
                     self.builder,

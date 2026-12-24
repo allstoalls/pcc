@@ -220,8 +220,9 @@ def _runtime_table(path, function):
 def test_codegen_member_tables_match_the_runtime_namespaces():
     """``str.upper(s)`` compiles to the native type object only for members
     its namespace holds; the two tables must not drift apart."""
+    # str.maketrans is a static method: it has no receiver to pass on.
     assert _runtime_table("pcc/runtime/py/py_class.py", "_str_type_member_names") == (
-        NATIVE_STR_TYPE_MEMBERS
+        NATIVE_STR_TYPE_MEMBERS | {"maketrans"}
     )
     # One table for both types and one for each, plus the allocator.
     shared = _runtime_table("pcc/runtime/py/py_class.py", "_bytes_type_member_names")

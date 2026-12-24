@@ -251,7 +251,7 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, 
             return None
         record: CompilerInt4 = kernel.instruction_record(metadata.second)
         op = kernel.call_texts[record.first]
-        if op in ("udiv", "sdiv", "urem", "srem"):
+        if op in ("udiv", "sdiv", "urem", "srem", "umulh"):
             return (1 << 0) | (1 << 2), (), -1, True
         if op in ("shl", "lshr", "ashr") and record.fourth >= 0:
             return 1 << 1, (), -1, True

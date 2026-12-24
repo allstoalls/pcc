@@ -1,198 +1,205 @@
-"""Native-compilable parser for the build-tool ``.netrc`` surface.
+"""An object-oriented interface to .netrc files."""
 
-Explicit files are parsed with CPython-compatible machine/default credential
-and macro rules.  The implicit ``~/.netrc`` path is security-sensitive:
-CPython verifies owner and mode before accepting non-anonymous credentials.
-pcc does not yet expose the required ``fstat``/uid metadata, so an existing
-implicit file fails closed instead of accepting credentials without that
-check.  A missing implicit file still raises ``FileNotFoundError`` normally,
-which is the common Meson path.
-"""
+# Module and documentation by Eric S. Raymond, 21 Dec 1998
 
-from __future__ import annotations
+import os, stat
 
-import os
+__all__ = ["netrc", "NetrcParseError"]
+
+
+def _can_security_check():
+    # On WASI, getuid() is indicated as a stub but it may also be missing.
+    return os.name == 'posix' and hasattr(os, 'getuid')
+
+
+def _getpwuid(uid):
+    try:
+        import pwd
+        return pwd.getpwuid(uid)[0]
+    except (ImportError, LookupError):
+        return f'uid {uid}'
 
 
 class NetrcParseError(Exception):
-    def __init__(self, msg: str, filename=None, lineno=None) -> None:
-        super().__init__(msg)
+    """Exception raised on syntax errors in the .netrc file."""
+    def __init__(self, msg, filename=None, lineno=None):
         self.filename = filename
         self.lineno = lineno
         self.msg = msg
+        Exception.__init__(self, msg)
 
-    def __str__(self) -> str:
-        return (
-            self.msg
-            + " ("
-            + str(self.filename)
-            + ", line "
-            + str(self.lineno)
-            + ")"
-        )
+    def __str__(self):
+        return "%s (%s, line %s)" % (self.msg, self.filename, self.lineno)
 
 
-class _NetrcLexer:
-    def __init__(self, stream) -> None:
+class _netrclex:
+    def __init__(self, fp):
         self.lineno = 1
-        self.stream = stream
+        self.instream = fp
+        self.whitespace = "\n\t\r "
         self.pushback = []
 
-    def _read_char(self) -> str:
-        ch = self.stream.read(1)
+    def _read_char(self):
+        ch = self.instream.read(1)
         if ch == "\n":
             self.lineno += 1
         return ch
 
     def get_token(self):
-        # None is end of input; "" is an empty quoted token (CPython 3.15.3).
-        if len(self.pushback) > 0:
+        if self.pushback:
             return self.pushback.pop(0)
-
-        ch = self._read_char()
-        while ch != "" and ch in "\n\t\r ":
-            ch = self._read_char()
-        if ch == "":
-            return None
-
-        token = ""
-        if ch == '"':
-            ch = self._read_char()
-            while ch != "":
-                if ch == '"':
-                    return token
+        token = None
+        fiter = iter(self._read_char, "")
+        for ch in fiter:
+            if ch in self.whitespace:
+                continue
+            token = ""
+            if ch == '"':
+                for ch in fiter:
+                    if ch == '"':
+                        return token
+                    elif ch == "\\":
+                        ch = self._read_char()
+                    token += ch
+            else:
                 if ch == "\\":
                     ch = self._read_char()
-                    if ch == "":
+                token += ch
+                for ch in fiter:
+                    if ch in self.whitespace:
                         return token
-                token = token + ch
-                ch = self._read_char()
-            return token
-
-        while ch != "":
-            if ch in "\n\t\r ":
-                return token
-            if ch == "\\":
-                ch = self._read_char()
-                if ch == "":
-                    return token
-            token = token + ch
-            ch = self._read_char()
+                    elif ch == "\\":
+                        ch = self._read_char()
+                    token += ch
         return token
 
-    def push_token(self, token) -> None:
+    def push_token(self, token):
         self.pushback.append(token)
 
 
 class netrc:
-    def __init__(self, file=None) -> None:
+    def __init__(self, file=None):
         default_netrc = file is None
         if file is None:
-            home = os.environ.get("HOME")
-            if home is None or home == "":
-                raise NotImplementedError(
-                    "netrc home discovery awaits native passwd lookup"
-                )
-            file = home.rstrip("/") + "/.netrc"
-
+            file = os.path.join(os.path.expanduser("~"), ".netrc")
         self.hosts = {}
         self.macros = {}
-        with open(file, "r", encoding="utf-8") as stream:
-            if default_netrc:
-                raise NotImplementedError(
-                    "implicit .netrc awaits native owner and mode checks"
-                )
-            self._parse(str(file), stream)
+        try:
+            with open(file, encoding="utf-8") as fp:
+                self._parse(file, fp, default_netrc)
+        except UnicodeDecodeError:
+            with open(file, encoding="locale") as fp:
+                self._parse(file, fp, default_netrc)
 
-    def _parse(self, filename: str, stream) -> None:
-        lexer = _NetrcLexer(stream)
-        while True:
+    def _parse(self, file, fp, default_netrc):
+        lexer = _netrclex(fp)
+        while 1:
+            # Look for a machine, default, or macdef top-level keyword
             saved_lineno = lexer.lineno
-            token = lexer.get_token()
-            if token is None:
+            tt = lexer.get_token()
+            if tt is None:
                 break
-            if token.startswith("#"):
-                if lexer.lineno == saved_lineno and len(token) == 1:
-                    lexer.stream.readline()
+            elif tt.startswith('#'):
+                if lexer.lineno == saved_lineno and len(tt) == 1:
+                    lexer.instream.readline()
                 continue
-            if token == "machine":
+            elif tt == 'machine':
                 entryname = lexer.get_token()
-            elif token == "default":
-                entryname = "default"
-            elif token == "macdef":
+            elif tt == 'default':
+                entryname = 'default'
+            elif tt == 'macdef':
                 entryname = lexer.get_token()
                 self.macros[entryname] = []
-                while True:
-                    line = lexer.stream.readline()
-                    if line == "":
+                while 1:
+                    line = lexer.instream.readline()
+                    if not line:
                         raise NetrcParseError(
                             "Macro definition missing null line terminator.",
-                            filename,
-                            lexer.lineno,
-                        )
-                    if line == "\n":
+                            file, lexer.lineno)
+                    if line == '\n':
+                        # a macro definition finished with consecutive new-line
+                        # characters. The first \n is encountered by the
+                        # readline() method and this is the second \n.
                         break
                     self.macros[entryname].append(line)
                 continue
             else:
                 raise NetrcParseError(
-                    "bad toplevel token " + repr(token),
-                    filename,
-                    lexer.lineno,
-                )
+                    "bad toplevel token %r" % tt, file, lexer.lineno)
 
             if not entryname:
-                raise NetrcParseError(
-                    "missing " + repr(token) + " name",
-                    filename,
-                    lexer.lineno,
-                )
+                raise NetrcParseError("missing %r name" % tt, file, lexer.lineno)
 
-            login = ""
-            account = ""
-            password = ""
-            while True:
-                previous_lineno = lexer.lineno
-                follower = lexer.get_token()
-                if follower is not None and follower.startswith("#"):
-                    if lexer.lineno == previous_lineno:
-                        lexer.stream.readline()
+            # We're looking at start of an entry for a named machine or default.
+            login = account = password = ''
+            self.hosts[entryname] = {}
+            while 1:
+                prev_lineno = lexer.lineno
+                tt = lexer.get_token()
+                if tt is not None and tt.startswith('#'):
+                    if lexer.lineno == prev_lineno:
+                        lexer.instream.readline()
                     continue
-                if follower is None or follower in ("machine", "default", "macdef"):
+                if tt in {None, 'machine', 'default', 'macdef'}:
                     self.hosts[entryname] = (login, account, password)
-                    lexer.push_token(follower)
+                    lexer.push_token(tt)
                     break
-                if follower == "login" or follower == "user":
-                    login = lexer.get_token() or ""
-                elif follower == "account":
-                    account = lexer.get_token() or ""
-                elif follower == "password":
-                    password = lexer.get_token() or ""
+                elif tt == 'login' or tt == 'user':
+                    login = lexer.get_token() or ''
+                elif tt == 'account':
+                    account = lexer.get_token() or ''
+                elif tt == 'password':
+                    password = lexer.get_token() or ''
                 else:
-                    raise NetrcParseError(
-                        "bad follower token " + repr(follower),
-                        filename,
-                        lexer.lineno,
-                    )
+                    raise NetrcParseError("bad follower token %r" % tt,
+                                          file, lexer.lineno)
 
-    def authenticators(self, host: str):
+        if _can_security_check() and default_netrc:
+            for entry in self.hosts.values():
+                if entry[0] != "anonymous":
+                    # Raises on security issue; once passed once can exit.
+                    self._security_check(fp)
+                    return
+
+    def _security_check(self, fp):
+        prop = os.fstat(fp.fileno())
+        current_user_id = os.getuid()
+        if prop.st_uid != current_user_id:
+            fowner = _getpwuid(prop.st_uid)
+            user = _getpwuid(current_user_id)
+            raise NetrcParseError(
+                f"~/.netrc file owner ({fowner}) does not match"
+                f" current user ({user})")
+        if (prop.st_mode & (stat.S_IRWXG | stat.S_IRWXO)):
+            raise NetrcParseError(
+                "~/.netrc access too permissive: access"
+                " permissions must restrict access to only"
+                " the owner")
+
+    def authenticators(self, host):
+        """Return a (user, account, password) tuple for given host."""
         if host in self.hosts:
             return self.hosts[host]
-        if "default" in self.hosts:
-            return self.hosts["default"]
-        return None
+        elif 'default' in self.hosts:
+            return self.hosts['default']
+        else:
+            return None
 
-    def __repr__(self) -> str:
-        result = ""
+    def __repr__(self):
+        """Dump the class data in the format of a .netrc file."""
+        rep = ""
         for host in self.hosts.keys():
             attrs = self.hosts[host]
-            result = result + "machine " + host + "\n\tlogin " + attrs[0] + "\n"
-            if attrs[1] != "":
-                result = result + "\taccount " + attrs[1] + "\n"
-            result = result + "\tpassword " + attrs[2] + "\n"
+            rep += f"machine {host}\n\tlogin {attrs[0]}\n"
+            if attrs[1]:
+                rep += f"\taccount {attrs[1]}\n"
+            rep += f"\tpassword {attrs[2]}\n"
         for macro in self.macros.keys():
-            result = result + "macdef " + macro + "\n"
+            rep += f"macdef {macro}\n"
             for line in self.macros[macro]:
-                result = result + line
-            result = result + "\n"
-        return result
+                rep += line
+            rep += "\n"
+        return rep
+
+if __name__ == '__main__':
+    print(netrc())

@@ -65,7 +65,8 @@ def test_literal_dunder_import_is_a_discovered_dependency():
     )
     eager, lazy = _source_absolute_import_discovery_pair(source)
     assert eager == ["json", "a.b", "os.path"]
-    assert lazy == ["json", "a.b", "lazy_mod", "os.path"]
+    # A computed name can be that of builtins, which every program has.
+    assert lazy == ["builtins", "json", "a.b", "lazy_mod", "os.path"]
 
 
 def test_package_that_names_path_binds_it_first(tmp_path: Path):

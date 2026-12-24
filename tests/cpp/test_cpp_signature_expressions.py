@@ -4,8 +4,7 @@ Omitted default arguments and expression arguments of a class template-id, a
 trailing `decltype`, `static_assert` in a class template, variable templates of
 an unnamed namespace with explicit specializations, and repeated alias templates.
 N4659 [temp.arg], [temp.deduct.type], [temp.deduct]/8, [temp.func.order],
-[temp.expl.spec], [temp.alias].
-INVALID must be rejected by both compilers.
+[temp.expl.spec], [temp.alias]. INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -19,6 +18,12 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('pack-deduced-through-a-function-pointer', 42, '''
+template <class R, class... A> R call(R (*f)(A...), A... a) { return f(a...); }
+static int twice(int x) { return 2 * x; }
+static long sum(int a, long b) { return a + b; }
+int cpp_test_entry() { return call(twice, 4) + call(sum, 4, 30l); }
+'''),
     ('omitted-defaults-and-expression-arguments', 42, '''
 template <class T, int N = 16 / sizeof(T)> struct Vec { typedef T Lane; T raw[N]; };
 template <class T, int N> struct Tag { typedef T Lane; static constexpr int lanes = N; };
@@ -153,8 +158,6 @@ INVALID = (
     ('template<class T,int N>struct S{T a[N];};template<class T,class V>using F=S<T,sizeof(V)>;template<class T,class V>using F=S<V,sizeof(T)>;', 'cpp.unsupported.sizeof-types'),
     ('constexpr int c=3;namespace A{template<class T,int N>struct S{T a[N];};template<class T>using F=S<T,c>;constexpr int c=5;template<class T>using F=S<T,c>;}', 'cpp.redeclaration'),
 )
-
-
 def units(source, target='arm64-apple-darwin'):
     return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
 

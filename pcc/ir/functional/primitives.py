@@ -8,6 +8,7 @@ tests them first, with `is_integer` and `has_tag`.
 """
 from pcc.ir.compat import ir
 from pcc.ir.managed import I1, I8, I32, I64, word
+from pcc.ir.objects import SLOTS
 
 from .runtime import FLOAT, FUNCTION, PARTIAL, TEXT, special_word
 
@@ -54,22 +55,13 @@ def _is_integer(runtime, builder, value):
 
 @condition("identical", "bb")
 def _identical(runtime, builder, left, right):
-    def emit(function, b):
-        left, right = function.args
-        constants = runtime.when(function, b, b.and_(runtime.is_managed(b, left), runtime.is_managed(b, right)))
-        equal = b.call(runtime.external("pcc_rt_managed_identity_equal", I32, [runtime.pointer(b, left).type] * 2),
-                       [runtime.pointer(b, left), runtime.pointer(b, right)])
-        b.ret(b.zext(b.icmp_unsigned("!=", equal, ir.Constant(I32, 0)), I64))
-        b.position_at_end(constants)
-        b.ret(b.zext(b.icmp_unsigned("==", left, right), I64))
-    result = builder.call(runtime.helper("identical", I64, [I64, I64], emit), [left, right])
-    return builder.icmp_unsigned("!=", result, word(0))
+    return builder.icmp_unsigned("==", left, right)
 
 
 def has_tag(runtime, builder, value, tag):
     def emit(function, b):
         value, tag = function.args
-        constant = runtime.when(function, b, runtime.is_managed(b, value))
+        constant = runtime.when(function, b, runtime.is_reference(b, value))
         b.ret(b.zext(b.icmp_signed("==", runtime.tag_of(b, value), tag), I64))
         b.position_at_end(constant)
         b.ret(word(0))
@@ -208,20 +200,19 @@ def _tag(runtime, builder, value):
 @operation("assign_field", "biv", "i")
 def _assign_field(runtime, builder, target, index, value):
     slot = runtime.native(builder, index)
-    runtime.assign(builder, runtime.pointer(builder, target), slot, slot, value)
+    runtime.assign(builder, target, slot, value)
     return word(1)
 
 
 @operation("field_at", "bi")
 def _field_at(runtime, builder, value, index):
     slot = runtime.native(builder, index)
-    return runtime.fetch(builder, runtime.pointer(builder, value), slot, slot)
+    return runtime.fetch(builder, value, slot)
 
 
 @operation("field_count", "b", "i")
 def _field_count(runtime, builder, value):
-    from .runtime import FIELDS_WORD
-    return runtime.integer(builder, runtime.descriptor_word(builder, runtime.pointer(builder, value), FIELDS_WORD))
+    return runtime.integer(builder, runtime.described(builder, value, SLOTS))
 
 
 @operation("new_array", "iv")
@@ -239,14 +230,14 @@ def _length(runtime, builder, value):
 
 @operation("text_byte", "bi", "i")
 def _text_byte(runtime, builder, value, index):
-    data = runtime.payload(builder, runtime.pointer(builder, value))
+    data = runtime.payload(builder, value)
     byte = builder.load(builder.gep(data, [runtime.native(builder, index)]))
     return runtime.integer(builder, builder.zext(byte, I64))
 
 
 @operation("set_text_byte", "bii", "i")
 def _set_text_byte(runtime, builder, value, index, byte):
-    data = runtime.payload(builder, runtime.pointer(builder, value))
+    data = runtime.payload(builder, value)
     builder.store(builder.trunc(runtime.native(builder, byte), I8),
                   builder.gep(data, [runtime.native(builder, index)]))
     return word(1)
@@ -255,16 +246,7 @@ def _set_text_byte(runtime, builder, value, index, byte):
 @operation("new_text", "i")
 def _new_text(runtime, builder, count):
     """Zero bytes."""
-    return builder.ptrtoint(runtime.new_bytes(builder, runtime.native(builder, count)), I64)
-
-
-@operation("copy_text", "bibii", "i")
-def _copy_text(runtime, builder, target, at, source, start, count):
-    """Copy bytes between texts, which may be the same one."""
-    into = builder.gep(runtime.payload(builder, runtime.pointer(builder, target)), [runtime.native(builder, at)])
-    out = builder.gep(runtime.payload(builder, runtime.pointer(builder, source)), [runtime.native(builder, start)])
-    runtime.move(builder, into, out, runtime.native(builder, count))
-    return word(1)
+    return runtime.new_bytes(builder, runtime.native(builder, count))
 
 
 # Output and the end of the process.
@@ -288,30 +270,30 @@ def _descriptor(runtime, builder, value):
 @operation("read", "ib", "i")
 def _read(runtime, builder, descriptor, value):
     """Read from a file into a text. The number of bytes read, 0 at the end, negative after an error."""
-    handle = runtime.pointer(builder, value)
     return runtime.integer(builder, runtime.output.read(
-        builder, _descriptor(runtime, builder, descriptor), runtime.payload(builder, handle),
-        runtime.element_count(builder, handle)))
+        builder, _descriptor(runtime, builder, descriptor), runtime.payload(builder, value),
+        runtime.length(builder, value)))
 
 
 def _open(name, purpose):
     @operation(name, "b", "i")
     def emit(runtime, builder, path):
-        """Open a file whose path ends with a zero byte. A descriptor, negative after an error."""
-        address = runtime.payload(builder, runtime.pointer(builder, path))
-        return runtime.integer(builder, builder.sext(runtime.output.open(builder, address, purpose), I64))
+        """Open a file whose path ends with a zero byte. A descriptor, or the number of an error negated."""
+        output = runtime.output
+        found = builder.sext(output.open(builder, runtime.payload(builder, path), purpose), I64)
+        return runtime.integer(builder, output.outcome(builder, found))
 
 
 _open("open_input", "input")
 _open("open_output", "output")
 _open("open_append", "append")
+_open("open_update", "update")
 
 
 @operation("write_to", "ib", "i")
 def _write_to(runtime, builder, descriptor, value):
-    handle = runtime.pointer(builder, value)
     builder.call(runtime.output.write_helper(), [
-        _descriptor(runtime, builder, descriptor), runtime.payload(builder, handle), runtime.element_count(builder, handle)])
+        _descriptor(runtime, builder, descriptor), runtime.payload(builder, value), runtime.length(builder, value)])
     return word(1)
 
 
@@ -338,8 +320,8 @@ def _arguments(runtime, builder):
             output.close(b, descriptor)
             text = runtime.new_bytes(b, size)
             runtime.move(b, runtime.payload(b, text), runtime.payload(b, block), size)
-            runtime.drop(b, block)
-        b.ret(b.ptrtoint(text, I64))
+            runtime.release(b, block)
+        b.ret(text)
     return builder.call(runtime.helper("arguments", I64, [], emit), [])
 
 
@@ -354,7 +336,7 @@ def _exit(runtime, builder, status):
     """Never returns. Its result only gives the term a value."""
     def emit(function, b):
         status, = function.args
-        runtime.output._exit(b, b.trunc(status, I32))
+        runtime.output.exit(b, b.trunc(status, I32))
     builder.call(runtime.helper("exit_with", ir.VoidType(), [I64], emit), [runtime.native(builder, status)])
     return word(1)
 

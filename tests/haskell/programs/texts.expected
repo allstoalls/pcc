@@ -1,0 +1,17 @@
+héllo wörld — 你好 😀
+(18,"H\201LLO W\214RLD \8212 \20320\22909 \128512",["h\233llo","w\246rld","\8212","\20320\22909","\128512"],"\128512 \22909\20320 \8212 dlr\246w oll\233h")
+(["h\233","","o w\246r","d \8212 \20320\22909 \128512"],"h\233ll0 w\246rld \8212 \20320\22909 \128512",("h\233llo ","w\246rld \8212 \20320\22909 \128512"))
+(29,True)
+("a b","ab....","....ab","***ab**")
+(181432,'\233',Just '\233',[('a','x'),('b','y')])
+(Right (-77," z"),"bad")
+(63,True)
+("first \233","second \20320\22909","\nla","st\nmore")
+(28,[7,9,0,4,4])
+String, Text, bytes, lazy text, lazy bytes
+(100258,120,732960)
+Left no such file: openFile: does not exist (No such file or directory)
+a: 3
+b: 2
+c: 1
+--- status 0

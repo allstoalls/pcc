@@ -71,6 +71,9 @@ from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_closed_world as _pipeline_closed_world
 from pcc.frontends.python import pipeline_import_policy as _pipeline_import_policy
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
+from pcc.frontends.python.provider_platform import (
+    restore_provider_platform, select_provider_platform, worker_platform_prefix,
+)
 from pcc.frontends.python import pipeline_dependency_closure as _pipeline_dependency_closure
 from pcc.frontends.python import pipeline_context as _pipeline_context
 from pcc.frontends.python import module_action_dag as _module_action_dag
@@ -600,6 +603,7 @@ _mark_closed_world_function_object_exports = _pipeline_closed_world._mark_closed
 _apply_closed_world_function_object_uses = _pipeline_closed_world._apply_closed_world_function_object_uses
 _closed_world_function_object_exports = _pipeline_closed_world._closed_world_function_object_exports
 _closed_world_boxed_int_functions = _pipeline_closed_world._closed_world_boxed_int_functions
+_closed_world_object_globals = _pipeline_closed_world._closed_world_object_globals
 _write_reexport_edges_wire = _pipeline_closed_world._write_reexport_edges_wire
 _read_reexport_edges_wire = _pipeline_closed_world._read_reexport_edges_wire
 _closed_world_shallow_func_body = _pipeline_closed_world._closed_world_shallow_func_body
@@ -2748,6 +2752,7 @@ def compile_python(
         target_triple=target_triple,
         gpu_backend=gpu_backend,
     )
+    provider_platform = select_provider_platform(target_triple)
     try:
         _compile_python_routed(
             src_path,
@@ -2767,6 +2772,7 @@ def compile_python(
             profile=profile,
         )
     finally:
+        restore_provider_platform(provider_platform)
         _restore_direct_indexed_route(route)
 
 
@@ -3242,7 +3248,7 @@ def _python_frontend_worker_env_prefix() -> str:
     """Keep verbose worker timing separate from aggregate CLI profiling."""
     return _pipeline_frontend_workers.worker_env_prefix(
         timing_enabled=_python_frontend_worker_timing_enabled()
-    )
+    ) + worker_platform_prefix()
 
 
 def _python_frontend_ast_wire_enabled() -> bool:
@@ -4159,6 +4165,7 @@ def compile_python_multi(
         target_triple=target_triple,
         gpu_backend=None,
     )
+    provider_platform = select_provider_platform(target_triple)
     try:
         _compile_python_multi_routed(
             src_paths,
@@ -4177,6 +4184,7 @@ def compile_python_multi(
             profile=profile,
         )
     finally:
+        restore_provider_platform(provider_platform)
         _restore_direct_indexed_route(route)
 
 
@@ -4510,6 +4518,7 @@ def _compile_python_multi_routed(
                 codegen._native_function_object_exports = (
                     _closed_world_function_object_exports(native_exports, mod_name)
                 )
+                codegen._own_object_globals = _closed_world_object_globals(native_exports, mod_name)
                 codegen._native_boxed_int_functions = _closed_world_boxed_int_functions(
                     native_exports, mod_name,
                 )

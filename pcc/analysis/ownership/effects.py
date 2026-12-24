@@ -30,7 +30,7 @@ import re
 # Prove that the only observable effect is the result. For example, va_arg
 # advances its va_list even when its result has no users.
 _RESULT_ONLY_OPCODES = {
-    "add", "sub", "mul", "udiv", "sdiv", "urem", "srem",
+    "add", "sub", "mul", "umulh", "udiv", "sdiv", "urem", "srem",
     "fadd", "fsub", "fmul", "fdiv", "frem", "fneg",
     "shl", "lshr", "ashr", "and", "or", "xor",
     "trunc", "zext", "sext", "fptrunc", "fpext", "fptoui", "fptosi",

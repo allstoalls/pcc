@@ -63,6 +63,7 @@ SINGLE_PROGRAMS = (
      'int cpp_test_entry(){S<int>s;return s.size()+38;}'),
     ('template-class-size-no-d1-definition', 'template<class T>struct S{T n;~S(){delete n;}};'
      'int cpp_test_entry(){return sizeof(S<int*>)+34;}'),
+    ('virtual-base', 'struct B{};struct S:virtual B{};int cpp_test_entry(){return sizeof(S)+34;}'),
 )
 PROGRAMS = tuple((name, (('original.cpp', source), ('entry.cpp', entry)))
                  for name, source, entry in FORMER_ORIGINALS) + tuple(

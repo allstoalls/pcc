@@ -117,3 +117,7 @@ for call in (lambda: Plain(1), lambda: Plain([1]), lambda: Plain({}, {}), lambda
         print(call())
     except Exception as error:
         print(type(error).__name__, error)
+
+print(list(reversed(Plain(a=1, b=2))), list(reversed(Child(a=1, c=3))))
+for item in (OrderedDict([("a", 1), ("c", 3)]), Counter("aab"), DictFirst(a=1, b=2)):
+    print(type(item).__name__, list(reversed(item)), list(reversed(item.items())), list(item.__reversed__()))

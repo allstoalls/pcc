@@ -2,12 +2,18 @@
 TEXT = r'''
 -- Structures ----------------------------------------------------------------
 
+infixr 5 :|
+data NonEmpty a = a :| [a] deriving (Eq, Ord)
 class Semigroup a where
   (<>) :: a -> a -> a
-  sconcat# :: a -> [a] -> a
-  sconcat# x xs = foldr1 (<>) (x : xs)
+  sconcat :: NonEmpty a -> a
+  sconcat (x :| xs) = foldr1 (<>) (x : xs)
   stimes :: Integral b => b -> a -> a
-  stimes n x = if n == 1 then x else x <> stimes (n - 1) x
+  stimes n x
+    | n <= 0 = errorWithoutStackTrace "stimes: positive multiplier expected"
+    | n == 1 = x
+    | even n = let y = stimes (n `quot` 2) x in y <> y
+    | otherwise = x <> stimes (n - 1) x
 class Semigroup a => Monoid a where
   mempty :: a
   mappend :: a -> a -> a
@@ -58,6 +64,12 @@ class Foldable t where
   sum, product :: Num a => t a -> a
   maximum, minimum :: Ord a => t a -> a
   foldMap f = foldr (\x r -> f x <> r) mempty
+  fold :: Monoid m => t m -> m
+  fold = foldMap id
+  foldMap' :: Monoid m => (a -> m) -> t a -> m
+  foldMap' f = foldl' (\r x -> r <> f x) mempty
+  foldr' :: (a -> b -> b) -> b -> t a -> b
+  foldr' f z t = foldl (\k x r -> k $! f x r) id t z
   foldr f z t = appEndo (foldMap (\x -> Endo (f x)) t) z
   foldl f z t = foldl f z (toList t)
   foldl' f z t = foldl' f z (toList t)
@@ -81,6 +93,10 @@ class (Functor t, Foldable t) => Traversable t where
   mapM = traverse
   sequence = sequenceA
 
+fmapDefault :: Traversable t => (a -> b) -> t a -> t b
+fmapDefault f t = runIdentity (traverse (\x -> Identity (f x)) t)
+foldMapDefault :: (Traversable t, Monoid m) => (a -> m) -> t a -> m
+foldMapDefault f t = getConst (traverse (\x -> Const (f x)) t)
 class IsString a where fromString :: String -> a
 instance IsString [Char] where fromString s = s
 class HasCallStack
@@ -90,7 +106,9 @@ instance Functor ZipList where fmap f (ZipList xs) = ZipList (map f xs)
 instance Applicative ZipList where
   pure x = ZipList (repeat x)
   ZipList fs <*> ZipList xs = ZipList (zipWith id fs xs)
-data Proxy t = Proxy deriving (Eq, Ord, Show)
+deriving instance Eq (Proxy t)
+deriving instance Ord (Proxy t)
+deriving instance Show (Proxy t)
 newtype Endo a = Endo { appEndo :: a -> a }
 instance Semigroup (Endo a) where Endo f <> Endo g = Endo (f . g)
 instance Monoid (Endo a) where mempty = Endo id
@@ -287,8 +305,6 @@ notElem x t = not (elem x t)
 maximumBy, minimumBy :: Foldable t => (a -> a -> Ordering) -> t a -> a
 maximumBy c = foldl1 (\x y -> case c x y of { GT -> x; _ -> y })
 minimumBy c = foldl1 (\x y -> case c x y of { GT -> y; _ -> x })
-fold :: (Foldable t, Monoid m) => t m -> m
-fold = foldMap id
 find :: Foldable t => (a -> Bool) -> t a -> Maybe a
 find p = foldr (\x r -> if p x then Just x else r) Nothing
 class Bifunctor p where
@@ -500,12 +516,19 @@ findIndices :: (a -> Bool) -> [a] -> [Int]
 findIndices p xs = [i | (x, i) <- zip xs (enumFrom 0), p x]
 unfoldr :: (b -> Maybe (a, b)) -> b -> [a]
 unfoldr f b = case f b of { Just (a, c) -> a : unfoldr f c; Nothing -> [] }
-mapAccumL :: (s -> a -> (s, b)) -> s -> [a] -> (s, [b])
-mapAccumL _ s [] = (s, [])
-mapAccumL f s (x:xs) = let { (s1, y) = f s x; (s2, ys) = mapAccumL f s1 xs } in (s2, y:ys)
-mapAccumR :: (s -> a -> (s, b)) -> s -> [a] -> (s, [b])
-mapAccumR _ s [] = (s, [])
-mapAccumR f s (x:xs) = let { (s1, ys) = mapAccumR f s xs; (s2, y) = f s1 x } in (s2, y:ys)
+newtype StateL# s a = StateL# (s -> (s, a))
+instance Functor (StateL# s) where fmap f (StateL# k) = StateL# (\s -> let (s', v) = k s in (s', f v))
+instance Applicative (StateL# s) where
+  pure x = StateL# (\s -> (s, x))
+  StateL# kf <*> StateL# kv = StateL# (\s -> let { (s', f) = kf s; (s'', v) = kv s' } in (s'', f v))
+newtype StateR# s a = StateR# (s -> (s, a))
+instance Functor (StateR# s) where fmap f (StateR# k) = StateR# (\s -> let (s', v) = k s in (s', f v))
+instance Applicative (StateR# s) where
+  pure x = StateR# (\s -> (s, x))
+  StateR# kf <*> StateR# kv = StateR# (\s -> let { (s', v) = kv s; (s'', f) = kf s' } in (s'', f v))
+mapAccumL, mapAccumR :: Traversable t => (s -> a -> (s, b)) -> s -> t a -> (s, t b)
+mapAccumL f s t = case traverse (\a -> StateL# (\r -> f r a)) t of StateL# k -> k s
+mapAccumR f s t = case traverse (\a -> StateR# (\r -> f r a)) t of StateR# k -> k s
 genericLength :: Num i => [a] -> i
 genericLength [] = 0
 genericLength (_:l) = 1 + genericLength l

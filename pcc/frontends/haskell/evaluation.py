@@ -5,22 +5,24 @@ be a fresh variable, and returns its core form. A constraint becomes a
 dictionary: a parameter of the function whose type is generalized, or a value
 that the solver finds.
 """
-from ..inference import Mismatch, Rigid, replace, variables_of
+from collections import defaultdict
+
+from ..inference import Mismatch, Rigid, Variable as Open, prune, replace, variables_of
 from ..source_tree import Node, SourceError
 from .core import (
-    Abstraction, Apply, Binder, Bindings, Build, Choice, Deconstruct, Failure, Fall, Group, Match, Method, Named, Number,
+    Abstraction, Apply, Bang, Binder, Bindings, Build, Bytes, Choice, Deconstruct, Failure, Fall, Group, Match, Method, Missing, Named, Number,
     Occurrence, Sequence, String, Test, Variable, Wildcard,
     components,
 )
-from .names import ConstructorName, FieldName, Value
-from .patterns import Patterns, rename
+from .names import ConstructorName, FieldName, PatternName, Value
+from .pattern_synonyms import BUILDER, BUILT, MATCHER
+from .patterns import Patterns
 from .solving import Implied
 from .types import (
-    BOOL, CHAR, STRING, Polymorphic, function, functions, instantiated, is_quantified, list_of, spine, text_of, tuple_of,
-    unsupported,
+    BOOL, CHAR, DOUBLE, FLOAT, INT, STRING, Polymorphic, constant, default_type, function, functions, instantiated,
+    is_quantified, is_state, list_of, spine, text_of, tuple_of, unboxed_of, unsupported,
 )
 
-BUILT = "pcc'"  # Names of the library that syntax refers to.
 IGNORED = frozenset([
     "fixity", "inline", "specialize", "specialize-instance", "rules", "annotation", "deprecated", "warning", "warned",
     "minimal", "complete", "default", "role-annotation", "kind-signature", "cost-centre-declaration", "opaque",
@@ -63,10 +65,15 @@ class Expressions(Patterns):
             return self.polymorphic(lambda type_: method(node, type_, scope), type_)
         return method(node, type_, scope)
 
+    def do_default_method(self, node, type_, scope):
+        """The default method of a class whose type is not that of the method."""
+        klass, name = node.value
+        return self.reference(Value(klass.defaults[name], default_type(klass, name)), type_, node)
+
     def polymorphic(self, check, type_):
         """An argument whose type is quantified: a function of its dictionaries."""
         solver, outer, mark = self.solver, self.solver.wanted, len(self.solver.givens)
-        solver.wanted = []
+        solver.wanted, revealed = [], len(self.inference.refined)
         self.inference.enter()
         context, type_ = instantiated(type_, lambda: self.skolem(None, {}))
         names = solver.assume_context(context, {})
@@ -74,6 +81,7 @@ class Expressions(Patterns):
         self.inference.leave()
         self.settle(outer)
         del solver.givens[mark:]
+        self.inference.restore(revealed)
         return Abstraction(names, core) if names else core
 
     def instance_of(self, type_, core, node):
@@ -91,13 +99,20 @@ class Expressions(Patterns):
 
     def lookup(self, name, node, scope):
         if name.startswith(BUILT) and name != BUILT:
-            return self.basis[name[len(BUILT):]]
+            short = name[len(BUILT):]
+            return self.basis[short] if short in self.basis else self.all_of("Data.Data", node)[short]
+        if name == "(##)":
+            name = "()"
         return scope.value(name, node)
 
     def reference(self, value, type_, node, explicit=()):
         """A use of a variable at an instance of its type."""
         if isinstance(value, ConstructorName):
             return self.constructor(value.info, type_, node, explicit)
+        if isinstance(value, PatternName):
+            if value.builder is None:
+                raise SourceError(node.position, f"{value.short} can only be used in patterns")
+            return self.reference(value.builder, type_, node, explicit)
         core = Variable(value.name) if value.local else Named(value.name)
         if value.scheme is None:
             self.unify(value.type, type_, node)
@@ -138,7 +153,12 @@ class Expressions(Patterns):
     def do_var(self, node, type_, scope):
         return self.reference(self.lookup(node.value, node, scope), type_, node)
 
-    do_con = do_operator = do_var
+    do_operator = do_var
+
+    def do_con(self, node, type_, scope):
+        if node.value == "[]" and "OverloadedLists" in self.extensions:
+            return self.do_list(Node("list", node.position), type_, scope)
+        return self.do_var(node, type_, scope)
 
     def do_wildcard(self, node, type_, scope):
         raise SourceError(node.position, "a wildcard is no expression")
@@ -167,9 +187,52 @@ class Expressions(Patterns):
         self.unify(STRING, type_, node)
         return String(node.value)
 
+    def do_quotation(self, node, type_, scope):
+        return Missing("Template Haskell is not supported yet", node.position, "template-haskell")
+
+    def do_quoted_expression(self, node, type_, scope):
+        """The splices in a quotation have the type of the whole, which can be all that says what their variables are."""
+        pending = list(node.children)
+        while pending:
+            item = pending.pop()
+            if item.kind == "splice" and item.children[0].kind == "var" and scope.find("values", item.children[0].value):
+                self.expression(item.children[0], type_, scope)
+            elif item.kind != "splice":
+                pending.extend(item.children)
+        return self.do_quotation(node, type_, scope)
+
+    do_typed_quotation = do_quoted_type = do_quoted_pattern = do_quoted_declarations = do_quotation
+
+    def do_primitive(self, node, type_, scope):
+        kind, value = node.value
+        if kind == "Addr#":
+            self.load("GHC.Prim", node)
+            self.unify(constant("GHC.Prim.Addr#"), type_, node)
+            return Bytes(value.encode("latin-1"))
+        if kind == "Char#":
+            return self.do_char(Node("char", node.position, value), type_, scope)
+        if kind == "Word#":
+            self.load("Data.Word", node)
+        boxed = {"Int#": INT, "Word#": constant("Data.Word.Word"), "Double#": DOUBLE, "Float#": FLOAT}.get(kind)
+        if boxed is None:
+            raise unsupported(node, f"a literal of the type {kind}", "primitive-literal")
+        self.unify(boxed, type_, node)
+        return self.number(Node("integer" if isinstance(value, int) else "fraction", node.position, value), type_)
+
+    def do_unboxed_tuple(self, node, type_, scope):
+        return self.do_paren(node, type_, scope) if len(node.children) == 1 else self.do_tuple(node, type_, scope, True)
+
     def do_list(self, node, type_, scope):
         item_type = self.inference.fresh()
+        if "OverloadedLists" in self.extensions:
+            convert = self.reference(self.from_module("GHC.IsList", "fromListN", node), functions(
+                [INT, list_of(item_type)], type_), node)
+            type_, count = list_of(item_type), Number(len(node.children))
+            return Apply(convert, (count, self.plain_list(node, item_type, scope)))
         self.unify(list_of(item_type), type_, node)
+        return self.plain_list(node, item_type, scope)
+
+    def plain_list(self, node, item_type, scope):
         nil, cons = self.list_constructors
         items = [self.expression(item, item_type, scope) for item in node.children]
         result = Build(nil, ())
@@ -177,18 +240,22 @@ class Expressions(Patterns):
             result = Build(cons, (item, result))
         return result
 
-    def do_tuple(self, node, type_, scope):
+    def do_tuple(self, node, type_, scope, unboxed=False):
         types = [self.inference.fresh() for _ in node.children]
         missing = [index for index, item in enumerate(node.children) if item.kind == "missing"]
-        self.unify(functions([types[index] for index in missing], tuple_of(types)), type_, node)
+        whole = (unboxed_of if unboxed else tuple_of)(types)
+        self.unify(functions([types[index] for index in missing], whole), type_, node)
         names = {index: self.fresh("part") for index in missing}
         fields = tuple(Variable(names[index]) if index in names else self.expression(item, types[index], scope)
                        for index, item in enumerate(node.children))
-        result = Build(self.tuple_constructor(len(types)), fields)
+        result = Build(self.unboxed_constructor(len(types)), fields, tuple(types)) if unboxed else \
+            Build(self.tuple_constructor(len(types)), fields)
         return Abstraction(tuple(names.values()), result) if names else result
 
     def do_paren(self, node, type_, scope):
         return self.expression(node.children[0], type_, scope)
+
+    do_cost_centre = do_paren
 
     # Functions -----------------------------------------------------------
 
@@ -201,7 +268,7 @@ class Expressions(Patterns):
         explicit = []
         while arguments and arguments[0].kind == "type-argument":
             written = arguments.pop(0).children[0]
-            explicit.append(None if written.kind == "wildcard" else self.types.read(written, scope, scope.variables))
+            explicit.append(None if written.kind == "wildcard" else self.written_type(written, scope))
         if explicit and head.kind not in ("var", "con"):
             raise unsupported(node, "a type argument here", "type-argument")
         head_type = self.inference.fresh()
@@ -220,8 +287,26 @@ class Expressions(Patterns):
                 result = rest
             types.append(parameter)
         self.unify(result, type_, node)
-        values = tuple(self.expression(item, item_type, scope) for item, item_type in zip(arguments, types))
-        return apply(core, values)
+        values, effects = [], []
+        for item, item_type in zip(arguments, types):
+            value = self.expression(item, item_type, scope)
+            if is_state(item_type):
+                value = self.passed_state(value, effects)
+            elif isinstance(prune(item_type), Open) and not isinstance(value, (Variable, Named, Number, Abstraction)):
+                self.unclear.append((item_type, item))
+            values.append(value)
+        result = apply(core, tuple(values))
+        for name, value in reversed(effects):
+            result = Match((value,), (((Bang(Binder(name)),), result),))
+        return result
+
+    def passed_state(self, value, effects):
+        """A state as an argument. What makes it happens before the call, so it joins `effects`."""
+        if isinstance(value, Variable) and value.name.startswith("world."):
+            return value
+        name = self.fresh("world")
+        effects.append((name, value))
+        return Variable(name)
 
     def do_operation(self, node, type_, scope):
         left, operator, right = node.children
@@ -360,6 +445,8 @@ class Expressions(Patterns):
         core = self.expression(subject, subject_type, scope)
         rows = tuple(self.clause(item.children[0].children, [subject_type], item.children[1], type_, scope, item)
                      for item in alternatives.children)
+        if is_state(subject_type):
+            rows = tuple(((Bang(pattern),), body) for (pattern,), body in rows)
         return Choice(Match((core,), rows), Failure(f"{node.position}: Non-exhaustive patterns in case"))
 
     def do_let(self, node, type_, scope):
@@ -414,7 +501,8 @@ class Expressions(Patterns):
         if node.kind in ("paren", "bang", "as", "typed", "tuple"):
             return all(self.certain(item, scope) for item in (node.children[:1] if node.kind == "typed" else node.children))
         head, arguments = (node.children[0], node.children[1:]) if node.kind == "apply" else (node, ())
-        return head.kind == "con" and len(scope.value(head.value, head).info.data.constructors) == 1 \
+        found = scope.value(head.value, head) if head.kind == "con" else None
+        return isinstance(found, ConstructorName) and len(found.info.data.constructors) == 1 \
             and all(self.certain(item, scope) for item in arguments)
 
     def do_comprehension(self, node, type_, scope):
@@ -534,6 +622,9 @@ class Expressions(Patterns):
         """Local definitions around what `body(scope)` gives."""
         inner = scope.child()
         values, strict = self.definitions(nodes, inner, True)
+        if "Strict" in self.extensions:
+            strict += [entry.name for entry in (inner.values[node.value] for node in nodes if node.kind == "function"
+                       and not node.children[0].children[0].children) if not entry.scheme.context]
         result = body(inner)
         for name in reversed(strict):
             result = Sequence(Variable(name), result)
@@ -558,7 +649,7 @@ class Expressions(Patterns):
                 if name in owners:
                     raise SourceError(place.position, f"{name} is defined twice")
                 owners[name] = node
-                if name in signatures:
+                if name in signatures and not is_partial(signatures[name]):
                     scheme, own = self.types.signature(signatures[name], scope, scope.variables)
                     scope.values[name] = signed[name] = Value(unique(name), scheme, local=local, group=Group())
                     scoped[name] = own
@@ -568,7 +659,7 @@ class Expressions(Patterns):
         # A pattern binding with signatures is checked like one without them.
         open_nodes = [node for node in plain if node.kind != "function" or node.value not in signed]
         for group in dependent(open_nodes, owners, signed):
-            result.extend(self.group(group, scope, local, unique, signed, strict))
+            result.extend(self.group(group, scope, local, unique, signed, strict, signatures))
         for node in plain:
             if node.kind == "function" and node.value in signed:
                 value = signed[node.value]
@@ -578,7 +669,7 @@ class Expressions(Patterns):
     def signed(self, node, scheme, own, scope, group=None):
         """Check a function against its written type."""
         solver, outer = self.solver, self.solver.wanted
-        solver.wanted, mark = [], len(solver.givens)
+        solver.wanted, mark, revealed = [], len(solver.givens), len(self.inference.refined)
         self.inference.enter()
         mapping = {item: self.skolem(item, own) for item in scheme.variables}
         names = solver.assume_context(scheme.context, mapping)
@@ -590,7 +681,16 @@ class Expressions(Patterns):
         self.inference.leave()
         self.settle(outer)
         del solver.givens[mark:]
+        self.inference.restore(revealed)
         return Abstraction(names, core) if names else core
+
+    def written_type(self, written, scope):
+        """A type inside of an expression or a pattern."""
+        known = []
+        type_ = self.types.settled(self.types.read(written, scope, scope.variables), self.inference.fresh, known, written)
+        for klass, types in known:
+            self.solver.need(klass, types, written.position)
+        return type_
 
     def skolem(self, item, own):
         name = next((name for name, other in own.items() if other is item), "a")
@@ -614,8 +714,8 @@ class Expressions(Patterns):
             return Choice(core, Failure(f"{node.position}: Non-exhaustive guards in {node.value}"))
         return self.clauses(rows, count, type_, scope, node)
 
-    def group(self, nodes, scope, local, unique, signed, strict):
-        """Infer the types of mutually recursive definitions together."""
+    def group(self, nodes, scope, local, unique, signed, strict, partial):
+        """Infer the types of mutually recursive definitions together. `partial` has signatures with holes."""
         solver, outer, group = self.solver, self.solver.wanted, Group()
         solver.wanted = []
         self.inference.enter()
@@ -623,7 +723,11 @@ class Expressions(Patterns):
         for node in nodes:
             for name, _ in binders(node, scope):
                 if name not in signed:
-                    value = scope.values[name] = Value(unique(name), None, self.inference.fresh(), group, local)
+                    type_ = self.inference.fresh()
+                    if name in partial:
+                        variables = defaultdict(self.inference.fresh, scope.variables)
+                        self.unify(self.types.read(partial[name], scope, variables), type_, node)
+                    value = scope.values[name] = Value(unique(name), None, type_, group, local)
                     values.append(value)
             restricted = restricted or node.kind != "function" or not node.children[0].children[0].children
         for node in nodes:
@@ -699,20 +803,19 @@ class Expressions(Patterns):
         type_, inner, later = self.inference.fresh(), scope.child(), []
         checked = self.pattern(pattern.children[0] if bang else pattern, type_, inner, later)
         value = Choice(self.right_side(body, type_, scope), Failure(f"{node.position}: Non-exhaustive guards"))
-        names = {}
+        visible = []
         for name, entry in inner.values.items():
             outside = scope.values[name]
-            names[entry.name] = outside.name
+            visible.append((outside.name, entry.name))
             self.unify(entry.scheme.type, outside.type if outside.scheme is None else outside.scheme.type, node)
-        checked = rename(checked, names)
-        if isinstance(checked, Binder) and isinstance(checked.pattern, Wildcard):
-            whole, parts = checked.name, []
+        if not later and isinstance(checked, Binder) and isinstance(checked.pattern, Wildcard):
+            whole, parts = visible[0][0], []
         else:
             whole = self.fresh("whole")
-            parts = self.projections(checked, Variable(whole), node)
+            parts = self.projections(checked, later, Variable(whole), visible, node)
         if bang:
             strict.append(parts[0][0] if parts else whole)
-        return [(whole, value), *parts, *((names.get(name, name), core) for name, core in later)]
+        return [(whole, value), *parts]
 
 
 def apply(core, arguments):
@@ -762,8 +865,10 @@ def mentioned(node):
     found, pending = set(), [(node, frozenset())]
     while pending:
         item, hidden = pending.pop()
-        if item.kind in ("var", "operator", "field-pun") and item.value not in hidden:
+        if item.kind in ("var", "operator", "field-pun", "con") and item.value not in hidden:
             found.add(item.value)
+            if item.kind in ("con", "operator"):
+                found.update((MATCHER + item.value, BUILDER + item.value))
         if item.kind in ("clause", "alternative", "lambda"):
             own = [name.value for pattern in item.children[0].children for name in pattern_variables(pattern)]
             side = item.children[-1]
@@ -778,6 +883,11 @@ def mentioned(node):
             continue
         pending.extend((child, hidden) for child in item.children)
     return found
+
+
+def is_partial(written):
+    """Whether a signature has holes, as in `f :: Int -> _`."""
+    return written.kind == "wildcard" or any(map(is_partial, written.children))
 
 
 def dependent(nodes, owners, signed):

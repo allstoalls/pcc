@@ -2,6 +2,8 @@
 
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -63,14 +65,14 @@ def test_runtime_index_body_keeps_objects_out_of_machine_integer_lanes(tmp_path)
     compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
                    ir_scaffold_mode="on", backend="self")
     text = output.read_text()
-    body = re.search(r"^define[^\n]*@py_obj_index\(.*?^}", text, re.M | re.S)
-    assert body is not None
-    assert "@user_py_protocol_runtime__special_call" in body.group()
-    assert "@user_py_protocol_runtime__lookup_dunder" not in body.group()
-    assert "@py_int_to_i64" not in body.group()
-    assert "@py_int_value_i64" not in body.group()
-    assert "@py_cpy_" not in body.group()
-    assert "strict.nolib.stub" not in body.group()
+    for name, callee in (("py_obj_index", "@user_py_protocol_runtime__index_call"),
+                         ("user_py_protocol_runtime__index_call", "@user_py_protocol_runtime__special_call")):
+        body = re.search(r"^define[^\n]*@" + name + r"\(.*?^}", text, re.M | re.S)
+        assert body is not None, name
+        assert callee in body.group()
+        for absent in ("@user_py_protocol_runtime__lookup_dunder", "@py_int_to_i64", "@py_int_value_i64",
+                       "@py_cpy_", "strict.nolib.stub"):
+            assert absent not in body.group(), (name, absent)
 
 
 def test_public_index_calls_reach_the_owned_provider(tmp_path):
@@ -95,3 +97,19 @@ def test_public_index_calls_reach_the_owned_provider(tmp_path):
         assert "@user_operator_index" in body.group()
         assert "@py_cpy_" not in body.group()
         assert "strict.nolib.stub" not in body.group()
+
+
+@pytest.mark.integration
+def test_the_number_of_an_int_subclass_is_read_directly(tmp_path, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python
+
+    program = tmp_path / "int_subclass_index.py"
+    fixture = Path(__file__).resolve().parents[1] / "fixtures/native/int_subclass_index.py"
+    program.write_text(fixture.read_text())
+    reference = subprocess.run([sys.executable, "-S", str(program)], capture_output=True, text=True, timeout=30)
+    assert (reference.returncode, reference.stderr) == (0, "")
+    binary = tmp_path / "int_subclass_index"
+    compile_python(str(program), str(binary), backend="self", ir_scaffold_mode="on", recursive_stdlib=True,
+                   runtime_archive=str(pcc_runtime_archive))
+    native = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+    assert (native.returncode, native.stdout, native.stderr) == (0, reference.stdout, "")

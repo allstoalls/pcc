@@ -10,7 +10,7 @@ from pcc.frontends.prolog.lowering import compile_source
 from pcc.frontends.source_tree import SourceError
 from tests.functional.execution import HOST, UNAVAILABLE, execute
 
-native = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 LIBRARIES = "".join(f":- use_module(library({name})).\n" for name in (
     "lists", "between", "pairs", "dcgs", "iso_ext", "error"))
 

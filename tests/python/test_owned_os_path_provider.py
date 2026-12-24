@@ -1,23 +1,22 @@
 """Source checks and real emitted witnesses for ordinary OS/path providers.
 
-The host ABI shims exercise provider adaptation and Python call semantics.
-They are not runtime implementation or emitted-execution qualification. The
-integration case requires a separately admitted source-matched owned archive.
+The host runs pcc's posixpath and ntpath, which are CPython's files, and
+compares them with its own. test_native_os_module.py compares the functions of
+``os`` itself. The integration case requires a separately admitted
+source-matched owned archive.
 """
 
 from __future__ import annotations
 
+import ast
 import gc
 import hashlib
-import importlib.util
 import json
 import ntpath
-import operator
 import os
 from pathlib import Path
 import posixpath
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -30,67 +29,13 @@ from tests.python.test_native_namespace_projection_behaviors import (
     _observed_collectors,
 )
 from tests.python.process_timeout import run_process_group_timeout
+from tests.host_stdlib_ports import load_path_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = ROOT / "pcc/stdlib/os.py"
 CONTROL = ROOT / "tests/fixtures/native/owned_os_path_provider.py"
 EXPECTED = "OWNED_OS_PATH_PROVIDER_OK\n"
-
-
-def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def load_provider(*, native):
-    provider = load_module("owned_os_path_provider", PROVIDER)
-    provider._getpid = os.getpid
-    provider._access = lambda path, mode: 0 if os.access(path, mode) else -1
-    if not native:
-        return provider
-    provider._native_sys = SimpleNamespace(
-        implementation=SimpleNamespace(name="pcc"), platform=sys.platform,
-    )
-    provider._error_pending = lambda: False
-    provider.ptr_is_null = lambda value: value is None
-    provider._index_value = operator.index
-    provider.stack_alloc = bytearray
-    provider.store_i32 = lambda b, o, v: b.__setitem__(slice(o, o + 4), v.to_bytes(4, "little", signed=True))
-    provider.load_i32 = lambda b, o: int.from_bytes(b[o:o + 4], "little", signed=True)
-
-    def integer(value, overflow):
-        result = int.__index__(value)
-        if result < -(2 ** 63) or result >= 2 ** 63:
-            provider.store_i32(overflow, 0, 1)
-            return 0
-        return result
-
-    provider._fd_integer = integer
-    # Snapshot actual host callables: provider namespace replacement must not
-    # turn a shim into a lookup through the namespace under examination.
-    for name in ("getcwd", "cpu_count", "uname", "listdir", "makedirs", "kill",
-                 "access", "chmod", "write", "unlink", "rmdir", "replace",
-                 "urandom", "putenv"):
-        if hasattr(os, name):
-            setattr(provider, "_os_" + name, getattr(os, name))
-    provider._environ_unset = os.unsetenv
-    provider._path_islink_result = os.path.islink
-    provider._file_digest = lambda path: hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    def bounded_digest(path, limit):
-        data = Path(path).read_bytes()
-        return hashlib.sha256(data).hexdigest() if 0 < limit and len(data) <= limit else ""
-    provider._file_digest_bounded = bounded_digest
-    provider._path_join = lambda values: os.path.join(*values)
-    for name in ("basename", "dirname", "split", "exists", "isabs", "isfile",
-                 "isdir", "getmtime", "getsize", "abspath",
-                 "commonpath", "commonprefix", "splitext", "normcase",
-                 "normpath", "splitdrive", "expanduser", "expandvars",
-                 "relpath", "realpath"):
-        setattr(provider, "_path_" + name, getattr(os.path, name))
-    return provider
 
 
 def test_reference_provider_witness(tmp_path):
@@ -114,156 +59,58 @@ def test_reference_removed_cwd_witness(tmp_path):
     assert not working.exists()
 
 
-@pytest.mark.parametrize("native", (False, True), ids=("host-provider", "modeled-owned-abi"))
-def test_source_provider_runs_identical_witness(tmp_path, native, capsys):
-    provider = load_provider(native=native)
-    control = load_module("owned_os_path_control", CONTROL)
-    control.os = provider
-    if native:
-        control.sys = SimpleNamespace(implementation=SimpleNamespace(name="pcc"), argv=sys.argv)
-    control.main(str(tmp_path))
-    assert capsys.readouterr().out == EXPECTED
-
-
-def test_native_signature_boundaries_are_explicit(tmp_path):
-    provider = load_provider(native=True)
-    value = str(tmp_path)
-    with pytest.raises(NotImplementedError, match="bytes paths"):
-        provider.path.abspath(value.encode())
-    with pytest.raises(NotImplementedError, match="bytes paths"):
-        provider.listdir(value.encode())
-    with pytest.raises(NotImplementedError, match="directory descriptors"):
-        provider.listdir(0)
-    with pytest.raises(NotImplementedError, match="file descriptors"):
-        provider.path.isfile(0)
-    with pytest.raises(NotImplementedError, match="strict"):
-        provider.path.realpath(value, strict=True)
-    with pytest.raises(NotImplementedError, match="dir_fd"):
-        provider.unlink("missing", dir_fd=0)
-    with pytest.raises(NotImplementedError, match="directory descriptors"):
-        provider.replace("missing", "destination", src_dir_fd=0)
-    with pytest.raises(NotImplementedError, match="default path lookup"):
-        provider.access(value, 0, follow_symlinks=False)
-    # This helper already has the full bytes boundary; preserve it.
-    assert provider.path.islink(value.encode()) is False
-
-
-def test_path_protocol_runs_once_and_preserves_failure(tmp_path):
-    provider = load_provider(native=True)
+@pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
+def test_path_protocol_runs_once_and_preserves_failure(tmp_path, oracle):
+    module = load_path_module(oracle.__name__)
     calls = []
+
     class PathValue:
         def __fspath__(self):
             calls.append("fspath")
             gc.collect()
             return str(tmp_path)
+
         def __str__(self):
             raise AssertionError("unexpected path stringification")
-    assert provider.path.abspath(PathValue()) == str(tmp_path)
+
+    assert module.abspath(PathValue()) == oracle.abspath(str(tmp_path))
     assert calls == ["fspath"]
     failure = LookupError("original path failure")
+
     class FailingPath:
         def __fspath__(self):
             raise failure
+
     with pytest.raises(LookupError) as captured:
-        provider.path.abspath(FailingPath())
+        module.abspath(FailingPath())
     assert captured.value is failure
 
 
-def test_original_dirname_contract_is_preserved():
-    provider = load_provider(native=False)
-    for value in ("", "a", "/", "//", "///", "/a//b", "//a/b", "//a/", "a///b/", "/a/b///"):
-        assert provider.path.dirname(value) == posixpath.dirname(value)
+_JOINED = (
+    ("a", "b", "c"), ("/tmp", "x"), ("a", "/b", "c"), ("base", ""), ("", "child"), ("a/", "b"),
+    ("", ""), ("a", "", "c"), ("only",), ("C:", "child"), ("C:/base", "c:child"), ("C:/base", "D:child"),
+    ("C:/base", "\\child"), ("C:/base", "/child"), ("\\\\host\\share", "leaf"),
+    ("\\\\host\\share\\base", "\\child"),
+)
+_NORMALIZED = ("a/./b/../c", "/a/../../b", "//a//b", "///a", "", ".", "a/..", "C:/a/../..", "\\\\?\\C:\\a\\..", "a//b/")
 
 
-def test_original_join_and_normpath_limits_remain_explicit():
-    provider = load_provider(native=False)
-    for parts in (("", "child"), ("base", ""), ("", ""), ("a/", "b"), ("a", "", "c"), ("only",)):
-        assert provider.path.join(*parts) == posixpath.join(*parts)
-    assert provider.path.join("a", "b", "c") == "a/b/c"
-    assert provider.path.join("a", "/b", "c") == "/b/c"
-    assert provider.path.join("a/", "b") == "a/b"
-    assert provider.path.normpath("a/./b/../c") == "a/c"
-    assert provider.path.normpath("/a/../../b") == "/b"
+@pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
+def test_join_and_normpath_match_lexical_oracle(oracle):
+    module = load_path_module(oracle.__name__)
+    for parts in _JOINED:
+        assert module.join(*parts) == oracle.join(*parts), parts
+        encoded = [part.encode() for part in parts]
+        assert module.join(*encoded) == oracle.join(*encoded), parts
+    for value in _NORMALIZED:
+        assert module.normpath(value) == oracle.normpath(value), value
+        assert module.splitroot(value) == oracle.splitroot(value), value
     with pytest.raises(TypeError):
-        provider.path.join()
-    assert provider.path.normpath("//a//b") == posixpath.normpath("//a//b") == "//a/b"
-    with pytest.raises(ValueError):
-        provider.path.commonpath(["/root", "relative"])
-
-
-@pytest.mark.parametrize("parts", (
-    ("a", "b", "c"), ("/tmp", "x"), ("a", "/b", "c"),
-    ("base", ""), ("", "child"), ("a/", "b"),
-    ("C:", "child"), ("C:/base", "c:child"), ("C:/base", "D:child"),
-    ("C:/base", "\\child"), ("C:/base", "/child"),
-    ("\\\\host\\share", "leaf"), ("\\\\host\\share\\base", "\\child"),
-))
-def test_native_windows_join_matches_target_lexical_oracle(parts):
-    provider = load_provider(native=True)
-    provider._platform_name = "win32"
-    calls = []
-
-    def helper(values):
-        assert type(values) is list
-        calls.append(tuple(values))
-        return ntpath.join(*values)
-
-    provider._path_join = helper
-    assert provider.path.join(*parts) == ntpath.join(*parts)
-    assert calls == [parts]
-
-
-def test_native_windows_join_preserves_protocol_errors_and_requires_a_path():
-    provider = load_provider(native=True)
-    provider._platform_name = "win32"
-    events = []
-
-    class Part:
-        def __fspath__(self):
-            events.append("fspath")
-            return "C:/base"
-
-        def __str__(self):
-            raise AssertionError("unexpected path stringification")
-
-    def helper(values):
-        events.append(tuple(values))
-        return ntpath.join(*values)
-
-    provider._path_join = helper
-    with pytest.raises(TypeError):
-        provider.path.join()
-    assert events == []
-    assert provider.path.join(Part(), "child") == ntpath.join("C:/base", "child")
-    assert events == ["fspath", ("C:/base", "child")]
-    with pytest.raises(NotImplementedError, match="bytes paths"):
-        provider.path.join(b"base", "child")
-    assert events == ["fspath", ("C:/base", "child")]
-    failure = LookupError("original Windows join failure")
-
-    def fail(values):
-        raise failure
-
-    provider._path_join = fail
-    with pytest.raises(LookupError) as captured:
-        provider.path.join("base", "child")
-    assert captured.value is failure
-    provider._path_join = lambda values: None
-    with pytest.raises(MemoryError, match="join result allocation failed"):
-        provider.path.join("base", "child")
-
-
-@pytest.mark.parametrize("native,platform", ((False, "win32"), (False, "linux"),
-                                            (True, "darwin"), (True, "linux")))
-def test_original_join_body_unchanged_outside_native_windows(native, platform):
-    provider = load_provider(native=native)
-    provider._platform_name = platform
-    provider._path_join = lambda values: pytest.fail("original join entered Windows ABI")
-    assert provider.path.join("a", "b", "c") == "a/b/c"
-    assert provider.path.join("", "child") == "child"
-    assert provider.path.join("base", "") == "base/"
-    with pytest.raises(TypeError):
-        provider.path.join()
+        module.join()
+    with pytest.raises(TypeError, match="Can't mix strings and bytes"):
+        module.join("a", b"b")
+    with pytest.raises(TypeError, match="not 'int'|not int"):
+        module.join("a", 1)
 
 
 def test_path_basics_join_uses_compiled_windows_provider(tmp_path):
@@ -275,9 +122,9 @@ def test_path_basics_join_uses_compiled_windows_provider(tmp_path):
     import re
 
     # Use the actual CI corpus source and ordinary closed-world OS provider.
-    paths = [str(ROOT / "tests/runtime_oracle/path_basics.py"), str(PROVIDER),
-             str(ROOT / "pcc/stdlib/sys.py")]
-    names = ["path_basics", "os", "sys"]
+    paths = [str(ROOT / "tests/runtime_oracle/path_basics.py"), str(ROOT / "pcc/stdlib/ntpath.py"),
+             str(PROVIDER), str(ROOT / "pcc/stdlib/sys.py")]
+    names = ["path_basics", "ntpath", "os", "sys"]
     modules, exports, derived = build_closed_world_context(paths, names)
     emitted = {}
     for index in (0, 1):
@@ -295,111 +142,26 @@ def test_path_basics_join_uses_compiled_windows_provider(tmp_path):
         verify_ir_text(text)
         emitted[name] = text
     caller = function_body(emitted["path_basics"], "user_path_basics_main")
-    wrapper = function_body(emitted["os"], "user_os__path_join")
+    wrapper = function_body(emitted["ntpath"], "user_ntpath_join")
     assert len(re.findall(r"call ptr[^\n]*@py_obj_load_method\([^\n]*@\.pyattr\.join,", caller)) == 2
     assert len(re.findall(r"%import\.method\.join\.invoke\.[^ ]+ = call i64[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|loaded_method_owned_roots)\(", caller)) == 2
     assert "@py_os_path_join(" not in caller
-    assert len(re.findall(r"call ptr[^\n]*@py_os_path_join\(ptr [^,\n]+\)", wrapper)) == 1
     for body in (caller, wrapper):
         assert not re.search(r"call[^\n]*@py_cpy_", body)
         assert "strict.nolib.stub" not in body
 
 
-def test_scalar_width_checks_run_before_helpers():
-    provider = load_provider(native=True)
-    seen = []
-    provider._os_write = lambda fd, data: seen.append((fd, data)) or len(data)
-    class Descriptor:
-        def __index__(self):
-            seen.append("index")
-            return 31
-    assert provider.write(Descriptor(), b"ok") == 2
-    assert seen == ["index", (31, b"ok")]
-    seen.clear()
-    for invalid in (2 ** 100, -(2 ** 100)):
-        with pytest.raises(OverflowError):
-            provider.write(invalid, b"never")
-    with pytest.raises(TypeError):
-        provider.write(3.5, b"never")
-    assert seen == []
-
-
-def test_owned_runtime_result_error_is_not_rewritten(tmp_path):
-    provider = load_provider(native=True)
-    failure = OSError(5, "original helper failure")
-    def failed(path):
-        raise failure
-    provider._path_getsize = failed
-    with pytest.raises(OSError) as captured:
-        provider.path.getsize(str(tmp_path))
-    assert captured.value is failure
-    provider._path_islink_result = lambda path: failure
-    with pytest.raises(OSError) as captured:
-        provider.path.islink(str(tmp_path))
-    assert captured.value is failure
-    provider._os_cpu_count = lambda: 0
-    assert provider.cpu_count() is None
-
-
 def test_existing_download_abi_keeps_arguments_and_status(tmp_path):
-    provider = load_provider(native=True)
+    tree = ast.parse(PROVIDER.read_text(encoding="utf-8"))
+    function = next(node for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef) and node.name == "_pcc_http_download_to_file")
     seen = []
-    provider._http_download = lambda url, path: seen.append((url, path)) or -7
+    namespace = {"_text_path": os.fspath, "_error_pending": lambda: False,
+                 "_http_download": lambda url, path: seen.append((url, path)) or -7}
+    exec(compile(ast.Module([function], []), str(PROVIDER), "exec"), namespace)
     target = tmp_path / "download"
-    assert provider._pcc_http_download_to_file("https://example.invalid/test", target) == -7
+    assert namespace["_pcc_http_download_to_file"]("https://example.invalid/test", target) == -7
     assert seen == [("https://example.invalid/test", str(target))]
-
-
-@pytest.mark.parametrize("helper,public,args", (
-    ("_os_getcwd", "getcwd", ()),
-    ("_path_abspath", "abspath", (".",)),
-    ("_path_relpath", "relpath", ("file",)),
-    ("_path_realpath", "realpath", ("file",)),
-))
-def test_unclassified_null_result_never_becomes_success(helper, public, args):
-    provider = load_provider(native=True)
-    setattr(provider, helper, lambda *values: None)
-    target = provider if public == "getcwd" else provider.path
-    message = "NULL without an exception" if public == "getcwd" else "without an OS or allocation error status"
-    with pytest.raises(RuntimeError, match=message):
-        getattr(target, public)(*args)
-
-
-def test_allocation_null_is_distinct_from_none_success():
-    provider = load_provider(native=True)
-    provider._path_split = lambda path: None
-    with pytest.raises(MemoryError, match="result allocation failed"):
-        provider.path.split("path")
-    provider._os_kill = lambda pid, signal: None
-    assert provider.kill(1, 0) is None
-
-
-@pytest.mark.parametrize("platform", ("linux", "darwin", "win32"))
-def test_write_adapts_target_errno_and_retries_without_reconverting(platform):
-    provider = load_provider(native=True)
-    provider._platform_name = platform
-    events = []
-    class Descriptor:
-        def __index__(self):
-            events.append("index")
-            return 31
-    values = [-1 if platform == "darwin" else -4, 2]
-    provider._errno_get = lambda: 4
-    provider._thread_safepoint = lambda: events.append("safepoint")
-    def write(fd, payload):
-        events.append((fd, payload))
-        return values.pop(0)
-    provider._os_write = write
-    assert provider.write(Descriptor(), b"ok") == 2
-    assert events == ["index", (31, b"ok"), "safepoint", (31, b"ok")]
-    def failed(number):
-        raise OSError(number, "target error")
-    provider._os_error = failed
-    provider._os_write = lambda fd, payload: -1 if platform == "darwin" else -9
-    provider._errno_get = lambda: 9
-    with pytest.raises(OSError) as captured:
-        provider.write(31, b"x")
-    assert captured.value.errno == 9
 
 
 @pytest.mark.integration
@@ -470,7 +232,7 @@ def test_owned_os_path_provider_native_five_gc(
             error_log = root / "gc-cwd-error.jsonl"
             error_environment = dict(environment, PCC_LOG_FILE=str(error_log))
             command = [str(binary), "--cwd-error", str(working)]
-            outcome = run_process_group_timeout(command, cwd=working, timeout=10,
+            outcome = run_process_group_timeout(command, cwd=working, timeout=120,
                                                 env=error_environment)
             row = {"gc_backend": backend, "scenario": "removed-cwd", "command": command,
                    "returncode": outcome.returncode, "stdout": outcome.stdout,

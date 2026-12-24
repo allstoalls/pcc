@@ -24,10 +24,12 @@ code that ``re._compiler`` hands to :func:`compile`.
 from __future__ import annotations
 
 import sys
+from _pcc_type_alias import GenericAlias
 from operator import index as _index
-from types import GenericAlias, MappingProxyType
 
 from pcc.extern import c_int64, c_obj, extern
+
+_mappingproxy = type(type.__dict__)
 
 MAGIC = 20230612
 CODESIZE = 4
@@ -188,7 +190,7 @@ class Pattern:
     @property
     def groupindex(self):
         """A dictionary mapping group names to group numbers."""
-        return MappingProxyType(self._groupindex)
+        return _mappingproxy(self._groupindex)
 
     def prefixmatch(self, string, pos=0, endpos=sys.maxsize):
         """Matches zero or more characters at the beginning of the string."""

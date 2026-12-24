@@ -87,7 +87,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
@@ -621,11 +621,11 @@ def py_abc_metaclass_fill(metaclass) -> int:
         name = _member_name(member)
         function = null()
         if member == _REGISTER:
-            function = py_func_new_bound(_register_entry, captures, name, null())
+            function = py_func_new_named(_register_entry, captures, name)
         elif member == _INSTANCE_CHECK:
-            function = py_func_new_bound(_instance_check_entry, captures, name, null())
+            function = py_func_new_named(_instance_check_entry, captures, name)
         else:
-            function = py_func_new_bound(_subclass_check_entry, captures, name, null())
+            function = py_func_new_named(_subclass_check_entry, captures, name)
         py_decref(captures)
         if ptr_is_null(function) != 0:
             return -1

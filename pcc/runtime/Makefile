@@ -86,7 +86,7 @@ PY_MODULES += py_tempfile py_os_mkdir py_os_walk py_file_layers
 PY_MODULES += py_recursion_runtime py_signal_runtime
 PY_MODULES += py_binary_repeat_runtime
 PY_MODULES += py_bytes_members py_number_members py_memoryview_runtime
-PY_MODULES += py_abc_runtime py_match_runtime
+PY_MODULES += py_abc_runtime py_match_runtime py_builtin_docs
 PY_MODULES += py_class_members py_class_create py_class_special py_class_builtin_types
 PY_MODULES += py_sre_runtime
 PY_MODULES += py_virtual_thread_runtime freestanding_runtime_debug py_capi_core_runtime py_capi_memory_runtime py_capi_stdio_runtime py_capi_numeric_runtime py_capi_collections_runtime py_capi_exc_runtime py_capi_dict_runtime py_capi_object_runtime py_capi_type_runtime py_capi_unicode_runtime py_capi_capsule_runtime py_capi_set_runtime py_capi_misc_runtime py_capi_cfunction_runtime py_capi_object_call_runtime py_capi_method_bridge_runtime py_capi_method_entry py_capi_method_call_runtime py_capi_object_attr_runtime py_capi_number_runtime py_capi_sequence_runtime py_capi_mapping_runtime py_capi_import_runtime py_capi_unicode_search_runtime py_capi_unicode_ctype_runtime py_capi_unicode_writer_runtime py_capi_buffer_runtime py_capi_module_runtime py_capi_cext_runtime py_capi_module_state_runtime py_capi_private_runtime py_capi_slice_runtime py_capi_seqiter_runtime py_capi_contextvar_runtime py_capi_call_runtime py_capi_arg_runtime py_capi_str_conv_runtime py_capi_buildvalue_runtime py_capi_type_descriptor_runtime py_capi_visit_runtime
@@ -277,8 +277,9 @@ $(OBJDIR_PY)/freestanding_thread_kernel_pthread.o: $(PYDIR)/freestanding_thread_
 	mv $(OBJDIR_PY)/freestanding_thread_kernel_pthread.opt.ll $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PCC_IR_TO_OBJ) $(OBJDIR_PY)/freestanding_thread_kernel_pthread.ll $@ --target=$(PCC_RUNTIME_TARGET) --provenance $@.provenance.json --source $< --runtime-root $(CURDIR) --member $(@F) $(PCC_RUNTIME_CONFIG_ARGS)
 
-# The process entries run before the runtime is initialized.
-$(OBJDIR_PY)/freestanding_process_main.o $(OBJDIR_PY)/freestanding_darwin_main.o: $(OBJDIR_PY)/%.o: $(PYDIR)/%.py | $(OBJDIR_PY)
+# The process entries run before the runtime is initialized, and a new process
+# runs the POSIX call modules between fork and exec.
+$(OBJDIR_PY)/freestanding_process_main.o $(OBJDIR_PY)/freestanding_darwin_main.o $(OBJDIR_PY)/freestanding_posix_process.o $(OBJDIR_PY)/freestanding_darwin_posix.o $(OBJDIR_PY)/freestanding_linux_posix.o: $(OBJDIR_PY)/%.o: $(PYDIR)/%.py | $(OBJDIR_PY)
 	PYTHONPATH=$(PCC_REPO_ROOT) PCC_HOST_PYTHON=$(PYTHON) PCC_IMPLICIT_THREAD_SAFEPOINTS=0 $(PCC) --python-library --target=$(PCC_RUNTIME_TARGET) --emit-llvm=$(OBJDIR_PY)/$*.ll $<
 	PYTHONPATH=$(PCC_REPO_ROOT) $(PYTHON) -m pcc.ir.optimization.driver "$(PCC_RUNTIME_IR_PASSES)" $(OBJDIR_PY)/$*.ll $(OBJDIR_PY)/$*.opt.ll
 	mv $(OBJDIR_PY)/$*.opt.ll $(OBJDIR_PY)/$*.ll

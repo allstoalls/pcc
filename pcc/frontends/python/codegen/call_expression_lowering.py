@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import module_bound_names, star_import_modules
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_global_slot,
     live_import_name_slot,
@@ -805,11 +806,19 @@ class CallExpressionLoweringMixin:
             self.builder.branch(continue_bb)
             self.builder.position_at_end(continue_bb)
 
+        bound_names = None
         for class_name, info in self.class_lowering.classes.items():
             if "." in class_name:
                 # The class of a base written ``module.Class``; the module
                 # binds no name to it.
                 continue
+            if info.owning_module is not None and info.owning_module != self.ast_module.name:
+                # Another module's class. Without an import of its name, the
+                # module only uses it, as in ``value = module.Class()``.
+                if bound_names is None:
+                    bound_names = module_bound_names(self.ast_module.body)
+                if class_name not in bound_names and not self._star_import_may_bind(class_name):
+                    continue
             if class_name.startswith("__pcc_"):
                 # The compiler's own (rebound_definitions).
                 continue
@@ -841,6 +850,15 @@ class CallExpressionLoweringMixin:
             globals_dict,
             name=self._fresh("globals.result.retain"),
         )
+
+    def _star_import_may_bind(self, name: str) -> bool:
+        exports = self._native_module_exports or {}
+        for module_name in star_import_modules(self.ast_module.body):
+            # A relative import has no name here; a module outside the program
+            # has no class.
+            if not module_name or name in exports.get(module_name, {}):
+                return True
+        return False
 
     def _function_arg_ir_type_or_none(self, fn, index: int, ir_arg):
         try:
@@ -1451,7 +1469,8 @@ class CallExpressionLoweringMixin:
         # print() has a bespoke kwarg parser (sep=, end=) handled inline.
         if name == "print":
             self._emit_print_call(expr)
-            return ir.Constant(_I1, 0)
+            # A lambda's body has no inferred types: its value is the object.
+            return ir.Constant(_I1, 0) if isinstance(expr.ty, NoneType) else self._emit_none_literal()
         # A consumer's result slot belongs to the call as it was written.
         written = expr
         if name == "__import__" and expr.kwargs:

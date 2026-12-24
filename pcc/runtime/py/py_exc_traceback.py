@@ -80,6 +80,7 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_get = extern("py_tls_exc_get", (), c_ptr)
@@ -1056,6 +1057,11 @@ def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
     _tb_adopt(candidate)
     if ptr_is_null(load_ptr(candidate, 0)):
         return _tb_error(cstr("class cache allocation failed"))
+    module = py_str_new(cstr("builtins"), 8)
+    if ptr_is_null(module) != 0 or py_class_setattr_raw(load_ptr(candidate, 0), cstr("__module__"), module) != 0:
+        py_decref(module)
+        return _tb_error(cstr("class cache allocation failed"))
+    py_decref(module)
     if pcc_mutex_lock(mutex) != 0:
         _tb_discard_class(candidate)
         return _tb_error(cstr("class cache publication lock failed"))
@@ -1072,6 +1078,23 @@ def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
     else:
         py_cleanup_one_root_preserving_exception(candidate)
     return 0
+
+
+@c_abi_export("py_traceback_object_type")
+def py_traceback_object_type(frame: int):
+    """types.TracebackType, or types.FrameType with ``frame``, NEW."""
+    slots = stack_alloc(_TB_SLOT_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _TB_SLOT_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
+    found = ptr_add(slots, _TB_CLASS * C_POINTER_SIZE)
+    candidate = ptr_add(slots, _TB_VALUE * C_POINTER_SIZE)
+    if frame != 0:
+        _tb_cache_class(global_addr("py_frame_class_cache"), global_addr("pcc_frame_cache_registered"), cstr("frame"), found, candidate)
+    else:
+        _tb_cache_class(global_addr("py_traceback_class_cache"), global_addr("pcc_traceback_cache_registered"), cstr("traceback"), found, candidate)
+    py_cleanup_one_root_preserving_exception(candidate)
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(found)
 
 
 def _tb_discard_class(candidate) -> None:

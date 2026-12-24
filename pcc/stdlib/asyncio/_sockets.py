@@ -157,6 +157,9 @@ def numeric_address(host):
     """(family, packed address) of a numeric host, or (0, None)."""
     if isinstance(host, bytes):
         host = host.decode('ascii')
+    if '\0' in host:
+        # inet_pton's check: the name would end there.
+        raise ValueError('embedded null character')
     packed = _ipv4_bytes(host)
     if packed is not None:
         return AF_INET, packed
@@ -198,6 +201,10 @@ def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     """
     if isinstance(host, bytes):
         host = host.decode('ascii')
+    if host is not None and '\0' in host:
+        raise ValueError('getaddrinfo() host must not contain null characters')
+    if isinstance(port, str) and '\0' in port or isinstance(port, bytes) and b'\0' in port:
+        raise ValueError('getaddrinfo() port must not contain null characters')
     if port is None or port == '' or port == b'':
         port = 0
     elif isinstance(port, (str, bytes)):
@@ -247,6 +254,8 @@ def _encode(family, address):
     port = address[1]
     if not 0 <= port <= 65535:
         raise OverflowError('bind(): port must be 0-65535.')
+    if (b'\0' if isinstance(host, bytes) else '\0') in host:
+        raise TypeError('host name must not contain null character')
     if host == '':
         host = '0.0.0.0' if family == AF_INET else '::'
     found, packed = numeric_address(host)

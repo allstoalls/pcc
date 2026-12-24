@@ -243,6 +243,8 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
         docstring = flat[0].expr.value
     if L.names_package_path and os.path.basename(filename) == "__init__.py":
         flat = _with_package_path_binding(flat, filename, docstring is not None)
+    if L.adds_to_docstring:
+        flat = _with_docstring_binding(flat, filename, docstring)
     if L.lazy_imports.names:
         flat = list(lower_lazy_imports(flat, L.lazy_imports, _lift_function))
     module = pa.Module(
@@ -272,6 +274,16 @@ def _defaults_move_freely(args) -> bool:
         ):
             return False
     return True
+
+
+def _with_docstring_binding(flat: list, filename: str, docstring: Optional[str]) -> list:
+    """Give ``__doc__`` its first value as a variable of a module that adds
+    to it: ``__doc__ += text`` (pdb)."""
+    span = pa.SourceSpan(filename, 1, 1, 1, 1)
+    value = pa.NoneLit(span, pa.NoneType("None")) if docstring is None else flat[0].expr
+    binding = pa.Assign(span, (pa.Name(span, _DYN, "__doc__"),), value, None, True)
+    index = 0 if docstring is None else 1
+    return flat[:index] + [binding] + flat[index:]
 
 
 def _with_package_path_binding(
@@ -328,6 +340,8 @@ class _Lifter:
         self.pcc_names: set[str] = set()
         # Whether the module names ``__path__`` (_with_package_path_binding).
         self.names_package_path = False
+        # Whether module-level code runs ``__doc__ += ...``.
+        self.adds_to_docstring = False
         self.typing_aliases: set[str] = set()
         # ``(is_class, bindings)`` of the scopes around the code being
         # lifted, innermost last. Annotations resolve machine-lane markers
@@ -608,6 +622,8 @@ class _Lifter:
         return [self.lift_expr(target)]
 
     def _s_AugAssign(self, s: pp._AugAssign) -> pa.AugAssign:
+        if self.function_depth == 0 and isinstance(s.target, pp._Name) and s.target.ident == "__doc__":
+            self.adds_to_docstring = True
         return pa.AugAssign(
             self._span(s.line),
             self.lift_expr(s.target),
@@ -2125,7 +2141,7 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
     return finish_lifted_module(lifted)
 
 
-def finish_lifted_module(lifted: pa.Module, star_names=()) -> pa.Module:
+def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
     ``with vt.scope()`` waits through a method call that can park, and so does
@@ -2137,7 +2153,8 @@ def finish_lifted_module(lifted: pa.Module, star_names=()) -> pa.Module:
     builtin named as a value (``f = len``) gets its Python wrapper before
     inference (freestanding and runtime-port modules have none). Every path
     that lifts a module for compilation must finish it here. ``star_names``
-    are the names that its star imports can bind.
+    are the names that its star imports can bind, ``replaced_names`` those of
+    its definitions that other modules assign.
     """
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_vthread_loops(lifted)
@@ -2146,7 +2163,7 @@ def finish_lifted_module(lifted: pa.Module, star_names=()) -> pa.Module:
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)
-    lifted = lower_rebound_definitions(lifted, star_names)
+    lifted = lower_rebound_definitions(lifted, star_names, replaced_names)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))
     started = profile_begin(None)

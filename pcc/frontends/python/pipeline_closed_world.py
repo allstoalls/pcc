@@ -10,6 +10,7 @@ import json
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.driver import paths as _pipeline_paths
+from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 
@@ -477,6 +478,109 @@ def _closed_world_reexport_round_changed(changes) -> bool:
     return False
 
 
+def _closed_world_replaced_imports(src_path, module_name, body) -> dict:
+    """The names of a module's top-level from-imports that an import inside a
+    block of the module binds to something else: after ``from _slow import f``
+    a ``try: from _fast import f`` decides what ``f`` is only when it runs."""
+    from pcc.frontends.python.py_ast import For, If, ImportFrom, Try, While, With
+
+    blocks = (For, If, Try, While, With)
+    first = {}
+    pending = []
+    for stmt in body:
+        if _closed_world_is_node(stmt, ImportFrom):
+            source = _resolve_ast_import_from_module(src_path, module_name, stmt)
+            for name, alias in _py_ast_field_value(stmt, "names", ()):
+                first[alias or name] = (source, name)
+        elif _closed_world_is_node(stmt, blocks):
+            pending.append(stmt)
+    replaced = {}
+    while pending:
+        node = pending.pop()
+        if _closed_world_is_node(node, ImportFrom):
+            source = _resolve_ast_import_from_module(src_path, module_name, node)
+            for name, alias in _py_ast_field_value(node, "names", ()):
+                local = alias or name
+                if local in first and first[local] != (source, name):
+                    replaced[local] = True
+        elif _closed_world_is_node(node, blocks):
+            for field in ("body", "else_body", "finally_body"):
+                pending.extend(_py_ast_field_value(node, field, ()) or ())
+            for handler in _py_ast_field_value(node, "handlers", ()) or ():
+                pending.extend(_py_ast_field_value(handler, "body", ()))
+    return replaced
+def _platform_star_branches(stmt):
+    """The star imports of each branch of ``if sys.platform ...`` and its
+    ``elif`` and ``else``, those of the branch that runs on the platform of
+    the program, None when that is unknown; ``(None, None)`` for another
+    statement."""
+    from pcc.frontends.python.py_ast import Attr as _Attr
+    from pcc.frontends.python.py_ast import Compare as _Compare
+    from pcc.frontends.python.py_ast import If as _If
+    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
+    from pcc.frontends.python.py_ast import StrLit as _StrLit
+    from pcc.frontends.python.provider_platform import provider_platform
+
+    branches = []
+    running = None
+    decided = False
+    while True:
+        if not isinstance(stmt, _If) or not isinstance(stmt.cond, _Compare):
+            return None, None
+        tested = stmt.cond.lhs
+        if (not isinstance(tested, _Attr) or tested.name != "platform"
+                or _py_ast_field_value(tested.obj, "ident", "") not in ("sys", "_sys")):
+            return None, None
+        named = stmt.cond.rhs.value if isinstance(stmt.cond.rhs, _StrLit) else None
+        taken = None
+        if named is not None and stmt.cond.op in ("==", "!="):
+            taken = (named == provider_platform()) == (stmt.cond.op == "==")
+        blocks = [stmt.body]
+        following = stmt.else_body
+        nested = len(following) == 1 and isinstance(following[0], _If)
+        if not nested:
+            blocks.append(following)
+        for block in blocks:
+            branches.append([child for child in block if isinstance(child, _ImportFrom)
+                             and any(name == "*" for name, _alias in _py_ast_field_value(child, "names", ()))])
+        if not decided:
+            if taken:
+                running = len(branches) - len(blocks)
+            elif taken is False and not nested:
+                running = len(branches) - 1
+            decided = taken is not False
+        if not nested:
+            return branches, None if running is None else branches[running]
+        stmt = following[0]
+
+
+def _closed_world_exporting_imports(ast_mod, mod_name, src_path, known_modules):
+    """The from-imports of a module body whose names the module exports.
+
+    A module can have one star import for each platform. When it is unknown
+    which branch runs and the program has the modules of several, the names
+    stay run-time lookups.
+    """
+    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
+
+    found = []
+    for stmt in _py_ast_field_value(ast_mod, "body", ()):
+        if isinstance(stmt, _ImportFrom):
+            found.append(stmt)
+            continue
+        branches, running = _platform_star_branches(stmt)
+        if running is not None:
+            found.extend(running)
+        if running is not None or not branches or not all(branches):
+            continue
+        linked = [branch for branch in branches
+                  if any(_resolve_ast_import_from_module(src_path, mod_name, child) in known_modules
+                         for child in branch)]
+        if len(linked) == 1:
+            found.extend(linked[0])
+    return found
+
+
 def _merge_closed_world_reexports(
     parsed_modules, module_names, src_paths, native_exports
 ):
@@ -488,8 +592,6 @@ def _merge_closed_world_reexports(
     export and fall back to ``py_cpy_import`` even though both sides are compiled
     in the same native invocation.
     """
-    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
-
     module_set = set(module_names)
     module_to_ast = {
         mod_name: ast_mod for mod_name, ast_mod in zip(module_names, parsed_modules)
@@ -498,6 +600,7 @@ def _merge_closed_world_reexports(
         mod_name: src_path for mod_name, src_path in zip(module_names, src_paths)
     }
 
+    replaced_names = {}
     changed = True
     while changed:
         round_changes = {}
@@ -507,9 +610,10 @@ def _merge_closed_world_reexports(
             if ast_mod is None:
                 continue
             exports = native_exports.setdefault(mod_name, {})
-            for stmt in _py_ast_field_value(ast_mod, "body", ()):
-                if not isinstance(stmt, _ImportFrom):
-                    continue
+            if mod_name not in replaced_names:
+                replaced_names[mod_name] = _closed_world_replaced_imports(
+                    src_path, mod_name, _py_ast_field_value(ast_mod, "body", ()))
+            for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
                 src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
                 if not src_mod:
                     continue
@@ -534,6 +638,8 @@ def _merge_closed_world_reexports(
                             exports[export_name] = info
                         continue
                     local_name = as_name or attr_name
+                    if local_name in replaced_names[mod_name]:
+                        continue
                     src_exports = native_exports.get(src_mod)
                     if src_exports and attr_name in src_exports:
                         previous = exports.get(local_name)
@@ -553,16 +659,13 @@ def _merge_closed_world_reexports(
 def _closed_world_reexport_edges(
     parsed_modules, module_names, src_paths, all_module_names
 ):
-    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
-
     module_set = set(all_module_names)
     edges = []
     for mod_name, ast_mod, src_path in zip(module_names, parsed_modules, src_paths):
         if ast_mod is None:
             continue
-        for stmt in _py_ast_field_value(ast_mod, "body", ()):
-            if not isinstance(stmt, _ImportFrom):
-                continue
+        replaced = _closed_world_replaced_imports(src_path, mod_name, _py_ast_field_value(ast_mod, "body", ()))
+        for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
             src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
             if not src_mod:
                 continue
@@ -572,7 +675,7 @@ def _closed_world_reexport_edges(
                     continue
                 local_name = as_name or attr_name
                 full_submodule = f"{src_mod}.{attr_name}"
-                if full_submodule in module_set:
+                if full_submodule in module_set or local_name in replaced:
                     continue
                 edges.append((mod_name, src_mod, attr_name, local_name, False))
     return edges
@@ -972,19 +1075,37 @@ def _closed_world_boxed_int_functions(native_exports, module_name: str):
     return out
 
 
+def _closed_world_object_globals(native_exports, module_name: str):
+    """The globals of a module that its importers read as objects.
+
+    The export table is made before type inference and can miss a scalar that
+    inference finds (``N = 1 if posix else 2``). The defining module has to
+    store what the others load.
+    """
+    out = {}
+    for export_name, info in native_exports.get(module_name, {}).items():
+        if not isinstance(info, dict) or info.get("kind") != "module_global":
+            continue
+        value_ty = info.get("value_ty")
+        if info.get("owning_module", module_name) == module_name and value_ty and value_ty[0] == "dyn":
+            out[export_name] = True
+    return out
+
+
 def _write_reexport_edges_wire(path: str, edges, module_dependencies=(),
-                               scalar_global_writes=None) -> None:
+                               global_writes=None) -> None:
     payload = {
         "schema": "pcc.frontends.python.reexport_edges.v1",
         "edges": _native_export_to_wire(edges),
         "module_dependencies": _native_export_to_wire(module_dependencies),
     }
-    if scalar_global_writes:
+    if global_writes:
         # A shard sees only its own modules; the coordinator joins every
         # shard's writes with the providers' globals.
-        payload["scalar_global_writes"] = {
-            "writes": [[path_name, name] for path_name, name in scalar_global_writes.get("writes", ())],
-            "assignable": dict(scalar_global_writes.get("assignable", {})),
+        payload["global_writes"] = {
+            "writes": [[path_name, name] for path_name, name in global_writes.get("writes", ())],
+            "assignable": dict(global_writes.get("assignable", {})),
+            "definitions": dict(global_writes.get("definitions", {})),
         }
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(payload))
@@ -1054,7 +1175,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
     binds its alias; a parameter or local of the same name may make a path
     that names no module write, which only keeps a global in object storage.
     The path is the module an import binds; the caller keeps the ones it
-    compiles.
+    compiles. An assignment to any object but ``self`` has the empty path.
     """
     from pcc.frontends.python.py_parse import _Assign as _PPAssign
     from pcc.frontends.python.py_parse import _Attr as _PPAttr
@@ -1134,6 +1255,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
                 if text.isidentifier():
                     setattr_writes.append((call.args[0], text))
     writes: list = []
+    object_writes: dict = {}
     changes_class = False
     while targets:
         target = targets.pop()
@@ -1148,22 +1270,44 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             path = _closed_world_raw_dotted_path(target.obj, aliases)
             if path is not None:
                 writes.append((path, target.name))
+            elif type(target.obj) is not _PPName or target.obj.ident != "self":
+                object_writes[target.name] = True
     for receiver, name in setattr_writes:
         if name == "__class__":
             changes_class = True
         path = _closed_world_raw_dotted_path(receiver, aliases)
         if path is not None:
             writes.append((path, name))
+        else:
+            object_writes[name] = True
+    for name in object_writes:
+        writes.append(("", name))
     return writes, changes_class
 
 
-def _closed_world_assignable_scalar_globals(native_exports, annotated_globals,
-                                            boxed_modules) -> dict:
-    """``{module: [name, ...]}``: unannotated bool and float globals.
+def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:
+    """Record on each class export its methods that an assignment anywhere in
+    the program may replace on the class or hide on an instance:
+    ``parser.optionxform = str``. The receiver's class is not known here."""
+    names = {name for path, name in attribute_writes if path not in native_exports}
+    if not names:
+        return
+    for exports in native_exports.values():
+        for info in exports.values():
+            if isinstance(info, dict) and info.get("kind") == "class":
+                info[ASSIGNED_METHODS] = tuple([
+                    method["name"] for method in info.get("methods", ()) if method["name"] in names
+                ])
 
-    Such a global has an unboxed slot that no other value can replace. Only
-    modules with boxed Python ints count; annotated globals keep their
-    declared storage.
+
+def _closed_world_assignable_globals(native_exports, annotated_globals, boxed_modules,
+                                     raw_pointer_modules) -> dict:
+    """``{module: [name, ...]}``: the variables another module can assign.
+
+    They are kept as objects then, whatever type their module gives them.
+    Only modules with boxed Python ints count. In a module that can hold raw
+    pointers (``raw_pointer_modules``) an annotation fixes the storage, and
+    the others need a value that is known to be no pointer.
     """
     from pcc.frontends.python.export_meta import decode_type
     from pcc.frontends.python.py_ast import BoolType as _BoolType
@@ -1173,41 +1317,48 @@ def _closed_world_assignable_scalar_globals(native_exports, annotated_globals,
     for module_name, exports in native_exports.items():
         if module_name not in boxed_modules or not isinstance(exports, dict):
             continue
+        raw = module_name in raw_pointer_modules
         annotated = annotated_globals.get(module_name, ())
         names = []
         for name, info in exports.items():
-            if name in annotated or not isinstance(info, dict):
-                continue
-            if info.get("kind") not in ("constant", "module_global"):
+            if not isinstance(info, dict) or info.get("kind") not in ("constant", "module_global"):
                 continue
             if info.get("owning_module", module_name) != module_name:
                 continue
-            if info.get("export_name", name) != name or "value_ty" not in info:
+            if info.get("export_name", name) != name:
                 continue
-            if isinstance(decode_type(info["value_ty"]), (_BoolType, _FloatType)):
-                names.append(name)
+            if raw and name in annotated:
+                continue
+            if raw and info.get("storage_owner") != "managed" and not (
+                    "value_ty" in info
+                    and isinstance(decode_type(info["value_ty"]), (_BoolType, _FloatType))):
+                continue
+            names.append(name)
         if names:
             out[module_name] = names
     return out
 
 
-def _closed_world_publish_assigned_scalar_globals(native_exports, attribute_writes,
-                                                   assignable) -> None:
-    """Keep in object storage a scalar global that another module assigns.
+def _closed_world_publish_assigned_globals(native_exports, attribute_writes, assignable) -> None:
+    """Keep in object storage a global that another module assigns.
 
-    ``assignable`` comes from ``_closed_world_assignable_scalar_globals``.
-    Its export now publishes an object slot, which the provider's own
-    inference follows (``_published_module_binding_type``), so every reader
-    and writer shares one ``PyObject*`` binding.
+    ``assignable`` comes from ``_closed_world_assignable_globals``. Its
+    export publishes an object slot, which the provider's own inference
+    follows (``_published_module_binding_type``): any value may be there when
+    a function of the provider reads it. So every reader and writer shares
+    one ``PyObject*`` binding. Another export keeps its form and only tells
+    that its value is not known at compile time.
     """
     from pcc.frontends.python.py_ast import DynType as _DynType
 
     for path, name in attribute_writes:
-        names = assignable.get(path)
-        if names is None or name not in names:
-            continue
         exports = native_exports.get(path)
         if not isinstance(exports, dict):
+            continue
+        names = assignable.get(path)
+        if names is None or name not in names:
+            if name in exports:
+                exports[name]["assigned_outside"] = True
             continue
         exports[name] = {
             "kind": "module_global",
@@ -1216,21 +1367,26 @@ def _closed_world_publish_assigned_scalar_globals(native_exports, attribute_writ
             "value_ty": encode_type(_DynType("dyn")),
             "box_int_abi": True,
             "storage_owner": "managed",
+            "assigned_outside": True,
         }
 
 
-def _read_scalar_global_writes_wire(path: str):
-    """``(writes, assignable)`` an export shard recorded in its edges file."""
+def _read_global_writes_wire(path: str):
+    """``(writes, assignable, definitions)`` an export shard recorded in its
+    edges file."""
     with open(path, "r", encoding="utf-8") as f:
         payload = json.loads(f.read())
-    record = payload.get("scalar_global_writes") or {}
+    record = payload.get("global_writes") or {}
     writes = []
     for row in record.get("writes", ()):
         writes.append((str(row[0]), str(row[1])))
     assignable = {}
     for module_name, names in (record.get("assignable") or {}).items():
         assignable[str(module_name)] = [str(name) for name in names]
-    return writes, assignable
+    definitions = {}
+    for module_name, names in (record.get("definitions") or {}).items():
+        definitions[str(module_name)] = [str(name) for name in names]
+    return writes, assignable, definitions
 
 
 def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):

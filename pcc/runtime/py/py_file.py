@@ -483,7 +483,8 @@ def _file_mode_has_access(mode) -> int:
         "Must have exactly one of create/read/write/append mode and at most one plus"))
 
 
-def _file_native_mode(mode, output) -> None:
+def _file_native_mode(mode, output) -> int:
+    """The letters fopen takes for ``mode``; returns their number."""
     data = py_str_utf8(mode)
     count: int = py_str_byte_len(mode)
     index: int = 0
@@ -508,6 +509,7 @@ def _file_native_mode(mode, output) -> None:
         store_i8(output, index, 43)
         index = index + 1
     store_i8(output, index, 0)
+    return index
 
 
 def _file_raise_errno(code: int, filename_slot) -> int:
@@ -1113,8 +1115,8 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         if policy < 0:
             policy = 8
     access: int = _mode_access_bits(mode)
-    mode_data = stack_alloc(4)
-    _file_native_mode(mode, mode_data)
+    mode_data = stack_alloc(8)
+    mode_length: int = _file_native_mode(mode, mode_data)
     opened = _file_opened_texts(path, mode, load_ptr(slots, _FILE_ENCODING * _FILE_BYTES),
                                 load_ptr(slots, _FILE_ERRORS * _FILE_BYTES))
     if ptr_is_null(opened):
@@ -1122,6 +1124,9 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     fp = null()
     out = null()
     if descriptor_mode == 0:
+        # "e": no child process inherits the descriptor.
+        store_i8(mode_data, mode_length, 101)
+        store_i8(mode_data, mode_length + 1, 0)
         fp = fopen(path_data, mode_data)
         if ptr_is_null(fp) == 0 and pcc_stdio_set_buffering(fp, buffering) != 0:
             fclose(fp)
@@ -1353,6 +1358,23 @@ def _file_fill(file, size: int) -> int:
     return received
 
 
+def _file_buffered_bytes(data, count: int):
+    """NEW bytes with ``count`` bytes of a file's buffer. The allocation can
+    collect, and a finalizer can read or close the file, so it gets a copy."""
+    if count <= 512:
+        short = stack_alloc(512)
+        memcpy(short, data, count)
+        return py_bytes_new(short, count)
+    copy = malloc(count)
+    if ptr_is_null(copy):
+        _file_error(19, cstr("cannot allocate file read result"))
+        return null()
+    memcpy(copy, data, count)
+    out = py_bytes_new(copy, count)
+    free(copy)
+    return out
+
+
 @c_abi_export("pcc_file_take")
 def _file_take(file, limit: int):
     """At most ``limit`` of the bytes that wait, as NEW bytes."""
@@ -1364,7 +1386,7 @@ def _file_take(file, limit: int):
     state = load_ptr(file, 40)
     position: int = load_i64(state, _FILE_POSITION)
     store_i64(state, _FILE_POSITION, position + limit)
-    return py_bytes_new(ptr_add(load_ptr(state, _FILE_DECODED), position), limit)
+    return _file_buffered_bytes(ptr_add(load_ptr(state, _FILE_DECODED), position), limit)
 
 
 @c_abi_export("pcc_file_synchronize")
@@ -1846,6 +1868,8 @@ def _file_read_text(file, state, limit: int, line: int):
     used: int = 0
     characters: int = 0
     stop: int = 0
+    # As in _file_buffered_bytes, the string gets a copy of the decoded text.
+    short_text = stack_alloc(512)
     while stop == 0 and (limit < 0 or characters < limit):
         position: int = load_i64(state, _FILE_POSITION)
         length: int = load_i64(state, _FILE_LENGTH)
@@ -1887,10 +1911,11 @@ def _file_read_text(file, state, limit: int, line: int):
         width: int = end - position
         if width <= 0:
             continue
-        if used == 0 and (stop != 0 or limit >= 0 and characters >= limit
-                          or end == length and load_i64(state, _FILE_EOF) != 0):
+        if used == 0 and width <= 512 and (stop != 0 or limit >= 0 and characters >= limit
+                                           or end == length and load_i64(state, _FILE_EOF) != 0):
+            memcpy(short_text, ptr_add(data, position), width)
             _file_text_advance(state, end)
-            return py_str_new(ptr_add(data, position), width)
+            return py_str_new(short_text, width)
         if used + width > capacity:
             if capacity > 4611686018427387903:
                 free(result)
@@ -2453,7 +2478,7 @@ def _file_binary_readline(file, limit: int):
             end = end + 1
         store_i64(state, _FILE_POSITION, position + end)
         if ptr_is_null(buf) and (stop != 0 or end == limit):
-            out = py_bytes_new(data, end)
+            out = _file_buffered_bytes(data, end)
             if exact != 0 and _file_synchronize(file) != 0:
                 py_decref(out)
                 return null()
@@ -2635,7 +2660,9 @@ def _file_truncate(file, size: int):
 def py_file_flush(file):
     if _file_foreign(file) != 0:
         return _file_foreign_call(file, cstr("flush"), 0, null(), null())
-    f = _checked_open_file(file)
+    # Only a buffered file that is written has a message of its own.
+    buffered: int = 1 if (load_i64(file, 32) & (512 | _FILE_RAW)) == 512 else 0
+    f = _file_open_for(file, cstr("flush of closed file") if buffered != 0 else null())
     if ptr_is_null(f):
         return null()
     if fflush(load_ptr(f, 16)) != 0:

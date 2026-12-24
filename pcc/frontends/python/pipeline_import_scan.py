@@ -203,7 +203,7 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
     """Whether ``source`` subscripts a builtin generic type (``tuple[...]``).
 
     Native ``list[int]``, ``tuple[A | B, ...]`` and unions of types are
-    built by the owned ``types`` module, which the runtime imports on first
+    built by the owned ``_pcc_type_alias``, which the runtime imports on first
     use (py_builtin_generic_alias); the module must be in the program.
     """
     if _source_uses_type_union(source):
@@ -217,6 +217,16 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
             if not (before.isalnum() or before == "_" or before == "."):
                 return True
             start = source.find(name, start + 1)
+    for base in ("(list", "(tuple", "(dict", "(set", "(frozenset"):
+        # class Table(dict): Table[int] inherits the member.
+        opening = source.find(base)
+        while opening >= 0:
+            end = opening + len(base)
+            words = source[source.rfind("\n", 0, opening) + 1:opening].split()
+            if (source[end:end + 1] in (")", ",") and len(words) == 2 and words[0] == "class"
+                    and words[1] + "[" in source):
+                return True
+            opening = source.find(base, end)
     if ")[" not in source and "][" not in source:
         return False
     for line in source.splitlines():
@@ -655,6 +665,15 @@ def _source_uses_except_star(source: str) -> bool:
     return False
 
 
+def _renamed_import(source: str, start: int, end: int) -> bool:
+    """Whether the name is imported from a module under another name, as in
+    ``from re import compile as re_compile``."""
+    if source[end : end + 4] != " as ":
+        return False
+    line = source[source.rfind("\n", 0, start) + 1 : start].strip()
+    return line.startswith("from ") and " import" in line and not line.startswith("from builtins ")
+
+
 def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     """Whether ``source`` names one of the builtins ``names``.
 
@@ -673,7 +692,8 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
             if (not (before.isalnum() or before == "_" or before == ".")
                     and not (after.isalnum() or after == "_")):
                 if (type(source) is str and name in _EVALUATOR_BUILTINS
-                        and _function_declaration_name(source, start, end)):
+                        and (_function_declaration_name(source, start, end)
+                             or _renamed_import(source, start, end))):
                     start = source.find(name, end)
                     continue
                 return True
@@ -696,7 +716,7 @@ def _iter_source_import_specs_with_scope_state(
     source: str, *, top_level_only: bool, scope_state=None,
 ) -> list[str]:
     """Return module names from simple ``import mod[, other]`` lines,
-    ``types`` for a module that builds builtin generic aliases,
+    ``_pcc_type_alias`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
     the modules of the other names of typing that it evaluates,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
@@ -710,7 +730,7 @@ def _iter_source_import_specs_with_scope_state(
     loader's ``exec_module``."""
     out: list[str] = []
     if _source_uses_builtin_generic_alias(source):
-        out.append("types")
+        out.append("_pcc_type_alias")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
     out.extend(_source_typing_value_modules(source))

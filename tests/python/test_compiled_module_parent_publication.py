@@ -534,6 +534,23 @@ def test_exception_removes_registry_owner_without_publishing_failed_child():
     assert not child.alive
 
 
+def test_library_component_leaves_the_packages_around_it_alone():
+    """sys imports pcc.driver.python_target while the compiler's own package,
+    present when the program is the compiler, needs a finished sys."""
+    events = []
+    memory = _Memory()
+    memory.register("a", lambda: events.append("a"))
+    memory.register("a.b", lambda: events.append("a.b"))
+    register = memory.ns["py_compiled_module_register_component"]
+    assert register(memory.cstr("a.b.c"), lambda: events.append("a.b.c")) == 0
+
+    component = memory.import_module("a.b.c")
+    assert events == ["a.b.c"]
+    memory.import_module("a.b")
+    assert events == ["a.b.c", "a", "a.b"]
+    assert memory.import_module("a.b.c") is component
+
+
 def test_parent_exception_never_starts_child():
     m = _Memory()
     called = []

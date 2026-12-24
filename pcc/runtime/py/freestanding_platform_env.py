@@ -21,6 +21,7 @@ from pcc.unsafe import (
     null,
     ptr_add,
     ptr_is_null,
+    publish_environ,
     store_i8,
     store_ptr,
 )
@@ -102,7 +103,7 @@ def _env_grow() -> i64:
     capacity = atomic_load_i64(
         global_addr("pcc_platform_env_capacity"), 0, "relaxed"
     )
-    if count < capacity:
+    if count + 1 < capacity:  # with the NULL that ends the table
         return 0
     new_capacity: i64 = 16
     if capacity > 0:
@@ -117,7 +118,7 @@ def _env_grow() -> i64:
     while index < count:
         store_ptr(replacement, index * 8, load_ptr(old_entries, index * 8))
         index = index + 1
-    free(old_entries)
+    # The old table stays: a library of the system may be reading it.
     global_store_ptr("pcc_platform_env_entries", replacement)
     atomic_store_i64(
         global_addr("pcc_platform_env_capacity"),
@@ -171,6 +172,7 @@ def _env_append_owned(owned) -> i64:
         global_addr("pcc_platform_env_count"), 0, "relaxed"
     )
     entries = global_load_ptr("pcc_platform_env_entries")
+    store_ptr(entries, (count + 1) * 8, null())
     store_ptr(entries, count * 8, owned)
     atomic_store_i64(
         global_addr("pcc_platform_env_count"), 0, count + 1, "relaxed"
@@ -332,6 +334,8 @@ def pcc_platform_setenv(name, value, overwrite: i64) -> i64:
                 _env_lock_release()
                 return -1
             store_ptr(entries, index * 8, replacement)
+            # Libraries of the system read TZ and the like themselves.
+            publish_environ(entries)
             free(old)
             _env_lock_release()
             return 0
@@ -341,6 +345,7 @@ def pcc_platform_setenv(name, value, overwrite: i64) -> i64:
         free(owned)
         _env_lock_release()
         return -1
+    publish_environ(global_load_ptr("pcc_platform_env_entries"))
     _env_lock_release()
     return 0
 
@@ -378,6 +383,7 @@ def pcc_platform_unsetenv(name) -> i64:
     atomic_store_i64(
         global_addr("pcc_platform_env_count"), 0, count, "relaxed"
     )
+    publish_environ(entries)
     _env_lock_release()
     return 0
 

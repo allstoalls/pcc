@@ -52,31 +52,6 @@ def test_path_stat_record_target_layout(platform, machine, triple, _call, offset
     assert "@open(" not in body and "@fstat(" not in body
 
 
-@pytest.mark.parametrize("mtime", [1700000000123456789, -876543211])
-def test_host_providers_preserve_full_ns_and_path_semantics(tmp_path, mtime):
-    from pcc.stdlib import os as owned_os
-    from pcc.stdlib import pathlib as owned_pathlib
-    target = tmp_path / "target"
-    target.write_bytes(b"exact")
-    os.utime(target, ns=(mtime, mtime))
-    actual = os.stat(target)
-    # Filesystems may limit precision: use the actual stored integer.
-    assert owned_pathlib.Path(str(target)).stat().st_mtime_ns == actual.st_mtime_ns
-    assert owned_os.stat(target).st_mtime_ns == actual.st_mtime_ns
-    assert owned_os.stat(os.fsencode(target)).st_mode == actual.st_mode
-    if os.name != "nt":
-        link = tmp_path / "link"
-        link.symlink_to(target)
-        assert owned_os.stat(link).st_ino == actual.st_ino
-        assert owned_os.lstat(link).st_ino == os.lstat(link).st_ino
-        link.unlink()
-    with pytest.raises(FileNotFoundError) as info:
-        owned_os.stat(tmp_path/"missing")
-    assert info.value.errno == 2
-    with pytest.raises(ValueError):
-        owned_os.stat("bad\x00path")
-
-
 _PROGRAM = '''
 import os
 import sys
@@ -85,6 +60,7 @@ from pathlib import Path
 root = sys.argv[1]
 target = root + "/target"
 print(Path(target).stat().st_mtime_ns)
+print(Path(root + "/early").stat().st_mtime_ns, os.stat(root + "/early").st_mtime_ns)
 print(Path(target).stat().st_size)
 print(Path(target).stat().st_mode & 0o170000)
 if sys.platform != "win32":
@@ -94,7 +70,7 @@ if sys.platform != "win32":
     print(a.st_mtime_ns, a.st_atime_ns, a.st_ctime_ns, a.st_ino, a.st_dev, a.st_size, a.st_mode)
     print(a == b == c)
     print(os.stat(root + "/link").st_ino == a.st_ino)
-    print(os.lstat(root + "/link").st_mode & 0o170000)
+    print(os.lstat(root + "/link").st_mode & 0o170000, os.lstat(root + "/link").st_ino)
     print(os.stat(root + "/link", follow_symlinks=False).st_mode & 0o170000)
     print(os.stat(root + "/fifo").st_mode & 0o170000)
     with open(target, "rb") as stream:
@@ -119,6 +95,10 @@ def test_native_path_stat_exact_ns_and_nonblocking_metadata(tmp_path, pcc_runtim
     target = root / "target"
     target.write_bytes(b"exact")
     os.utime(target, ns=(1700000000765432100, 1700000000123456789))
+    # A time before 1970 with a part of a second.
+    early = root / "early"
+    early.write_bytes(b"")
+    os.utime(early, ns=(-876543211, -876543211))
     if os.name != "nt":
         (root / "link").symlink_to(target)
         os.mkfifo(root/"fifo")

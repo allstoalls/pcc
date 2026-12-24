@@ -1,0 +1,576 @@
+"""Numbered POSIX calls over libSystem.
+
+``pcc_posix_call`` performs the operation ``number`` and returns its result,
+or a negative errno. An operation that Linux has as a system call bears its
+x86-64 number here too, so ``pcc.stdlib.posix`` names one number for both
+systems; ``freestanding_linux_posix`` is the other side. The numbers from 1000
+are operations without such a system call. A pointer is passed as its address.
+
+The errno is read in the same function as the call, so no other use of the C
+library by this thread comes between them.
+"""
+
+from pcc import i64
+from pcc.extern import (
+    c_abi_export, c_int, c_int32, c_int64, c_ptr, c_uint16, c_uint32, c_void,
+    extern,
+)
+from pcc.unsafe import (
+    darwin_errno_location, int_to_ptr, load_i32, load_i64, open_file_flags,
+    ptr_is_null, ptr_to_int, stack_alloc, store_i32, store_i64,
+)
+
+__pcc_freestanding__ = True
+
+read_c = extern("read", (c_int32, c_ptr, c_int64), c_int64)
+write_c = extern("write", (c_int32, c_ptr, c_int64), c_int64)
+close_c = extern("close", (c_int32,), c_int32)
+lseek_c = extern("lseek", (c_int32, c_int64, c_int32), c_int64)
+pipe_c = extern("pipe", (c_ptr,), c_int32)
+ioctl_c = extern("ioctl", (c_int32, c_int64), c_int32, variadic=True)
+pread_c = extern("pread", (c_int32, c_ptr, c_int64, c_int64), c_int64)
+pwrite_c = extern("pwrite", (c_int32, c_ptr, c_int64, c_int64), c_int64)
+readv_c = extern("readv", (c_int32, c_ptr, c_int32), c_int64)
+writev_c = extern("writev", (c_int32, c_ptr, c_int32), c_int64)
+preadv_c = extern("preadv", (c_int32, c_ptr, c_int32, c_int64), c_int64)
+pwritev_c = extern("pwritev", (c_int32, c_ptr, c_int32, c_int64), c_int64)
+sched_yield_c = extern("sched_yield", (), c_int32)
+dup_c = extern("dup", (c_int32,), c_int32)
+dup2_c = extern("dup2", (c_int32, c_int32), c_int32)
+fcntl_c = extern("fcntl", (c_int32, c_int32), c_int32, variadic=True)
+fork_c = extern("fork", (), c_int32)
+execve_c = extern("execve", (c_ptr, c_ptr, c_ptr), c_int32)
+wait4_c = extern("wait4", (c_int32, c_ptr, c_int32, c_ptr), c_int32)
+waitid_c = extern("waitid", (c_int32, c_uint32, c_ptr, c_int32), c_int32)
+kill_c = extern("kill", (c_int32, c_int32), c_int32)
+flock_c = extern("flock", (c_int32, c_int32), c_int32)
+fsync_c = extern("fsync", (c_int32,), c_int32)
+truncate_c = extern("truncate", (c_ptr, c_int64), c_int32)
+ftruncate_c = extern("ftruncate", (c_int32, c_int64), c_int32)
+chdir_c = extern("chdir", (c_ptr,), c_int32)
+fchdir_c = extern("fchdir", (c_int32,), c_int32)
+fchmod_c = extern("fchmod", (c_int32, c_uint16), c_int32)
+fchown_c = extern("fchown", (c_int32, c_uint32, c_uint32), c_int32)
+umask_c = extern("umask", (c_uint16,), c_int32)
+getrusage_c = extern("getrusage", (c_int32, c_ptr), c_int32)
+getrlimit_c = extern("getrlimit", (c_int32, c_ptr), c_int32)
+times_c = extern("times", (c_ptr,), c_int64)
+getuid_c = extern("getuid", (), c_int32)
+getgid_c = extern("getgid", (), c_int32)
+geteuid_c = extern("geteuid", (), c_int32)
+getegid_c = extern("getegid", (), c_int32)
+setuid_c = extern("setuid", (c_uint32,), c_int32)
+setgid_c = extern("setgid", (c_uint32,), c_int32)
+seteuid_c = extern("seteuid", (c_uint32,), c_int32)
+setegid_c = extern("setegid", (c_uint32,), c_int32)
+setreuid_c = extern("setreuid", (c_uint32, c_uint32), c_int32)
+setregid_c = extern("setregid", (c_uint32, c_uint32), c_int32)
+setpgid_c = extern("setpgid", (c_int32, c_int32), c_int32)
+getppid_c = extern("getppid", (), c_int32)
+getpgrp_c = extern("getpgrp", (), c_int32)
+getpgid_c = extern("getpgid", (c_int32,), c_int32)
+getsid_c = extern("getsid", (c_int32,), c_int32)
+setsid_c = extern("setsid", (), c_int32)
+getgroups_c = extern("getgroups", (c_int32, c_ptr), c_int32)
+setgroups_c = extern("setgroups", (c_int32, c_ptr), c_int32)
+initgroups_c = extern("initgroups", (c_ptr, c_int32), c_int32)
+getgrouplist_c = extern("getgrouplist", (c_ptr, c_int32, c_ptr, c_ptr), c_int32)
+statvfs_c = extern("statvfs", (c_ptr, c_ptr), c_int32)
+fstatvfs_c = extern("fstatvfs", (c_int32, c_ptr), c_int32)
+getpriority_c = extern("getpriority", (c_int32, c_uint32), c_int32)
+setpriority_c = extern("setpriority", (c_int32, c_uint32, c_int32), c_int32)
+priority_max_c = extern("sched_get_priority_max", (c_int32,), c_int32)
+priority_min_c = extern("sched_get_priority_min", (c_int32,), c_int32)
+chroot_c = extern("chroot", (c_ptr,), c_int32)
+sync_c = extern("sync", (), c_void)
+mkdirat_c = extern("mkdirat", (c_int32, c_ptr, c_uint16), c_int32)
+mknodat_c = extern("mknodat", (c_int32, c_ptr, c_uint16, c_int32), c_int32)
+mkfifoat_c = extern("mkfifoat", (c_int32, c_ptr, c_uint16), c_int32)
+fchownat_c = extern("fchownat", (c_int32, c_ptr, c_uint32, c_uint32, c_int32), c_int32)
+fstatat_c = extern("fstatat", (c_int32, c_ptr, c_ptr, c_int32), c_int32)
+unlinkat_c = extern("unlinkat", (c_int32, c_ptr, c_int32), c_int32)
+renameat_c = extern("renameat", (c_int32, c_ptr, c_int32, c_ptr), c_int32)
+linkat_c = extern("linkat", (c_int32, c_ptr, c_int32, c_ptr, c_int32), c_int32)
+symlinkat_c = extern("symlinkat", (c_ptr, c_int32, c_ptr), c_int32)
+readlinkat_c = extern("readlinkat", (c_int32, c_ptr, c_ptr, c_int64), c_int64)
+fchmodat_c = extern("fchmodat", (c_int32, c_ptr, c_uint16, c_int32), c_int32)
+faccessat_c = extern("faccessat", (c_int32, c_ptr, c_int32, c_int32), c_int32)
+utimensat_c = extern("utimensat", (c_int32, c_ptr, c_ptr, c_int32), c_int32)
+futimens_c = extern("futimens", (c_int32, c_ptr), c_int32)
+clock_getres_c = extern("clock_getres", (c_int32, c_ptr), c_int32)
+clock_gettime_c = extern("clock_gettime", (c_int32, c_ptr), c_int32)
+clock_settime_c = extern("clock_settime", (c_int32, c_ptr), c_int32)
+getloadavg_c = extern("getloadavg", (c_ptr, c_int32), c_int32)
+sysconf_c = extern("sysconf", (c_int32,), c_int64)
+confstr_c = extern("confstr", (c_int32, c_ptr, c_int64), c_int64)
+pathconf_c = extern("pathconf", (c_ptr, c_int32), c_int64)
+fpathconf_c = extern("fpathconf", (c_int32, c_int32), c_int64)
+getlogin_c = extern("getlogin_r", (c_ptr, c_int64), c_int32)
+fdopendir_c = extern("fdopendir", (c_int32,), c_ptr)
+readdir_c = extern("readdir", (c_ptr,), c_ptr)
+rewinddir_c = extern("rewinddir", (c_ptr,), c_void)
+closedir_c = extern("closedir", (c_ptr,), c_int32)
+ttyname_c = extern("ttyname_r", (c_int32, c_ptr, c_int64), c_int32)
+ptsname_c = extern("ptsname_r", (c_int32, c_ptr, c_int64), c_int32)
+posix_openpt_c = extern("posix_openpt", (c_int32,), c_int32)
+grantpt_c = extern("grantpt", (c_int32,), c_int32)
+unlockpt_c = extern("unlockpt", (c_int32,), c_int32)
+login_tty_c = extern("login_tty", (c_int32,), c_int32)
+chflags_c = extern("chflags", (c_ptr, c_uint32), c_int32)
+lchflags_c = extern("lchflags", (c_ptr, c_uint32), c_int32)
+lchmod_c = extern("lchmod", (c_ptr, c_uint16), c_int32)
+nice_c = extern("nice", (c_int32,), c_int32)
+lockf_c = extern("lockf", (c_int32, c_int32, c_int64), c_int32)
+sendfile_c = extern("sendfile", (c_int32, c_int32, c_int64, c_ptr, c_ptr, c_int32), c_int32)
+fcopyfile_c = extern("fcopyfile", (c_int32, c_int32, c_ptr, c_uint32), c_int32)
+descriptors_c = extern("proc_pidinfo", (c_int32, c_int32, c_int64, c_ptr, c_int32), c_int32)
+getpid_c = extern("getpid", (), c_int32)
+system_c = extern("system", (c_ptr,), c_int32)
+tcgetattr_c = extern("tcgetattr", (c_int32, c_ptr), c_int32)
+tcsetattr_c = extern("tcsetattr", (c_int32, c_int32, c_ptr), c_int32)
+tcsendbreak_c = extern("tcsendbreak", (c_int32, c_int32), c_int32)
+tcdrain_c = extern("tcdrain", (c_int32,), c_int32)
+tcflush_c = extern("tcflush", (c_int32, c_int32), c_int32)
+tcflow_c = extern("tcflow", (c_int32, c_int32), c_int32)
+sigprocmask_c = extern("sigprocmask", (c_int32, c_ptr, c_ptr), c_int32)
+sigpending_c = extern("sigpending", (c_ptr,), c_int32)
+sigsuspend_c = extern("sigsuspend", (c_ptr,), c_int32)
+sigwait_c = extern("sigwait", (c_ptr, c_ptr), c_int32)
+siginterrupt_c = extern("siginterrupt", (c_int32, c_int32), c_int32)
+getitimer_c = extern("getitimer", (c_int32, c_ptr), c_int32)
+setitimer_c = extern("setitimer", (c_int32, c_ptr, c_ptr), c_int32)
+alarm_c = extern("alarm", (c_uint32,), c_int32)
+pause_c = extern("pause", (), c_int32)
+setrlimit_c = extern("setrlimit", (c_int32, c_ptr), c_int32)
+sigaction_c = extern("sigaction", (c_int, c_ptr, c_ptr), c_int)
+
+
+@c_abi_export("pcc_darwin_posix_result")
+def _result(value: i64) -> i64:
+    """``value``, or the negative errno when the C function reported failure."""
+    if value >= 0:
+        return value
+    return 0 - load_i32(darwin_errno_location(), 0)
+
+
+@c_abi_export("pcc_darwin_posix_value")
+def _value(value: i64, output) -> i64:
+    """Store a result that may itself be negative; the caller cleared errno."""
+    store_i64(output, 0, value)
+    if value == -1:
+        return 0 - load_i32(darwin_errno_location(), 0)
+    return 0
+
+
+@c_abi_export("pcc_darwin_posix_file_call")
+def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64:
+    """The calls whose first operand is a descriptor and that transfer data."""
+    result: i64 = 0
+    if number == 0:
+        result = read_c(a, int_to_ptr(b), c)
+    elif number == 1:
+        result = write_c(a, int_to_ptr(b), c)
+    elif number == 3:
+        result = close_c(a)
+    elif number == 8:
+        result = lseek_c(a, b, c)
+    elif number == 16:
+        result = ioctl_c(a, b, c)
+    elif number == 17:
+        result = pread_c(a, int_to_ptr(b), c, d)
+    elif number == 18:
+        result = pwrite_c(a, int_to_ptr(b), c, d)
+    elif number == 19:
+        result = readv_c(a, int_to_ptr(b), c)
+    elif number == 20:
+        result = writev_c(a, int_to_ptr(b), c)
+    elif number == 22:
+        result = pipe_c(int_to_ptr(a))
+    elif number == 24:
+        result = sched_yield_c()
+    elif number == 32:
+        result = dup_c(a)
+    elif number == 33:
+        result = dup2_c(a, b)
+    elif number == 39:
+        result = getpid_c()
+    elif number == 72:
+        result = fcntl_c(a, b, c)
+    elif number == 73:
+        result = flock_c(a, b)
+    elif number == 74:
+        result = fsync_c(a)
+    elif number == 76:
+        result = truncate_c(int_to_ptr(a), b)
+    elif number == 77:
+        result = ftruncate_c(a, b)
+    elif number == 80:
+        result = chdir_c(int_to_ptr(a))
+    elif number == 81:
+        result = fchdir_c(a)
+    elif number == 91:
+        result = fchmod_c(a, b)
+    elif number == 93:
+        result = fchown_c(a, b, c)
+    elif number == 95:
+        result = umask_c(a)
+        return result & 65535
+    else:
+        return -78  # ENOSYS
+    return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_process_call")
+def _process_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64:
+    result: i64 = 0
+    if number == 13:
+        result = sigaction_c(a, int_to_ptr(b), int_to_ptr(c))
+    elif number == 14:
+        result = sigprocmask_c(a, int_to_ptr(b), int_to_ptr(c))
+    elif number == 34:
+        result = pause_c()
+    elif number == 36:
+        result = getitimer_c(a, int_to_ptr(b))
+    elif number == 37:
+        result = alarm_c(a)
+        return result & 4294967295
+    elif number == 38:
+        result = setitimer_c(a, int_to_ptr(b), int_to_ptr(c))
+    elif number == 57:
+        result = fork_c()
+    elif number == 59:
+        result = execve_c(int_to_ptr(a), int_to_ptr(b), int_to_ptr(c))
+    elif number == 61:
+        result = wait4_c(a, int_to_ptr(b), c, int_to_ptr(d))
+    elif number == 62:
+        result = kill_c(a, b)
+    elif number == 97:
+        result = getrlimit_c(a, int_to_ptr(b))
+    elif number == 98:
+        result = getrusage_c(a, int_to_ptr(b))
+    elif number == 100:
+        result = times_c(int_to_ptr(a))
+    elif number == 102:
+        result = getuid_c()
+        return result & 4294967295
+    elif number == 104:
+        result = getgid_c()
+        return result & 4294967295
+    elif number == 105:
+        result = setuid_c(a)
+    elif number == 106:
+        result = setgid_c(a)
+    elif number == 107:
+        result = geteuid_c()
+        return result & 4294967295
+    elif number == 108:
+        result = getegid_c()
+        return result & 4294967295
+    elif number == 109:
+        result = setpgid_c(a, b)
+    elif number == 110:
+        result = getppid_c()
+    elif number == 111:
+        result = getpgrp_c()
+    elif number == 112:
+        result = setsid_c()
+    elif number == 113:
+        result = setreuid_c(a, b)
+    elif number == 114:
+        result = setregid_c(a, b)
+    elif number == 115:
+        result = getgroups_c(a, int_to_ptr(b))
+    elif number == 116:
+        result = setgroups_c(a, int_to_ptr(b))
+    elif number == 121:
+        result = getpgid_c(a)
+    elif number == 124:
+        result = getsid_c(a)
+    elif number == 127:
+        result = sigpending_c(int_to_ptr(a))
+    elif number == 130:
+        result = sigsuspend_c(int_to_ptr(a))
+    elif number == 137:
+        result = statvfs_c(int_to_ptr(a), int_to_ptr(b))
+    elif number == 138:
+        result = fstatvfs_c(a, int_to_ptr(b))
+    elif number == 140:
+        store_i32(darwin_errno_location(), 0, 0)
+        result = getpriority_c(a, b)
+        return _value(result, int_to_ptr(c))
+    elif number == 141:
+        result = setpriority_c(a, b, c)
+    elif number == 146:
+        result = priority_max_c(a)
+    elif number == 147:
+        result = priority_min_c(a)
+    elif number == 160:
+        result = setrlimit_c(a, int_to_ptr(b))
+    elif number == 161:
+        result = chroot_c(int_to_ptr(a))
+    elif number == 162:
+        sync_c()
+        return 0
+    elif number == 227:
+        result = clock_settime_c(a, int_to_ptr(b))
+    elif number == 228:
+        result = clock_gettime_c(a, int_to_ptr(b))
+    elif number == 229:
+        result = clock_getres_c(a, int_to_ptr(b))
+    elif number == 247:
+        result = waitid_c(a, b, int_to_ptr(c), d)
+    else:
+        return -78  # ENOSYS
+    return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_path_call")
+def _path_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64:
+    """The calls that take a path beside a directory descriptor. AT_FDCWD is
+    -2 here, and the flags have Darwin's values."""
+    result: i64 = 0
+    if number == 257:
+        return open_file_flags(int_to_ptr(b), c, d, a)
+    elif number == 258:
+        result = mkdirat_c(a, int_to_ptr(b), c)
+    elif number == 259:
+        result = mknodat_c(a, int_to_ptr(b), c, d)
+    elif number == 260:
+        result = fchownat_c(a, int_to_ptr(b), c, d, e)
+    elif number == 263:
+        result = unlinkat_c(a, int_to_ptr(b), c)
+    elif number == 264:
+        result = renameat_c(a, int_to_ptr(b), c, int_to_ptr(d))
+    elif number == 265:
+        result = linkat_c(a, int_to_ptr(b), c, int_to_ptr(d), e)
+    elif number == 266:
+        result = symlinkat_c(int_to_ptr(a), b, int_to_ptr(c))
+    elif number == 267:
+        result = readlinkat_c(a, int_to_ptr(b), int_to_ptr(c), d)
+    elif number == 268:
+        result = fchmodat_c(a, int_to_ptr(b), c, d)
+    elif number == 269:
+        result = faccessat_c(a, int_to_ptr(b), c, d)
+    elif number == 280:
+        if b == 0:
+            result = futimens_c(a, int_to_ptr(c))
+        else:
+            result = utimensat_c(a, int_to_ptr(b), int_to_ptr(c), d)
+    elif number == 295:
+        result = preadv_c(a, int_to_ptr(b), c, d)
+    elif number == 296:
+        result = pwritev_c(a, int_to_ptr(b), c, d)
+    else:
+        return -78  # ENOSYS
+    return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_library_call")
+def _library_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64:
+    result: i64 = 0
+    if number == 1000:
+        result = getloadavg_c(int_to_ptr(a), b)
+    elif number == 1001:
+        store_i32(darwin_errno_location(), 0, 0)
+        return _value(sysconf_c(a), int_to_ptr(b))
+    elif number == 1002:
+        store_i32(darwin_errno_location(), 0, 0)
+        size: i64 = confstr_c(a, int_to_ptr(b), c)
+        if size == 0:
+            return 0 - load_i32(darwin_errno_location(), 0)
+        return size
+    elif number == 1003:
+        store_i32(darwin_errno_location(), 0, 0)
+        return _value(pathconf_c(int_to_ptr(a), b), int_to_ptr(c))
+    elif number == 1004:
+        store_i32(darwin_errno_location(), 0, 0)
+        return _value(fpathconf_c(a, b), int_to_ptr(c))
+    elif number == 1005:
+        result = seteuid_c(a)
+    elif number == 1006:
+        result = setegid_c(a)
+    elif number == 1007:
+        result = initgroups_c(int_to_ptr(a), b)
+    elif number == 1008:
+        # -1 says that the array is too small, not that the call failed.
+        result = getgrouplist_c(int_to_ptr(a), b, int_to_ptr(c), int_to_ptr(d))
+        return result
+    elif number == 1009:
+        result = getlogin_c(int_to_ptr(a), b)
+        return 0 - result
+    elif number == 1010:
+        stream = fdopendir_c(a)
+        if ptr_is_null(stream):
+            return 0 - load_i32(darwin_errno_location(), 0)
+        return ptr_to_int(stream)
+    elif number == 1011:
+        store_i32(darwin_errno_location(), 0, 0)
+        entry = readdir_c(int_to_ptr(a))
+        if ptr_is_null(entry):
+            return 0 - load_i32(darwin_errno_location(), 0)
+        return ptr_to_int(entry)
+    elif number == 1012:
+        result = closedir_c(int_to_ptr(a))
+    elif number == 1013:
+        rewinddir_c(int_to_ptr(a))
+        return 0
+    elif number == 1015:
+        result = ttyname_c(a, int_to_ptr(b), c)
+        return 0 - result
+    elif number == 1016:
+        result = ptsname_c(a, int_to_ptr(b), c)
+    elif number == 1017:
+        result = posix_openpt_c(a)
+    elif number == 1018:
+        result = grantpt_c(a)
+    elif number == 1019:
+        result = unlockpt_c(a)
+    elif number == 1020:
+        result = login_tty_c(a)
+    elif number == 1021:
+        result = mkfifoat_c(a, int_to_ptr(b), c)
+    elif number == 1023:
+        result = chflags_c(int_to_ptr(a), b)
+    elif number == 1024:
+        result = lchflags_c(int_to_ptr(a), b)
+    elif number == 1026:
+        result = lchmod_c(int_to_ptr(a), b)
+    elif number == 1027:
+        store_i32(darwin_errno_location(), 0, 0)
+        result = nice_c(a)
+        return _value(result, int_to_ptr(b))
+    elif number == 1028:
+        result = lockf_c(a, b, c)
+    elif number == 1031:
+        # d is the length in and the number of bytes sent out, also on failure.
+        result = sendfile_c(a, b, c, int_to_ptr(d), int_to_ptr(e), f)
+    elif number == 1034:
+        result = system_c(int_to_ptr(a))
+    elif number == 1035:
+        result = fcopyfile_c(a, b, int_to_ptr(0), c)
+    elif number == 1040:
+        result = tcgetattr_c(a, int_to_ptr(b))
+    elif number == 1041:
+        result = tcsetattr_c(a, b, int_to_ptr(c))
+    elif number == 1042:
+        result = tcsendbreak_c(a, b)
+    elif number == 1043:
+        result = tcdrain_c(a)
+    elif number == 1044:
+        result = tcflush_c(a, b)
+    elif number == 1045:
+        result = tcflow_c(a, b)
+    elif number == 1050:
+        return _signal_default(a)
+    elif number == 1051:
+        result = sigwait_c(int_to_ptr(a), int_to_ptr(b))
+        return 0 - result
+    elif number == 1052:
+        result = siginterrupt_c(a, b)
+    elif number == 1060:
+        return _close_others(a, b, c)
+    elif number == 1061:
+        # F_SETFD: 0 keeps the descriptor open across an exec.
+        result = fcntl_c(a, 2, 0 if b != 0 else 1)
+    elif number == 1262:
+        return _stat_record(a, int_to_ptr(b), c, int_to_ptr(d))
+    else:
+        return -78  # ENOSYS
+    return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_signal_default")
+def _signal_default(number: i64) -> i64:
+    # struct sigaction: the handler, a 32-bit mask and 32-bit flags.
+    action = stack_alloc(16)
+    store_i64(action, 0, 0)
+    store_i64(action, 8, 0)
+    result: i64 = sigaction_c(number, action, int_to_ptr(0))
+    return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_close_others")
+def _close_others(start: i64, keep: i64, count: i64) -> i64:
+    """Close every descriptor from ``start`` on but the ``count`` 64-bit ones
+    at ``keep``. The kernel's own list names the open ones (PROC_PIDLISTFDS,
+    pairs of a descriptor and its type)."""
+    entries = stack_alloc(16384)
+    process: i64 = getpid_c()
+    last: i64 = start - 1
+    while True:
+        size: i64 = descriptors_c(process, 1, 0, entries, 16384)
+        if size <= 0:
+            return _result(-1)
+        highest: i64 = last
+        offset: i64 = 0
+        while offset < size:
+            fd: i64 = load_i32(entries, offset)
+            offset = offset + 8
+            if fd <= last:
+                continue
+            if fd > highest:
+                highest = fd
+            kept: i64 = 0
+            index: i64 = 0
+            while index < count:
+                if load_i64(int_to_ptr(keep), index * 8) == fd:
+                    kept = 1
+                index = index + 1
+            if kept == 0:
+                close_c(fd)
+        if size < 16384:
+            return 0
+        if highest == last:
+            break
+        last = highest
+    # More descriptors stay open than the list holds.
+    limit = stack_alloc(16)
+    result: i64 = getrlimit_c(8, limit)
+    if result < 0:
+        return _result(result)
+    fd = last + 1
+    while fd < load_i64(limit, 0) and fd < 1048576:
+        close_c(fd)
+        fd = fd + 1
+    return 0
+
+
+@c_abi_export("pcc_darwin_posix_stat_record")
+def _stat_record(directory: i64, name, flags: i64, record) -> i64:
+    """fstatat, written as the record of ``pcc.unsafe.fstat_fields``."""
+    status = stack_alloc(144)
+    result: i64 = fstatat_c(directory, name, status, flags)
+    if result < 0:
+        return _result(result)
+    store_i64(record, 0, load_i32(status, 4) & 65535)
+    store_i64(record, 8, load_i64(status, 8))
+    store_i64(record, 16, load_i32(status, 0))
+    store_i64(record, 24, (load_i32(status, 4) >> 16) & 65535)
+    store_i64(record, 32, load_i32(status, 16) & 4294967295)
+    store_i64(record, 40, load_i32(status, 20) & 4294967295)
+    store_i64(record, 48, load_i64(status, 96))
+    # Access, modification and change time: seconds and nanoseconds each.
+    offset: i64 = 0
+    while offset < 48:
+        store_i64(record, 56 + offset, load_i64(status, 32 + offset))
+        offset = offset + 8
+    store_i64(record, 104, load_i32(status, 112))
+    store_i64(record, 112, load_i64(status, 104))
+    store_i64(record, 120, load_i32(status, 24))
+    store_i64(record, 128, load_i32(status, 116) & 4294967295)
+    store_i64(record, 136, load_i32(status, 120) & 4294967295)
+    store_i64(record, 144, load_i64(status, 80))
+    store_i64(record, 152, load_i64(status, 88))
+    return 0
+
+
+@c_abi_export("pcc_posix_call")
+def pcc_posix_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i64:
+    if number >= 1000:
+        return _library_call(number, a, b, c, d, e, f)
+    if number >= 257:
+        return _path_call(number, a, b, c, d, e, f)
+    result: i64 = _file_call(number, a, b, c, d, e, f)
+    if result == -78:
+        return _process_call(number, a, b, c, d, e, f)
+    return result

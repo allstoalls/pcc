@@ -26,6 +26,7 @@ class BodyModel:
         self.read_count = 0
         self.args = iter(())
         self.ended = 0
+        self.errno = 0
         self.ns = {
             "i64": int, "c_ptr": int,
             "null": lambda: 0, "ptr_is_null": lambda p: p == 0,
@@ -44,6 +45,8 @@ class BodyModel:
             "f64_bits": lambda a: int.from_bytes(struct.pack("<d", a), "little"),
             "f64_signbit": lambda a: struct.pack("<d", a)[7] >> 7,
             "va_start": lambda: self.args, "va_end": self.end,
+            "pcc_errno_set": self.set_errno,
+            "target_sys_platform": lambda: self.bytes(b"linux\0"),
         }
         for name in ("va_arg_i32", "va_arg_u32", "va_arg_i64", "va_arg_ptr", "va_arg_f64"):
             self.ns[name] = next
@@ -101,6 +104,9 @@ class BodyModel:
 
     def flags(self, stream):
         return self.load_word(stream, ABI_CONSTANTS["stdio.file.flags_offset"])
+
+    def set_errno(self, value):
+        self.errno = value
 
     def end(self, cursor):
         assert cursor is self.args

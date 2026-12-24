@@ -866,8 +866,9 @@ def _populate_static_native_exports_2(out):
     }
     out["pcc.frontends.python.rebound_definitions"] = {
         "lower_rebound_definitions": _function_export(
-            ("dyn",), (("dyn",), ("dyn",)),
-            (_export_arg("module", ("dyn",)), _export_arg("star_names", ("dyn",))),
+            ("dyn",), (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("module", ("dyn",)), _export_arg("star_names", ("dyn",)),
+             _export_arg("replaced_names", ("dyn",))),
         ),
     }
     out["pcc.frontends.python.dataclass_bodies"] = {

@@ -55,3 +55,16 @@ def new(cls, sequence, mapping, names, visible, qualified_name):
     if isinstance(initialized, BaseException):
         raise initialized
     return initialized
+
+
+def named(position):
+    """The property of a visible field."""
+    return property(lambda self: self[position])
+
+
+def described(value, name, fields):
+    """The representation: the visible fields with their names."""
+    parts = []
+    for position in range(len(fields)):
+        parts.append(fields[position] + "=" + repr(value[position]))
+    return name + "(" + ", ".join(parts) + ")"

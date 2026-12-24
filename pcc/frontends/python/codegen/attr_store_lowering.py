@@ -23,12 +23,14 @@ _NON_DESCRIPTOR_BUILTIN_CALLS = (
 
 
 def rooted_attribute_store(host, target):
+    if host._shared_module_variable(target) is not None:
+        return False
     # Keep the existing proven managed-provider cell+dictionary writer.
     # Other imported object receivers must use their actual current value.
     if live_import_expr_binding(host, target.obj):
         module_name = None
         if isinstance(target.obj, Name):
-            module_name = getattr(host, "_native_module_aliases", {}).get(target.obj.ident)
+            module_name = host._native_module_for_name(target.obj.ident)
         info = (host._native_module_exports or {}).get(module_name, {}).get(target.name)
         if info is None or info.get("kind") not in ("module_global", "constant"):
             # Functions and other attributes have no managed value cell.
@@ -254,6 +256,11 @@ class AttrStoreLoweringMixin:
                 )
                 return
             builtin_module = self._native_builtin_module_for_name(target.obj.ident)
+            native_module = self._native_module_for_name(target.obj.ident)
+            shared_module = self._shared_module_variable(target)
+            if shared_module is not None:
+                native_module = shared_module
+                builtin_module = None
             if builtin_module is not None:
                 value_obj = marshal.marshal_to_object(
                     self.builder,
@@ -292,11 +299,6 @@ class AttrStoreLoweringMixin:
                     ],
                 )
                 return
-            native_module = getattr(
-                self,
-                "_native_module_aliases",
-                {},
-            ).get(target.obj.ident)
             if native_module is not None:
                 info = (self._native_module_exports or {}).get(native_module, {}).get(target.name)
                 kind = info.get("kind") if info is not None else None
@@ -653,7 +655,7 @@ class AttrStoreLoweringMixin:
                 return
         if (
             isinstance(target.obj, Name)
-            and target.obj.ident in getattr(self, "_native_module_aliases", {})
+            and self._native_module_for_name(target.obj.ident) is not None
             and self._expr_returns_unsafe_raw_pointer(value_expr)
         ):
             raise NotImplementedError(
@@ -749,7 +751,7 @@ class AttrStoreLoweringMixin:
             and isinstance(value_expr.ty, (FloatType, IntType))
             and not (
                 isinstance(target.obj, Name)
-                and target.obj.ident in getattr(self, "_native_module_aliases", {})
+                and self._native_module_for_name(target.obj.ident) is not None
             )
         ):
             # The store keeps its own reference, so the box ends here.
