@@ -164,25 +164,22 @@ _OWNED_BATCH_HOST_CODE = (
     "import multiprocessing as mp\n"
     "import sys\n"
     "sys.path.insert(0, sys.argv[1])\n"
-    "from pcc.frontends.python.compiled_owned_passes import run_owned_passes\n"
+    # Loaded before the pool starts, so that a forked worker has the passes.
+    "import pcc.frontends.python.compiled_owned_passes\n"
+    "from pcc.frontends.python.pipeline_pass_driver import run_owned_pass_worker\n"
     "jobs = int(sys.argv[2])\n"
-    "pass_names = [name for name in sys.argv[3].split(',') if name]\n"
     "items = sys.argv[4:]\n"
-    "def _run_one(pair):\n"
-    "    with open(pair[0], 'r', encoding='utf-8') as f:\n"
-    "        text = f.read()\n"
-    "    out = run_owned_passes(text, pass_names)\n"
-    "    with open(pair[1], 'w', encoding='utf-8') as f:\n"
-    "        f.write(out)\n"
-    "    return 0\n"
-    "pairs = [(items[i], items[i + 1]) for i in range(0, len(items), 2)]\n"
-    "if jobs > 1 and len(pairs) > 1:\n"
-    "    mp.set_start_method('fork', force=True)\n"
-    "    with mp.Pool(processes=min(jobs, len(pairs))) as pool:\n"
-    "        pool.map(_run_one, pairs, chunksize=1)\n"
+    "work = [(sys.argv[3], items[i], items[i + 1])\n"
+    "        for i in range(0, len(items), 2)]\n"
+    "if jobs > 1 and len(work) > 1:\n"
+    # Windows has only spawn, whose workers import the function by its name.
+    "    forks = 'fork' in mp.get_all_start_methods()\n"
+    "    mp.set_start_method('fork' if forks else 'spawn', force=True)\n"
+    "    with mp.Pool(processes=min(jobs, len(work))) as pool:\n"
+    "        pool.map(run_owned_pass_worker, work, chunksize=1)\n"
     "else:\n"
-    "    for pair in pairs:\n"
-    "        _run_one(pair)\n"
+    "    for one in work:\n"
+    "        run_owned_pass_worker(one)\n"
 )
 
 # Below this much IR a fresh interpreter's start-up outweighs the pool.
@@ -202,8 +199,8 @@ def _native_execution() -> bool:
 def run_owned_pass_worker(args) -> int:
     """Run the owned passes for ``--pcc-owned-pass-worker PASSES IN OUT ...``.
 
-    PASSES is the comma-separated pass list; each IN text is optimized as
-    the host pool's ``_run_one`` does and written to its OUT path.
+    PASSES is the comma-separated pass list; each IN text is optimized and
+    written to its OUT path. The host pool's workers call this too.
     """
     if len(args) < 3 or len(args) % 2 != 1:
         raise PassDriverError(
