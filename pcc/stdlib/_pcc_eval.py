@@ -36,8 +36,8 @@ from pcc.frontends.python.py_parse import (
     _ComplexNum, _Continue, _Del, _Dict, _Expr, _For, _FString,
     _FStringFormat, _FStringText, _FuncDef, _Global, _If, _Import,
     _ImportFrom, _Lambda, _List, _Name, _None, _Nonlocal, _Num, _Pass, _Raise,
-    _Return, _Set, _Slice, _Starred, _Str, _Subscript, _Ternary, _Try, _Tuple,
-    _TypeAlias, _UnaryOp, _While, _With, _Yield,
+    _Return, _Set, _Slice, _Starred, _Str, _Subscript, _Ternary, _Try, _TString,
+    _Tuple, _TypeAlias, _UnaryOp, _While, _With, _Yield,
 )
 from pcc.frontends.python.string_escapes import decode_escapes
 
@@ -238,7 +238,7 @@ _TARGET_NOUNS = {
     _BoolOp: "expression", _Compare: "comparison",
     _Ternary: "conditional expression", _Lambda: "lambda",
     _Dict: "dict literal", _Set: "set display",
-    _FString: "f-string expression", _Await: "await expression",
+    _FString: "f-string expression", _TString: "t-string expression", _Await: "await expression",
     _Yield: "yield expression",
 }
 _COMPREHENSION_NOUNS = {
@@ -323,6 +323,8 @@ class _Analysis:
         elif kind is _ClassDef:
             self.class_body(node, names)
         elif kind is _Import or kind is _ImportFrom:
+            if node.is_lazy:
+                self.unsupported("lazy imports")
             self.imports(node, names)
         elif kind is _Try:
             self.try_statement(node, names)
@@ -596,6 +598,8 @@ class _Analysis:
             self.expression(node.cond, names)
             self.expression(node.then_expr, names)
             self.expression(node.else_expr, names)
+        elif kind is _TString:
+            self.unsupported("template strings")
         elif kind is _FString:
             for part in node.parts:
                 if type(part) is _FStringText:

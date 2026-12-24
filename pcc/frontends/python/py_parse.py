@@ -307,6 +307,7 @@ class _Continue:
 class _Import:
     names: list  # list of (module, as_name)
     line: int
+    is_lazy: bool = False  # ``lazy import`` (PEP 810)
 
 
 @dataclass
@@ -315,6 +316,7 @@ class _ImportFrom:
     names: list  # list of (attr, as_name)
     level: int
     line: int
+    is_lazy: bool = False
 
 
 @dataclass
@@ -623,6 +625,27 @@ class _FStringFormat:
 
 
 @dataclass
+class _TString:
+    """A template string (PEP 750)."""
+
+    parts: list  # mix of _FStringText and _TStringField
+    line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
+
+
+@dataclass
+class _TStringField:
+    expr: object
+    source: str  # the expression as written, without comments or a ``=``
+    conversion: "str | None"
+    spec: object  # as in _FStringFormat
+    line: int
+
+
+@dataclass
 class _FStringExprParts:
     expr: str
     conversion: "str | None"
@@ -731,6 +754,7 @@ class Parser:
         self._builtin_parameters: list = []
         self._with_counter = 0
         self._star_counter = 0
+        self._unpack_counter = 0
         # Entered while parsing single-line suites produced by
         # ``_parse_block`` (for example ``if x: a(); b()``). In this
         # mode, semicolons stay available for the block parser to consume
@@ -916,6 +940,17 @@ class Parser:
         if (t.kind == TK_NAME and t.text == "match"
                 and not t.raw_text and self._looks_like_match_stmt()):
             return self._parse_match()
+        if (t.kind == TK_NAME and t.text == "lazy" and not t.raw_text
+                and self._peek(1).kind == TK_KEYWORD
+                and self._peek(1).text in ("import", "from")):
+            # ``lazy`` names nothing here: no expression goes on with either.
+            self._advance()
+            if self._peek().text == "import":
+                statement = self._parse_import()
+            else:
+                statement = self._parse_import_from()
+            statement.is_lazy = True
+            return statement
         if t.kind == TK_OP and t.text == "@":
             # Decorator chain — followed by either ``def`` or ``class``.
             return self._parse_decorated()
@@ -990,34 +1025,58 @@ class Parser:
         self, *, is_async: bool = False, line_override: int | None = None
     ) -> _With:
         kw = self._expect(TK_KEYWORD, "with")
-        start = self.pos
-        parenthesized = self._accept(TK_OP, "(") is not None
-        items = [self._parse_with_item()]
-        while self._accept(TK_OP, ","):
-            if (
-                parenthesized
-                and self._peek().kind == TK_OP
-                and self._peek().text == ")"
-            ):
-                break
-            items.append(self._parse_with_item())
-        if parenthesized:
-            self._expect(TK_OP, ")")
-            if len(items) == 1 and self._accept(TK_KEYWORD, "as"):
-                items[0] = (items[0][0], self._parse_with_target())
-            elif not (self._peek().kind == TK_OP and self._peek().text == ":"):
-                # ``with (path / name).open() as f:`` -- the parenthesis
-                # opened an ordinary expression, not a group of with-items.
-                self.pos = start
-                items = [self._parse_with_item()]
-                while self._accept(TK_OP, ","):
-                    items.append(self._parse_with_item())
+        items = self._parse_grouped_with_items()
+        if not items:
+            items = [self._parse_with_item()]
+            while self._accept(TK_OP, ","):
+                items.append(self._parse_with_item())
         self._expect(TK_OP, ":")
         body = self._parse_block()
         line = kw.line
         if line_override is not None:
             line = line_override
         return self._with_statement(items, body, line, is_async)
+
+    def _parse_grouped_with_items(self) -> list:
+        """The items of ``with (a as b, c):``. Empty, and nothing is read, when
+        the parentheses belong to an expression, as in ``with (a).b as c:``,
+        ``with (*a, b):``, ``with (a := b, c):`` and ``with (a for a in b):``."""
+        if not self._parentheses_enclose_header():
+            return []
+        start = self.pos
+        self._advance()
+        items: list = []
+        while not (self._peek().kind == TK_OP and self._peek().text == "*"
+                   or self._peek(1).kind == TK_OP and self._peek(1).text == ":="):
+            items.append(self._parse_with_item())
+            more = self._accept(TK_OP, ",") is not None
+            if self._accept(TK_OP, ")"):
+                return items
+            if not more:
+                break
+        self.pos = start
+        return []
+
+    def _parentheses_enclose_header(self) -> bool:
+        """Whether a ``(`` starts here whose ``)`` ends the statement's header."""
+        if self._peek().kind != TK_OP or self._peek().text != "(":
+            return False
+        depth = 0
+        index = self.pos
+        while index < len(self.tokens):
+            token = self.tokens[index]
+            index += 1
+            if token.kind != TK_OP:
+                continue
+            if token.text == "(" or token.text == "[" or token.text == "{":
+                depth += 1
+            elif token.text == ")" or token.text == "]" or token.text == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+        if index >= len(self.tokens):
+            return False
+        return self.tokens[index].kind == TK_OP and self.tokens[index].text == ":"
 
     def _with_statement(self, items: list, body: list, line: int, is_async: bool) -> _With:
         """The statement for ``items`` around ``body``.
@@ -1762,15 +1821,17 @@ class Parser:
         target = self._parse_for_target()
         self._expect(TK_KEYWORD, "in")
         iter_start = self.pos
-        it = self._parse_expr()
-        # ``for a in b, c, d:`` — implicit tuple iterable.
+        it = self._parse_list_item()
+        # ``for a in b, *c, d:`` — implicit tuple iterable.
         if self._peek().kind == TK_OP and self._peek().text == ",":
             elems = [it]
             while self._accept(TK_OP, ","):
                 if self._peek().text == ":":
                     break
-                elems.append(self._parse_expr())
+                elems.append(self._parse_list_item())
             it = self._pos(_Tuple(elems=elems, line=kw.line), iter_start)
+        elif isinstance(it, _Starred):
+            raise ParseError(f"{self.filename}:{kw.line}: can't use starred expression here")
         self._expect(TK_OP, ":")
         body = self._parse_block()
         else_body: list = []
@@ -2291,29 +2352,23 @@ class Parser:
         cond = self._parse_expr()
         self._expect(TK_OP, ":")
         body = self._parse_block()
-        else_body: list = []
-        if self._peek().kind == TK_KEYWORD and self._peek().text == "elif":
-            else_body = [self._parse_if_elif()]
-        elif self._peek().kind == TK_KEYWORD and self._peek().text == "else":
+        # Each ``elif`` is the whole else body of the statement before it. A
+        # chain is read in a loop: its length is no nesting.
+        first = _If(cond=cond, body=body, else_body=[], line=kw.line)
+        last = first
+        while self._peek().kind == TK_KEYWORD and self._peek().text == "elif":
+            kw = self._advance()
+            cond = self._parse_expr()
+            self._expect(TK_OP, ":")
+            body = self._parse_block()
+            following = _If(cond=cond, body=body, else_body=[], line=kw.line)
+            last.else_body = [following]
+            last = following
+        if self._peek().kind == TK_KEYWORD and self._peek().text == "else":
             self._advance()
             self._expect(TK_OP, ":")
-            else_body = self._parse_block()
-        return _If(cond=cond, body=body, else_body=else_body, line=kw.line)
-
-    def _parse_if_elif(self) -> _If:
-        # Same shape as ``_parse_if`` but for the ``elif`` keyword.
-        kw = self._expect(TK_KEYWORD, "elif")
-        cond = self._parse_expr()
-        self._expect(TK_OP, ":")
-        body = self._parse_block()
-        else_body: list = []
-        if self._peek().kind == TK_KEYWORD and self._peek().text == "elif":
-            else_body = [self._parse_if_elif()]
-        elif self._peek().kind == TK_KEYWORD and self._peek().text == "else":
-            self._advance()
-            self._expect(TK_OP, ":")
-            else_body = self._parse_block()
-        return _If(cond=cond, body=body, else_body=else_body, line=kw.line)
+            last.else_body = self._parse_block()
+        return first
 
     def _parse_block(self) -> list:
         # Single-line suite: ``if x: return 1`` — body follows on the
@@ -2753,7 +2808,7 @@ class Parser:
 
     @classmethod
     def _string_body(cls, raw: str) -> str:
-        """Strip quotes and the optional prefix (``b``/``f``/``r``/``u``
+        """Strip quotes and the optional prefix (``b``/``f``/``r``/``t``/``u``
         and 2-char combinations) from a STRING token's raw text.
 
         Returns the string body *with escapes unprocessed* — the
@@ -2774,6 +2829,10 @@ class Parser:
         return "f" in cls._string_prefix(raw).lower()
 
     @classmethod
+    def _string_is_t(cls, raw: str) -> bool:
+        return "t" in cls._string_prefix(raw).lower()
+
+    @classmethod
     def _string_is_b(cls, raw: str) -> bool:
         return "b" in cls._string_prefix(raw).lower()
 
@@ -2784,9 +2843,10 @@ class Parser:
         expression, conversion, spec = Lexer(text + "}").split_replacement_field()
         return _FStringExprParts(expression, conversion, spec)
 
-    def _fstring_field_parts(self, text: str, is_raw: bool, line: int) -> list:
+    def _fstring_field_parts(self, text: str, is_raw: bool, line: int, template: bool) -> list:
         """The replacement field ``{text}`` as f-string parts: the source text
-        that ``{name=}`` shows, when there is one, and the value."""
+        that ``{name=}`` shows, when there is one, and the value. A t-string
+        keeps the value's own source text, conversion and format apart."""
         try:
             parts = Parser._split_fstring_expr_parts(text)
         except LexError:
@@ -2794,11 +2854,13 @@ class Parser:
                 self.filename + ":" + str(line) + ": unterminated f-string expression"
             )
         expr_text = parts.expr.strip()
+        source = parts.expr
         conversion = parts.conversion
         format_spec = parts.spec
         out = []
         if expr_text.endswith("="):
             out.append(_FStringText(parts.expr, True, line))
+            source = source.rstrip()[:-1]
             expr_text = expr_text[:-1].rstrip()
             if conversion is None and format_spec is None:
                 conversion = "r"
@@ -2837,12 +2899,15 @@ class Parser:
                     + ": unsupported f-string conversion !"
                     + conversion
                 )
-        if conversion is None and format_spec is None:
+        if conversion is None and format_spec is None and not template:
             out.append(expr)
             return out
         spec = format_spec
         if spec is not None and ("{" in spec or ("\\" in spec and not is_raw)):
-            spec = _FString(self._fstring_body_parts(spec, is_raw, line, True), line)
+            spec = _FString(self._fstring_body_parts(spec, is_raw, line, True, False), line)
+        if template:
+            out.append(_TStringField(expr, source, conversion, spec, line))
+            return out
         out.append(_FStringFormat(expr=expr, conversion=conversion, spec=spec, line=line))
         return out
 
@@ -2850,7 +2915,9 @@ class Parser:
         is_raw = "r" in self._string_prefix(raw).lower()
         return Lexer(self._string_body(raw), self.filename).split_fstring_body(is_raw, False)
 
-    def _fstring_body_parts(self, body: str, is_raw: bool, line: int, in_spec: bool) -> list:
+    def _fstring_body_parts(
+        self, body: str, is_raw: bool, line: int, in_spec: bool, template: bool
+    ) -> list:
         out = []
         try:
             source_parts = Lexer(body, self.filename).split_fstring_body(is_raw, in_spec)
@@ -2858,14 +2925,16 @@ class Parser:
             raise ParseError(self.filename + ":" + str(line) + ": " + str(error).split(": ", 1)[-1])
         for text, is_expression in source_parts:
             if is_expression:
-                out.extend(self._fstring_field_parts(text, is_raw, line))
+                out.extend(self._fstring_field_parts(text, is_raw, line, template))
             else:
                 out.append(_FStringText(text, is_raw, line))
         return out
 
     def _parse_fstring_parts(self, raw: str, line: int) -> list:
         is_raw = "r" in self._string_prefix(raw).lower()
-        return self._fstring_body_parts(self._string_body(raw), is_raw, line, False)
+        return self._fstring_body_parts(
+            self._string_body(raw), is_raw, line, False, self._string_is_t(raw)
+        )
 
     def _parse_subscript(self):
         """``expr``, ``a:b``, ``a:b:c`` or tuple of subscripts."""
@@ -2944,23 +3013,29 @@ class Parser:
         while True:
             t = self._peek()
             if t.kind == TK_OP and t.text == "(":
+                opening = self.pos
                 self._advance()
                 args: list = []
                 if self._peek().text != ")":
                     first_arg = self._parse_call_arg()
                     # ``f(x for y in z)`` — generator comprehension as
                     # the sole argument. The grammar allows a bare
-                    # ``for`` right after the first expression.
+                    # ``for`` right after the first expression. Its range
+                    # includes the call's parentheses.
                     if self._at_comp_for():
-                        gens = self._parse_comp_for()
-                        args.append(
-                            _Comp(
-                                kind="gen",
-                                elt=first_arg,
-                                generators=gens,
-                                line=t.line,
-                            )
-                        )
+                        if isinstance(first_arg, tuple):
+                            raise ParseError(f"{self.filename}:{t.line}: a keyword argument is no generator")
+                        if isinstance(first_arg, _Starred):
+                            if first_arg.is_kw:
+                                raise ParseError(f"{self.filename}:{t.line}: '**' unpacks into no generator")
+                            comp = self._parse_unpacking_comp("gen", first_arg.value, t.line)
+                        else:
+                            gens = self._parse_comp_for()
+                            comp = _Comp(kind="gen", elt=first_arg, generators=gens, line=t.line)
+                        self._expect(TK_OP, ")")
+                        args.append(self._pos(comp, opening))
+                        node = self._pos(_Call(func=node, args=args, line=t.line), start)
+                        continue
                     else:
                         args.append(first_arg)
                         while self._accept(TK_OP, ","):
@@ -3016,10 +3091,29 @@ class Parser:
                 nxt = self._advance()
                 strings.append(nxt)
             has_f_string = False
+            t_strings = 0
+            bytes_literals = 0
             for tok in strings:
                 if self._string_is_f(tok.text):
                     has_f_string = True
-                    break
+                elif self._string_is_t(tok.text):
+                    t_strings += 1
+                elif self._string_is_b(tok.text):
+                    bytes_literals += 1
+            if t_strings:
+                if t_strings != len(strings):
+                    raise ParseError(
+                        f"{self.filename}:{t.line}: cannot mix t-string literals"
+                        " with string or bytes literals"
+                    )
+                tparts = []
+                for tok in strings:
+                    tparts.extend(self._parse_fstring_parts(tok.text, tok.line))
+                return _TString(tparts, t.line)
+            if bytes_literals and bytes_literals != len(strings):
+                raise ParseError(
+                    f"{self.filename}:{t.line}: cannot mix bytes and nonbytes literals"
+                )
             if has_f_string:
                 fparts = []
                 for tok in strings:
@@ -3029,15 +3123,10 @@ class Parser:
                         body, is_raw = self._string_piece(tok.text)
                         fparts.append(_FStringText(body, is_raw, tok.line))
                 return _FString(fparts, t.line)
-            all_bytes = True
-            for tok in strings:
-                if not self._string_is_b(tok.text):
-                    all_bytes = False
-                    break
             pieces = []
             for tok in strings:
                 pieces.append(self._string_piece(tok.text))
-            if all_bytes:
+            if bytes_literals:
                 return _Bytes(tuple(pieces), t.line)
             return _Str(tuple(pieces), t.line)
         if t.kind == TK_KEYWORD:
@@ -3064,7 +3153,11 @@ class Parser:
                 return _Tuple(elems=[], line=t.line)
             first = self._parse_list_item()
             # Generator expression: ``(x for y in z)``.
-            if self._at_comp_for() and not isinstance(first, _Starred):
+            if self._at_comp_for() and isinstance(first, _Starred):
+                comp = self._parse_unpacking_comp("gen", first.value, t.line)
+                self._expect(TK_OP, ")")
+                return comp
+            if self._at_comp_for():
                 gens = self._parse_comp_for()
                 self._expect(TK_OP, ")")
                 return _Comp(kind="gen", elt=first, generators=gens, line=t.line)
@@ -3086,7 +3179,11 @@ class Parser:
                 return _List(elems=[], line=t.line)
             first = self._parse_list_item()
             # List comprehension: ``[expr for ...]``.
-            if self._at_comp_for() and not isinstance(first, _Starred):
+            if self._at_comp_for() and isinstance(first, _Starred):
+                comp = self._parse_unpacking_comp("list", first.value, t.line)
+                self._expect(TK_OP, "]")
+                return comp
+            if self._at_comp_for():
                 gens = self._parse_comp_for()
                 self._expect(TK_OP, "]")
                 return _Comp(kind="list", elt=first, generators=gens, line=t.line)
@@ -3111,6 +3208,10 @@ class Parser:
                 and self._peek(1).text != "*"
             ):
                 first = self._parse_list_item()
+                if self._at_comp_for():
+                    comp = self._parse_unpacking_comp("set", first.value, t.line)
+                    self._expect(TK_OP, "}")
+                    return comp
                 elems = [first]
                 while self._accept(TK_OP, ","):
                     if self._peek().text == "}":
@@ -3123,6 +3224,10 @@ class Parser:
             if self._peek().kind == TK_OP and self._peek().text == "**":
                 self._advance()
                 val = self._parse_expr()
+                if self._at_comp_for():
+                    comp = self._parse_unpacking_comp("dict", val, t.line)
+                    self._expect(TK_OP, "}")
+                    return comp
                 keys: list = [None]
                 values: list = [val]
                 while self._accept(TK_OP, ","):
@@ -3196,6 +3301,28 @@ class Parser:
             t = self._peek(1)
             return t.kind == TK_KEYWORD and t.text == "for"
         return t.text == "for"
+
+    def _parse_unpacking_comp(self, kind: str, value: object, line: int) -> _Comp:
+        """``[*value for ...]`` or ``{**value for ...}`` (PEP 798), as one more
+        clause that iterates ``value`` innermost."""
+        gens = self._parse_comp_for()
+        name = f"__pcc_unpack_{self._unpack_counter}"
+        self._unpack_counter += 1
+        if kind == "dict":
+            # A plain dict's items: ``**`` decides what a mapping is.
+            items = _Call(
+                func=_Attr(_Dict(keys=[None], values=[value], line=line), "items", line),
+                args=[],
+                line=line,
+            )
+            key = name + "_key"
+            target = _Tuple(elems=[_Name(key, line), _Name(name, line)], line=line)
+            gens.append((target, items, []))
+            return _Comp(
+                kind=kind, elt=(_Name(key, line), _Name(name, line)), generators=gens, line=line
+            )
+        gens.append((_Name(name, line), value, []))
+        return _Comp(kind=kind, elt=_Name(name, line), generators=gens, line=line)
 
     def _parse_comp_for(self) -> list:
         """Parse one or more ``[async] for <target> in <iter> [if <cond>]``
