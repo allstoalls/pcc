@@ -165,7 +165,7 @@ def functions(parser):
     from pcc.frontends.c.parse import make_c_parser
     registered = parser.destroying_functions
     prototype = make_c_parser().parse("int atexit(void (*)(void));").ext if registered else []
-    return [*prototype, *registered, _constructor_function(parser)]
+    return [*prototype, *registered, *([_constructor_function(parser)] if parser.dynamic_initializers else [])]
 
 
 def _constructor_function(parser):

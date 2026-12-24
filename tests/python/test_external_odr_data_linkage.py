@@ -56,13 +56,30 @@ def test_const_ast_marker_text_direct_indexed_and_elf(tmp_path):
     assert sec.data[sym.value:sym.value + 4] == b"\x07\x00\x00\x00"
 
 
-@pytest.mark.parametrize("source", ["int value=7;", "static const int value=7;",
-    "extern const int value;", "const int value;", "int value[1]={7};",
+@pytest.mark.parametrize("source", ["static const int value=7;",
+    "extern const int value;", "const int value;",
     "const int value[1];",
     "const volatile int value=7;", "const float value=7;"])
 def test_ast_marker_is_fail_closed(source):
     with pytest.raises(CodegenError, match="external_odr data"):
         _module(source)
+
+
+@pytest.mark.parametrize("source,data", [
+    ("int value=7;", b"\x07\0\0\0"), ("int value[2]={7};", b"\x07" + bytes(7)),
+    ("int *value=0;", bytes(8)), ("double value=0;", bytes(8)),
+    ("struct pair { int key; const char *name; }; struct pair value={0};", bytes(16)),
+    ("union either { int key; char text[8]; }; union either value={0};", bytes(8))])
+def test_an_object_that_code_writes_is_weak_and_writable(source, data):
+    module = str(_module(source, marked=source.count("}; ")).module)
+    assert ".weak_definition _value" in emit_aarch64_darwin_asm(
+        module.replace(TARGET, "arm64-apple-darwin"))
+    obj = assemble_file(emit_x86_64_linux_asm(module))
+    symbol = next(s for s in obj.symbols if s.name == "value")
+    section = obj.sections[symbol.section_index - 1]
+    assert (symbol.binding, symbol.type, symbol.size) == (elf.STB_WEAK, elf.STT_OBJECT, len(data))
+    assert section.flags & elf.SHF_WRITE
+    assert section.data[symbol.value:symbol.value + len(data)] == data
 
 
 def test_const_structure_is_a_weak_object_on_elf_and_darwin():
@@ -96,7 +113,7 @@ def test_target_capability_is_explicit(target):
         _module("const int value=7;", target)
 
 
-@pytest.mark.parametrize("body", ["weak global i32 7", "weak_odr global i32 7",
+@pytest.mark.parametrize("body", ["weak global i32 7",
     "weak_odr constant i32 poison", "weak_odr constant i32 4294967296",
     "weak_odr constant ptr null", 'weak_odr constant i32 7, section "foo"',
     "internal weak_odr constant i32 7", "external weak_odr constant i32 7",

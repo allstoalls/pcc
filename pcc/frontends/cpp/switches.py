@@ -104,7 +104,7 @@ def parse_case(parser):
         if entry == "initialized":
             raise CppDiagnostic("cpp.switch-jump-initialization",
                                 "case dispatch bypasses initialization of '" + symbol.name + "'", token.coord)
-        if entry != "uninitialized":
+        if entry not in ("uninitialized", "static"):
             raise CppDiagnostic("cpp.unsupported.switch-class-lifetime",
                                 "case entry requires proven trivial default construction and destruction", token.coord)
     if token.value == "default":

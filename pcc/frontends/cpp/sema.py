@@ -107,7 +107,7 @@ class Symbol:
         # Whether a declaration of this function says `inline`.
         self.explicit_inline = False
         # The names of the block statics that the units defining this function share.
-        self.shared_statics = set()
+        self.shared_statics = {}
         # Function type/name and external object-name language linkage belong
         # to semantic identity, not a post-lowering symbol-name patch.
         # Object types themselves do not acquire language linkage.

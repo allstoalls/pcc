@@ -601,11 +601,12 @@ def _contained_records(node):
     return []
 
 
-def order_records(declarations):
+def order_records(declarations, following=()):
     """Place each record definition after those of the records it contains.
 
     A specialization can contain a class that the source defines later than
-    the first declaration that this lane emits for it.
+    the first declaration that this lane emits for it. `following` stands after
+    all records.
     """
     records, others = {}, []
     for item in declarations:
@@ -627,4 +628,4 @@ def order_records(declarations):
 
     for tag in records:
         place(tag)
-    return ordered + others
+    return ordered + list(following) + others

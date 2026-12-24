@@ -76,7 +76,7 @@ def _checked_external_odr_thread_data(global_) -> bool:
 
 
 def checked_external_odr_data(global_, target_triple: str) -> bool:
-    """Constant or thread-local ODR storage with a complete initializer, not general weak data."""
+    """ODR storage with a complete initializer, not general weak data. A program can write what is no constant."""
     if not has_weak_data_linkage(global_.ir_prefix):
         return False
     if not supports_external_odr_data_definitions(target_triple):
@@ -84,8 +84,9 @@ def checked_external_odr_data(global_, target_triple: str) -> bool:
     if global_.tls_model:
         return _checked_external_odr_thread_data(global_)
     if (global_.ir_prefix != "weak_odr" or global_.is_internal or
-            not global_.is_constant or global_.tls_model or not (
+            global_.tls_model or not (
                 global_.type.is_array or global_.type.is_struct or
+                not global_.is_constant and (global_.type.is_ptr or global_.type.is_fp) or
                 global_.type.is_int and global_.type.width in (1, 8, 16, 32, 64))):
         raise BackendUnavailable("unsupported external_odr data definition: " + global_.name)
     if global_.alignment not in (0, global_.type.align) or (

@@ -19,6 +19,9 @@ __attribute__((weak)) void *malloc(unsigned long size) {
 }
 __attribute__((weak)) void free(void *p) { (void)p; }
 __attribute__((weak)) void abort(void) { __builtin_trap(); }
+__attribute__((weak)) int sched_yield(void) { return 0; }
+__attribute__((weak)) int usleep(unsigned time) { (void)time; return 0; }
+__attribute__((weak)) int atexit(void (*f)(void)) { (void)f; return 0; }
 __attribute__((weak)) int strcmp(const char *a, const char *b) {
     while (*a && *a == *b) { ++a; ++b; }
     return (unsigned char)*a - (unsigned char)*b;
@@ -99,7 +102,7 @@ def thread_storage_object(target):
 
 def runtime_objects(target, ir_texts):
     """The object files to link after those of the units."""
-    needed = any("@__pcc_cxx_" in ir_text or "@_ZSt7nothrow" in ir_text for ir_text in ir_texts)
+    needed = any("@__pcc_cxx_" in ir_text or "@_ZSt7nothrow" in ir_text or "@__cxa_guard_" in ir_text for ir_text in ir_texts)
     objects = list(exception_objects(target)) if needed else []
     if needed or any("thread_local" in ir_text for ir_text in ir_texts):
         objects.append(thread_storage_object(target))

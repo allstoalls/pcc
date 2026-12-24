@@ -67,15 +67,17 @@ class CDeclarationLoweringMixin:
             element = node.type
             while isinstance(element, c_ast.ArrayDecl):
                 element = element.type
-            # Every thread has its own copy of a thread-local object, so code may write it.
             odr_thread_data = node.storage == ["thread_local"]
+            pointer = isinstance(node.type, c_ast.PtrDecl)
+            writable = pointer or odr_thread_data or element.quals != ["const"]
             if (not self.in_global or not node.name or node.storage and not odr_thread_data or node.funcspec or
                     node.align or node.attributes or node.init is None or
-                    not isinstance(element, c_ast.TypeDecl) or
-                    not isinstance(element.type, (c_ast.IdentifierType, c_ast.Struct)) or
-                    element.quals != ["const"] and not odr_thread_data):
-                raise CodegenError("external_odr data requires a public initialized const scalar, "
-                                   "array or structure")
+                    not pointer and (
+                        not isinstance(element, c_ast.TypeDecl) or
+                        not isinstance(element.type, (c_ast.IdentifierType, c_ast.Struct, c_ast.Union)) or
+                        "volatile" in element.quals)):
+                raise CodegenError("external_odr data requires a public initialized scalar, pointer, "
+                                   "array, structure or union")
         requested = self._declared_alignment(node)
         is_local = (not self.in_global and node.name is not None
                     and not (node.storage and any(word in node.storage for word in ("static", "extern", "typedef"))))
@@ -98,14 +100,14 @@ class CDeclarationLoweringMixin:
         storage = binding[1] if isinstance(binding, tuple) and len(binding) > 1 else None
         ir_type = binding[0] if isinstance(binding, tuple) else None
         if odr_data:
-            aggregate = isinstance(node.type, c_ast.ArrayDecl) or isinstance(node.type.type, c_ast.Struct)
+            aggregate = writable or isinstance(node.type, c_ast.ArrayDecl) or isinstance(node.type.type, c_ast.Struct)
             if (not isinstance(storage, ir.GlobalVariable) or not isinstance(storage.initializer, ir.Constant) or
                     not aggregate and (not isinstance(ir_type, ir.IntType) or
                                     ir_type.width not in (1, 8, 16, 32, 64) or
                                     not isinstance(storage.initializer.value, int))):
                 raise CodegenError("external_odr data requires concrete integer storage or a constant aggregate")
             storage.linkage = "weak_odr"
-            storage.global_constant = not odr_thread_data
+            storage.global_constant = not writable
         if section is not None:
             if (not isinstance(storage, ir.GlobalVariable) or isinstance(ir_type, ir.FunctionType)
                     or storage.linkage == "external"):

@@ -164,8 +164,6 @@ GAPS = (
     ('struct S{int a;};S s={1};S t=s;', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int a;};constexpr S s={1};static_assert(s.a==1,"");', 'cpp.unsupported.static-assert'),
     ('struct A{int a;};struct S:A{int b;};S s={{1},2};', 'cpp.unsupported.class-constructors'),
-    ('int f();int g(){static int v=f();return v;}', 'cpp.unsupported.dynamic-initialization'),
-    ('int g(int x){static int v=x;return v;}', 'cpp.unsupported.dynamic-initialization'),
     ('int x=1;int&r=x;int y=r;', 'cpp.unsupported.references'),
     ('template<class T>T v=T(1.5);double g(){return v<double>+v<int>;}', 'cpp.unsupported.variable-templates'),
     ('int f();template<class T>T v=f();int g(){return v<int>;}', 'cpp.unsupported.variable-templates'),

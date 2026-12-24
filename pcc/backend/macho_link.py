@@ -1058,7 +1058,7 @@ def _validate_weak_definition_object(obj):
                 segname, sectname, bool(_section_flags(section) & spec.S_ATTR_PURE_INSTRUCTIONS))
         if (not allowed or not _symbol_type(symbol) & spec.N_EXT
                 or _symbol_is_weak_reference(symbol)):
-            raise LinkError("weak definition requires an external code or constant data symbol")
+            raise LinkError("weak definition requires an external code or data symbol")
         weak_indices.add(index)
     if not weak_indices:
         return symbols

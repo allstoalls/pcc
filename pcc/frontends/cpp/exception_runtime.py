@@ -31,6 +31,34 @@ __attribute__((weak)) void _ZdaPv(void *p) { _ZdlPv(p); }
 __attribute__((weak)) void _ZdaPvm(void *p, unsigned long size) { (void)size; _ZdaPv(p); }
 """
 
+# Itanium C++ ABI 3.3.3. The first byte of a guard variable tells that the object is initialized. The second,
+# that a thread is at it. The others wait, first without giving up their time for long.
+_GUARDS = """
+int sched_yield(void);
+int usleep(unsigned);
+__attribute__((weak)) int __cxa_guard_acquire(long long *guard) {
+    unsigned char *state = (unsigned char *)guard;
+    int turns = 0;
+    while (!__atomic_load_n(state, __ATOMIC_ACQUIRE)) {
+        if (!__atomic_exchange_n(state + 1, 1, __ATOMIC_ACQ_REL)) {
+            if (!__atomic_load_n(state, __ATOMIC_ACQUIRE)) return 1;
+            __atomic_store_n(state + 1, 0, __ATOMIC_RELEASE);
+            return 0;
+        }
+        if (++turns < 100) sched_yield(); else usleep(500);
+    }
+    return 0;
+}
+__attribute__((weak)) void __cxa_guard_release(long long *guard) {
+    unsigned char *state = (unsigned char *)guard;
+    __atomic_store_n(state, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(state + 1, 0, __ATOMIC_RELEASE);
+}
+__attribute__((weak)) void __cxa_guard_abort(long long *guard) {
+    __atomic_store_n((unsigned char *)guard + 1, 0, __ATOMIC_RELEASE);
+}
+"""
+
 _LIBRARY = """
 void *malloc(unsigned long);
 void free(void *);
@@ -214,6 +242,6 @@ def support_units(target_triple):
         text = _LIBRARY + "static void __pcc_cxx_allocation_failed(void) { abort(); }\n" + _ALLOCATION
         return (compile_support_unit("__pcc_cxx_allocation.c", text, target),)
     mark = _X86_64_MARK if target.split("-")[0] in ("x86_64", "amd64") else _AARCH64_MARK
-    text = _LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + _ALLOCATION + mark + _UNWINDER
+    text = _LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + _ALLOCATION + _GUARDS + mark + _UNWINDER
     return (compile_support_unit("__pcc_cxx_allocation.c", text, target),
             compile_support_unit("__pcc_cxx_bad_alloc.cpp", _FAILURE, target))

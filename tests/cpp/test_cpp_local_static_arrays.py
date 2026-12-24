@@ -105,21 +105,8 @@ INVALID = (
 )
 GAP = 'cpp.unsupported.static-initialization-analysis'
 DEFERRED = (
-    ('dynamic-call-element', 'int get(){return 42;}void f(){static int a[]={get()};}', 'cpp.unsupported.dynamic-initialization'),
-    ('parameter-element', 'void f(int n){static int a[]={n};}', 'cpp.unsupported.dynamic-initialization'),
-    ('mutable-local-element', 'void f(){int n=42;static int a[]={n};}', 'cpp.unsupported.dynamic-initialization'),
-    ('const-array-value-not-modeled', 'void f(){static const int a[]={42};static int n=a[0];}', 'cpp.unsupported.dynamic-initialization'),
-    ('pointer-elements', 'void f(){static int*a[]={nullptr};}', GAP),
-    ('floating-elements', 'void f(){static double a[]={1.5};}', GAP),
-    ('class-elements', 'struct S{int n;};void f(){static S a[]={{42}};}', GAP),
     ('brace-elision', 'void f(){static int a[][2]={1,2,3,4};}', 'cpp.unsupported.array-brace-elision'),
-    # Namespace-scope inline functions stop at their own ODR boundary first;
-    # an in-class member body reaches the inline local-static gate.
-    ('inline-function', 'inline int f(){static int a[]={42};return a[0];}', GAP),
-    ('inline-member-function', 'struct S{int f(){static int a[]={42};return a[0];}};', GAP),
     ('inline-constructor', 'struct S{S(){static int a[]={42};}};int f(){S s;return 42;}', GAP),
-    ('template-function', 'template<class T>int f(T x){static int a[]={42};return a[0];}int run(){return f(1);}', GAP),
-    ('switch-declaration', 'int f(int n){switch(n){case 1:static int a[]={42};case 2:return a[0];}return 0;}', GAP),
 )
 
 

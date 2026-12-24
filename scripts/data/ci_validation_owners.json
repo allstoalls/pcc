@@ -4793,6 +4793,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_local_static_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[initialized-once]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_local_static_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[switches-arrays-and-references]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_max_alignment.py::test_alignment_with_independent_platform_headers",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": ["clang++"]}

@@ -831,11 +831,13 @@ diagnosed.
 A block can declare `constexpr` and `static constexpr` objects of arithmetic,
 enumeration and pointer type with `=` (`block_constexpr.py`), and `static`
 objects of scalar type with a constant initializer or of trivial class type
-without one (`local_statics.py`). A `static const` integer, or an array of
-arithmetic elements, in an inline function or in a function template with
-external linkage is one weak object for all units, under its Itanium name.
-Other static objects of such functions, a second one with the same name, and
-static objects that need code are diagnosed.
+without one (`local_statics.py`). Any other object
+with static storage in a block is initialized when control first reaches it
+(`local_static_objects.py`, [tests](../tests/cpp/test_cpp_local_static_objects.py)): one thread
+does it while others wait, a later call tries again if it throws, and the destructor runs at
+exit. The guard variable follows the Itanium C++ ABI. All units share the object of an inline function
+or a template specialization, except in constructors and destructors, where it is diagnosed. So are a
+static reference to a temporary object, thread-local class objects, and such objects on Windows.
 
 An integer converts to a pointer with its value: a narrower signed operand is
 sign-extended first, so `(void *)-1` has every bit set.
@@ -1162,10 +1164,9 @@ buffer and exception go out of scope. The classes can also be constructed from a
 `std::string`.
 
 The AArch64 Linux ELF writer preserves weak definitions for functions and
-read-only objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
+objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
 check calls, stored addresses and strong overrides in both link orders,
-with and without an intermediate relocatable link. Writable weak objects
-outside thread-local storage remain unsupported on this path.
+with and without an intermediate relocatable link.
 
 The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
 ordinary construction, copying, assignment and virtual messages for

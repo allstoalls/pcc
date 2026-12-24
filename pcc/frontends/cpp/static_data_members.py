@@ -360,9 +360,9 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False):
     if not same_type(unqualified(symbol.dtype), unqualified(dtype)) or not same_type(symbol.dtype, dtype):
         raise CppDiagnostic("cpp.conflicting-object-type",
                             "static data member definition has a different type", coord)
-    instantiation = getattr(owner, "instantiation", None)
+    instantiation = getattr(owner.dtype, "instantiation", None)
     if getattr(symbol, "template_static_constant", False) or (
-            constexpr is not None and getattr(owner, "template_origin", None) is not None
+            constexpr is not None and getattr(owner.dtype, "template_origin", None) is not None
             and (instantiation is None or not instantiation.pattern.full_specialization)):
         # A lazily instantiated inline definition already belongs to the
         # primary template. A plain qualified definition cannot replace it.

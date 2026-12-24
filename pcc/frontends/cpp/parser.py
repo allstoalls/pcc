@@ -288,6 +288,10 @@ class CppParser:
         self.inline_constant_objects = []
         # The stores of the constructor function of this unit.
         self.dynamic_initializers = []
+        # The C name of the static object whose declarator is next (local_static_objects.py).
+        self.storage_name = None
+        # The declarations of these objects, which follow the records of their types.
+        self.static_storage = []
         self.destroying_functions = []
         self.function_names = {}
         self.function_name_objects = []
@@ -355,12 +359,12 @@ class CppParser:
         declarations += self.variable_definitions
         if self.variadic_virtual_obligations is not None:
             self.variadic_virtual_obligations.finish()
-        if self.dynamic_initializers:
+        if self.dynamic_initializers or self.destroying_functions:
             from pcc.frontends.cpp.dynamic_initialization import functions as initializer_functions
             declarations += initializer_functions(self)
         declarations = self.class_template_declarations + declarations
-        if self.retained_class_records:
-            declarations = order_records(declarations)
+        if self.retained_class_records or self.static_storage:
+            declarations = order_records(declarations, self.static_storage)
         if self.uses_member_pointers:
             from pcc.frontends.cpp.member_pointers import c_declaration
             declarations.insert(0, c_declaration(tokens[0].coord))
@@ -375,7 +379,7 @@ class CppParser:
         from pcc.frontends.cpp.static_data_members import define_addressed_constants
         declarations = define_addressed_constants(self, c_ast.FileAST(declarations + instances)) + declarations
         declarations += self.inline_constant_objects
-        if instances or self.inline_constant_objects:
+        if instances or self.inline_constant_objects or self.destroying_functions:
             # Instances may call declarations appearing anywhere earlier in
             # the source definition context. Publish ordinary C prototypes,
             # not a second C++ ABI/code generator, before emitting any bodies.
@@ -1175,6 +1179,9 @@ class CppParser:
         # do not let C lexical lookup rebind that already-resolved reference.
         # Preserve other local spellings, and allocate a private name only on
         # a collision with an emitted namespace object/function name.
+        if self.storage_name is not None:
+            projected, self.storage_name = self.storage_name, None
+            return projected
         if (name not in self.function_projection_names
                 and all(symbol.c_name != name for symbol in self.namespace_objects)):
             return name

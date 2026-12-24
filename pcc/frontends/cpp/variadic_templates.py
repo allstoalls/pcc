@@ -51,7 +51,7 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord):
     if parent.kind != "namespace":
         unsupported(coord)
     name = parser._identifier()
-    if parser._peek().value not in ("{", ";", ":"):
+    if parser._peek().value not in ("{", ";", ":", "final"):
         unsupported(name.coord, "this declaration of a variadic class template is not implemented")
     previous = parent.names.get(name.value)
     if previous is None:
@@ -72,7 +72,7 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord):
         pattern.parameters = pattern.body_parameters = parameters
         pattern.pack_name = pack
         start = parser.cursor.position
-        while parser._peek().value != "{":  # The base clause.
+        while parser._peek().value != "{":  # `final` and the base clause.
             parser.cursor.take()
         collect_body(parser)
         pattern.retained_body = tuple(parser.cursor.tokens[start:parser.cursor.position])
