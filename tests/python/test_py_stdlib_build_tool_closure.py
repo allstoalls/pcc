@@ -994,10 +994,24 @@ def test_sysconfig_unowned_cpython_build_metadata_fails_closed():
         port_sysconfig.get_makefile_filename()
     with pytest.raises(NotImplementedError, match="pyconfig.h"):
         port_sysconfig.get_config_h_filename()
-    with pytest.raises(NotImplementedError, match="Makefile variable"):
-        port_sysconfig.expand_makefile_vars("$(prefix)/lib", {"prefix": "/usr"})
-    with pytest.raises(NotImplementedError, match="source-tree"):
-        port_sysconfig.is_python_build(check_home=True)
+    assert port_sysconfig.is_python_build() is False
+
+
+@pytest.mark.parametrize("text", [
+    "#define HAVE_A 1\n#define NAME \"text\"\n/* #undef HAVE_B */\n#define _Py_C -3\n#define EMPTY\n",
+    "#define MACOSX_DEPLOYMENT_TARGET 11\n#define lower 1\n#define X \"\"\n#define Y \"\n#define Z 0x10\n",
+    "/* #undef  TWO */\n#define A_B  spaced \nint x;\n#define TAIL 5",
+])
+def test_parse_config_h_matches_cpython(text):
+    assert port_sysconfig.parse_config_h(io.StringIO(text), {"old": 1}) == (
+        host_sysconfig.parse_config_h(io.StringIO(text), {"old": 1}))
+
+
+@pytest.mark.parametrize("text", ["$(prefix)/lib", "a${A}b$(B)", "$(1) ${} $(A", "$(A)$(A)", "plain"])
+def test_expand_makefile_vars_matches_cpython(text):
+    names = {"prefix": "/usr", "A": "x${B}", "B": "y"}
+    with pytest.warns(DeprecationWarning):
+        assert port_sysconfig.expand_makefile_vars(text, names) == host_sysconfig.expand_makefile_vars(text, names)
 
 
 def test_signal_constants_names_and_valid_set_match_cpython():

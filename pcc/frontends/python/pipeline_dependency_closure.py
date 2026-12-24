@@ -2674,6 +2674,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
+    "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("os", "pydoc"),  # license; help
@@ -2735,6 +2736,7 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("operator", "methodcaller", "functools"),
     ("pathlib", "as_uri", "urllib.parse"),
     ("pathlib", "as_uri", "urllib.request"),
+    ("sysconfig", "expand_makefile_vars", "warnings"),
     ("pathlib", "as_uri", "warnings"),
     ("pathlib", "from_uri", "urllib.error"),
     ("pathlib", "from_uri", "urllib.request"),

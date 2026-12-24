@@ -212,7 +212,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
               "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
-              "zipapp_module", "collections_module", "contextlib_module", "copy_module", "enum_module",
+              "zipapp_module", "collections_module", "collections_abc_types", "contextlib_module", "copy_module", "enum_module",
               "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
               "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
               "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings",
