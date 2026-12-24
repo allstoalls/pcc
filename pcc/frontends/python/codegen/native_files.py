@@ -7,8 +7,8 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
-    Assign, Attr, AugAssign, Call, Delete, DynType, FuncDef, Import,
-    Name, NoneLit, NoneType, StrLit, StrType, TupleExpr, With,
+    Assign, Attr, AugAssign, Call, Delete, DynType, For, FuncDef, If, Import,
+    Name, NoneLit, NoneType, StrLit, StrType, Try, TupleExpr, While, With,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import (
@@ -103,6 +103,44 @@ class NativeFilesLoweringMixin:
         # Preserve every option operand and its evaluation order. The runtime
         # validates codec/error/newline support before opening the file.
         return all(key in ("encoding", "errors", "newline") for key, _ in expr.kwargs)
+
+    def _name_binds_only_native_files(self, ident: str) -> bool:
+        """Whether every statement that binds ``ident`` in its scope opens a file.
+
+        The flag of a lowered binding follows statement order. A ``with``,
+        ``for`` or import target, or the other branch or a later pass of a
+        loop, can leave another object in the same name.
+        """
+        current = self.current_func_def
+        at_module = current is None or ident in self._current_global_names
+        total = self._scope_binding_count(ident)
+        body = self.ast_module.body if at_module else current.body
+        return total <= 1 or total == self._native_open_binding_count(body, ident)
+
+    def _native_open_binding_count(self, body, ident: str) -> int:
+        """How many statements of a scope bind ``ident`` to ``open(...)``."""
+        count = 0
+        for stmt in body:
+            values = []
+            if isinstance(stmt, Assign):
+                if stmt.has_value and len(stmt.targets) == 1:
+                    values.append((stmt.value, stmt.targets[0]))
+            elif isinstance(stmt, With):
+                values.extend(stmt.items)
+                count += self._native_open_binding_count(stmt.body, ident)
+            elif isinstance(stmt, (If, While, For)):
+                count += self._native_open_binding_count(stmt.body, ident)
+                count += self._native_open_binding_count(stmt.else_body, ident)
+            elif isinstance(stmt, Try):
+                for block in (stmt.body, stmt.else_body, stmt.finally_body):
+                    count += self._native_open_binding_count(block, ident)
+                for handler in stmt.handlers:
+                    count += self._native_open_binding_count(handler.body, ident)
+            for value, target in values:
+                if (isinstance(target, Name) and target.ident == ident
+                        and isinstance(value, Call) and self._native_open_name_call(value)):
+                    count += 1
+        return count
 
     def _native_open_name_call(self, expr: Call) -> bool:
         """Whether ``open(...)`` names the unshadowed builtin with operands
@@ -224,6 +262,8 @@ class NativeFilesLoweringMixin:
         if not self._native_file_env_flags or not self._native_file_env_flags.get(
             (self.current_function.name, attr.obj.ident), False
         ):
+            return None
+        if not self._name_binds_only_native_files(attr.obj.ident):
             return None
         if attr.name in ("read", "readline") and len(expr.args) <= 1:
             # These helpers return a NEW str/bytes owner. Keep the receiver

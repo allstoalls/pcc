@@ -1260,7 +1260,9 @@ def _scan_stmt(scan, stmt, loops):
     if isinstance(stmt, Assign):
         _scan_expr(scan, stmt.value, loops, ())
         for target in stmt.targets:
-            _scan_target(scan, target, loops)
+            # A bare annotation (``name: type``) binds no value.
+            if stmt.has_value or not isinstance(target, Name):
+                _scan_target(scan, target, loops)
     elif isinstance(stmt, AugAssign):
         _scan_expr(scan, stmt.value, loops, ())
         _scan_target(scan, stmt.target, loops)
