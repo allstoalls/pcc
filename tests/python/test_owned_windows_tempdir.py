@@ -119,7 +119,7 @@ class WindowsRuntime(Runtime):
     def open_parent(self, name, access, share, security, disposition, flags, template):
         spelling = self.wide_text(name)
         self.events.append(('parent', spelling, access, share, flags))
-        assert access == 128 | 32 and share == 1 and disposition == 3
+        assert access == 128 | 32 and share == 3 and disposition == 3
         assert flags == 35651584 and security is None and template is None
         node = self.lookup(spelling)
         if node is None:
@@ -163,7 +163,7 @@ class WindowsRuntime(Runtime):
                   share, disposition, options, ea, ea_length):
         assert self.read(attrs, 0) == 48
         assert self.read(attrs, 24) == 64 | 4096
-        assert access == 65536 | 1048576 | 128 | 1 and share == 1
+        assert access == 65536 | 1048576 | 128 | 1 and share == 3
         assert options == 2097152 | 32 | (1 if disposition == 2 else 0)
         assert allocation is None and ea is None and ea_length == 0
         text = self.read(attrs, 16)

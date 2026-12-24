@@ -1453,8 +1453,21 @@ def _file_write_body(slots) -> int:
     encoded = load_ptr(slots, _FILE_TEMP * _FILE_BYTES)
     count: int = load_i64(encoded, PYBYTESOBJECT_BYTE_LEN_OFFSET)
     position: int = 0
+    # As pcc_platform_write_text does for print().
+    ends_with_crlf: int = 0
+    if _file_binary(file) == 0 and _file_std_fd_plus1(file) != 0 and load_i8(target_sys_platform(), 0) == 119:
+        ends_with_crlf = 1
     while position < count:
-        wrote: int = fwrite(ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET + position), 1, count - position, load_ptr(file, 16))
+        end: int = count
+        if ends_with_crlf != 0:
+            end = position
+            while end < count and load_i8(encoded, PYBYTESOBJECT_DATA_OFFSET + end) != 10:
+                end = end + 1
+            if end == position:
+                if fwrite(cstr("\r"), 1, 1, load_ptr(file, 16)) != 1:
+                    return _file_error(14, cstr("file write failed"))
+                end = position + 1
+        wrote: int = fwrite(ptr_add(encoded, PYBYTESOBJECT_DATA_OFFSET + position), 1, end - position, load_ptr(file, 16))
         if wrote <= 0:
             return _file_error(14, cstr("file write failed"))
         position = position + wrote

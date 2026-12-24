@@ -385,14 +385,13 @@ def run_pcc1_pytest(argv, executable: str, timeout_seconds: int) -> int:
     if len(files) == 0:
         _pcc1_pytest_write_text("pcc1 pytest: no tests collected")
         return 5
-    root = os.environ.get("TMPDIR") or "/tmp"
-    scratch = os.path.join(root, "pcc1-pytest-" + str(os.getpid()))
+    root = os.environ.get("TMPDIR")
+    if not root and sys.platform.startswith("win"):
+        root = os.environ.get("TEMP") or os.environ.get("TMP") or "."
+    scratch = os.path.join(root or "/tmp", "pcc1-pytest-" + str(os.getpid()))
     try:
-        _pcc1_pytest_run_checked(
-            ["mkdir", "-p", scratch],
-            timeout_seconds,
-        )
-    except Exception:
+        os.makedirs(scratch, exist_ok=True)
+    except OSError:
         _pcc1_pytest_write_text(
             "Error: pcc1 pytest could not create scratch directory",
             err=True,
