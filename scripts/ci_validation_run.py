@@ -518,14 +518,14 @@ CPP_REFERENCE_PARTIAL_OWNER_NODES = tuple(
 )
 
 
-# These six new original-source nodes run the same owned+external subprocess
+# These original-source nodes run the same owned+external subprocess
 # protocol as the observed #687 partial owner. Admit them separately under
 # the existing compile-worker width, without modifying ordinary/Mac policy.
 CPP_REFERENCE_BASE_OWNER_FILE = "tests/cpp/test_cpp_concrete_template_id_bases.py"
 CPP_REFERENCE_BASE_OWNER_FUNCTION = "test_concrete_template_id_base_same_original_execution"
 CPP_REFERENCE_BASE_OWNER_NODES = tuple(
     CPP_REFERENCE_BASE_OWNER_FILE + "::" + CPP_REFERENCE_BASE_OWNER_FUNCTION + "[" + name + "]"
-    for name in ("nondependent-base-enumerator", "concrete-base-type-alias",
+    for name in ("partial-nonempty-base", "nondependent-base-enumerator", "concrete-base-type-alias",
                  "partial-selects-concrete-base", "partial-inherited-type",
                  "derived-hides-member", "empty-base-address-conversion")
 )
