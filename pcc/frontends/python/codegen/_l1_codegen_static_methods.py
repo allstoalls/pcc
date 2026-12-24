@@ -809,6 +809,7 @@ def _part_69(out):
     _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
     _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True)))
     _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
+    _append_method(out, '_call_is_int_builtin', (('self', 'pos', False), ('expr', 'pos', False)))
 
 
 def _build_static_methods():

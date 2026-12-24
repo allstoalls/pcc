@@ -15,6 +15,7 @@ from pcc.frontends.python.py_ast import (
     BoolLit,
     BoolType,
     Break,
+    Call,
     Compare,
     DynType,
     For,
@@ -296,6 +297,10 @@ class ControlFlowLoweringMixin:
             # Any object can be here, and a test takes any object. A bool
             # lane already holds the truth of what arrived.
             return self._emit_operand_truth(cond_expr, "expected.test")
+        if (isinstance(cond_expr, Call) and self._call_is_int_builtin(cond_expr)
+                and self._int_expr_needs_exact_object_boundary(cond_expr)):
+            # The int need not fit a machine integer.
+            return self._emit_operand_truth(cond_expr, "exact.test")
         value = self._emit_expr(cond_expr)
         if value in self._cpy_values:
             if not self._cpy_value_is_owned(value):

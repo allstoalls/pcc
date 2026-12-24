@@ -2292,7 +2292,7 @@ class CompareMembershipLoweringMixin:
         # should collapse to i1.
         fn = self.current_function
 
-        lhs = self._emit_expr(expr.left)
+        lhs = self._emit_expr_for_type(expr.left, expr.ty)
         lhs_is_cpy = lhs in self._cpy_values
         lhs_owned = False
         lhs_pcc_owned = False
@@ -2345,7 +2345,7 @@ class CompareMembershipLoweringMixin:
                 self.builder.call(self.runtime["py_cpy_decref"], [lhs])
             elif lhs_pcc_owned:
                 self._gc_release(lhs_val)
-            rhs = self._emit_expr(expr.right)
+            rhs = self._emit_expr_for_type(expr.right, expr.ty)
             rhs_is_cpy = rhs in self._cpy_values
             rhs_owned = False
             rhs_pcc_owned = False

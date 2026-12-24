@@ -1923,8 +1923,16 @@ class CallExpressionLoweringMixin:
                 self._gc_release_if_owned(v, arg)
                 return result
             if isinstance(ty, (IntType, BoolType)):
-                v = self._emit_expr(arg)
-                return self._to_double(v, ty)
+                v = self._emit_expr_for_type(arg, DynType(name="dyn"))
+                if not isinstance(v.type, ir.PointerType) or v in self._cpy_values:
+                    return self._to_double(v, ty)
+                # An int too large for a float is an OverflowError.
+                result = self.builder.call(
+                    self.runtime["py_float_value_of"], [v], name=self._fresh("float.int"),
+                )
+                self._gc_release_if_owned(v, arg)
+                self._emit_post_call_err_check(expr.span)
+                return result
             # Issue 11.A.2: ``float("inf")`` / ``float("-inf")`` /
             # ``float("nan")`` and other StrLit args fold to a native
             # constant at codegen time so we don't pull libpython for
