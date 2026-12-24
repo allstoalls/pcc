@@ -21,7 +21,7 @@ Original implementation; no upstream compiler source is copied.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp import floating_constants
-from pcc.frontends.cpp.constants import KNOWN, converted_fact, not_constant
+from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact, not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.dynamic_initialization import Elements, NotStatic, initialize, not_static
 from pcc.frontends.cpp.sema import Scope, Symbol
@@ -108,10 +108,15 @@ def static_value(parser, expression, dtype, coord):
         return converted, None
     if pointer_type(dtype):
         from pcc.frontends.cpp.function_pointers import names_function
+        proof = converted_fact(parser._constant_fact(expression), dtype, parser.types, coord)
+        proof = proof if proof.status == POINTER else None
         if (expression.null_pointer or expression.static_address is not None
                 or names_function(parser, expression, dtype, coord)):
             # A null pointer is a target pointer constant, not a host int.
-            return converted, None
+            return converted, proof
+        if proof is not None and proof.value is None:  # the result of a constexpr function
+            typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(dtype), coord), coord)
+            return c_ast.Cast(typename, c_ast.Constant("int", "0", coord), coord), proof
         node = expression.node
         if isinstance(node, c_ast.Constant) and node.type in ("string", "wstring"):
             # The literal's array object has static storage; its decayed

@@ -574,14 +574,18 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 
 A call of a `constexpr` function in a constant expression takes its value from
 the function body, bound with the values of the arguments (`constant_calls.py`).
-Parameters and results are arithmetic or enumeration types. The body may contain
+Parameters and results are arithmetic, enumeration or pointer types. The body may contain
 blocks, `if`, `static_assert`, type aliases, const scalar objects and `return`.
+A pointer has a value there if it is null or the address of a whole object or function
+with static storage. `==`, `!=` and a conversion to `bool` read it. The order of
+pointers, pointer arithmetic, and addresses inside an object have no modeled value
+([pointer tests](../tests/cpp/test_cpp_pointer_constants.py)).
 A static or non-static member function works the same way. The values of an
 object's members are not modeled, so a function that reads them has no constant
 value ([member tests](../tests/cpp/test_cpp_constexpr_member_functions.py)).
 Recursion is evaluated up to 40 nested calls. An operand or branch that the
 evaluation does not reach is not evaluated. Loops, `switch`, assignment to
-objects and class or pointer operands have no modeled value, which a context that
+objects and class operands have no modeled value, which a context that
 requires a constant reports. An omitted argument has the value of its default
 argument when that is an integral or enumeration constant. Explicit
 specializations of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)

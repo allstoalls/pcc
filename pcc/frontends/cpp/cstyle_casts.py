@@ -14,7 +14,7 @@ conversions between object and function pointers conditionally supported.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import pointer_scalar_layout
-from pcc.frontends.cpp.constants import not_constant, operands_fact
+from pcc.frontends.cpp.constants import POINTER, not_constant, operands_fact, pointer
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ReferenceType, contains_function, is_enum_type, pointer_type, unqualified
 
@@ -28,6 +28,14 @@ def pointer_type_id(parser, dtype):
         return parser._abstract_pointer_type(dtype)
     declaration = parser._type_declarator().parse_abstract()
     return parser._alias_declarator_type(declaration, dtype)
+
+
+def _adjusted_fact(parser, expression, target, coord):
+    """[conv.ptr]/3, [expr.static.cast]/11: a null pointer stays null; the address of a base is not modeled."""
+    fact = parser._constant_fact(expression)
+    if fact.status == POINTER and fact.value is None:
+        return pointer(target, None, coord)
+    return operands_fact(target, (fact,), "a pointer to a base or derived class has no constant model", coord)
 
 
 def _cast_fact(expression, source, target, coord):
@@ -87,7 +95,7 @@ def convert(parser, target, expression, coord, *, reinterpret=False):
         adjusted = None if reinterpret else related_pointer(parser, expression, target, coord)
         if adjusted is not None:
             return Expression(adjusted, target, static_address=address if isinstance(adjusted, c_ast.Cast) else None,
-                              constant_fact=not_constant(target, "a pointer to a base or derived class", coord))
+                              constant_fact=_adjusted_fact(parser, expression, target, coord))
         node = _typed_pointer(parser, expression.node, target, coord)
         if isinstance(node, c_ast.Cast):
             return Expression(node, target, static_address=address, constant_fact=_cast_fact(

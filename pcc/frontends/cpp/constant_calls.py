@@ -15,13 +15,13 @@ reports. So does a call beyond the limits below.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import (
-    KNOWN, converted_fact, known, not_constant, operands_fact, unmodeled,
+    KNOWN, POINTER, converted_fact, known, not_constant, operands_fact, unmodeled,
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.empty_values import empty_value
 from pcc.frontends.cpp.floating_constants import FLOATING
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
-from pcc.frontends.cpp.types import is_enum_type, unqualified
+from pcc.frontends.cpp.types import is_enum_type, pointer_type, unqualified
 
 # [implimits] recommends 512 nested calls. The parser uses the host stack.
 MAX_DEPTH = 40
@@ -130,7 +130,8 @@ def _selected_function(parser, selected):
 
 
 def _scalar(parser, dtype):
-    return parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
+    return (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)
+            or unqualified(dtype) == "nullptr")
 
 
 def _argument_fact(parser, argument, parameter, coord):
@@ -163,10 +164,10 @@ def call_fact(parser, selected, arguments, coord):
         return unmodeled(dtype, "constexpr function evaluation is not implemented for this signature", coord)
     facts = [_argument_fact(parser, argument, parameter, coord)
              for argument, parameter in zip(arguments, selected.parameters)]
-    if any(fact.status not in (KNOWN, FLOATING) for fact in facts):
+    if any(fact.status not in (KNOWN, FLOATING, POINTER) for fact in facts):
         return operands_fact(dtype, facts, "an argument has no modeled constant value", coord)
     key = None
-    if all(fact.status == KNOWN for fact in facts):
+    if all(fact.status != FLOATING for fact in facts):
         key = (function, selected.template_arguments, tuple([fact.value for fact in facts]))
         known_result = state.results.get(key)
         if known_result is not None:
@@ -183,7 +184,7 @@ def call_fact(parser, selected, arguments, coord):
         result = unmodeled(dtype, "'" + selected.name + "' has no constant value: " + error.message, coord)
     finally:
         state.depth -= 1
-    if key is not None and result.status == KNOWN:
+    if key is not None and result.status in (KNOWN, POINTER):
         state.results[key] = result
     return result
 

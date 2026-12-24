@@ -15,8 +15,10 @@ evaluate that operation at all.
 
 floating_constants.py owns floating values. Their facts have the status
 FLOATING, which no consumer of an integral proof accepts, and become KNOWN only
-by a conversion to an integral type. Pointer constant evaluation remains
-explicitly unmodeled.
+by a conversion to an integral type. A null pointer value and the address of an
+object or function with static storage have the status POINTER in the same way.
+Comparisons for equality and conversions to `bool` read them. Addresses inside
+an object, pointer arithmetic and ordering remain explicitly unmodeled.
 """
 
 from pcc.frontends.cpp import floating_constants
@@ -27,6 +29,7 @@ from pcc.frontends.cpp.types import ConstType, is_enum_type, pointer_type, unqua
 KNOWN = "KNOWN"
 NOT_CONSTANT = "NOT_CONSTANT"
 UNMODELED = "UNMODELED"
+POINTER = "POINTER"
 NOT_CONSTEXPR_CALL = "call to a non-constexpr function"
 
 
@@ -87,6 +90,47 @@ def floating(dtype, value, coord=None):
     return ConstantFact(FLOATING, dtype, value, coord=coord)
 
 
+def pointer(dtype, entity, coord=None):
+    """The fact of a null pointer value, or of the address of `entity`: a Symbol, not a part of its object."""
+    return ConstantFact(POINTER, dtype, entity, coord=coord)
+
+
+def null_pointer_fact(fact):
+    """Whether this fact is that of a null pointer value or a null pointer constant ([conv.ptr]/1)."""
+    return fact.status == POINTER and fact.value is None or fact.status == KNOWN and fact.value == 0
+
+
+def _from_pointer(fact, destination, coord):
+    """[conv.bool], [conv.ptr] and [conv.qual] of a pointer value."""
+    if destination == "bool":
+        return known(destination, int(fact.value is not None), coord)
+    if destination != "nullptr" and not pointer_type(destination):
+        return unmodeled(destination, "this constant pointer conversion is not implemented", coord)
+    from pcc.frontends.cpp.classes import is_class_type
+    if fact.value is not None:
+        source, target = unqualified(fact.dtype.pointee), unqualified(destination.pointee)
+        if source is not target and is_class_type(source) and is_class_type(target):
+            return unmodeled(destination, "the address of a base class subobject is not modeled", coord)
+    return pointer(destination, fact.value, coord)
+
+
+def pointer_equality_fact(operator, lhs, rhs, operand_type, coord=None):
+    """`==` or `!=` of two pointers after their conversion to `operand_type` ([expr.eq]/3)."""
+    facts = [_pointer_operand(fact, operand_type, coord) for fact in (lhs, rhs)]
+    if any(fact.status != POINTER for fact in facts):
+        return operands_fact("bool", facts, "a pointer operand has no modeled constant value", coord)
+    return known("bool", int((facts[0].value is facts[1].value) == (operator == "==")), coord)
+
+
+def _pointer_operand(fact, dtype, coord):
+    if fact is None:
+        return unmodeled(dtype, "constant facts are unavailable", coord)
+    if fact.status == POINTER:
+        return _from_pointer(fact, dtype, coord)
+    # The operand has been converted, so an integer here is a null pointer constant.
+    return pointer(dtype, None, coord) if null_pointer_fact(fact) else fact
+
+
 def _range(dtype, types):
     dtype = unqualified(dtype)
     if dtype == "bool":
@@ -144,6 +188,10 @@ def converted_fact(fact, destination, types, coord=None, allow_scoped=False):
         return _enum_fact(fact, destination, types, coord)
     if fact.status == FLOATING:
         return _from_floating(fact, destination, types, coord)
+    if fact.status == POINTER:
+        return _from_pointer(fact, destination, coord)
+    if pointer_type(destination) and null_pointer_fact(fact):
+        return pointer(destination, None, coord)  # Sema selected [conv.ptr]/1 for a null pointer constant.
     if fact.status == KNOWN and floating_constants.width(destination, types) is not None:
         # [conv.fpint]/2 leaves the choice of neighbor to the implementation.
         return floating(destination, floating_constants.from_integer(fact.value, destination, types), coord)

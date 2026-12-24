@@ -15,7 +15,7 @@ so does one that is not const, because the object writers coalesce constants onl
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.classes import is_class_type
-from pcc.frontends.cpp.constants import KNOWN, converted_fact
+from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.static_data_members import has_inline_definitions
@@ -79,6 +79,8 @@ def _initializer(parser, symbol, dtype, constexpr, coord):
     initializer, symbol.dtype, proof = define(parser, symbol.c_name, dtype, has_initializer, constexpr, coord)
     if len(parser.dynamic_initializers) != dynamic:
         _gap("an inline variable whose initializer is not a constant is not implemented", coord)
+    if constexpr and proof is not None and proof.status == POINTER:
+        symbol.evaluated_value = proof  # The object keeps its initializer; a constant expression reads this.
     if proof is not None and proof.status not in (KNOWN, floating_constants.FLOATING):
         proof = None
     if proof is not None and not constexpr and symbol.dtype != unqualified(symbol.dtype):

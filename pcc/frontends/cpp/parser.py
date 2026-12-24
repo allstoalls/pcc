@@ -32,8 +32,8 @@ from pcc.frontends.cpp.initializers import (
 )
 from pcc.frontends.cpp import deduced_results, floating_constants
 from pcc.frontends.cpp.constants import (
-    KNOWN, binary_fact, converted_fact, floating, glvalue_fact, known, not_constant, operands_fact, unary_fact,
-    unmodeled,
+    KNOWN, UNMODELED, binary_fact, converted_fact, floating, glvalue_fact, known, not_constant, operands_fact, pointer,
+    pointer_equality_fact, unary_fact, unmodeled,
 )
 from pcc.frontends.cpp.conditional_expressions import expression_sequence
 from pcc.frontends.cpp.enums import enum_name_ahead, parse_enum, parse_enum_specifier
@@ -3144,8 +3144,11 @@ class CppParser:
         return Expression(expression.node, "bool", constant_fact=known("bool", fact.value, coord))
 
     def _constant_fact(self, expression):
-        if expression.constant_fact is not None:
-            return expression.constant_fact
+        fact, address = expression.constant_fact, expression.static_address
+        if address is not None and (fact is None or fact.status == UNMODELED) and pointer_type(expression.dtype):
+            return pointer(expression.dtype, address if address.kind != "null" else None, expression.node.coord)
+        if fact is not None:
+            return fact
         return unmodeled(unqualified(expression.dtype),
                          "constant semantics for this expression are not implemented",
                          expression.node.coord)
@@ -3633,7 +3636,11 @@ class CppParser:
             operand_type = self._composite_pointer_type(lhs, rhs, coord)
             node = c_ast.BinaryOp(operator, self._convert(lhs, operand_type, coord),
                                   self._convert(rhs, operand_type, coord), coord)
-            return Expression(self._convert(Expression(node, "int"), "bool", coord), "bool")
+            facts = self._constant_fact(lhs), self._constant_fact(rhs)
+            return Expression(
+                self._convert(Expression(node, "int"), "bool", coord), "bool",
+                constant_fact=(pointer_equality_fact(operator, *facts, operand_type, coord) if operator in ("==", "!=")
+                               else operands_fact("bool", facts, "the order of pointers is not modeled", coord)))
         if not dependent(lhs.dtype) and not dependent(rhs.dtype):
             if operator in ("%", "&", "|", "^", "<<", ">>") and not (
                     self.types.integral_operand(lhs.dtype) and self.types.integral_operand(rhs.dtype)):
@@ -4251,6 +4258,7 @@ class CppParser:
         null_pointer = dtype == "nullptr" or kind == "int" and value.rstrip("uUlL") == "0"
         fact = (known(dtype, integer_value, coord) if integer_value is not None
                 else floating(dtype, floating_constants.literal(value, dtype, self.types), coord) if kind == "float"
+                else pointer(dtype, None, coord) if dtype == "nullptr"
                 else unmodeled(dtype, "non-integral literal constant semantics", coord))
         if self.template_function is not None:
             return Expression(Pattern("literal", coord, (kind, value, dtype, integer_value)), dtype,
