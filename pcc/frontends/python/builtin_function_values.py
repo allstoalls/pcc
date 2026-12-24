@@ -191,10 +191,13 @@ _SOURCES = {
                 "    return globals()\n"),
     # Only a module that the program holds can be imported.
     "__import__": ((),
-                   "def " + BUILTIN_VALUE_PREFIX + "__import__(name, globals=None, locals=None, fromlist=(), level=0):\n"
+                   # The name is apart from its arguments here and below, so that
+                   # pcc.driver.source_closure does not take the text for an
+                   # import that the compiler computes.
+                   "def " + BUILTIN_VALUE_PREFIX + "__import__" "(name, globals=None, locals=None, fromlist=(), level=0):\n"
                    "    if level != 0:\n"
                    "        raise NotImplementedError(\"__import__() called through a value takes no level\")\n"
-                   "    return __import__(name, globals, locals, fromlist, 0)\n"),
+                   "    return __import__" "(name, globals, locals, fromlist, 0)\n"),
     "locals": ((),
                "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
                "    " + _no_frame("locals") + "\n"),
