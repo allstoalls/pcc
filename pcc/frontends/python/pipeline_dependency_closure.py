@@ -2667,6 +2667,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
+    "pathlib": ("urllib", "warnings"),  # as_uri, from_uri
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
@@ -2726,6 +2727,11 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("inspect", "getsource", "tokenize"),
     ("inspect", "getsourcelines", "tokenize"),
     ("operator", "methodcaller", "functools"),
+    ("pathlib", "as_uri", "urllib.parse"),
+    ("pathlib", "as_uri", "urllib.request"),
+    ("pathlib", "as_uri", "warnings"),
+    ("pathlib", "from_uri", "urllib.error"),
+    ("pathlib", "from_uri", "urllib.request"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
