@@ -112,11 +112,30 @@ def _start_resource_worker(specs, index):
             # while owning the actual interpreter PID, including for retries.
             argv = [base, *argv[1:]]
             env["__PYVENV_LAUNCHER__"] = executable
-    process = (subprocess.Popen(argv, env=env, creationflags=512)
-               if sys.platform == "win32"
-               else subprocess.Popen(argv, env=env, process_group=0))
+    process = _host_start_worker(argv, env)
     _HOST_WORKERS[process.pid] = process
     return process.pid
+
+
+def _host_start_worker(argv, env):
+    """Keep the host compatibility entry outside native dependency discovery."""
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        from pcc.frontends.python.worker_process_host_pool import start_worker
+
+        return start_worker(argv, env, subprocess=subprocess, sys=sys)
+    raise RuntimeError("host workers are unavailable under native pcc")
+
+
+def _host_fork_server_bytes():
+    """The memory of the process that host workers are forked from."""
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        if sys.platform != "win32":
+            from pcc.frontends.python.worker_process_fork_server import server_resident_bytes
+
+            return server_resident_bytes()
+    return 0
 
 
 def _poll_resource_worker(pid):
@@ -562,7 +581,7 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
             unavailable_since = -1.0
             outage_expiry = -1.0
             requested_after = -1.0
-            outside = 0 if state is None else state[0]
+            outside = _host_fork_server_bytes() if state is None else state[0]
             available = available_worker_bytes(tree_budget, owner_rss, outside)
             if state is not None:
                 updated = []

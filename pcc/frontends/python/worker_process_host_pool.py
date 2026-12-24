@@ -30,6 +30,39 @@ def append_stage1_admission(path, line, *, os):
     _ADMISSION_LOG_OWNERS[path] = (owner, current.st_dev, current.st_ino, sequence + 1)
 
 
+def start_worker(argv, env, *, subprocess, sys):
+    """Start one worker in its own process group."""
+    if sys.platform == "win32":
+        return subprocess.Popen(argv, env=env, creationflags=512)
+    from pcc.frontends.python.worker_process_fork_server import fork_worker
+
+    worker = fork_worker(argv, env)
+    return subprocess.Popen(argv, env=env, process_group=0) if worker is None else worker
+
+
+def _signal_group(process, number, *, os, subprocess, sys):
+    process.poll()
+    try:
+        if sys.platform == "win32":
+            if process.returncode is None:
+                process.kill() if number == 9 else process.terminate()
+        else:
+            os.killpg(process.pid, number)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # Darwin reports EPERM for a group containing only zombies. The
+        # leader has ended then: reap it, or wait for its server to report
+        # it, before treating the group as a live worker we could not stop.
+        if process.poll() is None:
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        if process.returncode is None:
+            raise
+
+
 def host_pool(specs, width, *, os, subprocess, sys, time):
     """CPython's standard process API implements the host platform boundary."""
     if getattr(subprocess, "__name__", "") == "subprocess":
@@ -42,26 +75,6 @@ def host_pool(specs, width, *, os, subprocess, sys, time):
     active = []
     next_index = 0
 
-    def signal_group(process, number):
-        process.poll()
-        try:
-            if sys.platform == "win32":
-                if process.returncode is None:
-                    process.kill() if number == 9 else process.terminate()
-            else:
-                os.killpg(process.pid, number)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            # The leader may exit between the pre-signal poll and Darwin's
-            # orphan/zombie-group EPERM. Reap that race before treating the
-            # group as a live worker we could not stop.
-            process.poll()
-            # Darwin reports EPERM for an orphan group containing only
-            # zombies. Its leader has already been reaped in this case.
-            if process.returncode is None:
-                raise
-
     try:
         while next_index < len(specs) or active:
             pending = []
@@ -70,7 +83,7 @@ def host_pool(specs, width, *, os, subprocess, sys, time):
                 if result is None:
                     pending.append((index, process))
                 else:
-                    signal_group(process, 9)
+                    _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
                     if result:
                         return ((index + 1) << 32) | (result & 4294967295)
             active = pending
@@ -78,9 +91,7 @@ def host_pool(specs, width, *, os, subprocess, sys, time):
                 argv, env_vector = specs[next_index]
                 env = dict(item.split("=", 1) for item in env_vector)
                 try:
-                    process = (subprocess.Popen(argv, env=env, creationflags=512)
-                               if sys.platform == "win32"
-                               else subprocess.Popen(argv, env=env, process_group=0))
+                    process = start_worker(argv, env, subprocess=subprocess, sys=sys)
                 except OSError:
                     return ((next_index + 1) << 32) | 127
                 active.append((next_index, process))
@@ -90,10 +101,10 @@ def host_pool(specs, width, *, os, subprocess, sys, time):
     finally:
         if active:
             for _index, process in active:
-                signal_group(process, 15)
+                _signal_group(process, 15, os=os, subprocess=subprocess, sys=sys)
             time.sleep(0.2)
             for _index, process in active:
-                signal_group(process, 9)
+                _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
                 process.wait(timeout=2)
     return 0
 
@@ -105,24 +116,6 @@ def host_weighted_pool(
     pending = list(range(len(specs)))
     available = budget
 
-    def signal_group(process, number):
-        process.poll()
-        try:
-            if sys.platform == "win32":
-                if process.returncode is None:
-                    process.kill() if number == 9 else process.terminate()
-            else:
-                os.killpg(process.pid, number)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            # The leader may exit between the pre-signal poll and Darwin's
-            # orphan/zombie-group EPERM. Reap that race before treating the
-            # group as a live worker we could not stop.
-            process.poll()
-            if process.returncode is None:
-                raise
-
     try:
         while pending or active:
             survivors = []
@@ -131,7 +124,7 @@ def host_weighted_pool(
                 if result is None:
                     survivors.append((index, process))
                     continue
-                signal_group(process, 9)
+                _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
                 available += reservations[index]
                 if result:
                     return ((index + 1) << 32) | (result & 4294967295)
@@ -148,9 +141,7 @@ def host_weighted_pool(
                 argv, env_vector = specs[selected]
                 env = dict(item.split("=", 1) for item in env_vector)
                 try:
-                    process = (subprocess.Popen(argv, env=env, creationflags=512)
-                               if sys.platform == "win32"
-                               else subprocess.Popen(argv, env=env, process_group=0))
+                    process = start_worker(argv, env, subprocess=subprocess, sys=sys)
                 except OSError:
                     return ((selected + 1) << 32) | 127
                 active.append((selected, process))
@@ -159,11 +150,11 @@ def host_weighted_pool(
                 time.sleep(0.01)
     finally:
         for _index, process in active:
-            signal_group(process, 15)
+            _signal_group(process, 15, os=os, subprocess=subprocess, sys=sys)
         if active:
             time.sleep(0.2)
         for _index, process in active:
-            signal_group(process, 9)
+            _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
             process.wait(timeout=2)
     return 0
 
@@ -180,24 +171,6 @@ def host_chained_pool(
     available = budget
     completed = 0
 
-    def signal_group(process, number):
-        process.poll()
-        try:
-            if sys.platform == "win32":
-                if process.returncode is None:
-                    process.kill() if number == 9 else process.terminate()
-            else:
-                os.killpg(process.pid, number)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            # The leader may exit between the pre-signal poll and Darwin's
-            # orphan/zombie-group EPERM. Reap that race before treating the
-            # group as a live worker we could not stop.
-            process.poll()
-            if process.returncode is None:
-                raise
-
     try:
         while completed < 2 * count:
             survivors = []
@@ -206,7 +179,7 @@ def host_chained_pool(
                 if result is None:
                     survivors.append((index, process))
                     continue
-                signal_group(process, 9)
+                _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
                 available += weights[index]
                 completed += 1
                 if result:
@@ -244,9 +217,7 @@ def host_chained_pool(
                 argv, env_vector = spec
                 env = dict(item.split("=", 1) for item in env_vector)
                 try:
-                    process = (subprocess.Popen(argv, env=env, creationflags=512)
-                               if sys.platform == "win32"
-                               else subprocess.Popen(argv, env=env, process_group=0))
+                    process = start_worker(argv, env, subprocess=subprocess, sys=sys)
                 except OSError:
                     return ((selected + 1) << 32) | 127
                 active.append((selected, process))
@@ -255,10 +226,10 @@ def host_chained_pool(
                 time.sleep(0.01)
     finally:
         for _index, process in active:
-            signal_group(process, 15)
+            _signal_group(process, 15, os=os, subprocess=subprocess, sys=sys)
         if active:
             time.sleep(0.2)
         for _index, process in active:
-            signal_group(process, 9)
+            _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
             process.wait(timeout=2)
     return 0
