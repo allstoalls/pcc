@@ -114,6 +114,11 @@ class BaseSelectorEventLoop(base_events.BaseEventLoop):
             call_connection_made=call_connection_made,
             context=context)
 
+    def _check_server_ssl(self, sslcontext):
+        # What a server's context lacks is reported when the server starts,
+        # not for each of its connections.
+        sslcontext._server_context()
+
     def _make_datagram_transport(self, sock, protocol,
                                  address=None, waiter=None, extra=None):
         self._ensure_fd_no_transport(sock)

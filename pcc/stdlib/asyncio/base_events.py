@@ -1235,6 +1235,9 @@ class BaseEventLoop(events.AbstractEventLoop):
             raise ValueError(
                 'ssl_shutdown_timeout is only meaningful with ssl')
 
+        if ssl is not None:
+            self._check_server_ssl(ssl)
+
         if host is not None or port is not None:
             if sock is not None:
                 raise ValueError(
