@@ -20,7 +20,7 @@ _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "_weakrefset", "base64", "codecs", "colorsys", "getopt", "graphlib", "hmac", "io", "nturl2path", "optparse", "quopri",
-    "reprlib", "sched", "secrets", "weakref",
+    "reprlib", "sched", "secrets", "stat", "weakref",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {

@@ -482,7 +482,11 @@ def source_call_arguments(source: str, call_start: int) -> tuple[list[str], int]
 def freestanding_module_scope_extern_bindings(
     source: str,
 ) -> list[tuple[str, str, str]]:
-    """Return literal ``(symbol, compact-params, return-name)`` bindings."""
+    """Return literal ``(symbol, compact-params, return-name)`` bindings.
+
+    The parameters of a binding with ``variadic=True`` end with `` variadic``,
+    so that only a table entry which says the same admits it.
+    """
     module_source = "\n".join(
         raw_line if at_module_scope else ""
         for raw_line, at_module_scope in _source_module_scope_lines(source)
@@ -503,7 +507,8 @@ def freestanding_module_scope_extern_bindings(
         if not binding_name.isidentifier():
             continue
         args, cursor = source_call_arguments(module_source, cursor)
-        if len(args) != 3:
+        variadic = len(args) == 4 and "".join(args[3].split()) == "variadic=True"
+        if len(args) != 3 and not variadic:
             continue
         symbol_literal = args[0].strip()
         if len(symbol_literal) < 2:
@@ -515,7 +520,11 @@ def freestanding_module_scope_extern_bindings(
         if "\\" in symbol:
             continue
         bindings.append(
-            (symbol, "".join(args[1].split()), args[2].strip())
+            (
+                symbol,
+                "".join(args[1].split()) + (" variadic" if variadic else ""),
+                args[2].strip(),
+            )
         )
     return bindings
 

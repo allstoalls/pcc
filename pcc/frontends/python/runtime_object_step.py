@@ -26,6 +26,9 @@ _NO_IMPLICIT_POLL_MODULES = (
     "py_cleanup_runtime", "py_exc_traceback",
     "py_capi_method_entry", "py_list_native_entry",
     "freestanding_gc_pressure",
+    # A new process runs these between fork and exec, where a poll could wait
+    # for a collector that only the parent has.
+    "freestanding_posix_process", "freestanding_darwin_posix", "freestanding_linux_posix",
 )
 
 

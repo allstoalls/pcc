@@ -53,13 +53,15 @@ from pcc.stdlib import netrc as port_netrc
 from pcc.stdlib import ntpath as port_ntpath
 from pcc.stdlib import posixpath as port_posixpath
 from pcc.stdlib import pprint as port_pprint
-from pcc.stdlib import pwd as port_pwd
 from pcc.stdlib import runpy as port_runpy
 from pcc.stdlib import signal as port_signal
 from pcc.stdlib import stat as port_stat
 from pcc.stdlib import sysconfig as port_sysconfig
 from pcc.stdlib import textwrap as port_textwrap
 from pcc.stdlib import uuid as port_uuid
+from tests.host_stdlib_ports import load_call_port
+
+port_pwd = load_call_port("pwd")
 
 
 MEASURED_BUILD_TOOL_GAP = frozenset(
@@ -1078,11 +1080,6 @@ def test_pwd_struct_passwd_sequence_surface_matches_cpython():
         assert getattr(port_record, name) == getattr(host_record, name)
     with pytest.raises(AttributeError):
         port_record.pw_dir = "/changed"
-
-
-def test_pwd_process_global_enumeration_fails_closed():
-    with pytest.raises(NotImplementedError, match="serialized NSS enumeration"):
-        port_pwd.getpwall()
 
 
 def test_pwd_lookup_input_validation_matches_cpython():

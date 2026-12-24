@@ -322,7 +322,9 @@ def explicit_owned_runtime(request, monkeypatch):
 
 def _record_execution(directory, label, command, environment):
     start_ns = time.monotonic_ns()
-    result = run_process_group_timeout(command, env=environment, timeout=10)
+    # The limit ends a program that hangs. One with PCC_LOG=gc writes 200000
+    # lines, which took over 10 seconds on a machine that ran other builds.
+    result = run_process_group_timeout(command, env=environment, timeout=120)
     end_ns = time.monotonic_ns()
     (directory / (label + ".stdout")).write_text(result.stdout)
     (directory / (label + ".stderr")).write_text(result.stderr)

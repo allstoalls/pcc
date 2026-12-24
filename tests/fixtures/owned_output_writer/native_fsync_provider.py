@@ -64,6 +64,22 @@ class Temporary:
         self.stream.close()
 
 
+released = []
+
+
+class Watched:
+    """Its descriptor may close with it, so it lives until the call is done."""
+    def __init__(self, value):
+        self.value = value
+
+    def fileno(self):
+        released.append('fileno')
+        return self.value
+
+    def __del__(self):
+        released.append('release')
+
+
 def main(path):
     assert saved_sync is os.fsync
     with open(path, 'w+b') as stream:
@@ -77,6 +93,9 @@ def main(path):
         assert saved_sync(Descriptor(fd)) is None
         assert saved_sync(Temporary(path)) is None
         assert stream.tell() == 7
+        released.clear()
+        assert saved_sync(Watched(fd)) is None
+        assert released == ['fileno', 'release']
         for value in (-1, -2147483648, Descriptor(-1)):
             try:
                 saved_sync(value)
@@ -140,13 +159,17 @@ def main(path):
         assert error.args == (9, 'Bad file descriptor')
     else:
         raise AssertionError('closed descriptor accepted')
-    with open(os.devnull, 'rb') as stream:
-        try:
-            saved_sync(stream)
-        except OSError as error:
-            assert error.errno == 22
-        else:
-            raise AssertionError('non-synchronizable descriptor accepted')
+    # A pipe holds no storage. The null device does on macOS 27.
+    reader, writer = os.pipe()
+    try:
+        saved_sync(writer)
+    except OSError as error:
+        assert error.errno == 22
+    else:
+        raise AssertionError('non-synchronizable descriptor accepted')
+    finally:
+        os.close(reader)
+        os.close(writer)
     with warnings.catch_warnings(record=True) as captured:
         warnings.simplefilter('always')
         try:
@@ -156,6 +179,14 @@ def main(path):
     assert len(captured) == 1
     assert captured[0].category is RuntimeWarning
     assert str(captured[0].message) == 'bool is used as a file descriptor'
+    with warnings.catch_warnings(record=True) as captured:
+        warnings.simplefilter('always')
+        try:
+            saved_sync(Descriptor(False))
+        except OSError:
+            pass
+    # Only the argument itself is checked, not the result of fileno().
+    assert not captured
     with warnings.catch_warnings():
         warnings.simplefilter('error', RuntimeWarning)
         try:

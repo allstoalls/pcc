@@ -84,6 +84,8 @@ class FileRuntime(Runtime):
         self.load(ROOT/'pcc/runtime/py/py_file.py')
         self.load_selected(ROOT/'pcc/runtime/py/freestanding_errno.py',
                            {'pcc_errno_exception_kind'})
+        self.load_selected(ROOT/'pcc/runtime/py/py_os_mkdir.py',
+                           {'_os_append','_mkdir_error','py_os_fspath'})
         self.install_integer_runtime()
 
     def load_selected(self, path, names, constants=()):

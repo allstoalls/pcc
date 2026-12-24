@@ -112,3 +112,22 @@ def decode_escapes(raw: str, is_bytes: bool = False) -> str:
         out.append(c)
         i += 1
     return "".join(out)
+
+
+def clean_docstring(text: str) -> str:
+    """A docstring without the indentation of its source, as CPython compiles
+    it: every line loses the smallest indentation that a line after the first
+    one has, and the first line loses all of its own."""
+    lines = text.expandtabs(8).split("\n")
+    margin = -1
+    for line in lines[1:]:
+        content = line.lstrip(" ")
+        if content and (margin < 0 or len(line) - len(content) < margin):
+            margin = len(line) - len(content)
+    cleaned = [lines[0].lstrip(" ")]
+    for line in lines[1:]:
+        content = line.lstrip(" ")
+        # A line of spaces alone may be shorter than the margin.
+        cleaned.append(line[margin:] if margin > 0 and len(line) - len(content) >= margin
+                       else content if margin > 0 else line)
+    return "\n".join(cleaned)

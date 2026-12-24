@@ -478,6 +478,9 @@ def emit_namespace_class(lowering, cd, info):
         arguments.append(cell)
         suffix = ()
     _runtime_call(parent, "py_metaclass_call", arguments, result, span, suffix)
+    if info.struct_sequence:
+        lowering.emit_struct_sequence_seal(
+            parent.builder.load(result, name=parent._fresh("structseq.class.current")))
     if defaults is not None:
         status = parent.builder.call(
             parent.runtime["py_class_write_namespace_slots"],

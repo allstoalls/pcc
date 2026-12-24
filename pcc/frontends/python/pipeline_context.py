@@ -51,6 +51,7 @@ from pcc.frontends.python.pipeline_closed_world import (
     qualified_class_base_name,
     resolve_class_base_export,
     _closed_world_boxed_int_functions,
+    _closed_world_object_globals,
 )
 from pcc.frontends.python.pipeline_exports import annotation_module_bindings, _qualify_export_annotation_refs
 from pcc.frontends.python.pipeline_libpython import ast_field_value as _py_ast_field_value
@@ -1678,6 +1679,7 @@ def _contextual_counts_from_exports(
             codegen._native_function_object_exports = (
                 _closed_world_function_object_exports(native_exports, mod_name)
             )
+            codegen._own_object_globals = _closed_world_object_globals(native_exports, mod_name)
             codegen._native_boxed_int_functions = _closed_world_boxed_int_functions(
                 native_exports, mod_name,
             )
