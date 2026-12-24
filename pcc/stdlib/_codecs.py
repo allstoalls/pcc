@@ -7,14 +7,16 @@ conversions while it holds nothing to handle; the code here takes over at
 the first character or byte that needs an error handler.
 """
 
-import sys as _sys
+from pcc.extern import c_obj, extern
+
+_linked_module = extern("pcc_linked_module", (c_obj,), c_obj)
 
 _search_functions = []
 _search_cache = {}
 _error_handlers = {}
 
 _SURROGATES = range(0xD800, 0xE000)
-_LITTLE = _sys.byteorder == "little"
+_LITTLE = True  # every target of pcc
 
 
 # --- Registry ----------------------------------------------------------------
@@ -85,6 +87,19 @@ def lookup(encoding, /):
     raise LookupError("unknown encoding: " + encoding)
 
 
+def _warn(message, category, level):
+    warnings = _linked_module("warnings")
+    if warnings is not None:
+        warnings.warn(message, category, stacklevel=level + 1)
+
+
+def _character_names():
+    unicodedata = _linked_module("unicodedata")
+    if unicodedata is None:
+        raise NotImplementedError("character names need the module unicodedata, which this program does not import")
+    return unicodedata
+
+
 def _converted(which, function, obj, encoding, errors):
     try:
         result = function(obj) if errors is None else function(obj, errors)
@@ -142,9 +157,8 @@ def _encode_text(text, encoding, errors):
     codec = _text_codec(encoding, "codecs.encode()")
     result = _converted("encoding", codec[0], text, encoding, errors)
     if isinstance(result, bytearray):
-        import warnings
-        warnings.warn(f"encoder {encoding} returned bytearray instead of bytes; "
-                      "use codecs.encode() to encode to arbitrary types", RuntimeWarning, stacklevel=2)
+        _warn(f"encoder {encoding} returned bytearray instead of bytes; "
+              "use codecs.encode() to encode to arbitrary types", RuntimeWarning, 2)
         return bytes(result)
     if not isinstance(result, bytes):
         raise TypeError(f"'{encoding}' encoder returned '{type(result).__name__}' instead of 'bytes'; "
@@ -301,8 +315,7 @@ def namereplace_errors(exception, /):
     """Implements the 'namereplace' error handling, which replaces an unencodable character with a \\N{...} escape sequence."""
     if not isinstance(exception, UnicodeEncodeError):
         raise _wrong_exception(exception)
-    import unicodedata
-
+    unicodedata = _character_names()
     start, end = _span(exception)
     out = []
     for ch in exception.object[start:end]:
@@ -327,7 +340,7 @@ def _standard_encoding(name):
         width = 2 if name[:2] == "16" else 4
         rest = name[2:]
         if not rest:
-            return width, _sys.byteorder
+            return width, "little"
         if rest[0] in "-_":
             rest = rest[1:]
         if rest in ("be", "le"):
@@ -995,9 +1008,7 @@ _HEX_ESCAPES = {120: (2, "truncated \\xXX escape"), 117: (4, "truncated \\uXXXX 
 
 
 def _invalid_escape(message):
-    import warnings
-
-    warnings.warn(message + " Such sequences will not work in the future. ", DeprecationWarning, stacklevel=3)
+    _warn(message + " Such sequences will not work in the future. ", DeprecationWarning, 3)
 
 
 def unicode_escape_decode(data, errors=None, final=True, /):
@@ -1063,10 +1074,8 @@ def unicode_escape_decode(data, errors=None, final=True, /):
                     elif stop > at:
                         name = data[at:stop].decode("latin-1")
                         at = stop + 1
-                        import unicodedata
-
                         try:
-                            found = unicodedata.lookup(name)
+                            found = _character_names().lookup(name)
                         except KeyError:
                             found = ""
                         if len(found) == 1:
@@ -1244,7 +1253,7 @@ class EncodingMap(dict):
 
     def size(self):
         """Return the size (in bytes) of this object."""
-        return _sys.getsizeof(self)
+        return self.__sizeof__()
 
 
 def charmap_build(map, /):

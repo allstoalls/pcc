@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pcc.extern import c_int64, c_obj, extern
 
+_linked_module = extern("pcc_linked_module", (c_obj,), c_obj)
 _blocks = extern("py_hash_blocks", (c_int64, c_obj, c_obj, c_int64), c_obj)
 _sha256_new = extern("py_sha256_state_new", (), c_obj)
 _sha256_update = extern("py_sha256_state_update", (c_obj, c_obj), c_obj)
@@ -102,11 +103,11 @@ def constructor_data(data, string):
     if data is not None:
         raise TypeError("'data' and 'string' are mutually exclusive and support for 'string' "
                         "keyword parameter is slated for removal in a future version.")
-    import warnings
-
-    warnings.warn("the 'string' keyword parameter is deprecated since Python 3.15 and slated "
-                  "for removal in Python 3.19; use the 'data' keyword parameter or pass the data "
-                  "to hash as a positional argument instead", DeprecationWarning, stacklevel=3)
+    warnings = _linked_module("warnings")
+    if warnings is not None:
+        warnings.warn("the 'string' keyword parameter is deprecated since Python 3.15 and slated "
+                      "for removal in Python 3.19; use the 'data' keyword parameter or pass the data "
+                      "to hash as a positional argument instead", DeprecationWarning, stacklevel=3)
     return octets(string)
 
 

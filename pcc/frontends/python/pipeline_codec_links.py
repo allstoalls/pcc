@@ -5,7 +5,8 @@ UTF-16-LE/BE itself. Every other codec, and every error handler that a
 program registers, is in the linked module ``_codecs``. A program that
 imports ``codecs`` holds it; for the others this module reads the source:
 an encoding that is not one of the native names, or that only the running
-program knows, adds the module. Text inside strings and comments counts too,
+program knows, adds the module. The library modules that a codec needs in a
+rare case only (``pcc_linked_module`` finds them) are added here as well. Text inside strings and comments counts too,
 which costs a link and changes nothing else.
 """
 
@@ -104,11 +105,18 @@ def linked_codec_modules(source):
         while at >= 0 and not needed:
             needed = _argument_needs_codecs(source, at + len(marker))
             at = source.find(marker, at + 1)
+    found = []
+    if "namereplace" in source or "unicode_escape" in source or "unicode-escape" in source:
+        found.append("unicodedata")
+        found.append("warnings")
+    if "codecs.open" in source or ("hashlib" in source and "string=" in source):
+        found.append("warnings")
     if not text_call and "str(" not in source and "open(" not in source:
-        return []
+        return found
     if not needed:
         needed = _spells_other_codec(source)
-    found = ["_codecs"] if needed else []
+    if needed:
+        found.append("_codecs")
     if needed or registry:
         for module, names in _PACKAGE_CODECS:
             for name in names:

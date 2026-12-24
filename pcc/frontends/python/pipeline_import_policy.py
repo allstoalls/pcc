@@ -105,8 +105,11 @@ def _field_discovery_classifier_is_original():
     return dataclasses_field_runtime_names is _FIELD_DISCOVERY_RUNTIME_NAMES
 
 
-def native_projections_only(source: str, provider: str) -> bool:
+def native_projections_only(source: str, provider: str, library: bool = False) -> bool:
     """Prove that every use of the imported provider has a native owner.
+
+    A module of the library (``library``) can use ``sys``: it does not reach
+    the provider through ``sys.modules``.
 
     The live namespace publishes eval and exec, which require the full source
     parser. A type value is already the runtime's canonical object. The
@@ -149,7 +152,7 @@ def native_projections_only(source: str, provider: str) -> bool:
                     imports += 1
             continue
         if isinstance(node, ImportFrom):
-            if node.module in ("sys", "importlib") or any(name == "*" for name, _ in node.names):
+            if not library and (node.module in ("sys", "importlib") or any(name == "*" for name, _ in node.names)):
                 return False
             if node.module == "builtins" and any(attr not in types for attr, _ in node.names):
                 return False
@@ -164,7 +167,7 @@ def native_projections_only(source: str, provider: str) -> bool:
         if isinstance(node, Name) and node.ident in (
             provider, "__builtins__", "globals", "locals", "vars", "dir", "eval",
             "exec", "__import__", "importlib", "sys",
-        ):
+        ) and not (library and node.ident == "sys"):
             return False
         if provider == "weakref" and isinstance(node, Call):
             fn = node.func

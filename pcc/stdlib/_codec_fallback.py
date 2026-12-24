@@ -11,7 +11,11 @@ from __future__ import annotations
 
 import codecs
 
+from pcc.extern import c_obj, extern
+
 from _codec_tables import ALIASES, SINGLE_BYTE
+
+_linked_module = extern("pcc_linked_module", (c_obj,), c_obj)
 
 _aliases: dict = {}
 
@@ -356,9 +360,6 @@ def search(name):
     found = _unicode_info(module)
     if found is not None:
         return found
-    try:
-        linked = __import__("encodings." + module, fromlist=["getregentry"], level=0)
-    except ImportError:
-        return None
+    linked = _linked_module("encodings." + module)
     entry = getattr(linked, "getregentry", None)
     return None if entry is None else entry()

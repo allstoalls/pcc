@@ -1327,6 +1327,21 @@ def _str_encode_signed(s, mode: int):
 py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
 
 
+@c_abi_export("pcc_linked_module")
+def pcc_linked_module(name):
+    """The program's module called ``name``, imported now if it was not, or
+    None. A library module asks this way for one that only a rare branch
+    needs, so that its own import does not link it everywhere."""
+    if ptr_is_null(name) or is_tagged_int(name) or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        py_raise_owned(py_exc_new(3, cstr("module name must be a string")))
+        return null()
+    module = py_compiled_module_import_by_name(ptr_add(name, PYSTROBJECT_DATA_OFFSET))
+    if ptr_is_null(module) and py_err_occurred() == 0:
+        module = global_load_ptr("py_None")
+        py_incref(module)
+    return module
+
+
 def _codecs_call(function, value, encoding, errors):
     """``_codecs.<function>(value, encoding, errors)``, for a codec or an
     error handler without native code. NULL without an exception when the
