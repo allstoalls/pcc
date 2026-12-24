@@ -34,7 +34,7 @@ def visible_member(definition, name):
     """
     bases = definition.bases
     if not any([specifier.dependent for specifier in bases]) or any(
-            [name == member for member, _coord, _owner in definition.using_declarations]):
+            [name == item.member for item in definition.using_declarations]):
         return find_member(definition, name)[0]
     return find_member(definition, name, [specifier for specifier in bases if not specifier.dependent])[0]
 
@@ -159,60 +159,6 @@ def _concrete_base(base, access, coord, dependent, virtual):
     if base.is_final:
         raise CppDiagnostic("cpp.derive-final-class", "cannot derive from final class '" + base.name + "'", coord)
     return BaseSpecifier(base, access, coord, dependent, virtual)
-
-
-def using_declaration(parser, definition):
-    """`using Base::member;` ([namespace.udecl]), where it changes no meaning.
-
-    Lookup in the class already finds the members of its base. The declaration
-    then only matters for access, and for another member of the same name.
-    Those uses stay explicit gaps; check_using_declarations() finds the latter.
-    """
-    keyword = parser._expect("using")
-    parser._accept("typename")
-    from pcc.frontends.cpp.declarators import _scope_separator
-    name = parser._name()
-    owner, member, constructors = None, None, False
-    if parser._peek().value == "<":
-        from pcc.frontends.cpp.class_templates import specialize
-        symbol = parser.scope.resolve_name(name)
-        if symbol is not None and symbol.kind == "class-template":
-            owner = specialize(parser, symbol, name.coord)
-            if _scope_separator(parser.cursor) is not None:
-                member = parser._identifier().value
-                constructors = member == name.parts[-1]
-    elif len(name.parts) > 1:
-        from pcc.frontends.cpp.declarators import QualifiedName
-        symbol = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
-                                           qualifier_only=True)
-        owner, member = None if symbol is None else unqualified(symbol.dtype), name.parts[-1]
-        constructors = member == name.parts[-2] or owner is not None and member == owner.name  # [class.qual]/2
-    direct = [specifier for specifier in definition.bases if unqualified(specifier.dtype) is owner]
-    if owner is None or member is None or parser._peek().value != ";":
-        unsupported("this class using-declaration is not implemented", keyword.coord)
-    parser._expect(";")
-    if constructors and direct:
-        if definition.inherits_constructors is not None:
-            unsupported("inheriting the constructors of two bases is not implemented", name.coord)
-        definition.inherits_constructors = direct[0], name.coord  # inherited_constructors.py
-        return
-    if constructors or not is_proper_base(owner, definition):
-        raise CppDiagnostic("cpp.invalid-using-declaration", "a class using-declaration must name a member of a base",
-                            name.coord)
-    found, _ = find_member(owner, member)
-    if found is None:
-        raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member + "'", name.coord)
-    if (any([route_access(path, "public") != "public" for path in routes(definition, owner)])
-            or definition.access != "public"
-            or any(getattr(item, "access", "public") != "public" for item in [found] + (found.overloads or []))):
-        unsupported("a class using-declaration that can change access is not implemented", name.coord)
-    definition.using_declarations.append((member, name.coord, owner))
-
-
-def check_using_declarations(definition):
-    for name, coord, _owner in definition.using_declarations:
-        if name in definition.scope.names:
-            unsupported("a class using-declaration together with a member of the same name is not implemented", coord)
 
 
 def _require_trivial_empty_base(base, coord):

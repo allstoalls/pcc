@@ -82,6 +82,8 @@ class Symbol:
         self.deleted_template = False
         self.template_origin = None
         self.template_arguments = ()
+        # What a class using-declaration makes this symbol stand for (member_using.py).
+        self.used_member = None
         self.pattern = None
         # The tokens of a template body that each instantiation binds.
         self.retained_body = None
@@ -375,6 +377,8 @@ class Scope:
                     symbol = getattr(injected, "declaration_symbol", None)
             naming = getattr(scope, "class_type", None) if index or name.global_scope else None
             self.check_named_member_access(symbol, name.coord, naming)
+            if symbol is not None and symbol.used_member is not None and symbol.kind not in ("function", "member"):
+                symbol = symbol.used_member
             if index != len(name.parts) - 1:
                 if symbol is not None and symbol.kind in ("template-type", "class-template"):
                     raise CppDiagnostic("cpp.unsupported.dependent-lookup",

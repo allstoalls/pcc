@@ -67,7 +67,7 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
         raise CppDiagnostic("cpp.invalid-constructor", "a constructor cannot have a return type", symbol.coord)
     if group is not None:
         for previous in group.overloads:
-            if previous.template_parameters:
+            if previous.template_parameters or previous.used_member is not None:
                 continue
             if previous.variadic != symbol.variadic:
                 continue
@@ -260,6 +260,8 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
         require_member_access(parser.scope, selected, naming_class or object_class, object_class, coord)
     else:
         parser.scope.check_member_access(selected, coord)
+    from pcc.frontends.cpp.member_using import selected as used_member
+    selected, object_expression = used_member(parser, selected, object_expression, coord)
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, coord)
     if not address_available:
@@ -328,7 +330,7 @@ def is_static_group(group):
                                          for method in group.overloads)
 
 
-def call_static_member(parser, group, arguments, coord, discarded_base=None):
+def call_static_member(parser, group, arguments, coord, discarded_base=None, check_access=True):
     # [class.static.mfct]: no this parameter. [expr.ref]/[expr.call]: an
     # object-qualified postfix expression is still evaluated before arguments.
     require_nontemplate_mixed_call(parser, group, coord)
@@ -347,7 +349,9 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None):
                                 coord, [arg.null_pointer for arg in arguments],
                                 [arg.lvalue or arg.assignment_result for arg in arguments])
     parser._check_call_value_abi(selected, coord)
-    parser.scope.check_named_member_access(selected, coord)
+    if check_access:
+        parser.scope.check_named_member_access(selected, coord)
+    selected = selected.used_member or selected
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, coord)
     from pcc.frontends.cpp.default_arguments import expand

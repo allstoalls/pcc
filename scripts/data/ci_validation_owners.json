@@ -5150,6 +5150,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_member_using_declarations.py::test_programs_run_natively_with_owned_compile_assemble_and_link[members-of-every-kind]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_memory_builtins.py::test_memory_builtins_execute_on_the_owned_toolchain",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

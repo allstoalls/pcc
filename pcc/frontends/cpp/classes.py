@@ -213,7 +213,7 @@ class ClassDefinition:
         self.virtual_functions = []
         # The BaseSpecifiers of the direct bases (base_graph.py).
         self.bases = ()
-        self.using_declarations = []  # (member, coord, class that declares it)
+        self.using_declarations = []  # member_using.py
         # The tables of a complete dynamic class (virtual_tables.py) and its layout (base_layout.py).
         self.virtual_tables, self.record = [], None
         self.complete = False
@@ -754,8 +754,8 @@ def _parse_class_definition(parser, keyword, dtype):
                     alias_index = parser.cursor.position + 2
                     if (alias_index >= len(parser.cursor.tokens)
                             or parser.cursor.tokens[alias_index].value != "="):
-                        from pcc.frontends.cpp.inheritance import using_declaration
-                        using_declaration(parser, definition)
+                        from pcc.frontends.cpp.member_using import parse as parse_using_declaration
+                        parse_using_declaration(parser, definition)
                         continue
                 prior_names = set(definition.scope.names)
                 member_count = len(prior_names)
@@ -938,8 +938,8 @@ def _parse_class_definition(parser, keyword, dtype):
                 parser._expect(";")
     finally:
         parser.scope = parent
-    from pcc.frontends.cpp.inheritance import check_using_declarations
-    check_using_declarations(definition)
+    from pcc.frontends.cpp.member_using import declare as declare_used_members
+    declare_used_members(definition)
     from pcc.frontends.cpp.implicit_members import declare as declare_implicit_members
     definition.method_declarations.extend(declare_implicit_members(parser, definition))
     # A deleted D1 cannot override a non-deleted base D1. Check that rule
@@ -1330,6 +1330,7 @@ def member_access(parser, expression, operator, member):
             result.constant_fact = unmodeled(result.dtype, "object enumerator base constant evaluation", member.coord)
         return result
     if getattr(symbol, "static_data_member", False):
+        symbol = symbol.used_member or symbol
         from pcc.frontends.cpp.static_data_members import object_member_access
         return object_member_access(parser, expression, operator, symbol, member)
     if symbol.kind != "member":
@@ -1355,6 +1356,11 @@ def named_data_member(parser, symbol, naming, coord):
 
 def data_member(parser, expression, operator, symbol, dtype, coord):
     """The non-static data member `symbol` of an object of type `dtype` ([expr.ref]/4)."""
+    if symbol.used_member is not None:
+        from pcc.frontends.cpp.inheritance import base_pointer, base_subobject
+        symbol = symbol.used_member
+        expression = (base_pointer if operator == "->" else base_subobject)(parser, expression, symbol.class_owner, coord)
+        dtype = expression.dtype if operator == "." else unqualified(expression.dtype).pointee
     result_type = symbol.dtype
     if isinstance(dtype, ConstType) and not symbol.mutable:
         result_type = qualify_const(result_type)

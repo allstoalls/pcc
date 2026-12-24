@@ -188,6 +188,9 @@ def parse_address(parser, coord):
         parser.scope.check_member_access(selected, member.coord)
     else:
         require_member_access(parser.scope, selected, owner, None, member.coord)
+    if selected.used_member is not None:
+        selected = selected.used_member
+        declaring = selected.class_owner
     if getattr(selected, "method_virtual", False):
         unsupported(member.coord, "the address of a virtual function is not implemented")
     if selected.variadic:

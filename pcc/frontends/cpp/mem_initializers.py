@@ -47,7 +47,8 @@ def parse(parser, definition):
             key = owner
         elif named is not None:
             key = named
-        elif target is None or target.kind != "member" or target.class_owner is not owner:
+        elif (target is None or target.kind != "member" or target.class_owner is not owner
+              or target.used_member is not None):
             raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name a direct non-static data member",
                                 name.coord)
         else:

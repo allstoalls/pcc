@@ -4,6 +4,8 @@ The implicit object participates in overload ranking, not in deduction of the
 source template's explicit parameter list. Do not register or emit a body while
 forming candidates. The selected concrete member reuses the ordinary call path.
 """
+from copy import copy
+
 from pcc.frontends.cpp.array_references import argument_types, separate
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
@@ -75,9 +77,13 @@ def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
             if immediate_reference_to_void(origin, bindings) or not names_member_types(origin, bindings):
                 continue
             try:
-                method = make_candidate(parser, origin, bindings)
+                method = make_candidate(parser, origin.used_member or origin, bindings)
             except SubstitutionFailure:
                 continue
+            if origin.used_member is not None:
+                view = copy(method)
+                view.used_member, view.class_owner, view.access = method, origin.class_owner, origin.access
+                method = view
         elif explicit is not None:
             continue
         # Reuse ordinary conversion ranking, including reference value category
@@ -139,6 +145,8 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     is_static = getattr(selected, 'method_static', False)
     if receiver is None and not is_static:
         raise missing
+    from pcc.frontends.cpp.member_using import selected as used_member
+    selected, receiver = used_member(parser, selected, receiver, coord)
     parser._check_call_value_abi(selected, coord)
     if (parser.constant_manifest and selected.template_origin is not None
             and selected.template_origin.constexpr_function):
@@ -148,7 +156,7 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     single = single_overload(group, selected, coord)
     if is_static:
         return call_static_member(parser, single, actuals, coord,
-                                  None if named or receiver is None else receiver.node)
+                                  None if named or receiver is None else receiver.node, check_access=False)
     return call_member(parser, single, receiver, actuals, coord, True,
                        virtual_dispatch=virtual_dispatch, check_access=False)
 

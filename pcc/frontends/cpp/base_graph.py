@@ -143,7 +143,7 @@ def find_member(dtype, name, bases=None):
 def _declarations(derived, name, prefix, bases):
     """The declarations of `name` that nothing in their own base class hides, as (symbol, class, route)."""
     definition = derived if hasattr(derived, "bases") else unqualified(derived).definition
-    named = [owner for member, _coord, owner in definition.using_declarations if member == name]
+    named = [item.owner for item in definition.using_declarations if item.member == name]
     found = []
     for specifier in bases:
         base = unqualified(specifier.dtype)

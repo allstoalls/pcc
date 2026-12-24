@@ -110,6 +110,7 @@ def designator(parser, group, coord):
         if getattr(selected, "method_static", False):
             # [class.static.mfct]: an ordinary function in the class's scope.
             parser.scope.check_named_member_access(selected, coord)
+            selected = selected.used_member or selected
             if not parser.unevaluated_depth:
                 from pcc.frontends.cpp.class_template_members import request_body
                 request_body(parser, selected, coord)
@@ -172,7 +173,7 @@ def template_id_designator(parser, group, explicit, coord):
             else:
                 bindings = _partial_arguments(parser, candidate, explicit, coord)
             if bindings is not None and names_member_types(candidate, bindings):
-                found.append(make_candidate(parser, candidate, bindings) if members
+                found.append(make_candidate(parser, candidate.used_member or candidate, bindings) if members
                              else function_specialization(candidate, bindings, explicit))
         except CppDiagnostic as error:  # [temp.deduct]/8
             if error.code.startswith("cpp.unsupported."):

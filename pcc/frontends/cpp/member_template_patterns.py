@@ -92,7 +92,6 @@ def pattern_call(parser, group, receiver, arguments, coord, *, operator='->', to
                  named=False, virtual_dispatch=True, explicit=None):
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.member_template_calls import select
-    from pcc.frontends.cpp.members import is_static_group
     if operator == '.' and not receiver.lvalue:
         raise CppDiagnostic('cpp.unsupported.member-templates', 'class temporary requires materialization', coord)
     selected = None
@@ -103,6 +102,9 @@ def pattern_call(parser, group, receiver, arguments, coord, *, operator='->', to
                        receiver if operator == '->' else Expression(None, PointerType(receiver.dtype)))
             selected = select(parser, group, pointer, arguments, coord, explicit)
             parser.scope.check_member_access(selected, coord)
+            if selected.used_member is not None:
+                raise CppDiagnostic('cpp.unsupported.member-templates',
+                                    'a member from a using-declaration is not implemented here', coord)
             if selected.deleted_template:
                 raise CppDiagnostic('cpp.deleted-function', 'selected member template is deleted', coord)
             if receiver is None and not selected.method_static:
@@ -157,6 +159,9 @@ def replay(parser, pattern, bindings, environment):
         # Already selected nondependent candidates retain their declaration
         # identity. Do not rededuce them or enqueue any losing candidate.
         parser.scope.check_member_access(selected, pattern.coord)
+        if selected.used_member is not None:
+            raise CppDiagnostic('cpp.unsupported.member-templates',
+                                'a member from a using-declaration is not implemented here', pattern.coord)
         if receiver is None and not selected.method_static:
             raise CppDiagnostic('cpp.nonstatic-member-without-object', 'a non-static member requires an object', pattern.coord)
         if selected.deleted_template:

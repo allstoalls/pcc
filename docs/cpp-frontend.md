@@ -777,13 +777,17 @@ of a virtual base comes from the table of the object. Each base with virtual
 functions at another address has its own table, whose entries adjust the object
 address (`virtual_tables.py`). While a base is constructed or destroyed, the object
 has the tables of that base. Only the constructor of the complete object constructs
-the virtual bases. Two subobjects of one empty class that would share an address,
-covariant results that refer to a base at another address and base pack expansions
-are diagnosed ([tests](../tests/cpp/test_cpp_multiple_inheritance.py)).
+the virtual bases. Two subobjects of one empty class that would share an address
+and covariant results that refer to a base at another address are diagnosed
+([tests](../tests/cpp/test_cpp_multiple_inheritance.py)).
 
 `dynamic_cast` and `typeid` use the type records that handlers use
 (`type_information.py`). `std::type_info` has no virtual destructor, and both are
 diagnosed on Windows ([tests](../tests/cpp/test_cpp_dynamic_types.py)).
+
+`using Base::member;` in a class can change the access of the member, and the functions
+that it names join those of the class (`member_using.py`,
+[tests](../tests/cpp/test_cpp_member_using_declarations.py)).
 
 `object.C::member` and `object.C<T>::member` name data members, functions and templates
 of the class or of a base (`qualified_member_calls.py`).

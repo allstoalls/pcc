@@ -158,7 +158,7 @@ def overridden_in(bases, symbol):
         if group is None or group.kind != "function":
             continue
         for candidate in group.overloads:
-            if getattr(candidate, "method_virtual", False) and _same_signature(candidate, symbol):
+            if getattr(candidate, "method_virtual", False) and candidate.used_member is None and _same_signature(candidate, symbol):
                 return candidate
     return None
 
