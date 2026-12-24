@@ -22,6 +22,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "async_iteration",
     "attribute_store_hooks",
     "bytearray_members",
+    "class_alias_shadowing",
     "class_receivers",
     "class_relations",
     "closure_context_managers",

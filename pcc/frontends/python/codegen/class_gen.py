@@ -8020,7 +8020,9 @@ class ClassLowering:
         parent = self.parent
         if parent.current_func_def is not None:
             slot = parent.env.get(info.name)
-            if slot is not None:
+            # Another local of that name is not the class, which a module
+            # alias of the class may still name here.
+            if slot is not None and not parent._local_hides_class(info.name):
                 _alloca, ir_ty, declared_ty = slot
                 if _classgen_ir_type_is_pointer(ir_ty):
                     # The Name owner checks lexical boundness and reloads
