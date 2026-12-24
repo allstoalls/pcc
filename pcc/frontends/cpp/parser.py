@@ -318,6 +318,8 @@ class CppParser:
         self.function_jumps = None
         self.constexpr_if_depth = 0
         self.default_argument_binding = None
+        self.call_position = None  # source_positions.Position of the call whose defaults are bound.
+        self.position_used = False
         self.condition_end = None  # The token that ends the declaration of a condition.
         self.language_linkage = None
         tokens = without_hints(self._tokenize(text[len(CPP20_MARK):] if self.cpp20 else text, filename))
@@ -2872,6 +2874,12 @@ class CppParser:
             opening = self.cursor.position + (self._peek().value == "=")
             if self.cursor.tokens[opening + 1].value == "}" and value_initializes(definition):
                 aggregate_list = False
+        from pcc.frontends.cpp.aggregate_construction import constructed, initialize_local as initialize_aggregate
+        if aggregate_list and self.template_function is None and constructed(dtype):
+            self._accept("=")
+            statements = initialize_aggregate(self, symbol)
+            self.lifetimes.register(self, symbol)
+            return statements
         if definition.constructors.overloads and not aggregate_list:
             from pcc.frontends.cpp.constructors import construct_local
             statements = construct_local(self, symbol)
@@ -4510,6 +4518,9 @@ class CppParser:
         from pcc.frontends.cpp.builtins import FUNCTIONS, parse as parse_function
         if token.value in FUNCTIONS:
             return parse_function(self, token)
+        from pcc.frontends.cpp import source_positions
+        if token.value in source_positions.NAMES:
+            return source_positions.expression(self, token)
         if token.value == "this":
             if self.member_function is None or self.this_symbol is None:
                 raise CppDiagnostic("cpp.this-outside-member", "this requires a non-static member function", token.coord)

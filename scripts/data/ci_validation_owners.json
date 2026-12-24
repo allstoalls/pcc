@@ -82,6 +82,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_aggregate_construction.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constructed-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_aggregate_construction.py::test_programs_run_natively_with_owned_compile_assemble_and_link[designated-initializers]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_algorithm_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[iterator-categories-and-results]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1560,6 +1574,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_declarator_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link[templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_default_member_initializer_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link[bound-for-each-constructor]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -6082,6 +6103,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[variable-templates-of-two-unnamed-namespaces]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_source_positions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[positions-of-calls]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

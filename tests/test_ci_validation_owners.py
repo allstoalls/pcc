@@ -21,7 +21,7 @@ MAC = "macos-arm64"
 ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
-    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "algorithm_header": 3, "alias_substitution_failures": 1, "alias_templates": 2, "array_references": 4, "assignment_functions": 4,
+    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 2, "algorithm_header": 3, "alias_substitution_failures": 1, "alias_templates": 2, "array_references": 4, "assignment_functions": 4,
     "assignment_lvalues": 5, "assignment_operands": 3, "assignment_order": 6, "atomic_header": 3,
     "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
@@ -30,7 +30,7 @@ CPP_DARWIN_FEATURES = {
     "class_template_forms": 2, "class_temporaries": 10, "class_values": 18, "common_type": 1, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
     "constant_packs": 2, "constant_static_members": 4, "constexpr_member_functions": 14,
     "constructor_templates": 8, "conversion_functions": 13, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
-    "deleted_functions": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
+    "default_member_initializer_classes": 1, "deleted_functions": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
     "dependent_template_bases": 2, "dollar_identifiers": 1, "dynamic_initialization": 1,
     "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "exceptions": 36,
     "external_variable_templates": 3, "friend_functions": 2, "function_parameter_packs": 4,
@@ -46,7 +46,7 @@ CPP_DARWIN_FEATURES = {
     "partial_template_ids": 4, "pointer_templates": 1, "qualified_template_types": 3, "range_loops": 12,
     "ranges_header": 3, "ratio_header": 1, "record_alignment": 1, "ref_qualifiers": 2, "reference_members": 17, "restricted_pointers": 1,
     "retained_class_templates": 10, "returned_lists_and_function_names": 2, "rvalue_references": 34,
-    "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 9, "specialization_bodies": 7,
+    "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 9, "source_positions": 1, "specialization_bodies": 7,
     "specialization_bound_templates": 6, "static_cast_objects": 13, "static_class_arrays": 2,
     "static_tables_and_instantiations": 6, "static_variable_templates": 1, "std_function": 6,
     "string_class": 1, "string_conversions": 1, "string_literal_operators": 1, "tag_dispatch_templates": 2, "template_addresses": 3, "template_class_results": 7, "template_defaults": 2,
@@ -396,9 +396,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 734 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 787 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 267
+    assert len(grouped_native) == 738 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 791 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 273
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

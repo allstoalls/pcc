@@ -1,0 +1,163 @@
+"""An aggregate class with members that C does not copy: `Entry{"name", 1}`.
+
+N4659 [dcl.init.aggr]/3, [class.copy.elision]. The members are constructed in
+order at their addresses, so the value is a class prvalue like that of a
+constructor call. An exception destroys the members that are complete. The
+temporaries of the clauses belong to the enclosing full-expression.
+
+Explicit gap: arrays of such elements.
+"""
+from dataclasses import dataclass
+
+from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.class_result_guards import PendingClassResult, pending_node
+from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.initializers import InitializerClauses, ListInitializer
+from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, unqualified
+
+
+@dataclass(frozen=True, eq=False)
+class AggregatePrvalue(PendingClassResult):
+    dtype: object
+    initializer: ListInitializer
+    coord: object
+
+    def emit_into(self, parser, destination, coord):
+        """The statement that initializes the object at `destination`."""
+        pointer = unqualified(destination.dtype)
+        if not isinstance(pointer, PointerType) or pointer.pointee is not self.dtype:
+            raise CppDiagnostic("cpp.class-result-destination",
+                                "result destination must be a writable pointer to the exact class", coord)
+        clauses = InitializerClauses(self.initializer)
+        statements = _members(parser, self.dtype, destination.node, clauses, coord)
+        if clauses.peek() is not None:
+            raise CppDiagnostic("cpp.too-many-initializers", "too many aggregate initializer clauses", self.coord)
+        return c_ast.StmtExpr(c_ast.Compound([*statements, c_ast.Constant("int", "0", coord)], coord), coord)
+
+
+def constructed(dtype):
+    """Whether a list for this aggregate class does more than a C initializer can."""
+    definition = unqualified(dtype).definition
+    return definition.aggregate and not unqualified(dtype).is_union and any(
+        _constructed_member(member) for member in definition.members)
+
+
+def _constructed_member(member):
+    from pcc.frontends.cpp.class_values import trivially_copied
+    from pcc.frontends.cpp.default_member_initializers import bound_anew
+    from pcc.frontends.cpp.empty_values import empty_value
+    if bound_anew(member) or getattr(member, "default_initializer_receivers", ()):
+        return True
+    dtype = unqualified(member.dtype)
+    if not is_class_type(dtype):
+        return False
+    if dtype.definition.aggregate:
+        return constructed(dtype)
+    return not (trivially_copied(dtype) or empty_value(dtype))
+
+
+def prvalue(parser, dtype, initializer, coord):
+    """The value of a braced list for the aggregate class `dtype`."""
+    from pcc.frontends.cpp.classes import check_aggregate_destructor_access
+    from pcc.frontends.cpp.designated_initializers import ordered
+    from pcc.frontends.cpp.parser import Expression
+    owner = unqualified(dtype)
+    check_aggregate_destructor_access(owner.definition, parser.scope)
+    parser.has_class_result_plans = True
+    return Expression(AggregatePrvalue(owner, ordered(initializer, owner), coord), owner)
+
+
+def initialize_local(parser, symbol):
+    """The statements of `T name{...}` or `T name = {...}`; the list is ahead."""
+    from pcc.frontends.cpp.class_result_lifetimes import initialize_local as initialize
+    from pcc.frontends.cpp.initializers import parse_initializer_list
+    initializer = parse_initializer_list(parser)
+    parser._end_init_declarator()
+    return initialize(parser, symbol, prvalue(parser, symbol.dtype, initializer, symbol.coord), symbol.coord)
+
+
+def _members(parser, owner, address, clauses, coord):
+    """Initialize the members of the object at `address` from the next clauses."""
+    from pcc.frontends.cpp.lifetimes import subobject_region
+    pointer = PointerType(owner)
+    this = Symbol("this", "value", coord, dtype=pointer, c_name=parser._fresh_projection_name("__pcc_cpp_aggregate_"))
+    statements = [parser._decl(this.c_name, pointer, coord, address)]
+    for member in owner.definition.members:
+        statements += _member(parser, member, this, clauses, coord)
+        statements += subobject_region(parser, member, this)
+    return statements
+
+
+def _member(parser, member, this, clauses, coord):
+    from pcc.frontends.cpp.anonymous_unions import field as member_field
+    from pcc.frontends.cpp.empty_values import element_conversion
+    from pcc.frontends.cpp.initializers import _zero_initializer, initialize_element
+    field = member_field(c_ast.ID(this.c_name, coord), "->", member, coord)
+    without, dtype = clauses.skip_omitted(), unqualified(member.dtype)
+    if without and getattr(member, "default_initializer_tokens", None) is not None:
+        return _default(parser, member, this, field, coord)
+    if is_class_type(dtype):
+        return _class_member(parser, dtype, field, clauses, without, coord)
+    if without and isinstance(dtype, ReferenceType):
+        raise CppDiagnostic("cpp.reference-initializer-required", "a reference member needs an object to refer to", coord)
+    if without:
+        value = _zero_initializer(member.dtype, coord)
+    else:
+        value = initialize_element(member.dtype, clauses, parser.types, element_conversion(parser), parser.scope)
+    if array_type(dtype):
+        return _copied(parser, field, dtype, value, coord)
+    return [c_ast.Assignment("=", field, value, coord)]
+
+
+def _default(parser, member, this, field, coord):
+    """[dcl.init.aggr]/8: the default member initializer, whose temporaries end with it."""
+    from pcc.frontends.cpp.class_temporaries import end_statement
+    from pcc.frontends.cpp.default_member_initializers import arguments, value
+    from pcc.frontends.cpp.member_initialization import initialize
+    if array_type(member.dtype):
+        from pcc.frontends.cpp.arrays import zero_array_member
+        return [zero_array_member(parser, member.dtype, field, coord)]
+    if is_class_type(member.dtype):
+        store = initialize(parser, member, this, arguments(parser, member, this))
+    else:
+        store = c_ast.Assignment("=", field, value(parser, member, this), coord)
+    return [] if store is None else [end_statement(parser, store, coord)]
+
+
+def _class_member(parser, dtype, field, clauses, without, coord):
+    from pcc.frontends.cpp.class_result_lifetimes import construct
+    from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.class_values import converted_value, listed, same_class_value, trivially_copied
+    from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.parser import Expression
+    address = c_ast.UnaryOp("&", field, coord)
+    clause = None if without else clauses.peek()
+    if without or isinstance(clause, ListInitializer):
+        initializer = ListInitializer([], coord) if without else clauses.take()
+        value = listed(parser, dtype, initializer, coord, copy_initialization=True)
+    elif dtype.definition.aggregate and not is_class_type(clause.dtype):
+        # [dcl.init.aggr]/15: the clauses of a list without its own braces.
+        return _members(parser, dtype, address, clauses, coord)
+    else:
+        value = clauses.take()
+    if pending_node(value.node) and unqualified(value.dtype) is dtype:
+        return [construct(parser, value, dtype, Expression(address, PointerType(dtype)), coord)]
+    if trivially_copied(dtype) or empty_value(dtype):
+        node = same_class_value(parser, value, dtype)
+        if node is None:
+            node = converted_value(parser, value, dtype, coord)
+        if node is not None:
+            return [node] if empty_value(dtype) else [c_ast.Assignment("=", field, node, coord)]
+    value = converted(parser, dtype, [parser._decay_array(value)], coord, copy_initialization=True)
+    return [construct(parser, value, dtype, Expression(address, PointerType(dtype)), coord)]
+
+
+def _copied(parser, field, dtype, value, coord):
+    """The member array gets the value of a C initializer."""
+    local = parser._fresh_projection_name("__pcc_cpp_initial_")
+    size = c_ast.UnaryOp("sizeof", c_ast.ID(local, coord), coord)
+    copy = c_ast.FuncCall(c_ast.ID("__builtin_memcpy", coord), c_ast.ExprList([
+        c_ast.UnaryOp("&", field, coord), c_ast.UnaryOp("&", c_ast.ID(local, coord), coord), size], coord), coord)
+    return [c_ast.Compound([parser._decl(local, dtype, coord, value), copy], coord)]

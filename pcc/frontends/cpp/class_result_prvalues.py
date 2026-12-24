@@ -85,6 +85,11 @@ def list_prvalue(parser, dtype, clauses, coord, *, copy_initialization=False):
     require_context(parser, dtype, coord)
     from pcc.frontends.cpp.implicit_members import value_initializes
     listed = dtype.definition.aggregate and not (not clauses.clauses and value_initializes(dtype.definition))
+    if listed and not dtype.is_union:
+        from pcc.frontends.cpp.aggregate_construction import prvalue
+        return prvalue(parser, dtype, clauses, coord)
+    if not dtype.definition.constructors.overloads and not clauses.clauses and not listed:
+        return converted(parser, dtype, [], coord, direct_list=True)
     if listed or not dtype.definition.constructors.overloads:
         raise CppDiagnostic('cpp.unsupported.class-initialization',
                             'a list that initializes a temporary of this class is not implemented', coord)

@@ -904,7 +904,6 @@ def _parse_class_definition(parser, keyword, dtype):
                                             member.coord)
                     from pcc.frontends.cpp.default_member_initializers import collect
                     symbol.default_initializer_tokens = collect(parser)
-                    break
                 prior_data = True
                 if not parser._accept(","):
                     break

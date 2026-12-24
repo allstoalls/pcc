@@ -988,12 +988,13 @@ can also have class type, as in `static constexpr auto op = Or{};`. The
 one name. Classes of a function body still cannot have member functions.
 
 A default member initializer can be `= value`, `= {}` or `{...}`, also for
-arrays and for class members with a constructor. It is checked when the class is
-complete, and evaluated only by a constructor that does not initialize the
-member. An object of a class without a user-provided constructor whose members
-need it is initialized by its implicit default constructor. The list of an
-aggregate can leave out members with an initializer, unless that initializer has
-a class type or refers to another member. A `static const` member of integral
+arrays and for class members. It is checked when the class is
+complete, and evaluated only by a constructor or an aggregate's list that does not
+initialize the member. One of class type, or one that makes class temporaries, is
+bound for each of them ([tests](../tests/cpp/test_cpp_default_member_initializer_classes.py)).
+An object of a class without a user-provided constructor whose members
+need it is initialized by its implicit default constructor. A static object with
+such an aggregate's list is diagnosed. A `static const` member of integral
 or enumeration type can have its constant in the class; it needs a definition only
 if its address is used ([tests](../tests/cpp/test_cpp_named_class_specializations.py)).
 
@@ -1019,6 +1020,17 @@ and serve as `constexpr` members and static initializers. An initializer that is
 proven not to be constant, such as a call, runs before `main`, in the order of
 the definitions; one that pcc only fails to fold stays diagnosed. Dynamically
 initialized members of class templates are diagnosed.
+
+The list of an aggregate whose members have constructors constructs them in place, in
+order (`aggregate_construction.py`, [tests](../tests/cpp/test_cpp_aggregate_construction.py)).
+The value is a class prvalue: it can be returned, passed, or initialize a member without a
+copy. A list can name the members, as in `{.first = 1}`, in every language mode
+(`designated_initializers.py`). Arrays of such elements, designators of members of an anonymous
+union, and reference members that would extend a temporary object are diagnosed.
+
+`__builtin_FILE`, `__builtin_LINE`, `__builtin_COLUMN` and `__builtin_FUNCTION` give the
+position of the call, which for a default argument is the call that uses it
+(`source_positions.py`, [tests](../tests/cpp/test_cpp_source_positions.py)).
 
 `return {...};` initializes an arithmetic, pointer or aggregate result.
 `__func__` is one array per function and per template instance. `$` may appear in

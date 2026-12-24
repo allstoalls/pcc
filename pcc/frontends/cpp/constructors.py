@@ -396,7 +396,7 @@ def lower_member_initializers(parser, definition, this, initializers):
             from pcc.frontends.cpp.default_member_initializers import arguments as default_arguments
             from pcc.frontends.cpp.member_initialization import initialize
             given = (initializers[member] if member in initializers
-                     else default_arguments(member, c_ast.ID(this.c_name, member.coord)))
+                     else default_arguments(parser, member, this))
             store = initialize(parser, member, this, given)
             if store is not None:
                 stores.append(end_statement(parser, store, member.coord))
@@ -404,7 +404,7 @@ def lower_member_initializers(parser, definition, this, initializers):
             continue
         if member not in initializers and getattr(member, 'default_initializer_tokens', None) is not None:
             from pcc.frontends.cpp.default_member_initializers import value as default_value
-            value = default_value(member, c_ast.ID(this.c_name, member.coord))
+            value = default_value(parser, member, this)
         elif isinstance(member.dtype, ReferenceType):
             from pcc.frontends.cpp.reference_members import bound
             value = bound(parser, member, initializers.get(member), member.coord)

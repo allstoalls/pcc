@@ -567,9 +567,19 @@ def plan_default(parser, definition, symbol):
 
 def bind_default(parser, pending):
     """The body of a defaulted default constructor, made when something uses it."""
+    from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.constructors import lower_member_initializers
     symbol = pending.symbol
     definition = symbol.class_owner.definition
-    statements = in_class(parser, definition, symbol,
-                          lambda: lower_member_initializers(parser, definition, pending.this, {}))
+
+    def body():
+        # Each default member initializer is a full-expression.
+        enclosing = parser.full_expression, parser.temporary_storage
+        parser.full_expression, parser.temporary_storage = FullExpression(), []
+        try:
+            stores = lower_member_initializers(parser, definition, pending.this, {})
+            return parser.temporary_storage + stores
+        finally:
+            parser.full_expression, parser.temporary_storage = enclosing
+    statements = in_class(parser, definition, symbol, body)
     pending.function = c_ast.FuncDef(pending.declaration, None, c_ast.Compound(statements, pending.coord), pending.coord)

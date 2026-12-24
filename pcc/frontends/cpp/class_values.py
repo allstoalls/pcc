@@ -237,6 +237,8 @@ def from_arguments(parser, owner, arguments, coord):
 def listed(parser, owner, clauses, coord, *, copy_initialization=False):
     """The class prvalue that a braced list initializes ([dcl.init.list]/3)."""
     from pcc.frontends.cpp.braced_lists import initialized, list_element
+    from pcc.frontends.cpp.designated_initializers import ordered
+    clauses = ordered(clauses, owner)
     if list_element(owner) is not None:
         return initialized(parser, clauses, owner, coord)
     if not available(parser, owner):

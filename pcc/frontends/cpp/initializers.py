@@ -34,9 +34,18 @@ _SIGNIFICANDS = {"__fp16": 11, "float": 24, "double": 53}
 class ListInitializer:
     """One braced list; children are lists or existing typed Expressions."""
 
-    def __init__(self, clauses, coord):
-        self.clauses = tuple(clauses)
+    def __init__(self, clauses, coord, designators=None):
+        self.values = tuple(clauses)
         self.coord = coord
+        self.designators = designators  # The tokens of the names in `{.member = value}`.
+        self.union_member = None  # The one that a designator names, if this is the list of a union.
+
+    @property
+    def clauses(self):
+        """What the list holds in order. `designated_initializers.ordered` gives a designated one this form."""
+        if self.designators is not None:
+            raise CppDiagnostic("cpp.invalid-designator", "designators need an aggregate class", self.coord)
+        return self.values
 
 
 def parse_initializer_list(parser):
@@ -52,9 +61,22 @@ def parse_initializer_list(parser):
         )
     from pcc.frontends.cpp.function_pointers import overloaded
     opening = parser._expect("{")
-    clauses = []
+    clauses, designators = [], []
     if parser._accept("}"):
         return ListInitializer(clauses, opening.coord)
+    designated = parser._peek().value == "."
+
+    def parse_designator():
+        if not designated and parser._peek().value != ".":
+            return
+        if not parser._accept("."):
+            raise CppDiagnostic("cpp.invalid-designator", "a list has a designator for every clause or for none",
+                                parser._peek().coord)
+        designators.append(parser._identifier())
+        if not designated or parser._peek().value not in ("=", "{"):
+            raise CppDiagnostic("cpp.invalid-designator", "a designator is '.member' before an initializer, "
+                                "and a list has one for every clause or for none", parser._peek().coord)
+        parser._accept("=")
 
     def parse_clause():
         if parser._peek().value == "{":
@@ -70,14 +92,12 @@ def parse_initializer_list(parser):
 
     from pcc.frontends.cpp.variadic_templates import reject_expansion
     while True:
+        parse_designator()
         parse_clause()
         if parser._peek().value == "...":
             reject_expansion(parser)
-        if parser._accept("}"):
-            return ListInitializer(clauses, opening.coord)
-        parser._expect(",")
-        if parser._accept("}"):
-            return ListInitializer(clauses, opening.coord)
+        if parser._accept("}") or parser._expect(",") and parser._accept("}"):
+            return ListInitializer(clauses, opening.coord, designators if designated else None)
 
 
 def _integral_range(dtype, types):
@@ -232,22 +252,27 @@ def _lower_scalar(dtype, initializer, types, convert, coord):
     return convert(initializer, dtype, coord)
 
 
-def require_union_list_storage(dtype, types, coord):
-    """A union list stores only its first member; the other bytes must be zero.
+def require_union_list_storage(dtype, types, coord, member=None):
+    """A union list stores only one member, the first without a designator; the other bytes must be zero.
 
     Zero-initialization also zeroes a union's padding ([dcl.init]/6.3), but the
-    C initializer stores only the first member. Admit unions whose first
-    member covers the whole object.
+    C initializer stores only the member. Admit unions whose member covers
+    the whole object.
     """
     from pcc.frontends.cpp.size_queries import object_layout
     definition = unqualified(dtype).definition
     if not definition.members:
         return
-    first = object_layout(definition.members[0].dtype, types, coord).size
+    first = object_layout((member or definition.members[0]).dtype, types, coord).size
     if first != object_layout(dtype, types, coord).size:
         raise CppDiagnostic("cpp.unsupported.unions",
-                            "list-initialization of a union whose first member is smaller than the union "
+                            "list-initialization of a union member that is smaller than the union "
                             "is not implemented", coord)
+
+
+def _copies(source, dtype):
+    from pcc.frontends.cpp.inheritance import derived_to_base
+    return unqualified(source) is unqualified(dtype) or derived_to_base(unqualified(source), unqualified(dtype))
 
 
 def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
@@ -262,6 +287,8 @@ def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
         raise TypeError("aggregate initializer lowering requires a class type")
     if not isinstance(initializer, ListInitializer):
         raise TypeError("aggregate initializer lowering requires a braced initializer tree")
+    from pcc.frontends.cpp.designated_initializers import ordered
+    initializer = ordered(initializer, dtype)
     require_complete(dtype, initializer.coord)
     from pcc.frontends.cpp.default_member_initializers import has_initializers, unsupported
     initialized = has_initializers(unqualified(dtype).definition)
@@ -277,11 +304,10 @@ def lower_aggregate_initializer(dtype, initializer, types, convert, *, scope):
             initializer.coord,
         )
     # An aggregate initialized from a single same-type class expression uses
-    # copy semantics rather than an element list. Class-expression leaves also
-    # require copy/conversion semantics when they initialize a nested member.
+    # copy semantics rather than an element list.
     if (len(initializer.clauses) == 1
             and not isinstance(initializer.clauses[0], ListInitializer)
-            and is_class_type(initializer.clauses[0].dtype)):
+            and is_class_type(initializer.clauses[0].dtype) and _copies(initializer.clauses[0].dtype, dtype)):
         raise CppDiagnostic(
             "cpp.unsupported.class-initialization",
             "class-expression initializer clauses require copy/conversion semantics",
@@ -302,9 +328,18 @@ class InitializerClauses:
 
     def __init__(self, initializer):
         self.values, self.index, self.coord = initializer.clauses, 0, initializer.coord
+        self.union_member = initializer.union_member
 
     def peek(self):
         return self.values[self.index] if self.index < len(self.values) else None
+
+    def skip_omitted(self):
+        """Whether the next member has no clause."""
+        from pcc.frontends.cpp.designated_initializers import Omitted
+        if isinstance(self.peek(), Omitted):
+            self.index += 1
+            return True
+        return self.peek() is None
 
     def take(self):
         self.index += 1
@@ -316,18 +351,24 @@ def _aggregate_members(dtype, clauses, types, convert, scope):
     members = unqualified(dtype).definition.members
     if unqualified(dtype).is_union:
         # [dcl.init.aggr]/16: a union's list initializes its first member.
-        require_union_list_storage(dtype, types, clauses.coord)
+        chosen, clauses.union_member = clauses.union_member, None
+        require_union_list_storage(dtype, types, clauses.coord, chosen)
+        if chosen is not None:
+            value = initialize_element(chosen.dtype, clauses, types, convert, scope)
+            return c_ast.InitList([c_ast.NamedInitializer([c_ast.ID(chosen.c_name, clauses.coord)], value)],
+                                  clauses.coord)
         members = members[:1]
     from pcc.frontends.cpp.default_member_initializers import has_initializers, omitted
     values = []
     for member in members:
-        if clauses.peek() is None and getattr(member, "default_initializer_tokens", None) is not None:
+        without = clauses.skip_omitted()
+        if without and getattr(member, "default_initializer_tokens", None) is not None:
             values.append(omitted(member, clauses.coord))
-        elif clauses.peek() is None and is_class_type(member.dtype) and has_initializers(
+        elif without and is_class_type(member.dtype) and has_initializers(
                 unqualified(member.dtype).definition):
             values.append(lower_aggregate_initializer(member.dtype, ListInitializer([], clauses.coord), types, convert,
                                                       scope=scope))
-        elif clauses.peek() is None:
+        elif without:
             values.append(empty_list_initialize(member.dtype, clauses.coord, scope=scope)
                           if is_class_type(member.dtype)
                           else _zero_initializer(member.dtype, clauses.coord))
@@ -350,7 +391,7 @@ def initialize_element(dtype, clauses, types, convert, scope):
     )
     clause = clauses.peek()
     if isinstance(dtype, ReferenceType):
-        if isinstance(clause, ListInitializer) or is_class_type(dtype.referent):
+        if isinstance(clause, ListInitializer):
             raise CppDiagnostic("cpp.unsupported.references",
                                 "this initializer of a reference member of an aggregate is not implemented",
                                 clauses.coord)
