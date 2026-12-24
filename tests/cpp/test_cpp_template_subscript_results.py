@@ -18,7 +18,7 @@ import pytest
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
-from pcc.frontends.cpp.class_template_members import MethodInstance
+from pcc.frontends.cpp.retained_class_templates import DeferredMember
 from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -50,6 +50,8 @@ BOX = ('template<class T>struct Box{T*p;T&operator[](int i){return p[i];}'
        'const T&operator[](int i)const{return p[i];}};')
 
 SINGLE_PROGRAMS = (
+    ('enum-reference-result', 'enum E{A,B};template<class T>struct S{E v;E&get(){return v;}};'
+     'int cpp_test_entry(){S<int>s{A};s.get()=B;return s.v+41;}'),
     ('exact-upstream-member-excerpts', UPSTREAM_SCAFFOLD +
      'int cpp_test_entry(){int values[2]={1,41};DynArray<int>b{values,2};b[0]=1;'
      'const DynArray<int>c{values,2};return c[0]+c.PeekTop();}'),
@@ -138,12 +140,12 @@ def test_specialized_reference_results_keep_abi_address_and_member_mangling():
     tree = parser.parse(BOX +
                         'int f(Box<int>*p,const Box<int>*q){return (*p)[0]+(*q)[0];}')
     contexts = [entry.context for entry in parser.instance_registry.entries.values()
-                if isinstance(entry.context, MethodInstance)]
-    assert {context.symbol.c_name for context in contexts} == {'_ZN3BoxIiEixEi', '_ZNK3BoxIiEixEi'}
-    assert {context.symbol.dtype for context in contexts} == {
+                if isinstance(entry.context, DeferredMember)]
+    assert {context.pending.symbol.c_name for context in contexts} == {'_ZN3BoxIiEixEi', '_ZNK3BoxIiEixEi'}
+    assert {context.pending.symbol.dtype for context in contexts} == {
         ReferenceType('int'), ReferenceType(ConstType('int'))}
     for node in tree.ext:
-        if isinstance(node, c_ast.FuncDef) and node.decl.name in {c.symbol.c_name for c in contexts}:
+        if isinstance(node, c_ast.FuncDef) and node.decl.name in {c.pending.symbol.c_name for c in contexts}:
             assert isinstance(node.decl.type.type, c_ast.PtrDecl)
             assert node.decl.definition_linkage == 'external_odr'
 
@@ -170,16 +172,14 @@ INVALID = (
 )
 
 BOUNDARIES = (
-    ('unowned-template-assignment-operator', 'template<class T>struct S{int operator=();};',
-     'cpp.unsupported.class-templates'),
-    ('unowned-template-allocation-operator', 'template<class T>struct S{int operator new();};',
-     'cpp.unsupported.class-templates'),
-    ('unowned-template-deallocation-operator', 'template<class T>struct S{int operator delete();};',
-     'cpp.unsupported.class-templates'),
+    ('template-assignment-without-operand', 'template<class T>struct S{int operator=();};S<int> s;',
+     'cpp.invalid-assignment-operator'),
+    ('unowned-template-allocation-operator', 'template<class T>struct S{int operator new();};S<int> s;',
+     'cpp.unsupported.class-allocation-functions'),
+    ('unowned-template-deallocation-operator', 'template<class T>struct S{int operator delete();};S<int> s;',
+     'cpp.unsupported.class-allocation-functions'),
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
     ('reference-temporary', 'const int&f(){return 42;}', 'cpp.unsupported.reference-temporaries'),
-    ('enum-reference-pattern', 'enum E{A};template<class T>struct S{E&get();};',
-     'cpp.unsupported.enum-templates'),
     # allocation-use moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.
 )
 

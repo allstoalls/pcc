@@ -21,7 +21,7 @@ signatures remain explicit gaps. Original tests modeled on TinyXML2 11.0.0
 """
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp import CppParser
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
@@ -80,13 +80,3 @@ def test_a_member_declared_with_a_dependent_template_id_has_its_layout():
     CppParser(target_triple='x86_64-unknown-linux-gnu').parse(
         'typedef unsigned long size_t;template<class T,size_t N>struct B{T v[N];};'
         'template<size_t S>struct P{B<int,S> b;};int size(){return sizeof(P<3>)==12?1:-1;}int a[sizeof(P<3>)==12?1:-1];')
-
-
-@pytest.mark.parametrize('source,code', (
-    ('template<class T>struct B{T v;};template<class T>struct P{B<T*> get();};',
-     'cpp.unsupported.class-templates'),
-))
-def test_unmodeled_dependent_members_are_explicit(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source)
-    assert error.value.code == code

@@ -1,0 +1,234 @@
+// C++17 [numeric.ops], and midpoint from C++20. The overloads with an
+// execution policy are not provided.
+#ifndef _PCC_CXX_NUMERIC
+#define _PCC_CXX_NUMERIC
+
+#pragma GCC system_header
+
+#include <__pcc_constexpr20.h>
+#include <__pcc_iterator.h>
+#if __cplusplus >= 202002L
+#include <limits>
+#endif
+#include <type_traits>
+#include <utility>
+
+namespace std {
+
+struct __pcc_plus {
+    template<class A, class B> constexpr auto operator()(A &&__a, B &&__b) const
+        -> decltype(std::forward<A>(__a) + std::forward<B>(__b)) {
+        return std::forward<A>(__a) + std::forward<B>(__b);
+    }
+};
+struct __pcc_multiplies {
+    template<class A, class B> constexpr auto operator()(A &&__a, B &&__b) const
+        -> decltype(std::forward<A>(__a) * std::forward<B>(__b)) {
+        return std::forward<A>(__a) * std::forward<B>(__b);
+    }
+};
+
+// [accumulate], [reduce]. C++20 moves the old value into each operation.
+#if __cplusplus >= 202002L
+#define _PCC_OLD_VALUE(value) std::move(value)
+#else
+#define _PCC_OLD_VALUE(value) value
+#endif
+template<class It, class T, class Operation>
+_PCC_CONSTEXPR20 T accumulate(It __first, It __last, T __init, Operation __op) {
+    for (; __first != __last; ++__first) __init = __op(_PCC_OLD_VALUE(__init), *__first);
+    return __init;
+}
+template<class It, class T> _PCC_CONSTEXPR20 T accumulate(It __first, It __last, T __init) {
+    for (; __first != __last; ++__first) __init = _PCC_OLD_VALUE(__init) + *__first;
+    return __init;
+}
+template<class It, class T, class Operation>
+_PCC_CONSTEXPR20 T reduce(It __first, It __last, T __init, Operation __op) {
+    for (; __first != __last; ++__first) __init = __op(std::move(__init), *__first);
+    return __init;
+}
+template<class It, class T> _PCC_CONSTEXPR20 T reduce(It __first, It __last, T __init) {
+    return std::reduce(__first, __last, std::move(__init), __pcc_plus());
+}
+template<class It> _PCC_CONSTEXPR20 typename iterator_traits<It>::value_type reduce(It __first, It __last) {
+    return std::reduce(__first, __last, typename iterator_traits<It>::value_type(), __pcc_plus());
+}
+
+// [inner.product], [transform.reduce]
+template<class A, class B, class T, class Add, class Multiply>
+_PCC_CONSTEXPR20 T inner_product(A __first1, A __last1, B __first2, T __init, Add __add, Multiply __multiply) {
+    for (; __first1 != __last1; ++__first1, (void)++__first2)
+        __init = __add(_PCC_OLD_VALUE(__init), __multiply(*__first1, *__first2));
+    return __init;
+}
+template<class A, class B, class T> _PCC_CONSTEXPR20 T inner_product(A __first1, A __last1, B __first2, T __init) {
+    return std::inner_product(__first1, __last1, __first2, std::move(__init), __pcc_plus(), __pcc_multiplies());
+}
+template<class A, class B, class T, class Add, class Multiply>
+_PCC_CONSTEXPR20 T transform_reduce(A __first1, A __last1, B __first2, T __init, Add __add, Multiply __multiply) {
+    for (; __first1 != __last1; ++__first1, (void)++__first2)
+        __init = __add(std::move(__init), __multiply(*__first1, *__first2));
+    return __init;
+}
+template<class A, class B, class T>
+_PCC_CONSTEXPR20 T transform_reduce(A __first1, A __last1, B __first2, T __init) {
+    return std::transform_reduce(__first1, __last1, __first2, std::move(__init), __pcc_plus(), __pcc_multiplies());
+}
+template<class It, class T, class Add, class Function>
+_PCC_CONSTEXPR20 T transform_reduce(It __first, It __last, T __init, Add __add, Function __f) {
+    for (; __first != __last; ++__first) __init = __add(std::move(__init), __f(*__first));
+    return __init;
+}
+
+// [partial.sum], [adjacent.difference]
+template<class In, class Out, class Operation>
+_PCC_CONSTEXPR20 Out partial_sum(In __first, In __last, Out __result, Operation __op) {
+    if (__first == __last) return __result;
+    typename iterator_traits<In>::value_type __sum = *__first;
+    *__result = __sum;
+    while (++__first != __last) {
+        __sum = __op(_PCC_OLD_VALUE(__sum), *__first);
+        *++__result = __sum;
+    }
+    return ++__result;
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out partial_sum(In __first, In __last, Out __result) {
+    return std::partial_sum(__first, __last, __result, __pcc_plus());
+}
+template<class In, class Out, class Operation>
+_PCC_CONSTEXPR20 Out adjacent_difference(In __first, In __last, Out __result, Operation __op) {
+    if (__first == __last) return __result;
+    typename iterator_traits<In>::value_type __before = *__first;
+    *__result = __before;
+    while (++__first != __last) {
+        typename iterator_traits<In>::value_type __value = *__first;
+        *++__result = __op(__value, _PCC_OLD_VALUE(__before));
+        __before = std::move(__value);
+    }
+    return ++__result;
+}
+struct __pcc_minus {
+    template<class A, class B> constexpr auto operator()(A &&__a, B &&__b) const
+        -> decltype(std::forward<A>(__a) - std::forward<B>(__b)) {
+        return std::forward<A>(__a) - std::forward<B>(__b);
+    }
+};
+template<class In, class Out> _PCC_CONSTEXPR20 Out adjacent_difference(In __first, In __last, Out __result) {
+    return std::adjacent_difference(__first, __last, __result, __pcc_minus());
+}
+#undef _PCC_OLD_VALUE
+
+// [exclusive.scan], [inclusive.scan] and the transforming forms. The result
+// can be the range itself, so an element is read before its place is written.
+template<class In, class Out, class T, class Operation, class Function>
+_PCC_CONSTEXPR20 Out transform_exclusive_scan(In __first, In __last, Out __result, T __init, Operation __op,
+                                              Function __f) {
+    for (; __first != __last; ++__first, (void)++__result) {
+        T __next = __op(__init, __f(*__first));
+        *__result = std::move(__init);
+        __init = std::move(__next);
+    }
+    return __result;
+}
+struct __pcc_same_value {
+    template<class T> constexpr T &&operator()(T &&__value) const { return static_cast<T &&>(__value); }
+};
+template<class In, class Out, class T, class Operation>
+_PCC_CONSTEXPR20 Out exclusive_scan(In __first, In __last, Out __result, T __init, Operation __op) {
+    return std::transform_exclusive_scan(__first, __last, __result, std::move(__init), __op, __pcc_same_value());
+}
+template<class In, class Out, class T>
+_PCC_CONSTEXPR20 Out exclusive_scan(In __first, In __last, Out __result, T __init) {
+    return std::transform_exclusive_scan(__first, __last, __result, std::move(__init), __pcc_plus(),
+                                         __pcc_same_value());
+}
+template<class In, class Out, class Operation, class Function, class T>
+_PCC_CONSTEXPR20 Out transform_inclusive_scan(In __first, In __last, Out __result, Operation __op, Function __f,
+                                              T __init) {
+    for (; __first != __last; ++__first, (void)++__result) {
+        __init = __op(__init, __f(*__first));
+        *__result = __init;
+    }
+    return __result;
+}
+template<class In, class Out, class Operation, class Function>
+_PCC_CONSTEXPR20 Out transform_inclusive_scan(In __first, In __last, Out __result, Operation __op, Function __f) {
+    if (__first == __last) return __result;
+    typename iterator_traits<In>::value_type __init = __f(*__first);
+    *__result = __init;
+    return std::transform_inclusive_scan(++__first, __last, ++__result, __op, __f, __init);
+}
+template<class In, class Out, class Operation, class T>
+_PCC_CONSTEXPR20 Out inclusive_scan(In __first, In __last, Out __result, Operation __op, T __init) {
+    return std::transform_inclusive_scan(__first, __last, __result, __op, __pcc_same_value(), std::move(__init));
+}
+template<class In, class Out, class Operation>
+_PCC_CONSTEXPR20 Out inclusive_scan(In __first, In __last, Out __result, Operation __op) {
+    return std::transform_inclusive_scan(__first, __last, __result, __op, __pcc_same_value());
+}
+template<class In, class Out> _PCC_CONSTEXPR20 Out inclusive_scan(In __first, In __last, Out __result) {
+    return std::transform_inclusive_scan(__first, __last, __result, __pcc_plus(), __pcc_same_value());
+}
+
+// [numeric.iota]
+template<class It, class T> _PCC_CONSTEXPR20 void iota(It __first, It __last, T __value) {
+    for (; __first != __last; ++__first) {
+        *__first = __value;
+        ++__value;
+    }
+}
+
+// [numeric.ops.gcd], [numeric.ops.lcm]. The magnitudes are unsigned, so the
+// smallest negative value has one.
+template<class T> constexpr typename make_unsigned<T>::type __pcc_magnitude(T __value) {
+    return __value < 0 ? static_cast<typename make_unsigned<T>::type>(0 - static_cast<typename make_unsigned<T>::type>(__value))
+                       : static_cast<typename make_unsigned<T>::type>(__value);
+}
+template<class T> constexpr T __pcc_gcd(T __a, T __b) {
+    return __b == 0 ? __a : std::__pcc_gcd(__b, static_cast<T>(__a % __b));
+}
+template<class M, class N> constexpr typename common_type<M, N>::type gcd(M __m, N __n) {
+    static_assert(is_integral<M>::value && is_integral<N>::value, "std::gcd needs integers");
+    static_assert(!is_same<typename remove_cv<M>::type, bool>::value && !is_same<typename remove_cv<N>::type, bool>::value,
+                  "std::gcd does not take bool");
+    typedef typename common_type<M, N>::type __result;
+    typedef typename make_unsigned<__result>::type __word;
+    return static_cast<__result>(std::__pcc_gcd<__word>(std::__pcc_magnitude<M>(__m), std::__pcc_magnitude<N>(__n)));
+}
+template<class M, class N> constexpr typename common_type<M, N>::type lcm(M __m, N __n) {
+    static_assert(is_integral<M>::value && is_integral<N>::value, "std::lcm needs integers");
+    static_assert(!is_same<typename remove_cv<M>::type, bool>::value && !is_same<typename remove_cv<N>::type, bool>::value,
+                  "std::lcm does not take bool");
+    typedef typename common_type<M, N>::type __result;
+    typedef typename make_unsigned<__result>::type __word;
+    if (__m == 0 || __n == 0) return 0;
+    return static_cast<__result>(static_cast<__word>(std::__pcc_magnitude<M>(__m))
+                                 / std::__pcc_gcd<__word>(std::__pcc_magnitude<M>(__m), std::__pcc_magnitude<N>(__n))
+                                 * static_cast<__word>(std::__pcc_magnitude<N>(__n)));
+}
+
+#if __cplusplus >= 202002L
+// [numeric.ops.midpoint]: rounds towards the first argument and does not overflow.
+template<class T>
+constexpr enable_if_t<is_integral<T>::value && !is_same<T, bool>::value, T> midpoint(T __a, T __b) noexcept {
+    typedef typename make_unsigned<T>::type __word;
+    if (__a > __b) return static_cast<T>(__a - static_cast<T>(static_cast<__word>(static_cast<__word>(__a) - static_cast<__word>(__b)) / 2));
+    return static_cast<T>(__a + static_cast<T>(static_cast<__word>(static_cast<__word>(__b) - static_cast<__word>(__a)) / 2));
+}
+template<class T> constexpr enable_if_t<is_floating_point<T>::value, T> midpoint(T __a, T __b) noexcept {
+    const T __large = numeric_limits<T>::max() / 2;
+    const T __small = numeric_limits<T>::min() * 2;
+    const T __x = __a < 0 ? -__a : __a;
+    const T __y = __b < 0 ? -__b : __b;
+    if (__x <= __large && __y <= __large) return (__a + __b) / 2;
+    if (__x < __small) return __a + __b / 2;
+    if (__y < __small) return __a / 2 + __b;
+    return __a / 2 + __b / 2;
+}
+template<class T> constexpr enable_if_t<is_object<T>::value, T *> midpoint(T *__a, T *__b) {
+    return __a + (__b - __a) / 2;
+}
+#endif
+}
+#endif

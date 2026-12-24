@@ -174,9 +174,7 @@ INVALID = (
 # These inputs are valid C++17. Rejection documents an ownership gap, never
 # language invalidity; their reference lane must accept the exact originals.
 DEFERRED = (
-    ('class-converting-arm', 'struct S{S(int){}};void f(bool c,S*p){c?*p:42;}', 'cpp.unsupported.class-conversions'),
-    ('overloaded-comma-declaration', 'struct S{int n;};int operator,(S,int);void f(S*p){true?(*p,42):1;}', 'cpp.unsupported.syntax'),
-    ('class-comma-needs-overload-lookup', 'struct S{int n;};void f(S*p){true?(*p,42):1;}', 'cpp.unsupported.class-operators'),
+    ('class-without-conversion', 'struct S{};void f(bool c,S*p){c?*p:42;}', 'cpp.invalid-operands'),
     ('member-pointers', 'struct S{int a;int b;};void f(bool c){c?&S::a:&S::b;}', 'cpp.unsupported.member-pointers'),
     ('qualified-data-member-pointer',
      'struct S{int x;};void f(){&S::x;}', 'cpp.unsupported.member-pointers'),

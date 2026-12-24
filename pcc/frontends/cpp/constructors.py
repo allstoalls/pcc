@@ -11,7 +11,7 @@ belong to implicit_members.py and default_constructors.py.
 
 from pcc.frontends.cpp.array_references import argument_types
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import is_class_type, require_complete, require_enclosing_scope
 from pcc.frontends.cpp.declarators import DeclaratorParser, QualifiedName, parse_qualified_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_methods import define_outside, own_definition, static_definitions
@@ -19,8 +19,8 @@ from pcc.frontends.cpp.exception_specifications import parse_exception_specifica
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, array_type, contains_function,
-    is_enum_type, unqualified,
+    ConstType, PointerType, ReferenceType, array_type, contains_function, function_type,
+    unqualified,
 )
 
 
@@ -58,7 +58,8 @@ def _declaration(parser, symbol, params, parameter_symbols, defining):
     from pcc.frontends.cpp.empty_values import split_parameters
     arguments, symbol.parameter_objects = split_parameters(
         parser, arguments, parameter_symbols, [dtype for _, dtype in params])
-    arguments.insert(0, parser._decl(this.c_name, this.dtype, coord))
+    from pcc.frontends.cpp.virtual_tables import hidden_parameters
+    arguments[:0] = [parser._decl(this.c_name, this.dtype, coord), *hidden_parameters(symbol.class_owner, coord)]
     declaration = parser._decl(symbol.c_name, "void", coord)
     declaration.type = c_ast.FuncDecl(c_ast.ParamList(arguments, coord), declaration.type, coord)
     if symbol.internal_linkage:
@@ -94,11 +95,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         owner = unqualified(target.dtype)
         require_complete(owner, name.coord)
         definition = owner.definition
-        enclosing = owner.declaration_scope
-        while enclosing is not None and enclosing is not parent:
-            enclosing = enclosing.parent
-        if enclosing is None:
-            raise CppDiagnostic("cpp.member-definition-namespace", "constructor definition must be in an enclosing namespace", name.coord)
+        require_enclosing_scope(parser, owner, parent, name.coord)
     else:
         owner = definition.dtype
         if name.global_scope or len(name.parts) != 1:
@@ -125,25 +122,16 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     for _, dtype in params:
         if contains_function(dtype):
             from pcc.frontends.cpp.function_pointers import pointer_to_function, require_class_operands
-            if not pointer_to_function(dtype):
+            referent = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
+            signature = unqualified(referent.pointee) if pointer_to_function(referent) else referent
+            if not function_type(signature):
                 raise CppDiagnostic("cpp.unsupported.function-pointers",
-                                    "constructor callback parameters require a function pointer passed by value",
-                                    name.coord)
-            signature = unqualified(unqualified(dtype).pointee)
+                                    "constructor callback parameters require a function pointer", name.coord)
             require_class_operands(parser, (signature.result, *signature.parameters), name.coord)
         from pcc.frontends.cpp.empty_values import left_out
         if is_class_type(dtype) and not left_out(parser, dtype, name.coord):
             _require_value_parameter(parser, owner, dtype, name.coord, used=not outside and parser._peek().value in (":", "{")
                                      and getattr(owner, "template_origin", None) is None or outside)
-        plain = unqualified(dtype)
-        pointee = plain
-        while isinstance(pointee, (PointerType, ReferenceType)):
-            pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType) else pointee.pointee)
-        if (is_class_type(pointee) and pointee.internal_linkage and not deleted
-                and not (static_definitions(owner) and static_definitions(pointee))):
-            raise CppDiagnostic("cpp.unsupported.class-linkage", "constructor signatures with internal-linkage class types require ABI support", name.coord)
-        if is_enum_type(pointee) and pointee.internal_linkage and not static_definitions(owner):
-            raise CppDiagnostic("cpp.unsupported.enum-linkage", "constructor signatures with internal-linkage enum types require ABI support", name.coord)
     defaulted = not deleted and parser._peek().value == "="
     if defaulted:
         if exception_specification is False:
@@ -223,7 +211,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class constructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition
-        tokens = collect_definition(parser, owner)
+        tokens = collect_definition(parser)
         own_definition(symbol)
         definition.inline_constructors.append(DeferredConstructor(
             symbol, parameter_scope, declaration, this, tokens, name.coord,
@@ -232,129 +220,13 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     if not outside:
         parser._expect(";")
         return declaration
+    if parser.kept_definition is not None:
+        from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition
+        from pcc.frontends.cpp.outside_members import keep
+        return keep(parser, DeferredConstructor(
+            symbol, parameter_scope, declaration, this, collect_definition(parser), name.coord))
     define_outside(parser, symbol, declaration, inline, name.coord)
     return bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, name.coord)
-
-
-def _initialized_name(parser, definition, name):
-    """[class.base.init]/2: what a mem-initializer names, a member or a class.
-
-    The class can be a template-id, and can name its constructor as `B<T>::B`.
-    """
-    target = definition.scope.lookup(name.value, name.coord)
-    base = getattr(definition, "base", None)
-    if (base is None or parser._peek().value not in ("<", ":") or target is not None and target.kind == "member"
-            or getattr(parser, "class_template_method", None) is not None):
-        return target
-    from pcc.frontends.cpp.inline_constructors import class_name
-    from pcc.frontends.cpp.parser import CppToken, TokenCursor
-    start = parser.cursor.position - 1
-    class_name(parser)
-    tokens = tuple(parser.cursor.tokens[start:parser.cursor.position])
-    if _names_constructor(tokens):
-        tokens = tokens[:-3]
-    enclosing, parser.cursor = parser.cursor, TokenCursor(tokens + (CppToken("EOF", "", name.coord),))
-    try:
-        dtype = unqualified(parser._type(check_lowering=False))
-        complete = parser._peek().kind == "EOF"
-    finally:
-        parser.cursor = enclosing
-    if not complete or dtype is not base.dtype and dtype is not definition.dtype:
-        raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name the direct base class", name.coord)
-    return Symbol(dtype.name, "type", name.coord, dtype=dtype)
-
-
-def _names_constructor(tokens):
-    """[class.qual]/2: `B::B`, or `B<T>::B`."""
-    if len(tokens) < 4 or tokens[-2].value != ":" or tokens[-3].value != ":":
-        return False
-    name = tokens[-1].value
-    return tokens[-4].value == name or tokens[-4].value in (">", ">>") and any(
-        token.value == name and tokens[index + 1].value == "<" for index, token in enumerate(tokens[:-4]))
-
-
-def parse_member_initializers(parser, definition):
-    """Bind initializer names/expressions in the active constructor scope.
-
-    The caller may retain typed Pattern expressions; this pass does not emit
-    stores or decide a dependent member's eventual initialization conversion.
-    """
-    owner = definition.dtype
-    initializers = {}
-    if parser._accept(":"):
-        while True:
-            member = parser._identifier()
-            if member.value == owner.name and parser._peek().value != "<":
-                raise CppDiagnostic("cpp.unsupported.delegating-constructors", "delegation requires constructor lifetime integration", member.coord)
-            target = _initialized_name(parser, definition, member)
-            if (target is not None and target.kind == "type"
-                    and unqualified(target.dtype) is owner):
-                raise CppDiagnostic("cpp.unsupported.delegating-constructors",
-                                    "delegation requires constructor lifetime integration", member.coord)
-            base = getattr(definition, "base", None)
-            if (base is not None and target is not None and target.kind == "type"
-                    and unqualified(target.dtype) is base.dtype):
-                # [class.base.init]/2: a mem-initializer naming the direct base.
-                if getattr(parser, 'class_template_method', None) is not None:
-                    raise CppDiagnostic("cpp.unsupported.class-templates",
-                                        "base construction patterns require dependent lifetime semantics", member.coord)
-                if base in initializers:
-                    raise CppDiagnostic("cpp.duplicate-member-initializer", "base class initialized more than once", member.coord)
-                if parser._peek().value != "(":
-                    raise CppDiagnostic("cpp.unsupported.constructor-list-initialization", "braced base initialization requires direct-list conversion rules", parser._peek().coord)
-                parser._expect("(")
-                from pcc.frontends.cpp.member_initialization import MemberArguments
-                arguments = []
-                if parser._peek().value != ")":
-                    while True:
-                        arguments.append(parse_constructor_argument(parser))
-                        if not parser._accept(","):
-                            break
-                parser._expect(")")
-                initializers[base] = MemberArguments(arguments)
-                if not parser._accept(","):
-                    break
-                continue
-            if target is None or target.kind != "member" or target.class_owner is not owner:
-                raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name a direct non-static data member", member.coord)
-            if target in initializers:
-                raise CppDiagnostic("cpp.duplicate-member-initializer", "data member initialized more than once", member.coord)
-            from pcc.frontends.cpp.anonymous_unions import require_single_initializer
-            require_single_initializer(target, initializers, member.coord)
-            if parser._peek().value != "(":
-                raise CppDiagnostic("cpp.unsupported.constructor-list-initialization", "braced member initialization requires direct-list conversion rules", parser._peek().coord)
-            parser._expect("(")
-            if array_type(target.dtype):
-                if parser._peek().value != ')':
-                    if parser._peek().kind == 'STRING_LITERAL':
-                        raise CppDiagnostic('cpp.unsupported.string-array-initialization',
-                                            'array member string encoding and terminator rules are not implemented', member.coord)
-                    # Consume the actual expression grammar first. An unowned
-                    # string/other expression must retain its capability error,
-                    # not be declared ill-formed by inspecting its first token.
-                    parser._expression()
-                    raise CppDiagnostic('cpp.invalid-array-initializer',
-                                        'C++17 array member initialization requires braces, a string literal or empty parentheses', member.coord)
-                expression = None
-            elif is_class_type(target.dtype):
-                if getattr(parser, 'class_template_method', None) is not None:
-                    raise CppDiagnostic("cpp.unsupported.class-templates",
-                                        "class member construction patterns require dependent lifetime semantics", member.coord)
-                from pcc.frontends.cpp.member_initialization import MemberArguments
-                arguments = []
-                if parser._peek().value != ")":
-                    while True:
-                        arguments.append(parse_constructor_argument(parser))
-                        if not parser._accept(","):
-                            break
-                expression = MemberArguments(arguments)
-            else:
-                expression = None if parser._peek().value == ")" else parser._expression()
-            parser._expect(")")
-            initializers[target] = expression
-            if not parser._accept(","):
-                break
-    return initializers
 
 
 def lower_member_initializers(parser, definition, this, initializers):
@@ -363,41 +235,57 @@ def lower_member_initializers(parser, definition, this, initializers):
     An exception after a subobject is complete destroys it ([except.ctor]/3).
     """
     from pcc.frontends.cpp.lifetimes import subobject_region
-    stores = []
-    base = getattr(definition, "base", None)
-    if base is not None:
-        # [class.base.init]/13: the direct base is initialized before members.
-        from pcc.frontends.cpp.inheritance import base_slot
-        stores.extend(lower_base_initializer(parser, definition, this, initializers.get(base)))
-        stores.extend(subobject_region(parser, base_slot(definition), this))
-    if definition.polymorphic:
-        # [class.cdtor]/4: after the base subobject, before any member, the
-        # class's own table (the base constructor stored the base's).
-        from pcc.frontends.cpp.virtual_functions import vptr_store
-        stores.append(vptr_store(definition, this, this.coord))
+    from pcc.frontends.cpp.mem_initializers import ArrayList, delegated
+    if definition.dtype in initializers:
+        return delegated(parser, definition.dtype, this, initializers[definition.dtype])
+    from pcc.frontends.cpp.inheritance import base_slots
+    from pcc.frontends.cpp.virtual_tables import if_complete, stores as table_stores
+    stores, slots = [], base_slots(definition)
+    if any([slot.virtual for slot in slots]):
+        # [class.cdtor]/2: the initializer of a base can use a virtual base of the object.
+        stores.extend(table_stores(parser, definition, this, this.coord))
+    for slot in slots:
+        # [class.base.init]/13: the bases are initialized before the members, first the virtual ones.
+        initialized = lower_base_initializer(parser, definition, this, slot, initializers.get(slot.key))
+        stores.extend([if_complete(initialized, slot.coord)] if slot.virtual and initialized else initialized)
+        stores.extend(subobject_region(parser, slot, this))
+    if definition.dynamic:
+        # [class.cdtor]/4: after the base subobjects, before any member, the
+        # tables of this class (the base constructors stored theirs).
+        stores.extend(table_stores(parser, definition, this, this.coord))
     from pcc.frontends.cpp.anonymous_unions import field as member_field, initialized_member
+    from pcc.frontends.cpp.class_arrays import constructed as constructed_array, member as array_member
     from pcc.frontends.cpp.class_temporaries import end_statement
     from pcc.frontends.cpp.implicit_members import CopiedStorage
     for member in definition.members:
         given = initializers.get(member)
         if isinstance(given, CopiedStorage):
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
-            stores.append(given.store(parser, member.dtype, field, member.coord))
+            stores.extend(given.stores(parser, member.dtype, field, member.coord))
+            stores.extend(subobject_region(parser, member, this))
             continue
         member = initialized_member(member, initializers)
         if member is None:
             continue
         if array_type(member.dtype):
             from pcc.frontends.cpp.arrays import const_array_elements, zero_array_member
+            if constructed_array(member.dtype):
+                stores.extend(array_member(parser, member, this, initializers))
+                stores.extend(subobject_region(parser, member, this))
+                continue
             if member not in initializers and getattr(member, 'default_initializer_tokens', None) is None:
                 if const_array_elements(member.dtype):
                     raise CppDiagnostic('cpp.const-initializer',
                                         'const array elements require initialization', member.coord)
                 # Default-initialization of scalar elements emits no stores.
                 continue
-            if initializers.get(member) is not None:
-                raise CppDiagnostic('cpp.invalid-array-initializer',
-                                    'C++17 parenthesized array member initialization requires an empty list', member.coord)
+            if isinstance(initializers.get(member), ArrayList):
+                stores.extend(initializers[member].stores(parser, member, this))
+                continue
+            if member not in initializers:
+                from pcc.frontends.cpp.default_member_initializers import array_stores
+                stores.extend(array_stores(parser, member, this))
+                continue
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
             stores.append(zero_array_member(parser, member.dtype, field, member.coord))
             continue
@@ -405,7 +293,7 @@ def lower_member_initializers(parser, definition, this, initializers):
             from pcc.frontends.cpp.default_member_initializers import arguments as default_arguments
             from pcc.frontends.cpp.member_initialization import initialize
             given = (initializers[member] if member in initializers
-                     else default_arguments(member, c_ast.ID(this.c_name, member.coord)))
+                     else default_arguments(parser, member, this))
             store = initialize(parser, member, this, given)
             if store is not None:
                 stores.append(end_statement(parser, store, member.coord))
@@ -413,7 +301,7 @@ def lower_member_initializers(parser, definition, this, initializers):
             continue
         if member not in initializers and getattr(member, 'default_initializer_tokens', None) is not None:
             from pcc.frontends.cpp.default_member_initializers import value as default_value
-            value = default_value(member, c_ast.ID(this.c_name, member.coord))
+            value = default_value(parser, member, this)
         elif isinstance(member.dtype, ReferenceType):
             from pcc.frontends.cpp.reference_members import bound
             value = bound(parser, member, initializers.get(member), member.coord)
@@ -432,14 +320,19 @@ def lower_member_initializers(parser, definition, this, initializers):
     return stores
 
 
-def lower_base_initializer(parser, definition, this, initializer):
+def lower_base_initializer(parser, definition, this, slot, initializer):
     """Construct the base subobject at its address; never copy or zero it."""
-    from pcc.frontends.cpp.inheritance import base_slot
-    slot = base_slot(definition)
+    from pcc.frontends.cpp.inherited_constructors import Passed
     base = slot.dtype
+    if isinstance(initializer, Passed):
+        return [initializer.call(parser, slot.subobject_address(this, slot.coord), slot.coord,
+                                 slot.arguments(slot.coord))]
     copied = initializer is not None and len(initializer.expressions) == 1 and (
         unqualified(initializer.expressions[0].dtype) is base)
     if not base.definition.constructors.overloads and not copied:
+        if initializer is not None and not initializer.expressions and base.definition.aggregate:
+            from pcc.frontends.cpp.aggregate_construction import empty_base
+            return empty_base(parser, base, slot.subobject_address(this, slot.coord), slot.coord)
         if initializer is not None:
             raise CppDiagnostic("cpp.unsupported.base-classes",
                                 "value-initializing a base without constructors is not implemented", slot.coord)
@@ -458,8 +351,10 @@ def lower_base_initializer(parser, definition, this, initializer):
     # [class.base.init]: the base subobject of *this, a `definition` object.
     from pcc.frontends.cpp.class_temporaries import end_statement
     call = constructor_call(parser, base, arguments, slot.subobject_address(this, slot.coord), slot.coord,
+                            direct_list=initializer is not None and initializer.direct_list,
                             initialization_kind="value" if initializer is not None and not arguments else "default",
-                            object_type=base, access_object=definition.dtype, temporaries=True)
+                            object_type=base, access_object=definition.dtype, temporaries=True,
+                            tables=slot.arguments(slot.coord))
     return [end_statement(parser, call, slot.coord)]
 
 
@@ -475,7 +370,8 @@ def literal_type(dtype):
         return False
     return ((definition.standard_aggregate or any(constructor.constexpr and not is_copy_constructor(constructor, dtype)
                                                   for constructor in definition.constructors.overloads))
-            and (definition.base is None or literal_type(definition.base.dtype))
+            and not any([specifier.virtual for specifier in definition.bases])
+            and all(literal_type(specifier.dtype) for specifier in definition.bases)
             and all(literal_type(member.dtype) for member in definition.members))
 
 
@@ -494,8 +390,8 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
     passed = passed_parameters(parser, symbol.parameters, symbol.coord)
     members = [initialized_member(member, initializers) for member in definition.members]
     message = "constexpr constructor requires complete integral initialization and an empty body"
-    if (getattr(definition, "base", None) is not None or definition.polymorphic
-            or definition.destructor is not None or definition.dtype.is_union
+    if (definition.bases or definition.dynamic
+            or definition.destructor is not None or definition.dtype.is_union or definition.dtype in initializers
             or body.block_items or len(stores) != len(definition.members)
             or any(not literal_type(symbol.parameters[index]) for index in passed)
             or any(not parser.types.integral(m.dtype) for m in members if m is not None)):
@@ -542,6 +438,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
                             "member construction requires a declared enclosing destructor", coord)
     previous_member, previous_this, previous_return = parser.member_function, parser.this_symbol, parser.return_type
     from pcc.frontends.cpp.class_temporaries import FullExpression
+    from pcc.frontends.cpp.mem_initializers import parse
     # [class.temporary]/4: each mem-initializer is a full-expression. A store
     # takes the temporaries that its own tree constructs.
     enclosing = parser.full_expression, parser.temporary_storage
@@ -549,7 +446,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
     parser.scope = parameter_scope
     parser.member_function, parser.this_symbol, parser.return_type = symbol, this, "void"
     try:
-        initializers = parse_member_initializers(parser, definition)
+        initializers = parse(parser, definition)
         stores = lower_member_initializers(parser, definition, this, initializers)
         storage = parser.temporary_storage
         parser.full_expression, parser.temporary_storage = enclosing
@@ -733,7 +630,7 @@ def parse_constructor_argument(parser):
 def constructor_call(parser, dtype, arguments, address, coord, *,
                      direct_list=False, copy_initialization=False,
                      initialization_kind="default", object_type=None, access_object=None,
-                     temporaries=False, prvalue=False):
+                     temporaries=False, prvalue=False, tables=None):
     """Select the existing C1 at an already-evaluated complete-object address.
 
     With `temporaries` the call is a whole full-expression, so that a
@@ -824,7 +721,10 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
     from pcc.frontends.cpp.default_constructors import value_initialization_prefix
     zeroing, address = value_initialization_prefix(parser, selected, address, coord, initialization_kind)
     preparation.extend(zeroing)
-    call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList([address] + converted, coord), coord)
+    if tables is None:
+        from pcc.frontends.cpp.virtual_tables import complete_arguments
+        tables = complete_arguments(dtype, coord)
+    call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList([address, *tables, *converted], coord), coord)
     invocation = (c_ast.StmtExpr(c_ast.Compound(preparation + [call], coord), coord)
                   if preparation else call)
     from pcc.frontends.cpp.default_constructors import request_definition

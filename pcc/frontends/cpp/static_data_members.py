@@ -27,7 +27,11 @@ such definitions, and static constants as its elements. In a class with internal
 linkage this object is `static` and needs no such target. C++17 still permits
 the redundant namespace-scope declaration `constexpr T C::m;` ([depr.static_constexpr]).
 
-Explicit gaps: other in-class initializers (const and inline members), arrays
+A const member of integral or enumeration type can have its constant initializer in the class
+([class.static.data]/3). That is no definition: reading it needs none, and any other use names the
+object that the namespace-scope definition, which repeats no initializer, provides.
+
+Explicit gaps: in-class initializers of inline members, arrays
 of unknown bound in the class and of class type, string initialization of
 arrays, unions, local classes, members that are not constexpr in unnamed
 namespaces and in implicit instantiations, and several declarators in one
@@ -44,7 +48,7 @@ from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.objects import braced_clauses, check_static_record, define, static_initializer
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.templates import same_type
-from pcc.frontends.cpp.types import array_type, is_enum_type, qualify_const, unqualified
+from pcc.frontends.cpp.types import ConstType, array_type, is_enum_type, qualify_const, unqualified
 
 
 def _gap(message, coord):
@@ -64,10 +68,12 @@ def _check_type(parser, dtype, coord, constexpr):
     parser._check_object_type(dtype, coord)
 
 
-def parse_static_data_member(parser, name, dtype, storage, member_definition, owner, constexpr=None, inline=False):
+def parse_static_data_member(parser, name, dtype, storage, member_definition, owner, constexpr=None, inline=False,
+                             thread=None):
     if member_definition is not None:
-        return _declare(parser, name, dtype, storage, member_definition, constexpr)
-    return _define(parser, name, dtype if constexpr is None else qualify_const(dtype), storage, owner, constexpr, inline)
+        return _declare(parser, name, dtype, storage, member_definition, constexpr, thread)
+    return _define(parser, name, dtype if constexpr is None else qualify_const(dtype), storage, owner, constexpr, inline,
+                   thread)
 
 
 def constant_value(parser, symbol, coord):
@@ -109,6 +115,8 @@ def has_inline_definitions(parser):
 
 def _constant_object(parser, symbol, declarations):
     """[dcl.constexpr]/1, [class.static.data]/3: a constexpr member is inline, so each unit can define it."""
+    if getattr(symbol, "in_class_constant", False):
+        return _constant_reference(parser, symbol, declarations)
     if not (getattr(symbol, "constexpr_member", False) or getattr(symbol, "constexpr_variable", False)) or (
             symbol.constant_node is not None) or (
             not has_inline_definitions(parser) or symbol.constant_fact.status == floating_constants.FLOATING):
@@ -126,6 +134,15 @@ def _constant_object(parser, symbol, declarations):
         declarations.append(declaration)
         parser.inline_constant_objects.append(definition)
     return True
+
+
+def _constant_reference(parser, symbol, declarations):
+    """[class.static.data]/3: the object of a constant with its initializer in the class has a definition elsewhere."""
+    if symbol.object_declaration is None and not symbol.internal_linkage:
+        symbol.object_declaration = parser._decl(symbol.c_name, symbol.dtype, symbol.coord)
+        symbol.object_declaration.storage = ["extern"]
+        declarations.append(symbol.object_declaration)
+    return symbol.object_declaration is not None
 
 
 def define_addressed_constants(parser, tree):
@@ -157,13 +174,14 @@ def define_addressed_constants(parser, tree):
 
 def declare_placeholder(parser, definition):
     """`static constexpr auto m = value;` in a class, if it is ahead here."""
+    from pcc.frontends.cpp.deduced_results import ahead as function_ahead
     from pcc.frontends.cpp.placeholder_types import ahead, deduced_type
     with parser.cursor.tentative():
         first = parser._peek()
         specifiers = []
         while parser._peek().value in ("static", "constexpr", "inline"):
             specifiers.append(parser.cursor.take().value)
-        found = ahead(parser)
+        found = ahead(parser) and not function_ahead(parser)
     if not found:
         return False
     if sorted(specifiers) not in (["constexpr", "static"], ["constexpr", "inline", "static"]):
@@ -225,7 +243,11 @@ def _declare_object(parser, dtype, coord, internal):
 
 
 def require_object(parser, symbol, coord):
-    """Emit the definition of an inline constant object for its first use."""
+    """Emit the definition of an inline constant object, or of a class template's static member, for its first use."""
+    if not parser.unevaluated_depth and symbol.template_definition is not None:
+        symbol.template_definition()
+    elif not parser.unevaluated_depth and not symbol.defined:
+        symbol.used_before_definition = True
     if symbol.inline_object is None or parser.unevaluated_depth:
         return
     if not symbol.internal_linkage and not has_inline_definitions(parser):
@@ -253,8 +275,14 @@ def object_expression(parser, symbol, coord):
                       discarded_fact=fact, decltype_entity=symbol.dtype)
 
 
-def _declare(parser, name, dtype, storage, definition, constexpr):
+def _is_constant(parser, dtype):
+    return isinstance(dtype, ConstType) and (parser.types.integral(unqualified(dtype)) or is_enum_type(dtype))
+
+
+def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
     coord = name.coord
+    if thread is not None and storage is None:
+        raise CppDiagnostic("cpp.invalid-member-storage", "a thread_local data member must be static", thread.coord)
     if storage is None or storage.value != "static":
         raise CppDiagnostic("cpp.invalid-member-storage", "a data member cannot be declared extern",
                             storage.coord if storage is not None else coord)
@@ -266,16 +294,23 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
         _gap("static data members of internal-linkage classes require ODR-use tracking", coord)
     if getattr(parser, "class_template_instance", None) is not None or parser.parsing_template:
         _gap("static data members of class templates require per-specialization definitions", coord)
+    if thread is not None and constexpr is not None:
+        _gap("a constexpr thread_local data member is not implemented", thread.coord)
     _check_type(parser, dtype, coord, constexpr is not None)
     proof = node = inline_object = None
+    in_class = False
     if constexpr is not None and is_class_type(dtype):
         dtype = qualify_const(dtype)
         inline_object = _declare_object(parser, dtype, coord, internal)
     elif constexpr is not None:
         dtype, proof, node = _declare_constant(parser, name, dtype, definition)
     elif parser._peek().value in ("=", "{"):
-        _gap("in-class initializers of static data members (constant or inline members) are not implemented",
-             parser._peek().coord)
+        in_class = _is_constant(parser, dtype) and thread is None
+        if not in_class:
+            raise CppDiagnostic("cpp.invalid-member-initializer",
+                                "only a const member of integral or enumeration type can have its initializer in the "
+                                "class without constexpr or inline", parser._peek().coord)
+        dtype, proof, node = _declare_constant(parser, name, dtype, definition)
     if parser._peek().value == ",":
         raise CppDiagnostic("cpp.unsupported.init-declarator-list",
                             "multiple object declarators require separate point-of-declaration processing",
@@ -293,14 +328,16 @@ def _declare(parser, name, dtype, storage, definition, constexpr):
     definition.scope.declare(symbol)
     symbol.inline_object, symbol.constant_node = inline_object, node
     symbol.object_declaration = None
-    if constexpr is not None:
-        symbol.constexpr_member = True
+    symbol.in_class_constant = in_class
+    symbol.thread_local = thread is not None
+    if constexpr is not None or in_class:
+        symbol.constexpr_member = not in_class
         symbol.value_only_constant = inline_object is None
         symbol.constant_fact = proof
         symbol.initialization_complete = True
         return None
     declaration = parser._decl(symbol.c_name, dtype, coord)
-    declaration.storage = ["extern"]
+    declaration.storage = ["extern"] if thread is None else ["extern", "thread_local"]
     symbol.object_declaration = declaration
     parser.namespace_objects.append(symbol)
     return declaration
@@ -317,7 +354,7 @@ def _redeclare_constant(parser, symbol, storage, coord):
     parser._expect(";")
 
 
-def _define(parser, name, dtype, storage, owner, constexpr, inline=False):
+def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread=None):
     coord = name.coord
     if storage is not None:
         raise CppDiagnostic("cpp.invalid-member-storage",
@@ -335,26 +372,37 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False):
     if not same_type(unqualified(symbol.dtype), unqualified(dtype)) or not same_type(symbol.dtype, dtype):
         raise CppDiagnostic("cpp.conflicting-object-type",
                             "static data member definition has a different type", coord)
-    if getattr(symbol, "template_static_constant", False):
+    instantiation = getattr(owner.dtype, "instantiation", None)
+    if getattr(symbol, "template_static_constant", False) or (
+            constexpr is not None and getattr(owner.dtype, "template_origin", None) is not None
+            and (instantiation is None or not instantiation.pattern.full_specialization)):
         # A lazily instantiated inline definition already belongs to the
         # primary template. A plain qualified definition cannot replace it.
         raise CppDiagnostic("cpp.unsupported.class-template-static-constant",
                             "specializing a template member requires an explicit specialization", coord)
     if getattr(symbol, "constexpr_member", False):
         return _redeclare_constant(parser, symbol, storage, coord)
+    if symbol.thread_local != (thread is not None):
+        raise CppDiagnostic("cpp.conflicting-object-type",
+                            "declarations of a static data member must agree on thread_local", coord)
+    if getattr(symbol, "in_class_constant", False) and parser._peek().value in ("=", "{"):
+        raise CppDiagnostic("cpp.redefinition", "this static data member has its initializer in the class", coord)
     if symbol.defined:
         raise CppDiagnostic("cpp.redefinition", "static data member has more than one definition", coord)
     if inline and constexpr is None:
         _gap("an inline definition of a static data member must be constexpr here", coord)
     # [basic.lookup.unqual]/13: names after the declarator are looked up, and
     # access-checked, as in a member function of the class.
-    previous = parser.scope
+    previous, dynamic = parser.scope, len(parser.dynamic_initializers)
     parser.scope = Scope(owner.scope)
     try:
-        if constexpr is not None:
+        if getattr(symbol, "in_class_constant", False) and constexpr is None:
+            init, proof = constant_value(parser, symbol, coord).node, symbol.constant_fact
+        elif constexpr is not None:
             from pcc.frontends.cpp.inline_variables import define_member
             return define_member(parser, symbol, dtype, inline, coord)
-        init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in ("=", "{"), False, coord)
+        else:
+            init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in ("=", "{"), False, coord)
     finally:
         parser.scope = previous
     if parser._peek().value == ",":
@@ -362,13 +410,16 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False):
                             "multiple object declarators require separate point-of-declaration processing",
                             parser._peek().coord)
     parser._expect(";")
+    if thread is not None and len(parser.dynamic_initializers) != dynamic:
+        raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
+                            "dynamic initialization of a thread_local object is not implemented", coord)
     symbol.defined = True
     symbol.initialization_complete = True
     if proof is not None and dtype != unqualified(dtype):
         symbol.constant_fact = proof
     definition = parser._decl(symbol.c_name, dtype, coord)
     definition.init = init
-    definition.storage = []
+    definition.storage = [] if thread is None else ["thread_local"]
     return definition
 
 

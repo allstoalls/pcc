@@ -31,7 +31,7 @@ tokens form the actual argument, and does not if they form no type.
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure, noted
 from pcc.frontends.cpp.sema import Symbol, retained_serial
 from pcc.frontends.cpp.template_defaults import named_symbol, names_template
-from pcc.frontends.cpp.types import unqualified
+from pcc.frontends.cpp.types import ReferenceType, array_type, pointer_type, unqualified
 
 _OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "<=>", "||", "?", "|", "^", "<<", ".", "->",
                         "sizeof", "alignof", "noexcept", "decltype", "static_cast", "const_cast",
@@ -104,10 +104,6 @@ class _Retained:
             digest = ((digest ^ byte) * 0x100000001b3) & 0xffffffffffffffff
         return "pcc_type_" + format(digest, "016x")
 
-    def _names_operands(self):
-        """Whether an invalid expression removes a candidate instead of ending the compilation."""
-        return bool(self.operands)
-
     def _parse(self, arguments, parse):
         """What the tokens give for these template arguments, or None while one that they name is unknown."""
         from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
@@ -136,7 +132,7 @@ class _Retained:
                                     parser._peek().coord)
             return result
         except CppDiagnostic as error:
-            if (self._names_operands() and error.code in _INVALID_OPERANDS
+            if (error.code in _INVALID_OPERANDS
                     and "while instantiating" not in error.message):
                 raise SubstitutionFailure(error.code, error.message, error.coord)
             raise noted(error, self.note)
@@ -149,10 +145,44 @@ class RetainedType(_Retained):
 
     cpp_retained_type = True
 
+    def __init__(self, *arguments):
+        super().__init__(*arguments)
+        self.results = {}  # The type, or why there is none, for each list of the arguments it names.
+
     def bind(self, arguments):
         """The type for these template arguments, or this type while one that it names is unknown."""
+        if self.parser.encoding_signature:
+            return self._bind(arguments)
+        key = tuple([arguments[index] if index < len(arguments) else None for index in sorted(self.named)])
+        known = self.results.get(key)
+        if known is None:
+            try:
+                known = self._bind(arguments)
+            except SubstitutionFailure as error:
+                if error.code == "cpp.incomplete-class" or not all(map(_settled, key)):
+                    raise
+                known = error
+            self.results[key] = known
+        if isinstance(known, SubstitutionFailure):
+            raise SubstitutionFailure(known.code, known.message, known.coord)
+        return known
+
+    def _bind(self, arguments):
         dtype = self._parse(arguments, lambda parser: parser._type(check_lowering=False))
         return self if dtype is None else dtype
+
+
+def _settled(argument):
+    """Whether no later completion of a class changes what an expression finds in this argument."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
+    if argument is None or isinstance(argument, VALUE_ARGUMENTS):
+        return argument is not None
+    dtype = unqualified(argument)
+    while pointer_type(dtype) or isinstance(dtype, ReferenceType) or array_type(dtype):
+        dtype = unqualified(dtype.pointee if pointer_type(dtype) else dtype.referent if isinstance(dtype, ReferenceType)
+                            else dtype.element)
+    return not is_class_type(dtype) or dtype.complete
 
 
 class NonDeducedArgument(_Retained):
@@ -160,9 +190,6 @@ class NonDeducedArgument(_Retained):
 
     cpp_retained_type = cpp_nondeduced_argument = True
     note = "in an argument of a partial specialization"
-
-    def _names_operands(self):
-        return True
 
     def bind(self, arguments):
         """The type for these template arguments, or None if they form none ([temp.deduct]/8)."""
@@ -267,8 +294,9 @@ def argument_here(parser):
     (after, half), _, _ = reader._argument((start, 0))
     if not reader.needs_arguments:
         return None
-    parser.cursor.position = after if half else after - 1
-    kept = RetainedArgument(parser, parser.cursor.tokens[start:parser.cursor.position], parameters, scope)
+    end = after if half else after - 1
+    argument = _take_argument(parser, start, end, not half)
+    kept = RetainedArgument(parser, argument, parameters, scope)
     return _in_encoding(parser, kept, scope)
 
 
@@ -293,12 +321,18 @@ def partial_argument_here(parser):
             and _hides_parameters(named_symbol(parser, index))
             for index, token in enumerate(argument, start)):
         return None
+    return NonDeducedArgument(parser, _take_argument(parser, start, end, not after[1]), parameters, scope)
+
+
+def _take_argument(parser, start, end, whole):
+    """The tokens of an argument. If a `>>` ends it as a `whole`, its first half belongs to them."""
+    from pcc.frontends.cpp.parser import CppToken
+    tokens = parser.cursor.tokens
     parser.cursor.position = end
-    if not after[1] and tokens[end].value == ">>":
-        from pcc.frontends.cpp.parser import CppToken
-        argument = [*argument, CppToken(tokens[end].kind, ">", tokens[end].coord)]
-        parser.cursor.take_half()
-    return NonDeducedArgument(parser, argument, parameters, scope)
+    if not whole or tokens[end].value != ">>":
+        return tokens[start:end]
+    parser.cursor.take_half()
+    return [*tokens[start:end], CppToken(tokens[end].kind, ">", tokens[end].coord)]
 
 
 def _hides_parameters(symbol):
@@ -462,9 +496,7 @@ class _Reader:
 
     def _value_of_list(self, name, position, first):
         """Whether the template-id that ends at `position` begins an expression."""
-        if position[1]:
-            return False
-        if self._separator(position[0]) != position[0]:
+        if not position[1] and self._separator(position[0]) != position[0]:
             return first != "typename"
         symbol = named_symbol(self.parser, name)
         return symbol is None or symbol.kind not in ("class-template", "alias-template", "type")

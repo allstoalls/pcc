@@ -48,3 +48,13 @@ def bound(parser, member, expression, coord):
         raise CppDiagnostic("cpp.invalid-reference-binding",
                             "a reference member cannot refer to a temporary object", coord)
     return bind(parser, expression, dtype, coord, allow_class=True)
+
+
+def element(parser, expression, dtype, coord):
+    """The address that initializes a reference member of an aggregate from an element of its list."""
+    from pcc.frontends.cpp.references import base_compatible, bind, directly_compatible
+    if not (directly_compatible(expression.dtype, dtype, expression.lvalue)
+            or base_compatible(expression.dtype, dtype, expression.lvalue)):
+        raise CppDiagnostic("cpp.unsupported.references",
+                            "a reference member of an aggregate that extends a temporary object is not implemented", coord)
+    return bind(parser, expression, dtype, coord, allow_class=True)

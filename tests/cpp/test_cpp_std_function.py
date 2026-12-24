@@ -175,14 +175,9 @@ int cpp_test_entry() {
 '''),
 ]
 INVALID = [
-    ('#include <functional>\nint main(){std::function<int(int)> f=3;return 0;}', 'cpp.not-callable'),
+    ('#include <functional>\nint main(){std::function<int(int)> f=3;return 0;}', 'cpp.no-viable-overload'),
     ('#include <functional>\nint main(){const std::function<int(int)> f;f=nullptr;return 0;}', 'cpp.no-viable-overload'),
     ('#include <functional>\nint main(){std::function<int(int)> f;return f(1,2);}', 'cpp.no-viable-overload'),
-]
-# Valid C++17 that stays diagnosed.
-GAPS = [
-    ('#include <functional>\nint main(){std::function<int(int,int,int,int,int,int)> f;return 0;}', 'cpp.incomplete-class'),
-    ('#include <functional>\nint f(const std::function<int(int)>&);int f(const std::function<int(int,int)>&);int g(int);int main(){return f(g);}int f(const std::function<int(int)>&){return 0;}int f(const std::function<int(int,int)>&){return 1;}int g(int){return 1;}', 'cpp.ambiguous-overload'),
 ]
 
 
@@ -212,16 +207,16 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source', [source for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
+def test_reference_compiler_rejects(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
-    assert rejected is not valid, message
+    assert rejected, message

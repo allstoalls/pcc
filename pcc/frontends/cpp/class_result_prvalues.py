@@ -29,7 +29,7 @@ class ClassResultPrvalue(PendingClassResult):
                                 'result destination must be a writable pointer to the exact class', coord)
         if not self.dtype.definition.constructors.overloads and not (
                 len(self.arguments) == 1 and unqualified(self.arguments[0].dtype) is self.dtype):
-            if not self.arguments and not self.dtype.definition.polymorphic:
+            if not self.arguments and not self.dtype.definition.dynamic:
                 from pcc.frontends.c.ast import c_ast
                 from pcc.frontends.cpp.heap_allocation import initialize
                 stored = initialize(parser, self.dtype, 'value', [], destination.node, coord)
@@ -85,6 +85,11 @@ def list_prvalue(parser, dtype, clauses, coord, *, copy_initialization=False):
     require_context(parser, dtype, coord)
     from pcc.frontends.cpp.implicit_members import value_initializes
     listed = dtype.definition.aggregate and not (not clauses.clauses and value_initializes(dtype.definition))
+    if listed and not dtype.is_union:
+        from pcc.frontends.cpp.aggregate_construction import prvalue
+        return prvalue(parser, dtype, clauses, coord)
+    if not dtype.definition.constructors.overloads and not clauses.clauses and not listed:
+        return converted(parser, dtype, [], coord, direct_list=True)
     if listed or not dtype.definition.constructors.overloads:
         raise CppDiagnostic('cpp.unsupported.class-initialization',
                             'a list that initializes a temporary of this class is not implemented', coord)

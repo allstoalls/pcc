@@ -80,7 +80,7 @@ def test_unsupported_is_not_proved_ambiguity_or_winner():
     assert compare_template_order(a, b, 1) is None
     b = origin(owner, ('T',))
     b.parameters = (FunctionType('void', (b.template_parameters[0],)),)
-    assert compare_template_order(a, b, 1) is None
+    assert compare_template_order(a, b, 1) == 1
     b.parameters = (ArrayType(b.template_parameters[0], 2),)
     assert compare_template_order(a, b, 1) == 1
 

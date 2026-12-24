@@ -131,7 +131,7 @@ def linux_arm_executable(objects, entry, *, observe, thread_storage=False):
     )
 
 
-def linux_x86_main_object(data, support=()):
+def linux_x86_main_object(data, support=(), memory=()):
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     from pcc.backend.x86_64_asm_driver import assemble_file
     from tests.cpp.owned_execution import THREAD_POINTER
@@ -142,7 +142,7 @@ def linux_x86_main_object(data, support=()):
         + "  call main\n  mov edi,eax\n  mov rax,60\n  syscall\n"
     )
     return link_static_executable(
-        [startup, *(parse_relocatable(obj) for obj in (data, *support))], entry="_start")
+        [startup, *(parse_relocatable(obj) for obj in (data, *support, *memory))], entry="_start")
 
 
 def link_main_object(data, target, ir_texts=()):
@@ -154,12 +154,12 @@ def link_main_object(data, target, ir_texts=()):
         from pcc.backend.macho_exec import link_executable
 
         return link_executable([data, *exception_support(ir_texts)])
-    from tests.cpp.static_runtime import runtime_objects
-    support = runtime_objects(target, ir_texts)
+    from tests.cpp.static_runtime import memory_objects, runtime_objects
+    support, memory = runtime_objects(target, ir_texts), memory_objects(target, ir_texts)
     if target == LINUX_ARM_TARGET:
-        return linux_arm_executable((data, *support), "main", observe=False, thread_storage=bool(support))
+        return linux_arm_executable((data, *support, *memory), "main", observe=False, thread_storage=bool(support))
     if target == LINUX_TARGET:
-        return linux_x86_main_object(data, support)
+        return linux_x86_main_object(data, support, memory)
     raise ValueError("unsupported C++ test target: " + target)
 
 
@@ -168,8 +168,6 @@ def exception_support(ir_texts):
     from pcc.backend.owned_object_emit import emit_owned_object
     from tests.cpp.darwin_execution import allocation_support
 
-    if not any("@__pcc_cxx_" in ir_text for ir_text in ir_texts):
-        return []
     return [emit_owned_object(ir_text, DARWIN_TARGET) for ir_text in allocation_support("\n".join(ir_texts))]
 
 
@@ -180,9 +178,10 @@ def compile_native_cpp(units) -> HostArtifact:
         return compile_host_cpp(units)
     compiled = compile_target_objects(units, target=target)
     if target == LINUX_ARM_TARGET:
-        from tests.cpp.static_runtime import runtime_objects
+        from tests.cpp.static_runtime import memory_objects, runtime_objects
         support = runtime_objects(target, compiled.ir)
-        executable = linux_arm_executable((*compiled.objects, *support), compiled.entry_symbol, observe=True,
+        executable = linux_arm_executable((*compiled.objects, *support, *memory_objects(target, compiled.ir)),
+                                          compiled.entry_symbol, observe=True,
                                           thread_storage=bool(support))
         return HostArtifact(compiled.ir, compiled.objects, executable)
     from pcc.backend.macho_exec import link_executable

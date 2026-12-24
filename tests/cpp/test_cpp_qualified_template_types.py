@@ -1,8 +1,7 @@
 """cv-qualified, array and wide character types as template arguments.
 
 N4659 [basic.type.qualifier], [temp.class.spec.match], [basic.fundamental]/5.
-A volatile type has an identity in templates and mangled names. Volatile
-objects and accesses have no lowering, so each of them stays diagnosed.
+A volatile type has an identity in templates and mangled names.
 """
 import pytest
 
@@ -63,16 +62,10 @@ VALID = (
     'R<volatile int*>::type x=1;',
     '#include <type_traits>\nstatic_assert(!std::is_same<char16_t,unsigned short>::value,"");',
 )
-VOLATILE = 'cpp.unsupported.volatile'
 INVALID = (
     ('void f(void*); void g(const char*p){f(p);}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('volatile int x;', VOLATILE),
-    ('int f(){volatile int x=0;return x;}', VOLATILE),
-    ('void f(volatile int*p){*p=1;}', VOLATILE),
-    ('int f(int x){return *(volatile int*)&x;}', VOLATILE),
-    ('struct S{volatile int v;};', VOLATILE),
     ('template<class T> int f(){T x=0;return x;} int g(){return f<volatile int>();}',
      'cpp.unsupported.template-type-arguments'),
 )

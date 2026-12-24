@@ -145,26 +145,17 @@ def test_member_owner_encoding_and_substitution_order(namespace, expected):
     ('template<class T>struct Box{const int n;Box(){}};', 'cpp.const-initializer'),
     ('template<class T>struct Box{T n;Box():n(1),n(2){}};', 'cpp.duplicate-member-initializer'),
     ('template<class T>struct Box{Box():missing(1){}};', 'cpp.invalid-member-initializer'),
-    ('template<class T>struct Box{Box():Box(1){}};', 'cpp.unsupported.delegating-constructors'),
     # The unqualified dependent choose(p) original moved to the supported
     # instantiation-time ADL rows of test_cpp_dependent_call_adl.py.
-    ('enum class E{A};template<class T>struct Box{bool same(E a,E b){return a==b;}};int f(Box<int>*p,E e){return p->same(e,e);}', 'cpp.unsupported.enum-templates'),
     ('template<class T>struct Box{int f(){bool b=nullptr;return 42;}};', 'cpp.invalid-conversion'),
     ('template<class T>struct Box{T f(){T b=nullptr;return b;}};int g(Box<bool>*p){return p->f();}', 'cpp.invalid-conversion'),
     ('template<class T>struct Box{bool f(){return nullptr;}};', 'cpp.invalid-conversion'),
     ('template<class T>struct Box{int f(){T x;return 42;}};int g(Box<const int>*p){return p->f();}', 'cpp.const-initializer'),
     ('using P=int*const;template<class T>struct Box{int f(){T x;return 42;}};int g(Box<P>*p){return p->f();}', 'cpp.const-initializer'),
     ('enum class E{A};template<class T>struct Box{T*p;int f(){if(*p)return 42;return 0;}};int g(Box<E>*p){return p->f();}', 'cpp.invalid-conversion'),
-    ('using R=int&;template<class T>struct Box{int f(R x){return x+1;}};', 'cpp.unsupported.references'),
     ('enum class E{A};template<class T>struct Box{E value;int f(){if(value)return 42;return 0;}};', 'cpp.invalid-conversion'),
-    ('enum class E{A};E value();template<class T>struct Box{int f(){if(value())return 42;return 0;}};', 'cpp.unsupported.enum-templates'),
-    ('namespace{struct Hidden{int n;};}template<class T>struct Box{int f(){return 42;}};int f(Box<Hidden*>*p){return p->f();}', 'cpp.unsupported.class-linkage'),
-    ('namespace{struct Hidden{int n;};}template<class T>struct Wrap{T value;};template<class T>struct Box{int f(){return 42;}};int f(Box<Wrap<const Hidden*>*>*p){return p->f();}', 'cpp.unsupported.class-linkage'),
-    ('typedef int A[2];template<class T>struct Box{A f();};', 'cpp.unsupported.array-templates'),
-    ('typedef int A[2];template<class T>struct Box{A* f();};', 'cpp.unsupported.array-templates'),
     ('template<class T>struct Box{Box(Box);};', 'cpp.invalid-constructor'),
     ('template<class T>struct Box{Box(const Box);};', 'cpp.invalid-constructor'),
-    ('namespace{struct Hidden{int n;};}template<class T>struct Box{Hidden*f(){return nullptr;}};int g(Box<int>*p){p->f();return 42;}', 'cpp.unsupported.member-templates'),
 ))
 def test_definition_and_instantiation_boundaries(source, code):
     with pytest.raises(CppDiagnostic) as error:

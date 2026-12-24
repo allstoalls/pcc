@@ -279,7 +279,7 @@ def substitute(dtype, arguments, instantiate_class=None):
                                 'dependent template-id substitution requires an instantiation context', dtype.coord)
         for arg in dtype.arguments:
             if not (isinstance(arg, (str, TypeParameter, ValueParameter, IntegralArgument,
-                                     ConstType, VolatileType, PointerType, ReferenceType, ArrayType))
+                                     ConstType, VolatileType, PointerType, ReferenceType, ArrayType, FunctionType))
                     or getattr(arg, 'cpp_class_type', False)
                     or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)
                     or getattr(arg, 'cpp_template_member_type_pattern', False)
@@ -521,6 +521,12 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                 raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                                     'only direct class template arguments can be deduced', formal.coord)
         return True
+    if isinstance(formal, FunctionType):
+        return (isinstance(actual, FunctionType) and len(formal.parameters) == len(actual.parameters)
+                and all(_deduce_type_pattern(parameter, argument, bindings, explicit_count, True)
+                        if dependent(parameter) else same_type(parameter, argument)
+                        for parameter, argument in zip((formal.result, *formal.parameters),
+                                                       (actual.result, *actual.parameters))))
     if dependent(formal):
         raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                             'this dependent parameter shape is not implemented', getattr(formal, 'coord', None))
@@ -624,6 +630,11 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             for pattern, element in deduction_pairs(parameter, argument):
                 if not _deduce_type_pattern(pattern, element, bindings, len(explicit)):
                     return None
+            continue
+        if getattr(argument, 'cpp_overload_set', False):
+            from pcc.frontends.cpp.overload_sets import deduce as deduce_overload
+            deduce_overload(parameter, argument, bindings, len(explicit), _deduce_type_pattern)
+            unbound_is_nonviable = True  # [temp.deduct.call]/6: it may deduce nothing.
             continue
         array = arrays[position] if position < len(arrays) and isinstance(parameter, ReferenceType) else None
         argument = argument if array is None else array

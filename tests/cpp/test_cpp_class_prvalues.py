@@ -82,15 +82,14 @@ INVALID = (
     ('template <typename T> struct P { T v; explicit P(T a) { v = a; } }; int f() { P<int> p(1); const P q = p; q.v = 2; return q.v; }', 'cpp.const-assignment'),
     ('template <typename T> struct P { T v; explicit P(T a) { v = a; } }; int f() { P q = q; return 0; }', 'cpp.invalid-placeholder'),
     ('template <typename T> struct P { T v; explicit P(T a) { v = a; } }; int f() { P q; return 0; }', 'cpp.unsupported.class-templates'),
-    ('struct A { int x; }; struct B { int x; }; A g() { A a = {3}; return a; } int f(int c) { B a = {1}; A b = c ? g() : a; return b.x; }', 'cpp.unsupported.class-conversions'),
+    ('struct A { int x; }; struct B { int x; }; A g() { A a = {3}; return a; } int f(int c) { B a = {1}; A b = c ? g() : a; return b.x; }', 'cpp.invalid-operands'),
     ('struct A { int x; }; A g() { A a = {3}; return a; } int f(int c) { A a = {1}; (c ? g() : a).x = 2; return a.x; }', 'cpp.not-lvalue'),
-    ('struct A { int x; }; A g() { A a = {3}; return a; } int f(int c) { A b = c ? g() : 3; return b.x; }', 'cpp.unsupported.class-conversions'),
+    ('struct A { int x; }; A g() { A a = {3}; return a; } int f(int c) { A b = c ? g() : 3; return b.x; }', 'cpp.invalid-operands'),
     ('struct A { int x; A(int v) { x = v; } }; struct B { A a; int k; }; int f() { B b; b.k = 1; return b.k; }', 'cpp.deleted-default-constructor'),
     ('struct A { private: int x; A() { x = 4; } }; struct B { A a; int k; }; int f() { B b; b.k = 1; return b.k; }', 'cpp.deleted-default-constructor'),
     ('struct A { int x; A(int v) { x = v; } A &self() { return *this; } }; int f() { A &r = A(3); return r.x; }', 'cpp.invalid-reference-binding'),
 )
 GAPS = (
-    ('struct A { int x; }; A g() { A a = {3}; return a; } int f(int c) { const A a = {1}; A b = c ? g() : a; return b.x; }', 'cpp.unsupported.class-conversions'),
 )
 
 

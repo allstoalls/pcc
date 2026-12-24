@@ -40,7 +40,8 @@ using ExplicitWide = std::basic_string<wchar_t, std::char_traits<wchar_t>, std::
     assert string.template_arguments[2].template_origin is std.names["allocator"]
     assert string.template_arguments[1].template_arguments == ("char",)
     assert string.template_arguments[2].template_arguments == ("char",)
-    assert not string.complete and not wide.complete
+    # The conversions of <string> and the classes of <stdexcept> complete them.
+    assert string.complete is wide.complete is (target != "x86_64-pc-windows-msvc")
 
 
 def test_class_type_default_substitution_completes_concrete_ordinary_arguments():
@@ -110,7 +111,7 @@ def test_namespace_string_is_constructed_before_main():
 @pytest.mark.parametrize("source,code", (
     ("template<class T=T> struct Bad;", "cpp.invalid-template-default"),
     ("template<class T=int,class U> struct Bad;", "cpp.invalid-template-default-order"),
-    ("template<class T> struct X; template<class T=int> struct X;", "cpp.unsupported.template-default-arguments"),
+    ("template<class T=int> struct X; template<class T=int> struct X;", "cpp.default-argument-redefinition"),
     ("template<class T> struct X; X<> *p;", "cpp.template-argument-count"),
     ("template<class T> struct X; X<int,int>*p;", "cpp.template-argument-count"),
 ))

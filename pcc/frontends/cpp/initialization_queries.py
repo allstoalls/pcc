@@ -12,7 +12,7 @@ No code is made. A form that the rules do not decide keeps their diagnostic; it
 never counts as false.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import element_class, is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.types import (
@@ -127,17 +127,35 @@ def destroyed(parser, dtype, coord):
 def _default_class(parser, definition):
     """The implicit default constructor of a class without declared constructors."""
     from pcc.frontends.cpp.default_member_initializers import nonthrowing
-    from pcc.frontends.cpp.implicit_members import _element_class, _parts
+    from pcc.frontends.cpp.implicit_members import _parts
     if definition.default_constructor_deleted:
         return None
-    result = Operation(True, not definition.polymorphic)
+    result = Operation(True, not definition.dynamic)
     for part in _parts(definition):
-        owner = _element_class(part.dtype)
+        owner = element_class(part.dtype)
         if getattr(part, "default_initializer_tokens", None) is not None:
             result = result.then(Operation(nonthrowing(parser, part), False))
         elif owner is not None and not owner.definition.constructors.overloads:
             result = result.then(_default_class(parser, owner.definition))
     return result
+
+
+def _conversion(parser, argument, owner, coord, direct):
+    """The conversion function that gives the `owner`, and whether several do so equally well."""
+    from pcc.frontends.cpp.conversion_functions import _callable, _constructed, select
+    _complete(argument.dtype, coord)
+    functions = select(argument.dtype, owner, parser.types, direct=direct) if _callable(argument.dtype) else []
+    if not functions or _constructed(parser, argument, owner, functions[0], coord, direct):
+        return None, False
+    return functions[0], len(functions) > 1
+
+
+def _converted_result(parser, function, dtype, ended, coord):
+    """The object that the result of a conversion function initializes: itself, or a copy of what it refers to."""
+    called = Operation(function.nonthrowing, False)
+    if isinstance(function.conversion_type, ReferenceType):
+        called = called.then(_class(parser, dtype, [_value(parser, function.conversion_type, coord)], coord, True))
+    return called and ended.then(called)
 
 
 def _class(parser, dtype, arguments, coord, direct):
@@ -167,6 +185,12 @@ def _class(parser, dtype, arguments, coord, direct):
     elif not arguments and not group.overloads:
         made = _default_class(parser, definition)
         return made and ended.then(made)
+    elif source is not None and is_class_type(source):
+        function, ambiguous = _conversion(parser, arguments[0], owner, coord, direct)
+        if ambiguous or function is not None and not _usable(function):
+            return None
+        if function is not None:
+            return _converted_result(parser, function, dtype, ended, coord)
     if not direct:
         converting = Symbol(group.name, "function", group.coord)
         converting.class_owner, converting.access = owner, "public"
@@ -273,11 +297,11 @@ def returned(parser, source, dtype, coord):
 def trivially_copyable(parser, dtype, coord):
     """[class]/6: each copy and move operation is trivial or deleted, one is not deleted, and so is the destructor."""
     from pcc.frontends.cpp.constructors import is_copy_constructor
-    from pcc.frontends.cpp.implicit_members import _element_class, _parts
+    from pcc.frontends.cpp.implicit_members import _parts
     from pcc.frontends.cpp.member_initialization import requires_destruction
     definition = _complete(dtype, coord)
     owner = unqualified(dtype)
-    if definition.polymorphic or requires_destruction(dtype) or getattr(
+    if definition.dynamic or requires_destruction(dtype) or getattr(
             definition.destructor, "destructor_deleted", False):
         return False
     group = definition.scope.names.get("operator=")
@@ -287,7 +311,7 @@ def trivially_copyable(parser, dtype, coord):
     if any(not getattr(item, "deleted", False) and not getattr(item, "constructor_deleted", False) for item in declared):
         return False
     for part in _parts(definition):
-        member = _element_class(part.dtype)
+        member = element_class(part.dtype)
         if member is not None and not trivially_copyable(parser, member, coord):
             return False
     if not declared and not definition.defaulted_copies:

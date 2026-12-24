@@ -107,8 +107,6 @@ INVALID = (
 )
 
 DEFERRED = (
-    ('volatile-object-pointer', 'void f(void*p){static_cast<volatile int*>(p);}', 'cpp.unsupported.volatile'),
-    ('volatile-void-pointer', 'void f(volatile void*p){static_cast<volatile int*>(p);}', 'cpp.unsupported.volatile'),
 )
 
 

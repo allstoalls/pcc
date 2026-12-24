@@ -415,7 +415,11 @@ class Expansion:
             if _value(item) == ";" or following is None or _ends_function(member, following):
                 packs, sizes, kept = dict(self.packs), dict(self.sizes), set(self.kept)
                 self._keep_header(member)
-                written += self._list(member, "members", False)
+                # [namespace.udecl]/1: `using` is not a part of the declarators that an expansion repeats.
+                using = _value(member[0]) == "using"
+                declared = self._list(member[using:], "members", False)
+                if not using or _value(declared[0]) != ";":
+                    written += [*member[:using], *declared]
                 self.packs, self.sizes, self.kept, member = packs, sizes, kept, []
         return [group.opening, *written, group.closing]
 

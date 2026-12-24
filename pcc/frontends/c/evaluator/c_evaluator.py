@@ -899,6 +899,9 @@ def _compile_preprocessed_translation_unit_artifact(
     if is_cpp_path(unit_name):
         from pcc.frontends.cpp import CppParser
         ast = CppParser(target_triple=selected_target).parse(codestr, unit_name)
+        if "volatile" in codestr:
+            from pcc.frontends.c.codegen.c_volatile import volatile_functions
+            volatile = volatile_functions(ast)
     else:
         from pcc.frontends.c.parse import make_c_parser
         ast = make_c_parser().parse(codestr)
@@ -965,10 +968,9 @@ def _compile_parsed_translation_unit(
         pass_ctx.entry_roots.add(evaluation_entry)
 
     unwinding = getattr(ast, "unwinding", None)
+    pass_ctx.volatile_functions = set() if unwinding is None else unwinding.held_functions(ast)
     if volatile is not None:
-        pass_ctx.volatile_functions = volatile[0]
-    else:
-        pass_ctx.volatile_functions = set() if unwinding is None else unwinding.held_functions(ast)
+        pass_ctx.volatile_functions |= volatile[0]
 
     # HighTier: AST analysis passes (populate PassContext)
     ast = pass_pipeline.run_high_tier(ast, pass_ctx)

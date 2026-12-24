@@ -148,11 +148,14 @@ def _calls(root):
 
 
 def destruction(parser, symbol, destructor, coord, this=None):
-    """The destructor call for an object, or for a member or the base of `*this`."""
+    """The destructor call for an object, or for a member or a base of `*this`."""
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     declare_nonthrowing(parser, destructor)
-    if this is not None and hasattr(symbol, "subobject_address"):
-        address = symbol.subobject_address(this, coord)  # A base subobject.
+    from pcc.frontends.cpp.virtual_tables import complete_arguments, if_complete
+    if this is not None and hasattr(symbol, "subobject_address"):  # A base subobject.
+        call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList(
+            [symbol.subobject_address(this, coord), *symbol.arguments(coord)], coord), coord)
+        return if_complete([call], coord) if symbol.virtual else call
     else:
         node = c_ast.ID(symbol.c_name, coord)
         if this is not None:
@@ -160,7 +163,8 @@ def destruction(parser, symbol, destructor, coord, this=None):
         if array_type(symbol.dtype):
             return _destroy_array(symbol, destructor, node, coord)
         address = c_ast.UnaryOp("&", node, coord)
-    return c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([address], coord), coord)
+    return c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList(
+        [address, *complete_arguments(destructor.class_owner, coord)], coord), coord)
 
 
 def _member_destruction(parser, member, destructor, this):
@@ -169,6 +173,7 @@ def _member_destruction(parser, member, destructor, this):
 
 def _destroy_array(symbol, destructor, array, coord):
     """[class.dtor]: the elements in the reverse order of their construction."""
+    from pcc.frontends.cpp.virtual_tables import complete_arguments
     count, first = 1, array
     dtype = symbol.dtype
     while array_type(dtype):
@@ -177,7 +182,8 @@ def _destroy_array(symbol, destructor, array, coord):
         dtype = unqualified(dtype.element)
     name = symbol.c_name + "_left"
     place = c_ast.BinaryOp("+", c_ast.UnaryOp("&", first, coord), c_ast.ID(name, coord), coord)
-    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([place], coord), coord)
+    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList(
+        [place, *complete_arguments(dtype, coord)], coord), coord)
     left = c_ast.TypeDecl(name, [], c_ast.IdentifierType(["unsigned", "long"], coord), coord)
     return c_ast.Compound([
         c_ast.Decl(name, [], [], [], left, c_ast.Constant("int", str(count), coord), None, coord),

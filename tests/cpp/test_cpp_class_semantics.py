@@ -261,13 +261,11 @@ def test_public_class_semantic_diagnostics(source, code):
 
 CLASS_UNIMPLEMENTED_CASES = (
     "class P{int value;};int f(){const P p{};return 0;}",
-    "namespace {struct S{};}int f(S *);",
     # Original member-alias source moved verbatim to test_cpp_class_enums.
     # Original union declaration is now positive in test_cpp_unions.
     # Original S(); declaration is now positive in test_cpp_constructors.
     # Original ~S(); declaration is now positive in test_cpp_destructors.
     # Original declaration is retained verbatim as a positive member-function obligation.
-    "struct Base{};struct S:virtual Base{};",
     # Original virtual-method declaration moved verbatim to
     # test_cpp_implicit_polymorphic_constructors (implicit constructor).
     # Original static data member declaration moved verbatim to
@@ -276,7 +274,6 @@ CLASS_UNIMPLEMENTED_CASES = (
     # Original nested class declaration is retained verbatim and executed in
     # test_cpp_nested_classes, including independent inner/outer layout.
     "namespace n{struct S;}using n::S;struct S{int value;};",
-    "struct S{};int f(){S a;+a;return 0;}",
     "struct S{};template<class T>T id(T p){return p;}int f(){S a;id(a);return 0;}",
     # Nonempty aggregate case moved unchanged to test_cpp_aggregate_initialization.
     # Results and copies of an empty class are in test_cpp_empty_class_values.

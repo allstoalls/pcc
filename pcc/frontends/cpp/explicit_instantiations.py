@@ -5,8 +5,12 @@ one specialization of a visible template whose type is exactly the declared
 type, and requests its definition from the registry that calls use. No call
 has to follow: the unit still defines the function.
 
-Class templates, member functions, variable templates and explicit
-instantiation declarations (`extern template`) stay explicit gaps.
+`template class C<A>;` gives the unit the members of the specialization that
+are defined here ([temp.explicit]/10). `extern template class C<A>;` says that
+another unit has them. This one may still define those that it uses.
+
+Member functions, variable templates and `extern template` of functions stay
+explicit gaps.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, function_specialization
@@ -58,6 +62,52 @@ def _check_scope(parser, name, origin):
                             "an explicit instantiation requires an enclosing namespace of its template", name.coord)
 
 
+def class_declaration_ahead(parser):
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    return tokens[index].value == "extern" and tokens[index + 1].value == "template" and (
+        tokens[index + 2].value in ("class", "struct", "union"))
+
+
+def parse_declaration(parser):
+    """`extern template class C<A>;`"""
+    parser._expect("extern")
+    _class(parser, parser._expect("template"))
+    parser._expect(";")
+
+
+def _class(parser, keyword):
+    """The specialization that the declaration ahead names."""
+    from pcc.frontends.cpp.class_templates import specialize
+    parser.cursor.take()
+    while parser._peek().value == "__attribute__":
+        parser._inert_attribute()
+    name = parser._name()
+    template = parser.scope.resolve_name(name)
+    if template is None or template.kind != "class-template":
+        raise CppDiagnostic("cpp.invalid-explicit-instantiation",
+                            "'" + str(name.parts[-1]) + "' does not name a class template", name.coord)
+    _check_scope(parser, name, template)
+    return specialize(parser, template, keyword.coord)
+
+
+def _instantiate_class(parser, keyword):
+    from pcc.frontends.cpp.classes import require_complete
+    dtype = _class(parser, keyword)
+    parser._expect(";")
+    require_complete(dtype, keyword.coord)
+    if dtype.instantiation.pattern.full_specialization:
+        return None  # [temp.explicit]/4
+    if dtype in parser.explicit_class_instantiations:
+        raise CppDiagnostic("cpp.redefinition", "duplicate explicit instantiation of '" + dtype.name + "'",
+                            keyword.coord)
+    parser.explicit_class_instantiations.add(dtype)
+    dtype.instantiation.request_all(parser)
+    for symbol in dtype.definition.scope.names.values():
+        if symbol.kind == "value" and symbol.template_definition is not None:
+            symbol.template_definition()
+    return None
+
+
 def parse(parser):
     keyword = parser._expect("template")
     if parser.language_linkage == "C":
@@ -66,7 +116,7 @@ def parse(parser):
         parser._inert_attribute()
     token = parser._peek()
     if token.value in ("class", "struct", "union"):
-        _unsupported(token.coord, "explicit instantiation of a class template is not implemented")
+        return _instantiate_class(parser, keyword)
     if token.value in ("inline", "constexpr", "static", "extern"):
         raise CppDiagnostic("cpp.invalid-explicit-instantiation",
                             "an explicit instantiation cannot use the '" + token.value + "' specifier", token.coord)

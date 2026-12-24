@@ -9,8 +9,9 @@ defaults. A call that needs one binds it for the selected specialization, with
 the template parameters as concrete types and constants ([temp.inst]/10).
 
 The default of a reference or a class is bound for each call, because the
-full-expression of the call owns the temporary objects. Its names are those
-that the declaration found.
+full-expression of the call owns the temporary objects. So is one that asks
+for the position of the call (source_positions.py). Its names are those that
+the declaration found.
 """
 from copy import deepcopy
 
@@ -99,6 +100,7 @@ def bind(parser, record):
     from pcc.frontends.cpp.constants import unmodeled
     previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
                 getattr(parser, 'default_argument_binding', None), parser.unevaluated_depth)
+    position_used, parser.position_used = parser.position_used, False
     record.binding = True
     try:
         parser.cursor = TokenCursor(record.tokens + (CppToken('EOF', '', record.coord),))
@@ -122,11 +124,14 @@ def bind(parser, record):
         parser._require_value(expression)
         node = parser._convert(expression, record.dtype, record.coord)
         dtype = unqualified(record.dtype)
+        if parser.position_used and not record.at_call:
+            record.expression = Expression(None, dtype)
+            return record.expression
         record.expression = Expression(node, dtype, constant_fact=unmodeled(
             dtype, 'default argument is evaluated at its call site', record.coord))
         return record.expression
     finally:
-        record.binding = False
+        record.binding, parser.position_used = False, position_used or parser.position_used
         (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
          parser.default_argument_binding, parser.unevaluated_depth) = previous
 
@@ -176,7 +181,7 @@ def _bind_call(parser, record, selected, index):
         scope, parameters = parameter_scope(scope, record.template_parameters, selected.template_arguments), ()
     bound = DefaultArgument(record.tokens, selected.parameters[index], scope, parameters, record.coord)
     bound.function = record.function
-    bound.at_call = _makes_object(bound.dtype)
+    bound.at_call = True
     root.definition_horizon, parser.instantiating_template = record.serial, False
     try:
         return bind(parser, bound)
@@ -238,6 +243,18 @@ def expand(parser, symbol, arguments, coord):
     if parser.template_function is not None or parser.instantiating_template:
         raise CppDiagnostic('cpp.unsupported.default-argument-context',
                             'default arguments at template call sites are not implemented', coord)
+    from pcc.frontends.cpp.source_positions import Position
+    outermost = parser.call_position is None and parser.default_argument_binding is None
+    if outermost:
+        parser.call_position = Position(parser, coord)
+    try:
+        return _expand(parser, symbol, arguments, coord)
+    finally:
+        if outermost:
+            parser.call_position = None
+
+
+def _expand(parser, symbol, arguments, coord):
     from pcc.frontends.cpp.parser import Expression
     result = list(arguments)
     declared = symbol if symbol.template_origin is None else symbol.template_origin

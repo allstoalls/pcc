@@ -1,19 +1,23 @@
-"""Array arguments of reference parameters, N4659 [dcl.ref], [temp.deduct.call], [over.ics.ref].
+"""Array and function arguments of reference parameters, N4659 [dcl.ref], [temp.deduct.call], [over.ics.ref].
 
-A by-value parameter takes the pointer that an array decays to. A reference
-parameter refers to the array itself: a template deduces the array type from
-it, and the call binds the array object. The decayed argument therefore keeps
+A by-value parameter takes the pointer that an array or a function decays to.
+A reference parameter refers to the array or function itself: a template
+deduces its type, and the call binds it. The decayed argument therefore keeps
 the lvalue it came from, and overload resolution sees both types.
 """
-from pcc.frontends.cpp.types import PointerType, array_type
+from pcc.frontends.cpp.types import PointerType, array_type, function_type
 
 
 class ArrayArgument(PointerType):
-    """The type of a decayed array argument, for overload resolution only."""
+    """The type of a decayed argument, for overload resolution only."""
 
     def __init__(self, array):
-        super().__init__(array.element)
+        super().__init__(array if function_type(array) else array.element)
         self.array = array
+
+
+def _decays(dtype):
+    return array_type(dtype) or function_type(dtype)
 
 
 def argument_types(arguments):
@@ -26,17 +30,17 @@ def separate(arguments):
     """(types, arrays): the decayed types, and the array type of each array argument or None."""
     arrays = [getattr(argument, "array", None) if isinstance(argument, ArrayArgument) else None
               for argument in arguments]
-    return [argument if array is None else PointerType(array.element)
+    return [argument if array is None else PointerType(argument.pointee)
             for argument, array in zip(arguments, arrays)], arrays
 
 
 def source_type(decayed, array, destination):
     """The type that initializes `destination`, a reference."""
-    return array if array is not None and array_type(destination.referent) else decayed
+    return array if array is not None and _decays(destination.referent) else decayed
 
 
 def compare(decayed, array, first, second, types):
-    """[over.ics.rank]/3.2: rank two parameters for an array argument.
+    """[over.ics.rank]/3.2: rank two parameters for an array or function argument.
 
     An array-to-pointer conversion takes no part in the comparison, so binding
     the array is as good as passing its pointer, and better than a pointer
@@ -45,7 +49,7 @@ def compare(decayed, array, first, second, types):
     """
     from pcc.frontends.cpp import references
     from pcc.frontends.cpp.types import ReferenceType
-    refers = [isinstance(dtype, ReferenceType) and array_type(dtype.referent) for dtype in (first, second)]
+    refers = [isinstance(dtype, ReferenceType) and _decays(dtype.referent) for dtype in (first, second)]
     if not any(refers):
         return None
     if all(refers):
@@ -55,6 +59,6 @@ def compare(decayed, array, first, second, types):
 
 
 def referenced(expression, destination):
-    """The array lvalue that this decayed argument came from, if the reference refers to an array."""
-    return expression.array_object if expression.array_object is not None and array_type(
+    """The lvalue that this decayed argument came from, if the reference refers to an array or function."""
+    return expression.array_object if expression.array_object is not None and _decays(
         destination.referent) else expression

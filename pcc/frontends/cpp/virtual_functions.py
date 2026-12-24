@@ -2,14 +2,14 @@
 
 N4659 [class.virtual], [class.abstract], [dcl.fct.spec]/1, [class.mem]/1
 (pure-specifier), [class.base.init]/13, [class.cdtor]/4 and [class.dtor]/9;
-Itanium C++ ABI 2.4 (the virtual pointer is at offset 0 of a dynamic class
-and a dynamic single base is the primary base sharing it) and 2.5.2 (the
+Itanium C++ ABI 2.4 (the virtual pointer is at offset 0 of a dynamic class,
+whose first dynamic base is the primary base sharing it) and 2.5.2 (the
 primary base's virtual function pointers first, in its order, followed by
 the new virtual functions in declaration order; a virtual destructor takes
 the complete-object then the deleting entry).
 
 The class that introduces dynamism projects a pointer to its virtual table
-as the first C record field; a derived class with a dynamic single base
+as the first C record field; a class with a primary base
 shares it through the base subobject at offset 0. Each entry holds the final
 overrider of its class, so a derived table has the base entries, overrider
 replaced, then its own. Every declared constructor stores the class's table
@@ -20,44 +20,36 @@ callee from the table, viewed through the table type of the selected
 member's class; qualified calls call the member directly.
 
 Each translation unit that defines the class and stores its table pointer emits
-one internal, read-only table (inline_functions.py drops the others). Only the function entries are modeled: there is no offset-to-top,
-RTTI, typeinfo or cross-compiler table interoperability claim, so tables of
-different translation units are interchangeable but not identical. With a
-single base every subobject is at offset 0, so an overrider receives the
-caller's this pointer and a covariant pointer or reference result needs no
-adjustment. Pure entries and the deleting-destructor entry hold a null
-pointer because delete-expressions are an explicit allocation gap.
+one internal, read-only object with its tables (inline_functions.py drops the
+others), so tables of different translation units are interchangeable but not
+identical. virtual_tables.py has the tables of the other bases. A covariant
+result that refers to a base at another address is a gap. Pure entries hold a
+null pointer. The deleting destructor is a static function next to the table,
+since a unit that has no table needs none.
 """
 from copy import deepcopy
-from dataclasses import dataclass
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.base_graph import virtual_bases
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, const_qualified, unqualified
 
 
 VPTR_FIELD = "__pcc_cpp_vptr"
 TABLE_OBJECT = "__pcc_cpp_vtable_object_"
+DELETING = "__pcc_cpp_deleting_"
+COMPLETE = "__pcc_cpp_complete_destructor_"
 
 
 def _unsupported(coord, detail):
     raise CppDiagnostic("cpp.unsupported.virtual-functions", detail, coord)
 
 
-@dataclass
-class Entry:
-    """One table entry: the declaration that introduced it and its final overrider."""
-    introducer: object
-    deleting: bool
-    overrider: object
-
-
 def primary_base(definition):
-    """The dynamic direct base sharing this class's table pointer, if any."""
-    from pcc.frontends.cpp.inheritance import base_specifier
-    specifier = base_specifier(definition)
-    if specifier is not None and specifier.dtype.definition.polymorphic:
-        return specifier.dtype
+    """The dynamic direct base sharing this class's table pointer, if any. It is never a virtual one here."""
+    for specifier in definition.bases:
+        if not specifier.virtual and specifier.dtype.definition.dynamic:
+            return specifier.dtype
     return None
 
 
@@ -149,7 +141,7 @@ def overridden_member(definition, symbol):
     """[class.virtual]/2: the nearest base virtual function with the same signature.
 
     Hiding does not matter: the parameter-type-list, cv-qualification and
-    name decide, through every base of the single-base chain.
+    name decide, through every base.
     """
     from pcc.frontends.cpp.inheritance import base_chain
     return overridden_in(base_chain(definition.dtype), symbol)
@@ -166,17 +158,23 @@ def overridden_in(bases, symbol):
         if group is None or group.kind != "function":
             continue
         for candidate in group.overloads:
-            if getattr(candidate, "method_virtual", False) and _same_signature(candidate, symbol):
+            if getattr(candidate, "method_virtual", False) and candidate.used_member is None and _same_signature(candidate, symbol):
                 return candidate
     return None
 
 
+def _all_overridden(definition, symbol):
+    from pcc.frontends.cpp.inheritance import base_chain
+    found = [overridden_in([base], symbol) for base in base_chain(definition.dtype)]
+    return [other for other in found if other is not None]
+
+
 def overridden_destructor(definition):
-    base = primary_base(definition)
-    if base is None:
-        return None
-    destructor = base.definition.destructor
-    return destructor if getattr(destructor, "method_virtual", False) else None
+    for specifier in definition.bases:
+        destructor = specifier.dtype.definition.destructor
+        if getattr(destructor, "method_virtual", False):
+            return destructor
+    return None
 
 
 def _check_final(overridden, coord):
@@ -203,6 +201,11 @@ def _check_return(definition, symbol, overridden, coord):
             if not base_accessible(definition.scope, inner, outer):
                 raise CppDiagnostic("cpp.invalid-override-return",
                                     "covariant return requires an accessible base class", coord)
+            from pcc.frontends.cpp.base_graph import route
+            from pcc.frontends.cpp.virtual_tables import static_offset
+            path = route(inner, outer, coord)
+            if any([step.virtual for step in path]) or static_offset(inner, path):
+                _unsupported(coord, "a covariant result that refers to a base at another address is not implemented")
             return
     raise CppDiagnostic("cpp.invalid-override-return",
                         "return type of overriding '" + symbol.name + "' differs from the overridden function", coord)
@@ -227,9 +230,9 @@ def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord, 
         return
     if getattr(symbol, "method_static", False):
         raise CppDiagnostic("cpp.invalid-virtual", "a static member function cannot be virtual", coord)
-    if overridden is not None:
-        _check_final(overridden, coord)
-        _check_return(definition, symbol, overridden, coord)
+    for other in _all_overridden(definition, symbol):
+        _check_final(other, coord)
+        _check_return(definition, symbol, other, coord)
     if symbol.variadic:
         if parser is None:
             _unsupported(coord, "variadic virtual functions require variadic table entries")
@@ -244,7 +247,7 @@ def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord, 
     definition.virtual_functions.append(symbol)
 
 
-def declare_destructor(definition, symbol, declaration, virtual_token, specifiers, coord):
+def declare_destructor(definition, symbol, declaration, virtual_token, specifiers, coord, pure=False):
     """A destructor is virtual if declared so or if a base destructor is virtual."""
     overridden = overridden_destructor(definition)
     if "override" in specifiers and overridden is None:
@@ -257,7 +260,7 @@ def declare_destructor(definition, symbol, declaration, virtual_token, specifier
     if overridden is not None:
         _check_final(overridden, coord)
     symbol.method_virtual = True
-    symbol.method_pure = False
+    symbol.method_pure = pure
     symbol.method_final = "final" in specifiers
     symbol.virtual_prototype = declaration
     symbol.overridden = overridden
@@ -273,27 +276,6 @@ def require_concrete(dtype, coord):
                             "cannot create an object of abstract class '" + owner.name + "'", coord)
 
 
-def table_entries(definition):
-    """The primary base's entries with this class's overriders, then new entries."""
-    base = primary_base(definition)
-    entries = [] if base is None else [Entry(entry.introducer, entry.deleting, entry.overrider)
-                                       for entry in base.definition.virtual_entries]
-    for symbol in definition.virtual_functions:
-        overridden = getattr(symbol, "overridden", None)
-        if overridden is not None:
-            index = overridden.virtual_index
-            entries[index].overrider = symbol
-            if getattr(symbol, "destructor", False):
-                entries[index + 1].overrider = symbol
-            continue
-        if getattr(symbol, "destructor", False):
-            entries.append(Entry(symbol, False, symbol))
-            entries.append(Entry(symbol, True, symbol))
-        else:
-            entries.append(Entry(symbol, False, symbol))
-    return entries
-
-
 def _slot_name(index):
     return "__pcc_cpp_slot_" + str(index)
 
@@ -304,56 +286,92 @@ def _rename(node, name):
     node.declname = name
 
 
-def complete_class(parser, definition, *, synthesize_constructors=True):
-    """Check construction rules, then project the table type and object.
+def _prototype(parser, symbol):
+    """The C type of the function, whose class result can be complete only now."""
+    from pcc.frontends.cpp.class_result_declarations import DeferredClassResultDeclaration
+    prototype = symbol.virtual_prototype
+    if isinstance(prototype, DeferredClassResultDeclaration):
+        prototype = prototype.materialize(parser)
+    result = deepcopy(prototype.type)
+    if getattr(symbol, "destructor", False):
+        result.args.params = result.args.params[:1]  # An entry destroys a complete object.
+    return result
 
-    Ordinary classes bind defaulted constructors after completion, so a
-    defaulted or implicit default constructor stores the table pointer there.
-    Class-template specializations have no such binding step yet."""
-    coord = definition.dtype.coord
-    entries = table_entries(definition)
-    definition.virtual_entries = entries
-    for index, entry in enumerate(entries):
-        if entry.introducer is entry.overrider and not entry.deleting:
-            entry.overrider.virtual_index = index
-            entry.overrider.virtual_slot = _slot_name(index)
+
+def entry_function(parser, entry, coord):
+    """The function that destroys, or the member function, for an entry of a class that is not pure."""
+    from pcc.frontends.cpp.virtual_tables import complete_destructor_name
+    if entry.deleting:
+        return DELETING + unqualified(entry.overrider.class_owner).c_tag
+    if getattr(entry.overrider, "destructor", False):
+        return complete_destructor_name(entry.overrider)
+    return entry.overrider.c_name
+
+
+def complete_class(parser, definition):
+    """Check construction rules, then project the table type and the tables.
+
+    Defaulted constructors are bound after completion, so a defaulted or
+    implicit default constructor stores the table pointers there.
+    """
+    from pcc.frontends.cpp.virtual_tables import build, complete_destructor, groups
+    coord, destructor = definition.dtype.coord, definition.destructor
+    definition.virtual_tables = build(definition)
+    entries = definition.virtual_entries = definition.virtual_tables[0].entries
     for symbol in definition.virtual_functions:
-        overridden = getattr(symbol, "overridden", None)
-        if overridden is not None:
-            symbol.virtual_index, symbol.virtual_slot = overridden.virtual_index, overridden.virtual_slot
+        symbol.virtual_index = next(index for index, entry in enumerate(entries) if entry.overrider is symbol)
+        symbol.virtual_slot = _slot_name(symbol.virtual_index)
     if base_without_destructor(definition):
         _unsupported(coord, "the implicit virtual destructor of a derived class requires special-member synthesis")
     implicit = []
-    if not synthesize_constructors:
-        if definition.defaulted_constructors:
-            _unsupported(coord, "defaulted constructors of polymorphic classes require table-pointer initialization")
-        if not definition.abstract and not definition.constructors.overloads:
-            _unsupported(coord, "implicit constructors of polymorphic classes require table-pointer initialization")
-    elif not definition.abstract and not definition.constructors.overloads:
+    if not definition.constructors.overloads:
         from pcc.frontends.cpp.default_constructors import declare_implicit_default_constructor
         implicit.append(declare_implicit_default_constructor(parser, definition))
-    fields, values = [], []
+    fields, functions = [], []
     for index, entry in enumerate(entries):
         name = _slot_name(index)
-        function = deepcopy(entry.overrider.virtual_prototype.type)
+        function = _prototype(parser, entry.overrider)
         _rename(function, name)
         field = c_ast.Decl(name, [], [], [], c_ast.PtrDecl([], function, coord), None, None, coord)
         fields.append(field)
         if entry.overrider.variadic:
             parser.variadic_virtual_obligations.slot(definition, index, entry, field)
-        if entry.deleting or entry.overrider.method_pure:
-            values.append(c_ast.Constant("int", "0", coord))
-        else:
-            values.append(c_ast.ID(entry.overrider.c_name, coord))
-    tag = table_tag(definition.dtype)
-    table = c_ast.Decl(None, [], [], [], c_ast.Struct(tag, fields, coord), None, None, coord)
-    name = table_object(definition.dtype)
-    storage = c_ast.Decl(
-        name, ["const"], ["static"], [],
-        c_ast.TypeDecl(name, ["const"], c_ast.Struct(tag, None, coord), coord),
-        c_ast.InitList(values, coord), None, coord,
-    )
-    return [table, storage, *implicit]
+    if destructor is not None and definition.dynamic and virtual_bases(definition.dtype):
+        functions.append(complete_destructor(parser, definition, destructor))
+    if getattr(destructor, "method_virtual", False) and not destructor.method_pure:
+        functions.append(_deleting_destructor(parser, definition, destructor))
+    if not fields:
+        fields.append(c_ast.Decl("empty", [], [], [], c_ast.TypeDecl(
+            "empty", [], c_ast.IdentifierType(["long"], coord), coord), None, None, coord))
+    table = c_ast.Decl(None, [], [], [], c_ast.Struct(table_tag(definition.dtype), fields, coord), None, None, coord)
+    declarations, thunks = groups(parser, definition)
+    return [table, *(deepcopy(function.decl) for function in functions), *declarations, *implicit,
+            *functions, *thunks]
+
+
+def _deleting_destructor(parser, definition, destructor):
+    """[class.dtor]/12: destroy the complete object, then free its storage."""
+    from pcc.frontends.cpp.heap_allocation import free_after
+    owner, coord = definition.dtype, definition.dtype.coord
+    name = DELETING + owner.c_tag
+    declaration = parser._decl(name, "void", coord)
+    declaration.type = deepcopy(destructor.virtual_prototype.type)
+    _rename(declaration.type, name)
+    declaration.storage = ["static"]
+    declaration.type.args.params = declaration.type.args.params[:1]
+    this = declaration.type.args.params[0].name
+    if this is None:
+        raise ValueError("a destructor prototype names its object")
+    body = free_after(parser, destructor, this, owner, coord)
+    return c_ast.FuncDef(declaration, None, c_ast.Compound(body, coord), coord)
+
+
+def deleting_callee(destructor, this_node, coord):
+    """Load the deleting destructor of the final overrider."""
+    from copy import copy
+    entry = copy(destructor)
+    entry.virtual_slot = _slot_name(destructor.virtual_index + 1)
+    return callee(entry, this_node, coord)
 
 
 def base_without_destructor(definition):
@@ -363,34 +381,21 @@ def base_without_destructor(definition):
 
 def abstract(definition):
     """[class.abstract]/2: some entry's final overrider is pure."""
-    entries = getattr(definition, "virtual_entries", None)
-    if entries is None:
+    if not definition.virtual_tables:
         # Before completion only the class's own declarations are known.
         return any(getattr(symbol, "method_pure", False) for symbol in definition.virtual_functions)
-    return any(getattr(entry.overrider, "method_pure", False) for entry in entries)
+    return any([getattr(entry.overrider, "method_pure", False)
+                for table in definition.virtual_tables for entry in table.entries])
 
 
 def owns_vptr(definition):
-    return definition.polymorphic and primary_base(definition) is None
+    return definition.dynamic and primary_base(definition) is None
 
 
 def vptr_field(definition):
     coord = definition.dtype.coord
     pointee = c_ast.TypeDecl(VPTR_FIELD, ["const"], c_ast.Struct(table_tag(definition.dtype), None, coord), coord)
     return c_ast.Decl(VPTR_FIELD, [], [], [], c_ast.PtrDecl([], pointee, coord), None, None, coord)
-
-
-def vptr_store(definition, this, coord):
-    """[class.cdtor]/4: during construction and destruction the class's own table."""
-    owner = definition.dtype
-    root = vptr_owner(owner)
-    target = c_ast.ID(this.c_name, coord)
-    address = c_ast.UnaryOp("&", c_ast.ID(table_object(owner), coord), coord)
-    if root is not owner:
-        target = _class_pointer(root, target, coord)
-        address = _table_pointer(root, address, coord)
-    field = c_ast.StructRef(target, "->", c_ast.ID(VPTR_FIELD, coord), coord)
-    return c_ast.Assignment("=", field, address, coord)
 
 
 def callee(selected, this_node, coord):
