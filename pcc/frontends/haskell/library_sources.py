@@ -3,9 +3,11 @@
 `Pcc.Base` is the whole base library, with the names that end in `#`.
 """
 from .library_arrays import ARRAY, GENERAL_ARRAY, IX
+from .library_exts import EQUALITY, EXTS, IS_LIST, TEMPLATES
 from .library_functors import (
-    BIFOLDABLE, CLASSES, CLASSES2, COMPOSE, CONTRAVARIANT, DEEPSEQ, FOLDABLE1, MONADS, NONEMPTY, VOID,
+    BIFOLDABLE, CLASSES, CLASSES2, COMPOSE, CONTRAVARIANT, DEEPSEQ, FOLDABLE1, MONADS, NONEMPTY, SEMIGROUP, VOID,
 )
+from .library_reflection import CATEGORY, DATA, READ, READ_PREC, TYPEABLE
 from .library_numeric import COMPLEX, NATURAL, NUMERIC, PRINTF, wholes
 
 
@@ -26,18 +28,24 @@ def _shows(name, exports, *imports):
 SOURCES = {
     "Pcc.Monads": MONADS, "Data.Functor.Classes": CLASSES + CLASSES2, "Data.Foldable1": FOLDABLE1,
     "Pcc.Bifoldable": BIFOLDABLE, "Data.Functor.Contravariant": CONTRAVARIANT, "Data.Functor.Compose": COMPOSE,
-    "Data.Void": VOID, "Control.DeepSeq": DEEPSEQ, "Numeric.Natural": NATURAL,
+    "Data.Void": VOID, "Data.Semigroup": SEMIGROUP, "Control.DeepSeq": DEEPSEQ, "Numeric.Natural": NATURAL,
     "Data.Bifoldable": _shows("Data.Bifoldable", "Bifoldable(..), bitraverse_, biList, biany, biall", "Pcc.Bifoldable"),
     "Data.Bitraversable": _shows("Data.Bitraversable", "Bitraversable(..), Bifunctor(..), Bifoldable(..), bisequenceA, "
                                  "bimapDefault, bifoldMapDefault", "Pcc.Bifoldable", "Data.Bifunctor"),
     "Control.Monad.IO.Class": _shows("Control.Monad.IO.Class", "MonadIO(..)", "Pcc.Monads"),
     "Control.Monad.Fix": _shows("Control.Monad.Fix", "MonadFix(..), fix", "Pcc.Monads", "Data.Function"),
     "Control.Monad.Zip": _shows("Control.Monad.Zip", "MonadZip(..)", "Pcc.Monads"),
+    "Data.Typeable": TYPEABLE, "Data.Data": DATA, "Text.Read": READ, "Text.ParserCombinators.ReadPrec": READ_PREC,
+    "Control.Category": CATEGORY,
     # Classes that a program can name and derive. What they are for in GHC is not there.
-    "Pcc.Typeable": "module Pcc.Typeable where\nclass Typeable a\ninstance Typeable a\nclass Typeable a => Data a\n",
-    "Data.Typeable": _shows("Data.Typeable", "Typeable, Proxy(..)", "Pcc.Typeable", "Data.Proxy"),
-    "Data.Data": _shows("Data.Data", "Data, Typeable, Proxy(..)", "Pcc.Typeable", "Data.Proxy"),
     "GHC.Generics": "module GHC.Generics where\nclass Generic a\nclass Generic1 f\n",
+    "GHC.IsList": IS_LIST, "GHC.Exts": EXTS, "Data.Type.Equality": EQUALITY,
+    "Language.Haskell.TH.Syntax": TEMPLATES, "Language.Haskell.TH": _shows(
+        "Language.Haskell.TH", "Name, Exp, Code, Quote(..)", "Language.Haskell.TH.Syntax"),
+    "Language.Haskell.TH.Lift": _shows("Language.Haskell.TH.Lift", "Lift(..)", "Language.Haskell.TH.Syntax"),
+    "GHC.Arr": "{-# LANGUAGE MagicHash #-}\n" + _shows(
+        "GHC.Arr", "module Data.Ix, numElements, unsafeAt, " + _PLAIN, "Data.Ix", "Pcc.Array")
+    + "unsafeAt :: Array i e -> Int -> e\nunsafeAt (Array _ _ _ a) i = arrayElement# a i\n",
     "GHC.Word": _shows("GHC.Word", "module Data.Word", "Data.Word"),
     "GHC.Int": _shows("GHC.Int", "module Data.Int", "Data.Int"),
     "Data.Ix": IX, "Pcc.Array": ARRAY, "Pcc.IArray": GENERAL_ARRAY,
@@ -50,8 +58,8 @@ SOURCES = {
     "Data.Array.IArray": _shows("Data.Array.IArray", "module Data.Ix, " + _GENERAL, "Data.Ix", _HIDING, "Pcc.IArray"),
     "Data.Array.Unsafe": _shows("Data.Array.Unsafe", "unsafeFreeze, unsafeThaw", "Pcc.Array"),
     "Data.Array.Base": _shows(
-        "Data.Array.Base", "module Data.Ix, STUArray, unsafeRead, unsafeWrite, unsafeAt, unsafeFreeze, unsafeThaw, "
-        "getNumElements, numElements, " + _MUTABLE + ", " + _GENERAL, "Data.Ix", _HIDING, "Pcc.IArray"),
+        "Data.Array.Base", "module Data.Ix, STUArray, unsafeNewArray_, unsafeRead, unsafeWrite, unsafeAt, unsafeFreeze, "
+        "unsafeThaw, getNumElements, numElements, " + _MUTABLE + ", " + _GENERAL, "Data.Ix", _HIDING, "Pcc.IArray"),
     "Data.Complex": COMPLEX, "Numeric": NUMERIC, "Text.Printf": PRINTF, "Data.List.NonEmpty": NONEMPTY,
     "Data.Word": wholes(
         "Data.Word", False, (("Word", 64), ("Word8", 8), ("Word16", 16), ("Word32", 32), ("Word64", 64))),

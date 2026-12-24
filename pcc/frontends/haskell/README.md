@@ -17,8 +17,13 @@ nests the operators. The grammar is that of GHC 9.14.
   is `pcc/frontends/inference.py`, which OCaml uses too.
 - `evaluation.py`, `patterns.py`, `declarations.py`: checking, which produces the
   expressions of `core.py`. `deriving.py` writes derived instances as Haskell text.
+- `pattern_synonyms.py`: a pattern synonym becomes one function that matches and
+  one that builds. `families.py`: a type family becomes a class whose earlier
+  parameters determine the last one, and an equation becomes an instance.
+- `strict_syntax.py`: the bangs that the extension `Strict` implies.
 - `solving.py`: a wanted constraint becomes a dictionary, a record of methods. A
-  constraint under a quantifier becomes a function between dictionaries.
+  constraint under a quantifier becomes a function between dictionaries. It also
+  decides `a ~ b` and `Coercible`, and makes the representation of a type for `Typeable`.
 - `simplifier.py`: copies overloaded functions for the dictionaries that are known,
   and expands small functions. `strictness.py`: which arguments are always needed.
 - `lowering.py`: to terms. What may never be needed is a `Delay`, and patterns go
@@ -35,32 +40,40 @@ nests the operators. The grammar is that of GHC 9.14.
   guards, list comprehensions, `do`, literate files, and CPP.
 - Extensions: GADTs, existential and higher-rank types, quantified constraints,
   scoped type variables, type applications, view patterns, bang patterns, multiway
-  `if`, lambda case, record wildcards and puns, overloaded strings, and `deriving`
-  with its four strategies.
-- `Int`, `Integer`, `Double`, `Float`, `Rational`, `Natural` and the integers of a
+  `if`, lambda case, record wildcards and puns, overloaded strings and lists,
+  `Strict` and `StrictData`, and `deriving` with its four strategies.
+- Open, closed and associated type families, equality constraints, constructors
+  and numbers as types, and pattern synonyms, also bundled with a type.
+- `GHC.Exts` with the unboxed numbers and tuples, which are ordinary ones here;
+  `coerce`; `Typeable` and `Data`, also derived.
+- `Int`, `Word`, `Integer`, `Double`, `Float`, `Rational`, `Natural` and the integers of a
   fixed size; showing and reading them as GHC does; exceptions; files, standard
   input and the arguments of the program; `IORef`, `ST` and arrays.
-- The sources of `transformers` and `mtl` that GHC 9.14 ships, without changes.
+- The sources of `transformers`, `mtl`, `containers` and `pretty` that GHC 9.14
+  ships, without changes.
 
 `tests/haskell/test_execution.py` compares programs with what `ghc` 9.10 prints.
-Of GHC's 61 `nofib` programs under `imaginary` and `spectral`, 50 print the same as
-with `ghc` on small inputs. Seven are too slow: they take `ghc` 0.4 to 3 seconds
-and pcc more than 8. The others need `containers` or `random`, or have no `main`.
+Of GHC's 61 `nofib` programs under `imaginary` and `spectral`, 58 print the same as
+with `ghc` on small inputs. `primetest` is too slow: it computes with numbers of a
+hundred digits, and the library keeps an `Integer` of that size as a list. Of the
+other two, one needs the package `random` and one has no `main`.
 
 ## What does not compile
 
-`SourceError` has a code `haskell.unsupported.` with the construct: `type-family`,
-`implicit-parameter`, `type-unboxed-tuple`, `parallel-comprehension`,
-`qualifier-transform`, `rebindable-syntax`, `strict`, `expression-proc`,
-`expression-splice`, `constraint-kinds`, `pattern-synonym`, `module` for a library that is missing, and
-others at their place. Missing modules include `GHC.Exts`, threads and `STM`.
+`SourceError` has a code `haskell.unsupported.` with the construct: `data-family`,
+`implicit-parameter`, `type-unboxed-sum`, `parallel-comprehension`,
+`qualifier-transform`, `rebindable-syntax`, `expression-proc`,
+`expression-splice`, `constraint-kinds`, `pattern-synonym-fields`, `module` for a
+library that is missing, and others at their place. A quotation of Template
+Haskell is refused with `template-haskell` only if the program can reach it, so
+a library may contain some. Missing modules include threads and `STM`.
 
 What differs from GHC without a message:
 
-- An `Int` has 63 bits. `Int64` and `Word64` have all their bits and are slower.
 - Kinds are not checked, and some wrong programs are accepted: an ambiguous type
   that only `Show` or `Eq` mentions, or two equal instances.
-- `Typeable`, `Data` and `Generic` can be named and derived, and offer nothing.
+- `Generic` can be named and derived, and offers nothing. `reallyUnsafePtrEquality#`
+  always answers that it does not know. An injective type family is an ordinary one.
 - A file is read when it is opened. Characters beyond U+00FF belong to no class.
 - Lazy values that refer to themselves are freed only by a collector of cycles.
 - A recursion that is too deep ends the process.

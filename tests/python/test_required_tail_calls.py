@@ -72,7 +72,7 @@ def test_the_requirement_is_part_of_the_text():
     assert "musttail call i64" in str(countdown(DARWIN, 3))
 
 
-@pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 def test_five_million_calls_use_one_frame(tmp_path):
     obj = emit_owned_object(str(countdown(HOST, 5_000_000)), HOST)
     if HOST == DARWIN:

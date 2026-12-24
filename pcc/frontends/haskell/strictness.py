@@ -158,7 +158,7 @@ class Strictness:
                         break
                 if demand is not None:
                     for name, subject in bound.items():
-                        if name in demand:
+                        if demand is not None and name in demand:
                             demand = both(demand, self.subject(subject))
                     if demand is not None:
                         demand = demand - {name for pattern in patterns for name in bound_names(pattern)}

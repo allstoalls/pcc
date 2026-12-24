@@ -2,7 +2,7 @@
 
 EXPORTS = {
     "Prelude": """Eq(..) Ord(..) Enum(..) Bounded(..) Num(..) Real(..) Integral(..) Fractional(..) Floating(..) RealFrac(..)
-        RealFloat(..) Show(..) Read(..) Functor(fmap,<$) Applicative(..) Monad(..) MonadFail(..) Semigroup(<>)
+        RealFloat(..) Show(..) Read(readsPrec,readList) Functor(fmap,<$) Applicative(..) Monad(..) MonadFail(..) Semigroup(<>)
         Monoid(..) Foldable(foldMap,foldr,foldl,foldl',foldr1,foldl1,null,length,elem,sum,product,maximum,minimum)
         Traversable(..) Bool(..) Ordering(..) Maybe(..) Either(..) Int Integer Double Float Char String FilePath ShowS ReadS
         Rational IO IOError
@@ -29,19 +29,19 @@ EXPORTS = {
     "Data.Tuple": "fst snd curry uncurry swap",
     "Data.Bool": "Bool(..) && || not otherwise bool",
     "Data.Foldable": """Foldable(..) for_ traverse_ forM_ mapM_ sequenceA_ sequence_ foldM and or any all concat concatMap
-        maximumBy minimumBy notElem find fold asum msum""",
-    "Data.Traversable": "Traversable(..) for forM mapAccumL mapAccumR",
-    "Data.Semigroup": "Semigroup(..) Min(..) Max(..) Sum(..) Product(..) All(..) Any(..) Dual(..) Endo(..)",
+        maximumBy minimumBy notElem find asum msum""",
+    "Data.Traversable": "Traversable(..) for forM mapAccumL mapAccumR fmapDefault foldMapDefault",
     "Data.Monoid": "Monoid(..) <> Sum(..) Product(..) First(..) Last(..) All(..) Any(..) Dual(..) Endo(..)",
     "Data.Functor.Identity": "Identity(..)",
     "Data.Functor.Const": "Const(..)",
     "Data.Bifunctor": "Bifunctor(..)",
     "Control.Arrow": "first second &&& ***",
-    "Data.Bits": "Bits(..) FiniteBits(..) unsafeShiftL unsafeShiftR",
+    "Data.Bits": "Bits(..) FiniteBits(..)",
     "Data.String": "String IsString(..) lines words unlines unwords",
     "Data.Proxy": "Proxy(..)",
     "Data.Ratio": "Ratio Rational % numerator denominator",
     "Data.Kind": "Type Constraint",
+    "Data.Coerce": "Coercible coerce",
     "Data.IORef": """IORef newIORef readIORef writeIORef modifyIORef modifyIORef' atomicModifyIORef atomicModifyIORef'
         atomicWriteIORef""",
     "Data.STRef": "STRef newSTRef readSTRef writeSTRef modifySTRef modifySTRef'",
@@ -64,6 +64,7 @@ EXPORTS = {
     "System.Exit": "ExitCode(..) exitWith exitFailure exitSuccess die",
     "Debug.Trace": "trace",
     "GHC.Stack": "HasCallStack",
-    "Text.Read": "Read(..) ReadS reads read readParen lex readMaybe readEither",
     "Text.Show": "Show(..) ShowS shows showString showChar showParen showListWith",
 }
+for _name in ("Control.Monad.ST", "Data.STRef"):
+    EXPORTS[_name + ".Strict"] = EXPORTS[_name]

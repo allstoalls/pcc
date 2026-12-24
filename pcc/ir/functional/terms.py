@@ -1,7 +1,7 @@
 """Terms of the functional middle layer.
 
 Every value is one 64-bit word: a 63-bit integer, a special constant such as
-Scheme's `#f` or a Prolog atom, or an owned handle of a managed object.
+Scheme's `#f` or a Prolog atom, or an owned reference to an object.
 Arguments and fields are evaluated from left to right; a language with another
 order binds them with `Let` first. Names are strings and may be reused in
 inner scopes.
@@ -31,6 +31,7 @@ class Special(Term):
 
 @dataclass(frozen=True, eq=False)
 class Text(Term):
+    """Shared by every evaluation, so only a text from an operation may be written."""
     data: bytes
 
 

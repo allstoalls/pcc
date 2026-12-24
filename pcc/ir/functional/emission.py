@@ -13,7 +13,9 @@ unwinder, works on every target and costs nothing in a program without it.
 """
 from pcc.ir.compat import ir
 from pcc.ir.managed import I64, word
+from pcc.ir.objects import FIRST
 
+from . import wide  # noqa: F401  Its operations join those of `primitives`.
 from .continuations import with_continuations
 from .lifting import Lifting
 from .primitives import CONDITIONS, OPERATIONS
@@ -80,12 +82,14 @@ def compile_program(program, triple, *, name="program", prefix="__pcc_ml_", entr
         emitter.define(function)
     start = ir.Function(module, ir.FunctionType(ir.VoidType(), [ir.IntType(32)]), entry)
     builder = ir.IRBuilder(start.append_basic_block("entry"))
+    runtime.open_pools(builder)
     for step in steps:
         builder.call(step, [])
     for storage in reversed(list(emitter.globals.values())):
         value = builder.load(storage)
         builder.store(word(1), storage)
         runtime.release(builder, value)
+    runtime.close_pools(builder)
     builder.ret_void()
     return module
 
@@ -141,9 +145,15 @@ class Emitter:
         if function.closure:
             closure = arguments.pop(0)
             for index, name in enumerate(function.captures):
-                if name in needed:
-                    self.values[name] = self.runtime.field(self.builder, closure, index, 2)
-            self.runtime.release(self.builder, closure)
+                self.values[name] = self.runtime.read(self.builder, closure, FIRST + index)
+            # The code of a delayed value takes the captured ones; whoever forced it keeps the object.
+            if not function.captures:
+                if not function.delayed:
+                    self.runtime.release(self.builder, closure)
+            elif not function.delayed:
+                count = len(function.captures)
+                self.runtime.take(self.builder, closure, (1 << count) - 1, True, count)
+            self.release_names(frozenset(function.captures) - needed)
         for name, value in zip(function.parameters, arguments):
             self.values[name] = value
             if name not in needed:
@@ -302,20 +312,6 @@ class Emitter:
             self.builder.ret(result)
         self.integers = known
 
-    def shared_closure(self, symbol):
-        """A function without captured values is one object, made at its first use."""
-        def emit(function, b):
-            storage = self.storage(("closure", symbol))
-            known = b.load(storage)
-            missing = self.runtime.when(function, b, b.icmp_unsigned("!=", known, word(1)))
-            b.ret(self.runtime.copy(b, known))
-            b.position_at_end(missing)
-            made = self.runtime.closure(b, self.symbols[symbol], self.arities[symbol], [], False)
-            b.store(self.runtime.copy(b, made), storage)
-            b.ret(made)
-        name = "closure_" + self.symbols[symbol].name[len(self.prefix):]
-        return self.builder.call(self.runtime.helper(name, I64, [], emit), [])
-
     # Terms ---------------------------------------------------------------
 
     def block(self, name):
@@ -348,6 +344,10 @@ class Emitter:
 
     def path(self, term, keep, merge):
         while isinstance(term, (Let, LetRec)):
+            rest = self.take_apart(term, keep)
+            if rest is not None:
+                term = rest
+                continue
             if isinstance(term, Let):
                 self.bind(term, keep)
             else:
@@ -404,21 +404,44 @@ class Emitter:
         else:
             self.release(term.value, value)
 
+    def take_apart(self, term, keep):
+        """Bind the fields of an object that nothing needs after them. Gives the term that follows."""
+        subject, found, rest = None, {}, term
+        while isinstance(rest, Let) and isinstance(rest.value, Field) and isinstance(rest.value.value, Var):
+            name, index = rest.value.value.name, rest.value.index
+            if subject not in (None, name) or index in found:
+                break
+            subject, found[index], rest = name, rest.name, rest.body
+        if subject is None or subject in keep or subject in self.integers:
+            return None
+        needed = self.needs(rest)
+        if subject in needed:
+            return None
+        value, mask = self.values[subject], 0
+        for index, name in found.items():
+            if name in needed:
+                self.values[name] = self.runtime.read(self.builder, value, FIRST + index)
+                mask |= 1 << index
+        if mask:
+            self.runtime.take(self.builder, value, mask)
+        else:
+            self.runtime.release(self.builder, value)
+        return rest
+
     def bind_delayed(self, term, keep):
         """Allocate the suspensions of a group, then give each its captured values."""
         runtime, builder = self.runtime, self.builder
         names = [name for name, _ in term.bindings]
         for name, closure in term.bindings:
-            fields = [word(1)] * max(1, len(closure.captures))
-            self.values[name] = runtime.closure(builder, self.symbols[closure.symbol], 0, fields, True)
+            fields = [word(1)] * len(closure.captures)
+            self.values[name] = runtime.delayed(builder, self.symbols[closure.symbol], fields)
         after = keep | self.needs(term.body)
         for position, (name, closure) in enumerate(term.bindings):
             later = NOTHING.union(*(item.captures for _, item in term.bindings[position + 1:]), names)
             for index, captured in enumerate(closure.captures):
                 rest = frozenset(closure.captures[index + 1:])
                 value = self.use(captured, after | later | rest)
-                runtime.assign(builder, runtime.pointer(builder, self.values[name]), word(index + 2), word(index),
-                               value)
+                runtime.assign(builder, self.values[name], word(index), value)
         self.release_names(frozenset(names) - after)
 
     def branch(self, term, keep, merge):
@@ -483,7 +506,7 @@ class Emitter:
             other = {}
         if constants and (tags or default is not None):
             objects, plain = self.block("object"), self.block("constant")
-            builder.cbranch(self.runtime.is_managed(builder, value), objects, plain)
+            builder.cbranch(self.runtime.is_reference(builder, value), objects, plain)
             builder.position_at_end(plain)
             self.select(value, [(word(self.key_word(key)), block) for key, block in constants],
                         default or other[id(constants)])
@@ -499,7 +522,7 @@ class Emitter:
                 builder.branch(default)
                 return
             objects = self.block("object")
-            builder.cbranch(self.runtime.is_managed(builder, value), objects, default)
+            builder.cbranch(self.runtime.is_reference(builder, value), objects, default)
             builder.position_at_end(objects)
         self.select(None if len(tags) == 1 and default is None else self.runtime.tag_of(builder, value),
                     [(word(key[1]), block) for key, block in tags], default or other[id(tags)])
@@ -561,13 +584,10 @@ class Emitter:
         if isinstance(term, Make):
             return runtime.make(builder, term.tag, self.operands(term.fields, keep))
         if isinstance(term, Closure):
-            if not term.captures and not term.delayed:
-                return self.shared_closure(term.symbol)
-            captures = self.operands([Var(name) for name in term.captures], keep)
-            if term.delayed and not captures:
-                captures = [word(1)]  # The first field takes the result.
-            return runtime.closure(builder, self.symbols[term.symbol], self.arities[term.symbol], captures,
-                                   term.delayed)
+            captures, code = self.operands([Var(name) for name in term.captures], keep), self.symbols[term.symbol]
+            if term.delayed:
+                return runtime.delayed(builder, code, captures)
+            return runtime.closure(builder, code, self.arities[term.symbol], captures)
         if isinstance(term, Direct):
             values = self.operands(term.arguments, keep)
             return self.checked(builder.call(self.symbols[term.symbol], values), keep, term.symbol in self.raising)
@@ -582,6 +602,10 @@ class Emitter:
             return self.checked(runtime.force(builder, self.evaluate(term.value, keep)), keep, runtime.raises)
         if isinstance(term, Field):
             values, after = self.mixed_operands((term.value,), "b", keep)
+            if after:
+                result = runtime.read(builder, values[0], FIRST + term.index)
+                runtime.take(builder, values[0], 1 << term.index)
+                return result
             result = runtime.field(builder, values[0], term.index)
         elif isinstance(term, Primitive) and term.name in CONDITIONS:
             bit = self.condition(term, keep)

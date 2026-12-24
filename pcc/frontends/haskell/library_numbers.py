@@ -1,4 +1,4 @@
-"""Part of the base library: numbers and their classes. An Integer beyond 63 bits is a list of digits."""
+"""Part of the base library: numbers and their classes. An Int has 64 bits, and an Integer beyond 63 bits is a list of digits."""
 TEXT = r'''
 -- Numbers -------------------------------------------------------------------
 
@@ -6,6 +6,8 @@ class Num a where
   (+), (-), (*) :: a -> a -> a
   negate, abs, signum :: a -> a
   fromInteger :: Integer -> a
+  fromIntegral# :: Integral b => b -> a
+  fromIntegral# n = fromInteger (toInteger n)
   x - y = x + negate y
   negate x = fromInteger 0 - x
 class (Num a, Ord a) => Real a where toRational :: a -> Rational
@@ -13,6 +15,8 @@ class (Real a, Enum a) => Integral a where
   quot, rem, div, mod :: a -> a -> a
   quotRem, divMod :: a -> a -> (a, a)
   toInteger :: a -> Integer
+  modular# :: a -> Int  -- The lowest 64 bits.
+  modular# n = fromInteger (toInteger n)
   quot a b = fst (quotRem a b)
   rem a b = snd (quotRem a b)
   div a b = fst (divMod a b)
@@ -77,18 +81,23 @@ instance Num Int where
   abs n = if lessInt n 0 then minusInt 0 n else n
   signum n = if lessInt n 0 then -1 else if eqInt n 0 then 0 else 1
   fromInteger n = if isSmall n then coerce# n else intOfBig (coerce# n)
+  fromIntegral# n = modular# n
 instance Real Int where toRational n = toInteger n :% 1
 instance Integral Int where
-  quot a b = if eqInt b 0 then divZero else quotInt# a b
+  quot a b = if eqInt b 0 then divZero else if eqInt b (-1) then opposite# a else quotInt# a b
   rem a b = if eqInt b 0 then divZero else remInt# a b
-  div a b = if eqInt b 0 then divZero else divInt# a b
+  div a b = if eqInt b 0 then divZero else if eqInt b (-1) then opposite# a else divInt# a b
   mod a b = if eqInt b 0 then divZero else modInt# a b
   quotRem a b = (quot a b, rem a b)
   divMod a b = (div a b, mod a b)
-  toInteger n = n `seq` coerce# n
+  toInteger n = if isNarrow# n then coerce# n else if lessInt n 0 then integerOf (-1) (digitsOf n) else integerOf 1 (digitsOf (minusInt 0 n))
+  modular# n = n
+opposite# :: Int -> Int
+opposite# a = if eqInt a minBound then throw Overflow else minusInt 0 a
 modInt#, divInt# :: Int -> Int -> Int
 modInt# a b = case remInt# a b of !r -> if neInt r 0 && neInt (signum r) (signum b) then plusInt r b else r
-divInt# a b = quotInt# (minusInt a (modInt# a b)) b
+divInt# a b = case remInt# a b of
+  !r -> case quotInt# a b of !q -> if neInt r 0 && neInt (signum r) (signum b) then minusInt q 1 else q
 
 -- An Integer is a small number, or the sign and the digits of a large one to the base 10^9.
 data Big = Big !Int [Int]
@@ -111,39 +120,39 @@ integerOf s ds = case trim ds of
 trim :: [Int] -> [Int]
 trim ds = go ds where
   go [] = []
-  go (x:xs) = case go xs of { [] -> if eqInt x 0 then [] else [x]; rest -> x : rest }
+  go (x:xs) = case go xs of { [] -> if eq# x 0 then [] else [x]; rest -> x : rest }
 intOfBig :: Big -> Int
 intOfBig (Big s ds) = timesInt s (foldr (\d r -> plusInt d (timesInt base r)) 0 ds)
 addDigits :: Int -> [Int] -> [Int] -> [Int]
-addDigits !c [] [] = if eqInt c 0 then [] else [c]
+addDigits !c [] [] = if eq# c 0 then [] else [c]
 addDigits !c (x:xs) [] = addDigits c (x:xs) [0]
 addDigits !c [] (y:ys) = addDigits c [0] (y:ys)
-addDigits !c (x:xs) (y:ys) = case plusInt c (plusInt x y) of
-  !s -> if lessInt s base then s : addDigits 0 xs ys else minusInt s base : addDigits 1 xs ys
+addDigits !c (x:xs) (y:ys) = case plus# c (plus# x y) of
+  !s -> if less# s base then s : addDigits 0 xs ys else minus# s base : addDigits 1 xs ys
 subDigits :: Int -> [Int] -> [Int] -> [Int]
 subDigits _ [] _ = []
-subDigits !c (x:xs) ys = case minusInt (minusInt x c) (case ys of { [] -> 0; (y:_) -> y }) of
-  !s -> if lessInt s 0 then plusInt s base : subDigits 1 xs (drop 1 ys) else s : subDigits 0 xs (drop 1 ys)
+subDigits !c (x:xs) ys = case minus# (minus# x c) (case ys of { [] -> 0; (y:_) -> y }) of
+  !s -> if less# s 0 then plus# s base : subDigits 1 xs (drop 1 ys) else s : subDigits 0 xs (drop 1 ys)
 cmpDigits :: [Int] -> [Int] -> Ordering
 cmpDigits xs ys = go EQ xs ys where
   go r [] [] = r
   go _ [] _ = LT
   go _ _ [] = GT
-  go r (a:as) (b:bs) = go (if eqInt a b then r else compareInt a b) as bs
+  go r (a:as) (b:bs) = go (if eq# a b then r else compareInt a b) as bs
 mulDigit :: Int -> Int -> [Int] -> [Int]
-mulDigit !c _ [] = if eqInt c 0 then [] else [c]
-mulDigit !c d (x:xs) = case plusInt c (timesInt d x) of !p -> remInt# p base : mulDigit (quotInt# p base) d xs
+mulDigit !c _ [] = if eq# c 0 then [] else [c]
+mulDigit !c d (x:xs) = case plus# c (times# d x) of !p -> rem# p base : mulDigit (quot# p base) d xs
 mulDigits :: [Int] -> [Int] -> [Int]
 mulDigits [] _ = []
 mulDigits (x:xs) ys = addDigits 0 (mulDigit 0 x ys) (case mulDigits xs ys of { [] -> []; r -> 0 : r })
 divDigit :: [Int] -> Int -> ([Int], Int)
 divDigit [] _ = ([], 0)
 divDigit (x:xs) d = case divDigit xs d of
-  (q, r) -> case plusInt x (timesInt r base) of !n -> (quotInt# n d : q, remInt# n d)
+  (q, r) -> case plus# x (times# r base) of !n -> (quot# n d : q, rem# n d)
 divDigits :: [Int] -> [Int] -> ([Int], [Int])
 divDigits xs ys = case ys of
   [y] -> case divDigit xs y of (q, r) -> (trim q, trim [r])
-  _ -> let f = quotInt# base (plusInt (last ys) 1)
+  _ -> let f = quot# base (plus# (last ys) 1)
            ys' = trim (mulDigit 0 f ys)
            n = length ys'
            top = last ys'
@@ -154,10 +163,10 @@ divDigits xs ys = case ys of
                   | otherwise = fixUp (guess r) r
            guess r = let k = length r
                          h = if k > n then r !! n else 0
-                         m = plusInt (timesInt h base) (r !! (n - 1))
-                     in min (minusInt base 1) (quotInt# m top)
+                         m = plus# (times# h base) (r !! (n - 1))
+                     in min (minus# base 1) (quot# m top)
            fixUp !g r = let p = trim (mulDigit 0 g ys') in case cmpDigits p r of
-             GT -> fixUp (minusInt g 1) r
+             GT -> fixUp (minus# g 1) r
              _ -> (g, trim (subDigits 0 r p))
        in case go (trim (mulDigit 0 f xs)) of (q, r) -> (trim q, trim (fst (divDigit r f)))
 
@@ -235,9 +244,9 @@ instance Real Double where
   toRational x = case decodeFloat x of (m, e) -> if e >= 0 then (m * 2 ^ e) :% 1 else m % (2 ^ negate e)
 instance RealFrac Double where
   properFraction x =
-    if lessDouble x 4.0e18 && lessDouble (-4.0e18) x then case intOfDouble x of !n -> (fromInteger (toInteger n), x - doubleOfInt n)
+    if lessDouble x 9.2e18 && lessDouble (-9.2e18) x then case intOfDouble x of !n -> (fromIntegral n, x - doubleOfInt n)
     else case decodeFloat x of (m, e) -> (fromInteger (m * 2 ^ e), 0)
-  truncate x = if lessDouble x 4.0e18 && lessDouble (-4.0e18) x then fromInteger (toInteger (intOfDouble x)) else fst (properFraction x)
+  truncate x = if lessDouble x 9.2e18 && lessDouble (-9.2e18) x then fromIntegral (intOfDouble x) else fst (properFraction x)
 instance Floating Double where
   pi = 3.141592653589793
   (**) = powDouble
@@ -369,7 +378,7 @@ x ^ n | n < 0 = error "Negative exponent"
 (^^) :: (Fractional a, Integral b) => a -> b -> a
 x ^^ n = if n >= 0 then x ^ n else recip (x ^ negate n)
 fromIntegral :: (Integral a, Num b) => a -> b
-fromIntegral n = fromInteger (toInteger n)
+fromIntegral n = fromIntegral# n
 realToFrac :: (Real a, Fractional b) => a -> b
 realToFrac x = fromRational (toRational x)
 
@@ -419,6 +428,19 @@ class Eq a => Bits a where
   popCount :: a -> Int
   setBit, clearBit :: a -> Int -> a
   zeroBits :: a
+  unsafeShiftL, unsafeShiftR :: a -> Int -> a
+  unsafeShiftL = shiftL
+  unsafeShiftR = shiftR
+  isSigned :: a -> Bool
+  isSigned _ = False
+  rotateL, rotateR, rotate :: a -> Int -> a
+  rotateL = shiftL
+  rotateR = shiftR
+  rotate x n = if n >= 0 then rotateL x n else rotateR x (negate n)
+  complementBit :: a -> Int -> a
+  complementBit x n = xor x (bit n)
+  bitSizeMaybe :: a -> Maybe Int
+  bitSizeMaybe _ = Nothing
   shift x n = if n >= 0 then shiftL x n else shiftR x (negate n)
   setBit x n = x .|. bit n
   clearBit x n = x .&. complement (bit n)
@@ -427,12 +449,15 @@ instance Bits Int where
   (.|.) = orInt
   xor = xorInt
   complement n = minusInt (-1) n
-  shiftL n k = if leInt 63 k then 0 else shiftLeft# n k
-  shiftR n k = if leInt 63 k then (if lessInt n 0 then -1 else 0) else shiftRight# n k
+  shiftL n k = if leInt 64 k then 0 else shiftLeft# n k
+  shiftR n k = if leInt 64 k then (if lessInt n 0 then -1 else 0) else shiftRight# n k
   testBit n k = eqInt (andInt (shiftR n k) 1) 1
   bit k = shiftL 1 k
-  popCount n = go 0 (if lessInt n 0 then complement n else n) where
-    go !c m = if eqInt m 0 then (if lessInt n 0 then minusInt 63 c else c) else go (plusInt c (andInt m 1)) (shiftRight# m 1)
+  popCount = ones#
+  isSigned _ = True
+  bitSizeMaybe _ = Just 64
+  rotateL n k = case andInt k 63 of !j -> if eqInt j 0 then n else orInt (shiftLeft# n j) (shiftRightLogical# n (minusInt 64 j))
+  rotateR n k = rotateL n (minusInt 64 (andInt k 63))
   zeroBits = 0
 -- By digits of 30 bits, as numbers with endless signs.
 digitwise :: (Int -> Int -> Int) -> Integer -> Integer -> Integer
@@ -457,10 +482,7 @@ class Bits a => FiniteBits a where
   finiteBitSize, countLeadingZeros, countTrailingZeros :: a -> Int
   countLeadingZeros x = length (takeWhile (not . testBit x) [finiteBitSize x - 1, finiteBitSize x - 2 .. 0])
   countTrailingZeros x = length (takeWhile (not . testBit x) [0 .. finiteBitSize x - 1])
-instance FiniteBits Int where finiteBitSize _ = 63
-unsafeShiftL, unsafeShiftR :: Bits a => a -> Int -> a
-unsafeShiftL = shiftL
-unsafeShiftR = shiftR
+instance FiniteBits Int where { finiteBitSize _ = 64; countLeadingZeros = leadingZeros#; countTrailingZeros = trailingZeros# }
 class Ord a => Ix a where
   range :: (a, a) -> [a]
   index :: (a, a) -> a -> Int

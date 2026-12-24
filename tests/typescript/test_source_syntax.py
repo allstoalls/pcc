@@ -559,11 +559,15 @@ def test_positions_count_code_points():
     assert str(called.children[0].children[1].position) == "t.ts:3:4"
 
 
-def test_the_frontier_record_matches_the_parser():
+def node_sources():
     sys.path.insert(0, str(ROOT / "scripts"))
-    from source_frontier import blocker, project_root, record_path, sources
-    if project_root("typescript") is None:
-        pytest.skip("no pcc-node checkout")
+    from source_frontier import project_root
+    return project_root("typescript") is not None
+
+
+@pytest.mark.pcc_gate(probe=node_sources)
+def test_the_frontier_record_matches_the_parser():
+    from source_frontier import blocker, record_path, sources
     record = json.loads(record_path("typescript").read_text(encoding="utf-8"))
     names = sources("typescript")
     assert record["files"] == len(names) and set(record["blocked"]) <= set(names)

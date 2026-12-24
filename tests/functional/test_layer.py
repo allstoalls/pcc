@@ -8,7 +8,7 @@ from pcc.ir.functional import (
 
 from .execution import HOST, UNAVAILABLE, execute
 
-pytestmark = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+pytestmark = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 V, I, L = Var, Int, Lambda
 
 
@@ -48,7 +48,7 @@ def test_a_loop_neither_allocates_nor_grows_the_stack(tmp_path):
         Call(V("loop"), (p("subtract", V("i"), I(1)), p("add", V("sum"), V("i"))))))),),
         Call(V("loop"), (I(1000000), I(0))))
     module = compile_program(Program(((None, show(loop)),)), HOST)
-    assert "pcc_rt_managed_ref_store" not in str(module)
+    assert "pcc_rt_object_alloc" not in str(module)
     outcome = execute(module, tmp_path)
     assert outcome.output == "500000500000\n" and outcome.growth == (0, 0)
 
@@ -156,12 +156,90 @@ def test_integers_wrap_to_63_bits_and_report_overflow(tmp_path):
     check(tmp_path, "".join(f"{value}\n" for _, value in cases), *[(None, show(term)) for term, _ in cases])
 
 
+EDGES = (0, 1, -1, -10, 1 << 30, (1 << 62) - 1, 1 << 62, -(1 << 62) - 1, -(1 << 63))
+
+
+def test_wide_integers_have_64_bits(tmp_path):
+    signed = lambda value: (value + (1 << 63)) % (1 << 64) - (1 << 63)
+    natural = lambda value: value % (1 << 64)
+    wide = lambda value: p("wide_join", I(value >> 32), I(value & 0xFFFFFFFF))
+    divided = lambda left, right: abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)
+    operations = {
+        "wide_add": lambda a, b: a + b, "wide_subtract": lambda a, b: a - b, "wide_multiply": lambda a, b: a * b,
+        "wide_and": lambda a, b: a & b, "wide_or": lambda a, b: a | b, "wide_xor": lambda a, b: a ^ b,
+        "wide_quotient": divided, "wide_remainder": lambda a, b: a - b * divided(a, b),
+        "wide_quotient_unsigned": lambda a, b: natural(a) // natural(b),
+        "wide_remainder_unsigned": lambda a, b: natural(a) % natural(b),
+        "wide_equal": lambda a, b: a == b, "wide_not_equal": lambda a, b: a != b, "wide_less": lambda a, b: a < b,
+        "wide_less_equal": lambda a, b: a <= b, "wide_below": lambda a, b: natural(a) < natural(b),
+        "wide_below_equal": lambda a, b: natural(a) <= natural(b),
+    }
+    shifts = {"wide_shift_left": lambda a, k: a << k, "wide_shift_right": lambda a, k: a >> k,
+              "wide_shift_right_logical": lambda a, k: natural(a) >> k}
+    counts = {"wide_ones": lambda a: natural(a).bit_count(), "wide_leading_zeros": lambda a: 64 - natural(a).bit_length(),
+              "wide_trailing_zeros": lambda a: ((a & -a).bit_length() - 1) % 65}
+    cases = [(name, (wide(a), wide(b)), signed(int(value(a, b)))) for name, value in operations.items() for a in EDGES
+             for b in EDGES if b or "quotient" not in name and "remainder" not in name]
+    cases += [(name, (wide(a), I(k)), signed(value(a, k))) for name, value in shifts.items() for a in EDGES
+              for k in (0, 1, 31, 62, 63)]
+    cases += [(name, (wide(a),), value(a)) for name, value in counts.items() for a in EDGES]
+    # Each case computes twice, so the operands are used again after a box was read.
+    wrong = [(None, If(p("wide_equal", Let("x", p(name, *arguments), p("wide_add", V("x"), I(0))), wide(expected)), I(0),
+                       show(I(index)))) for index, (name, arguments, expected) in enumerate(cases)]
+    outcome = execute(compile_program(Program(tuple(wrong)), HOST), tmp_path, 2)
+    failed = [(cases[int(line)][0], cases[int(line)][2]) for line in outcome.output.split()]
+    assert (outcome.status, failed, outcome.errors, outcome.growth) == (0, [], "", (0, 0))
+
+
+def test_a_loop_over_wide_integers_allocates_only_for_large_ones(tmp_path):
+    loop = LetRec((("loop", L(("i", "sum"), If(
+        p("wide_equal", V("i"), I(0)), V("sum"),
+        Call(V("loop"), (p("wide_subtract", V("i"), I(1)), p("wide_add", V("sum"), V("i"))))))),),
+        Call(V("loop"), (I(1000000), I(0))))
+    check(tmp_path, "500000500000\n", (None, show(loop)))
+
+
 def test_texts_arrays_and_mutation(tmp_path):
-    body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), Text(b"abc")), Let(
-        "_", p("copy_text", p("field_at", V("a"), I(1)), I(1), Text(b"QR"), I(0), I(2)), Let(
-            "_", p("write", p("field_at", V("a"), I(1))), show(p("add", p("length", V("a")),
-                                                               p("text_byte", p("field_at", V("a"), I(1)), I(2))))))))
+    text = lambda: p("field_at", V("a"), I(1))
+    body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), p("new_text", I(3))), Let(
+        "_", p("set_text_byte", text(), I(0), I(97)), Let("_", p("copy_text", text(), I(1), Text(b"QR"), I(0), I(2)), Let(
+            "_", p("write", text()), show(p("add", p("length", V("a")), p("text_byte", text(), I(2)))))))))
     check(tmp_path, "aQR85\n", (None, body))
+
+
+def test_constants_are_static_data(tmp_path):
+    body = Let("t", Text(b"hello"), Let("f", Float(2.5), Let("g", Global("same"), Let(
+        "_", p("write", V("t")), show(p("identical", Call(V("g"), (V("f"),)), V("f")))))))
+    outcome = run(tmp_path, ("same", L(("x",), V("x"))), (None, body))
+    assert (outcome.status, outcome.output, outcome.allocations) == (0, "hello1\n" * 2, 0)
+
+
+def test_deep_data_ends_without_a_stack(tmp_path):
+    check(tmp_path, "1\n", UPTO, (None, Let("l", Call(Global("upto"), (I(300000),)), show(Field(V("l"), 0)))))
+
+
+@pytest.mark.parametrize("taken", [(), (0,), (3,), (1, 3), (0, 1), (0, 1, 2, 3)])
+@pytest.mark.parametrize("shared", [False, True])
+def test_taking_an_object_apart(tmp_path, taken, shared):
+    """The last owner moves the fields that it needs and drops the others."""
+    made = Make(5, tuple(Make(1, (I(10 ** index),)) for index in range(4)))
+    result = I(0)
+    for index in taken:
+        result = p("add", result, Field(V(f"part{index}"), 0))
+    for index in reversed(range(4)):
+        result = Let(f"part{index}", Field(V("o"), index), result)
+    total = sum(10 ** index for index in taken)
+    body = ("apart", L(("o",), result))
+    first = Call(Global("apart"), (V("x"),))
+    count = p("field_count", V("x"))
+    program = Let("x", Call(Global("make"), ()), show(p("add", first, count) if shared else first))
+    check(tmp_path, f"{total + 4 * shared}\n", ("make", L((), made)), body, (None, program))
+
+
+def test_an_array_with_owned_fields_is_taken_apart(tmp_path):
+    body = Let("a", p("new_array", I(3), Make(1, (I(7),))), Let("first", Field(V("a"), 0), Let(
+        "last", Field(V("a"), 2), show(p("add", Field(V("first"), 0), Field(V("last"), 0))))))
+    check(tmp_path, "14\n", (None, body))
 
 
 def test_stop_ends_the_process_at_once(tmp_path):

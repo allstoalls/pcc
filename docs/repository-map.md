@@ -64,8 +64,9 @@ missing from this page, or when an entry here no longer exists.
     tests reach. They share the tree of `pcc/frontends/source_tree.py`; OCaml and
     Haskell share the type inference of `pcc/frontends/inference.py`.
 - `pcc/ir/`: shared PCC IR construction, optimization and capture.
-  `functional/` compiles closures, data and tail calls for several languages, and
-  `managed.py` holds objects of the shared collector.
+  `functional/` compiles closures, data and tail calls for several languages.
+  Objects of the shared collector are held through handles in `managed.py`, or
+  counted by the generated code in `objects.py`.
 - `pcc/backend/`: the self backend: instruction selection, assemblers, object
   writers, linkers and archivers.
 - `pcc/runtime/`: the runtime. `py/` holds the pcc-Python runtime modules,
