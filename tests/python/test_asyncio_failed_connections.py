@@ -85,10 +85,7 @@ asyncio.run(main())
 '''
 
 
-def test_loop_reports_callback_errors_and_keeps_running(model, capsys, monkeypatch):
-    # A program that has not imported logging gets the reports on stderr.
-    monkeypatch.delitem(sys.modules, "logging")
-
+def test_loop_reports_callback_errors_and_keeps_running(model, caplog):
     async def main():
         loop = model.get_running_loop()
 
@@ -107,7 +104,8 @@ def test_loop_reports_callback_errors_and_keeps_running(model, capsys, monkeypat
         return "finished"
 
     assert model.run(main()) == "finished"
-    printed = capsys.readouterr().err
+    assert {record.name for record in caplog.records} == {model.log.logger.name}
+    printed = caplog.text
     assert "Exception in callback" in printed
     assert "KeyError: 'callback'" in printed
     assert "Unhandled error in exception handler" in printed
