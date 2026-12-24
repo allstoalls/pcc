@@ -40,6 +40,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "dir_of_objects",
     "evaluated_generators",
     "evaluated_tracebacks",
+    "evaluated_type_parameters",
     "exception_printing",
     "exception_subclass_members",
     "frozendict_classes",

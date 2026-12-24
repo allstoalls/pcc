@@ -534,7 +534,8 @@ class _Compiler:
         code._filename = self.filename
         code._first = unit.first
         code._argcount, code._posonly, code._kwonly = unit.argument_counts
-        code._parameters = len(block.parameters)
+        # A function of type parameters has names for defaults it may not get.
+        code._parameters = unit.argument_counts[0] if block.kind == "parameters" else len(block.parameters)
         code._consts = unit.consts
         code._names = unit.names
         code._varnames = tuple(unit.varnames)
@@ -878,7 +879,6 @@ class _Compiler:
         self.end_annotations(node, 1)
 
     def type_parameters(self, nodes):
-        unsupported("type parameters")
         seen_default = False
         for node in nodes:
             kind = type(node)
@@ -901,7 +901,6 @@ class _Compiler:
         self.emit(BUILD_TUPLE, len(nodes), nodes[0])
 
     def type_alias(self, node):
-        unsupported("type statements")
         name = node.name.id
         if node.type_params:
             self.enter(("parameters", id(node)), "<generic parameters of " + name + ">", node.lineno)

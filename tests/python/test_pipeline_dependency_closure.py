@@ -486,7 +486,7 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     ("import time\nprint(time.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
     ("import datetime\nprint(datetime.date.today())\n", 34, ("datetime",), ("_strptime", "calendar")),
     ("from datetime import datetime as moment\nprint(moment.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
-    ("print(eval('1 + 2'))\n", 54, ("_pcc_eval", "_ast_errors"), ("inspect", "types", "pcc.frontends.python.py_parse")),
+    ("print(eval('1 + 2'))\n", 56, ("_pcc_eval", "_ast_errors"), ("inspect", "types", "pcc.frontends.python.py_parse")),
     ("import ast\nprint(ast.parse('a'))\n", 32, ("_ast_parser",), ("inspect", "_pcc_eval")),
     ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
 ))

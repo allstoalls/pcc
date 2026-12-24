@@ -44,7 +44,7 @@ def _type_repr(obj):
     if obj is ...:
         return "..."
     if isinstance(obj, TypeAliasType):
-        return obj.__module__ + "." + obj.__name__
+        return obj.__module__ + "." + obj.__qualname__
     if isinstance(obj, type):
         qualname = getattr(obj, "__qualname__", None) or obj.__name__
         module = getattr(obj, "__module__", "builtins")
@@ -174,6 +174,29 @@ def _type_check(arg, msg, allow_special_forms=False):
     return arg
 
 
+class _Evaluator:
+    """What ``evaluate_bound`` and its siblings are: a function of the format
+    of annotationlib. ``later`` gives the value, or it is ``value``."""
+
+    def __init__(self, later, value=None):
+        self._later = later
+        self._value = value
+
+    def __call__(self, format, /):
+        if self._later is not None:
+            if format > 2:
+                raise NotImplementedError
+            return self._later()
+        if format == 4:
+            value = self._value
+            return ("(" + ", ".join(_type_repr(item) for item in value) + ")" if type(value) is tuple
+                    else _type_repr(value))
+        return self._value
+
+    def __repr__(self):
+        return "<constevaluator " + repr(self._value) + ">" if self._later is None else object.__repr__(self)
+
+
 class TypeVar:
     """Type variable (typing.TypeVar)."""
 
@@ -197,6 +220,7 @@ class TypeVar:
         self._bound = bound
         self._constraints = tuple(constraints)
         self._later = {}
+        self._evaluators = {}
         self.__covariant__ = bool(covariant)
         self.__contravariant__ = bool(contravariant)
         self.__infer_variance__ = bool(infer_variance)
@@ -224,6 +248,24 @@ class TypeVar:
             self._default = self._later["default"]()
             del self._later["default"]
         return self._default
+
+    @property
+    def evaluate_bound(self):
+        if "bound" in self._evaluators:
+            return self._evaluators["bound"]
+        return None if self._bound is None else _Evaluator(None, self._bound)
+
+    @property
+    def evaluate_constraints(self):
+        if "constraints" in self._evaluators:
+            return self._evaluators["constraints"]
+        return _Evaluator(None, self._constraints) if self._constraints else None
+
+    @property
+    def evaluate_default(self):
+        if "default" in self._evaluators:
+            return self._evaluators["default"]
+        return _Evaluator(None, self._default)
 
     def __repr__(self):
         if self.__infer_variance__:
@@ -274,10 +316,13 @@ def _type_parameter(name, bound, constraints, default):
     result = TypeVar(name, infer_variance=True)
     if bound is not None:
         result._later["bound"] = bound
+        result._evaluators["bound"] = _Evaluator(bound)
     if constraints is not None:
         result._later["constraints"] = constraints
+        result._evaluators["constraints"] = _Evaluator(constraints)
     if default is not None:
         result._later["default"] = default
+        result._evaluators["default"] = _Evaluator(default)
     return result
 
 
@@ -286,13 +331,15 @@ class TypeAliasType:
 
     _union_member = True
 
-    def __init__(self, name, value, *, type_params=()):
+    def __init__(self, name, value, *, type_params=(), qualname=None):
         if not isinstance(name, str):
             raise TypeError("typealias() argument 'name' must be str, not " + type(name).__name__)
         self.__name__ = name
+        self.__qualname__ = name if qualname is None else qualname
         self.__type_params__ = tuple(type_params)
         self._value = value
         self._later = None
+        self._evaluator = None
 
     @property
     def __value__(self):
@@ -300,6 +347,10 @@ class TypeAliasType:
             self._value = self._later()
             self._later = None
         return self._value
+
+    @property
+    def evaluate_value(self):
+        return _Evaluator(None, self._value) if self._evaluator is None else self._evaluator
 
     @property
     def __parameters__(self):
@@ -319,7 +370,10 @@ class TypeAliasType:
         return _union(other, self)
 
     def __repr__(self):
-        return self.__name__
+        return self.__qualname__
+
+    def __reduce__(self):
+        return self.__qualname__
 
 
 TypeAliasType.__module__ = "typing"
@@ -329,6 +383,7 @@ def _type_alias(name, later, type_params, module):
     result = TypeAliasType(name, None, type_params=type_params)
     result.__module__ = module
     result._later = later
+    result._evaluator = _Evaluator(later)
     return result
 
 
@@ -397,7 +452,7 @@ def _generic_class_getitem(cls, args):
         if not args:
             raise TypeError("Parameter list to " + cls.__qualname__ + "[...] cannot be empty")
         for p in args:
-            if not isinstance(p, TypeVar):
+            if not isinstance(p, TypeVar) and not getattr(p, "__typing_is_unpacked_typevartuple__", False):
                 raise TypeError("Parameters to " + cls.__name__ + "[...] must all be type variables "
                                 "or parameter specification variables.")
         if len(set(args)) != len(args):

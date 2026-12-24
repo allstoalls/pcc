@@ -26,9 +26,8 @@ functions (:mod:`_pcc_frames`), so that ``sys._getframe`` and tracebacks show
 the source's frames and none of this module's.
 
 Not supported, each with a NotImplementedError before any of the source runs:
-type parameters, ``type`` statements, template strings, ``compile`` of an
-``ast`` tree, the mode "func_type", type comments, optimized trees and trees of
-an older Python. A frame has no ``f_generator``, and a generator that another
+template strings, ``compile`` of an ``ast`` tree, the mode "func_type", type
+comments, optimized trees and trees of an older Python. A frame has no ``f_generator``, and a generator that another
 one delegates to with ``yield from`` has the ``f_back`` of its own caller. The
 flags that ``compile``, ``eval`` and ``exec`` inherit are those of a source
 that calls them, not of compiled code.
@@ -1874,8 +1873,35 @@ def _fake_globals(frame, stack, arg):
         raise NotImplementedError
 
 
-def _refused(frame, stack, arg):
-    raise SystemError("unknown operation")
+def _make_type_parameter(frame, stack, arg):
+    import _pcc_type_parameters
+
+    kind, bounded, has_default = frame.code._data[arg]
+    default = stack.pop() if has_default else None
+    bound = stack.pop() if bounded else None
+    stack[-1] = _pcc_type_parameters.parameter(
+        kind, stack[-1], bound if bounded == 1 else None, bound if bounded == 2 else None, default)
+
+
+def _make_type_alias(frame, stack, arg):
+    import _pcc_type_parameters
+
+    value = stack.pop()
+    parameters = stack.pop()
+    stack[-1] = _pcc_type_parameters.alias(
+        stack[-1], parameters, value, frame.global_names.get("__name__"))
+
+
+def _set_type_parameters(frame, stack, arg):
+    function = stack.pop()
+    function.__type_params__ = stack[-1]
+    stack[-1] = function
+
+
+def _generic_base(frame, stack, arg):
+    import _pcc_type_parameters
+
+    stack[-1] = _pcc_type_parameters.generic(stack[-1])
 
 
 _OPERATIONS = [
@@ -1886,7 +1912,8 @@ _OPERATIONS = [
     _exit_with, _exit_error, _print, _load_class_deref, _load_class_global, _load_locals, _build_class,
     _assertion_error, _setup_annotations, _get_aiter, _get_anext, _enter_async, _exit_async, _exit_async_error,
     _match_sequence, _match_mapping, _match_keys, _match_class, _length, _match_rest, _match_group,
-    _collect_group, _refused, _refused, _refused, _refused, _fake_globals, _bind_reader, _lazy_import,
+    _collect_group, _make_type_parameter, _make_type_alias, _set_type_parameters, _generic_base, _fake_globals,
+    _bind_reader, _lazy_import,
 ]
 
 

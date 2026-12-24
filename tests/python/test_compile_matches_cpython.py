@@ -64,14 +64,12 @@ def _ours(*args, **kwargs):
 
 
 def _is_supported(source):
-    """Whether pcc compiles all of the syntax: neither template strings nor
-    type parameters yet."""
+    """Whether pcc compiles all of the syntax: no template strings yet."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return True
-    return not any(isinstance(node, (ast.TemplateStr, ast.TypeAlias)) or getattr(node, "type_params", None)
-                   for node in ast.walk(tree))
+    return not any(isinstance(node, ast.TemplateStr) for node in ast.walk(tree))
 
 
 @pytest.mark.parametrize("mode", ["exec", "eval", "single"])
@@ -231,8 +229,7 @@ def test_flags_of_the_calling_source(inherits):
 
 @pytest.mark.parametrize("arguments", [
     ("a", "f", "func_type", ast.PyCF_ONLY_AST), ("a", "f", "exec", ast.PyCF_TYPE_COMMENTS),
-    ("a", "f", "exec", ast.PyCF_OPTIMIZED_AST), ("x = t'{a}'", "f", "exec"), ("type a = b", "f", "exec"),
-    ("def f[T](): pass", "f", "exec"), ("class A[T]: pass", "f", "exec"),
+    ("a", "f", "exec", ast.PyCF_OPTIMIZED_AST), ("x = t'{a}'", "f", "exec"),
 ])
 def test_what_is_missing_is_refused(arguments):
     with pytest.raises(NotImplementedError):
@@ -272,6 +269,16 @@ def _calls(tree):
                     found.add(node.attr)
         found.intersection_update(owners)
     return calls
+
+
+def test_type_parameters(capsys):
+    from tests.fixtures.native import evaluated_type_parameters as programs
+
+    for source in programs.SOURCES:
+        programs.run(source)
+        expected = capsys.readouterr().out
+        programs.run(source, lambda text, names: host_evaluator.run_exec((text, names), {}))
+        assert capsys.readouterr().out == expected, source
 
 
 def _entries(error):

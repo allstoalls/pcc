@@ -1,7 +1,7 @@
 """typing's ParamSpec, TypeVarTuple, Unpack and Concatenate at run time."""
 
 from _pcc_type_alias import GenericAlias
-from _typing import NoDefault, TypeVar, _GenericAlias, _SpecialForm, _type_check, _type_repr
+from _typing import NoDefault, TypeVar, _Evaluator, _GenericAlias, _SpecialForm, _type_check, _type_repr
 from _typing_forms import _is_param_expr
 
 
@@ -88,7 +88,20 @@ class TypeVarTuple:
         self.__covariant__ = bool(covariant)
         self.__contravariant__ = bool(contravariant)
         self.__infer_variance__ = bool(infer_variance)
-        self.__default__ = default
+        self._default = default
+        self._later = None      # the function that gives the default
+        self._evaluators = {}
+
+    @property
+    def __default__(self):
+        if self._later is not None:
+            self._default = self._later()
+            self._later = None
+        return self._default
+
+    @property
+    def evaluate_default(self):
+        return self._evaluators["default"] if self._evaluators else _Evaluator(None, self._default)
 
     def __repr__(self):
         if self.__infer_variance__:
@@ -100,7 +113,7 @@ class TypeVarTuple:
         return "~" + self.__name__
 
     def has_default(self):
-        return self.__default__ is not NoDefault
+        return self._later is not None or self._default is not NoDefault
 
     def __iter__(self):
         yield Unpack[self]
@@ -123,6 +136,21 @@ class TypeVarTuple:
         if not replacement and self.has_default():
             replacement = tuple(self.__default__)
         return args[:left] + (replacement,) + args[stop:]
+
+
+def _later_parameter(is_tuple, name, default):
+    """``*name`` or ``**name`` of a type parameter list, whose default is a
+    function, called when it is first read, or None."""
+    if is_tuple:
+        result = TypeVarTuple(name, infer_variance=True)
+        result._later = default
+    else:
+        result = ParamSpec(name, infer_variance=True)
+        if default is not None:
+            result._later["default"] = default
+    if default is not None:
+        result._evaluators["default"] = _Evaluator(default)
+    return result
 
 
 class _UnpackGenericAlias(_GenericAlias):
