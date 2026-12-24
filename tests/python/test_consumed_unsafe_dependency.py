@@ -205,6 +205,7 @@ def test_ambiguous_bindings_imports_or_reflection_keep_provider(tail):
 
 @pytest.mark.parametrize("source", [
     "print(backend())\n" + IMPORT,
+    "lazy " + IMPORT + CALL,
     "def f():\n    return backend()\n" + IMPORT,
     "class C:\n    def f(self):\n        return backend()\n" + IMPORT,
     "if enabled:\n    " + IMPORT + CALL,
