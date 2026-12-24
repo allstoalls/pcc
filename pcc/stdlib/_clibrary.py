@@ -4,8 +4,8 @@ from __future__ import annotations
 from _pcc_warn import error_pending, warn
 from pcc.extern import c_int, c_int64, c_obj, c_rawptr, c_void, extern
 from pcc.unsafe import (
-    dynamic_library_open, dynamic_library_symbol, int_to_ptr, load_i32, load_i64, load_ptr, ptr_is_null,
-    ptr_to_int, stack_alloc, store_i32, strlen,
+    call_c_abi, dynamic_library_open, dynamic_library_symbol, int_to_ptr, load_i32, load_i64, load_ptr,
+    ptr_is_null, ptr_to_int, stack_alloc, store_i32, store_i64, strlen,
 )
 
 _new_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
@@ -44,12 +44,18 @@ def library_function(library, name):
     return ptr_to_int(dynamic_library_symbol(int_to_ptr(library), _bytes_data(name)))
 
 
-def c_text(address):
-    """The text of a C string, or None."""
+def c_octets(address):
+    """The bytes of a C string, or None."""
     if not address:
         return None
     text = int_to_ptr(address)
-    return _new_bytes(text, strlen(text)).decode("utf-8", "replace")
+    return _new_bytes(text, strlen(text))
+
+
+def c_text(address):
+    """The text of a C string, or None."""
+    data = c_octets(address)
+    return None if data is None else data.decode("utf-8", "replace")
 
 
 def signed(result):
@@ -110,6 +116,15 @@ def bits_argument(value):
     if number > UINT_MAX or number < -0x80000000:
         warn(DeprecationWarning, "integer value out of range")
     return number & UINT_MAX
+
+
+def direct(function, a=0, b=0, c=0, d=0, e=0, f=0):
+    """Call a function that neither waits nor calls back, with integers and
+    addresses."""
+    result = stack_alloc(8)
+    store_i64(result, 0, 0)
+    call_c_abi(int_to_ptr(function), "i64", ("i64", "i64", "i64", "i64", "i64", "i64"), (a, b, c, d, e, f), result)
+    return load_i64(result, 0)
 
 
 def call(function, a=0, b=0, c=0, d=0, e=0, f=0, g=0, h=0):
