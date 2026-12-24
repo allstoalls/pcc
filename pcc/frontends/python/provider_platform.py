@@ -28,6 +28,8 @@ _PROVIDER_PLATFORMS = {
     "_posix_system_linux": ("linux",),
     "_posixcall": _POSIX,
     "_posixsubprocess": _POSIX,
+    "_termios_darwin": ("darwin",),
+    "_termios_linux": ("linux",),
     "_users_darwin": ("darwin",),
     "_users_linux": ("linux",),
     "fcntl": _POSIX,

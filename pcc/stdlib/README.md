@@ -67,6 +67,9 @@ not rebuilding all of CPython.
 | `atexit` | finite port | `register`, `unregister`, `_clear`, `_ncallbacks`, `_run_exitfuncs`; the functions run after the threads are joined. |
 | `_thread` | finite port | Thread handles, locks, `start_new_thread`, `start_joinable_thread` and `_local` over native threads. No `interrupt_main`, `get_native_id` or stack sizes. |
 | `resource` | port | macOS and Linux, with `prlimit` on Linux |
+| `fcntl`, `termios` | port | macOS and Linux |
+| `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
+| `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
 | `string` | finite port | constants, `capwords`, `Template` with the default syntax, `Formatter` |
 | `base64` | skeleton | b64encode, b64decode |
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |

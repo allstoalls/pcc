@@ -66,7 +66,7 @@ def _child_report(fd: i64, error: i64, text: i64) -> None:
     while error > 0 and at > 0:
         digit: i64 = error & 15
         at = at - 1
-        store_i8(digits, at, digit + 48 if digit < 10 else digit + 55)
+        store_i8(digits, at, digit + 48 if digit < 10 else digit + 87)
         error = error >> 4
     pcc_posix_call(1, fd, ptr_to_int(ptr_add(digits, at)), 16 - at, 0, 0, 0)
     pcc_posix_call(1, fd, ptr_to_int(cstr(":")), 1, 0, 0, 0)
