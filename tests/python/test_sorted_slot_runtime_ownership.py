@@ -78,6 +78,8 @@ class SortModel(_ExtensionModel):
             # This model is the general protocol; the GC0 plain-order
             # path is test_sorted_gc0_plain_order's.
             '_sorted_gc0': lambda source_slot, reverse, result_slot: 0,
+            # Keys are appended with counts; test_sorted_key_move.py moves them.
+            'load_i32': lambda name, offset: 0,
             'memmove': self.move_words,
         })
         layout, helpers = _listsort_layout()

@@ -1833,22 +1833,49 @@ def _sorted_prepare_keys(slots) -> int:
     # function without a vector entry gets its argument tuple in the callee.
     sources = stack_alloc(8)
     store_ptr(sources, 0, item)
+    # GC0 lists hold plain counted pointers.
+    plain: int = 0
+    if (load_i32(global_addr("pcc_gc_refcount_atomic"), 0) != 0
+            and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0):
+        plain = 1
     index: int = 0
     while index < n:
         store_ptr(item, 0, py_list_get(load_ptr(values, 0), index))
-        if _sorted_adopt(slots, _SORT_ITEM) != 0:
-            return -1
+        if ptr_is_null(load_ptr(item, 0)) != 0:
+            return _sorted_adopt(slots, _SORT_ITEM)
         if py_obj_call_vector_borrowed_roots(key, null(), sources, 1, result, 0) != 0:
             return -1
-        if _sorted_adopt(slots, _SORT_LEFT) != 0:
-            return -1
-        py_list_append(load_ptr(keys, 0), load_ptr(result, 0))
-        if py_err_occurred() != 0:
-            return -1
-        _sorted_drop(slots, _SORT_LEFT)
+        if plain == 0 or _sorted_key_moved(load_ptr(keys, 0), result, index) == 0:
+            if _sorted_adopt(slots, _SORT_LEFT) != 0:
+                return -1
+            py_list_append(load_ptr(keys, 0), load_ptr(result, 0))
+            if py_err_occurred() != 0:
+                return -1
+            _sorted_drop(slots, _SORT_LEFT)
         _sorted_drop(slots, _SORT_ITEM)
         index = index + 1
-    return 0
+    # A call starts by looking for a pending exception; this is for the last.
+    return -1 if py_err_occurred() != 0 else 0
+
+
+def _sorted_key_moved(keys, result, index: int) -> int:
+    """Move the key in the root slot ``result`` to the end of ``keys``.
+
+    ``keys`` is this sort's own list, made with room for every key, so the
+    reference moves without a lock or a count. 0, with nothing done, when a
+    key function that found the list through the collector changed it.
+    """
+    value = load_ptr(result, 0)
+    if ptr_is_null(value) != 0:
+        return 0
+    if (load_i64(keys, PYLISTOBJECT_LENGTH_OFFSET) != index
+            or load_i64(keys, PYLISTOBJECT_CAPACITY_OFFSET) <= index):
+        return 0
+    # The list names the key before the slot forgets it.
+    store_ptr(load_ptr(keys, PYLISTOBJECT_ITEMS_OFFSET), index * C_POINTER_SIZE, value)
+    store_i64(keys, PYLISTOBJECT_LENGTH_OFFSET, index + 1)
+    store_ptr(result, 0, null())
+    return 1
 
 
 def _sorted_less(slots, first: int, second: int) -> int:
