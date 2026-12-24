@@ -137,7 +137,8 @@ def emit_closure_cell_expr(host, expr):
             else:
                 exc = "UnboundLocalError"
                 message = "cannot access local variable '" + name + "' where it is not associated with a value"
-            host._emit_builtin_exception_and_branch(exc, message, expr.span)
+            host._emit_builtin_exception_and_branch(
+                exc, message, expr.span, about=name if exc == "NameError" else "")
             host.builder.position_at_end(ready)
         host._release_slot_call_roots((owner,))
         host._slot_call_note_published(output)

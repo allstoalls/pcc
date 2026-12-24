@@ -158,7 +158,7 @@ def check_class_bound(host, expr) -> None:
         host.builder.icmp_unsigned("==", current, ir.Constant(current.type, None)), unbound, bound)
     host.builder.position_at_end(unbound)
     host._emit_builtin_exception_and_branch(
-        "NameError", "name '" + expr.ident + "' is not defined", expr.span)
+        "NameError", "name '" + expr.ident + "' is not defined", expr.span, about=expr.ident)
     host.builder.position_at_end(bound)
 
 
@@ -816,6 +816,7 @@ class NameLoweringMixin:
             "NameError",
             "name '" + expr.ident + "' is not defined",
             getattr(expr, "span", None),
+            about=expr.ident,
         )
         self.builder.position_at_end(ok_bb)
 

@@ -52,7 +52,7 @@ def lift_nested_classes(module, qualnames):
     cannot tell.
     """
     taken = set()
-    _module_bound_names(module.body, taken)
+    module_bound_names(module.body, taken)
     body = _lift_block_classes(module.body, taken, qualnames)
     if body is module.body:
         return module
@@ -153,7 +153,7 @@ def module_definition_statements(body, out):
             module_definition_statements(stmt.finally_body, out)
 
 
-def _module_bound_names(body, taken):
+def module_bound_names(body, taken):
     """Collect module-scope names bound by ``body``, including in blocks."""
     for stmt in body:
         if isinstance(stmt, (ClassDef, FuncDef)):
@@ -169,25 +169,25 @@ def _module_bound_names(body, taken):
                     taken.add(bound.split(".")[0])
         elif isinstance(stmt, For):
             _target_bound_names(stmt.target, taken)
-            _module_bound_names(stmt.body, taken)
-            _module_bound_names(stmt.else_body, taken)
+            module_bound_names(stmt.body, taken)
+            module_bound_names(stmt.else_body, taken)
         elif isinstance(stmt, (If, While)):
-            _module_bound_names(stmt.body, taken)
-            _module_bound_names(stmt.else_body, taken)
+            module_bound_names(stmt.body, taken)
+            module_bound_names(stmt.else_body, taken)
         elif isinstance(stmt, With):
             for _ctx, as_var in stmt.items:
                 if as_var is not None:
                     _target_bound_names(as_var, taken)
-            _module_bound_names(stmt.body, taken)
+            module_bound_names(stmt.body, taken)
         elif isinstance(stmt, Try):
-            _module_bound_names(stmt.body, taken)
+            module_bound_names(stmt.body, taken)
             for handler in stmt.handlers:
                 handler_name = _dataclass_field_value(handler, "name", None)
                 if handler_name:
                     taken.add(handler_name)
-                _module_bound_names(_dataclass_field_value(handler, "body", ()), taken)
-            _module_bound_names(stmt.else_body, taken)
-            _module_bound_names(stmt.finally_body, taken)
+                module_bound_names(_dataclass_field_value(handler, "body", ()), taken)
+            module_bound_names(stmt.else_body, taken)
+            module_bound_names(stmt.finally_body, taken)
 
 
 def _target_bound_names(target, taken):

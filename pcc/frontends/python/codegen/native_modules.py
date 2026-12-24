@@ -2379,6 +2379,7 @@ class NativeModuleAliasMixin:
             "AttributeError",
             f"module {module_name!r} has no attribute {attr_name!r}",
             span,
+            about=attr_name,
         )
         self.builder.position_at_end(ok_bb)
         return value

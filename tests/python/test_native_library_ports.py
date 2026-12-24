@@ -212,7 +212,8 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
               "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings", "types_module",
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
-              "descriptor_subclasses", "replaced_constructors", "getattr_after_descriptor_error", "called_attributes",
+              "descriptor_subclasses", "failed_name_members", "replaced_constructors",
+              "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
               "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
