@@ -2461,13 +2461,14 @@
         "types",
         "function-types"
       ],
-      "scope": "General union/underlying/exact/method constraints and qualified constraint names, generic data types and stored generic function instantiations, dependent composite layouts and pointer type arguments of value-function specialization remain explicit boundaries. Generic named function types have their own bounded declaration identity. Local and dot-imported named empty-interface constraints have bounded support in the direct-value-function feature. Existing predeclared-shadowing rules are preserved.",
+      "scope": "General union/underlying/exact/method constraints and qualified constraint names, generic data types and stored generic function instantiations, dependent composite layouts and pointer type arguments of value-function specialization remain explicit boundaries. Go 1.27 concrete method type parameters are parsed; receiver-aware generic method instantiation is not implemented. Generic named function types have their own bounded declaration identity. Local and dot-imported named empty-interface constraints have bounded support in the direct-value-function feature. Existing predeclared-shadowing rules are preserved.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/go/test_generic_functions.py::test_generic_frontiers_preserve_constraint_and_pointer_contracts",
         "tests/go/test_generic_functions.py::test_official_go_builds_identical_generic_frontiers_without_execution",
         "tests/go/test_diagnostics.py::test_capability_codes_are_explicit_source_located_and_fail_before_ir",
-        "tests/go/test_type_set_syntax.py"
+        "tests/go/test_type_set_syntax.py",
+        "tests/go/test_methods.py::test_concrete_method_type_parameters_are_not_receiver_type_arguments"
       ],
       "diagnostics": [
         "go.unsupported.generic-boundaries"

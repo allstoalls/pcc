@@ -746,6 +746,11 @@ class Analyzer:
             for symbol in declaration.symbols:
                 self.resolve_constant(symbol)
         for function in self.program.functions:
+            if function.receiver is not None and function.type_parameters:
+                # Go 1.27 permits method-local type parameters. Free-function
+                # monomorphization does not include a receiver in its lookup.
+                raise UnsupportedGo(function.token, 'go.unsupported.generic-boundaries',
+                                    'generic methods need receiver-aware instantiation')
             owner = None
             if function.declaration_only:
                 owner = (self.native_functions.get(function.token.text)
