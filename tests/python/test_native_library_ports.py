@@ -30,7 +30,7 @@ _UNCHANGED = (
     "io", "json/__main__", "json/tool", "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes",
     "netrc", "nturl2path", "numbers", "opcode", "optparse", "pdb", "pickletools", "pkgutil", "platform",
     "poplib", "pprint", "profile", "profiling/__init__", "profiling/tracing/__init__",
-    "profiling/tracing/__main__", "profiling/tracing/_utils", "pstats", "pty", "quopri", "reprlib",
+    "profiling/tracing/__main__", "profiling/tracing/_utils", "pstats", "pty", "pyclbr", "quopri", "reprlib",
     "rlcompleter", "sched", "secrets", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib",
     "socket", "socketserver", "ssl", "stat", "statistics", "string/__init__", "string/templatelib",
     "stringprep", "subprocess", "symtable", "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit",

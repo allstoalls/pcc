@@ -107,6 +107,7 @@ that bring them back.
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` counts the lines of source that `exec` runs; compiled code has no trace events |
 | `bdb`, `pdb`, `profile`, `doctest` | CPython's file | see `unchanged_modules.README.md`. They stop in, time and test the source that `exec` runs. Frames of compiled functions are shown in a stack, but no debugger stops there |
+| `pyclbr` | CPython's file | see `unchanged_modules.README.md`. A compiled program's `sys.path` holds its own folder and no library sources, so a class of a library module that the program does not import is missing among the bases |
 | `cProfile`, `profiling`, `profiling.tracing` | CPython's file | see `unchanged_modules.README.md`. `_lsprof` below them is `Modules/_lsprof.c` over `sys.monitoring`: a report has the functions of the source that `exec` runs and what they call. A compiled function is one line of it, and compiled code that nothing of that source calls is not in it. `profiling.sampling` is absent |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |

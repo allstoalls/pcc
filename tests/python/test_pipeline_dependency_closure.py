@@ -490,6 +490,7 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     ("import ast\nprint(ast.parse('a'))\n", 50, ("_ast_parser",), ("inspect", "_ast_unparse", "_pcc_tree", "re")),
     ("import ast\nprint(ast.unparse(ast.parse('a')))\n", 54, ("_ast_unparse",), ("inspect", "_pcc_tree", "re")),
     ("import ast\nexec(compile(ast.parse('a = 1'), '', 'exec'))\n", 61, ("_pcc_tree",), ("inspect", "re")),
+    ("import pyclbr\nprint(pyclbr.readmodule('a'))\n", 92, ("tokenize",), ("argparse", "_pcc_tree")),
     ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
 ))
 def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):

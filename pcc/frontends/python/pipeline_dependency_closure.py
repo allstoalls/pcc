@@ -2864,10 +2864,12 @@ _NAMED_PROVIDER_EDGES = tuple([
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 
-# Modules that a provider imports by a name it computes.
+# Modules that a provider imports by a name it computes, or that importlib
+# imports in what the provider calls.
 _COMPUTED_PROVIDER_EDGES = {
     "dbm": ("dbm.dumb", "dbm.ndbm"),
     "importlib.resources": ("importlib.readers",),  # the reader of a loader, which it asks
+    "pyclbr": ("tokenize",),  # get_source; without it a module has no classes
 }
 
 
