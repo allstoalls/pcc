@@ -477,6 +477,60 @@ def _closed_world_reexport_round_changed(changes) -> bool:
     return False
 
 
+def _platform_star_branches(stmt):
+    """The star imports of each branch of ``if sys.platform ...`` and its
+    ``elif`` and ``else``, or None for another statement."""
+    from pcc.frontends.python.py_ast import Attr as _Attr
+    from pcc.frontends.python.py_ast import Compare as _Compare
+    from pcc.frontends.python.py_ast import If as _If
+    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
+
+    branches = []
+    while True:
+        if not isinstance(stmt, _If) or not isinstance(stmt.cond, _Compare):
+            return None
+        tested = stmt.cond.lhs
+        if (not isinstance(tested, _Attr) or tested.name != "platform"
+                or _py_ast_field_value(tested.obj, "ident", "") not in ("sys", "_sys")):
+            return None
+        blocks = [stmt.body]
+        following = stmt.else_body
+        nested = len(following) == 1 and isinstance(following[0], _If)
+        if not nested:
+            blocks.append(following)
+        for block in blocks:
+            branches.append([child for child in block if isinstance(child, _ImportFrom)
+                             and any(name == "*" for name, _alias in _py_ast_field_value(child, "names", ()))])
+        if not nested:
+            return branches
+        stmt = following[0]
+
+
+def _closed_world_exporting_imports(ast_mod, mod_name, src_path, known_modules):
+    """The from-imports of a module body whose names the module exports.
+
+    A module can have one star import for each platform. The modules of the
+    other platforms are not in the program (provider_platform), which leaves
+    one branch; when several could run, the names stay run-time lookups.
+    """
+    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
+
+    found = []
+    for stmt in _py_ast_field_value(ast_mod, "body", ()):
+        if isinstance(stmt, _ImportFrom):
+            found.append(stmt)
+            continue
+        branches = _platform_star_branches(stmt)
+        if not branches or not all(branches):
+            continue
+        linked = [branch for branch in branches
+                  if any(_resolve_ast_import_from_module(src_path, mod_name, child) in known_modules
+                         for child in branch)]
+        if len(linked) == 1:
+            found.extend(linked[0])
+    return found
+
+
 def _merge_closed_world_reexports(
     parsed_modules, module_names, src_paths, native_exports
 ):
@@ -488,8 +542,6 @@ def _merge_closed_world_reexports(
     export and fall back to ``py_cpy_import`` even though both sides are compiled
     in the same native invocation.
     """
-    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
-
     module_set = set(module_names)
     module_to_ast = {
         mod_name: ast_mod for mod_name, ast_mod in zip(module_names, parsed_modules)
@@ -507,9 +559,7 @@ def _merge_closed_world_reexports(
             if ast_mod is None:
                 continue
             exports = native_exports.setdefault(mod_name, {})
-            for stmt in _py_ast_field_value(ast_mod, "body", ()):
-                if not isinstance(stmt, _ImportFrom):
-                    continue
+            for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
                 src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
                 if not src_mod:
                     continue
@@ -553,16 +603,12 @@ def _merge_closed_world_reexports(
 def _closed_world_reexport_edges(
     parsed_modules, module_names, src_paths, all_module_names
 ):
-    from pcc.frontends.python.py_ast import ImportFrom as _ImportFrom
-
     module_set = set(all_module_names)
     edges = []
     for mod_name, ast_mod, src_path in zip(module_names, parsed_modules, src_paths):
         if ast_mod is None:
             continue
-        for stmt in _py_ast_field_value(ast_mod, "body", ()):
-            if not isinstance(stmt, _ImportFrom):
-                continue
+        for stmt in _closed_world_exporting_imports(ast_mod, mod_name, src_path, module_set):
             src_mod = _resolve_ast_import_from_module(src_path, mod_name, stmt)
             if not src_mod:
                 continue
