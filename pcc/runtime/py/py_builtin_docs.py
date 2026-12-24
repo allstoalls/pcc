@@ -264,7 +264,11 @@ def _builtins():
         '= v\n    d = frozendict(d)\nfrozendict(**kwargs) -> new immutable dictionary initialized with the '
         'name=value\n    pairs in the keyword argument list.  For example:  frozendict(one=1, two=2)\x02'
         'frozenset\x01(iterable=(), /)\x01Build an immutable unordered collection of unique elements.\x02'
-        'function\x01(code, globals, name=None, argdefs=None, closure=None,\n         kwdefaults=None)\x01\x02'
+        'function\x01(code, globals, name=None, argdefs=None, closure=None,\n         kwdefaults=None)\x01Create'
+        ' a function object.\n\n  code\n    a code object\n  globals\n    the globals dictionary\n  name\n    a '
+        'string that overrides the name from the code object\n  argdefs\n    a tuple that specifies the def'
+        'ault argument values\n  closure\n    a tuple that supplies the bindings for free variables\n  kwdef'
+        'aults\n    a dictionary that specifies the default keyword argument values\x02'
         'getattr\x01\x01getattr(object, name[, default]) -> value\n\nGet a named attribute from an object.\n\ngetat'
         "tr(x, 'y') is equivalent to x.y.\nWhen a default argument is given, it is returned when the attri"
         "bute\ndoesn't exist; without it, an exception is raised in that case.\x02"
@@ -320,7 +324,7 @@ def _builtins():
         'ent specifies an object to return if\nthe provided iterable is empty.\nWith two or more positional'
         ' arguments, return the largest argument.\x02'
         'memoryview\x01(object)\x01Create a new memoryview object which references the given object.\x02'
-        'method\x01(function, instance, /)\x01\x02'
+        'method\x01(function, instance, /)\x01Create a bound instance method object.\x02'
         'min\x01\x01min(iterable, *[, default=obj, key=func]) -> value\nmin(arg1, arg2, *args, *[, key=func]) ->'
         ' value\n\nWith a single iterable argument, return its smallest item. The\ndefault keyword-only argu'
         'ment specifies an object to return if\nthe provided iterable is empty.\nWith two or more positiona'
@@ -405,7 +409,15 @@ def _builtins():
         '  end\n    string appended after the last value, default a newline.\n  file\n    a file-like object'
         ' (stream); defaults to the current sys.stdout.\n  flush\n    whether to forcibly flush the stream.'
         '\x02'
-        'property\x01(fget=None, fset=None, fdel=None, doc=None)\x01\x02'
+        'property\x01(fget=None, fset=None, fdel=None, doc=None)\x01Property attribute.\n\n  fget\n    function to'
+        ' be used for getting an attribute value\n  fset\n    function to be used for setting an attribute '
+        "value\n  fdel\n    function to be used for del'ing an attribute\n  doc\n    docstring\n\nTypical use i"
+        's to define a managed attribute x:\n\nclass C(object):\n    def getx(self): return self._x\n    def '
+        'setx(self, value): self._x = value\n    def delx(self): del self._x\n    x = property(getx, setx, '
+        'delx, "I\'m the \'x\' property.")\n\nDecorators make defining new properties or modifying existing on'
+        'es easy:\n\nclass C(object):\n    @property\n    def x(self):\n        "I am the \'x\' property."\n     '
+        '   return self._x\n    @x.setter\n    def x(self, value):\n        self._x = value\n    @x.deleter\n '
+        '   def x(self):\n        del self._x\x02'
         'range\x01\x01range(stop) -> range object\nrange(start, stop[, step]) -> range object\n\nReturn an object '
         'that produces a sequence of integers from start (inclusive)\nto stop (exclusive) by step.  range('
         'i, j) produces i, i+1, i+2, ..., j-1.\nstart defaults to 0, and stop is omitted!  range(4) produc'
@@ -450,6 +462,7 @@ def _builtins():
         'tuple\x01(iterable=(), /)\x01Built-in immutable sequence.\n\nIf no argument is given, the constructor re'
         "turns an empty tuple.\nIf iterable is specified the tuple is initialized from iterable's items.\n\n"
         'If the argument is a tuple, the return value is the same object.\x02'
+        "type\x01\x01type(object) -> the object's type\ntype(name, bases, dict, **kwds) -> a new type\x02"
         'vars\x01\x01vars([object]) -> dictionary\n\nWithout arguments, equivalent to locals().\nWith an argument,'
         ' equivalent to object.__dict__.\x02'
         'zip\x01(*iterables, strict=False)\x01The zip object yields n-length tuples, where n is the number of\ni'

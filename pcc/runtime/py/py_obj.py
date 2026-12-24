@@ -13,7 +13,7 @@ not belong in this prose because the generator cannot update them.
 __pcc_runtime_port__ = True
 
 from pcc import i64
-from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
+from pcc.extern import extern, c_abi_export, c_double, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
@@ -148,6 +148,10 @@ py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
+py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
@@ -2034,7 +2038,21 @@ def py_gc_callbacks_remove(callback) -> None:
     return
 
 
-def _pcc_gc_fire_callbacks(phase, phase_len: int) -> None:
+def _gc_info_put(info, name, name_len: int, value) -> None:
+    key = py_str_new(name, name_len)
+    if ptr_is_null(key) == 0 and ptr_is_null(value) == 0:
+        py_dict_set(info, key, value)
+    if ptr_is_null(key) == 0:
+        py_decref(key)
+    if ptr_is_null(value) == 0:
+        py_decref(value)
+
+
+def _pcc_gc_fire_callbacks(
+    phase, phase_len: int, reason: int, collected: int, candidates: int, elapsed_us: int
+) -> None:
+    """Call the functions of gc.callbacks with ``phase`` and a dict of what
+    the collection did, which is nothing yet at its start."""
     callbacks = global_load_ptr("py_gc_callbacks")
     if ptr_is_null(callbacks) != 0:
         return
@@ -2054,6 +2072,11 @@ def _pcc_gc_fire_callbacks(phase, phase_len: int) -> None:
             py_decref(info)
         store_i32(global_addr("py_gc_callbacks_firing"), 0, 0)
         return
+    _gc_info_put(info, cstr("generation"), 10, py_int_from_i64(reason if reason == 0 or reason == 1 else 2))
+    _gc_info_put(info, cstr("collected"), 9, py_int_from_i64(collected))
+    _gc_info_put(info, cstr("uncollectable"), 13, py_int_from_i64(0))
+    _gc_info_put(info, cstr("candidates"), 10, py_int_from_i64(candidates))
+    _gc_info_put(info, cstr("duration"), 8, py_float_from_f64(elapsed_us / 1000000.0))
 
     i: int = 0
     while i < n:
@@ -2067,8 +2090,9 @@ def _pcc_gc_fire_callbacks(phase, phase_len: int) -> None:
                 if ptr_is_null(result) == 0:
                     py_decref(result)
                 py_decref(args)
+            if py_err_occurred() != 0:
+                py_err_report_unraisable(cstr("Exception ignored while calling GC callback"), callback)
             py_decref(callback)
-            py_clear_exception()
         i = i + 1
 
     py_decref(info)
@@ -2098,7 +2122,7 @@ def pcc_gc_collect(reason: int) -> int:
     # See gc-5backend-reentrant-collect-during-finalizer-no-libpython.md.
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         pcc_diagnostics_runtime_log_event_code(2, 1, reason, backend, null())
-    _pcc_gc_fire_callbacks(cstr("start"), 5)
+    _pcc_gc_fire_callbacks(cstr("start"), 5, reason, 0, 0, 0)
     collected: int = 0
     # G-P3: time backend 0's explicit cycle collect (its only
     # pause-like window) so pause telemetry covers all backends.
@@ -2124,7 +2148,7 @@ def pcc_gc_collect(reason: int) -> int:
     # Release callbacks run after the tracing world is resumed. The shared
     # C-kernel registry has a zero-ready fast path and contains no PyObjects.
     pcc_gc_external_resource_poll()
-    _pcc_gc_fire_callbacks(cstr("stop"), 4)
+    _pcc_gc_fire_callbacks(cstr("stop"), 4, reason, collected, candidates, pause_t1 - pause_t0)
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         pcc_diagnostics_runtime_log_event_code(2, 2, collected, backend, null())
     return collected

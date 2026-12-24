@@ -79,7 +79,7 @@ that bring them back.
 | `urllib.parse` | finite port | Dotted imports, quote, unquote, urljoin, urldefrag, parse_qs and a urlparse subset |
 | `urllib.request` | finite port | Request headers and bounded binary GET via the system libcurl ABI on POSIX, plus local file reads. No POST or custom TLS contexts. |
 | `typing` | noop+ | Generic/Protocol/TypeVar/NewType/Annotated markers, get_origin/get_args |
-| `types`, `_types` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`. A code object made by `CodeType(...)` cannot be executed, so `FunctionType` makes no function from one; functions have no `__closure__`, and `await` refuses the generator of a `types.coroutine` function |
+| `types`, `_types`, `_namespace` | port | CPython's `Lib/types.py`, see `unchanged_modules.README.md`, over a Python `_types`; `_namespace` has `SimpleNamespace`, which `sys.implementation` is. A code object made by `CodeType(...)` cannot be executed, so `FunctionType` makes no function from one; functions have no `__closure__`, and `await` refuses the generator of a `types.coroutine` function |
 | `copy` | finite port | The runtime's copier under CPython's names |
 | `operator` | port | Python functions. Their messages for a wrong number of arguments are a Python function's, not those of CPython's C module, and `length_hint` gives the default for a builtin iterator, which has no `__length_hint__` in pcc |
 | `contextvars`, `_contextvars` | port | CPython 3.15.3's `Lib/contextvars.py` over a Python `_contextvars`. `Context` is not registered as a `collections.abc.Mapping`, which would link that package |
