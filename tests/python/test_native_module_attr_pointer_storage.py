@@ -306,13 +306,16 @@ def test_unsafe_provider_pointer_is_not_a_managed_mutation_target(tmp_path, monk
                          module_names=["raw_owner", "control"], entry_module="control",
                          backend="self", emit_llvm_only=True)
     text = output.read_text()
-    # This producer exposes raw addresses as i64 (the export's shallow Dyn
-    # descriptor does not authorize treating those bits as a PyObject).
+    # The module holds the address as an int object: its bits are never
+    # taken for a PyObject (the export's shallow Dyn descriptor does not
+    # authorize that).
     raw = re.search(r"(%[\w.]+) = call ptr \(i64\) @malloc\(i64 32\)", text)
     assert raw is not None, "missing owned malloc producer call"
     address = re.search(r"(%[\w.]+) = ptrtoint ptr " + re.escape(raw.group(1)) + r" to i64", text)
     assert address is not None, "missing raw address projection"
-    assert "store i64 " + address.group(1) + ", ptr @.modvar.raw_owner.BUFFER" in text
+    boxed = re.search(r"(%[\w.]+) = call ptr \(i64\) @py_int_from_i64\(i64 " + re.escape(address.group(1)) + r"\)", text)
+    assert boxed is not None, "missing int object of the address"
+    assert "store ptr " + boxed.group(1) + ", ptr @.modvar.raw_owner.BUFFER" in text
     for line in text.splitlines():
         if "call " in line and ("@pcc_gc_store_root(" in line or "@pcc_gc_pin(" in line):
             assert raw.group(1) not in line and address.group(1) not in line, line
