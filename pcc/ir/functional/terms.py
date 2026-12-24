@@ -6,7 +6,7 @@ Arguments and fields are evaluated from left to right; a language with another
 order binds them with `Let` first. Names are strings and may be reused in
 inner scopes.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 class Term:
@@ -44,6 +44,7 @@ class Lambda(Term):
     parameters: tuple
     body: Term
     name: str = "function"  # Only for symbols.
+    rest: bool = False  # The last parameter takes a list of all further arguments.
 
 
 @dataclass(frozen=True, eq=False)
@@ -65,6 +66,24 @@ class Call(Term):
     function: Term
     arguments: tuple
     count: int = 0  # Set by lifting when the last argument holds several.
+
+
+@dataclass(frozen=True, eq=False)
+class Spread(Term):
+    """Call a function with the elements of a list, see `Program.pair`."""
+    function: Term
+    list: Term
+
+
+@dataclass(frozen=True, eq=False)
+class Capture(Term):
+    """Evaluate `body` with `name` bound to a function that continues here.
+
+    The function takes one value and never returns. It can be called again
+    after the term has a result, and any number of times.
+    """
+    name: str
+    body: Term
 
 
 @dataclass(frozen=True, eq=False)
@@ -206,9 +225,15 @@ class Program:
 
     `uncaught` names the definition that gets a value which nothing caught. It
     reports the value; the program then ends with `failure_status`.
+
+    `pair` and `empty` describe the lists that hold a variable number of
+    arguments. A language without them needs neither. Such functions and
+    `Spread` exist only without `curried`.
     """
     definitions: tuple
     curried: bool = False
+    pair: int = 0  # The tag of a list's pairs, whose fields are an element and the rest.
+    empty: Term = Int(0)  # The empty list, a constant.
     arity_message: bytes = b"wrong number of arguments\n"
     call_message: bytes = b"the called value is not a function\n"
     loop_message: bytes = b"a value depends on itself\n"
@@ -219,7 +244,7 @@ class Program:
 _FIXED = {
     Field: ("value",), If: ("test", "yes", "no"), Force: ("value",), Delay: ("body",),
     Call: ("function", "arguments"), Make: ("fields",), Jump: ("arguments",), Primitive: ("arguments",),
-    Direct: ("arguments",), Raise: ("value",),
+    Direct: ("arguments",), Raise: ("value",), Spread: ("function", "list"),
 }
 
 
@@ -248,13 +273,40 @@ def parts(term):
         return [term.value, term.body]
     if isinstance(term, LetRec):
         return [value for _, value in term.bindings] + [term.body]
-    if isinstance(term, Lambda):
+    if isinstance(term, (Lambda, Capture)):
         return [term.body]
     if isinstance(term, Join):
         return [term.handler, term.body]
     if isinstance(term, Try):
         return [term.body, term.handler] + ([] if term.success is None else [term.success])
     return subterms(term)
+
+
+def rebuild(term, change):
+    """The term with `change` applied to every direct subterm."""
+    if isinstance(term, Hole):
+        return change(term.term)
+    if isinstance(term, Let):
+        return Let(term.name, change(term.value), change(term.body))
+    if isinstance(term, LetRec):
+        return LetRec(tuple((name, change(value)) for name, value in term.bindings), change(term.body))
+    if isinstance(term, Lambda):
+        return Lambda(term.parameters, change(term.body), term.name, term.rest)
+    if isinstance(term, Capture):
+        return Capture(term.name, change(term.body))
+    if isinstance(term, Join):
+        return Join(term.name, term.parameters, change(term.handler), change(term.body))
+    if isinstance(term, Try):
+        return Try(change(term.body), term.error, change(term.handler), term.value,
+                   None if term.success is None else change(term.success))
+    if isinstance(term, Switch):
+        return Switch(change(term.subject), tuple((key, change(body)) for key, body in term.cases),
+                      None if term.default is None else change(term.default))
+    fields = {}
+    for name in _FIXED.get(type(term), ()):
+        value = getattr(term, name)
+        fields[name] = tuple(change(item) for item in value) if isinstance(value, tuple) else change(value)
+    return replace(term, **fields) if fields else term
 
 
 def inert(term):
@@ -324,6 +376,8 @@ class FreeNames:
             return frozenset(term.captures)
         if isinstance(term, Lambda):
             return self.of(term.body) - frozenset(term.parameters)
+        if isinstance(term, Capture):
+            return self.of(term.body) - {term.name}
         if isinstance(term, Join):
             handler = self.of(term.handler) - frozenset(term.parameters)
             return handler | (self.of(term.body) - {("join", term.name)})

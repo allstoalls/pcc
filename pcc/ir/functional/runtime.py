@@ -307,7 +307,7 @@ class FunctionalRuntime(ManagedRuntime):
             if self.program.curried:
                 self.apply_differently(function, b, closure, arguments, arity)
             else:
-                self.stop(b, self.program.arity_message, self.program.failure_status)
+                self.collect_rest(function, b, closure, arguments, arity, arity_of_call)
             b.position_at_end(other)
             if self.program.curried:
                 partial = function.append_basic_block("partial")
@@ -319,6 +319,77 @@ class FunctionalRuntime(ManagedRuntime):
             b.position_at_end(wrong)
             self.stop(b, self.program.call_message, self.program.failure_status)
         return self.helper("apply_" + str(arity_of_call), I64, [I64] * (count + 1), emit)
+
+    def collect_rest(self, function, builder, closure, arguments, arity, total):
+        """The function takes a list of its last arguments, or the count is wrong."""
+        if total > len(arguments):
+            *arguments, pack = arguments
+            fixed = len(arguments)
+            values = [*arguments, *(self.field(builder, pack, index) for index in range(total - fixed))]
+            borrowed = pack
+        else:
+            values, borrowed = arguments, None
+        wrong = function.append_basic_block("wrong_count")
+        choice = builder.switch(arity, wrong)
+        for required in range(min(total, self.registers - 2) + 1):
+            block = function.append_basic_block("rest_after_" + str(required))
+            choice.add_case(word(-required - 1), block)
+            builder.position_at_end(block)
+            result = self.empty_list()
+            for value in reversed(values[required:]):
+                result = self.make(builder, self.program.pair, (value, result))
+            if borrowed is not None:
+                self.release(builder, borrowed)
+            self.enter(builder, closure, (*values[:required], result))
+        builder.position_at_end(wrong)
+        self.stop(builder, self.program.arity_message, self.program.failure_status)
+
+    def empty_list(self):
+        empty = self.program.empty
+        return word(integer_word(empty.value) if hasattr(empty, "value") else special_word(empty.kind, empty.payload))
+
+    def spread(self):
+        """Call a function with the elements of a list. Consumes both."""
+        def emit(function, b):
+            closure, rest = function.args
+            names = ("managed", "function", "wrong_count", "not_callable", "too_many")
+            managed, known, wrong, not_callable, too_many = (function.append_basic_block(name) for name in names)
+            b.cbranch(self.is_managed(b, closure), managed, not_callable)
+            b.position_at_end(managed)
+            b.cbranch(b.icmp_signed("==", self.tag_of(b, closure), word(FUNCTION)), known, not_callable)
+            b.position_at_end(known)
+            choice = b.switch(self.raw_word(b, closure, 1), too_many)
+            limit = self.registers - 1
+            for arity in (*range(-limit, 0), *range(limit + 1)):
+                block = function.append_basic_block("arity")
+                choice.add_case(word(arity), block)
+                b.position_at_end(block)
+                values, left = [], rest
+                for _ in range(-arity - 1 if arity < 0 else arity):
+                    self.require_pair(function, b, left, wrong)
+                    values.append(self.field(b, left, 0))
+                    following = self.field(b, left, 1)
+                    self.release(b, left)
+                    left = following
+                if arity < 0:
+                    self.enter(b, closure, (*values, left))
+                    continue
+                finished = function.append_basic_block("finished")
+                b.cbranch(b.icmp_unsigned("==", left, self.empty_list()), finished, wrong)
+                b.position_at_end(finished)
+                self.enter(b, closure, values)
+            for block, message in ((wrong, self.program.arity_message), (not_callable, self.program.call_message),
+                                   (too_many, b"pcc: a list cannot give so many separate arguments yet\n")):
+                b.position_at_end(block)
+                self.stop(b, message, self.program.failure_status)
+        return self.helper("spread", I64, [I64, I64], emit)
+
+    def require_pair(self, function, builder, value, wrong):
+        for test in (lambda: self.is_managed(builder, value),
+                     lambda: builder.icmp_signed("==", self.tag_of(builder, value), word(self.program.pair))):
+            block = function.append_basic_block("pair")
+            builder.cbranch(test(), block, wrong)
+            builder.position_at_end(block)
 
     def apply_differently(self, function, builder, closure, arguments, arity):
         """More arguments than parameters: apply the result. Fewer: keep them."""

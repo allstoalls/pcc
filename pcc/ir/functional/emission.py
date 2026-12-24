@@ -14,12 +14,13 @@ unwinder, works on every target and costs nothing in a program without it.
 from pcc.ir.compat import ir
 from pcc.ir.managed import I64, word
 
+from .continuations import with_continuations
 from .lifting import Lifting
 from .primitives import CONDITIONS, OPERATIONS
 from .runtime import FunctionalRuntime, integer_word, special_word
 from .terms import (
     Call, Closure, Direct, Field, Float, Force, FreeNames, Global, If, Int, Join, Jump, Let, LetRec, Make,
-    Primitive, Raise, Special, Stop, Switch, Text, Try, Var, parts,
+    Primitive, Raise, Special, Spread, Stop, Switch, Text, Try, Var, parts,
 )
 
 NOTHING = frozenset()
@@ -44,14 +45,14 @@ def raising(functions, values):
                 # Only the handler and what follows can raise again.
                 pending.extend(parts(term)[1:])
                 continue
-            if isinstance(term, (Raise, Call, Force)):
+            if isinstance(term, (Raise, Call, Force, Spread)):
                 kinds.add(type(term))
             elif isinstance(term, Direct):
                 kinds.add(term.symbol)
             pending.extend(parts(term))
     if not any(Raise in kinds for kinds in contents.values()):
         return frozenset(), False
-    found, grown = {symbol for symbol, kinds in contents.items() if kinds & {Raise, Call, Force}}, True
+    found, grown = {symbol for symbol, kinds in contents.items() if kinds & {Raise, Call, Force, Spread}}, True
     while grown:
         more = {symbol for symbol, kinds in contents.items() if symbol not in found and kinds & found}
         found |= more
@@ -61,6 +62,7 @@ def raising(functions, values):
 
 def compile_program(program, triple, *, name="program", prefix="__pcc_ml_", entry="run"):
     """A text module with `void entry(i32)`, which runs the definitions in order."""
+    program = with_continuations(program)
     module = ir.Module(name=name)
     module.triple = triple
     registers = register_arguments(triple)
@@ -383,6 +385,9 @@ class Emitter:
         elif isinstance(term, Call):
             values = self.operands((term.function, *term.arguments), NOTHING)
             self.builder.ret_tail_call(self.runtime.apply(len(term.arguments), term.count), values)
+        elif isinstance(term, Spread):
+            values = self.operands((term.function, term.list), NOTHING)
+            self.builder.ret_tail_call(self.runtime.spread(), values)
         elif isinstance(term, Force):
             value = self.evaluate(term.value, NOTHING)
             self.builder.ret_tail_call(self.runtime.force_function(), [value])
@@ -569,6 +574,9 @@ class Emitter:
         if isinstance(term, Call):
             values = self.operands((term.function, *term.arguments), keep)
             return self.checked(builder.call(runtime.apply(len(term.arguments), term.count), values), keep, runtime.raises)
+        if isinstance(term, Spread):
+            values = self.operands((term.function, term.list), keep)
+            return self.checked(builder.call(runtime.spread(), values), keep, runtime.raises)
         if isinstance(term, Force):
             return self.checked(runtime.force(builder, self.evaluate(term.value, keep)), keep, runtime.raises)
         if isinstance(term, Field):

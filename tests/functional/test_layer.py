@@ -2,8 +2,8 @@
 import pytest
 
 from pcc.ir.functional import (
-    Call, Delay, Field, Float, Force, Global, If, Int, Join, Jump, Lambda, Let, LetRec, Make, Primitive, Program,
-    Raise, Special, Stop, Switch, Text, Try, Var, compile_program,
+    Call, Capture, Delay, Field, Float, Force, Global, If, Int, Join, Jump, Lambda, Let, LetRec, Make, Primitive, Program,
+    Raise, Special, Spread, Stop, Switch, Text, Try, Var, compile_program,
 )
 
 from .execution import HOST, UNAVAILABLE, execute
@@ -260,3 +260,56 @@ def test_nothing_follows_an_operand_that_never_ends(tmp_path):
     main = Try(Let("k", Text(b"k"), Join("j", ("x",), show(V("x")), Let("r", calls, Jump("j", (V("k"),))))), "e",
                Field(V("e"), 0))
     check(tmp_path, "4\n1\n", ("last", L(("x", "y"), V("x"))), (None, show(main)))
+
+
+def items(name):
+    """Print the elements of a list of integers."""
+    return Call(Global("items"), (V(name),))
+
+
+ITEMS = ("items", L(("l",), Switch(V("l"), (
+    (("int", 0), I(0)),
+    (("tag", 1), Let("_", show(Field(V("l"), 0)), Call(Global("items"), (Field(V("l"), 1),))))))))
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_function_with_a_variable_number_of_arguments(tmp_path, known):
+    rest = L(("a", "more"), Let("_", show(V("a")), items("more")), rest=True)
+    function = Global("rest") if known else Field(Make(1, (Global("rest"),)), 0)
+    calls = [Call(function, tuple(I(index) for index in range(count))) for count in (1, 2, 3, 12)]
+    spread = Spread(function, Call(Global("upto"), (I(9),)))
+    exact = Spread(L(("a", "b"), p("subtract", V("a"), V("b"))), Call(Global("upto"), (I(2),)))
+    expected = "".join(f"{index}\n" for count in (1, 2, 3, 12) for index in range(count))
+    check(tmp_path, expected + "".join(f"{index}\n" for index in range(1, 10)) + "-1\n", UPTO, ITEMS, ("rest", rest),
+          *((None, call) for call in calls), (None, spread), (None, show(exact)), pair=1)
+
+
+def test_a_wrong_number_of_arguments_for_a_list(tmp_path):
+    for call in (Call(L(("a", "more"), V("a"), rest=True), ()), Spread(L(("a",), V("a")), I(0)),
+                 Spread(L((), I(1)), Make(1, (I(1), I(0))))):
+        outcome = run(tmp_path, (None, call), pair=1)
+        assert (outcome.status, outcome.errors) == (2, "wrong number of arguments\n")
+
+
+def test_a_captured_continuation_can_be_called_again(tmp_path):
+    # Three passes through the same point; the count lives in a cell.
+    body = Let("c", Make(5, (I(0), I(0))), Let("got", Capture("k", Let(
+        "_", p("assign_field", V("c"), I(1), V("k")), I(10))), Let("_", show(V("got")), Let(
+            "n", p("add", Field(V("c"), 0), I(1)), Let("_", p("assign_field", V("c"), I(0), V("n")), If(
+                p("less", V("n"), I(3)), Call(Field(V("c"), 1), (p("add", V("got"), V("n")),)),
+                Let("_", p("assign_field", V("c"), I(1), I(0)), V("n"))))))))
+    check(tmp_path, "10\n11\n13\n3\n7\n", (None, show(body)), (None, show(I(7))))
+
+
+def test_a_continuation_leaves_nested_calls_and_functions_stay_direct(tmp_path):
+    walk = ("walk", L(("f", "w"), Switch(V("w"), (
+        (("int", 0), I(0)), (("tag", 1), p("add", Call(V("f"), (Field(V("w"), 0),)),
+                                           Call(Global("walk"), (V("f"), Field(V("w"), 1)))))))))
+    leave = Capture("k", Call(Global("walk"), (L(("x",), If(
+        p("equal", V("x"), I(3)), Call(V("k"), (I(99),)), V("x"))), V("all"))))
+    deep = Capture("j", Call(Global("walk"), (L(("y",), V("y")), Call(Global("upto"), (I(3000),)))))
+    module = compile_program(Program((UPTO, walk, (None, Let("all", Call(Global("upto"), (I(5),)), show(leave))),
+                                      (None, show(deep))), pair=1), HOST)
+    outcome = execute(module, tmp_path, 2)
+    assert (outcome.status, outcome.output, outcome.growth) == (0, "99\n4501500\n" * 2, (0, 0))
+    assert "next" not in str(module).split("upto")[1].split("\n}")[0]

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from .terms import (
     Call, Closure, Delay, Direct, Field, Force, FreeNames, Global, Hole, If, Join, Jump, Lambda, Let, LetRec, Make,
-    Primitive, Raise, Switch, Try, Var, reachable,
+    Primitive, Raise, Spread, Switch, Try, Var, reachable,
 )
 
 PACKED = 0  # The tag of an object of captured values or arguments. No language sees it.
@@ -39,6 +39,11 @@ class Known:
     captures: tuple  # Unique names, passed before the parameters.
     packed: bool
     single: int  # How many parameters have a register of their own.
+    rest: bool = False
+
+
+class TooManyParameters(ValueError):
+    """A function that takes any number of arguments has too many fixed ones."""
 
 
 class Lifting:
@@ -76,6 +81,8 @@ class Lifting:
         limit = self.registers - 1
         if len(term.parameters) <= limit:
             return term
+        if term.rest:
+            raise TooManyParameters(f"{term.name} has more than {limit - 1} parameters before the last one")
         if self.program.curried:
             inner = self.fit(Lambda(term.parameters[limit:], term.body, term.name))
             return Lambda(term.parameters[:limit], inner, term.name)
@@ -129,6 +136,8 @@ class Lifting:
         """A closure of a known function."""
         if known.parameters >= self.registers:
             names = tuple(self.fresh("argument") for _ in range(known.parameters))
+            if known.rest:
+                raise TooManyParameters(f"{known.symbol} has too many parameters before the last one")
             term = Lambda(names, Call(Var("known"), tuple(Var(name) for name in names)), known.symbol)
             return self.closure(term, {"known": known, **{name: name for name in known.captures}})
         symbol = self.wrappers.get(known.symbol)
@@ -136,11 +145,13 @@ class Lifting:
             symbol = self.wrappers[known.symbol] = known.symbol + ".value"
             parameters = tuple(self.fresh("argument") for _ in range(known.parameters))
             body = Direct(known.symbol, (*self.passed(known), *(Var(name) for name in parameters)))
-            self.functions.append(Function(symbol, parameters, known.captures, body, True, known.parameters))
+            self.functions.append(Function(symbol, parameters, known.captures, body, True,
+                                           -known.parameters if known.rest else known.parameters))
         return Closure(symbol, known.captures)
 
     def closure(self, term, scope):
-        arity = len(term.parameters)
+        # `-n` stands for n - 1 parameters and a list of all further arguments.
+        arity = -len(term.parameters) if term.rest else len(term.parameters)
         term = self.fit(term)
         if self.program.curried:
             arity = len(term.parameters)
@@ -160,7 +171,7 @@ class Lifting:
         count = len(term.parameters)
         packed = len(captures) + count > self.registers and bool(captures)
         room = self.registers - packed
-        return Known(self.fresh(name), count, captures, packed, count if count <= room else room - 1)
+        return Known(self.fresh(name), count, captures, packed, count if count <= room else room - 1, term.rest)
 
     def lift(self, term, scope):
         chain = []
@@ -235,6 +246,8 @@ class Lifting:
             return Primitive(term.name, tuple(lift(item, scope) for item in term.arguments))
         if isinstance(term, Field):
             return Field(lift(term.value, scope), term.index)
+        if isinstance(term, Spread):
+            return Spread(lift(term.function, scope), lift(term.list, scope))
         if isinstance(term, Force):
             return Force(lift(term.value, scope))
         if isinstance(term, If):
@@ -268,6 +281,10 @@ class Lifting:
         arguments = tuple(self.lift(item, scope) for item in term.arguments)
         if isinstance(target, Known):
             count = target.parameters
+            if target.rest and len(arguments) >= count - 1:
+                arguments = (*arguments[:count - 1], self.list_of(arguments[count - 1:]))
+            elif target.rest:
+                return self.apply(self.value_of(target), arguments)
             if len(arguments) == count or (self.program.curried and len(arguments) > count):
                 taken = arguments[:count]
                 if target.single < count:
@@ -275,6 +292,13 @@ class Lifting:
                 direct = Direct(target.symbol, (*self.passed(target), *taken))
                 return direct if len(arguments) == count else self.apply(direct, arguments[count:])
         return self.apply(self.lift(term.function, scope), arguments)
+
+    def list_of(self, arguments):
+        # The arguments are evaluated from left to right, the pairs are made from the end.
+        result = self.program.empty
+        for item in reversed(arguments):
+            result = Make(self.program.pair, (item, result))
+        return result
 
     def apply(self, function, arguments):
         """A call of an unknown function, with the arguments that fit in registers."""
