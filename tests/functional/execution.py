@@ -8,13 +8,18 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from pcc.backend.owned_object_emit import emit_owned_object
+from pcc.ir.functional.primitives import LIBRARY
 from tests.java.object_execution import (
     DARWIN, DARWIN_STARTUP, HOST, LINUX_STARTUP, Outcome, UNAVAILABLE, observer_object,
 )
 
 
 def link(module, entry="run"):
+    if HOST != DARWIN and any(item.name in LIBRARY for item in module.functions if item.is_declaration):
+        pytest.skip("the static test link has no mathematical library")
     program = emit_owned_object(str(module), HOST)
     if HOST == DARWIN:
         from pcc.backend import macho_exec, macho_obj

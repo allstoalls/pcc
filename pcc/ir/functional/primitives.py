@@ -280,6 +280,46 @@ def _write_error(runtime, builder, value):
     return word(1)
 
 
+def _descriptor(runtime, builder, value):
+    return builder.trunc(runtime.native(builder, value), I32)
+
+
+@operation("read", "ib", "i")
+def _read(runtime, builder, descriptor, value):
+    """Read from a file into a text. The number of bytes read, 0 at the end, negative after an error."""
+    handle = runtime.pointer(builder, value)
+    return runtime.integer(builder, runtime.output.read(
+        builder, _descriptor(runtime, builder, descriptor), runtime.payload(builder, handle),
+        runtime.element_count(builder, handle)))
+
+
+def _open(name, purpose):
+    @operation(name, "b", "i")
+    def emit(runtime, builder, path):
+        """Open a file whose path ends with a zero byte. A descriptor, negative after an error."""
+        address = runtime.payload(builder, runtime.pointer(builder, path))
+        return runtime.integer(builder, builder.sext(runtime.output.open(builder, address, purpose), I64))
+
+
+_open("open_input", "input")
+_open("open_output", "output")
+_open("open_append", "append")
+
+
+@operation("write_to", "ib", "i")
+def _write_to(runtime, builder, descriptor, value):
+    handle = runtime.pointer(builder, value)
+    builder.call(runtime.output.write_helper(), [
+        _descriptor(runtime, builder, descriptor), runtime.payload(builder, handle), runtime.element_count(builder, handle)])
+    return word(1)
+
+
+@operation("close", "i", "i")
+def _close(runtime, builder, descriptor):
+    runtime.output.close(builder, _descriptor(runtime, builder, descriptor))
+    return word(1)
+
+
 @operation("exit", "i", "i")
 def _exit(runtime, builder, status):
     """Never returns. Its result only gives the term a value."""
@@ -330,6 +370,51 @@ def _float_of_integer(runtime, builder, value):
 def _integer_of_float(runtime, builder, value):
     """Toward zero. The value must fit."""
     return runtime.integer(builder, builder.fptosi(runtime.float_value(builder, value), I64))
+
+
+@operation("float_single", "b")
+def _float_single(runtime, builder, value):
+    """The nearest number of 32 bits, as a float of 64 bits."""
+    single = builder.fptrunc(runtime.float_value(builder, value), ir.FloatType())
+    return runtime.float_box(builder, builder.fpext(single, ir.DoubleType()))
+
+
+LIBRARY = {  # Functions of the platform's mathematical library, and how many numbers they take.
+    **dict.fromkeys(("exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
+                     "atanh", "log1p", "expm1", "cbrt", "log2", "log10"), 1),
+    "pow": 2, "atan2": 2, "fmod": 2,
+}
+
+
+def _float_library(name, count):
+    @operation("float_" + name, "b" * count)
+    def emit(runtime, builder, *values):
+        """A function of the platform's mathematical library. Only programs that use it need the library."""
+        double = ir.DoubleType()
+        function = runtime.output.external(name, double, [double] * count)
+        return runtime.float_box(builder, builder.call(function, [runtime.float_value(builder, item) for item in values]))
+
+
+def _float_instruction(name, instruction, change=lambda builder, value: value):
+    @operation("float_" + name, "b")
+    def emit(runtime, builder, value):
+        """An instruction of the machine, in a function of its own: its caller may end in a required tail call."""
+        double = ir.DoubleType()
+
+        def body(function, b):
+            found = b.call(runtime.output.external(f"llvm.{instruction}.f64", double, [double]), [change(b, function.args[0])])
+            b.ret(change(b, found))
+        helper = runtime.helper("float_" + name, double, [double], body)
+        return runtime.float_box(builder, builder.call(helper, [runtime.float_value(builder, value)]))
+
+
+_float_instruction("sqrt", "sqrt")
+_float_instruction("floor", "floor")
+_float_instruction("ceil", "floor", lambda builder, value: builder.fneg(value))
+
+
+for _name, _count in LIBRARY.items():
+    _float_library(_name, _count)
 
 
 @operation("special_payload", "b", "i")

@@ -1,0 +1,71 @@
+"""Finds the source of a routine or class of the runtime by its name, and parses it when a program needs it."""
+from . import (
+    runtime_arrays, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
+    runtime_numbers, runtime_objects, runtime_strings, runtime_values,
+)
+from .resolution_statements import resolve
+from .statements import parse_source
+
+MODULES = {
+    "values": runtime_values, "numbers": runtime_numbers, "strings": runtime_strings, "objects": runtime_objects,
+    "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
+    "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
+}
+# Routines that `lowering` makes from the names in the program, and its one global variable.
+GENERATED = ("key_text", "known_key", "function_name", "private_name", "constructor_key", "array_member", "text_member",
+             "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
+             "iterator_member", "identity_counter")
+
+ERROR = '''
+class Error {
+  constructor(message, options) {
+    if (message !== undefined) Object.defineProperty(this, "message", { value: String(message), writable: true })
+    if (options !== undefined && options !== null && "cause" in options)
+      Object.defineProperty(this, "cause", { value: options.cause, writable: true })
+  }
+  get stack() { return $unsupported("error-stack: the property 'stack' of an error") }
+  set stack(value) { Object.defineProperty(this, "stack", { value, writable: true }) }
+  toString() {
+    const name = this.name === undefined ? "Error" : String(this.name)
+    const message = this.message === undefined ? "" : String(this.message)
+    if (name === "") return message
+    return message === "" ? name : name + ": " + message
+  }
+  get message() { return "" }
+  set message(value) { Object.defineProperty(this, "message", { value, writable: true, enumerable: true }) }
+  get name() { return "Error" }
+  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+}
+'''
+DERIVED = '''
+class NAME extends Error {
+  get name() { return "NAME" }
+  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+}
+'''
+
+
+def index_routines():
+    """name -> (file, source of the routine). A routine starts with `function` at the start of a line."""
+    found = {}
+    for file, module in MODULES.items():
+        for part in module.SOURCE.split("\nfunction ")[1:]:
+            found[part[:part.index("(")]] = (f"<{file}>", "function " + part)
+    return found
+
+
+ROUTINES = index_routines()
+PARSED = {}
+
+
+def routine(name):
+    """The resolved Function of a routine."""
+    if name not in PARSED:
+        file, text = ROUTINES[name]
+        module = resolve(parse_source(text, file))
+        PARSED[name] = module.statements[0].functions[0][1]
+    return PARSED[name]
+
+
+def class_source(name):
+    return ERROR if name == "Error" else DERIVED.replace("NAME", name)
