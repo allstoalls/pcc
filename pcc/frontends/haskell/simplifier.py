@@ -110,6 +110,29 @@ def uses_of(core):
     return counts
 
 
+def uses_within(core):
+    """What `uses_of` gives for `core`, for the body of each function inside and for each `Bindings`, in one pass.
+
+    Returns the counts, and the terms they hold for. Each name has one binder, so one table is enough. It counts
+    a mention as `MANY` when a function lies between it and the binder.
+    """
+    counts, places, depths, pending = {}, [core], {}, [(core, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, Variable):
+            counts[item.name] = counts.get(item.name, 0) + (1 if depths.get(item.name, 0) == depth else MANY)
+            continue
+        if isinstance(item, Abstraction):
+            places.append(item.body)
+            depths.update(dict.fromkeys(item.parameters, depth + 1))
+        elif isinstance(item, Bindings):
+            places.append(item)
+            depths.update((name, depth) for name, _ in item.values)
+        for child, inside in children(item):
+            pending.append((child, depth + inside))
+    return counts, places
+
+
 def size_of(core, limit):
     """The number of nodes, counted up to a limit."""
     total, pending = 0, [core]
@@ -169,7 +192,8 @@ class Simplifier:
     def count_uses(self, core):
         found = self.uses.get(id(core))
         if found is None:
-            found = self.uses[id(core)] = uses_of(core)
+            found, places = uses_within(core)
+            self.uses.update((id(item), found) for item in places)
             self.kept.append(core)
         return found
 
@@ -672,6 +696,11 @@ class Simplifier:
         simple = [(name, self.simplify(value, env)) for name, value in plain]
         if recursive:  # An action that repeats itself is a loop, and no value that refers to itself.
             simple = [(name, self.function(value)) for name, value in simple]
+            if not overloaded and len(simple) == 1 and isinstance(simple[0][1], Build):
+                parts = self.taken_apart(*simple[0])
+                if parts is not None:
+                    values, env[group[0][0]] = parts
+                    return lambda body: Bindings(values, body)
         if not overloaded and len(simple) == 1 and is_atomic(simple[0][1]) and group[0][0] in env:
             env[group[0][0]] = simple[0][1]
             return lambda body: body
@@ -694,6 +723,24 @@ class Simplifier:
                         values.append((name, self.simplify(value, inner)))
             return Bindings(tuple(values), body) if values else body
         return around
+
+    def taken_apart(self, name, core):
+        """A constructor whose functions mention it, without a value that refers to itself.
+
+        `loop = Partial (\\x -> … loop …)` becomes the function `f x = … Partial f …` and `Partial f` for `loop`.
+        Returns the bindings and the constructor, or None if a part that is no function mentions it.
+        """
+        recursive = [name in uses_of(item) for item in core.arguments]
+        if not all(isinstance(item, Abstraction) for item, found in zip(core.arguments, recursive) if found):
+            return None
+        values, arguments = [], []
+        for item in core.arguments:
+            if not is_atomic(item):
+                values.append((self.fresh("part"), item))
+                item = Variable(values[-1][0])
+            arguments.append(item)
+        new = Build(core.constructor, tuple(arguments), core.types)
+        return tuple((key, self.simplify(item, {name: new})) for key, item in values), new
 
     def overloaded(self, item, arguments):
         given = [self.value(argument) for argument in arguments[:item.count]]

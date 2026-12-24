@@ -99,8 +99,9 @@ What differs from GHC without a message:
 - The finalizers of a `ForeignPtr` run only at `finalizeForeignPtr`. A handle knows
   UTF-8, Latin-1 and bytes, does not ask whether it is a terminal, and
   `hGetBufNonBlocking` can wait.
-- Values that refer to themselves are freed only by a collector of cycles. A
-  decoder of `binary` that waits for input is one.
+- Lazy values that refer to themselves, such as `ones = 1 : ones`, are freed only by
+  a collector of cycles. Functions, actions that repeat themselves and constructors
+  that only their own functions mention have no cycle.
 - A recursion that is too deep ends the process.
 
 ## Syntax

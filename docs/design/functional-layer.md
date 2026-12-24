@@ -21,6 +21,7 @@ layer, `pcc/ir/functional`, provides each of them once:
 | Continuations that can be entered again | Scheme | |
 | Values that are computed when needed, once | OCaml's `lazy` | Haskell, everywhere |
 | Integers of all 64 bits (`wide.py`) | Haskell | |
+| Bytes, addresses, files in parts and C functions (`memory.py`) | Haskell | |
 
 A frontend checks its program and settles evaluation order, types and names.
 Then it writes `terms`. The layer makes closures explicit (`lifting.py`), places
@@ -59,6 +60,14 @@ Most objects live briefly, so these rules keep them cheap:
 - A delayed value gives its captured values to its code, so a long list can be
   freed while it is computed.
 - Data of any depth is freed without recursion.
+
+**Bytes.** A text is an object whose elements are bytes, and arrays of numbers use the
+same one. Objects never move, so the bytes have an address that C code can take.
+`memory.py` reads and writes numbers of each width, and fills, copies and compares
+blocks, both in an object and at an address. An object lives while a variable
+names it, so `keep` marks the last use of its address. The operation
+`c_function(symbol, parameters, result)` calls C code, which gets addresses,
+numbers of a fixed width and no counted object.
 
 ## Memory with and without a collector
 
@@ -136,6 +145,7 @@ is not a tail call needs a stack that grows, which is separate work.
   type class. An object that ends just before a new one of its size could also
   be written in place.
 - **Large integers** exist only in Haskell's library, written in Haskell.
+  [One kernel](shared-integers.md) for all languages is designed.
 - **Cycles** wait for the collector's scan.
 - **Threads.** A raised value is kept in one global.
 - **A recursion that is too deep** ends the process without a message.
@@ -149,9 +159,9 @@ the runtime:
 
 | Program | pcc | `ghc -O0` | `ghc -O1` |
 | --- | --- | --- | --- |
-| `puzzle` | 2.3 G | 2.4 G | 0.6 G |
-| `cryptarithm1` | 40 G | 18 G | 3.6 G |
-| `kahan` | 19 G | 1.2 G | 0.07 G |
+| `puzzle` | 2.1 G | 2.4 G | 0.6 G |
+| `cryptarithm1` | 17 G | 18 G | 3.6 G |
+| `kahan` | 15 G | 1.2 G | 0.07 G |
 
 Each language lists its own limits: [OCaml](../../pcc/frontends/ocaml/README.md),
 [Scheme](../../pcc/frontends/scheme/README.md),
