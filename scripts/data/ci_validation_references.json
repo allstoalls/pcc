@@ -2984,12 +2984,6 @@
         "reason": [
           "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
         ]
-      },
-      "test_deferred_dependent_calls_remain_valid_cpp17": {
-        "activity": "external-reference",
-        "reason": [
-          "Uses syntax_reference for unchanged valid sources outside this bounded dependent-call slice."
-        ]
       }
     },
     "tests/cpp/test_cpp_virtual_functions_execution.py": {
