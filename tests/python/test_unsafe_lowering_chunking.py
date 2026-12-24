@@ -48,9 +48,6 @@ DIRECT_DISPATCH_INTRINSICS = frozenset({
     "windows_socket_poll_many",
     "windows_full_path",
     "windows_real_path",
-    "windows_tempdir_create",
-    "windows_tempdir_remove_owned",
-    "windows_tempdir_close_owned",
 }) | frozenset(KERNEL_INTRINSICS)
 
 

@@ -1004,7 +1004,6 @@ def test_pcc_python_archive_uses_python_py_process_substrate_object(tmp_path, pc
     out = _assert_member_compiled_from_source(pcc_runtime_archive, "py_process_substrate", tmp_path)
     assert "py_subprocess_check_output" in out
     assert "py_os_listdir" in out
-    assert "py_tempdir_cleanup" in out
 
 
 def test_pcc_python_archive_uses_python_py_int_object(tmp_path, pcc_runtime_archive):

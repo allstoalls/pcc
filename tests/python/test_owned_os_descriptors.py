@@ -5,7 +5,7 @@ import re
 import pytest
 
 from tests.python.test_owned_fdopen_provider import FileRuntime
-from tests.python.test_owned_tempfile_provider import Obj
+from tests.python.owned_runtime_model import Obj
 from tests.python.test_shared_call_binding import _emit
 
 # The model runtime targets Linux and translates Linux open flags to the
