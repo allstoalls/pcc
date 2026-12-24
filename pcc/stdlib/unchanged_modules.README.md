@@ -4,7 +4,7 @@ These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma`, `_zstd`, `_socket` and `select`. `hashlib` itself is pcc's,
+`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl` and `select`. `hashlib` itself is pcc's,
 because CPython's writes functions with `exec`. A program that
 only uses a single-byte codec holds its table (`_codec_tables`,
 `_codec_fallback`); the codec's `encodings.<name>` module is for a program
@@ -84,6 +84,7 @@ that imports it.
 | `Lib/signal.py` | 2495 | `0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a` |
 | `Lib/socket.py` | 37843 | `5505ab72fad4d3f96becab4510cf3c6c9df902078a0b3d170f53cf0bfe641d28` |
 | `Lib/socketserver.py` | 28334 | `e13cc60543946045479cbd093005fd31bea2deee8bce300ddd5ad7c54f4f76d6` |
+| `Lib/ssl.py` | 55465 | `52c1bcf21c99e466b18452551bfc0c2d8bc592dbe3559dfec5041d147d228e95` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/statistics.py` | 62238 | `a37d2238bf63d464b16aaa76e017061bd06061a56b7d49ebf9da987513382bc5` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |

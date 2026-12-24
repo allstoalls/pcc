@@ -207,7 +207,7 @@ else:
 
 def _check_ssl_socket(sock):
     ssl = sys.modules.get('ssl')
-    if ssl is not None and hasattr(ssl, 'SSLSocket') and isinstance(sock, ssl.SSLSocket):
+    if ssl is not None and isinstance(sock, ssl.SSLSocket):
         raise TypeError("Socket cannot be of type SSLSocket")
 
 
@@ -1088,6 +1088,9 @@ class BaseEventLoop(events.AbstractEventLoop):
             raise ValueError(
                 'ssl_shutdown_timeout is only meaningful with ssl')
 
+        if sock is not None:
+            _check_ssl_socket(sock)
+
         if happy_eyeballs_delay is not None and interleave is None:
             # If using happy eyeballs, default to interleave addresses by family
             interleave = 1
@@ -1319,37 +1322,45 @@ class BaseEventLoop(events.AbstractEventLoop):
             raise TypeError(
                 f'transport {transport!r} is not supported by start_tls()')
 
-        # The TLS provider reads and writes the socket itself, so the socket
-        # moves to the new transport once the plain data has been sent.
-        transport.pause_reading()
-        try:
-            await transport._make_empty_waiter()
-        except BaseException:
-            transport.close()
-            raise
+        # Not before a program needs it: it loads the OpenSSL library.
+        from .sslproto import SSLProtocol
         waiter = self.create_future()
-        server = transport._server
-        sock = transport._release()
-        try:
-            new_transport = self._make_ssl_transport(
-                sock, protocol, sslcontext, waiter,
-                server_side=server_side, server_hostname=server_hostname,
-                server=server,
-                ssl_handshake_timeout=ssl_handshake_timeout,
-                ssl_shutdown_timeout=ssl_shutdown_timeout,
-                call_connection_made=False,
-                context=transport._context)
-        except BaseException:
-            sock.close()
-            self.call_soon(protocol.connection_lost, None)
-            raise
+        ssl_protocol = SSLProtocol(
+            self, protocol, sslcontext, waiter,
+            server_side, server_hostname,
+            ssl_handshake_timeout=ssl_handshake_timeout,
+            ssl_shutdown_timeout=ssl_shutdown_timeout,
+            call_connection_made=False)
+
+        # Pause early so that "ssl_protocol.data_received()" doesn't
+        # have a chance to get called before "ssl_protocol.connection_made()".
+        transport.pause_reading()
+
+        # gh-142352: move buffered StreamReader data to SSLProtocol
+        if server_side:
+            from .streams import StreamReaderProtocol
+            if isinstance(protocol, StreamReaderProtocol):
+                stream_reader = getattr(protocol, '_stream_reader', None)
+                if stream_reader is not None:
+                    buffer = stream_reader._buffer
+                    if buffer:
+                        ssl_protocol._incoming.write(buffer)
+                        buffer.clear()
+
+        transport.set_protocol(ssl_protocol)
+        conmade_cb = self.call_soon(ssl_protocol.connection_made, transport)
+        resume_cb = self.call_soon(transport.resume_reading)
+
         try:
             await waiter
         except BaseException:
-            new_transport.close()
+            transport.close()
+            conmade_cb.cancel()
+            resume_cb.cancel()
             waiter = None
             raise
-        return new_transport
+
+        return ssl_protocol._app_transport
 
     async def create_datagram_endpoint(self, protocol_factory,
                                        local_addr=None, remote_addr=None, *,
@@ -1545,8 +1556,8 @@ class BaseEventLoop(events.AbstractEventLoop):
             raise ValueError(
                 'ssl_shutdown_timeout is only meaningful with ssl')
 
-        if ssl is not None:
-            self._check_server_ssl(ssl)
+        if sock is not None:
+            _check_ssl_socket(sock)
 
         if host is not None or port is not None:
             if sock is not None:
@@ -1665,6 +1676,8 @@ class BaseEventLoop(events.AbstractEventLoop):
         if ssl_shutdown_timeout is not None and not ssl:
             raise ValueError(
                 'ssl_shutdown_timeout is only meaningful with ssl')
+
+        _check_ssl_socket(sock)
 
         transport, protocol = await self._create_connection_transport(
             sock, protocol_factory, ssl, '', server_side=True,
