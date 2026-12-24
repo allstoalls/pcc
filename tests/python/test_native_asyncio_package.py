@@ -27,6 +27,8 @@ def _compare(name, tmp_path, runtime_archive, monkeypatch):
 @pytest.mark.parametrize("name", [
     "asyncio_sync_program.py", "asyncio_tasks_program.py", "asyncio_loop_program.py", "asyncio_streams_program.py",
     "asyncio_datagram_program.py",
+    pytest.param("asyncio_subprocess_program.py", marks=pytest.mark.skipif(
+        sys.platform == "win32", reason="no child processes in the Windows event loop yet")),
 ])
 def test_program_matches_cpython(name, tmp_path, pcc_runtime_archive, monkeypatch):
     _compare(name, tmp_path, pcc_runtime_archive, monkeypatch)
