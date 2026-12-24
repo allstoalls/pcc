@@ -53,7 +53,7 @@ def test_open_errno_metadata_failure_keeps_allocation_exception():
 def test_fopen_restores_seek_errno_after_close(platform):
     runtime = FileRuntime()
     closed = []
-    runtime.ns["open_file_flags"] = lambda *_: 123
+    runtime.ns["open_file"] = lambda *_: 123
     runtime.ns["target_sys_platform"] = lambda: runtime.cstr(platform)
 
     def seek(*_):
@@ -75,7 +75,7 @@ def test_fopen_restores_seek_errno_after_close(platform):
 def test_fopen_allocation_failure_publishes_enomem_after_close():
     runtime = FileRuntime()
     closed = []
-    runtime.ns["open_file_flags"] = lambda *_: 123
+    runtime.ns["open_file"] = lambda *_: 123
     runtime.ns["_stream_new"] = lambda *_: None
 
     def close(fd):
