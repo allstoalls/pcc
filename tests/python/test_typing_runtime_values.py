@@ -13,8 +13,8 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs_with_scope_state
+from pcc.frontends.python.py_ast import Assign, DynType, FuncDef
 from pcc.frontends.python.py_lift import parse_and_lift
-from pcc.frontends.python.types import PyFrontendError
 
 FORMS = """
 import typing
@@ -126,13 +126,38 @@ def test_programs_match_cpython(tmp_path, program):
     ("from typing import *\nX = Match[str]\n", {"_typing_patterns"}),
     ("from typing import NamedTuple\nclass P(NamedTuple):\n    a: int\n", set()),
     ("from typing import NamedTuple\nP = NamedTuple('P', [('a', int)])\n", {"_typing_tuples"}),
+    ("import typing\nx = typing.get_overloads\n", {"_typing_forms"}),
+    ("def f[T, U: (int, str)](x: T) -> U: pass\n", set()),
+    ("def f[T: int, *Ts](x: T, *y: *Ts): pass\n", {"_typing_params"}),
+    ("type A[\n    T, **P] = int\n", {"_typing_params"}),
 ])
 def test_a_program_includes_the_modules_it_evaluates(source, modules):
     found = _iter_source_import_specs_with_scope_state(source, top_level_only=False)
     assert {name for name in found if name.startswith("_typing_")} == modules
 
 
-@pytest.mark.parametrize("read", ["typing.get_overloads", "typing.clear_overloads"])
-def test_a_name_without_an_object_is_refused(read):
-    with pytest.raises(PyFrontendError, match="PCC-PY-TYPING-VALUE-UNIMPLEMENTED"):
-        parse_and_lift("import typing\nx = " + read + "\n", "values.py", "values")
+OVERLOADS = """
+from typing import overload
+@overload
+def f(x: int) -> int: ...
+@overload
+def f(x: str) -> str: ...
+def f(x):
+    return x
+"""
+
+
+def test_overloads_are_kept_for_a_module_that_reads_them():
+    def definitions(source):
+        return [node.name for node in parse_and_lift(source, "values.py", "values").body if isinstance(node, FuncDef)]
+
+    assert definitions(OVERLOADS) == ["f"]
+    assert definitions(OVERLOADS + "from typing import get_overloads\n").count("f") == 3
+
+
+@pytest.mark.parametrize("annotation", ["Node | None", "ClassVar[int]", "list[Node]"])
+def test_a_quoted_expression_is_no_class_name(annotation):
+    source = "class Node:\n    value: \"" + annotation + "\" = 0\n"
+    lifted = parse_and_lift(source, "values.py", "values")
+    statement = [node for node in lifted.body[0].body if isinstance(node, Assign)][0]
+    assert isinstance(statement.annotation, DynType)
