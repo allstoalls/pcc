@@ -9,15 +9,17 @@ from pcc.ir.functional import Call, Global, Int, Program
 from ..inference import Inference
 from ..source_tree import Node, SourceError
 from . import parse_source, resolve_fixities
-from .core import Abstraction, Operation, Variable
+from .core import Abstraction, Named, Operation, Variable
 from .declarations import Declarations
 from .evaluation import apply
 from .library import SOURCE
 from .library_modules import EXPORTS
 from .library_sources import SOURCES
 from .lowering import lower
-from .names import ConstructorName, Module, Scope, Value, export, import_into, members
+from .names import ConstructorName, Later, Module, PatternName, Scope, Value, export, import_into, members
+from .pattern_synonyms import BUILT, functions_of
 from .solving import DEFAULTS, Solver
+from .strict_syntax import force_patterns
 from .types import (
     INTEGER, LIST, UNIT, ConstructorInfo, DataType, Polymorphic, Synonym, TypeReader, applied, constant, spine, tuple_of,
     unsupported,
@@ -30,7 +32,10 @@ MACROS = {
     "MIN_VERSION_base(a,b,c)": "((a) < 4 || (a) == 4 && (b) <= 22)",
     "MIN_VERSION_GLASGOW_HASKELL(a,b,c,d)": "((a) < 9 || (a) == 9 && (b) <= 14)",
 }
-UNSUPPORTED = {"RebindableSyntax": "rebindable-syntax", "Strict": "strict"}  # They would change what a program means.
+# The libraries that GHC comes with, as far as sources ask for their versions.
+MACROS.update({f"MIN_VERSION_{name}(a,b,c)": "1" for name in (
+    "array", "containers", "deepseq", "ghc_prim", "mtl", "pretty", "transformers")})
+UNSUPPORTED = {"RebindableSyntax": "rebindable-syntax"}  # It would change what a program means.
 
 
 class Elaborator(Declarations):
@@ -43,7 +48,7 @@ class Elaborator(Declarations):
         self.solver = Solver(self.inference, self.fresh)
         self.sources = {name: (text, name + ".hs") for name, text in SOURCES.items()}
         self.sources.update(sources)  # Module name: (text, filename).
-        self.modules, self.loading = {}, []
+        self.modules, self.loading, self.defined = {}, [], {}
         self.globals, self.dictionaries = [], []
         self.used, self.basis = set(), {}
         self.serial = 0
@@ -54,9 +59,24 @@ class Elaborator(Declarations):
         for name, words in EXPORTS.items():
             if name not in sources:
                 self.modules[name] = self.selection(name, words)
+        self.root.types[BUILT + "Maybe"] = self.base.types["Maybe"]
+        self.types.equal = self.solver.equal = self.base.types["Equal#"]
+        self.solver.coercible = self.base.types["Coercible"]
+        self.solver.nothing = Named(self.solver.equal.instances[0].name)
         self.modules["Pcc.Base"] = self.base
+        self.modules["Prelude"].types["Word"] = Later(lambda: self.load("Data.Word", None).types["Word"])
 
     # Names ---------------------------------------------------------------
+
+    def all_of(self, module, node):
+        """Everything that a module defines, also what it does not export."""
+        if module not in self.defined:
+            self.load(module, node)
+        return self.defined[module]
+
+    def from_module(self, module, name, node):
+        """A name that syntax needs from a module that the program may not import."""
+        return self.load(module, node).values[name]
 
     def fresh(self, name):
         self.serial += 1
@@ -170,7 +190,13 @@ class Elaborator(Declarations):
         self.fixities = {operator.value: item.value for item in _fixities(declarations) for operator in item.children}
         imported = {written: items[0].fixity for written, items in scope.values.items() if items[0].fixity}
         resolve_fixities(tree, imported)
+        if "Strict" in extensions:
+            force_patterns(declarations)
+        self.defined[name] = own.values
+        outside = self.solver.wanted, self.solver.givens, self.inference.level
+        self.solver.wanted, self.solver.givens, self.inference.level = [], [], 0
         self.declare(declarations, scope, own)
+        self.solver.wanted, self.solver.givens, self.inference.level = outside
         self.module_name, self.fixities, self.extensions = saved
         result = Module(name)
         export(result, scope, own, parts.get("exports"), None)
@@ -180,14 +206,25 @@ class Elaborator(Declarations):
         if self.module_name == BASE:
             self.basis, self.base_types = own.values, own.types
         derived = self.declare_types(nodes, scope, own)
+        if self.module_name == BASE:
+            self.solver.typeable, self.solver.describe = own.types["Typeable"], self.describe
         self.solver.defaults = next((tuple(self.types.read(item, scope, {}) for item in node.children)
                                      for node in nodes if node.kind == "default"), DEFAULTS)
         for node in nodes:
             if node.kind == "foreign-import":
                 self.foreign(node, scope, own)
+        for node in nodes:
+            if node.kind == "type-instance":
+                self.equation(node, scope)
+            elif node.kind == "type-family":
+                for item in next((part.children for part in node.children if part.kind == "equations"), ()):
+                    self.equation(item, scope)
         instances = [self.read_instance(node, scope) for node in nodes if node.kind == "instance"]
         instances += self.derive(derived, scope)
-        plain = [node for node in nodes if node.kind in ("function", "pattern-binding", "signature")]
+        synonyms, functions = functions_of(nodes)
+        for short, arity in synonyms.items():
+            self.enter_value(own, scope, short, PatternName(self.module_name + "." + short, short, arity, own.values))
+        plain = [node for node in nodes if node.kind in ("function", "pattern-binding", "signature")] + functions
         top = _TopScope(self, scope, own)
         values, _ = self.definitions_of(plain, top)
         for name, core in values:
@@ -218,15 +255,13 @@ class Elaborator(Declarations):
         dictionaries = tuple(self.fresh("dictionary") for _ in scheme.context)
         parameters = tuple(self.fresh("operand") for _ in range(count))
         unique = self.module_name + "." + name.value
-        values = dictionaries if operation == "same_dictionary" else parameters
-        self.define(unique, Abstraction((*dictionaries, *parameters), Operation(operation, tuple(map(Variable, values)))))
+        self.define(unique, Abstraction((*dictionaries, *parameters), Operation(operation, tuple(map(Variable, parameters)))))
         self.enter_value(own, scope, name.value, Value(unique, scheme))
 
     # The program ----------------------------------------------------------
 
     def program(self, module):
         """The program that runs `main` of a module."""
-        from .core import Named
         main = module.values.get("main")
         if main is None:
             raise SourceError("the program", "the module Main does not define main")

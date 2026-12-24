@@ -20,6 +20,7 @@ layer, `pcc/ir/functional`, provides each of them once:
 | Raised values and handlers | OCaml | Scheme, TypeScript, Haskell |
 | Continuations that can be entered again | Scheme | |
 | Values that are computed when needed, once | OCaml's `lazy` | Haskell, everywhere |
+| Integers of all 64 bits (`wide.py`) | Haskell | |
 
 A frontend checks its program and settles evaluation order, types and names.
 Then it writes `terms`. The layer makes closures explicit (`lifting.py`), places
@@ -36,7 +37,9 @@ A value is one 64-bit word:
 - lowest bits `00`: a handle of the [managed contract](../../pcc/ir/managed.py).
 
 So integers and constants never allocate, are never counted and are never
-scanned. Everything else is a managed object, whose references live in slots
+scanned. OCaml's `int` has the 63 bits of a word. An `Int` of Haskell has 64: its
+operations test for the usual case where they stand, and only a result that
+does not fit in 63 bits goes into a box. Unsigned numbers use the same boxes. Everything else is a managed object, whose references live in slots
 that the collector traces.
 
 ## Memory with and without a collector

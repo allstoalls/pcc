@@ -11,11 +11,12 @@ from pcc.ir.functional import (
 )
 from pcc.ir.functional.matching import Any, Bind, Check, Clause, Constant, Construct, Matching
 
+from ..source_tree import SourceError
 from .core import (
     Abstraction, Apply, Bang, Binder, Bindings, Build, Choice, Deconstruct, Equals, Failure, Fall, Match, Named, Number,
     Operation, Selection, Sequence, String, Test, Variable, Wildcard,
 )
-from .simplifier import DICTIONARY, Real, Simplifier, children, falls, head_and_arguments
+from .simplifier import DICTIONARY, LIMIT, Real, Simplifier, children, falls, head_and_arguments
 from .strictness import Strictness, evaluated_name, refutable
 
 QUICK = frozenset(["add", "subtract", "multiply", "equal", "not_equal", "less", "less_equal", "greater", "greater_equal"])
@@ -176,7 +177,9 @@ class Lowering:
         return Force(Global(core.name))
 
     def strict_number(self, core, fail):
-        return Int(core.value)
+        if -LIMIT <= core.value < LIMIT:
+            return Int(core.value)
+        return Primitive("wide_join", (Int(core.value >> 32), Int(core.value & 0xFFFFFFFF)))
 
     def strict_real(self, core, fail):
         return Float(core.value)
@@ -221,8 +224,6 @@ class Lowering:
             action, handler, world = core.arguments
             error = self.fresh("error")
             return Try(self.strict(Apply(action, (world,))), error, self.strict(Apply(handler, (Variable(error), world))))
-        if core.name == "same_dictionary":
-            return Primitive("identical", tuple(map(self.dictionary, core.arguments)))
         kept = SUSPENDED.get(core.name)
         operands = tuple(self.lazy(item) if index == kept else self.strict(item)
                          for index, item in enumerate(core.arguments))
@@ -255,6 +256,9 @@ class Lowering:
         if fail is None:
             return self.strict_failure(Failure("Non-exhaustive patterns"), None)
         return Jump(fail)
+
+    def strict_missing(self, core, fail):
+        raise SourceError(core.position, core.message, code="haskell.unsupported." + core.code)
 
     def strict_failure(self, core, fail):
         return self.strict_apply(Apply(Named(self.basis["patternFailed"].name), (String(core.message),)), None)

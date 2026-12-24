@@ -247,13 +247,34 @@ def _read(data):
     return [f"readsPrec d r = {body}"]
 
 
+def _data(data):
+    lines, unfolded, known = [], "pcc'wrongConstr c", []
+    for index, info in reversed(list(enumerate(data.constructors, 1))):
+        left, names = pattern(info, "a")
+        folded = f"(z {prefix(constructor_name(info))})"
+        for a in names:
+            folded = f"(k {folded} {a})"
+        lines.append(f"gfoldl k z {left} = {folded}")
+        lines.append(f"toConstr x@{left} = pcc'indexConstr (pcc'dataTypeOf x) {index}")
+        whole = "(k " * len(names) + f"(z {prefix(constructor_name(info))})" + ")" * len(names)
+        unfolded = whole if index == len(data.constructors) else \
+            f"case pcc'constrIndex c of {{ {index} -> {whole}; _ -> {unfolded} }}"
+        fields = ", ".join(f'"{name}"' for name in info.fields or ())
+        shown = constructor_name(info)
+        known.insert(0, f'("{shown}", [{fields}], {"True" if shown.startswith(":") else "False"})')
+    lines.sort()  # The clauses of a function are neighbours.
+    lines.append(f"gunfold k z c = {unfolded}")
+    lines.append(f"dataTypeOf _ = pcc'derivedType \"{data.name}\" [{', '.join(known)}]")
+    return lines
+
+
 def _tokens(name):
     return [name] if name[0].isalpha() or name[0] == "_" else ["(", name, ")"]
 
 
 _MAKERS = {
     "Eq": _eq, "Ord": _ord, "Show": _show, "Enum": _enum, "Bounded": _bounded, "Ix": _ix, "Read": _read,
-    "Functor": _functor, "Foldable": _foldable, "Traversable": _traversable,
+    "Functor": _functor, "Foldable": _foldable, "Traversable": _traversable, "Data": _data,
 }
 
 

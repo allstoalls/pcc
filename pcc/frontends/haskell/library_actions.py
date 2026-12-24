@@ -45,15 +45,15 @@ putBytes s = go bufferText bufferUsed s where
   go _ _ [] = 0
   go text used (c:cs) = case c of !c' -> case put text used (ord c') of !_ -> go text used cs
   put text used n
-    | lessInt n 128 = byte text used n
-    | lessInt n 2048 = byte text used (plusInt 192 (shiftRight# n 6)) `seq` more text used n 0
-    | lessInt n 65536 = byte text used (plusInt 224 (shiftRight# n 12)) `seq` more text used n 6 `seq` more text used n 0
-    | otherwise = byte text used (plusInt 240 (shiftRight# n 18)) `seq` more text used n 12 `seq` more text used n 6 `seq` more text used n 0
-  more text used n k = byte text used (plusInt 128 (andInt (shiftRight# n k) 63))
+    | less# n 128 = byte text used n
+    | less# n 2048 = byte text used (plus# 192 (shr# n 6)) `seq` more text used n 0
+    | less# n 65536 = byte text used (plus# 224 (shr# n 12)) `seq` more text used n 6 `seq` more text used n 0
+    | otherwise = byte text used (plus# 240 (shr# n 18)) `seq` more text used n 12 `seq` more text used n 6 `seq` more text used n 0
+  more text used n k = byte text used (plus# 128 (and# (shr# n k) 63))
   byte text used b = case readArray# used 0 of
     Result !n -> case setByte# text n b of
-      !_ -> case plusInt n 1 of
-        !m -> case writeArray# used 0 m of !_ -> if eqInt m 8192 then flush# theWorld else 0
+      !_ -> case plus# n 1 of
+        !m -> case writeArray# used 0 m of !_ -> if eq# m 8192 then flush# theWorld else 0
 flush# :: World -> Int
 flush# world = case buffer of
   Buffer text used -> case readArray# used 0 of

@@ -249,21 +249,16 @@ one flags precision c a = case (c, a) of
 
 
 def _whole(name, signed, bits):
-    """A type of whole numbers of a fixed size, kept as an Int or, when that is too small, as an Integer."""
-    base, size = ("Int" if bits < 64 else "Integer"), 1 << bits
-    low, high = (-(size >> 1), (size >> 1) - 1) if signed else (0, size - 1)
-    if base == "Int":
-        narrow = f"n .&. {size - 1}"
-        if signed:
-            narrow = f"case {narrow} of !m -> if m > {high} then m - {size} else m"
-    else:
-        narrow = f"if n >= ({low}) && n <= {high} then n else n `mod` {size}"
-        if signed:
-            narrow = f"if n >= ({low}) && n <= {high} then n else case n `mod` {size} of !m -> if m > {high} then m - {size} else m"
+    """A type of whole numbers of a fixed size, kept as an Int. Of 64 bits only the type with a sign comes here."""
+    size, high = 1 << bits, (1 << bits - signed) - 1
+    low = -(size >> 1) if signed else 0
+    narrow = "n" if bits == 64 else f"n .&. {size - 1}"
+    if signed and bits < 64:
+        narrow = f"case {narrow} of !m -> if m > {high} then m - {size} else m"
     each = lambda text, names: "".join("  " + text.replace("@", item) + "\n" for item in names.split())
-    return f'''
-newtype {name} = {name}# {base}
-narrow{name}# :: {base} -> {name}
+    return f"""
+newtype {name} = {name}# Int
+narrow{name}# :: Int -> {name}
 narrow{name}# n = {name}# ({narrow})
 instance Eq {name} where {{ {name}# a == {name}# b = a == b; {name}# a /= {name}# b = a /= b }}
 instance Ord {name} where
@@ -275,13 +270,14 @@ instance Num {name} where
 {each(f"{name}# a @ {name}# b = narrow{name}# (a @ b)", "+ - *")}  negate ({name}# a) = narrow{name}# (negate a)
   abs ({name}# a) = narrow{name}# (abs a)
   signum ({name}# a) = {name}# (signum a)
-  fromInteger n = narrow{name}# (fromInteger (n {f"`mod` {size}" if base == "Int" else ""}))
+  fromInteger n = narrow{name}# (fromInteger n)
+  fromIntegral# n = narrow{name}# (modular# n)
 instance Real {name} where toRational ({name}# n) = toInteger n :% 1
 instance Enum {name} where
   succ n = if n == maxBound then badSucc else n + 1
   pred n = if n == minBound then badPred else n - 1
-  toEnum n = narrow{name}# (fromIntegral n)
-  fromEnum ({name}# n) = fromIntegral n
+  toEnum n = narrow{name}# n
+  fromEnum ({name}# n) = n
   enumFrom a = enumFromTo a maxBound
   enumFromTo ({name}# a) ({name}# b) = map {name}# (enumFromTo a b)
   enumFromThen a b = enumFromThenTo a b (if b >= a then maxBound else minBound)
@@ -290,8 +286,9 @@ instance Integral {name} where
 {each(f"@ ({name}# a) ({name}# b) = narrow{name}# (@ a b)", "quot rem div mod")}  quotRem a b = (quot a b, rem a b)
   divMod a b = (div a b, mod a b)
   toInteger ({name}# n) = toInteger n
+  modular# ({name}# n) = n
 instance Bits {name} where
-  {name}# a .&. {name}# b = {"" if signed or bits < 64 else ""}{name}# (a .&. b)
+  {name}# a .&. {name}# b = {name}# (a .&. b)
   {name}# a .|. {name}# b = {name}# (a .|. b)
   xor ({name}# a) ({name}# b) = {name}# (xor a b)
   complement ({name}# a) = narrow{name}# (complement a)
@@ -299,16 +296,94 @@ instance Bits {name} where
   shiftR ({name}# a) k = {name}# (shiftR a k)
   testBit ({name}# a) k = k < {bits} && testBit a k
   bit k = shiftL ({name}# 1) k
-  popCount n = length [k | k <- [0 .. {bits - 1}], testBit n k]
+  popCount ({name}# n) = ones# ({"n" if bits == 64 else f"n .&. {size - 1}"})
   zeroBits = {name}# 0
-instance FiniteBits {name} where finiteBitSize _ = {bits}
-instance Ix {name} where
+  isSigned _ = {bool(signed)}
+  bitSizeMaybe _ = Just {bits}
+  rotateL x k = case k .&. {bits - 1} of !j -> if j == 0 then x else shiftL x j .|. {_logical(name, bits, "x", f"({bits} - j)")}
+  rotateR x k = rotateL x ({bits} - (k .&. {bits - 1}))
+instance FiniteBits {name} where
+  finiteBitSize _ = {bits}
+  countLeadingZeros ({name}# n) = leadingZeros# ({"n" if bits == 64 else f"n .&. {size - 1}"}) - {64 - bits}
+  countTrailingZeros ({name}# n) = {"trailingZeros# n" if bits == 64 else f"trailingZeros# (n .|. {size})"}
+{_index(name)}"""
+
+
+def _logical(name, bits, value, count):
+    """A shift to the right that brings in zeros."""
+    pattern = f"case {value} of {name}# n -> "
+    return f"({pattern}narrow{name}# (shiftRightLogical# ({'n' if bits == 64 else f'n .&. {(1 << bits) - 1}'}) {count}))"
+
+
+def _index(name):
+    return f"""instance Ix {name} where
   range (a, b) = [a .. b]
   index (a, b) c = if a <= c && c <= b then fromIntegral (toInteger c - toInteger a) else error "Ix.index: out of range"
   inRange (a, b) c = a <= c && c <= b
-'''
+"""
+
+
+def _word(name):
+    """Whole numbers from 0 to 2^64 - 1, kept as the Int with the same bits."""
+    each = lambda text, names: "".join("  " + text.replace("@", item) + "\n" for item in names.split())
+    return f"""
+newtype {name} = {name}# Int
+instance Eq {name} where {{ {name}# a == {name}# b = a == b; {name}# a /= {name}# b = a /= b }}
+instance Ord {name} where
+  compare ({name}# a) ({name}# b) = if below# a b then LT else if a == b then EQ else GT
+  {name}# a < {name}# b = below# a b
+  {name}# a <= {name}# b = belowEqual# a b
+  {name}# a > {name}# b = below# b a
+  {name}# a >= {name}# b = belowEqual# b a
+instance Bounded {name} where {{ minBound = {name}# 0; maxBound = {name}# (-1) }}
+instance Show {name} where showsPrec d n = showsPrec d (toInteger n)
+instance Read {name} where readsPrec d s = [(fromInteger n, t) | (n, t) <- readsPrec d s]
+instance Num {name} where
+{each(f"{name}# a @ {name}# b = {name}# (a @ b)", "+ - *")}  negate ({name}# a) = {name}# (negate a)
+  abs n = n
+  signum ({name}# a) = {name}# (if a == 0 then 0 else 1)
+  fromInteger n = {name}# (fromInteger n)
+  fromIntegral# n = {name}# (modular# n)
+instance Real {name} where toRational n = toInteger n :% 1
+instance Enum {name} where
+  succ n = if n == maxBound then badSucc else n + 1
+  pred n = if n == minBound then badPred else n - 1
+  toEnum = {name}#
+  fromEnum ({name}# n) = if n < 0 then errorWithoutStackTrace "Enum.fromEnum{{{name}}}: value is outside of Int's bounds" else n
+  enumFrom a = enumFromTo a maxBound
+  enumFromTo a b = if a > b then [] else go a where go n = n : if n == b then [] else go (n + 1)
+  enumFromThen a b = enumFromThenTo a b (if b >= a then maxBound else minBound)
+  enumFromThenTo a b c = map fromInteger (enumFromThenTo (toInteger a) (toInteger b) (toInteger c))
+instance Integral {name} where
+  quot ({name}# a) ({name}# b) = if b == 0 then divZero else {name}# (quotWord# a b)
+  rem ({name}# a) ({name}# b) = if b == 0 then divZero else {name}# (remWord# a b)
+  div a b = quot a b
+  mod a b = rem a b
+  quotRem a b = (quot a b, rem a b)
+  divMod a b = (quot a b, rem a b)
+  toInteger ({name}# n) = if n < 0 then toInteger n + 18446744073709551616 else toInteger n
+  modular# ({name}# n) = n
+instance Bits {name} where
+  {name}# a .&. {name}# b = {name}# (a .&. b)
+  {name}# a .|. {name}# b = {name}# (a .|. b)
+  xor ({name}# a) ({name}# b) = {name}# (xor a b)
+  complement ({name}# a) = {name}# (complement a)
+  shiftL ({name}# a) k = {name}# (shiftL a k)
+  shiftR ({name}# a) k = if k >= 64 then {name}# 0 else {name}# (shiftRightLogical# a k)
+  testBit ({name}# a) k = testBit a k
+  bit k = {name}# (bit k)
+  popCount ({name}# n) = ones# n
+  zeroBits = {name}# 0
+  bitSizeMaybe _ = Just 64
+  rotateL ({name}# n) k = {name}# (rotateL n k)
+  rotateR ({name}# n) k = {name}# (rotateR n k)
+instance FiniteBits {name} where
+  finiteBitSize _ = 64
+  countLeadingZeros ({name}# n) = leadingZeros# n
+  countTrailingZeros ({name}# n) = trailingZeros# n
+{_index(name)}"""
 
 
 def wholes(module, signed, names):
-    return ("{-# LANGUAGE MagicHash, BangPatterns #-}\nmodule " + module + " where\nimport Pcc.Base\n"
-            + "".join(_whole(name, signed, bits) for name, bits in names))
+    return ("{-# LANGUAGE MagicHash, BangPatterns #-}\nmodule " + module + " where\nimport Prelude hiding (Word)\nimport Pcc.Base\n"
+            + "".join(_word(name) if bits == 64 and not signed else _whole(name, signed, bits) for name, bits in names))

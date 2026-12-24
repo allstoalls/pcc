@@ -17,7 +17,7 @@ from pcc.ir.managed import (
 )
 
 # Tags below zero belong to this layer.
-FUNCTION, TEXT, FLOAT, ARRAY, DELAYED, PARTIAL = -1, -2, -3, -4, -5, -6
+FUNCTION, TEXT, FLOAT, ARRAY, DELAYED, PARTIAL, WIDE = -1, -2, -3, -4, -5, -6, -7
 TAG_WORD, FIELDS_WORD, RAW_WORD = HEADER_BYTES, HEADER_BYTES + 8, HEADER_BYTES + 16
 FAILURES = {"allocation": b"pcc: out of memory\n\0"}
 # States of a delayed value, in its second raw word.

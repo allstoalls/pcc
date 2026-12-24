@@ -91,6 +91,13 @@ class Failure(Core):
 
 
 @dataclass(frozen=True, eq=False)
+class Missing(Failure):
+    """Something that is not supported. It is an error only if the program can reach it."""
+    position: object
+    code: str
+
+
+@dataclass(frozen=True, eq=False)
 class Build(Core):
     """A constructor with all its arguments, dictionaries first."""
     constructor: object

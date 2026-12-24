@@ -156,6 +156,49 @@ def test_integers_wrap_to_63_bits_and_report_overflow(tmp_path):
     check(tmp_path, "".join(f"{value}\n" for _, value in cases), *[(None, show(term)) for term, _ in cases])
 
 
+EDGES = (0, 1, -1, -10, 1 << 30, (1 << 62) - 1, 1 << 62, -(1 << 62) - 1, -(1 << 63))
+
+
+def test_wide_integers_have_64_bits(tmp_path):
+    signed = lambda value: (value + (1 << 63)) % (1 << 64) - (1 << 63)
+    natural = lambda value: value % (1 << 64)
+    wide = lambda value: p("wide_join", I(value >> 32), I(value & 0xFFFFFFFF))
+    divided = lambda left, right: abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)
+    operations = {
+        "wide_add": lambda a, b: a + b, "wide_subtract": lambda a, b: a - b, "wide_multiply": lambda a, b: a * b,
+        "wide_and": lambda a, b: a & b, "wide_or": lambda a, b: a | b, "wide_xor": lambda a, b: a ^ b,
+        "wide_quotient": divided, "wide_remainder": lambda a, b: a - b * divided(a, b),
+        "wide_quotient_unsigned": lambda a, b: natural(a) // natural(b),
+        "wide_remainder_unsigned": lambda a, b: natural(a) % natural(b),
+        "wide_equal": lambda a, b: a == b, "wide_not_equal": lambda a, b: a != b, "wide_less": lambda a, b: a < b,
+        "wide_less_equal": lambda a, b: a <= b, "wide_below": lambda a, b: natural(a) < natural(b),
+        "wide_below_equal": lambda a, b: natural(a) <= natural(b),
+    }
+    shifts = {"wide_shift_left": lambda a, k: a << k, "wide_shift_right": lambda a, k: a >> k,
+              "wide_shift_right_logical": lambda a, k: natural(a) >> k}
+    counts = {"wide_ones": lambda a: natural(a).bit_count(), "wide_leading_zeros": lambda a: 64 - natural(a).bit_length(),
+              "wide_trailing_zeros": lambda a: ((a & -a).bit_length() - 1) % 65}
+    cases = [(name, (wide(a), wide(b)), signed(int(value(a, b)))) for name, value in operations.items() for a in EDGES
+             for b in EDGES if b or "quotient" not in name and "remainder" not in name]
+    cases += [(name, (wide(a), I(k)), signed(value(a, k))) for name, value in shifts.items() for a in EDGES
+              for k in (0, 1, 31, 62, 63)]
+    cases += [(name, (wide(a),), value(a)) for name, value in counts.items() for a in EDGES]
+    # Each case computes twice, so the operands are used again after a box was read.
+    wrong = [(None, If(p("wide_equal", Let("x", p(name, *arguments), p("wide_add", V("x"), I(0))), wide(expected)), I(0),
+                       show(I(index)))) for index, (name, arguments, expected) in enumerate(cases)]
+    outcome = execute(compile_program(Program(tuple(wrong)), HOST), tmp_path, 2)
+    failed = [(cases[int(line)][0], cases[int(line)][2]) for line in outcome.output.split()]
+    assert (outcome.status, failed, outcome.errors, outcome.growth) == (0, [], "", (0, 0))
+
+
+def test_a_loop_over_wide_integers_allocates_only_for_large_ones(tmp_path):
+    loop = LetRec((("loop", L(("i", "sum"), If(
+        p("wide_equal", V("i"), I(0)), V("sum"),
+        Call(V("loop"), (p("wide_subtract", V("i"), I(1)), p("wide_add", V("sum"), V("i"))))))),),
+        Call(V("loop"), (I(1000000), I(0))))
+    check(tmp_path, "500000500000\n", (None, show(loop)))
+
+
 def test_texts_arrays_and_mutation(tmp_path):
     body = Let("a", p("new_array", I(3), Text(b"x")), Let("_", p("assign_field", V("a"), I(1), Text(b"abc")), Let(
         "_", p("copy_text", p("field_at", V("a"), I(1)), I(1), Text(b"QR"), I(0), I(2)), Let(

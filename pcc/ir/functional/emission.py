@@ -14,6 +14,7 @@ unwinder, works on every target and costs nothing in a program without it.
 from pcc.ir.compat import ir
 from pcc.ir.managed import I64, word
 
+from . import wide  # noqa: F401  Its operations join those of `primitives`.
 from .continuations import with_continuations
 from .lifting import Lifting
 from .primitives import CONDITIONS, OPERATIONS

@@ -21,7 +21,7 @@ from .types import DOUBLE, FLOAT, INT, INTEGER, same
 DICTIONARY, WORLD = "dictionary.", "world."
 SMALL = 14
 MANY = 1000
-LIMIT = 1 << 62
+LIMIT, WIDE = 1 << 62, 1 << 63
 
 
 class Real(Core):
@@ -367,7 +367,7 @@ class Simplifier:
     def on_number(self, core, env, arguments):
         return core
 
-    on_string = on_fall = on_failure = on_real = on_number
+    on_string = on_fall = on_failure = on_missing = on_real = on_number
 
     def on_literal(self, core, env, arguments):
         type_, value = prune(core.type), core.value
@@ -401,7 +401,7 @@ class Simplifier:
         if -LIMIT <= value < LIMIT:
             return Number(value)
         if wrap:
-            return Number((value + LIMIT) % (2 * LIMIT) - LIMIT)
+            return Number(_wrapped(value))
         return Apply(Named(self.basis["integerFromText"].name), (String(str(value)),))
 
     def on_evidence(self, core, env, arguments):
@@ -433,10 +433,6 @@ class Simplifier:
             return self.applied(values[0], arguments)
         if core.name == "seq":
             return self.on_sequence(Sequence(*values), {}, arguments)
-        if core.name == "same_dictionary":
-            keys = [self.closed(item) for item in values]
-            if None not in keys:
-                return Number(int(keys[0] == keys[1]))
         if len(values) == 2 and all(isinstance(item, Number) for item in values) and core.name in FOLDED:
             return Number(FOLDED[core.name](values[0].value, values[1].value))
         return self.applied(Operation(core.name, values), arguments)
@@ -573,10 +569,15 @@ class Simplifier:
         if isinstance(pattern, View):
             return View(self.simplify(pattern.function, env), self.pattern(pattern.pattern, env))
         if isinstance(pattern, Equals):
+            if isinstance(pattern.equal, Abstraction):  # It was simplified before.
+                return Equals(pattern.literal, self.simplify(pattern.equal, env))
             literal = self.simplify(pattern.literal, env)
             if isinstance(literal, Number) and (pattern.equal is None or same(pattern.literal.type, INT)
                                                 or same(pattern.literal.type, INTEGER)):
-                return Equals(literal, None)
+                if -LIMIT <= literal.value < LIMIT:
+                    return Equals(literal, None)
+                subject = self.fresh("subject")
+                return Equals(literal, Abstraction((subject,), Operation("wide_equal", (Variable(subject), literal))))
             subject = self.fresh("subject")
             test = self.simplify(pattern.equal, env, [Variable(subject), literal])
             return Equals(literal, Abstraction((subject,), test))
@@ -729,10 +730,11 @@ def single(value):
 
 
 def _wrapped(value):
-    return (value + LIMIT) % (2 * LIMIT) - LIMIT
+    return (value + WIDE) % (2 * WIDE) - WIDE
 
 
 FOLDED = {
-    "add": lambda a, b: _wrapped(a + b), "subtract": lambda a, b: _wrapped(a - b),
-    "multiply": lambda a, b: _wrapped(a * b), "equal": lambda a, b: int(a == b), "less": lambda a, b: int(a < b),
+    "wide_add": lambda a, b: _wrapped(a + b), "wide_subtract": lambda a, b: _wrapped(a - b),
+    "wide_multiply": lambda a, b: _wrapped(a * b), "wide_equal": lambda a, b: int(a == b),
+    "wide_less": lambda a, b: int(a < b),
 }

@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 
 from ..source_tree import SourceError
+from .pattern_synonyms import BUILDER, MATCHER
 from .types import Class, ConstructorInfo, DataType, Polymorphic, Synonym
 
 
@@ -34,10 +35,36 @@ class FieldName(Value):
 
 
 @dataclass(eq=False)
+class PatternName:
+    """A pattern synonym. Its functions are among the definitions of its module."""
+    name: str
+    short: str
+    arity: int
+    definitions: dict
+    fixity: tuple | None = None
+
+    @property
+    def matcher(self):
+        return self.definitions[MATCHER + self.short]
+
+    @property
+    def builder(self):
+        return self.definitions.get(BUILDER + self.short)
+
+
+@dataclass(eq=False)
 class Module:
     name: str
     values: dict = field(default_factory=dict)  # What it exports.
     types: dict = field(default_factory=dict)
+    bundles: dict = field(default_factory=dict)  # The pattern synonyms that it exports with a type.
+
+
+class Later:
+    """A type that is loaded when a program first mentions it."""
+
+    def __init__(self, load):
+        self.load = load
 
 
 class Scope:
@@ -82,6 +109,8 @@ class Scope:
         if found is None:
             raise SourceError(node.position, f"{what} not in scope: {name}")
         if isinstance(found, list):
+            if isinstance(found[0], Later) or isinstance(found[-1], Later):
+                found[:] = dict.fromkeys(item.load() if isinstance(item, Later) else item for item in found)
             if len(found) > 1:
                 raise SourceError(node.position, f"{name} is ambiguous: " + ", ".join(item.name for item in found))
             return found[0]
@@ -101,7 +130,7 @@ def _is_upper(name):
 
 def members(item, module):
     """The constructors, fields or methods that come with a type or class, by their short names."""
-    found = {}
+    found = dict(module.bundles.get(item, ()))
     for name, value in module.values.items():
         if isinstance(item, Class):
             if isinstance(value, Value) and value.klass is item:
@@ -119,6 +148,13 @@ def selected(module, names, position, strict):
     values, types = {}, {}
     for node in names:
         name, known = node.value, False
+        space = next((part.value for part in node.children if part.kind == "namespace"), None)
+        if space == "pattern":
+            if isinstance(module.values.get(name), (PatternName, ConstructorName)):
+                values[name] = module.values[name]
+            elif strict:
+                raise SourceError(node.position, f"the module {module.name} does not export the pattern {name}")
+            continue
         if name in module.types and _is_upper(name):
             item = types[name] = module.types[name]
             known = True
@@ -126,9 +162,13 @@ def selected(module, names, position, strict):
                 if part.kind != "members":
                     continue
                 own = members(item, module)
+                families = {short: found for short, found in module.types.items() if found in getattr(item, "families", ())}
                 for member in part.children:
                     if member.kind == "all":
                         values.update(own)
+                        types.update(families)
+                    elif member.value in families:
+                        types[member.value] = families[member.value]
                     elif member.value in own:
                         values[member.value] = own[member.value]
                     elif strict:
@@ -186,7 +226,9 @@ def export(module, scope, own, exports, aliases):
             continue
         name = node.value
         short = name.rsplit(".", 1)[-1] if name[0].isupper() and name[-1] != "." else name
-        if _is_upper(short) and not short.startswith(":") or any(part.kind == "members" for part in node.children):
+        if any(part.kind == "namespace" and part.value == "pattern" for part in node.children):
+            module.values[short] = scope.value(name, node)
+        elif _is_upper(short) and not short.startswith(":") or any(part.kind == "members" for part in node.children):
             item = module.types[short] = scope.type(name, node)
             own_members = {key.rsplit(".", 1)[-1] if key[0].isupper() and "." in key else key: value
                            for key, value in members(item, everything).items()}
@@ -194,8 +236,17 @@ def export(module, scope, own, exports, aliases):
                 for member in part.children if part.kind == "members" else ():
                     if member.kind == "all":
                         module.values.update(own_members)
-                    else:
-                        module.values[member.value] = own_members.get(member.value) or scope.value(member.value, member)
+                        module.types.update({key.rsplit(".", 1)[-1]: found for key, found in everything.types.items()
+                                             if found in getattr(item, "families", ())})
+                        continue
+                    if scope.find("types", member.value) and scope.type(member.value, member) in getattr(
+                            item, "families", ()):
+                        module.types[member.value] = scope.type(member.value, member)
+                        continue
+                    value = own_members.get(member.value) or scope.value(member.value, member)
+                    module.values[member.value] = value
+                    if isinstance(value, PatternName):
+                        module.bundles.setdefault(item, {})[member.value] = value
         else:
             module.values[short] = scope.value(name, node)
 
