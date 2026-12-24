@@ -16,7 +16,7 @@ from tests.python.owned_regression_support import (
     explicit_owned_runtime,
     select_program_ir,
 )
-from py_class_sources import joined_source_path
+from tests.python.py_class_sources import joined_source_path
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
 
