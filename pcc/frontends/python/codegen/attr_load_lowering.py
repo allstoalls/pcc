@@ -1053,9 +1053,6 @@ class AttrLoadLoweringMixin:
         native_module_type_name = self._maybe_emit_native_module_type_name(expr)
         if native_module_type_name is not None:
             return native_module_type_name
-        pathlib_suffix_attr = self._emit_native_pathlib_suffix_attr(expr)
-        if pathlib_suffix_attr is not None:
-            return pathlib_suffix_attr
         if self._native_builtin_value_kind_for_expr(expr.obj) == "os.path":
             # Target OS path constants. These are
             # plain literals — emitting them natively keeps ``os.path.<const>``

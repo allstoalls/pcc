@@ -546,7 +546,7 @@ def test_production_archive_plan_uses_python_external_resource_owner():
     assert "freestanding_gc_external_resource" in freestanding_line
 
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,

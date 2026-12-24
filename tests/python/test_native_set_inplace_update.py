@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -138,7 +139,7 @@ _PROGRAM = textwrap.dedent(
 def test_inplace_update_runtime_matches_cpython(tmp_path):
     got = _run_native(tmp_path, _PROGRAM, "set_inplace_update")
     ref = subprocess.run(
-        ["python3", "-c", _PROGRAM],
+        [sys.executable, "-c", _PROGRAM],
         check=True,
         capture_output=True,
         text=True,

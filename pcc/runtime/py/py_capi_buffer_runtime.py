@@ -358,14 +358,19 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     lease_owner = pcc_gc_resolve_borrowed_root_slot_unlocked(roots, _GET_LEAF)
     # Sample once, at registration, never across the metadata allocation.
     # A bytearray's pointer and length are one pair under its payload lock.
-    py_bytearray_payload_lock(lease_owner)
-    buf = py_bytes_data_ptr(lease_owner)
-    length: int = load_i64(lease_owner, 16)
-    if load_i32(lease_owner, 8) == PY_TYPE_BYTEARRAY:
-        count: int = load_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
-        store_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count + 1)
-    py_bytearray_payload_unlock(lease_owner)
-    readonly: int = 1 if load_i32(lease_owner, 8) == PY_TYPE_BYTES else 0
+    # Another owner holds memory that only its view describes.
+    leaf_type: int = load_i32(lease_owner, 8)
+    buf = null()
+    length: int = 0
+    if leaf_type == PY_TYPE_BYTES or leaf_type == PY_TYPE_BYTEARRAY:
+        py_bytearray_payload_lock(lease_owner)
+        buf = py_bytes_data_ptr(lease_owner)
+        length = load_i64(lease_owner, 16)
+        if leaf_type == PY_TYPE_BYTEARRAY:
+            count: int = load_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+            store_i64(lease_owner, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, count + 1)
+        py_bytearray_payload_unlock(lease_owner)
+    readonly: int = 1 if leaf_type == PY_TYPE_BYTES else 0
     store_i64(meta, 0, length)  # shape
     store_i64(meta, 8, 1)  # strides
     store_ptr(meta, 16, lease_owner)

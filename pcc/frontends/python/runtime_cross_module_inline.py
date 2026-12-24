@@ -32,7 +32,7 @@ MAX_INSTRUCTIONS = 64
 # (owned_runtime_build defers the module's own outlining to it).
 IMPORT_PASSES = (
     "inline-defined-wide,instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,"
-    "outline-slow-paths,dce"
+    "outline-slow-paths,share-tls-address,dce"
 )
 
 _DEFINE_RE = re.compile(

@@ -268,6 +268,19 @@ def test_selection_matches_the_archive_reader():
         assert [members[position] for position in index.select(defined, pending)] == expected
 
 
+def test_many_names_are_found_like_one():
+    names = [f"_n{position * 7919 % 1009}" for position in range(300)] + ["_é", "_n1_tail", "_n"]
+    encoded = [name.encode() + b"\0" for name in names]
+    starts = [sum(map(len, encoded[:position])) for position in range(len(encoded))]
+    table = prelink._NameIndex(b"".join(encoded), prelink._name_rows(encoded, starts, list(range(len(names)))))
+    wanted = names[::3] + ["_", "_n1", "_missing", "_é", "zz", "_n1_tai"]
+    expected = [names.index(name) if name in names else -1 for name in wanted]
+    assert [table.find(name) for name in wanted] == expected
+    assert table.find_all(wanted) == expected
+    assert table.find_all(wanted[-3:]) == expected[-3:]  # too few to read the table
+    assert table.find_all([]) == []
+
+
 def test_damaged_blobs_are_recognised(archive):
     blob = prelink.encode_prelinked_runtime(read_archive(archive))
     for damaged in (b"", blob[:40], blob[:-1], b"x" + blob[1:], blob + b"\0"):

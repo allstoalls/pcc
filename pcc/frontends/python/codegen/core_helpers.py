@@ -5,6 +5,7 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 
+from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
@@ -24,7 +25,8 @@ def recursion_counted_names(module):
 
     A library module that stands for C code of CPython, such as the parser,
     must not use up the program's recursion limit with its helper functions.
-    It names one function of every cycle of its calls; only those count.
+    It names one function of every cycle of its calls; only those count. Like
+    C code, its functions are in no traceback and have no frame.
     """
     for statement in module.body:
         if isinstance(statement, Assign) and isinstance(statement.value, TupleExpr):
@@ -251,8 +253,8 @@ class CoreHelperMixin:
         ``captured`` is its variables from around it, if the caller knows
         better than function_captures. A module body
         (``module_frame``) links its record without counting toward the
-        recursion limit, so its entry cannot fail; so does a function that
-        the module's ``__pcc_recursion_counts__`` leaves out.
+        recursion limit, so its entry cannot fail. A function that stands for
+        C code links no record, and counts only if its module lists it.
         """
         if (
             self._freestanding_module or self._runtime_port_module
@@ -262,22 +264,28 @@ class CoreHelperMixin:
         for block in fn.blocks:
             if not block.is_terminated:
                 return
-        if fn.frame_record is None:
+        has_frame = module_frame or not self._stands_for_c_code()
+        if not has_frame and not self._counts_toward_recursion(qualname):
+            return
+        if has_frame and fn.frame_record is None:
             fn.open_frame_record()
         original_entry = fn.blocks[0]
         guard = fn.append_basic_block(name=self._fresh("activation.entry"))
         fn.blocks.insert(0, fn.blocks.pop())
         builder = ir.IRBuilder(guard)
-        record_storage = builder.define_frame_record(ir.ArrayType(_I64, 3))
-        record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
-        fd = None if module_frame else self.current_func_def
-        if fd is not None:
-            if not qualname:
-                qualname = self._hoisted_qualnames.get(fd.name) or source_name(fd)
-            if captured is None:
-                captured = function_captures(self, fd)
-        descriptor = code_descriptor_pointer(self, fd, qualname, captured)
-        if module_frame or not self._counts_toward_recursion(qualname):
+        record = ir.Constant(_CSTR, None)
+        descriptor = ir.Constant(_CSTR, None)
+        if has_frame:
+            record_storage = builder.define_frame_record(ir.ArrayType(_I64, 3))
+            record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
+            fd = None if module_frame else self.current_func_def
+            if fd is not None:
+                if not qualname:
+                    qualname = self._hoisted_qualnames.get(fd.name) or source_name(fd)
+                if captured is None:
+                    captured = function_captures(self, fd)
+            descriptor = code_descriptor_pointer(self, fd, qualname, captured)
+        if module_frame:
             builder.call(self.runtime["py_frame_push"], [record, descriptor])
             builder.branch(original_entry)
             entered = None
@@ -309,20 +317,30 @@ class CoreHelperMixin:
                 else:
                     builder.call(self.runtime["py_recursion_leave"], [record, entered])
 
+    def _stands_for_c_code(self) -> bool:
+        """Whether the function being lowered is written in C in CPython: one
+        of a module with ``__pcc_recursion_counts__`` or a builtin's wrapper."""
+        if self._recursion_counted_names is not None:
+            return True
+        fd = self.current_func_def
+        return fd is not None and fd.name.startswith(BUILTIN_HELPER_PREFIX)
+
     def _counts_toward_recursion(self, qualname) -> bool:
+        """Whether a function that stands for C code counts."""
         names = self._recursion_counted_names
         if names is None:
-            return True
+            return False
         fd = self.current_func_def
         if not qualname:
             qualname = self._hoisted_qualnames.get(fd.name) or fd.name
         return qualname.rsplit(".", 1)[-1] in names
 
-    def _open_python_activation(self, fn) -> None:
+    def _open_python_activation(self, fn, module_frame=False) -> None:
         """Let the body of ``fn``, about to be lowered, record its lines in
         the frame record _instrument_python_activation links."""
         if not (self._freestanding_module or self._runtime_port_module):
-            fn.open_frame_record()
+            if module_frame or not self._stands_for_c_code():
+                fn.open_frame_record()
 
     def _alloca_in_entry(
         self,

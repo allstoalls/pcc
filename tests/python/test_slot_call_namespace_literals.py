@@ -106,7 +106,7 @@ def test_namespace_literals_native_five_gc(program, python_program_compiler, req
 def test_repo_root_uses_real_pathlib_export_context(tmp_path):
     from pathlib import Path
     from pcc.frontends.python.pipeline_context import build_closed_world_context
-    provider = Path(__file__).resolve().parents[2]/'pcc/stdlib/pathlib.py'
+    provider = Path(__file__).resolve().parents[2]/'pcc/stdlib/pathlib/__init__.py'
     entry = tmp_path/'repo_root.py'
     entry.write_text('from pathlib import Path\ndef _repo_root() -> Path:\n'
                      '    return Path(__file__).resolve().parents[2]\n')

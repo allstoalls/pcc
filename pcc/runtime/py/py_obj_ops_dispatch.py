@@ -6066,9 +6066,9 @@ def _type_special_kind(name) -> int:
     object, 2 as the type has it, 0 for any other name."""
     if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:  # "__"
         return 0
-    if _names_contain(cstr(" __add__ __and__ __bool__ __call__ __contains__ __delattr__ __delitem__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __next__ __or__ __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ __setattr__ __setitem__ __sizeof__ __str__ __sub__ __xor__ "), name) != 0:
+    if _names_contain(cstr(" __add__ __and__ __bool__ __call__ __contains__ __delattr__ __delitem__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ __hash__ __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __next__ __or__ __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ __setattr__ __setitem__ __sizeof__ __str__ __sub__ __xor__ "), name) != 0:
         return 1
-    if _names_contain(cstr(" __class_getitem__ __doc__ __hash__ __init_subclass__ __subclasshook__ "), name) != 0:
+    if _names_contain(cstr(" __class_getitem__ __doc__ __init_subclass__ __subclasshook__ "), name) != 0:
         return 2
     return 0
 
@@ -6115,7 +6115,6 @@ def _builtin_type_special(o, name):
         or kind == 2
         or is_tagged_int(found) != 0
         or load_i32(found, 8) != PY_TYPE_FUNC
-        or strcmp(name, cstr("__hash__")) == 0
     ):
         return found
     bound = py_instance_bind_method(found, o, null())
@@ -7771,27 +7770,28 @@ def _raise_not_callable(callable, tag: int):
     return py_raise_named_error(3, cstr("'"), callable, cstr("' object is not callable"))
 
 
-def _instance_is_of_class(obj, cls) -> int:
-    """1 when ``obj`` is an instance whose class is exactly ``cls``."""
+def _constructed_class(obj, cls):
+    """BORROWED class of ``obj``, made by ``cls.__new__``, when that is ``cls``
+    or a class derived from it; else NULL. Its ``__init__`` runs on ``obj``."""
     if ptr_is_null(obj) != 0 or ptr_is_null(cls) != 0:
-        return 0
+        return null()
     if is_tagged_int(obj) != 0:
-        return 0
+        return null()
+    owner = null()
     if load_i32(obj, 8) == PY_TYPE_CLASS:
         # A metaclass's __new__ made a class: it is an instance of its
         # metaclass, so the metaclass's __init__ runs on it.
-        metaclass = py_class_metaclass(obj)
-        if ptr_is_null(metaclass) != 0:
-            return 0
-        made: int = ptr_eq(metaclass, cls)
-        py_decref(metaclass)
-        return made
-    if _is_instance_tag(load_i32(obj, 8)) == 0:
-        return 0
-    owner = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
-    if ptr_eq(owner, cls) != 0:
-        return 1
-    return 0
+        owner = py_class_metaclass(obj)
+        if ptr_is_null(owner) != 0:
+            return null()
+        py_decref(owner)  # the class keeps it
+    elif _is_instance_tag(load_i32(obj, 8)) != 0:
+        owner = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+    else:
+        return null()
+    if ptr_eq(owner, cls) != 0 or _obj_issubclass(owner, cls, 0) != 0:
+        return owner
+    return null()
 
 
 def _builtin_exception_class_tag(cls) -> int:
@@ -8633,6 +8633,31 @@ def py_builtin_type_construct(tag: int, args, kwargs):
     return _descriptor_type_call(args, kwargs, tag)
 
 
+@c_abi_export("py_builtin_type_call_one")
+def py_builtin_type_call_one(cls, value, handled):
+    """``cls(value)`` for the builtin int, str, float or bool: a NEW value,
+    or NULL with an error set. Stores 1 in ``handled``, or 0 and returns
+    NULL when ``cls`` is another class. The caller owns ``value``.
+    """
+    store_i64(handled, 0, 1)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_int")) != 0:
+        return py_obj_as_int_object(value, 10)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_str")) != 0:
+        return py_obj_str(value)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_float")) != 0:
+        number: float = py_float_value_of(value)
+        if py_err_occurred() != 0:
+            return null()
+        return py_float_from_f64(number)
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_bool")) != 0:
+        truth: int = py_obj_truthy(value)
+        if py_err_occurred() != 0:
+            return null()
+        return py_bool_from_bit(truth)
+    store_i64(handled, 0, 0)
+    return null()
+
+
 def _metaclass_type_new(metatype, args, kwargs):
     """``type.__new__(metatype, name, bases, namespace, **kwargs)`` for a
     call of a metaclass: the new class records ``metatype`` as its metaclass."""
@@ -8955,13 +8980,14 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         inst = _class_call_new(callable, args, kwargs)
         if ptr_is_null(inst) != 0:
             return null()
-        if _instance_is_of_class(inst, callable) == 0:
+        made_class = _constructed_class(inst, callable)
+        if ptr_is_null(made_class) != 0:
             # ``__new__`` returned something else; CPython skips ``__init__``
             # and hands that object back untouched.
             return inst
-        init_method = py_class_lookup(callable, cstr("__init__"))
+        init_method = py_class_lookup(made_class, cstr("__init__"))
         if (ptr_is_null(init_method) != 0
-                and (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
+                and (load_i32(made_class, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
             # A search that ends at dict finds no __init__: dict's own fills
             # the new instance's items.
             if _dict_subclass_default_init(inst, args, kwargs) != 0:
@@ -9006,8 +9032,8 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                         py_decref(inst)
                         return null()
                     py_decref(out)
-        elif (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
-            return _exception_base_init(inst, callable, args, kwargs)
+        elif (load_i32(made_class, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
+            return _exception_base_init(inst, made_class, args, kwargs)
         return inst
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
         checked_result = py_func_call_kwargs(callable, args, kwargs)

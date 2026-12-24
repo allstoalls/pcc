@@ -135,6 +135,7 @@ from pcc.unsafe import (
     strlen,
 )
 
+py_class_special_thread_exit = extern("py_class_special_thread_exit", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -5441,6 +5442,18 @@ def py_instance_get_field(inst, idx: int):
 define_thread_local_ptr_null("py_field_site_table")
 _FIELD_SITE_ENTRIES = 16384
 _FIELD_SITE_ENTRY_SIZE = 24
+
+
+@c_abi_export("py_class_thread_exit")
+def py_class_thread_exit() -> None:
+    """Free the attribute tables of a thread that ends."""
+    free(global_load_ptr("py_attr_resolution_table"))
+    global_store_ptr("py_attr_resolution_table", null())
+    free(global_load_ptr("py_attr_no_getattribute_table"))
+    global_store_ptr("py_attr_no_getattribute_table", null())
+    free(global_load_ptr("py_field_site_table"))
+    global_store_ptr("py_field_site_table", null())
+    py_class_special_thread_exit()
 
 
 def _field_site_slot(table, cls, name):

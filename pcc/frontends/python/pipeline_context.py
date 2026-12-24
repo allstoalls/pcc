@@ -92,7 +92,8 @@ def build_closed_world_context(
     ``global_writes_out``, when given, receives ``writes`` and
     ``assignable`` (see ``_closed_world_publish_assigned_globals``)
     and ``definitions`` (see ``replaced_definitions``) for a caller that
-    joins them with other modules' exports. Such a caller also passes the
+    joins them with other modules' exports, and as ``star_sources`` the
+    modules whose sources the star imports read. Such a caller also passes the
     source path of every module of the program as ``program_sources`` and
     the definitions that other modules assign as ``replaced_names``.
     """
@@ -176,7 +177,7 @@ def build_closed_world_context(
     from pcc.frontends.python.py_lift import lift_module as _lift_module
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
-    from pcc.frontends.python.star_import_names import StarImportNames
+    from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
 
     _profile_end(profile, "build_closed_world_context_import_py_lift", import_t)
     source_paths = {}
@@ -246,6 +247,9 @@ def build_closed_world_context(
         full_lift = lift_index_set is None or module_index in lift_index_set or needs_bodies
         star_names = star_imports.names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
         outside = outside_names.get(mod_name, ())
+        if star_names and converts_constants(raw_mod):
+            constants = star_imports.assigned_names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
+            outside = sorted(constants.union(outside))
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -1350,6 +1354,7 @@ def build_closed_world_context(
         global_writes_out["writes"] = list(module_attribute_writes)
         global_writes_out["assignable"] = assignable_globals
         global_writes_out["definitions"] = module_definitions
+        global_writes_out["star_sources"] = sorted(star_imports.bound)
     elif replaced_names is None:
         replaced = replaced_definitions(module_attribute_writes, module_definitions)
         if replaced:

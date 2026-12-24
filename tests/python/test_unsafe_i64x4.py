@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from pcc1_gate import find_current_pcc1, skip_or_fail_no_current_pcc1
 from pcc.backend.self_backend_dispatch import emit_self_asm
 from pcc.frontends.python.pipeline import compile_python

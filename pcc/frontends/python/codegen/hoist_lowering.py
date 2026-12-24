@@ -363,9 +363,10 @@ def _hoist_inner_prefix(st, qual_prefix):
     return qual_prefix + _source_name(st) + ".<locals>."
 
 
-def _hoist_global_class_binding(st, hoist_name):
-    """Bind the module's name of a class that a function declares global: its
-    statement makes a local class called ``hoist_name``."""
+def _hoist_class_binding(st, hoist_name):
+    """Bind the name of a class whose statement makes one called
+    ``hoist_name``: the module's name after ``global``, or a local that other
+    statements bind too."""
     return _Assign(
         span=st.span, targets=(_Name(span=st.span, ty=_DYN, ident=st.name),),
         value=_Name(span=st.span, ty=_DYN, ident=hoist_name),
@@ -1714,16 +1715,21 @@ class _HoistLoweringPass:
                     hoisted_qualnames[hoist_name] = class_qualname
                     if binds_global:
                         static_local_classes.add((id(call_scope_body), hoist_name))
-                        new_stmts.append(_hoist_global_class_binding(st, hoist_name))
+                        new_stmts.append(_hoist_class_binding(st, hoist_name))
                     elif function_binds_cell(st):
                         # Its methods read the class's own name, so the
                         # name is a cell: the statement stores into it.
                         local_class_name_cells[hoist_name] = st.name
-                    else:
+                    elif _hoist_class_binding_is_static(call_scope_body, st.name):
                         if hoist_name != st.name:
                             rename_map[st.name] = hoist_name
-                        if _hoist_class_binding_is_static(call_scope_body, st.name):
-                            static_local_classes.add((id(call_scope_body), hoist_name))
+                        static_local_classes.add((id(call_scope_body), hoist_name))
+                    elif hoist_name != st.name:
+                        # Another statement binds the name too, such as the
+                        # class of the other branch: a read of the name takes
+                        # whichever ran last.
+                        rename_map.pop(st.name, None)
+                        new_stmts.append(_hoist_class_binding(st, hoist_name))
                     continue
                 if synthesized_lambda_func or isinstance(st, _FuncDef):
                     # Closure conversion threads ``self`` through as

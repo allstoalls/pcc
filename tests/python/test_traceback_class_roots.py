@@ -50,7 +50,7 @@ class Model:
             pcc_mutex_lock=self.lock, pcc_mutex_unlock=self.unlock,
             _tb_cache_mutex=lambda: 99,
             py_runtime_error_if_unset_abi=self.set_error,
-            py_class_new=self.construct, atomic_rmw_i32=self.atomic,
+            py_class_new_builtin=self.construct, atomic_rmw_i32=self.atomic,
             pcc_gc_note_slot_write_barrier=lambda owner, slot, value: self.check(value),
             py_cleanup_one_root_preserving_exception=self.clear,
             pcc_gc_foreign_lease_acquire=self.acquire,
@@ -357,7 +357,7 @@ def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch)
     assert '@pcc_thread_safepoint(' not in ir.replace('declare external void @pcc_thread_safepoint()', '')
     cache = body('user_py_exc_traceback__tb_cache_class')
     assert '@pcc_gc_scheduler_root_register_handle(' in cache
-    allocation = re.search(r'(%[\w.]+) = call ptr[^\n]*@py_class_new\([^\n]*\)\n([^\n]+)', cache)
+    allocation = re.search(r'(%[\w.]+) = call ptr[^\n]*@py_class_new_builtin\([^\n]*\)\n([^\n]+)', cache)
     assert allocation and 'store ptr ' + allocation.group(1) in allocation.group(2)
     constructor = body('user_py_exc_traceback__tb_new_instance')
     # The class stays owned by its registered slot: the one collector takes

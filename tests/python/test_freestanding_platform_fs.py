@@ -181,31 +181,14 @@ def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
         assert set(undefined.stdout.split()) - {"U"} == {
-            # path queries
             "_access",
             "_getcwd",
-            "_getpid",
-            "_mkdir",
             "_readlink",
             "_stat",
-            # mkstemp-style exclusive files and directory-tree removal
-            "_chmod",
-            "_openat",
-            "_opendir",
-            "_readdir",
-            "_closedir",
-            "_unlinkat",
-            "___error",
-            "_malloc",
-            "_free",
         }
     else:
         assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
-        assert set(undefined.stdout.split()) - {"U"} == {
-            "getcwd", "malloc", "free",
-            "pcc_linux_directory_open", "pcc_linux_directory_next",
-            "pcc_linux_directory_error", "pcc_linux_directory_close",
-        }
+        assert set(undefined.stdout.split()) - {"U"} == {"getcwd"}
     _run_platform_harness(tmp_path, "platform_fs_llvm", obj)
 
 
@@ -236,15 +219,15 @@ def test_linux_platform_fs_lowers_to_raw_syscalls(tmp_path):
     # getcwd is a named C entry that the owned Linux leaf defines.
     linux_leaf = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_linux_libc.py"
     assert '@c_abi_typed_export("getcwd", "ptr", ("ptr", "u64"))' in linux_leaf.read_text(encoding="utf-8")
-    assert ir_text.count("syscall") >= 6
+    assert ir_text.count("syscall") >= 4
     asm = emit_self_asm(ir_text, target)
-    assert asm.count("syscall") >= 6
+    assert asm.count("syscall") >= 4
 
 
 def test_runtime_archive_plan_selects_platform_fs_object():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
@@ -335,5 +318,5 @@ def test_complete_platform_module_owns_new_export(tmp_path, target):
     output=tmp_path/'platform.ll'
     compile_python(str(source),str(output),emit_llvm_only=True,python_library=True,target_triple=target)
     text=output.read_text();verify_ir_text(text)
-    assert re.search(r'define[^\n]*i64 @pcc_platform_mkstemp_suffix\(ptr ',text)
+    assert re.search(r'define[^\n]* @pcc_platform_realpath\(ptr ',text)
     assert not re.search(r'\bcall[^\n]*@py_cpy_',text)

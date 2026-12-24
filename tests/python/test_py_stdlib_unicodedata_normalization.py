@@ -14,7 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from pcc.stdlib import unicodedata as port
+import pcc.stdlib._unicodedata_properties as _properties
+
+# The port imports it by the name that only programs compiled by pcc know.
+sys.modules.setdefault("_unicodedata_properties", _properties)
+
+from pcc.stdlib import unicodedata as port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMS = ("NFC", "NFD", "NFKC", "NFKD")

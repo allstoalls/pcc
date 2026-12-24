@@ -1041,31 +1041,6 @@ def test_native_codegen_checkpoint_persists_sidecars_and_singleton_manifests(
     } == original_state
 
 
-def test_native_preload_respects_explicit_frontend_width(monkeypatch, tmp_path):
-    from pcc.frontends.python import type_infer
-
-    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "2")
-    monkeypatch.setenv("PCC_PRELOAD_DELTA_JOBS", "6")
-    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
-    monkeypatch.setattr(
-        pipeline, "_python_frontend_worker_command_prefix", lambda: ["pcc1"]
-    )
-    monkeypatch.setattr(pipeline, "_is_native_worker_executable", lambda _: True)
-    monkeypatch.setattr(
-        type_infer,
-        "build_unique_external_class_preload_index",
-        lambda exports, root_deltas: root_deltas(
-            tuple(str(index) for index in range(20)), {}
-        ),
-    )
-    monkeypatch.setattr(
-        pipeline,
-        "_preload_deltas_in_workers",
-        lambda exports, roots, prefix, jobs, work_dir: jobs,
-    )
-    assert pipeline._build_unique_external_class_preload_index({}, str(tmp_path)) == 2
-
-
 def test_parallel_frontend_reads_worker_ir_into_ordered_text_results(tmp_path):
     manifests = []
     reads = []

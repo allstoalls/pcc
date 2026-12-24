@@ -137,7 +137,8 @@ tcsendbreak_c = extern("tcsendbreak", (c_int32, c_int32), c_int32)
 tcdrain_c = extern("tcdrain", (c_int32,), c_int32)
 tcflush_c = extern("tcflush", (c_int32, c_int32), c_int32)
 tcflow_c = extern("tcflow", (c_int32, c_int32), c_int32)
-sigprocmask_c = extern("sigprocmask", (c_int32, c_ptr, c_ptr), c_int32)
+# sigprocmask changes the mask of every thread there.
+pthread_sigmask_c = extern("pthread_sigmask", (c_int32, c_ptr, c_ptr), c_int32)
 sigpending_c = extern("sigpending", (c_ptr,), c_int32)
 sigsuspend_c = extern("sigsuspend", (c_ptr,), c_int32)
 sigwait_c = extern("sigwait", (c_ptr, c_ptr), c_int32)
@@ -170,6 +171,13 @@ getaddrinfo_c = extern("getaddrinfo", (c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
 getnameinfo_c = extern("getnameinfo", (c_ptr, c_uint32, c_ptr, c_uint32, c_ptr, c_uint32, c_int32), c_int32)
 gethostbyname_c = extern("gethostbyname", (c_ptr,), c_ptr)
 gethostbyaddr_c = extern("gethostbyaddr", (c_ptr, c_uint32, c_int32), c_ptr)
+sigaltstack_c = extern("sigaltstack", (c_ptr, c_ptr), c_int32)
+pthread_self_c = extern("pthread_self", (), c_int64)
+pthread_kill_c = extern("pthread_kill", (c_int64, c_int32), c_int32)
+mmap_c = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
+munmap_c = extern("munmap", (c_int64, c_int64), c_int32)
+msync_c = extern("msync", (c_int64, c_int64, c_int32), c_int32)
+madvise_c = extern("madvise", (c_int64, c_int64, c_int32), c_int32)
 
 
 @c_abi_export("pcc_darwin_posix_result")
@@ -201,6 +209,10 @@ def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i
         result = close_c(a)
     elif number == 8:
         result = lseek_c(a, b, c)
+    elif number == 9:
+        result = mmap_c(a, b, c, d, e, f)
+    elif number == 11:
+        result = munmap_c(a, b)
     elif number == 16:
         result = ioctl_c(a, b, c)
     elif number == 17:
@@ -215,6 +227,10 @@ def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i
         result = pipe_c(int_to_ptr(a))
     elif number == 24:
         result = sched_yield_c()
+    elif number == 26:
+        result = msync_c(a, b, c)
+    elif number == 28:
+        result = madvise_c(a, b, c)
     elif number == 32:
         result = dup_c(a)
     elif number == 33:
@@ -253,7 +269,7 @@ def _process_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
     if number == 13:
         result = sigaction_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 14:
-        result = sigprocmask_c(a, int_to_ptr(b), int_to_ptr(c))
+        return -pthread_sigmask_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 34:
         result = pause_c()
     elif number == 36:
@@ -580,6 +596,36 @@ def _signal_default(number: i64) -> i64:
     store_i64(action, 8, 0)
     result: i64 = sigaction_c(number, action, int_to_ptr(0))
     return _result(result)
+
+
+@c_abi_export("pcc_system_thread_identity")
+def pcc_system_thread_identity() -> i64:
+    """The calling thread, for pcc_system_thread_signal."""
+    return pthread_self_c()
+
+
+@c_abi_export("pcc_system_thread_signal")
+def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
+    """0 or a negative errno. The thread must not have ended."""
+    result: i64 = pthread_kill_c(thread, number)
+    return 0 - result
+
+
+@c_abi_export("pcc_system_alternate_stack")
+def pcc_system_alternate_stack(address: i64, size: i64) -> i64:
+    """Handlers installed for it run on this memory in the calling thread."""
+    stack = stack_alloc(24)
+    store_i64(stack, 0, address)
+    store_i64(stack, 8, size)
+    store_i64(stack, 16, 0)
+    result: i64 = sigaltstack_c(stack, int_to_ptr(0))
+    return _result(result)
+
+
+@c_abi_export("pcc_system_action_flags")
+def pcc_system_action_flags(action, restart: i64) -> None:
+    """SA_ONSTACK with SA_RESTART, or with SA_NODEFER."""
+    store_i32(action, 12, 3 if restart != 0 else 17)
 
 
 @c_abi_export("pcc_darwin_posix_close_others")

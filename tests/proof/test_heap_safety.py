@@ -10,7 +10,7 @@ import pytest
 from pcc.proof import collection, heap_safety
 from pcc.proof.collection import Ref, Scan, Seed
 from pcc.proof.heap_safety import (
-    Acquire, Allocate, Collect, Dispose, Hold, Link, Release, Root, Unhold, Unlink, Unroot,
+    Acquire, Allocate, Collect, Dispose, Give, Hold, Link, Release, Root, Take, Unhold, Unlink, Unroot,
     empty_heap, perform,
 )
 from pcc.proof.prelude import Cons, Nil
@@ -170,11 +170,11 @@ def allowed_moves(heap, size):
     for x in live:
         moves += [Acquire(x), Root(x), Unroot(x), Link(x, live[0]), Link(live[-1], x)]
         if heap.owners(x):
-            moves += [Release(x)] * 3
+            moves += [Release(x)] * 3 + [Give(live[0], x)]
         moves.append(Unhold(x) if heap.held(x) else Hold(x))
         if heap.counts(x) == 0 and not heap.rooted(x):
             moves.append(Dispose(x))
-    return moves + [Unlink(e.source, e.target) for e in from_list(heap.edges)]
+    return moves + [move(e.source, e.target) for e in from_list(heap.edges) for move in (Unlink, Take)]
 
 
 def test_random_interleavings_agree_with_a_search():

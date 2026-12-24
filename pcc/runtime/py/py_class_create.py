@@ -156,6 +156,7 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+pcc_gc_free_dead_instance = extern("pcc_gc_free_dead_instance", (c_ptr,), c_int64)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
@@ -502,7 +503,7 @@ def py_instance_dealloc(o) -> None:
                 o,
                 ptr_add(fields_base, i * C_POINTER_SIZE),
             )
-            if ptr_is_null(v) == 0:
+            if ptr_is_null(v) == 0 and is_tagged_int(v) == 0:
                 # Null the slot before decref so a finalizer that re-enters
                 # py_instance_dealloc (its __del__ arg-tuple holds self and
                 # drops self back to 0 on free) reads NULL and does not
@@ -513,11 +514,14 @@ def py_instance_dealloc(o) -> None:
         # Detach before deferred decref/finalizers, including slots-only
         # protocol backing stores. The store owner resolves forwarding and
         # preserves the NULL-before-reentrant-cleanup invariant.
-        pcc_gc_store_ptr(o, _instance_reserved_owner_slot(o, cls), null())
+        # Most instances never had a dict: nothing is stored there.
+        owner_slot = _instance_reserved_owner_slot(o, cls)
+        if ptr_is_null(load_ptr(owner_slot, 0)) == 0:
+            pcc_gc_store_ptr(o, owner_slot, null())
         payload_slot = _instance_builtin_payload_slot(o, cls)
-        if ptr_is_null(payload_slot) == 0:
+        if ptr_is_null(payload_slot) == 0 and ptr_is_null(load_ptr(payload_slot, 0)) == 0:
             payload = pcc_gc_load_ptr(o, payload_slot)
-            if (ptr_is_null(payload) == 0 and is_tagged_int(payload) == 0
+            if (is_tagged_int(payload) == 0
                     and load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_WEAKREF):
                 py_weakref_disown(payload)
             pcc_gc_store_ptr(o, payload_slot, null())
@@ -527,7 +531,8 @@ def py_instance_dealloc(o) -> None:
         store_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET, null())
         if ptr_is_null(owner_class) == 0:
             py_decref(owner_class)
-    delayed_zpage_note: int = 0
+    if pcc_gc_free_dead_instance(o) != 0:
+        return
     pcc_gc_note_object_freeing(o)
     py_gc_untrack(o)
     pcc_gc_free_object_memory(o)
@@ -3133,6 +3138,12 @@ def py_obj_call_loaded_method_owned_roots(method_slot, receiver_slot, sources, c
     return i64(status)
 
 
+def _is_function(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC else 0
+
+
 @c_abi_export("py_obj_call_vector_borrowed_roots")
 def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, count: i64, result_slot, loaded_method: i64) -> i64:
     """Non-consuming invocation using private activation roots.
@@ -3187,6 +3198,17 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
                                             current_receiver, load_ptr(args, 0))
                 store_ptr(result_slot, 0, result)
                 if ptr_is_null(result) == 0 and pcc_gc_publish_owned_root(result_slot) == 0:
+                    status = 0
+            elif py_err_occurred() == 0 and _is_function(load_ptr(callable_slot, 0)) != 0:
+                # A function without a vector entry: these roots already
+                # hold it and its arguments, as py_obj_call_slots's would.
+                result = py_func_call_kwargs(load_ptr(callable_slot, 0), load_ptr(args, 0), null())
+                store_ptr(result_slot, 0, result)
+                if ptr_is_null(result) != 0:
+                    _special_error(cstr("call failed without an exception"))
+                elif py_err_occurred() != 0:
+                    pcc_gc_store_root(result_slot, null())
+                elif pcc_gc_publish_owned_root(result_slot) == 0:
                     status = 0
             else:
                 status = py_obj_call_slots(callable_slot, args, null(), result_slot)

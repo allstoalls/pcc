@@ -12,9 +12,9 @@ _linked_module = extern("py_compiled_module_import_by_name", (c_str,), c_obj)
 error_pending = extern("py_err_occurred", (), c_int64)
 
 _OWN_MODULES = (
-    "_pcc_warn", "_posixcall", "posix", "nt", "os", "fcntl", "termios", "signal",
-    "_compression_library", "zlib", "_socket", "_select_darwin",
-    "_select_linux", "_select_posix", "_select_windows",
+    "_clibrary", "_compression_library", "_pcc_warn", "_posixcall", "_select_darwin", "_select_linux",
+    "_select_posix", "_select_windows", "_signal", "_socket", "_sqlite3",
+    "faulthandler", "fcntl", "nt", "os", "posix", "termios", "zlib",
 )
 _warned = []
 
@@ -29,7 +29,7 @@ def warn(category, text, source=None):
     level = 1
     filename = "<sys>"
     line = 0
-    name = ""
+    place = "sys"
     while True:
         try:
             frame = _sys._getframe(level)
@@ -37,6 +37,7 @@ def warn(category, text, source=None):
             break
         name = frame.f_globals.get("__name__")
         if name not in _OWN_MODULES:
+            place = name
             filename = frame.f_code.co_filename
             line = frame.f_lineno
             break
@@ -47,7 +48,9 @@ def warn(category, text, source=None):
     if not ptr_is_null(module):
         module.warn(text, category, level + 1, source)
         return
-    if category is ResourceWarning or category is DeprecationWarning and name != "__main__":
+    if category in (PendingDeprecationWarning, ImportWarning, ResourceWarning):
+        return
+    if category is DeprecationWarning and place != "__main__":
         return
     key = (text, category, filename, line)
     if key in _warned:

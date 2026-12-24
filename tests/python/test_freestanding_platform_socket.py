@@ -306,14 +306,14 @@ def test_runtime_archive_routes_socket_consumers_to_python_owner(
             assert imported & {"pcc_platform_socket_" + operation, operation}, name
             assert "pcc_platform_socket_" + operation in source, name
             assert 'extern("' + operation + '"' not in source, name
-        assert "pcc_platform_tcp_connect" in imported, name
+        assert imported & {"pcc_platform_tcp_connect", "pcc_platform_tcp_connect_start"}, name
     assert "pcc_platform_tcp_accept" in {
         line.rstrip().split()[-1].lstrip("_")
         for line in consumers["py_asyncio_io_runtime.o"]
     }
 
     plan = subprocess.run(
-        ["make", "-B", "-n", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
         cwd=REPO_ROOT / "pcc" / "runtime",
         capture_output=True,
         text=True,

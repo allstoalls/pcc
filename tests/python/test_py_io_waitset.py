@@ -6,6 +6,9 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+
+import pytest
+
 from tests.owned_c_execution import run_c_build
 
 

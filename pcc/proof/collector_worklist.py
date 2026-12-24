@@ -11,7 +11,7 @@ from pcc.proof.collector_refinement import (
     scratch_word,
 )
 from pcc.proof.memory import (
-    At, Cell, Count, Done, Fault, Flags, Gone, Link, Mem, Memory, Out, Raw, State, World, carve, carved, cleared,
+    At, Cell, Count, Done, Fault, Flags, Gone, Link, Mem, Memory, Out, Raw, State, World, Zero, carve, carved, cleared,
     copied, copy_words, free, is_gone, present, put, same_kind, same_ptr, store,
 )
 from pcc.proof.prelude import (
@@ -139,6 +139,8 @@ def usable_present(c: Cell, e: Eq[usable(c), True]) -> Eq[is_gone(c), False]:
             return Refl()
         case State(_):
             return Refl()
+        case Zero():
+            return impossible(e)
 
 
 def usable_takes(c: Cell, x: Nat, e: Eq[usable(c), True]) -> Eq[same_kind(c, Link(At(x, 0))), True]:
@@ -152,6 +154,8 @@ def usable_takes(c: Cell, x: Nat, e: Eq[usable(c), True]) -> Eq[same_kind(c, Lin
         case Count(_):
             return impossible(e)
         case State(_):
+            return impossible(e)
+        case Zero():
             return impossible(e)
 
 

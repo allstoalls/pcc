@@ -39,8 +39,9 @@ def fault():
     return ast.parse('pcc_platform_abort()').body[0]
 
 
-def project(node, name, copy_failure):
-    expected = ['destination', 'source'] + (['source_borrowed'] if copy_failure else [])
+def project(node, name, copy_failure, *, copy_success=False):
+    is_copy = copy_failure or copy_success
+    expected = ['destination', 'source'] + (['source_borrowed'] if is_copy else [])
     if ([arg.arg for arg in node.args.args] != expected or node.args.posonlyargs
             or node.args.kwonlyargs or node.args.vararg or node.args.kwarg or node.args.defaults
             or node.returns is None or normalized(node.returns) != expression('int')
@@ -48,7 +49,7 @@ def project(node, name, copy_failure):
         raise ValueError('unsupported root transfer signature: ' + node.name)
     if any(arg.annotation is not None for arg in node.args.args[:2]):
         raise ValueError('unsupported root transfer pointer annotations')
-    if copy_failure:
+    if is_copy:
         arg = node.args.args[2]
         if arg.annotation is None or normalized(arg.annotation) != expression('int'):
             raise ValueError('unsupported root transfer copy annotation')
@@ -66,15 +67,16 @@ def project(node, name, copy_failure):
     return node
 
 
-def validate_bindings(tree):
+def validate_bindings(tree, expected=None):
     # The shared extractor assigns meaning to these primitive names. Refuse
     # aliases/rebindings instead of interpreting a different implementation.
-    expected = {name: ('pcc.unsafe', name) for name in (
-        'global_addr', 'load_i32', 'load_ptr', 'null', 'ptr_eq', 'ptr_is_null', 'store_ptr',
-    )}
-    expected['c_abi_export'] = ('pcc.extern', 'c_abi_export')
-    expected['pcc_gc_root_move'] = ('function', 'pcc_gc_root_move')
-    expected['pcc_gc_root_copy_local'] = ('function', 'pcc_gc_root_copy_local')
+    if expected is None:
+        expected = {name: ('pcc.unsafe', name) for name in (
+            'global_addr', 'load_i32', 'load_ptr', 'null', 'ptr_eq', 'ptr_is_null', 'store_ptr',
+        )}
+        expected['c_abi_export'] = ('pcc.extern', 'c_abi_export')
+        expected['pcc_gc_root_move'] = ('function', 'pcc_gc_root_move')
+        expected['pcc_gc_root_copy_local'] = ('function', 'pcc_gc_root_copy_local')
     seen = {name: [] for name in expected}
     for statement in tree.body:
         if isinstance(statement, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):

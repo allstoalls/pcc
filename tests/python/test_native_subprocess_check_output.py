@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -49,7 +50,7 @@ def test_calls_reach_the_library_module(call):
     ir_text = _compile_to_ll(
         "import subprocess\n\ndef f(verbose: bool):\n    return " + call + "\n",
         "native_subprocess_calls_ir", mode="on", recursive_stdlib=True)
-    assert "@py_cpy_" not in ir_text
+    assert not re.search(r"\bcall [^\n]*@py_cpy_", ir_text)
     assert "strict.nolib.stub" not in ir_text
     assert "@py_subprocess_" not in ir_text
 

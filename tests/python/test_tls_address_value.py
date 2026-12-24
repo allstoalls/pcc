@@ -122,6 +122,74 @@ def exchange(value: i64) -> i64:
         assert "paciasp" in assembly and "autiasp" in assembly
 
 
+BLOCK = '''from pcc import i64
+from pcc.extern import c_abi_export
+from pcc.unsafe import define_thread_local_i64_block, global_addr, load_i64, store_i64
+__pcc_freestanding__ = True
+define_thread_local_i64_block("block_words", 3)
+@c_abi_export("block_step")
+def block_step(change: i64) -> i64:
+    words = global_addr("block_words")
+    store_i64(words, 16, load_i64(words, 16) + change)
+    store_i64(words, 8, load_i64(words, 8) + 1)
+    return load_i64(words, 0) * 10000 + load_i64(words, 8) * 100 + load_i64(words, 16)
+'''
+
+
+def block_ir(tmp_path, target):
+    source = tmp_path / "block.py"
+    source.write_text(BLOCK)
+    output = tmp_path / "block.ll"
+    compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
+                   backend="self", target_triple=target)
+    return output.read_text()
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_a_thread_local_block_is_found_once_for_all_its_words(tmp_path, target):
+    text = block_ir(tmp_path, target)
+    storage = "thread_local(initialexec)" if target == "x86_64-unknown-linux-gnu" else "thread_local"
+    assert "@block_words = " + storage + " global [3 x i64] zeroinitializer" in text
+    assert sum(" call " in line and "@llvm.threadlocal.address.p0(" in line
+               for line in text.splitlines()) == 1
+    assert emit_owned_object(text, target)
+    if target == TARGETS[0]:
+        assert emit_aarch64_darwin_asm(text, optimize=True).count("blr x16") == 1
+
+
+# native Darwin arm64 execution
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+def test_each_thread_has_its_own_zeroed_block(tmp_path):
+    driver = '''typedef struct _opaque_pthread_t *pthread_t;
+extern int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
+extern int pthread_join(pthread_t, void **);
+extern long block_step(long);
+static void *work(void *change) {
+    long total = 0;
+    for (int i = 0; i < 9; i++) total = block_step((long)change);
+    return (void *)total;
+}
+int main(void) {
+    pthread_t threads[4];
+    void *result;
+    if (block_step(5) != 105) return 1;
+    for (long i = 0; i < 4; i++)
+        if (pthread_create(&threads[i], 0, work, (void *)(i + 1))) return 2;
+    for (long i = 0; i < 4; i++) {
+        if (pthread_join(threads[i], &result)) return 3;
+        if ((long)result != 900 + 9 * (i + 1)) return 4;
+    }
+    return block_step(1) == 206 ? 0 : 5;
+}
+'''
+    objects = [emit_owned_object(block_ir(tmp_path, TARGETS[0]), TARGETS[0]),
+               emit_owned_object(_c_ir(driver, TARGETS[0]), TARGETS[0])]
+    executable = tmp_path / "block"
+    executable.write_bytes(link_executable(objects))
+    executable.chmod(0o755)
+    assert subprocess.run([str(executable)], timeout=20).returncode == 0
+
+
 @pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("operand", ("ptr @ordinary", "ptr %source", "i64 0"))
 def test_tls_address_rejects_non_tls_or_non_global_operands(target, operand):

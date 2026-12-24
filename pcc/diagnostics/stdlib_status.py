@@ -64,8 +64,8 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
     "pathlib": StdlibModuleStatus(
         "pathlib",
         MODE_NATIVE_DYNAMIC,
-        "pcc-native Path subset",
-        ("tests/test_recursive_stdlib_import_codegen.py",),
+        "CPython's package over the owned os and posixpath",
+        ("tests/python/test_native_library_ports.py",),
     ),
     "re": StdlibModuleStatus(
         "re",

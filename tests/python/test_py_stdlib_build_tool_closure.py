@@ -496,14 +496,14 @@ def test_difflib_close_matches_matches_cpython():
     ],
 )
 def test_difflib_differ_ndiff_and_restore_match_cpython(before, after):
-    port_delta = port_difflib.Differ().compare(before, after)
+    port_delta = list(port_difflib.Differ().compare(before, after))
     host_delta = list(host_difflib.Differ().compare(before, after))
     assert port_delta == host_delta
-    assert port_difflib.ndiff(before, after) == list(
+    assert list(port_difflib.ndiff(before, after)) == list(
         host_difflib.ndiff(before, after)
     )
     for which in (1, 2):
-        assert port_difflib.restore(port_delta, which) == list(
+        assert list(port_difflib.restore(port_delta, which)) == list(
             host_difflib.restore(host_delta, which)
         )
 
@@ -737,13 +737,11 @@ def test_uuid4_has_cpython_version_variant_and_value_shape():
     assert 0 <= value.int < (1 << 128)
 
 
-def test_uuid_unowned_algorithms_fail_closed():
-    with pytest.raises(NotImplementedError, match="clock state"):
-        port_uuid.uuid1()
-    with pytest.raises(NotImplementedError, match="correct native MD5"):
-        port_uuid.uuid3(port_uuid.NAMESPACE_URL, "name")
-    with pytest.raises(NotImplementedError, match="hardware-address"):
-        port_uuid.getnode()
+def test_uuid_time_and_name_based_uuids():
+    assert port_uuid.uuid1().version == 1 and 0 < port_uuid.getnode() < 1 << 48
+    assert port_uuid.uuid3(port_uuid.NAMESPACE_URL, "name").version == 3
+    assert (port_uuid.uuid5(port_uuid.NAMESPACE_URL, "name").bytes
+            == host_uuid.uuid5(host_uuid.NAMESPACE_URL, "name").bytes)
 
 
 CONFIG_TEXT = """\
@@ -1119,7 +1117,6 @@ def test_pwd_lookup_input_validation_matches_cpython():
         "runpy",
         "pwd",
         "ntpath",
-        "msvcrt",
     ],
 )
 def test_build_tool_ports_are_selected_by_recursive_stdlib_registry(module_name):
@@ -1131,15 +1128,29 @@ def test_build_tool_ports_are_selected_by_recursive_stdlib_registry(module_name)
     assert module_name not in pipeline._NATIVE_BUILTIN_IMPORTS
 
 
-def test_windows_msvcrt_provider_is_compile_owned_but_non_windows_fail_closed(tmp_path):
-    from pcc.frontends.python import pipeline
+@pytest.fixture
+def windows_target():
+    from pcc.frontends.python import provider_platform
 
-    source = pipeline._locate_native_stdlib_module_source("msvcrt")
-    assert source is not None
-    with open(source, "r", encoding="utf-8") as stream:
-        provider_text = stream.read()
-    assert 'if sys.platform != "win32"' in provider_text
-    assert 'raise ImportError("No module named \'msvcrt\'")' in provider_text
+    previous = provider_platform.select_provider_platform("x86_64-pc-windows-msvc")
+    yield
+    provider_platform.restore_provider_platform(previous)
+
+
+def test_msvcrt_exists_on_windows_only():
+    from pcc.frontends.python import pipeline, provider_platform
+
+    for target, exists in (("x86_64-pc-windows-msvc", True), ("arm64-apple-darwin", False)):
+        previous = provider_platform.select_provider_platform(target)
+        try:
+            source = pipeline._locate_native_stdlib_module_source("msvcrt")
+        finally:
+            provider_platform.restore_provider_platform(previous)
+        assert (source is not None) == exists
+
+
+def test_a_windows_program_links_msvcrt_behind_its_platform_test(tmp_path, windows_target):
+    from pcc.frontends.python import pipeline
 
     entry = tmp_path / "conditional_windows_import.py"
     entry.write_text(
@@ -1203,11 +1214,12 @@ def test_type_checking_http_client_is_not_a_runtime_stdlib_dependency(tmp_path):
         )
 
 
-def test_measured_build_tool_gap_has_exact_owned_or_excluded_disposition():
+def test_measured_build_tool_gap_has_exact_owned_or_excluded_disposition(windows_target):
     from pcc.frontends.python import pipeline
 
     assert len(MEASURED_BUILD_TOOL_GAP) == 34
-    excluded = {"http"}
+    # CPython has pwd on POSIX systems only.
+    excluded = {"http", "pwd"}
     owned = MEASURED_BUILD_TOOL_GAP - excluded
     for module_name in sorted(owned):
         source = pipeline._locate_native_stdlib_module_source(module_name)

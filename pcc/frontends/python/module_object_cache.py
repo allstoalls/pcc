@@ -1,0 +1,444 @@
+"""Keep the object of every compiled module, so an edit compiles one module.
+
+A program that imports ``argparse``, ``json`` and ``dataclasses`` has about
+thirty modules. An edit to the program changes one of them, and the codegen
+workers of the others made the same objects again. The coordinator now asks
+here first and starts workers only for what is missing.
+
+An object is reused when everything its worker would read is the same:
+
+* the compiler (its sources on CPython, its executable when compiled), the
+  target and the ``PCC_`` settings;
+* the module's source and its lifted AST;
+* the modules it imports, and the exports of the modules it reads. The worker
+  reports that selection: it follows from the imports and from the exports it
+  covers, so equal ones select the same modules again;
+* what else code generation asked the file system and the rest of the
+  program (``module_inputs``).
+
+Nothing else of the program matters, so programs share the objects of the
+library modules they import. Only the entry module, which starts and ends
+every other module, is compiled for one list of modules.
+
+The files live under ``~/.cache/pcc/module-objects``, one directory per
+module and settings with one file per set of exports.
+``PCC_MODULE_OBJECT_CACHE_DIR`` names another directory; ``0`` or ``off``
+turns the cache off. A cache that cannot be read or written only costs a
+compile.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import time
+
+from pcc.frontends.python.module_inputs import provides_module
+
+_SCHEMA = "pcc.module-object.v1"
+DIRECTORY_ENV = "PCC_MODULE_OBJECT_CACHE_DIR"
+_OFF = ("0", "false", "no", "off")
+_ON = ("1", "true", "yes", "on")
+# The newest objects of one module and settings, one per set of exports.
+_KEPT_VARIANTS = 8
+_KEPT_BYTES = 512 * 1024 * 1024
+_SWEEP_SECONDS = 300
+_SWEPT = "swept"
+_SUFFIX = ".pcm"
+# Settings that ask a worker for more than its object, or that name a build
+# whose owner decides what is compiled.
+_REFUSED_WHEN_ON = (
+    "PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "PCC_TEXT_INDEXED_KERNEL_EMIT",
+    "PCC_DIRECT_INDEXED_SIDECAR", "PCC_PY_FRONTEND_WORKER_TIMING",
+    "PCC_PROFILE_WORKER_CPU_PC", "PCC_PROFILE_WORKER_GC",
+)
+_REFUSED_WHEN_SET = (
+    "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "PCC_WORKER_TREE_STATE_PATH",
+    "PCC_DEBUG_SELF_IR_DUMP_DIR", "PCC_STAGE1_CHECKPOINT_DIR",
+    "PCC_STAGE2_CHECKPOINT_DIR", "PCC_DEFER_FRONTEND_CODEGEN_PLAN",
+    "PCC_PYTHON_IR_PASS_TELEMETRY_PATH", "PCC_HOIST_PROFILE_PATH",
+    "PCC_CODE_PROFILE", "PCC_COMPILE_PROGRESS_FILE", "PCC_STMT_PROGRESS_FILE",
+)
+
+
+def _setting(name: str) -> str:
+    return str(os.environ.get(name, "") or "").strip()
+
+
+def cache_directory() -> str:
+    """The cache directory, or "" when objects are not kept."""
+    chosen = _setting(DIRECTORY_ENV)
+    if chosen.lower() in _OFF or _setting("PCC_SELF_BACKEND_OBJECT_CACHE").lower() in _OFF:
+        return ""
+    if _setting("PCC_DIRECT_INDEXED_KERNEL_EMIT").lower() not in _ON:
+        return ""
+    for name in _REFUSED_WHEN_ON:
+        if _setting(name).lower() in _ON:
+            return ""
+    for name in _REFUSED_WHEN_SET:
+        if _setting(name):
+            return ""
+    if chosen:
+        return os.path.abspath(chosen)
+    home = _setting("HOME")
+    return os.path.join(home, ".cache", "pcc", "module-objects") if home else ""
+
+
+def _bytes_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _digest(text: str) -> str:
+    return _bytes_digest(text.encode("utf-8", "surrogateescape"))
+
+
+def _file_digest(path: str) -> str:
+    """The digest of a file's bytes, or "absent"."""
+    try:
+        with open(path, "rb") as stream:
+            return _bytes_digest(stream.read())
+    except OSError:
+        return "absent"
+
+
+def _compiler_identity(executable: str, directory: str) -> str:
+    """Names the compiler the workers run, or "" when it cannot be named."""
+    if sys.implementation.name == "cpython":
+        from pcc.tools.runtime_archive_provenance import codegen_checksum
+
+        checksum = codegen_checksum(directory)
+        return "" if len(checksum) != 64 else "cpython\t" + sys.version + "\t" + checksum
+    path = os.path.realpath(executable)
+    state = os.stat(path)
+    return "\t".join([
+        "native", path, str(state.st_ino), str(state.st_size),
+        str(state.st_mtime_ns), str(state.st_ctime_ns),
+    ])
+
+
+class ProgramObjects:
+    """The kept objects of one program's modules."""
+
+    def __init__(self, directory: str, common: str, src_paths, module_names,
+                 sibling_inits, ast_dir: str, entry_module: str, exports):
+        self._directory = directory
+        self._common = common
+        self._src_paths = src_paths
+        self._module_names = [str(name) for name in module_names]
+        self._sibling_inits = [str(name) for name in sibling_inits]
+        self._program = _digest("\n".join(self._module_names) + "\n\n" + "\n".join(self._sibling_inits))
+        self._ast_dir = ast_dir
+        self._entry_module = entry_module
+        self._rows = exports[0]
+        self._exports = exports[1]
+        self._derived_classes = exports[2]
+        self._surface = exports[3]
+        self._surface_readers = exports[4]
+        self._dependencies = exports[5]
+        self._references: dict = {}
+        self._decoded: dict = {}
+        # Answers shared by the modules of this compile.
+        self._answers: dict = {}
+        self._variants: dict = {}
+        self._stored = 0
+
+    def _variants_directory(self, index: int) -> str:
+        """The directory of this module's objects."""
+        known = self._variants.get(index)
+        if known is not None:
+            return known
+        name = self._module_names[index]
+        source = os.path.abspath(str(self._src_paths[index]))
+        key = _digest("\n".join([
+            self._common, name, source,
+            "entry " + self._program if name == self._entry_module else "import",
+            _file_digest(source),
+            _file_digest(os.path.join(self._ast_dir, "module_" + str(index) + ".json")),
+            self._own_derived_classes(name),
+            "\t".join(self._dependencies.get(name, ())),
+            self._surface if name in self._surface_readers else "",
+        ]))
+        result = os.path.join(self._directory, key[:2], key)
+        self._variants[index] = result
+        return result
+
+    def _module_exports(self, module_name: str) -> dict:
+        from pcc.frontends.python.pipeline_exports import indexed_row_exports
+
+        exports = self._decoded.get(module_name)
+        if exports is None:
+            exports = indexed_row_exports(self._rows.get(module_name, ""))
+            self._decoded[module_name] = exports
+        return exports
+
+    def _own_derived_classes(self, module_name: str) -> str:
+        """The derived classes that inference looks at in this module."""
+        from pcc.frontends.python.pipeline_exports import own_derived_classes
+
+        row = self._rows.get(module_name, "")
+        for class_name in self._derived_classes:
+            if json.dumps(class_name) in row:
+                return str(own_derived_classes(self._module_exports(module_name), self._derived_classes))
+        return "{}"
+
+    def _answer(self, kind: str, name: str) -> str:
+        """The present state of one input, as an object's header records it."""
+        if kind == "module":
+            return self._exports.get(name, "")
+        known = self._answers.get(kind + name)
+        if known is None:
+            if kind == "file":
+                known = _file_digest(name)
+            elif kind == "program":
+                known = "yes" if name in self._module_names else "no"
+            elif kind == "inits":
+                known = "yes" if name in self._sibling_inits else "no"
+            elif kind == "program below":
+                known = "yes" if provides_module(self._module_names, name) else "no"
+            elif kind == "inits below":
+                known = "yes" if provides_module(self._sibling_inits, name) else "no"
+            elif kind == "object":
+                owner, _colon, function_name = name.partition(":")
+                known = "yes" if self._needs_object(owner, function_name) else "no"
+            else:
+                from pcc.frontends.python.pipeline_packages import resolve_pcc_native_extension_path
+
+                known = "missing" if resolve_pcc_native_extension_path(name) is None else ""
+            self._answers[kind + name] = known
+        return known
+
+    def _module_references(self, name: str) -> list:
+        """The program's modules that a reader of a module's exports follows."""
+        from pcc.frontends.python.pipeline_exports import indexed_row_references
+
+        known = self._references.get(name)
+        if known is None:
+            row = self._rows.get(name, "")
+            known = [other for other in self._module_names if json.dumps(other) in row]
+            if known:
+                known = indexed_row_references(row, set(known))
+            self._references[name] = known
+        return known
+
+    def _needs_object(self, module_name: str, function_name: str) -> bool:
+        """Whether this program uses a function of one module as an object."""
+        info = self._module_exports(module_name).get(function_name)
+        return isinstance(info, dict) and bool(info.get("needs_object", False))
+
+    def _matches(self, lines, program: str) -> bool:
+        selected = []
+        for line in lines:
+            fields = line.split("\t")
+            if len(fields) != 3 or fields[1] != self._answer(fields[0], fields[2]):
+                return False
+            if fields[0] == "module":
+                selected.append(fields[2])
+        if program != self._program:
+            # These exports may name a module that the other program lacked.
+            for name in selected:
+                for other in self._module_references(name):
+                    if other not in selected:
+                        return False
+        return True
+
+    def read(self, index: int):
+        """``(needs_libpython, needs_native, ir_bytes, object)``, or None."""
+        try:
+            directory = self._variants_directory(index)
+            if not os.path.isdir(directory):
+                return None
+            for name in sorted(os.listdir(directory)):
+                if not name.endswith(_SUFFIX):
+                    continue
+                path = os.path.join(directory, name)
+                with open(path, "rb") as stream:
+                    data = stream.read()
+                end = data.find(b"\n\n")
+                lines = data[:end].decode("utf-8", "surrogateescape").split("\n")
+                fields = lines[0].split("\t")
+                contents = data[end + 2:]
+                if (end < 0 or len(fields) != 6 or fields[0] != _SCHEMA
+                        or _bytes_digest(contents) != fields[4]):
+                    # A crash can leave a file without all of its bytes.
+                    os.unlink(path)
+                    continue
+                if not self._matches(lines[1:], fields[5]):
+                    continue
+                # What was used last is removed last.
+                os.utime(path)
+                return fields[1] == "1", fields[2] == "1", int(fields[3]), contents
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def store(self, index: int, artifact_directory: str, object_path: str,
+              needs_libpython: bool, needs_native: bool, ir_bytes: int) -> None:
+        """Keep the object a worker just made, if it reported its inputs."""
+        temporary = ""
+        try:
+            reported_path = inputs_path(artifact_directory, index)
+            if not os.path.isfile(reported_path):
+                return
+            with open(reported_path, "rb") as stream:
+                reported = stream.read().decode("utf-8", "surrogateescape").split("\n")
+            if not reported or reported.pop(0) != _SCHEMA:
+                return
+            lines = []
+            for line in reported:
+                fields = line.split("\t")
+                if len(fields) != 3:
+                    return
+                kind, seen, name = fields
+                answer = self._answer(kind, name)
+                if not answer or (seen and seen != answer):
+                    return
+                lines.append(kind + "\t" + answer + "\t" + name)
+            with open(object_path, "rb") as stream:
+                contents = stream.read()
+            directory = self._variants_directory(index)
+            os.makedirs(directory, exist_ok=True)
+            body = "\n".join(lines)
+            header = "\t".join([
+                _SCHEMA, "1" if needs_libpython else "0", "1" if needs_native else "0",
+                str(ir_bytes), _bytes_digest(contents), self._program,
+            ])
+            path = os.path.join(directory, _digest(body)[:32] + _SUFFIX)
+            temporary = path + "." + str(os.getpid()) + ".tmp"
+            with open(temporary, "wb") as stream:
+                stream.write((header + "\n" + body + "\n\n").encode("utf-8", "surrogateescape"))
+                stream.write(contents)
+            os.replace(temporary, path)
+            temporary = ""
+            self._stored += 1
+            _keep_newest(directory)
+        except (OSError, ValueError):
+            if temporary and os.path.exists(temporary):
+                os.unlink(temporary)
+
+    def limit_size(self) -> None:
+        """After storing objects, remove old ones now and then."""
+        if self._stored:
+            limit_size(self._directory)
+
+
+def limit_size(directory: str) -> None:
+    """Remove the oldest files now and then."""
+    swept = os.path.join(directory, _SWEPT)
+    try:
+        if os.path.isfile(swept) and time.time() - os.path.getmtime(swept) < _SWEEP_SECONDS:
+            return
+        with open(swept, "wb"):
+            pass
+        os.utime(swept)
+        sweep(directory, _KEPT_BYTES)
+    except OSError:
+        # Another compile is removing or adding files.
+        return
+
+
+def program_settings(ir_scaffold_mode: str, executable: str) -> tuple[str, str]:
+    """The cache directory and a digest of the compiler and its settings; the
+    directory is "" when nothing is kept."""
+    directory = cache_directory()
+    if not directory:
+        return "", ""
+    from pcc.frontends.python.direct_object_cache import _keyed_settings
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.frontends.python.provider_platform import provider_platform
+
+    try:
+        identity = _compiler_identity(executable, directory)
+    except (OSError, ValueError):
+        return "", ""
+    if not identity:
+        return "", ""
+    fields = [_SCHEMA, identity, host_target_triple(), provider_platform(), ir_scaffold_mode, "settings"]
+    fields.extend(_keyed_settings())
+    return directory, _digest("\n".join(fields))
+
+
+def open_program(src_paths, module_names, exports_path: str, ast_dir: str, *,
+                 entry_module: str, sibling_inits, ir_scaffold_mode: str, executable: str):
+    """The kept objects of this program, or None when objects are not kept."""
+    directory, settings = program_settings(str(ir_scaffold_mode), executable)
+    if not directory:
+        return None
+    from pcc.frontends.python.pipeline_exports import indexed_export_rows
+
+    try:
+        exports = indexed_export_rows(exports_path, _digest)
+    except (OSError, ValueError):
+        return None
+    if exports is None:
+        return None
+    return ProgramObjects(
+        directory, settings, src_paths, module_names,
+        sibling_inits, ast_dir, str(entry_module), exports,
+    )
+
+
+def _keep_newest(directory: str) -> None:
+    rows = []
+    for name in os.listdir(directory):
+        path = os.path.join(directory, name)
+        rows.append((os.stat(path).st_mtime_ns, path))
+    if len(rows) > _KEPT_VARIANTS:
+        rows.sort()
+        for _used, path in rows[:-_KEPT_VARIANTS]:
+            os.unlink(path)
+
+
+def sweep(directory: str, kept_bytes: int) -> None:
+    """Remove the objects unused for longest while there are too many bytes."""
+    rows = []
+    total = 0
+    for shard in os.listdir(directory):
+        shard_path = os.path.join(directory, shard)
+        if not os.path.isdir(shard_path):
+            continue
+        for key in os.listdir(shard_path):
+            key_path = os.path.join(shard_path, key)
+            for name in os.listdir(key_path):
+                path = os.path.join(key_path, name)
+                state = os.stat(path)
+                total += state.st_size
+                rows.append((state.st_mtime_ns, state.st_size, path))
+    if total <= kept_bytes:
+        return
+    rows.sort()
+    # Leave room, so that the next sweep need not remove files again.
+    for _used, size, path in rows:
+        if total <= kept_bytes * 3 // 4:
+            break
+        os.unlink(path)
+        total -= size
+        parent = os.path.dirname(path)
+        if not os.listdir(parent):
+            os.rmdir(parent)
+
+
+def inputs_path(artifact_directory: str, index: int) -> str:
+    """Where the worker of module ``index`` reports what it read."""
+    return os.path.join(artifact_directory, "module_" + str(index) + ".inputs")
+
+
+def write_worker_inputs(path: str, native_exports) -> None:
+    """Report what this process compiled its one module from."""
+    from pcc.frontends.python.module_inputs import noted_inputs, program_questions
+
+    missing, files, complete = noted_inputs()
+    if not complete:
+        return
+    lines = [_SCHEMA]
+    for name in native_exports:
+        lines.append("module\t\t" + str(name))
+    for name in missing:
+        lines.append("extension\t\t" + name)
+    for name in files:
+        lines.append("file\t\t" + name)
+    for kind, name, found in program_questions():
+        lines.append(kind + "\t" + ("yes" if found else "no") + "\t" + name)
+    with open(path, "wb") as stream:
+        stream.write("\n".join(lines).encode("utf-8", "surrogateescape"))

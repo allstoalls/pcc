@@ -302,7 +302,6 @@ def test_complete_graph_facts_reach_the_base_module_view():
     from pcc.frontends.python.codegen.class_override_index import (
         DESCENDANT_METHODS,
         DESCENDANT_MOVED_FIELDS,
-        HAS_DESCENDANT,
         annotate_descendant_class_facts,
         build_export_method_overrides,
         build_export_moved_fields,
@@ -315,8 +314,6 @@ def test_complete_graph_facts_reach_the_base_module_view():
     record = exports["sema"]["Analyzer"]
     assert record[DESCENDANT_MOVED_FIELDS] == ("program", "project")
     assert record[DESCENDANT_METHODS] == ("check", "enter")
-    assert record[HAS_DESCENDANT] is True
-    assert exports["model"]["Tail"][HAS_DESCENDANT] is False
     assert own_class_descendant_facts(exports["sema"]) == {"Analyzer": record}
     # A dependency view without the subclass module still answers.
     view = {"sema": exports["sema"]}

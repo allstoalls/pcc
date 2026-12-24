@@ -209,16 +209,3 @@ def test_task_producers_supply_exact_directory_owners(tmp_path):
     ])
     task = workers.resource_tasks_for_commands([command])[0]
     assert task["observation_owner"] == str(tmp_path)
-
-    preload = tmp_path / "preload_deltas"
-    preload.mkdir()
-    exports = preload / "exports.json"
-    roots = preload / "roots.txt"
-    exports.write_text("{}", encoding="utf-8")
-    roots.write_text("module.Class\n", encoding="utf-8")
-    command = shlex.join([
-        sys.executable, "--pcc-preload-delta-worker", str(exports), str(roots),
-        str(preload / "output.json"),
-    ])
-    task = workers.resource_tasks_for_commands([command])[0]
-    assert task["observation_owner"] == str(preload)

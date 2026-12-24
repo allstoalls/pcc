@@ -23,7 +23,9 @@ def test_timeout_carries_the_command_and_the_limit():
     assert raised.value.timeout == 0.2
 
 
-def test_native_subprocess_timeout_kills_child_process_group(tmp_path: Path):
+@pytest.mark.integration
+def test_native_subprocess_timeout_kills_child_process_group(
+        tmp_path: Path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / "timeout_probe.py"
     executable = tmp_path / "timeout_probe"
     leaked_marker = tmp_path / "leaked.txt"
@@ -35,28 +37,10 @@ def test_native_subprocess_timeout_kills_child_process_group(tmp_path: Path):
         + "], check=True, timeout=1)\n",
         encoding="utf-8",
     )
-
+    python_program_compiler(str(source), str(executable), backend="self", ir_scaffold_mode="on",
+                            runtime_archive=str(pcc_runtime_archive))
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    build = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(source),
-            "-o",
-            str(executable),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        env=env,
-    )
-    assert build.returncode == 0, build.stderr
 
     started = time.monotonic()
     run = subprocess.run(

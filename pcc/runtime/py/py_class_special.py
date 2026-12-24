@@ -1046,6 +1046,15 @@ _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
 
 
+@c_abi_export("py_class_special_thread_exit")
+def py_class_special_thread_exit() -> None:
+    """Free the method tables of a thread that ends."""
+    free(global_load_ptr("py_plain_class_init_table"))
+    global_store_ptr("py_plain_class_init_table", null())
+    free(global_load_ptr("py_attr_special_method_table"))
+    global_store_ptr("py_attr_special_method_table", null())
+
+
 @c_abi_export("pcc_class_special_method_name")
 def _special_method_name(which: int):
     if which == _SPECIAL_STR:

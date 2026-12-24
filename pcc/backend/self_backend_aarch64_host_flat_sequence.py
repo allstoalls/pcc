@@ -60,10 +60,13 @@ if sys.implementation.name == "cpython":
     register_flat_methods(CompilerInt4, ("__new__", "__init__", "__getattribute__"))
     register_flat_methods(_arena_module, ("CompilerInt4",))
 
+    # The slot descriptors of the record, or nothing when it has a dict.
+    _INT4_FIELDS = tuple((name, getattr(CompilerInt4, name, None)) for name in
+                         ("first", "second", "third", "fourth"))
+
     def _record_field_callbacks_stable(owner: object) -> bool:
         return (getattr(owner, "__getattr__", None) is None
-                and all(name not in owner.__dict__ for name in
-                        ("first", "second", "third", "fourth")))
+                and all(getattr(owner, name, None) is field for name, field in _INT4_FIELDS))
 
     def _packed_projection_stable():
         return (PackedHostLane is _CANONICAL_PACKED_LANE

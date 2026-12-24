@@ -349,6 +349,8 @@ class SetLoweringMixin:
                     self._emit_expr(attr.obj), attr.name, expr.args,
                     kwargs=expr.kwargs, operand_order=expr.operand_order,
                 )
+            if not expr.args and not expr.kwargs:
+                return self._emit_set_pop_call(expr)
             return self._emit_slot_method_call(expr, "set.pop")
         # Name alone does not make the receiver a set: a user class with an
         # ``add``/``update``/``pop`` method reaching py_set_* silently did
@@ -401,6 +403,8 @@ class SetLoweringMixin:
                 return self._emit_cpy_method_call_src(
                     self._emit_expr(attr.obj), attr.name, expr.args, kwargs=expr.kwargs,
                 )
+            if attr.name == "pop":
+                return self._emit_set_pop_call(expr)
             # Use the actual bound method. Its frame owns this receiver;
             # py_obj_call_slots publishes a popped key before checking TLS or
             # destroying a temporary receiver. Clear's pending error likewise
@@ -507,6 +511,64 @@ class SetLoweringMixin:
         )
         self._emit_post_call_err_check(expr.span)
         return self._emit_none_literal()
+
+    def _emit_set_pop_call(self, expr):
+        """``obj.pop()``: a mutable set answers without a method object.
+
+        A name or an annotation does not prove a set: the tag does. Every
+        other receiver, a frozenset and a subclass instance included, looks
+        its own method up. The popped key is published in the result's root
+        before an error is checked or a temporary receiver is destroyed.
+        """
+        attr = expr.func
+        previous = self._current_try_err_block()
+        saved_cpy = self._cpy_operand_cleanup_block
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("set.pop.result")
+            roots.append(output)
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            receiver = self._emit_slot_call_operand(attr.obj, "set.pop.receiver")
+            roots.append(receiver)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            function = self.current_function
+            tagged = function.append_basic_block(self._fresh("set.pop.tagged"))
+            native = function.append_basic_block(self._fresh("set.pop.native"))
+            generic = function.append_basic_block(self._fresh("set.pop.generic"))
+            done = function.append_basic_block(self._fresh("set.pop.done"))
+            tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=expr.span)
+            self.builder.cbranch(
+                self.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_SET)), tagged, generic,
+            )
+            self.builder.position_at_end(tagged)
+            frozen = self._slot_call_runtime_call("py_set_is_frozen", (receiver,), span=expr.span)
+            self.builder.cbranch(
+                self.builder.icmp_signed("==", frozen, ir.Constant(_I64, 0)), native, generic,
+            )
+            self.builder.position_at_end(generic)
+            self._emit_slot_call_object(
+                expr, "set.pop.custom", receiver_slot=receiver, result_slot=output,
+            )
+            self.builder.branch(done)
+            self.builder.position_at_end(native)
+            self._slot_call_runtime_call(
+                "py_set_pop", (receiver,), result_slot=output, span=expr.span,
+            )
+            self.builder.branch(done)
+            self.builder.position_at_end(done)
+            self._release_slot_call_roots((receiver,))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh("set.pop.current"))
+        return self._take_slot_call_root(output, source_expr=expr)
 
     def _emit_owned_set_constructor(self, expr):
         """Publish a native zero/one-argument constructor before any cleanup."""

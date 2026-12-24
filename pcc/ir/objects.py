@@ -7,6 +7,11 @@ record. `managed` gives a language handles instead: cells that the runtime
 allocates and registers. Counts are not atomic. Only one thread may use the
 objects of a module.
 
+The runtime (pcc/runtime/py/py_counted_objects.py) collects cycles
+only when it allocates an object, so between two allocations the words of an
+object may be out of step. When one starts, the slots of every object must hold
+values.
+
 Words of an object:
 
     0  its count
@@ -30,9 +35,10 @@ The runtime supplies three functions:
     word pcc_rt_object_pool()
         how many dead objects of one size this code may keep for itself
 
-A kept object is a live one for the collector: its first word, where the next
-one is linked, is no count of zero, and the empty descriptor shows no slots.
-A constant object is static data that owns itself, so its count never ends.
+A kept object is a live one for the collector: its count is still 1, and the
+empty descriptor shows no slots. The word of its elements links the next one.
+A constant object is static data that owns itself, so its count never ends. Its
+header says the same to the runtime, which then leaves the count alone.
 """
 from .compat import ir
 from .managed import I8, I64, NULL, POINTER, ManagedRuntime, word
@@ -41,6 +47,7 @@ COUNT, DESCRIPTOR, ELEMENTS, FIRST = 0, 2, 3, 4
 VERSION = 2
 PREFIX, STRIDE, START, SLOTS, ELEMENT_SLOTS, TAG, OWN = range(1, 8)
 POOLED = 16  # The most fixed words of an object that is kept.
+CONSTANT = 35 | 1 << 32  # A header: the type of these objects, and the flag of an object that never ends.
 
 
 class CountedObjects(ManagedRuntime):
@@ -105,7 +112,7 @@ class CountedObjects(ManagedRuntime):
     def constant_object(self, descriptor, words=(), elements=0, data=b""):
         """An object in static data. Its slots hold constants or other such objects."""
         self.constants += 1
-        return self.static("object_" + str(self.constants), (1, 0, descriptor, elements, *words), True, data)
+        return self.static("object_" + str(self.constants), (1, CONSTANT, descriptor, elements, *words), True, data)
 
     # Objects -------------------------------------------------------------
 
@@ -155,9 +162,8 @@ class CountedObjects(ManagedRuntime):
             b.position_at_end(none)
             b.ret_tail_call(self.obtaining(), [descriptor, word(0)])
             b.position_at_end(kept)
-            b.store(self.read(b, found, COUNT), head)
+            b.store(self.read(b, found, ELEMENTS), head)
             b.store(b.add(b.load(room), word(1)), room)
-            self.write(b, found, COUNT, word(1))
             self.write(b, found, DESCRIPTOR, descriptor)
             b.ret(found)
         return builder.call(self.helper("fixed_" + str(words), I64, [I64], emit), [descriptor])
@@ -255,13 +261,14 @@ class CountedObjects(ManagedRuntime):
             b.position_at_end(again)
             current.add_incoming(dead, again)
             waiting.add_incoming(self.read(b, dead, COUNT), again)
+            self.write(b, dead, COUNT, word(1))
             b.branch(start)
             b.position_at_end(finished)
             b.ret_void()
         return self.helper("end", ir.VoidType(), [I64], emit)
 
     def discard(self, builder, value, words=None):
-        """Give up the memory of an object whose slots are given up already.
+        """Give up the memory of an object with the count 1 whose slots are given up already.
 
         `words` is the number of its fixed words, if the caller knows it.
         """
@@ -288,7 +295,7 @@ class CountedObjects(ManagedRuntime):
             b.cbranch(b.icmp_unsigned("==", left, word(0)), back, keep)
             b.position_at_end(keep)
             b.store(b.sub(left, word(1)), room)
-            self.write(b, value, COUNT, b.load(head))
+            self.write(b, value, ELEMENTS, b.load(head))
             b.store(value, head)
             b.ret_void()
             b.position_at_end(back)
@@ -365,7 +372,6 @@ class CountedObjects(ManagedRuntime):
 
     def give_back(self, builder, value):
         """Return the memory of an object without slots to the runtime."""
-        self.write(builder, value, COUNT, word(1))
         free = self.external("pcc_rt_object_free", ir.VoidType(), [POINTER])
         builder.call(free, [builder.inttoptr(value, POINTER)])
 
@@ -394,7 +400,7 @@ class CountedObjects(ManagedRuntime):
             found = b.load(head)
             b.cbranch(b.icmp_unsigned("!=", found, word(0)), one, following)
             b.position_at_end(one)
-            b.store(self.read(b, found, COUNT), head)
+            b.store(self.read(b, found, ELEMENTS), head)
             self.give_back(b, found)
             b.branch(objects)
             b.position_at_end(following)

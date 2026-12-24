@@ -40,6 +40,7 @@ MODULES = (
     'pcc.ir.optimization.inline',
     'pcc.ir.optimization.jump_thread',
     'pcc.ir.optimization.outline_slow_paths',
+    'pcc.ir.optimization.share_tls_address',
     'pcc.frontends.python.compiled_default_passes',
     'pcc.frontends.python.fused_protocol_pass',
     'pcc.ir.optimization.ir_mutator',

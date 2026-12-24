@@ -425,7 +425,7 @@ def codegen_checksum_for_root(root: str | Path) -> str:
     return runtime_compiler_sha256(root)
 
 
-def codegen_checksum() -> str:
+def codegen_checksum(record_directory: str = "") -> str:
     """Identity of the COMPILER that produced an object, not just its source.
 
     `build_py/*.o` receipts recorded only `source_sha256`, so a codegen change
@@ -439,6 +439,7 @@ def codegen_checksum() -> str:
     `runtime_compiler_sha256` hashes what the compiler can load to turn a
     runtime module into an object, read from the imports. A file outside that
     set cannot change an object; a module that nothing classifies is inside.
+    An installed tree keeps the answer in ``record_directory``, if given.
     """
     try:
         root = _codegen_source_root()
@@ -447,7 +448,7 @@ def codegen_checksum() -> str:
             return cached
         from pcc.driver.bootstrap_cache_identity import current_runtime_compiler_sha256
 
-        value = current_runtime_compiler_sha256(root)
+        value = current_runtime_compiler_sha256(root, record_directory)
     except Exception:
         # Never fail an object build over provenance metadata; an unknown
         # identity is recorded verbatim so a reader can tell it apart from a
