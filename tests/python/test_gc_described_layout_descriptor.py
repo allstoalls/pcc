@@ -312,6 +312,48 @@ static void record(void *slot, int64_t role, void *context) {
     if (role!=1 || t->count>=t->total || (p-t->base)*8!=t->expected[t->count] || *p!=t->value) {t->bad=1;return;}
     t->count++; *p=0;
 }
+static int reject(const int64_t *desc,int64_t size,int64_t repeats) {
+    int64_t owner[8]={11,12,0,0,13,14,15,16};
+    if(pcc_gc_described_extent(desc,size,repeats)!=-1 ||
+       pcc_gc_described_slot_count(desc,size,repeats)!=-1 ||
+       pcc_gc_described_slot_offset(desc,size,repeats,0)!=-1) return 1;
+    if(pcc_gc_described_initialize_private(owner,sizeof(owner),desc,size,repeats)) return 2;
+    return owner[0]!=11 || owner[1]!=12 || owner[2] || owner[3] ||
+           owner[4]!=13 || owner[5]!=14 || owner[6]!=15 || owner[7]!=16;
+}
+static int invalid_fixed(void) {
+    const int64_t good[]={1,64,0,2,0,32,56};
+    const int64_t bad_version[]={2,64,0,0,0};
+    const int64_t short_prefix[]={1,31,0,0,0};
+    const int64_t negative_count[]={1,64,0,-1,0};
+    const int64_t large_count[]={1,64,0,9223372036854775807LL,0};
+    const int64_t negative_offset[]={1,64,0,1,0,-1};
+    const int64_t unaligned[]={1,64,0,1,0,33};
+    const int64_t outside[]={1,64,0,1,0,64};
+    const int64_t duplicate[]={1,64,0,2,0,32,32};
+    const int64_t reversed[]={1,64,0,2,0,56,32};
+    const int64_t metadata[]={1,64,0,1,0,24};
+    const int64_t surplus[]={1,64,0,0,0,32};
+    const int64_t max_prefix[]={1,9223372036854775807LL,0,0,0};
+    if(reject(0,40,0) || reject(good,39,0) || reject(good,41,0) || reject(good,sizeof(good),-1) ||
+       reject(good,sizeof(good),1) || reject(bad_version,sizeof(bad_version),0) ||
+       reject(short_prefix,sizeof(short_prefix),0) || reject(negative_count,sizeof(negative_count),0) ||
+       reject(large_count,sizeof(large_count),0) || reject(negative_offset,sizeof(negative_offset),0) ||
+       reject(unaligned,sizeof(unaligned),0) || reject(outside,sizeof(outside),0) ||
+       reject(duplicate,sizeof(duplicate),0) || reject(reversed,sizeof(reversed),0) ||
+       reject(metadata,sizeof(metadata),0) || reject(surplus,sizeof(surplus),0)) return 1;
+    if(pcc_gc_described_extent(max_prefix,sizeof(max_prefix),0)!=9223372036854775807LL) return 2;
+    int64_t owner[8]={11,12,0,0,13,14,15,16};
+    if(pcc_gc_described_initialize_private(0,sizeof(owner),good,sizeof(good),0)) return 3;
+    owner[3]=1;
+    if(pcc_gc_described_initialize_private(owner,sizeof(owner),good,sizeof(good),0) || owner[2] || owner[3]!=1) return 4;
+    owner[3]=0;
+    if(!pcc_gc_described_initialize_private(owner,sizeof(owner),good,sizeof(good),0))return 5;
+    if(owner[0]!=11 || owner[1]!=12 || owner[2]!=(int64_t)(void*)good || owner[3] ||
+       owner[4]!=13 || owner[5]!=14 || owner[6]!=15 || owner[7]!=16)return 6;
+    if(pcc_gc_described_initialize_private(owner,sizeof(owner),good,sizeof(good),0) || owner[2]!=(int64_t)(void*)good)return 7;
+    return 0;
+}
 static int check(const int64_t *desc,int64_t desc_bytes,int64_t n,int64_t extent) {
     int64_t owner[53]={0}; int64_t offsets[16]={0}; int64_t cursor=0; int64_t state[2]={0};
     if (pcc_gc_described_extent(desc,desc_bytes,0)!=extent) return 1;
@@ -338,6 +380,7 @@ static int check(const int64_t *desc,int64_t desc_bytes,int64_t n,int64_t extent
     return 0;
 }
 int main(void) {
+    int invalid=invalid_fixed(); if(invalid)return 60+invalid;
 """
     for index, (_arch, extent, offsets) in enumerate(layouts):
         words = ",".join(map(str, descriptor(extent, 0, offsets)))
