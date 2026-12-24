@@ -14,6 +14,13 @@ from pcc.unsafe import call_void_ptr_i64_ptr, load_i64, load_ptr, ptr_add, ptr_i
 __pcc_freestanding__ = True
 
 _DESC_VERSION = 1
+# The objects that compiled code counts itself (pcc/ir/objects.py). Their
+# descriptor names the first slot, the number of slots, which stand one after
+# another, and whether each element is one more slot.
+_COUNTED_VERSION = 2
+_COUNTED_START = 24
+_COUNTED_SLOTS = 32
+_COUNTED_ELEMENT_SLOTS = 40
 _DESC_HEADER_BYTES = 40
 _OBJECT_DESCRIPTOR_OFFSET = 16
 _OBJECT_REPEAT_COUNT_OFFSET = 24
@@ -114,6 +121,29 @@ def pcc_gc_described_initialize_private(owner, allocation_extent: i64, descripto
     return 1
 
 
+@c_abi_export("pcc_gc_counted_visit_slots_slice")
+def _visit_counted_slots(owner, descriptor, cursor: i64, limit: i64, visitor, context, state_out) -> i64:
+    """The slots of an object that compiled code counts itself.
+
+    A slot that holds null or a constant, which one of its two lowest bits
+    marks, counts as examined, and the visitor does not see it.
+    """
+    slots = ptr_add(owner, load_i64(descriptor, _COUNTED_START))
+    total: i64 = (load_i64(descriptor, _COUNTED_SLOTS)
+                  + load_i64(descriptor, _COUNTED_ELEMENT_SLOTS) * load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET))
+    examined: i64 = 0
+    while cursor < total and examined < limit:
+        value: i64 = load_i64(slots, cursor * 8)
+        if value != 0 and (value & 3) == 0:
+            call_void_ptr_i64_ptr(visitor, ptr_add(slots, cursor * 8), 1, context)
+        cursor = cursor + 1
+        examined = examined + 1
+    if cursor < total:
+        store_i64(state_out, 0, cursor)
+    store_i64(state_out, 8, examined)
+    return 1
+
+
 @c_abi_export("pcc_gc_described_visit_slots_slice")
 def pcc_gc_described_visit_slots_slice(owner, cursor: i64, limit: i64, visitor, context, state_out) -> i64:
     """Bounded visit of an already validated immutable layout (not tag dispatch).
@@ -137,12 +167,13 @@ def pcc_gc_described_visit_slots_slice(owner, cursor: i64, limit: i64, visitor, 
     descriptor = load_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET)
     if ptr_is_null(descriptor) != 0:
         return 0
-    repeats: i64 = load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)
+    if load_i64(descriptor, 0) == _COUNTED_VERSION:
+        return _visit_counted_slots(owner, descriptor, cursor, limit, visitor, context, state_out)
     prefix: i64 = load_i64(descriptor, 8)
     stride: i64 = load_i64(descriptor, 16)
     fixed_refs: i64 = load_i64(descriptor, 24)
     element_refs: i64 = load_i64(descriptor, 32)
-    total: i64 = fixed_refs + element_refs * repeats
+    total: i64 = fixed_refs + element_refs * load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)
     examined: i64 = 0
     while cursor < total and examined < limit:
         offset: i64 = 0
