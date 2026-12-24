@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -10,27 +11,16 @@ from pcc1_gate import repo_root
 import pytest
 
 import pcc.stdlib.subprocess as pcc_subprocess
-from pcc1_gate import find_current_pcc1, skip_or_fail_no_current_pcc1
 
 
 REPO_ROOT = repo_root()
 
 
-def test_pcc_ir_support_timeout_result_raises_timeout_expired(monkeypatch):
-    calls = []
-
-    def fake_timeout(args, capture, timeout_ms):
-        calls.append((args, capture, timeout_ms))
-        return -124
-
-    monkeypatch.setattr(
-        pcc_subprocess,
-        "py_subprocess_run_timeout",
-        fake_timeout,
-    )
-    with pytest.raises(pcc_subprocess.TimeoutExpired):
-        pcc_subprocess.run(["slow"], check=True, timeout=3)
-    assert calls == [(["slow"], 0, 3000)]
+def test_timeout_carries_the_command_and_the_limit():
+    with pytest.raises(pcc_subprocess.TimeoutExpired) as raised:
+        pcc_subprocess.run([sys.executable, "-c", "import time; time.sleep(10)"], check=True, timeout=0.2)
+    assert raised.value.cmd == [sys.executable, "-c", "import time; time.sleep(10)"]
+    assert raised.value.timeout == 0.2
 
 
 def test_native_subprocess_timeout_kills_child_process_group(tmp_path: Path):
@@ -81,7 +71,7 @@ def test_native_subprocess_timeout_kills_child_process_group(tmp_path: Path):
 
     assert run.returncode != 0
     assert elapsed < 4.0
-    assert "subprocess.run timed out" in run.stderr
+    assert "timed out after 1 seconds" in run.stderr
     time.sleep(0.25)
     assert not leaked_marker.exists(), "timed-out subprocess group survived"
 

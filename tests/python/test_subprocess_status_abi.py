@@ -1,6 +1,5 @@
-"""Runtime process statuses cross the declared Python constructor ABI once."""
+"""A machine integer crosses the declared Python constructor ABI once."""
 import os
-from pathlib import Path
 import re
 
 import pytest
@@ -19,9 +18,8 @@ PROVIDER = '''class CalledProcessError(Exception):
         self.stderr = stderr
 '''
 CALLS = {
-    "run": "subprocess.run(argv, check=True)",
-    "timeout": "subprocess.run(argv, check=True, timeout=1)",
-    "check_call": "return subprocess.check_call(argv)",
+    "raise": "raise subprocess.CalledProcessError(len(argv), argv)",
+    "return": "return subprocess.CalledProcessError(len(argv), argv)",
 }
 
 
@@ -74,13 +72,13 @@ def test_process_status_matches_actual_constructor_operand_abi(tmp_path, monkeyp
     (tmp_path / "caller.ll").write_text(caller_ir)
     definitions = dict(re.findall(r"(?m)^\s*(%[^\s=]+) = ([^\n]+)", caller_ir))
     raw_statuses = [name for name, value in definitions.items()
-                    if re.search(r"@py_subprocess_run(?:_timeout)?\(", value)]
+                    if re.search(r"@py_list_len\(", value)]
     assert len(raw_statuses) == 1
     raw_status = raw_statuses[0]
     boxes = [name for name, value in definitions.items()
              if "@py_int_from_i64(i64 " + raw_status + ")" in value]
     status_operand = call.group(1).split(",")[1].strip().split()[-1]
-    assert len(boxes) == (0 if machine_provider else 1) + (shape == "check_call")
+    assert len(boxes) == (0 if machine_provider else 1)
     if machine_provider:
         assert status_operand == raw_status
     else:

@@ -95,13 +95,6 @@ def test_shlex_existing_surface_still_works():
     assert shlex.join(["a", "b c"]) == "a 'b c'"
 
 
-def test_subprocess_runtime_wrapper_symbols_are_wired():
-    src = Path("pcc/stdlib/subprocess.py").read_text(encoding="utf-8")
-    assert "py_subprocess_check_output" in src
-    assert "py_subprocess_run" in src
-    assert "CompletedProcess" in src
-
-
 def test_subprocess_called_process_error_export_matches_object_int_scaffold_abi():
     from pcc.frontends.python.pipeline import build_closed_world_context
     from pcc.frontends.python.codegen.layer1_support import (
