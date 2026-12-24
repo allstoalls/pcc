@@ -1280,11 +1280,11 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
             raise EncodeError("tlbi needs a 64-bit register")
         return 0xD5088360 | rt
 
-    if mn == "blr":
+    if mn in ("br", "blr"):
         rn, n64 = _reg(ops[0])
         if not n64:
-            raise EncodeError("blr needs a 64-bit register")
-        return 0xD63F0000 | (rn << 5)
+            raise EncodeError(f"{mn} needs a 64-bit register")
+        return (0xD63F0000 if mn == "blr" else 0xD61F0000) | (rn << 5)
 
     if mn in ("svc", "hvc", "smc"):
         imm = _imm(ops[0])

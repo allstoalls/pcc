@@ -52,6 +52,7 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_move_register_line,
 )
 from .self_backend_aarch64_darwin_regs import emit_stack_adjust
+from .self_backend_call_flags import CALL_FLAG_INDIRECT
 from .self_backend_kernel import (
     _scalar_window_is_complete,
     IndexedFunctionKernel,
@@ -2383,7 +2384,8 @@ def _is_unchanged_argument_tail_call(func: ParsedFunction, kernel, call_id: int)
         return False
     header: CompilerInt4 = kernel.call_header(call_id)
     span: CompilerInt4 = kernel.call_span(call_id)
-    if span.first != len(func.args):
+    # The address of an indirect callee needs a register that no argument uses.
+    if header.third & CALL_FLAG_INDIRECT or span.first != len(func.args):
         return False
     for index in range(span.first):
         actual: CompilerInt4 = kernel.call_arg(header.fourth + index)

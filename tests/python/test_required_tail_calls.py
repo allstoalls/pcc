@@ -1,0 +1,78 @@
+"""`musttail` calls release the frame on every target, or the function is refused."""
+import subprocess
+
+import pytest
+
+from pcc.backend import BackendUnavailable
+from pcc.backend.owned_object_emit import emit_owned_object
+from pcc.backend.self_backend_dispatch import emit_self_asm
+from pcc.ir.compat import ir
+from tests.java.object_execution import DARWIN, HOST, LINUX, UNAVAILABLE
+
+I32, I64 = ir.IntType(32), ir.IntType(64)
+POINTER = ir.IntType(8).as_pointer()
+TARGETS = {
+    DARWIN: "br x16", "aarch64-unknown-linux-gnu": "br x16", LINUX: "jmp rax", "x86_64-pc-windows-msvc": "jmp rax",
+}
+
+
+def countdown(target, steps, *, extra=0, local=False):
+    """step(self, n, sum) calls itself through its first argument, a code pointer."""
+    module = ir.Module(name="tail")
+    module.triple = target
+    dtype = ir.FunctionType(I64, [POINTER, I64, I64] + [I64] * extra)
+    step = ir.Function(module, dtype, "step")
+    builder = ir.IRBuilder(step.append_basic_block("entry"))
+    done, more = step.append_basic_block("done"), step.append_basic_block("more")
+    if local:
+        builder.store(step.args[1], builder.alloca(I64))
+    builder.cbranch(builder.icmp_signed("==", step.args[1], ir.Constant(I64, 0)), done, more)
+    builder.position_at_end(done)
+    builder.ret(step.args[2])
+    builder.position_at_end(more)
+    rest = builder.sub(step.args[1], ir.Constant(I64, 1))
+    total = builder.add(step.args[2], step.args[1])
+    builder.ret_tail_call(builder.bitcast(step.args[0], dtype.as_pointer()),
+                          [step.args[0], rest, total, *step.args[3:]])
+    main = ir.Function(module, ir.FunctionType(I32, []), "main")
+    builder = ir.IRBuilder(main.append_basic_block("entry"))
+    result = builder.call(step, [step.bitcast(POINTER), ir.Constant(I64, steps), ir.Constant(I64, 0)]
+                          + [ir.Constant(I64, 0)] * extra)
+    right = builder.icmp_signed("==", result, ir.Constant(I64, steps * (steps + 1) // 2))
+    builder.ret(builder.select(right, ir.Constant(I32, 7), ir.Constant(I32, 1)))
+    return module
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_an_indirect_tail_call_is_a_jump(target):
+    assembly = emit_self_asm(str(countdown(target, 3)), target)
+    assert [line.strip() for line in assembly.splitlines()].count(TARGETS[target]) == 1
+    assert emit_owned_object(str(countdown(target, 3)), target)
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("shape", [{"extra": 6}, {"local": True}])
+def test_a_call_that_needs_the_frame_is_refused(target, shape):
+    with pytest.raises(BackendUnavailable, match="required tail call in 'step'"):
+        emit_owned_object(str(countdown(target, 3, **shape)), target)
+
+
+def test_the_requirement_is_part_of_the_text():
+    assert "musttail call i64" in str(countdown(DARWIN, 3))
+
+
+@pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+def test_five_million_calls_use_one_frame(tmp_path):
+    obj = emit_owned_object(str(countdown(HOST, 5_000_000)), HOST)
+    if HOST == DARWIN:
+        from pcc.backend import macho_exec
+        image = macho_exec.link_executable([obj])
+    else:
+        from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+        from pcc.backend.x86_64_asm_driver import assemble_file
+        start = ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n  call main\n  mov edi, eax\n  mov eax, 60\n  syscall\n"
+        image = link_static_executable([assemble_file(start), parse_relocatable(obj)], entry="_start")
+    program = tmp_path / "program"
+    program.write_bytes(image)
+    program.chmod(0o755)
+    assert subprocess.run([str(program)], timeout=20).returncode == 7

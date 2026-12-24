@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from .self_backend_call_flags import CALL_FLAG_FRAME_PROTOCOL, CALL_FLAG_LLVM_INTRINSIC
+from . import BackendUnavailable
+from .self_backend_call_flags import (
+    CALL_FLAG_FRAME_PROTOCOL,
+    CALL_FLAG_INDIRECT,
+    CALL_FLAG_LLVM_INTRINSIC,
+    CALL_FLAG_REQUIRED_TAIL,
+)
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ALLOCA,
     PARSED_INSTRUCTION_KIND_CALL,
@@ -26,7 +32,9 @@ def plan_aarch64_tail_calls(func: ParsedFunction, plan: FunctionStackMapPlan, *,
     """Plan the calls that leave the frame. The x86-64 typed MIR shares this
     plan with its own count of argument registers."""
     func.aarch64_tail_call_ids = []
-    if not enabled or func.is_vararg or func.hidden_sret_slot is not None:
+    if not enabled and not has_required_tail_calls(func):
+        return
+    if func.is_vararg or func.hidden_sret_slot is not None:
         return
     if any(arg.type.is_array or arg.type.is_struct for arg in func.args):
         return
@@ -61,9 +69,10 @@ def plan_aarch64_tail_calls(func: ParsedFunction, plan: FunctionStackMapPlan, *,
         header: CompilerInt4 = kernel.call_header(call_id)
         span: CompilerInt4 = kernel.call_span(call_id)
         # Exception polls, continuation/loop safepoints and frame protocols
-        # have distinct metadata contracts; only ordinary direct calls enter
-        # this first sibling-call tier.
-        if header.third or span.first > argument_registers:
+        # have distinct metadata contracts. An indirect callee is one more
+        # scalar operand, read before the frame is released.
+        if (header.third & ~(CALL_FLAG_INDIRECT | CALL_FLAG_REQUIRED_TAIL)
+                or span.first > argument_registers):
             continue
         result: CompilerInt4 = kernel.type_header(header.first)
         if result.first != TYPE_KIND_VOID and not _scalar_register_type(result):
@@ -81,6 +90,36 @@ def plan_aarch64_tail_calls(func: ParsedFunction, plan: FunctionStackMapPlan, *,
                 break
         if supported:
             func.aarch64_tail_call_ids.append(call_id)
+
+
+def has_required_tail_calls(func: ParsedFunction) -> bool:
+    kernel = get_indexed_function_kernel(func)
+    for block_id in range(len(kernel.block_names)):
+        count = kernel.instruction_count(block_id)
+        if count and kernel.instruction_kind_id(block_id, count - 1) == PARSED_INSTRUCTION_KIND_CALL:
+            if kernel.call_flags(kernel.instruction_call_id(block_id, count - 1)) & CALL_FLAG_REQUIRED_TAIL:
+                return True
+    return False
+
+
+def require_planned_tail_calls(func: ParsedFunction) -> None:
+    """Refuse ``func`` when a `musttail` call would keep its frame.
+
+    A language that promises tail calls cannot fall back to an ordinary call:
+    the program would run and then exhaust the stack.
+    """
+    kernel = get_indexed_function_kernel(func)
+    for block_id in range(len(kernel.block_names)):
+        for index in range(kernel.instruction_count(block_id)):
+            if kernel.instruction_kind_id(block_id, index) != PARSED_INSTRUCTION_KIND_CALL:
+                continue
+            call_id = kernel.instruction_call_id(block_id, index)
+            if (kernel.call_flags(call_id) & CALL_FLAG_REQUIRED_TAIL
+                    and call_id not in func.aarch64_tail_call_ids):
+                raise BackendUnavailable(
+                    f"self backend cannot make a required tail call in {func.name!r}/"
+                    f"{kernel.block_names[block_id]!r}: it needs a frame, stack arguments or an aggregate"
+                )
 
 
 def aarch64_tail_call_id_for_block(func: ParsedFunction, block_id: int) -> int:

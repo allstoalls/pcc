@@ -3889,6 +3889,16 @@ def _parse_block_instructions(
         ):
             line_index += 1
             continue
+        if line.startswith("musttail call ") or " = musttail call " in line:
+            _parse_call_instruction(
+                function_name,
+                block_name,
+                line.replace("musttail call ", "call ", 1),
+                indexed_seed, type_context=type_context,
+            )
+            indexed_seed.require_tail_call()
+            line_index += 1
+            continue
         parsed = _parse_instruction(function_name, block_name, line, type_context=type_context)
         dest = _instruction_destination_from_line(line)
         dest_value_id = -1 if dest is None else indexed_seed.value_id(dest)

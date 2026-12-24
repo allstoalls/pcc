@@ -34,6 +34,7 @@ from .code_profile import apply_function_order_profile
 from .precise_stackmap import precise_stackmap_tables_enabled
 from .self_backend_dynamic_alloca import X86_DYNAMIC_ARRAY
 from .self_backend_x86_dynamic_stack import emit_checked_dynamic_array, has_checked_dynamic_stack
+from .self_backend_aarch64_darwin_tail_calls import has_required_tail_calls, require_planned_tail_calls
 from .self_backend_emit import emit_function_blocks
 from .self_backend_float_bits import (
     float32_to_bits,
@@ -4228,6 +4229,7 @@ def _emit_function(
             return typed_lines
     if _detail is not None:
         detail_started = _detail.start()
+    require_planned_tail_calls(func)
     symbol = _asm_symbol(func.name)
     from .self_backend_x86_frame import fixed_frame_padding
     lines = _emit_prologue(
@@ -4596,7 +4598,8 @@ def _emit_prepared_x86_64_module(
             if phase_timing is not None:
                 phase_start = phase_timing.start()
             emitted_lines = None
-            if _X86_TYPED_MIR_COMPACT:
+            # Only the typed route releases the frame before a jump.
+            if _X86_TYPED_MIR_COMPACT or has_required_tail_calls(func):
                 if emit_detail is not None:
                     detail_started = emit_detail.start()
                 from .self_backend_x86_mir_emit import emit_x86_mir_compacted

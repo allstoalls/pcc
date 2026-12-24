@@ -15,7 +15,7 @@ consumers never need ``CompactParsedInstrView`` in their normal path.
 """
 
 from . import BackendUnavailable
-from .self_backend_call_flags import classify_call_flags
+from .self_backend_call_flags import CALL_FLAG_REQUIRED_TAIL, classify_call_flags
 from .self_backend_analysis import (
     _instruction_defined_value_from_id_parts,
     _instruction_defined_value_from_parts,
@@ -607,6 +607,11 @@ class IndexedFunctionSeed(IndexedCallPlane):
                 "indexed function seed call order is inconsistent"
             )
         self.instruction_kind_ids.append(call_kind_id)
+
+    def require_tail_call(self) -> None:
+        """Mark the last appended call as one that must leave the frame."""
+        flags = len(self.records) - 6
+        self.records.set(flags, self.records.get(flags) | CALL_FLAG_REQUIRED_TAIL)
 
     def operand_ref(self, text: str) -> int:
         if not is_local_value_ref(text):

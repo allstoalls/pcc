@@ -17,7 +17,9 @@ from .self_backend_x86_mir import (
     _instruction_suffixes, SYSV_ABI, WIN64_ABI,
 )
 from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIATE_RANGES
-from .self_backend_aarch64_darwin_tail_calls import aarch64_tail_call_id_for_block, plan_aarch64_tail_calls
+from .self_backend_aarch64_darwin_tail_calls import (
+    aarch64_tail_call_id_for_block, plan_aarch64_tail_calls, require_planned_tail_calls,
+)
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
 
 
@@ -755,8 +757,8 @@ class Lowerer:
         lines.extend(self.retire(operation.inputs,live_after,outgoing_regs))
         if tail:
             # The callee returns to this function's caller. The planner allows
-            # it only for a direct call without stack arguments or roots.
-            return lines+self.leave_frame()+["  jmp "+x64._asm_symbol(callee)]
+            # it only without stack arguments or roots.
+            return lines+self.leave_frame()+["  jmp "+("rax" if indirect else x64._asm_symbol(callee))]
         lines.append("  call "+("rax" if indirect else x64._asm_symbol(callee)))
         if stack_size:lines.append(f"  add rsp, {stack_size}")
         if name is not None and not ret_ty.is_void:
@@ -1180,6 +1182,7 @@ def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None)
         )
     result=_emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out)
     if result is None:func.aarch64_tail_call_ids=[]
+    else:require_planned_tail_calls(func)
     if plan is not ordinary:
         discarded=plan if result is None else ordinary
         if discarded.packed_records is not None:discarded.packed_records.close()

@@ -554,6 +554,9 @@ class AArch64ModuleBuilder:
         # a dot: ELF symbols carry no "_" prefix, so module globals such as
         # ``.modvar.<mod>.<name>`` reach this driver as dot-leading labels.
         if line.startswith(".") and not (line.endswith(":") and len(line.split()) == 1):
+            if line == ".text":
+                self._append_line(".section __TEXT,__text,regular,pure_instructions")
+                return
             raise EncodeError(f"directive {line.split()[0]!r} not proven")
 
         if line.endswith(":"):
