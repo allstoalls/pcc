@@ -76,6 +76,12 @@ def py_frame_top():
     return load_ptr(global_addr("pcc_py_frame_top"), 0)
 
 
+@c_abi_export("py_frame_top_address")
+def py_frame_top_address():
+    """Where this thread keeps its innermost active frame record."""
+    return global_addr("pcc_py_frame_top")
+
+
 @c_abi_export("py_frame_push")
 def py_frame_push(record, descriptor) -> None:
     _frame_link(record, descriptor)

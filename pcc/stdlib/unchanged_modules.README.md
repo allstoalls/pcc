@@ -62,6 +62,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/shelve.py` | 9648 | `79c518486265716cefe12673055269af73b82397992c4326fcd58e0c04a63135` |
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
 | `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
+| `Lib/signal.py` | 2495 | `0363c964c90ac0b3e515de5749205e6e6454051a1211058375d84d91eab6071a` |
 | `Lib/socket.py` | 37843 | `5505ab72fad4d3f96becab4510cf3c6c9df902078a0b3d170f53cf0bfe641d28` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/statistics.py` | 62238 | `a37d2238bf63d464b16aaa76e017061bd06061a56b7d49ebf9da987513382bc5` |

@@ -1885,9 +1885,13 @@ class NativeModuleAliasMixin:
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
                 published: list[tuple[str, Optional[str]]] = []
+                variables: list[str] = []
                 for export_name, export_info in _native_star_export_items(exports):
                     if self._star_name_is_variable(export_name, export_info):
-                        published.append((export_name, None))
+                        if export_info.get("kind") == "module_global":
+                            variables.append(export_name)
+                        else:
+                            published.append((export_name, None))
                         continue
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
@@ -1916,6 +1920,8 @@ class NativeModuleAliasMixin:
                         # Another statement assigns these names too, so the
                         # module reads its own variable, not the provider's.
                         self._emit_compiled_module_import_from(src_module, published)
+                    for variable in variables:
+                        self._import_star_variable(variable, src_module)
                 continue
             local_name = as_name or attr_name
             info = exports.get(attr_name)
@@ -2002,6 +2008,28 @@ class NativeModuleAliasMixin:
                 stmt, src_module, [(attr_name, as_name)],
             ):
                 return
+
+    def _import_star_variable(self, name: str, src_module: str) -> None:
+        """Import a variable that a star import binds and the module assigns
+        too. The provider may have left it unbound, as in one branch of an
+        ``if``; the star import then skips it."""
+        builder = self.builder
+        value = builder.call(
+            self.runtime["py_module_attr_get"],
+            [self._pooled_cstr_ptr(src_module, ".import.star.source"), self._attr_name_ptr(name)],
+            name=self._fresh("star.import.variable"),
+        )
+        bound = self.current_function.append_basic_block(self._fresh("star.import.bound"))
+        done = self.current_function.append_basic_block(self._fresh("star.import.unbound"))
+        builder.cbranch(
+            builder.icmp_unsigned("!=", value, ir.Constant(_CSTR, None), name=self._fresh("star.import.found")),
+            bound, done,
+        )
+        builder.position_at_end(bound)
+        self._gc_release(value, self._release_context_label("star_import_probe"))
+        self._emit_compiled_module_import_from(src_module, [(name, None)])
+        self.builder.branch(done)
+        self.builder.position_at_end(done)
 
     def _fill_star_import_from_namespace(self, local_name: str, src_module: str) -> None:
         """Give a star-imported name the value in the provider's namespace
@@ -2298,8 +2326,10 @@ class NativeModuleAliasMixin:
     def _program_module_variable(self, module_name: Optional[str], attr_name: str) -> bool:
         """Whether every module of the program shares the variable
         ``attr_name`` of its module ``module_name`` for reads and writes.
-        Reads of sys project its names (_native_sys_attribute_projection)."""
-        if module_name in (None, "sys") or module_name not in getattr(self, "_sibling_module_inits", ()):
+        The runtime has some of the names of sys itself."""
+        if module_name is None or module_name not in getattr(self, "_sibling_module_inits", ()):
+            return False
+        if module_name == "sys" and not self._sys_attribute_lives_on_module(attr_name):
             return False
         info = (self._native_module_exports or {}).get(module_name, {}).get(attr_name)
         return (info is not None and info.get("kind") == "module_global"
