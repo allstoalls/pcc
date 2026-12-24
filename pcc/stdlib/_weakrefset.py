@@ -1,16 +1,8 @@
-"""WeakSet, compiled from CPython's own pure-Python implementation.
+# Access WeakSet through the weakref module.
+# This code is separated-out because it is needed
+# by abc.py to load everything else at startup.
 
-Adapted from CPython v3.15.3 ``Lib/_weakrefset.py`` (Python Software
-Foundation License; notices in ``datetime.LICENSE.txt``). Two changes: ``ref``
-comes from ``weakref``, whose builtin dispatch owns it (pcc has no separate
-``_weakref`` module), and the comparisons build ``set(ref(item) for item in
-other)`` where CPython writes ``set(map(ref, other))`` -- the same set, built
-by the same calls, without a first-class ``ref`` value. Entries are weak
-references whose hash and equality follow their referents, and whose
-callback removes them from ``data``.
-"""
-
-from weakref import ref
+from _weakref import ref
 from types import GenericAlias
 
 __all__ = ['WeakSet']
@@ -113,19 +105,19 @@ class WeakSet:
     __le__ = issubset
 
     def __lt__(self, other):
-        return self.data < set(ref(item) for item in other)
+        return self.data < set(map(ref, other))
 
     def issuperset(self, other):
         return self.data.issuperset(ref(item) for item in other)
     __ge__ = issuperset
 
     def __gt__(self, other):
-        return self.data > set(ref(item) for item in other)
+        return self.data > set(map(ref, other))
 
     def __eq__(self, other):
         if not isinstance(other, self.__class__):
             return NotImplemented
-        return self.data == set(ref(item) for item in other)
+        return self.data == set(map(ref, other))
 
     def symmetric_difference(self, other):
         newset = self.copy()

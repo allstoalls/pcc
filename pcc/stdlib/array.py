@@ -276,7 +276,7 @@ class array:
     '__int64'.
     """
 
-    __slots__ = ("_code", "_size", "_layout", "_kind", "_data", "_view")
+    __slots__ = ("_code", "_size", "_layout", "_kind", "_data", "_view", "__weakref__")
 
     def __new__(cls, *args, **kwargs):
         if kwargs and (cls is array or cls.__init__ is object.__init__):

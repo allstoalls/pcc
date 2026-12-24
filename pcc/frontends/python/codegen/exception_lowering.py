@@ -850,7 +850,6 @@ class ExceptionLoweringMixin:
             self.env_class_hint.pop(local_name, None)
             self.env_class_object_hint.pop(local_name, None)
             self._cpy_env_flags.pop(local_name, None)
-            self._weak_dict_env_flags.pop(local_name, None)
             self._weakref_env_flags.pop(local_name, None)
         return True
 

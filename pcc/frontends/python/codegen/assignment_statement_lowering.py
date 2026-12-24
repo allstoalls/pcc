@@ -662,7 +662,6 @@ class AssignmentStatementLoweringMixin:
         self.builder.store(ir.Constant(_CSTR, None), alloca)
         self._virtual_literal_dict_expr_bindings.add(target.ident)
         self._cpy_env_flags.pop(target.ident, None)
-        self._weak_dict_env_flags.pop(target.ident, None)
         self._weakref_env_flags.pop(target.ident, None)
         self._owned_local_names.discard(target.ident)
         self._owned_local_has_value.discard(target.ident)
@@ -1037,7 +1036,6 @@ class AssignmentStatementLoweringMixin:
             self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint.pop(target.ident, None)
             self._cpy_env_flags.pop(target.ident, None)
-            self._weak_dict_env_flags.pop(target.ident, None)
             self._weakref_env_flags.pop(target.ident, None)
             return
         self._clear_native_module_object_alias(target.ident)
@@ -1058,7 +1056,6 @@ class AssignmentStatementLoweringMixin:
             self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint.pop(target.ident, None)
             self._cpy_env_flags.pop(target.ident, None)
-            self._weak_dict_env_flags.pop(target.ident, None)
             self._weakref_env_flags.pop(target.ident, None)
             module_global_alias = target.ident in self._module_globals and (
                 self.current_func_def is None
@@ -1137,11 +1134,6 @@ class AssignmentStatementLoweringMixin:
             self._threading_env_flags[target.ident] = threading_kind
         else:
             self._threading_env_flags.pop(target.ident, None)
-        weak_dict_kind = self._weak_dict_constructor_kind_for_expr(stmt.value)
-        if weak_dict_kind is not None:
-            self._weak_dict_env_flags[target.ident] = weak_dict_kind
-        else:
-            self._weak_dict_env_flags.pop(target.ident, None)
         weakref_kind = self._weakref_constructor_kind_for_expr(stmt.value)
         if weakref_kind is not None:
             self._weakref_env_flags[target.ident] = True

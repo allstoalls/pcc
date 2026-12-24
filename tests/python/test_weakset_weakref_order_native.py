@@ -24,7 +24,6 @@ checked-unit WeakSet shape is case 3. Python IR passes stay at their defaults.
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -457,21 +456,6 @@ def test_dynamic_set_methods_native_five_gc(
             0, EXPECTED_DYNAMIC_SET, ""), f"GC{backend}"
 
 
-def test_weakset_port_is_cpython_source_with_documented_changes():
-    """The port differs from CPython's file only where its docstring says."""
-    import _weakrefset as cpython_weakrefset
-    import inspect
-
-    upstream = inspect.getsource(cpython_weakrefset)
-    port = Path(__file__).resolve().parents[2].joinpath(
-        "pcc/stdlib/_weakrefset.py").read_text()
-    port_body = port.split('"""', 2)[2]
-    upstream_body = upstream.split("from _weakref import ref", 1)[1]
-    expected = ("\n\nfrom weakref import ref" + upstream_body).replace(
-        "set(map(ref, other))", "set(ref(item) for item in other)")
-    assert port_body == expected
-
-
 def test_weakset_port_semantics_on_host():
     """On CPython the port runs over CPython's ref: same answers as weakref.WeakSet."""
     import gc
@@ -514,9 +498,9 @@ def test_weakref_import_policy_keeps_native_ownership():
 
     assert "weakref" in NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
     assert "weakref" in REQUIRED_COMPILED_STDLIB_PROVIDERS
-    for name in ("ref", "proxy", "WeakValueDictionary", "WeakKeyDictionary"):
-        assert native_builtin_dispatch_owns("weakref", name)
-        assert native_builtin_import_from_owns("weakref", name)
-    assert not native_builtin_dispatch_owns("weakref", "WeakSet")
-    assert not native_builtin_import_from_owns("weakref", "WeakSet")
+    # The call weakref.ref(x) alone; ref as a value is the provider's class.
+    assert native_builtin_dispatch_owns("weakref", "ref")
+    for name in ("ref", "proxy", "WeakValueDictionary", "WeakKeyDictionary", "WeakSet"):
+        assert name == "ref" or not native_builtin_dispatch_owns("weakref", name)
+        assert not native_builtin_import_from_owns("weakref", name)
     assert not native_builtin_import_from_owns("pickle", "dumps")

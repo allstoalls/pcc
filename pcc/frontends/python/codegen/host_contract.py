@@ -257,7 +257,6 @@ L1_CODEGEN_HOST_ATTRS = (
     "_bounded_int_abi_function_names",
     "_unboxed_typed_int_abi_cache",
     "_unsafe_bindings",
-    "_weak_dict_env_flags",
     "_weakref_env_flags",
     "ast_module",
     "builder",
@@ -638,7 +637,6 @@ L1_CODEGEN_HOST_METHODS = (
     "_valueclass_payload_ir_type",
     "_is_valueclass_payload_type",
     "_virtual_thread_frame_map",
-    "_weak_dict_constructor_kind_for_expr",
     "_weakref_call_expr_returns_owned_object",
     "_weakref_constructor_kind_for_expr",
     # Methods identified by the class_gen standalone fallback probe

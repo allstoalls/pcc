@@ -320,6 +320,7 @@ _class_has_container_base = extern("pcc_class_has_container_base", (c_ptr, c_int
 py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
 _super_mro_index = extern("pcc_class_super_mro_index", (c_ptr, c_ptr), c_int64)
 _class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
+pcc_class_object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
 _class_new_from_objects = extern("pcc_class_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_mark_exception_subclass = extern("py_class_mark_exception_subclass", (c_ptr,), c_void)
@@ -480,7 +481,9 @@ def _note_class_defines_del() -> None:
 # holds a data descriptor, such as a property, under the name of a field.
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
 # the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
-# from 16 up belong to py_match_runtime.py.
+# 16 to 64 belong to py_match_runtime.py, 256 and 512 to py_weakref_type.py.
+# _ANSWERS_CLASS: the class itself defines ``__class__`` or
+# ``__getattribute__``, so an instance may claim another class than its own.
 #
 # A subclass takes the other bits from its bases when it is made. Both writers
 # update one word, so one of them sees the other. A bit only says that the
@@ -496,8 +499,27 @@ _STORES_MAY_HOOK = 1
 _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
+_ANSWERS_CLASS = 128
 _LATE_STORE_HOOKS_SHIFT = 8
 define_global_i32("pcc_class_store_hooks", 0)
+define_global_i32("pcc_class_answers_class", 0)
+
+
+@c_abi_export("pcc_class_answers_dunder_class")
+def _answers_dunder_class(cls) -> int:
+    """Whether reading ``__class__`` of an instance of ``cls`` may give
+    something else than ``cls``."""
+    if load_i32(global_addr("pcc_class_answers_class"), 0) == 0 or ptr_is_null(cls) != 0:
+        return 0
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if (load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _ANSWERS_CLASS) != 0:
+            return 1
+        index = index + 1
+    return 0
 
 
 @c_abi_export("pcc_class_note_class_store_hook")
@@ -507,7 +529,11 @@ def _note_class_store_hook(cls, name, describes: int) -> None:
     flags: int = 0
     if _strs_eq(name, cstr("__setattr__")) != 0 or _strs_eq(name, cstr("__delattr__")) != 0:
         flags = _STORES_MAY_HOOK
-    elif describes != 0:
+    elif ((_strs_eq(name, cstr("__class__")) != 0 or _strs_eq(name, cstr("__getattribute__")) != 0)
+            and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0):
+        atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _ANSWERS_CLASS, "acq_rel")
+        store_i32(global_addr("pcc_class_answers_class"), 0, 1)
+    if flags == 0 and describes != 0:
         flags = _HAS_DATA_DESCRIPTOR
         if _lookup_field_index(cls, name) >= 0:
             flags = _HAS_DATA_DESCRIPTOR | _FIELD_MAY_BE_DESCRIPTOR
@@ -5872,7 +5898,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 if py_err_occurred() != 0:
                     return null()
     outcome_epoch: int = _class_attr_cache_epoch()
-    if _cstr_is_dunder_class(name) != 0:
+    if _cstr_is_dunder_class(name) != 0 and (
+            _answers_dunder_class(cls) == 0 or pcc_class_object_overrides(cls, name) == 0):
         if ptr_is_null(cls) == 0:
             py_incref(cls)
         return cls

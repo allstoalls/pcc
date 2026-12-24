@@ -18,6 +18,7 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
+    PY_TYPE_WEAKREF,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -162,6 +163,7 @@ py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
+py_weakref_repr = extern("py_weakref_repr", (c_ptr,), c_ptr)
 py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_complex_repr = extern("py_complex_repr", (c_ptr,), c_ptr)
@@ -5287,6 +5289,7 @@ def _class_display_name(cls):
     return _cat_take(_cat_take(module, _str_lit1(46)), qual)  # '.'
 
 
+@c_abi_export("py_identity_hex")
 def _identity_hex(o):
     """NEW str of ``hex(id(o))``."""
     value: int = py_obj_id(o)
@@ -5706,6 +5709,8 @@ def py_obj_repr(o):
     if tag == PY_TYPE_MEMORYVIEW:
         head = py_str_new(cstr("<memory at "), 11)
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_WEAKREF:
+        return py_weakref_repr(o)
     return _default_object_repr(o, tag)
 
 
