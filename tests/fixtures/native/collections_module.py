@@ -217,3 +217,13 @@ print(collections.abc.__name__)
 # The elements are hashed before they are looked up.
 err(lambda: Counter([[1]]))
 err(lambda: Counter([{1: 2}]))
+
+
+class Settings(UserDict):
+    pass
+
+
+settings = Settings(a=1)
+other = settings.copy()
+other['b'] = 2
+print(type(other).__name__, other, settings)

@@ -196,8 +196,6 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
         "keyword": (ROOT / "pcc/stdlib/keyword.py").resolve(),
         # Its Counter and ChainMap are classes of collections.abc.
         "collections.abc": (ROOT / "pcc/stdlib/collections.abc.py").resolve(),
-        # UserDict.copy imports it.
-        "copy": (ROOT / "pcc/stdlib/copy.py").resolve(),
         "_pcc_async": (ROOT / "pcc/stdlib/_pcc_async.py").resolve(),
         "_pcc_frozendict": (ROOT / "pcc/stdlib/_pcc_frozendict.py").resolve(),
         "_thread": (ROOT / "pcc/stdlib/_thread.py").resolve(),

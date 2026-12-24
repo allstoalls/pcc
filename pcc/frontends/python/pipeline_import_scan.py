@@ -217,14 +217,16 @@ def _source_uses_builtin_generic_alias(source: str) -> bool:
             if not (before.isalnum() or before == "_" or before == "."):
                 return True
             start = source.find(name, start + 1)
-    for line in source.splitlines():
+    for base in ("(list", "(tuple", "(dict", "(set", "(frozenset"):
         # class Table(dict): Table[int] inherits the member.
-        if line.lstrip().startswith("class ") and "(" in line:
-            opening = line.find("(")
-            for base in ("(list", "(tuple", "(dict", "(set", "(frozenset"):
-                if line.startswith(base, opening) and line[opening + len(base):opening + len(base) + 1] in "),":
-                    if line[:opening].split()[-1] + "[" in source:
-                        return True
+        opening = source.find(base)
+        while opening >= 0:
+            end = opening + len(base)
+            words = source[source.rfind("\n", 0, opening) + 1:opening].split()
+            if (source[end:end + 1] in (")", ",") and len(words) == 2 and words[0] == "class"
+                    and words[1] + "[" in source):
+                return True
+            opening = source.find(base, end)
     if ")[" not in source and "][" not in source:
         return False
     for line in source.splitlines():

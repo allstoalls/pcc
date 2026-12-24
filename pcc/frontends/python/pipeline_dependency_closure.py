@@ -2556,6 +2556,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "_py_warnings": ("builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     "base64": ("getopt", "io", "sys"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
+    "collections": ("copy",),
     "contextlib": ("os",),
     "functools": ("collections",),
     "operator": ("functools",),
@@ -2569,6 +2570,7 @@ _UNLINKED_PROVIDER_EDGES = {
 # with a dot must be read from the module or imported from it. Whoever calls
 # copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = (
+    ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
     ("functools", "cache_info", "collections"),
     ("operator", "methodcaller", "functools"),

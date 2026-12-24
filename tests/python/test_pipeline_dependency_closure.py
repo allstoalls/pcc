@@ -330,7 +330,7 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
     isolated = discover(tmp_path)
     assert {name for name, _ in isolated} == {
         "program", "weakref", "_weakref", "_weakrefset", "itertools",
-        "_collections_abc", "collections", "collections.abc", "copy", "keyword", "_pcc_frozendict",
+        "_collections_abc", "collections", "collections.abc", "keyword", "_pcc_frozendict",
         "types", "_types", "_pcc_async", "_pcc_type_alias", "_thread",
         "sys", "_sitebuiltins", "_pcc_audit", "pcc.driver.python_target",
     }

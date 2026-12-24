@@ -50,6 +50,15 @@ def body(text,name):
     return match.group(1)
 
 
+def stubs(text):
+    """The program's functions that a native build cannot run."""
+    found=re.findall(r'^define [^\n]*@([\w.]+)\((?:(?!^\}).)*?^strict\.nolib\.stub:',text,re.M|re.S)
+    # This compile links the shallow closure: _py_warnings imports functools
+    # and inspect inside these two, and nothing in the program calls them.
+    return [name for name in found if name not in (
+        'user__py_warnings_deprecated___call__','user__py_warnings__warn_unawaited_coroutine')]
+
+
 @pytest.mark.parametrize('target,platform',[(None,'linux'),('arm64-apple-darwin','darwin')])
 def test_real_os_initializer_publishes_owned_callables_and_target_constants(tmp_path,monkeypatch,target,platform):
     text=emit(tmp_path,monkeypatch,'''import os
@@ -67,7 +76,7 @@ def probe(path):
         assert re.search(r'call i64 \(ptr, ptr, ptr\) @py_module_attr_set[^\n]*@.pyattr\.'+member+r'[, ]',initializer)
     # One collector: no address lease is taken (item 2 (d)).
     assert 'pcc_gc_foreign_lease_acquire' not in initializer and 'pcc_gc_foreign_lease_release' not in initializer
-    assert 'strict.nolib.stub' not in text and not re.search(r'\bcall [^\n]*@py_cpy_',text)
+    assert not stubs(text) and not re.search(r'\bcall [^\n]*@py_cpy_',text)
 
 
 def test_compiled_context_value_and_getattr_reads_use_live_namespace(tmp_path,monkeypatch):
@@ -92,7 +101,7 @@ def test_user_module_named_os_keeps_its_own_definitions(tmp_path,monkeypatch):
     # The module's own ``open`` is a real function object: named, slotted,
     # or static-definition construction (capture-free, static signature).
     assert re.search(r'\bcall [^\n]*@py_func_new_(?:named|signature_slots|static_def)\(',initializer)
-    assert 'strict.nolib.stub' not in text and not re.search(r'\bcall [^\n]*@py_cpy_',text)
+    assert not stubs(text) and not re.search(r'\bcall [^\n]*@py_cpy_',text)
 
 
 def test_module_initializer_helper_is_in_native_method_contract():
@@ -116,7 +125,7 @@ def probe(path):
     probe = body(text, 'user_consumer_probe')
     assert bool('@py_obj_call_slots' in probe), 'mkdir must retain the normal callable binder'
     assert bool('@py_module_attr_get' in probe), 'mkdir must read its published module owner'
-    assert not bool('strict.nolib.stub' in text), 'mkdir produced a strict stub'
+    assert not bool(stubs(text)), 'mkdir produced a strict stub'
     assert not bool(re.search(r'\bcall [^\n]*@py_cpy_', text)), 'mkdir used a CPython bridge'
 
 
@@ -146,7 +155,7 @@ def test_codegen_uses_retained_source_identity_with_synthetic_file(monkeypatch):
     codegen._module_source_path = str(ROOT / 'pcc/stdlib/os.py')
     text = str(codegen.generate(module))
     assert bool('@py_os_open_function' in body(text, '_pcc_py_module_top_os'))
-    assert not bool('strict.nolib.stub' in text)
+    assert not bool(stubs(text))
 
 
 def _directory_symlinks_available() -> bool:
