@@ -567,7 +567,7 @@ def _part_47(out):
     _append_method(out, '_emit_thread_safepoint', (('self', 'pos', False),))
     _append_method(out, '_emit_application_safepoint', (('self', 'pos', False), ('runs_signal_handlers', 'pos', True)))
     _append_method(out, '_instrument_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('qualname', 'pos', True), ('module_frame', 'pos', True)))
-    _append_method(out, '_open_python_activation', (('self', 'pos', False), ('fn', 'pos', False)))
+    _append_method(out, '_open_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('module_frame', 'pos', True)))
     _append_method(out, '_pooled_cstr_ptr', (('self', 'pos', False), ('payload', 'pos', False), ('prefix', 'pos', True)))
     _append_method(out, '_zero_of', (('self', 'pos', False), ('ir_ty', 'pos', False)))
     _append_method(out, '_begin_handled_exception_scope', (('self', 'pos', False), ('exception_slot', 'pos', False), ('preserve', 'pos', True)))
@@ -820,6 +820,7 @@ def _part_70(out):
     _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True), ('module_name', 'pos', True)))
     _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
     _append_method(out, '_call_is_int_builtin', (('self', 'pos', False), ('expr', 'pos', False)))
+    _append_method(out, '_stands_for_c_code', (('self', 'pos', False),))
 
 
 def _build_static_methods():

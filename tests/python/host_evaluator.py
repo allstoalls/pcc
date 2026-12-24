@@ -32,11 +32,12 @@ def load(name, modules=None):
 tokenizer = load("_tokenize")
 # CPython has no modules of these names.
 for _name in ("_ast_errors", "_ast_parser", "_pcc_annotation_text", "_pcc_incomplete", "_pcc_symbols",
-              "_pcc_compile", "_pcc_eval"):
+              "_pcc_compile", "_pcc_frames", "_pcc_eval"):
     if _name not in sys.modules:
         sys.modules[_name] = load(_name, {"_tokenize": tokenizer})
 parser = sys.modules["_ast_parser"]
 evaluator = sys.modules["_pcc_eval"]
+frames = sys.modules["_pcc_frames"]
 run_compile = evaluator.run_compile
 run_eval = evaluator.run_eval
 run_exec = evaluator.run_exec

@@ -38,6 +38,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "dict_subclass_order",
     "dir_of_objects",
     "evaluated_generators",
+    "evaluated_tracebacks",
     "exception_subclass_members",
     "frozendict_classes",
     "frozendict_objects",

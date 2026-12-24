@@ -14,7 +14,7 @@ not rebuilding all of CPython.
 | Module | Status | Notes |
 |---|---|---|
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup |
-| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors. Refused: type parameters, `type` statements, template strings and `compile` of a tree; the module's docstring lists the rest |
+| `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source. Refused: type parameters, `type` statements, template strings and `compile` of a tree; the module's docstring lists the rest |
 | `sys` | skeleton | argv, exit, platform, version; the standard streams, also as `__stdout__` and its siblings; UTF-8 mode encoding queries |
 | `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |

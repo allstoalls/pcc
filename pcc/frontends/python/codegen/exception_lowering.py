@@ -1975,7 +1975,7 @@ class ExceptionLoweringMixin:
         exc: ir.Value,
         span: Optional[SourceSpan],
     ) -> None:
-        if span is None:
+        if span is None or self._stands_for_c_code():
             return
         span = self._error_site_span(span)
         func_ptr = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
@@ -2045,7 +2045,7 @@ class ExceptionLoweringMixin:
             return
         # The innermost expression (or statement) being lowered: the
         # error still passes through this frame at that line.
-        span = self._error_site_span(span)
+        span = None if self._stands_for_c_code() else self._error_site_span(span)
         err_target = self._current_try_err_block()
         function_exit_edge = err_target is None
         if function_exit_edge:

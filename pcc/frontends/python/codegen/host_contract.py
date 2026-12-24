@@ -862,6 +862,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_attribute_failure",
     "_emit_error_releases",
     "_call_is_int_builtin",
+    "_stands_for_c_code",
 )
 
 

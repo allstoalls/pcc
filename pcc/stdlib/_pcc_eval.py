@@ -15,17 +15,23 @@ CPython: the source is module-level code, whose names are looked up in
 generator expression in it sees only ``globals`` and its enclosing functions.
 
 For direct calls without explicit namespaces the compiler supplies the module
-dictionary and, in an optimized function, a fresh locals snapshot. An indirect
-eval without a caller namespace can still evaluate closed expressions. Name
-access and nested scopes need the caller's real namespace.
+dictionary and, in an optimized function, a fresh locals snapshot. A call of
+``eval``, ``exec``, ``locals`` and the like through a value uses the frame of
+the source that makes it. Compiled code has no such frame: an indirect eval
+there can still evaluate closed expressions, but name access and nested scopes
+need the caller's real namespace.
+
+Running code links a record of its frame between those of the compiled
+functions (:mod:`_pcc_frames`), so that ``sys._getframe`` and tracebacks show
+the source's frames and none of this module's.
 
 Not supported, each with a NotImplementedError before any of the source runs:
 type parameters, ``type`` statements, template strings, ``compile`` of an
 ``ast`` tree, the mode "func_type", type comments, optimized trees and trees of
-an older Python. A frame of the source is known to ``sys._getframe`` only when
-the source calls it by that name, and a traceback shows the frames of this
-module in place of the source's. The flags that ``compile``, ``eval`` and
-``exec`` inherit are those of a source that calls them, not of compiled code.
+an older Python. A frame has no ``f_generator``, and a generator that another
+one delegates to with ``yield from`` has the ``f_back`` of its own caller. The
+flags that ``compile``, ``eval`` and ``exec`` inherit are those of a source
+that calls them, not of compiled code.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ import operator
 import os
 import sys
 
+import _pcc_frames as _frames
 import _weakref
 from _pcc_compile import UNBOUND as _UNBOUND
 from _pcc_compile import Code as _Code
@@ -170,12 +177,24 @@ class _Frame:
         self.builtin_names = builtin_names
         self.fast = fast                    # the slots, see _pcc_compile
         self.stack = []
-        self.pc = 0
+        self.pc = 0                         # of the next instruction
         self.blocks = None                  # (handler, stack height, level)
         self.handled = None                 # the errors of the active handlers
         self.value = None                   # what a yield or await gives out
         self.again = None                   # (error, traceback) of a bare raise
-        self.snapshot = None                # for sys._getframe
+        # For _pcc_frames.
+        self.record = 0                     # the runtime's, while the frame runs
+        self.is_suspended = False
+        self.reference = None               # to the frame object
+        self.more_locals = None             # what a debugger added
+        self.trace = None
+        self.trace_lines = True
+        self.trace_opcodes = False
+
+    @property
+    def shown(self):
+        """The frame object; the runtime asks for it by this name."""
+        return _frames.shown(self)
 
 
 def _run(frame, level):
@@ -273,7 +292,7 @@ def _unwind(frame, level, error):
     if not blocks or blocks[-1][2] < level:
         return False
     if frame.again is not None:
-        if frame.again[0] is error:
+        if frame.again[0] is error and not _NATIVE:
             # A bare raise leaves the traceback alone.
             error.__traceback__ = frame.again[1]
         frame.again = None
@@ -288,6 +307,8 @@ def _unwind(frame, level, error):
 def _caught(frame, error, is_thrown):
     """Go to the handler for an error that a generator is resumed with.
     ``is_thrown`` is false for one that an awaited object raised."""
+    frame.is_suspended = False
+    _frames.trace(error, frame)
     if frame.blocks is None:
         return False
     if is_thrown and frame.handled:
@@ -306,11 +327,15 @@ def _caught(frame, error, is_thrown):
 
 
 def _start(frame):
-    if not frame.code._guarded:
-        return _execute(frame)
-    frame.blocks = []
-    frame.handled = []
-    return _run(frame, 0)
+    _frames.enter(frame)
+    try:
+        if not frame.code._guarded:
+            return _execute(frame)
+        frame.blocks = []
+        frame.handled = []
+        return _run(frame, 0)
+    finally:
+        _frames.leave(frame)
 
 
 def _execute(frame: _Frame):
@@ -335,6 +360,7 @@ def _execute(frame: _Frame):
             op: int = ops[pc]
             arg: int = args[pc]
             pc += 1
+            frame.pc = pc
             if op == 1:  # LOAD_FAST
                 value = fast[arg]
                 if value is _UNBOUND:
@@ -497,17 +523,14 @@ def _execute(frame: _Frame):
             elif op == 35:  # POP_BLOCK
                 frame.blocks.pop()
             elif op == 36 or op == 37 or op == 38:  # YIELD, AWAIT, DELEGATE
-                frame.pc = pc
                 frame.value = stack.pop()
+                frame.is_suspended = True
                 return _YIELD if op == 36 else _AWAIT if op == 37 else _DELEGATE
             elif op == 39:  # RERAISE
-                frame.pc = pc
                 return _RERAISE
             elif op == 40:  # END_HANDLER
-                frame.pc = pc
                 return _END_HANDLER
             elif op == 41:  # CALL_FRAME
-                frame.pc = pc
                 count, shown = code._data[arg]
                 values = []
                 if count:
@@ -519,7 +542,6 @@ def _execute(frame: _Frame):
                 if stack.pop() is None:
                     pc = arg
             elif op == 43:  # END_ASYNC_FOR
-                frame.pc = pc
                 if not isinstance(stack[-1], StopAsyncIteration):
                     return _RERAISE
                 del stack[-2:]
@@ -529,10 +551,10 @@ def _execute(frame: _Frame):
             else:
                 value = _OPERATIONS[op - 50](frame, stack, arg)
                 if value is not None:
-                    frame.pc = pc
                     return value
-    except BaseException:
-        frame.pc = pc
+    except BaseException as error:
+        if frame.again is None:
+            _frames.trace(error, frame)
         raise
 
 
@@ -586,10 +608,6 @@ def _global(frame, name, direct=False):
         _set_global(names, name, value)
     return value
 
-
-def _line(frame):
-    code = frame.code
-    return code._places[max(frame.pc - 1, 0)][0] + code._shift
 
 
 def _snapshot(frame, shown):
@@ -645,7 +663,7 @@ def _read(frame, shown, kind, function, args, kwargs):
         names = _snapshot(frame, shown)
         return names if kind == "vars" else sorted(names.keys())
     if kind == "_getframe":
-        return _frame_at(frame, *args)
+        return getframe(*args)
     if kind == "type":
         return _made_type(frame, function, args, kwargs)
     inherited = frame.code._flags & _FUTURE_FLAGS
@@ -692,45 +710,7 @@ def _super_of(frame):
 
 def getframe(depth=0, /):
     """The callable exposed through the sys module to C extensions."""
-    return sys._getframe(max(0, operator.index(depth)) + 1)
-
-
-class _FrameSnapshot:
-    """Host-side model for the writable frame snapshots of native programs."""
-
-
-def _new_snapshot(frame, back):
-    """The object that sys._getframe() gives for ``frame``."""
-    if _NATIVE:
-        # A fresh native snapshot is detached from the active stack.
-        snapshot = sys._getframe()
-    else:
-        snapshot = _FrameSnapshot()
-    snapshot.f_back = back
-    snapshot.f_code = frame.code
-    snapshot.f_globals = frame.global_names
-    snapshot.f_lasti = -1
-    frame.snapshot = snapshot
-    return snapshot
-
-
-def _frame_at(frame, depth=0):
-    depth = operator.index(depth)
-    snapshot = frame.snapshot
-    if snapshot is None:
-        back = sys._getframe(1)
-        own_names = back.f_globals
-        while back is not None and back.f_globals is own_names:
-            back = back.f_back
-        snapshot = _new_snapshot(frame, back)
-    snapshot.f_locals = _snapshot(frame, ())
-    snapshot.f_lineno = _line(frame)
-    while depth > 0:
-        snapshot = snapshot.f_back
-        if snapshot is None:
-            raise ValueError("call stack is not deep enough")
-        depth -= 1
-    return snapshot
+    return _frames.at(max(0, operator.index(depth)))
 
 
 # ------------------------------------------------------------------ functions
@@ -838,9 +818,12 @@ async def _generate_async(frame):
 
 def _resume(frame):
     frame.value = None
-    if frame.blocks is None:
-        return _execute(frame)
-    return _run(frame, 0)
+    frame.is_suspended = False
+    _frames.enter(frame)
+    try:
+        return _execute(frame) if frame.blocks is None else _run(frame, 0)
+    finally:
+        _frames.leave(frame)
 
 
 def _make_function(frame, stack, arg):
@@ -1082,7 +1065,9 @@ def _list_extend(frame, stack, arg):
         kind = type(value)
         if hasattr(kind, "__iter__") or hasattr(kind, "__getitem__"):
             raise
-        raise TypeError("Value after * must be an iterable, not " + _type_name(value)) from None
+        iterator = None
+    if iterator is None:
+        raise TypeError("Value after * must be an iterable, not " + _type_name(value))
     stack[-1 - arg].extend(iterator)
 
 
@@ -1192,7 +1177,7 @@ def _iterated(value):
         kind = type(value)
         if hasattr(kind, "__iter__") or hasattr(kind, "__getitem__"):
             raise
-        raise TypeError("cannot unpack non-iterable " + _type_name(value) + " object") from None
+    raise TypeError("cannot unpack non-iterable " + _type_name(value) + " object")
 
 
 def _unpacked(value, count):
@@ -1342,7 +1327,8 @@ def _setup_annotations(frame, stack, arg):
 
 
 def _bind_reader(frame, stack, arg):
-    """Tie a builtin that reads its caller, used as a value, to this block."""
+    """Make of a builtin that reads its caller, used as a value, a function
+    that finds the caller. ``shown`` is only known for a call in this block."""
     function = stack[-1]
     kind = _readers.get(id(function))
     if kind is None or (kind == "super" and not _NATIVE):
@@ -1350,7 +1336,8 @@ def _bind_reader(frame, stack, arg):
     shown = frame.code._data[arg]
 
     def reader(*args, **kwargs):
-        return _read(frame, shown, kind, function, args, kwargs)
+        caller = _caller(kind)
+        return _read(caller, shown if caller is frame else (), kind, function, args, kwargs)
 
     reader.__name__ = reader.__qualname__ = kind
     reader.__module__ = "sys" if kind == "_getframe" else "builtins"
@@ -1906,31 +1893,36 @@ _OPERATIONS = [
 # ------------------------------------------------------------------ builtins
 
 
-def _globals(*args):
-    raise NotImplementedError("globals() is only supported as a direct call")
+def _caller(name):
+    frame = _frames.active()
+    if frame is None:
+        raise NotImplementedError(name + "() of compiled code is only supported as a direct call")
+    return frame
 
 
-def _locals(*args):
-    raise NotImplementedError("locals() is only supported as a direct call")
+def _globals():
+    return _caller("globals").global_names
+
+
+def _locals():
+    return _snapshot(_caller("locals"), ())
 
 
 def _vars(*args):
     if len(args) > 1:
         raise TypeError("vars expected at most 1 argument, got " + str(len(args)))
-    if not args:
-        raise NotImplementedError("vars() is only supported as a direct call")
-    return vars(args[0])
+    return vars(args[0]) if args else _snapshot(_caller("vars"), ())
 
 
 def _dir(*args):
     if len(args) > 1:
         raise TypeError("dir expected at most 1 argument, got " + str(len(args)))
-    if not args:
-        raise NotImplementedError("dir() is only supported as a direct call")
-    return dir(args[0])
+    return dir(args[0]) if args else sorted(_snapshot(_caller("dir"), ()).keys())
 
 
 def _super(*args):
+    if not args:
+        return _super_of(_caller("super"))
     if len(args) != 2:
         raise NotImplementedError("super() takes a class and an object here")
     return super(args[0], args[1])
@@ -2154,16 +2146,6 @@ def eval_code(code, global_names, local_names, closure=()):
     if code._flags & 1:
         local_names = None
     frame = _Frame(code, global_names, local_names, _builtin_names(global_names), fast)
-    if not _NATIVE:
-        _new_snapshot(frame, sys._getframe(1))
-    else:
-        # The snapshot's caller is the caller of this function, also when that
-        # is a compiled extension.
-        snapshot = sys._getframe()
-        snapshot.f_code = code
-        snapshot.f_globals = global_names
-        snapshot.f_lasti = -1
-        frame.snapshot = snapshot
     kind = code._flags & (_GENERATOR | _COROUTINE | _ASYNC_GENERATOR)
     if kind == _COROUTINE:
         return _await(frame)
@@ -2193,6 +2175,12 @@ def _evaluate(source, global_names, local_names, inherited=0):
 def _evaluate_arguments(name, values, inherited=0):
     """Run the bound arguments of eval() or exec()."""
     source, global_names, local_names, closure = values
+    if global_names is None:
+        frame = _frames.active()
+        if frame is not None:
+            global_names = frame.global_names
+            if local_names is None:
+                local_names = _snapshot(frame, ())
     if name == "eval":
         if local_names is not None and not _is_mapping(local_names):
             raise TypeError("locals must be a mapping")
