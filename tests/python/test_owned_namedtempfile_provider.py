@@ -21,6 +21,7 @@ def invoke(runtime,manager,name,*args):
     return runtime.call(fn,Obj('tuple',list(args)),None)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_named_tempfile_name_write_close_delete_false(tmp_path):
     runtime=FileRuntime();manager=create(runtime,tmp_path,delete=False)
     assert runtime.error is None and manager is not None
@@ -35,6 +36,7 @@ def test_named_tempfile_name_write_close_delete_false(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('on_close',(True,False))
 def test_delete_policy_close_and_context_exit(tmp_path,on_close):
     runtime=FileRuntime();manager=create(runtime,tmp_path,on_close=on_close)
@@ -48,6 +50,7 @@ def test_delete_policy_close_and_context_exit(tmp_path,on_close):
     assert runtime.error is None and not runtime.frames and not runtime.leases
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_delegated_bound_method_keeps_wrapper_owner(tmp_path):
     runtime=FileRuntime();manager=create(runtime,tmp_path)
     fn=runtime.getattr(manager,runtime.cstr('write'))
@@ -57,6 +60,7 @@ def test_delegated_bound_method_keeps_wrapper_owner(tmp_path):
     assert list(tmp_path.iterdir())==[]
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pathlike_directory_calls_fspath_once(tmp_path):
     runtime=FileRuntime();cls=Obj('class');path=runtime.instance(cls);events=[]
     def fspath(captures,args):events.append('fspath');return runtime.string(str(tmp_path))
@@ -67,6 +71,7 @@ def test_pathlike_directory_calls_fspath_once(tmp_path):
     assert list(tmp_path.iterdir())==[] and not runtime.frames and not runtime.leases
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_finalizer_preserves_pending_exception_and_removes_file(tmp_path):
     runtime=FileRuntime();manager=create(runtime,tmp_path,on_close=False)
     original=Obj('exception',(2,'original'));runtime.error=original
@@ -75,6 +80,7 @@ def test_finalizer_preserves_pending_exception_and_removes_file(tmp_path):
     assert not runtime.frames and not runtime.leases
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('failure',('mode','setattr'))
 def test_construction_failure_rolls_back_file_and_descriptor(tmp_path,failure):
     runtime=FileRuntime();runtime.fail_setattr=failure=='setattr'
@@ -116,6 +122,7 @@ def test_fspath_does_not_accept_instance_override():
     assert runtime.error.value[0]==3 and not runtime.frames and not runtime.leases
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cleanup_keeps_original_resource_when_public_attributes_change(tmp_path):
     runtime=FileRuntime();manager=create(runtime,tmp_path)
     original=Path(manager.attrs['name'].value)

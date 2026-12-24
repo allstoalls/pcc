@@ -214,6 +214,7 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_live_waitset_retries_eintr_against_absolute_deadline(
     tmp_path: Path, pcc_runtime_archive: Path
 ) -> None:

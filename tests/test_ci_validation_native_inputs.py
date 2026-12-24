@@ -34,6 +34,7 @@ def prepare(product, monkeypatch, platform='linux-x86_64'):
     return directory, root, manifest, originals, checked
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('domain,lane', [('shared', lane) for lane in planner.LANES] + [
     ('cpp', 'integration'), ('ci-contracts', 'integration')])
 def test_native_source_adopts_exact_existing_stage1_and_runtime_without_global_routing(product, monkeypatch, domain, lane):
@@ -54,6 +55,7 @@ def test_native_source_adopts_exact_existing_stage1_and_runtime_without_global_r
     assert checked == [runtime, runtime]
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_rust_integration_binds_only_runtime_and_transport_receipts(product, monkeypatch):
     directory, root, manifest, originals, checked = prepare(product, monkeypatch)
     state, updates = native.admit(root, directory, domain='rust', lane='integration', environ=environment())
@@ -127,6 +129,7 @@ def test_shared_darwin_source_owner_preserves_linux_stage1_contract(tmp_path, mo
         native.admit(tmp_path, tmp_path, domain='shared', lane='ordinary', environ={})
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_shared_darwin_integration_admits_exact_same_run_native_bundle(product, monkeypatch):
     directory, root, manifest, originals, checked = prepare(product, monkeypatch, 'macos-arm64')
     state, updates = native.admit(root, directory, domain='shared', lane='integration',
@@ -145,6 +148,7 @@ def test_shared_darwin_integration_admits_exact_same_run_native_bundle(product, 
         native.verify_after(root, state)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_shared_darwin_integration_rejects_foreign_or_missing_bundle(product, monkeypatch):
     directory, root, manifest, originals, checked = prepare(product, monkeypatch)
     with pytest.raises(ValueError, match='require macOS arm64'):
@@ -194,6 +198,7 @@ def test_inherited_native_inputs_cannot_replace_this_run_bundle(name, tmp_path, 
         native.admit(tmp_path, tmp_path, domain=domain, lane=lane, environ={name: 'unverified'})
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('field,value', [
     ('GITHUB_SHA', 'c' * 40), ('GITHUB_RUN_ID', '999'), ('GITHUB_RUN_ATTEMPT', '99'),
     ('GITHUB_REPOSITORY', 'other/pcc'),
@@ -207,6 +212,7 @@ def test_bundle_from_another_source_run_attempt_or_repository_is_rejected(field,
     assert checked == []
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('domain,lane', [('shared', 'ordinary'), ('ci-contracts', 'integration'), ('rust', 'integration')])
 def test_runtime_provenance_failure_cannot_publish_fixture_environment(product, monkeypatch, domain, lane):
     directory, root, _manifest, _originals, _checked = prepare(product, monkeypatch)
@@ -217,6 +223,7 @@ def test_runtime_provenance_failure_cannot_publish_fixture_environment(product, 
         native.admit(root, directory, domain=domain, lane=lane, environ=environment())
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('target', ['manifest', 'runtime', 'compiler', 'source'])
 @pytest.mark.parametrize('domain,lane', [('shared', 'ordinary'), ('ci-contracts', 'integration'), ('rust', 'integration')])
 def test_consumed_native_inputs_cannot_change_during_source_campaign(target, product, monkeypatch, domain, lane):
@@ -234,6 +241,7 @@ def test_consumed_native_inputs_cannot_change_during_source_campaign(target, pro
         native.verify_after(root, state)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('field,value', [
     ('commit', 'c' * 40), ('clean_commit', False), ('source_sha256', 'c' * 64),
 ])
@@ -252,6 +260,7 @@ def receipt_compiler(product, monkeypatch):
     return directory, root / manifest['paths']['compiler'], state, source
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_receipt_selected_tests_get_the_admitted_compiler_and_records_that_name_it(product, monkeypatch, tmp_path):
     _directory, compiler, state, source = receipt_compiler(product, monkeypatch)
     out = tmp_path / 'stage1-compiler'
@@ -274,6 +283,7 @@ def test_receipt_selected_tests_get_the_admitted_compiler_and_records_that_name_
     assert written['schema'] != builds.BUILD_RECEIPT_SCHEMA
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('fault,message', [
     ('inherited', 'inherited receipt-selected compiler: PCC_ABI_TEST_COMPILER'),
     ('source', 'source differs from the admitted commit'),

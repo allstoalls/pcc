@@ -226,6 +226,7 @@ def test_two_strong_definitions_are_not_coalesced(merged):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 @pytest.mark.parametrize("override,reverse", [(False, False), (True, False), (True, True)],
                          ids=["same-odr", "weak-strong", "strong-weak"])
 def test_same_emitted_assembly_external_gnu_reference_and_owned_execution(tmp_path, override, reverse):

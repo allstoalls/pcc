@@ -551,6 +551,7 @@ def _mkstemp_model_with_native_open():
     return value, calls
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_owned_mkstemp_has_exclusive_owner_permissions_suffix_and_no_auto_delete(tmp_path, monkeypatch):
     import stat
 

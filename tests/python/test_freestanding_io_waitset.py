@@ -26,6 +26,7 @@ def _compile_waitset_ir(tmp_path: Path) -> Path:
     return output
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_production_pcc_python_waitset_poll_and_kqueue(
     tmp_path: Path, pcc_runtime_archive: Path
 ) -> None:
@@ -173,6 +174,7 @@ int main(void) {
         assert "kqueue" not in run.stderr
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_waitset_port_executes_after_self_backend_emission(tmp_path: Path) -> None:
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
@@ -283,6 +285,7 @@ int main(void) {
     assert run.stdout == "self-waitset-ok\n"
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_linux_waitset_ir_has_no_kqueue_imports(tmp_path: Path, monkeypatch) -> None:
     from pcc.backend.self_backend_dispatch import emit_self_asm
     from pcc.frontends.python.codegen.unsafe_lowering import UnsafeIntrinsicMixin

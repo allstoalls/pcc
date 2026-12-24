@@ -135,6 +135,7 @@ def test_index_callback_success_matches_cpython(tmp_path,api):
     assert not runtime.frames and not runtime.leases and not runtime.handles
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize('method,index,value',[(method,index,value)
     for method,index in (('read',0),('readline',0),('seek',0),('seek',1))
     for value in ('',1.5,None,1<<100) if not (value is None and method in ('read','readline'))])
@@ -155,6 +156,7 @@ def test_dynamic_file_method_invalid_index_never_performs_io(tmp_path,method,ind
         runtime.error=None;runtime.ns['py_file_close_checked'](stream)
 
 
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_none_integer_defaults_remain_supported(tmp_path):
     path=tmp_path/'file';path.write_bytes(b'keep')
     runtime=FileRuntime()
