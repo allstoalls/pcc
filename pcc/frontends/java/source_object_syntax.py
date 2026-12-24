@@ -43,6 +43,8 @@ def join_ellipses(tokens):
 
 
 class ObjectParser(SourceParser):
+    on_demand_types = True
+
     def __init__(self, source, filename, *, trusted=False):
         super().__init__(source, filename, class_model=True)
         self.trusted = trusted

@@ -346,6 +346,8 @@ def _is_grouped_this(node):
 
 
 class SourceParser:
+    on_demand_types = False   # whether `import p.*;` is retained for the lookup
+
     def __init__(self, source, filename, *, class_model=False):
         self.tokens = tokenize(source, filename)
         self.position = 0
@@ -646,7 +648,7 @@ class SourceParser:
             imported = [self.identifier()]
             while self.accept("."):
                 if self.peek().text == "*":
-                    if static:
+                    if static or self.on_demand_types:
                         imported.append(self.take())
                         break
                     self.peek().error("on-demand imports require the next source-project lookup domain", code="java.unsupported.on-demand-imports")

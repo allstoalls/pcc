@@ -40,7 +40,7 @@ GAPS = {
     "finalize": (program(members="static class F{protected void finalize(){}}"), "implicit-type-metadata", "finalize"),
     "unowned-type": (program(imports="import java.util.TreeMap;"), "source-dependency", "java.util.TreeMap"),
     "unowned-method": (program('int k="a".codePointAt(0);'), "implicit-type-metadata", "no method codePointAt"),
-    "on-demand-import": (program(imports="import java.util.*;"), "on-demand-imports", "on-demand imports"),
+    "on-demand-import": (program(imports="import java.awt.*;"), "source-dependency", "supplied source for package java.awt"),
 }
 
 INVALID = {

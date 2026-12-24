@@ -82,12 +82,17 @@ is in scope where the match has succeeded: in the right operand of `&&`, in the
 taken branch, and after an `if` or a loop that ends only with a match
 (`source_patterns.py`). A match stores an owning handle in the variable's slot.
 
+`import p.*;` offers the accessible types of a package or class to every simple
+name that no nearer declaration has (JLS 7.5.2). Two different offers make the
+name ambiguous at its use. Only supplied and owned types compete: a JDK type
+that the owned library lacks does not make a name ambiguous.
+
 These valid constructs still have a stable diagnostic instead of code:
 `try`/`synchronized`, generic methods, bounded type parameters, unchecked
 casts, inner, local and anonymous classes, enums, method references, class
-literals, record declarations and record patterns, `switch` expressions and `switch` on strings,
-`volatile`, array `clone`, `float` and `double` arrays, run-time conversion of a
-floating value to text, and on-demand imports.
+literals, record declarations and record patterns, `switch` expressions and
+`switch` on strings, `volatile`, array `clone`, `float` and `double` arrays, and
+run-time conversion of a floating value to text.
 `tests/java/test_source_object_diagnostics.py` keeps one program for each.
 
 `pcc FILE.java` does not link the managed runtime, so it still builds only
@@ -104,6 +109,8 @@ Tests of this domain:
   driver.
 - `test_source_instanceof_patterns.py` compares type patterns with OpenJDK 26 and
   covers the scope rules.
+- `test_source_demand_imports.py` holds import programs that OpenJDK 26 accepts or
+  rejects in the same way.
 - `test_source_assert_statements.py` compares `assert` with OpenJDK 26 under
   `-ea` and `-da`.
 - `test_source_object_library.py` checks and compiles every library body.
@@ -151,7 +158,7 @@ For accessible static methods of supplied owners, single imports shadow
 matching on-demand signatures, not the whole method name. Mixed primitive
 overloads compete by applicability and specificity. The two unchanged mixed
 originals retain independent JDK checks even where the selected javac disagrees.
-Mixed overloads involving reference parameters, ordinary type-on-demand imports,
+Mixed overloads involving reference parameters, ordinary type-on-demand imports in the static domain,
 inner classes, generics and inheritance are not admitted by this change.
 The new single-static-import ordinary, native-byte and exact-original JDK obligations
 are execution-UNRUN until CI validates this source. This lookup capability does not

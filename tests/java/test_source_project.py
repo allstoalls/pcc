@@ -143,7 +143,7 @@ def test_project_semantic_errors_precede_lowering(original, entry_class, message
 ])
 def test_source_project_lookup_gaps_are_not_ignored(imports, message):
     with pytest.raises(UnsupportedJava, match=message):
-        compile_sources({"Main.java": unit("p", "Main", "static int run(){return 42;}", imports=imports)}, entry_class="p.Main")
+        static_sources({"Main.java": unit("p", "Main", "static int run(){return 42;}", imports=imports)}, entry_class="p.Main")
 
 
 def test_class_name_obscures_package_qualifier_without_guessing_a_fully_qualified_match():

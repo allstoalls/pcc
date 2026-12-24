@@ -267,7 +267,7 @@ def test_imported_model_string_calls_retain_callers_missing_runtime_contract(mon
 ])
 def test_unavailable_import_domains_are_not_satisfied_by_host_metadata(imports, code):
     with pytest.raises(UnsupportedJava) as caught:
-        compile_sources(project(imports, "return 42;", FIELD), entry_class="app.Main")
+        static_sources(project(imports, "return 42;", FIELD), entry_class="app.Main")
     assert caught.value.code == "java.unsupported." + code
 
 
