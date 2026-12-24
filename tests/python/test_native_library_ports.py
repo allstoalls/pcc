@@ -220,7 +220,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "descriptor_subclasses", "failed_name_members", "replaced_constructors",
               "deleted_globals", "getattr_after_descriptor_error", "called_attributes",
-              "warnings_module"):
+              "warnings_module", "bytes_io_views"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "threading_fork"):
