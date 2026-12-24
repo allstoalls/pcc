@@ -2014,6 +2014,9 @@ class MethodCallExpressionLoweringMixin:
                     # the same native allocator as normal class construction,
                     # preserving the runtime class argument for subclasses.
                     return self._emit_owned_operand_runtime_call(expr, "py_instance_new", 1)
+                # ``__new__`` is a staticmethod without the decorator: the call
+                # gives the class itself, and nothing is bound.
+                return self._emit_runtime_super_new_slots(expr, from_class, super_args)
             if from_class is not None and attr.name == "__init__":
                 declared_bases = self.class_lowering._class_declared_base_names(from_class)
                 if len(declared_bases) > 1 and any(
