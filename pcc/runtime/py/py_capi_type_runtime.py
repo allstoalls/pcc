@@ -2333,10 +2333,11 @@ PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 PyObject_Call = extern("PyObject_Call", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 
-@c_abi_typed_export("pcc_capi_type_from_namespace", "ptr", ("ptr", "ptr", "ptr"))
-def pcc_capi_type_from_namespace(name, bases, namespace) -> c_ptr:
-    """CPython's ``type(name, bases, namespace)`` for a class statement that
-    names a C extension type among its bases (py_class_finish_native_bases).
+@c_abi_typed_export("pcc_capi_type_from_namespace", "ptr", ("ptr", "ptr", "ptr", "ptr"))
+def pcc_capi_type_from_namespace(name, bases, namespace, keywords) -> c_ptr:
+    """CPython's ``type(name, bases, namespace, **keywords)`` for a class that
+    has a C extension type among its bases (py_class_finish_native_bases and
+    py_class_new_from_objects). ``keywords`` is a dict or NULL.
 
     The metaclass is the most derived ``type(base)`` of the C bases
     (_PyType_CalculateMetaclass). ``type`` itself builds the heap type here;
@@ -2371,9 +2372,9 @@ def pcc_capi_type_from_namespace(name, bases, namespace) -> c_ptr:
     py_incref(namespace)
     PyTuple_SetItem(args, 2, namespace)
     if ptr_eq(winner, global_addr("PyType_Type")):
-        result = pcc_capi_type_new(winner, args, null())
+        result = pcc_capi_type_new(winner, args, keywords)
     else:
-        result = PyObject_Call(winner, args, null())
+        result = PyObject_Call(winner, args, keywords)
     py_decref(args)
     return result
 
