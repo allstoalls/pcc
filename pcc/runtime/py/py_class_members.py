@@ -213,6 +213,7 @@ py_dict_fromkeys = extern("py_dict_fromkeys", (c_ptr, c_ptr), c_ptr)
 py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int64)
 py_obj_isinstance_real = extern("py_obj_isinstance_real", (c_ptr, c_ptr), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_reversed = extern("py_obj_reversed", (c_ptr,), c_ptr)
 py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
@@ -2226,7 +2227,7 @@ def _builtin_namespace_names(index: int):
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     if index == 12:
         return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
-    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
+    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
 
 
 @c_abi_export("pcc_class_builtin_namespace_slot")
@@ -2924,6 +2925,17 @@ def _dict_iter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _dict_reversed_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    storage = _dict_member_storage(load_ptr(slots, 0), 1, cstr("__reversed__"))
+    if ptr_is_null(storage) == 0 and _member_call_check(slots, cstr("dict"), cstr("__reversed__"), 1, 0) == 0:
+        result = py_obj_reversed(storage)
+    _object_call_release(slots)
+    return result
+
+
 def _dict_repr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     slots = stack_alloc(3 * C_POINTER_SIZE)
     _object_call_args(args, slots)
@@ -3306,6 +3318,7 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("__contains__"), py_func_new_bound(_dict_contains_entry, captures, cstr("__contains__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__len__"), py_func_new_bound(_dict_len_entry, captures, cstr("__len__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__iter__"), py_func_new_bound(_dict_iter_entry, captures, cstr("__iter__"), null()), 0)
+            status = status | _object_namespace_add(namespace, cstr("__reversed__"), py_func_new_bound(_dict_reversed_entry, captures, cstr("__reversed__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_dict_repr_entry, captures, cstr("__repr__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__eq__"), py_func_new_bound(_dict_eq_entry, captures, cstr("__eq__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__ne__"), py_func_new_bound(_dict_ne_entry, captures, cstr("__ne__"), null()), 0)

@@ -19,19 +19,23 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = "pcc.frontends.python.pipeline_indexed_handoff"
 SOURCE = ROOT / "pcc/frontends/python/pipeline_indexed_handoff.py"
-# warnings imports re, whose owned provider is CPython's re package over the
-# Python _sre engine; re brings functools, operator and the sys provider. Its
-# parser imports unicodedata for named escapes.
-RE_CLOSURE_MODULES = {
-    "re", "re._compiler", "re._parser", "re._constants", "re._casefix",
-    "_sre", "functools", "operator", "sys", "unicodedata", "_sitebuiltins",
-    "pcc.driver.python_target", "_pcc_audit",
+# warnings is CPython's _py_warnings over the _warnings port. It names re,
+# functools and inspect inside functions that no provider here calls, so none
+# of them is linked.
+WARNINGS_MODULES = {
+    "warnings", "_py_warnings", "_warnings", "_contextvars", "_thread", "linecache", "_pcc_type_alias",
+    "sys", "_sitebuiltins", "pcc.driver.python_target", "_pcc_audit",
 }
+# What the first and the second need, functools and inspect with traceback,
+# is linked for a program that uses warnings.deprecated or runs coroutines.
+UNLINKED_IMPORT_FUNCTIONS = {
+    "user__py_warnings_deprecated___call__", "user__py_warnings__warn_unawaited_coroutine",
+}
+HASH_MODULES = {"hashlib", "_hashlib", "_blake2", "_hash_blocks"}
 # json.encoder writes a frozendict as an object.
 JSON_MODULES = {"json", "json.decoder", "json.encoder", "json.scanner", "_pcc_frozendict"}
 EXPECTED_CLOSURE_MODULES = {
-    PROVIDER, "hashlib", *JSON_MODULES, "os", "warnings", "types",
-    "pcc.stdlib._structseq", *RE_CLOSURE_MODULES,
+    PROVIDER, *HASH_MODULES, *JSON_MODULES, "os", "pcc.stdlib._structseq", *WARNINGS_MODULES,
 }
 SECTION = re.compile(r"^; ---- module: ([A-Za-z_][\w.]*) ----$", re.M)
 DEFINITION = re.compile(r'^define[^\n]*@"?([A-Za-z_][\w.$]*)"?\(', re.M)
@@ -46,8 +50,8 @@ def _provider_source(name):
         return ROOT / "pcc/stdlib/_structseq.py"
     if name == "pcc.driver.python_target":
         return ROOT / "pcc/driver/python_target.py"
-    if name in {"re", "json"}:
-        return ROOT / "pcc/stdlib" / name / "__init__.py"
+    if name == "json":
+        return ROOT / "pcc/stdlib/json/__init__.py"
     return ROOT / "pcc/stdlib" / (name.replace(".", "/") + ".py")
 
 
@@ -99,27 +103,27 @@ def test_handoff_owned_import_census_source_policy():
     """Source-only census catches imports inside every owned provider body."""
     expected_imports = {
         PROVIDER: {"hashlib", "json", "os"},
-        "hashlib": {"__future__", "pcc.extern", "pcc.unsafe"},
+        "hashlib": {"_blake2", "_hashlib"},
+        "_blake2": {"_hash_blocks"},
+        "_hashlib": {"_hash_blocks"},
+        "_hash_blocks": {"__future__", "pcc.extern"},
         # The package's own submodules are relative imports.
         "json": {".decoder", ".encoder", "warnings"},
         "json.decoder": {"json", "sys", "pcc.extern"},
         "json.encoder": {"sys", "pcc.extern"},
         "json.scanner": set(),
-        "_pcc_frozendict": {"pcc.extern", "types", "sys"},
+        "_pcc_frozendict": {"_pcc_type_alias", "pcc.extern", "sys"},
         "os": {"__future__", "os", "sys", "pcc.extern", "pcc.stdlib",
                "pcc.unsafe", "warnings"},
-        "warnings": {"__future__", "re", "sys"},
+        "warnings": {"_py_warnings", "_warnings", "sys"},
+        "_py_warnings": {"_contextvars", "_thread", "builtins", "functools", "inspect", "linecache", "re",
+                         "sys", "traceback", "tracemalloc", "types"},
+        "_warnings": {"_contextvars", "_py_warnings", "_thread", "sys"},
+        "_contextvars": {"_thread", "pcc.extern"},
+        "_thread": {"pcc.extern", "sys"},
+        "linecache": {"pcc.extern", "sys"},
+        "_pcc_type_alias": {"__future__", "pcc.extern"},
         "pcc.stdlib._structseq": {"pcc.extern"},
-        "types": {"__future__", "sys", "pcc.extern"},
-        "re": {"_sre", "functools", "warnings", "._compiler", "._parser", "._constants"},
-        "re._compiler": {"_sre", "sys", "._parser", "._constants", "._casefix"},
-        "re._parser": {"unicodedata", "warnings", "._constants"},
-        "re._constants": {"_sre"},
-        "re._casefix": set(),
-        "unicodedata": {"__future__"},
-        "_sre": {"__future__", "operator", "pcc.extern", "re", "sys", "types"},
-        "functools": {"__future__", "pcc.virtual_thread", "threading", "types"},
-        "operator": {"__future__", "operator", "pcc.extern", "sys"},
         "sys": {"__future__", "pcc.driver.python_target", "pcc.extern", "sys"},
         "_sitebuiltins": {"sys"},
         "_pcc_audit": set(),
@@ -136,7 +140,7 @@ def test_handoff_owned_import_census_source_policy():
             if isinstance(node, ast.Import):
                 imports.update(alias.name for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.level:
-                assert name.split(".")[0] in {"re", "json"} and node.level == 1, (name, "review new relative provider import")
+                assert name.split(".")[0] == "json" and node.level == 1, (name, "review new relative provider import")
                 imports.update(["." + node.module] if node.module
                                else ("." + alias.name for alias in node.names))
             elif isinstance(node, ast.ImportFrom):
@@ -212,9 +216,9 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert {"hashlib", "json"}.isdisjoint(policy.NATIVE_BUILTIN_IMPORTS)
     sources = {PROVIDER: SOURCE, **{name: _provider_source(name)
                                   for name in sorted(imports)}}
-    # Whole provider closure includes os.fsync's warnings with its re, os.stat_result's
-    # hidden fields, and json's submodules.
-    for name in (*sorted(JSON_MODULES), "warnings", "pcc.stdlib._structseq", "types", *sorted(RE_CLOSURE_MODULES)):
+    # Whole provider closure includes os.fsync's warnings, os.stat_result's
+    # hidden fields, and the modules of hashlib and json.
+    for name in sorted(EXPECTED_CLOSURE_MODULES - {PROVIDER}):
         sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES
     source_hashes = {name: _sha256(path.read_bytes()) for name, path in sources.items()}
@@ -261,7 +265,9 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
         # Reject native fallback stubs and executed CPython dependencies in
         # the entire closure. Legitimate provider exception branches remain
         # legal; NotImplementedError rejection is specific to helper bodies.
-        assert "strict.nolib.stub" not in text, "closure contains native fallback stub"
+        stubs = {definition.group(1) for definition in re.finditer(
+            DEFINITION.pattern + r"(?:(?!^\})[^\n]*\n)*?[^\n]*strict\.nolib\.stub", text, re.M)}
+        assert stubs == UNLINKED_IMPORT_FUNCTIONS, "closure contains native fallback stub"
         assert not CPY_CALL.search(text), "closure contains a CPython fallback call"
         receipt["phase"] = "owned-whole-output-verification"
         verified_names, definitions = verify_ir_bundle(text, target=target)

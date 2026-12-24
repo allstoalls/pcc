@@ -35,8 +35,8 @@ del _Host
 
 
 def _generic_alias(cls, item):
-    # types imports pcc.extern, and pcc's own modules import functools.
-    from types import GenericAlias
+    # types would link five modules more.
+    from _pcc_type_alias import GenericAlias
 
     return GenericAlias(cls, item)
 
@@ -789,7 +789,7 @@ def _compose_mro(cls, types):
     the *types* iterable. Uses a modified C3 linearization algorithm.
 
     """
-    from types import GenericAlias
+    from _pcc_type_alias import GenericAlias
 
     bases = set(cls.__mro__)
     # Remove entries which are already present in the __mro__ or unrelated.
@@ -901,7 +901,9 @@ def singledispatch(func):
     # There are many programs that use functools without singledispatch, so we
     # trade-off making singledispatch marginally slower for the benefit of
     # making start-up of such applications slightly faster.
-    from types import MappingProxyType, UnionType
+    from _pcc_type_alias import Union as UnionType
+
+    MappingProxyType = type(type.__dict__)
 
     registry = {}
     dispatch_cache = {}  # reference to a class -> implementation

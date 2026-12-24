@@ -1951,6 +1951,7 @@ def _enumerate_call(args, kwargs):
     return made
 
 
+@c_abi_export("py_obj_reversed")
 def _reversed_of(seq):
     """reversed(seq): its __reversed__ result, or a reverse iterator over a
     list, a dict's keys or any sequence; NEW, or NULL with an error."""

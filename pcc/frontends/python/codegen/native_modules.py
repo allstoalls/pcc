@@ -1787,6 +1787,9 @@ class NativeModuleAliasMixin:
                         attr_name=export_name,
                         info=export_info,
                     )
+                    if (export_info.get("kind") == "function"
+                            and not self._runtime_port_module and not self._freestanding_module):
+                        self._star_import_functions.add(export_name)
                 continue
             local_name = as_name or attr_name
             if local_name in shadowed:
@@ -1884,6 +1887,7 @@ class NativeModuleAliasMixin:
                         self._copy_native_module_global_import(
                             export_name, src_module, export_name, export_info,
                         )
+                        self._fill_star_import_from_namespace(export_name, src_module)
                     elif (bound and export_name in self._module_globals
                             and not compile_time_export(export_info)):
                         published.append((export_name, None))
@@ -1979,6 +1983,34 @@ class NativeModuleAliasMixin:
                 stmt, src_module, [(attr_name, as_name)],
             ):
                 return
+
+    def _fill_star_import_from_namespace(self, local_name: str, src_module: str) -> None:
+        """Give a star-imported name the value in the provider's namespace
+        when the provider's variable is empty: a name that an import of the
+        provider binds lives in its namespace alone
+        (cpy_import_state.live_import_global_slot)."""
+        local_gv, local_ty = self._module_globals[local_name]
+        if (self._runtime_port_module or self._freestanding_module
+                or not isinstance(local_gv.value_type, ir.PointerType)
+                or self._is_valueclass_payload_type(local_ty)):
+            return
+        builder = self.builder
+        copied = builder.load(local_gv, name=self._fresh("star.import.copied"))
+        fill = self.current_function.append_basic_block(self._fresh("star.import.namespace"))
+        done = self.current_function.append_basic_block(self._fresh("star.import.done"))
+        builder.cbranch(
+            builder.icmp_unsigned("==", copied, ir.Constant(_CSTR, None), name=self._fresh("star.import.empty")),
+            fill, done,
+        )
+        builder.position_at_end(fill)
+        value = builder.call(
+            self.runtime["py_module_attr_get"],
+            [self._pooled_cstr_ptr(src_module, ".import.star.source"), self._attr_name_ptr(local_name)],
+            name=self._fresh("star.import.value"),
+        )
+        self._store_module_global_root_value(local_gv, value, declared_ty=local_ty, value_is_owned=True)
+        builder.branch(done)
+        builder.position_at_end(done)
 
     def _copy_native_module_global_import(
         self,

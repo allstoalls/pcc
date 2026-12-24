@@ -2697,6 +2697,9 @@ def _expand_recursive_stdlib(
         import_names, lazy_import_names = _source_absolute_import_discovery_pair(source)
         if _native_stdlib_root_for_path(cur_src) is None:
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+        elif ("sys" in import_names and "sys" not in seen
+                and not _pipeline_import_scan.sys_import_needs_module(source)):
+            import_names.remove("sys")
         # Include lazy imports only for first-class pcc-owned stdlib providers.
         # This covers module-init factories without admitting arbitrary host
         # stdlib/optional dependency trees into the no-libpython closure.
@@ -2826,6 +2829,9 @@ def _expand_required_native_builtin_providers(
                         admit(parent_name, parent_source)
                     admit(import_name, submodule)
             if provider_name in seen or provider_name in _UNLINKED_COMPILE_TIME_PROVIDERS:
+                continue
+            if provider_name == "typing" and _native_stdlib_root_for_path(src_path) is not None:
+                # A provider names the module of the forms it uses by itself.
                 continue
             if provider_name in ("builtins", "weakref"):
                 if provider_name not in projected:

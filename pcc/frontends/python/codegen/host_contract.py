@@ -188,6 +188,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_native_lambda_callback_counter",
     "_native_lambda_func_counter",
     "_native_extension_module_env",
+    "_star_import_functions",
     "_run_time_import_names",
     "_native_module_aliases",
     "_native_module_attr_globals",

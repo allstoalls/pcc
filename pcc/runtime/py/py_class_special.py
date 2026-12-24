@@ -787,7 +787,7 @@ def _plain_class_init_lookup(cls):
             if (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
                 return null()
         index = index + 1
-    if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0:
+    if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
         return null()
     init = py_class_lookup(cls, cstr("__init__"))
     if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:

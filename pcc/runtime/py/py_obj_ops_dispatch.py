@@ -299,6 +299,7 @@ py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_
 py_class_new_from_objects = extern("py_class_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
@@ -579,7 +580,6 @@ define_global_ptr_null("pcc_type_cls_complex")
 define_global_ptr_null("pcc_type_cls_bytes")
 define_global_ptr_null("pcc_type_cls_bytearray")
 define_global_ptr_null("pcc_type_cls_memoryview")
-define_global_ptr_null("pcc_type_cls_coroutine")
 # The classes of iterator and generator objects, by _iter_kind.
 define_global_null_ptr_array("pcc_type_cls_iterators", 16)
 define_global_ptr_null("pcc_type_cls_staticmethod")
@@ -619,7 +619,6 @@ define_global_struct_words(
     "pcc_type_cls_bytes",
     "pcc_type_cls_bytearray",
     "pcc_type_cls_memoryview",
-    "pcc_type_cls_coroutine",
     "pcc_type_cls_staticmethod",
     "pcc_type_cls_classmethod",
     "pcc_type_cls_property",
@@ -3521,12 +3520,7 @@ def _builtin_type_class_for_tag(tag: int):
         # Its namespace carries the members (py_memoryview_runtime).
         return py_number_type_new(tag)
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
-        cls = global_load_ptr("pcc_type_cls_coroutine")
-        if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("coroutine"), null(), 0, null(), 0)
-            if ptr_is_null(cls) == 0:
-                global_store_ptr("pcc_type_cls_coroutine", cls)
-        return _return_builtin_type(cls)
+        return _return_builtin_type(py_coroutine_class())
     if tag == PY_TYPE_STATICMETHOD:
         cls = global_load_ptr("pcc_type_cls_staticmethod")
         if ptr_is_null(cls) != 0:
@@ -8506,6 +8500,11 @@ def _class_call_new(callable_obj, args, kwargs):
     ``py_class_lookup`` finds only user-declared methods, so a class without
     its own ``__new__`` takes the allocation path unchanged.
     """
+    assigned = py_class_new_override(callable_obj)
+    if ptr_is_null(assigned) == 0:
+        created = _class_call_new_method(assigned, callable_obj, args, kwargs)
+        py_decref(assigned)
+        return created
     new_method = py_class_lookup(callable_obj, cstr("__new__"))
     if ptr_is_null(new_method) != 0 and py_class_is_str_subclass(callable_obj) != 0:
         return py_str_subclass_new(callable_obj, args, kwargs)
@@ -8528,6 +8527,11 @@ def _class_call_new(callable_obj, args, kwargs):
             cstr("py_instance_new"),
             cstr("py_instance_new returned NULL without setting an exception"),
         )
+    return _class_call_new_method(new_method, callable_obj, args, kwargs)
+
+
+def _class_call_new_method(new_method, callable_obj, args, kwargs):
+    """``new_method(cls, *args, **kwargs)``."""
     argc: int = 0
     if ptr_is_null(args) == 0:
         argc = py_tuple_len(args)
@@ -8545,7 +8549,10 @@ def _class_call_new(callable_obj, args, kwargs):
         py_tuple_set_item(full_args, index + 1, item)
         py_decref(item)
         index = index + 1
-    created = py_func_call_kwargs(new_method, full_args, kwargs)
+    if load_i32(new_method, 8) == PY_TYPE_FUNC:
+        created = py_func_call_kwargs(new_method, full_args, kwargs)
+    else:
+        created = py_obj_call(new_method, full_args, kwargs)
     py_decref(full_args)
     return _require_call_result(
         created,

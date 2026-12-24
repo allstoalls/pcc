@@ -1,15 +1,16 @@
 # Modules copied from CPython unchanged
 
-These files are CPython 3.15.3's own. What CPython writes in C below them is
-a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
-of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
-`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules. `hashlib`
-itself is pcc's, because CPython's writes functions with `exec`. A program
-holds the single-byte codecs as tables (`_codec_tables`, `_codec_fallback`),
-so their `encodings.<name>` modules are not here.
+These files are CPython 3.15.3's own. What CPython writes in C below them is a
+Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules of
+the East Asian codecs, `_types`, `_warnings`, `binascii`, `unicodedata`,
+`_weakref`, `_hashlib`, `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3`
+modules. `hashlib` itself is pcc's, because CPython's writes functions with
+`exec`. A program holds the single-byte codecs as tables (`_codec_tables`,
+`_codec_fallback`), so their `encodings.<name>` modules are not here.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
+| `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
@@ -23,6 +24,8 @@ so their `encodings.<name>` modules are not here.
 | `Lib/reprlib.py` | 8064 | `b04872e10d76252e44eae50cc785eb0fe478491afc4d7f0825a93f82b2eaba5f` |
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
+| `Lib/types.py` | 11744 | `9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58` |
+| `Lib/warnings.py` | 1966 | `142225786de63c593f1c9abdacf5b4fc0b05dd847f6bed0ebb4b4aa2d4d93b02` |
 | `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |

@@ -42,6 +42,7 @@ py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_i
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_entries_iter = extern("py_dict_entries_iter", (c_ptr, c_int64), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
 py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
 py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
@@ -61,7 +62,6 @@ py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_eq_value = extern("py_obj_eq_value", (c_ptr, c_ptr), c_int64)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
-py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
@@ -891,7 +891,7 @@ def _proxy_answer(mapping, slots, member: int, name):
         return null()
     result = null()
     if member == _PROXY_GETITEM:
-        result = py_obj_getitem(mapping, other)
+        result = py_dict_getitem(mapping, other)
     elif member == _PROXY_CONTAINS:
         found: int = py_obj_contains(mapping, other)
         if py_err_occurred() == 0:

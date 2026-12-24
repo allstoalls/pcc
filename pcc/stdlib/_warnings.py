@@ -82,9 +82,11 @@ def _find_action(category, text, lineno, module, filename):
                 raise TypeError("an integer is required")
             if line == 0 or line == lineno:
                 return action, item
+    global _defaultaction
     action = _attribute("defaultaction", _defaultaction)
     if not isinstance(action, str):
         raise TypeError(f"_warnings.defaultaction must be a string, not '{type(action).__name__}'")
+    _defaultaction = action  # used when a program deletes the attribute
     return action, None
 
 
@@ -144,7 +146,34 @@ def _warn(message, category, filename, lineno, module, registry, source):
             message, category, filename, lineno, None, None, source, module))
 
 
-def warn_explicit(message, category, filename, lineno, module=None, registry=None,
+def _ask_loader(module_globals):
+    """What finding the line of the source does: importlib's check of the
+    module's loader, and the call of its get_source. Nothing shows the line."""
+    missing = object()
+    loader = module_globals.get("__loader__")
+    spec = module_globals.get("__spec__", missing)
+    if loader is None and spec is missing:
+        return
+    message = "Module globals is missing a __spec__.loader"
+    if loader is None and spec is None:
+        raise ValueError(message)
+    spec_loader = getattr(spec, "loader", missing)
+    if spec_loader is missing or spec_loader is None:
+        if loader is None:
+            raise AttributeError(message) if spec_loader is missing else ValueError(message)
+        warn(message, DeprecationWarning)
+        spec_loader = loader
+    elif loader is not None and loader != spec_loader:
+        warn("Module globals; __loader__ != __spec__.loader", DeprecationWarning)
+    get_source = getattr(spec_loader, "get_source", None)
+    if get_source is not None and "__name__" in module_globals:
+        get_source(module_globals["__name__"])
+
+
+_from_filename = object()
+
+
+def warn_explicit(message, category, filename, lineno, module=_from_filename, registry=None,
                   module_globals=None, source=None):
     """Issue a warning, or maybe ignore it or raise an exception."""
     if not isinstance(filename, str):
@@ -155,7 +184,14 @@ def warn_explicit(message, category, filename, lineno, module=None, registry=Non
             or type(module_globals).__name__ == "frozendict"):
         raise TypeError("module_globals must be a dict or a frozendict, not "
                         + type(module_globals).__name__)
-    _warn(message, category, filename, range(lineno).stop, module, registry, source)
+    lineno = range(lineno).stop
+    if module_globals is not None:
+        _ask_loader(module_globals)
+    if module is None:  # as in CPython, where this is a module gone at exit
+        return
+    if module is _from_filename:
+        module = None
+    _warn(message, category, filename, lineno, module, registry, source)
 
 
 def warn(message, category=None, stacklevel=1, source=None, *, skip_file_prefixes=()):

@@ -199,7 +199,7 @@ class _Cell:
     @property
     def cell_contents(self):
         if not hasattr(self, "_held"):
-            raise ValueError("cell is empty")
+            raise ValueError("Cell is empty")
         return self._held
 
     @cell_contents.setter

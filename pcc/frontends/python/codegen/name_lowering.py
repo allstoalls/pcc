@@ -1151,6 +1151,9 @@ class NameLoweringMixin:
                     # provider's module object.
                     return self._emit_compiled_module_value(builtin_module, expr.span)
                 return self._emit_cpython_module_value(builtin_module)
+            if expr.ident in self._star_import_functions:
+                # The function object the import copied into the namespace.
+                return self._emit_owned_module_name_lookup(expr)
             star_val = self._load_from_native_extension_star_imports(expr)
             if star_val is not None:
                 self._note_owned_object_value(star_val)

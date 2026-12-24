@@ -356,6 +356,8 @@ class Layer1InitMixin:
         self._native_module_constant_bindings: dict[str, dict] = {}
         self._native_module_object_aliases: dict[str, str] = {}
         self._native_extension_module_env: dict[str, ir.GlobalVariable] = {}
+        # Functions of compiled modules that a star import binds.
+        self._star_import_functions: set[str] = set()
         self._native_builtin_module_aliases: dict[str, str] = {}
         self._native_builtin_value_aliases: dict[str, str] = {}
         self._native_module_attr_globals: dict[

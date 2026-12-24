@@ -11,8 +11,8 @@ import sys
 
 
 def _generic_alias(cls, item):
-    # types imports pcc.extern, and pcc's own modules import contextlib.
-    from types import GenericAlias
+    # types would link five modules more.
+    from _pcc_type_alias import GenericAlias
 
     return GenericAlias(cls, item)
 

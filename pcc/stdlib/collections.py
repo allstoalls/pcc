@@ -11,8 +11,8 @@ from __future__ import annotations
 import _thread
 import collections.abc as _collections_abc
 import sys as _sys
+from _pcc_type_alias import GenericAlias as _GenericAlias
 from keyword import iskeyword as _iskeyword
-from types import GenericAlias as _GenericAlias
 
 from pcc.extern import c_int64, c_obj, c_void, extern
 
@@ -1391,6 +1391,8 @@ class UserDict(_collections_abc.MutableMapping):
     def copy(self):
         if self.__class__ is UserDict:
             return UserDict(self.data.copy())
+        from copy import copy as _copy
+
         data = self.data
         try:
             self.data = {}

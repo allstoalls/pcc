@@ -405,6 +405,7 @@ def _prepare(cls, record):
     type.__setattr__(cls, "_member_type_", _data_type(cls))
     type.__setattr__(cls, "_new_member_", _new_member(cls))
     type.__setattr__(cls, "_value_repr_", _data_repr(cls))
+    type.__setattr__(cls, "_use_args_", cls._new_member_ is not None or cls._member_type_ is not object)
     if ReprEnum in cls.__bases__:
         if cls._member_type_ is object:
             raise TypeError("ReprEnum subclasses must be mixed with a data type "
@@ -672,6 +673,7 @@ class Enum(metaclass=EnumType):
     _member_type_ = object
     _new_member_ = None
     _value_repr_ = None
+    _use_args_ = False
 
     def __init__(self, *arguments):
         pass

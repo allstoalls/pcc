@@ -215,9 +215,11 @@ class itemgetter:
     """
     __slots__ = ("_item", "_items")
 
-    def __init__(self, item, /, *items):
-        self._item = item
-        self._items = (item,) + items if items else None
+    def __init__(self, /, *items):
+        if not items:
+            raise TypeError("itemgetter expected 1 argument, got 0")
+        self._item = items[0]
+        self._items = items if len(items) > 1 else None
 
     def __call__(self, obj, /):
         items = self._items
@@ -248,8 +250,10 @@ class attrgetter:
     """
     __slots__ = ("_attrs", "_paths")
 
-    def __init__(self, attr, /, *attrs):
-        self._attrs = (attr,) + attrs
+    def __init__(self, /, *attrs):
+        if not attrs:
+            raise TypeError("attrgetter expected 1 argument, got 0")
+        self._attrs = attrs
         for name in self._attrs:
             if not isinstance(name, str):
                 raise TypeError("attribute name must be a string")

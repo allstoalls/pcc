@@ -2554,7 +2554,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
         if expr.builtin_callee:
             ret_ty = callee.ty.ret if isinstance(callee.ty, FuncType) else TYPE_DYN
         else:
-            ret_ty = _call_result_type(ctx, callee)
+            ret_ty = _call_result_type(ctx, scope, callee)
         return replace(
             expr,
             func=callee,
@@ -2852,7 +2852,7 @@ def _binop_result(op: str, a: Type, b: Type, span: SourceSpan) -> Type:
     return TYPE_DYN
 
 
-def _call_result_type(ctx: _InferCtx, callee: Expr) -> Type:
+def _call_result_type(ctx: _InferCtx, scope: _Scope, callee: Expr) -> Type:
     """Best-effort return type for a ``Call`` whose callee has been typed."""
     # Direct by name: look up user-defined function.
     if isinstance(callee, Name):
@@ -2867,6 +2867,11 @@ def _call_result_type(ctx: _InferCtx, callee: Expr) -> Type:
     if isinstance(callee.ty, FuncType):
         return callee.ty.ret
     if isinstance(callee.ty, ClassType):
+        # A class makes an instance; calling an instance runs its __call__.
+        if isinstance(callee, Call):
+            return TYPE_DYN
+        if isinstance(callee, Name) and callee.ident != "cls" and not scope.is_class_object(callee.ident):
+            return TYPE_DYN
         return callee.ty
     return TYPE_DYN
 

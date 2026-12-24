@@ -6,7 +6,7 @@ statements around an ``ExceptStar``.
 """
 from __future__ import annotations
 
-from types import GenericAlias as _GenericAlias
+from _pcc_type_alias import GenericAlias as _GenericAlias
 
 from pcc.extern import c_obj, c_void, extern
 
