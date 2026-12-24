@@ -42,6 +42,21 @@ def _private_import_spellings(spec: str, class_names: list[str]) -> list[str]:
             out.append(dots + mangled)
     return out
 
+def _header_ends(code: str, depth: int) -> bool:
+    """Whether the ``def`` or ``class`` header that ``code`` starts or, at a
+    bracket ``depth``, continues ends on this line. Its body can follow."""
+    if code.endswith(":") and depth + code.count("(") - code.count(")") <= 0:
+        return True
+    for character in code:
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        elif character == ":" and depth <= 0:
+            return True
+    return False
+
+
 def _source_module_scope_lines(
     source: str,
     *,
@@ -65,9 +80,8 @@ def _source_module_scope_lines(
         if blocked_indent >= 0:
             if not blocked_header_complete:
                 code = stripped.split("#", 1)[0].rstrip()
+                blocked_header_complete = _header_ends(code, blocked_paren_depth)
                 blocked_paren_depth += code.count("(") - code.count(")")
-                if blocked_paren_depth <= 0 and code.endswith(":"):
-                    blocked_header_complete = True
                 out.append((raw_line, False))
                 continue
             if not stripped or stripped.startswith("#"):
@@ -87,17 +101,71 @@ def _source_module_scope_lines(
         if opens_local_scope:
             blocked_indent = indent
             blocked_paren_depth = code.count("(") - code.count(")")
-            blocked_header_complete = blocked_paren_depth <= 0 and code.endswith(":")
+            blocked_header_complete = _header_ends(code, 0)
             out.append((raw_line, False))
             continue
         out.append((raw_line, True))
     return out
 
 
+def _import_after_header(statement: str) -> str:
+    """The import that follows the header of a one-line suite, as in
+    ``try: import m``, else ``statement``."""
+    colon = statement.find(":")
+    while colon >= 0:
+        rest = statement[colon + 1:].lstrip()
+        if rest.startswith(("import ", "from ")):
+            return rest
+        colon = statement.find(":", colon + 1)
+    return statement
+
+
+def _shares_its_line(text: str) -> bool:
+    """Whether an import statement is not the whole of its line ``text``."""
+    if "import" not in text and not text.startswith("from "):
+        return False
+    if text.endswith("\\") or ";" in text:
+        return True
+    return ":" in text and not text.startswith(("import ", "from "))
+
+
 def _source_import_lines(source: str, top_level_only: bool) -> list[tuple[str, bool]]:
+    """The lines of a source and whether each runs with the module.
+
+    An import that shares its line, or that a backslash continues, has a line
+    of its own here. The rest of such a line is left out.
+    """
     if top_level_only:
-        return _source_module_scope_lines(source)
-    return [(line, True) for line in source.splitlines()]
+        lines = _source_module_scope_lines(source)
+    else:
+        lines = [(line, True) for line in source.splitlines()]
+    shared = False
+    for line, _with_module in lines:
+        if ("import" in line or "\\" in line) and _shares_its_line(line.strip()):
+            shared = True
+            break
+    if not shared:
+        return lines
+    masked = _source_import_discovery_text(source).splitlines()
+    if len(masked) != len(lines):
+        return lines
+    out: list[tuple[str, bool]] = []
+    index = 0
+    while index < len(lines):
+        line, with_module = lines[index]
+        text = masked[index].strip()
+        index += 1
+        if not _shares_its_line(text):
+            out.append((line, with_module))
+            continue
+        while text.endswith("\\") and index < len(lines):
+            text = text[:-1].rstrip() + " " + masked[index].strip()
+            index += 1
+        for statement in text.split(";"):
+            statement = _import_after_header(statement.strip())
+            if statement.startswith(("import ", "from ")):
+                out.append((statement, with_module))
+    return out
 
 
 # One closure asks about the same source in up to nine passes. What a source

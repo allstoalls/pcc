@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import builtins
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -28,7 +32,7 @@ EAGER = (
     (["final"], []),
     ([], [("pkg", ["eager"])]),
     (["final"], [("pkg", ["first", "second"])]),
-    ([], [("pkg", ["first", "\\ second"]), ("unfinished", ["( tail"])]),
+    ([], [("pkg", ["first", "second"]), ("unfinished", ["( tail"])]),
     (["eager"], [("pkg", ["fallback"])]),
 )
 
@@ -65,6 +69,28 @@ def test_a_source_is_scanned_once(monkeypatch, source, expected):
     froms.clear()
     assert _scan("".join(list(source))) == expected
     assert scanned == [(source, True), (source, True)]
+
+
+@pytest.mark.parametrize("source, imports, froms", [
+    ("import alpha; import beta as b\n", ["alpha", "beta"], []),
+    ("x = 1; from pkg import a, b; import last\n", ["last"], [("pkg", ["a", "b"])]),
+    ("import alpha, \\\n    beta\n", ["alpha", "beta"], []),
+    ("import \\\n    alpha\nfrom pkg \\\n    import a\n", ["alpha"], [("pkg", ["a"])]),
+    ("from pkg import a, \\\n  b, \\\n  c\nimport last\n", ["last"], [("pkg", ["a", "b", "c"])]),
+    ("if names[1:2]: import alpha\nelse: from . import beta\n", ["alpha"], [(".", ["beta"])]),
+    ("try: import alpha; import beta\nexcept ImportError: alpha = None\n", ["alpha", "beta"], []),
+    ("x = 1; from pkg import (\n    a,\n    b,\n)\nimport last\n", ["last"], [("pkg", ["a", "b"])]),
+    ("def f(): import lazy\nclass C: import lazy\nimport alpha\n", ["alpha"], []),
+    ("def f(\n    a: int = 1,\n): return a\nimport alpha\n", ["alpha"], []),
+    ("def f(a: int, b=lambda: 1) -> table[1:2]: return {a: b}\nimport alpha\n", ["alpha"], []),
+    ("class C(Base): pass\nclass D(\n    Base,\n): import lazy\nfrom pkg import a\n", [], [("pkg", ["a"])]),
+    ("text = 'x; import no'; import alpha\nprint('if a: import no')\n", ["alpha"], []),
+    ("# a; import no \\\nimport alpha; import beta\n", ["alpha", "beta"], []),
+    ("import alpha # one; import no\nimport beta; x = 2 # import no\n", ["alpha", "beta"], []),
+    ("table = {'a': important, 'b': 1}; reimport = 2\nimport alpha\n", ["alpha"], []),
+])
+def test_an_import_that_shares_its_line_is_found(source, imports, froms):
+    assert _scan(source) == (imports, froms)
 
 
 def test_scopes_have_their_own_answers():
@@ -202,3 +228,33 @@ def test_actual_reread_cache_and_read_failure_order(monkeypatch, tmp_path):
     with pytest.raises(FileNotFoundError):
         closure._order_module_init_deps_for("pkg.entry", {"pkg.entry": str(path)}, members, {})
     assert reads == [str(path), str(path)]
+
+
+@pytest.mark.integration
+def test_a_program_links_the_modules_of_shared_lines(tmp_path, threaded_pcc_runtime_archive):
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    for name in ("alpha", "beta", "gamma", "delta", "epsilon", "zeta"):
+        (tmp_path / (name + ".py")).write_text(f"value = {name!r}\n")
+        (package / (name + "_part.py")).write_text(f"value = 'part {name}'\n")
+    program = tmp_path / "program.py"
+    program.write_text(
+        "def early(): return 'early'\n"
+        "import alpha; import beta as b\n"
+        "import gamma, \\\n    delta\n"
+        "if early(): from pkg import alpha_part, \\\n    beta_part\n"
+        "try: import epsilon\n"
+        "except ImportError: epsilon = None\n"
+        "def late(): import zeta; from pkg import gamma_part; return zeta.value, gamma_part.value\n"
+        "print(early(), alpha.value, b.value, gamma.value, delta.value, epsilon.value, late())\n"
+        "print(alpha_part.value, beta_part.value)\n", encoding="utf-8")
+    env = dict(os.environ, PCC_NO_AUTO_PCC1="1", PYTHONPATH=str(Path(__file__).resolve().parents[2]),
+               PCC_RUNTIME_ARCHIVE=str(threaded_pcc_runtime_archive))
+    built = subprocess.run(
+        [sys.executable, "-m", "pcc", "--backend", "self", str(program), "-o", str(tmp_path / "program")],
+        env=env, capture_output=True, text=True, timeout=300)
+    assert built.returncode == 0, built.stderr
+    found = subprocess.run([tmp_path / "program"], capture_output=True, text=True, timeout=30, check=True)
+    expected = subprocess.run([sys.executable, str(program)], capture_output=True, text=True, check=True)
+    assert found.stdout == expected.stdout and "part beta" in found.stdout
