@@ -46,6 +46,7 @@ from pcc.frontends.python.py_ast import (
     Type,
     ValueArrayType,
 )
+from pcc.frontends.python.type_parameter_names import TYPING_VALUE
 
 # ---------------------------------------------------------------------------
 # Module-level singleton type constants.
@@ -140,6 +141,9 @@ _BUILTIN_NAMED_TYPES: dict[str, Type] = {
 def _name_ident(expr: Expr) -> Optional[str]:
     """Return the identifier if ``expr`` is a bare ``Name``, else ``None``."""
     if isinstance(expr, Name):
+        if expr.ident.startswith(TYPING_VALUE):
+            # The run-time object of a name of typing (typing_values.py).
+            return expr.ident[len(TYPING_VALUE):]
         return expr.ident
     return None
 

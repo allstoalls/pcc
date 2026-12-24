@@ -4,6 +4,74 @@ from __future__ import annotations
 
 import os
 import sys
+from abc import ABCMeta, abstractmethod
+
+
+def _alias(cls, item):
+    # types imports pcc.extern, and pcc's own modules import contextlib.
+    from types import GenericAlias
+
+    return GenericAlias(cls, item)
+
+
+def _defines(cls, names):
+    """True when every name is defined for ``cls`` and none is None there."""
+    for name in names:
+        for base in cls.__mro__:
+            namespace = base.__dict__
+            if name in namespace:
+                if namespace[name] is None:
+                    return NotImplemented
+                break
+        else:
+            return NotImplemented
+    return True
+
+
+class AbstractContextManager(metaclass=ABCMeta):
+    """An abstract base class for context managers."""
+
+    __slots__ = ()
+
+    def __enter__(self):
+        """Return `self` upon entering the runtime context."""
+        return self
+
+    @abstractmethod
+    def __exit__(self, exc_type, exc_value, traceback):
+        """Raise any exception triggered within the runtime context."""
+        return None
+
+    @classmethod
+    def __subclasshook__(cls, C):
+        if cls is AbstractContextManager:
+            return _defines(C, ("__enter__", "__exit__"))
+        return NotImplemented
+
+    __class_getitem__ = classmethod(_alias)
+
+
+class AbstractAsyncContextManager(metaclass=ABCMeta):
+    """An abstract base class for asynchronous context managers."""
+
+    __slots__ = ()
+
+    async def __aenter__(self):
+        """Return `self` upon entering the runtime context."""
+        return self
+
+    @abstractmethod
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        """Raise any exception triggered within the runtime context."""
+        return None
+
+    @classmethod
+    def __subclasshook__(cls, C):
+        if cls is AbstractAsyncContextManager:
+            return _defines(C, ("__aenter__", "__aexit__"))
+        return NotImplemented
+
+    __class_getitem__ = classmethod(_alias)
 
 
 class nullcontext:

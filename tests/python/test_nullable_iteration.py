@@ -93,6 +93,7 @@ def test_native_sequence_exhaustion_allocates_only_for_explicit_next(tag):
         pcc_gc_backend=lambda: 0, stack_alloc=lambda size: 3000,
         py_list_len=lambda value: 2, py_tuple_len=lambda value: 2,
         py_str_byte_len=lambda value: 2, py_bytes_len=lambda value: 2,
+        py_memoryview_len=lambda value: 2, py_err_occurred=lambda: 0,
         py_exc_new=new_exception, py_raise_owned=lambda value: pending.__setitem__(0, value),
         py_clear_exception=lambda: pending.__setitem__(0, None),
         _TUPLE_ITER_START=-4,

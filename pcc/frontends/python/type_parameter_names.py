@@ -1,4 +1,4 @@
-"""The names that ``type_parameters`` gives what a program does not name.
+"""The names that a rewrite gives what a program does not name.
 
 One leading underscore: a name with two would be a class's private name.
 """
@@ -9,6 +9,21 @@ PREFIX = "_pcc_type_param_"
 GENERIC = "_pcc_typing_generic"
 PARAMETER = "_pcc_typing_parameter"
 ALIAS = "_pcc_typing_alias"
+
+# The global that holds the run-time object of typing's name
+# (typing_values.py).
+TYPING_VALUE = "_pcc_typing_value_"
+# The owned modules that define the names of typing at run time
+# (typing_values.VALUE_MODULES says which defines which).
+TYPING_MODULES = (
+    "_typing", "_typing_aliases", "_typing_collections", "_typing_contexts", "_typing_dicts", "_typing_forms",
+    "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols",
+    "_typing_tuples",
+)
+
+
+def typing_value(name: str) -> str:
+    return TYPING_VALUE + name
 
 
 def is_type_parameter(name: str) -> bool:

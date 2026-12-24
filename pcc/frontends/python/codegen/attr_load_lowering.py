@@ -1087,9 +1087,6 @@ class AttrLoadLoweringMixin:
             )
             self._gc_release(captures)
             return fn_obj
-        typing_alias_name = self._maybe_emit_typing_alias_name_attr(expr)
-        if typing_alias_name is not None:
-            return typing_alias_name
         if (
             isinstance(expr.obj, Attr)
             and isinstance(expr.obj.obj, Name)

@@ -1561,19 +1561,7 @@ class NativeModuleAliasMixin:
                 # instead read a class global its module never initialized.
                 self._register_native_builtin_value_alias(local_name, "abc." + attr_name)
                 continue
-            if (
-                attr_name
-                in (
-                    "Generic",
-                    "Protocol",
-                    "TypeVar",
-                    "runtime_checkable",
-                    "get_origin",
-                    "get_args",
-                    "Optional",
-                )
-                and import_module == "typing"
-            ):
+            if attr_name in ("Generic", "Protocol", "TypeVar") and import_module == "typing":
                 self._register_native_builtin_value_alias(
                     local_name,
                     "typing." + attr_name,
@@ -1745,9 +1733,6 @@ class NativeModuleAliasMixin:
                 export_name,
                 info,
             )
-            return True
-        if kind == "typing_metadata":
-            self._typing_metadata_aliases.add(local_name)
             return True
         return False
 

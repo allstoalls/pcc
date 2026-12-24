@@ -121,6 +121,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, resolve_raw_pointer_annotation
+from pcc.frontends.python.type_parameter_names import TYPING_VALUE
 from pcc.frontends.python.types import (
     PyFrontendError,
     common_type,
@@ -1554,8 +1555,16 @@ def _record_imported_alias(ctx: _InferCtx, module: str, local_name: str, info) -
     (_annotation_names_module_value is the same rule for ``m.Number``)."""
     if module == "pcc" or module.startswith("pcc.extern") or module.startswith("pcc.unsafe"):
         return
-    if info.get("kind") in ("module_global", "constant", "typing_metadata"):
+    if info.get("kind") in ("module_global", "constant"):
         ctx.type_aliases[local_name] = TYPE_DYN
+
+
+def _is_typing_value(value) -> bool:
+    """A bare name of typing (``Handler = Callable``), or a call of one that
+    makes a type (``NewType``, a TypedDict class)."""
+    if isinstance(value, Call):
+        value = value.func
+    return isinstance(value, Name) and value.ident.startswith(TYPING_VALUE)
 
 
 def _is_type_variable_call(value) -> bool:
@@ -6929,8 +6938,6 @@ def _bind_external_import_exports(
                 _annotation_to_type(decode_type(info.get("value_ty"))),
             )
             scope.update(local_name, value_ty)
-        elif info["kind"] == "typing_metadata":
-            scope.update(local_name, TYPE_DYN)
         elif info["kind"] == "constant":
             value_kind = info.get("value_kind")
             if value_kind == "str":
@@ -9916,7 +9923,7 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
         # owned linker rejected its own archive members under self-host.
         # Inline `value: bytes | X` already resolves, so only the alias form
         # was missing.
-        if _is_type_variable_call(stmt.value):
+        if _is_type_variable_call(stmt.value) or _is_typing_value(stmt.value):
             # ``T = TypeVar("T", bound=...)`` stands for any type in an
             # annotation: no class, and no static type for what it annotates.
             ctx.type_aliases[target.ident] = TYPE_DYN
@@ -9933,27 +9940,14 @@ def _prepopulate_module_scope(ctx: _InferCtx, module: Module) -> None:
         # ``ClassType`` (which would make codegen emit instance-field
         # access on plain container values). ``parse_annotation`` returns
         # ``dyn`` for runtime subscripts (``row = matrix[i]``), so those
-        # are never recorded; ``Literal[...]`` is recorded as ``dyn``
-        # explicitly since its parse is also ``dyn``.
-        if is_union:
-            # Record even when the union parses to `dyn`: the name denotes a
-            # *type*, and "unknown type" is the sound answer.  Skipping it
-            # left the phantom `ClassType(alias)` in place, which is the
-            # failure mode this whole table exists to prevent -- the same
-            # reason `Literal[...]` is recorded as `dyn` just below.
-            ctx.type_aliases[target.ident] = parse_annotation(stmt.value)
-            continue
-        head_obj = stmt.value.obj
-        head = None
-        if isinstance(head_obj, Name):
-            head = head_obj.ident
-        elif isinstance(head_obj, Attr) and isinstance(head_obj.obj, Name):
-            head = head_obj.obj.ident + "." + head_obj.name
-        if head in ("Literal", "typing.Literal"):
-            ctx.type_aliases[target.ident] = TYPE_DYN
-            continue
+        # are never recorded.
         parsed = parse_annotation(stmt.value)
-        if not isinstance(parsed, DynType):
+        # Record a union or a form of typing (``Union[int, str]``,
+        # ``Literal[...]``) even when it parses to `dyn`: the name denotes a
+        # *type*, and "unknown type" is the sound answer.  Skipping it left
+        # the phantom `ClassType(alias)` in place, which is the failure mode
+        # this whole table exists to prevent.
+        if is_union or _is_typing_value(stmt.value.obj) or not isinstance(parsed, DynType):
             ctx.type_aliases[target.ident] = parsed
 
     for stmt in module.body:

@@ -1839,7 +1839,7 @@ def py_obj_or(a, b):
         union = py_type_union_or(a, b)
         if ptr_is_null(union) != 0:
             if (py_err_occurred() == 0 and _names_a_type(a) != 0 and _names_a_type(b) != 0):
-                py_raise_owned(py_exc_new(11, cstr("PCC-PY-TYPE-UNION-UNAVAILABLE: this program was compiled without the module that makes a union of types")))
+                _raise_union_unavailable()
             if py_err_occurred() != 0:
                 return null()
         elif ptr_eq(union, global_load_ptr("py_NotImplemented")) != 0:
@@ -2052,6 +2052,19 @@ def py_builtin_generic_alias(cls, key):
     if ptr_is_null(ctor) != 0:
         return null()
     return _type_ctor_call(ctor, cls, key)
+
+
+@c_abi_export("py_typing_union")
+def py_typing_union(a, b):
+    """``a | b`` where one is an object of the _typing module (NEW)."""
+    union = py_type_union_or(a, b)
+    if ptr_is_null(union) != 0 and py_err_occurred() == 0:
+        _raise_union_unavailable()
+    return union
+
+
+def _raise_union_unavailable() -> None:
+    py_raise_owned(py_exc_new(11, cstr("PCC-PY-TYPE-UNION-UNAVAILABLE: this program was compiled without the module that makes a union of types")))
 
 
 def py_type_union_or(a, b):

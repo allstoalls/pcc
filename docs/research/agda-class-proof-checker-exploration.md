@@ -784,6 +784,11 @@ nested and starred assignment targets, dataclass field options, values typed
 `tuple` that are namedtuples, and `str.isidentifier()` outside ASCII. Each has
 a regression test under `tests/python`.
 
+`tests/proof/test_native_checker.py` keeps this true: it compiles the checker
+and the path checker with host pcc and compares their output with CPython's
+for 18 libraries and for five sources that must be refused. It passed on macOS
+arm64 on 2026-12-24.
+
 One run per library on a machine with other work, whole process:
 
 | Library | Declarations | Native | CPython 3.15 |

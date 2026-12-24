@@ -7,10 +7,17 @@ one ordinary dict that nothing hands out for writing.
 
 import sys
 from pcc.extern import c_int64, c_obj, extern
-from types import GenericAlias
 
 _get_ident = extern("py_threading_get_ident", (), c_int64)
 _finish_type = extern("py_frozendict_type_init", (c_obj,), c_int64)
+
+
+def _alias(cls, item):
+    # json imports this module, and types can import json: through sys, and
+    # through pcc's diagnostics when pcc itself is part of the program.
+    from types import GenericAlias
+
+    return GenericAlias(cls, item)
 
 
 def _refused_key(error):
@@ -161,7 +168,7 @@ frozendict(**kwargs) -> new immutable dictionary initialized with the name=value
             raise _refused_key(error) from None
         return cls(items)
 
-    __class_getitem__ = classmethod(GenericAlias)
+    __class_getitem__ = classmethod(_alias)
 
 
 # What each thread is formatting: a frozendict met inside itself is "{...}".

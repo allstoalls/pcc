@@ -343,11 +343,36 @@ class GenericAlias:
         return getattr(self.__origin__, name)
 
 
+def _union_member(value):
+    """The member that ``Union[..., value]`` has; _typing_forms, which a
+    program that names Union contains, puts typing's check here."""
+    return NoneType if value is None else value
+
+
 class Union:
-    """``int | str``: the union of types (types.UnionType)."""
+    """``int | str``: the union of types (types.UnionType, typing.Union)."""
 
     def __init__(self, args):
         self.__args__ = args
+        self.__parameters__ = _make_parameters(args)
+
+    def __class_getitem__(cls, items):
+        if items == ():
+            raise TypeError("Cannot take a Union of no types.")
+        if not isinstance(items, tuple):
+            items = (items,)
+        return _union_of(tuple(_union_member(item) for item in items))
+
+    @property
+    def __origin__(self):
+        return Union
+
+    def __getitem__(self, items):
+        """``(int | T)[str]``: substitute the type variables."""
+        alias = GenericAlias(tuple, self.__args__)
+        if not self.__parameters__:
+            raise TypeError(repr(self) + " is not a generic class")
+        return _union_of(alias[items].__args__)
 
     def __repr__(self):
         parts = []
@@ -381,15 +406,21 @@ UnionType = Union
 
 
 def _union_operand(value):
-    return value is None or isinstance(value, (type, GenericAlias, Union))
+    # An object of the _typing module has the class attribute _union_member.
+    return (value is None or isinstance(value, (type, GenericAlias, Union))
+            or getattr(type(value), "_union_member", False) is True)
 
 
 def _union(left, right):
     """``left | right`` for types, None, generic aliases and unions."""
     if not _union_operand(left) or not _union_operand(right):
         return NotImplemented
+    return _union_of((left, right))
+
+
+def _union_of(operands):
     members = []
-    for operand in (left, right):
+    for operand in operands:
         if isinstance(operand, Union):
             items = operand.__args__
         else:

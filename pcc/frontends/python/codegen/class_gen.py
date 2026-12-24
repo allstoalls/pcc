@@ -751,7 +751,8 @@ def _classgen_dict_get_str(mapping, name: str):
 
 
 def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
-    """A user metaclass can return a class with another instance layout.
+    """A user metaclass can return a class with another instance layout,
+    and type.__new__ gives a class no fields beyond its bases' and slots.
 
     Declaration/export fields remain useful type information, but they do
     not prove indices in that returned class. Imported and inherited classes
@@ -766,7 +767,7 @@ def _classgen_has_dynamic_field_layout(classgen, info) -> bool:
     module_name = classgen.parent.ast_module.name
     metaclass_names = getattr(classgen, "_metaclass_declarations", None)
     while current is not None:
-        if current.metaclass_name is not None:
+        if current.metaclass_name is not None or current.calls_metaclass:
             return True
         owner = current.owning_module or module_name
         name = current.export_class_name or current.name
@@ -2374,8 +2375,6 @@ class ClassLowering:
         self._module_import_origins = None
         # Module name -> whether it imports a C extension (_base_names_extension_value).
         self._extension_module_paths = {}
-        # pipeline_exports.typing_compile_time_names of the module body.
-        self._typing_compile_time = None
         self._dispatch_descendants = None
 
     # ------------------------------------------------------ declaration
@@ -2811,35 +2810,6 @@ class ClassLowering:
                 return expr.obj.ident, expr.name
         return "", ""
 
-    def _typing_compile_time_names(self) -> tuple:
-        from pcc.frontends.python.pipeline_exports import typing_compile_time_names
-
-        names = self._typing_compile_time
-        if names is None:
-            names = typing_compile_time_names(self.parent.ast_module.body)
-            self._typing_compile_time = names
-        return names
-
-    def _typing_expr_is_compile_time(self, expr) -> bool:
-        """Whether ``expr`` names a typing form without a run-time value (a
-        typing alias such as List[int], or a compile-time-only TypeVar)."""
-        names, typing_modules, _typevars = self._typing_compile_time_names()
-        if _is_ast_node(expr, Name):
-            return expr.ident in names
-        if _is_ast_node(expr, Attr):
-            return (_is_ast_node(expr.obj, Name) and expr.obj.ident in typing_modules
-                    and expr.name not in ("Generic", "Protocol", "TypeVar"))
-        if _is_ast_node(expr, Subscript):
-            return self._typing_expr_is_compile_time(expr.obj) or self._typing_expr_is_compile_time(expr.idx)
-        if _is_ast_node(expr, BinOp):
-            return expr.op == "|" and (self._typing_expr_is_compile_time(expr.lhs)
-                                       or self._typing_expr_is_compile_time(expr.rhs))
-        if _is_ast_node(expr, TupleExpr) or _is_ast_node(expr, ListExpr):
-            for element in expr.elems:
-                if self._typing_expr_is_compile_time(element):
-                    return True
-        return False
-
     def _typing_base_marker(self, expr) -> str:
         """The typing class a base expression names: Generic or Protocol.
 
@@ -3122,19 +3092,12 @@ class ClassLowering:
             if self._typing_base_marker(base) == "typing.Protocol":
                 bare_protocol = True
         for base_index, base in enumerate(cd.bases):
-            if (computed and _is_ast_node(base, Subscript)
-                    and not self._typing_expr_is_compile_time(base)):
+            if computed and _is_ast_node(base, Subscript):
                 runtime_attributes.append(len(bases))
                 bases.append(base)
                 continue
             if _is_ast_node(base, Subscript):
                 marker = self._typing_base_marker(base.obj)
-                if marker and self._typing_expr_is_compile_time(base.idx):
-                    # Its type arguments have no run-time value (a TypeVar
-                    # bound to typing.Callable, say): the marker keeps its
-                    # compile-time handling and contributes no base.
-                    bases.append(base)
-                    continue
                 if marker == "typing.Generic":
                     # typing._GenericAlias.__mro_entries__: Generic[...]
                     # adds no base when the bases name Protocol or a later
@@ -3285,17 +3248,15 @@ class ClassLowering:
         ``__orig_bases__`` in the class namespace; typing's
         ``__init_subclass__`` collects the type parameters from it. The
         assignment evaluates the original base expressions first in the
-        body, after a docstring. A typing form other than Generic, Protocol
-        and TypeVar (List[int], a TypeVar bound to Callable...) has no
-        run-time value, so a class whose bases subscript one records nothing.
+        body, after a docstring. A base such as Mapping[str, int] is resolved
+        at compile time and has no run-time value, so a class with one
+        records nothing.
         """
         subscripted = False
         for base in cd.bases:
             if not _is_ast_node(base, Subscript):
                 continue
             subscripted = True
-            if self._typing_expr_is_compile_time(base.idx):
-                return cd.body
             if self._typing_base_marker(base.obj):
                 continue
             if (_is_ast_node(base.obj, Name) and base.obj.ident in self.classes) or (

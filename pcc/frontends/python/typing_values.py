@@ -1,0 +1,460 @@
+"""The names of ``typing`` that a module uses as values.
+
+An annotation is resolved at compile time, so ``from typing import Optional``
+binds nothing. Where a program evaluates the name instead (``Handler =
+Callable[[int], str]``, ``get_args(Mode)``, the annotations that a reader of
+``__annotations__`` asks for), it needs the object. The owned modules in
+VALUE_MODULES define them; the import scan puts those a source can need into
+the program (pipeline_import_scan).
+
+``lower_typing_values`` rewrites such a use to a module global of its own and
+imports the object into it at the top of the module. The import of ``typing``
+stays, so annotations and class bases keep their compile-time meaning. When
+the module binds the name a second time (``except ImportError: Literal =
+None``) or lists it in ``__all__``, the import itself fetches the object
+under its own name. ``from typing import *`` stands for the names that the
+module mentions, and ``getattr(typing, "Optional")`` for ``typing.Optional``.
+
+Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own, and
+a call ``cast(T, value)`` is ``value``. A read of a name that has no object
+(_WITHOUT_VALUE) is refused.
+"""
+
+from __future__ import annotations
+
+from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
+from pcc.frontends.python.type_parameter_names import typing_value
+from pcc.frontends.python.types import PyFrontendError
+from pcc.frontends.python.py_ast import (
+    Arg, Assign, Attr, BoolLit, BoolType, Call, ClassDef, ClassType, DynType, ExceptHandler, For, FuncDef, If,
+    Import, ImportFrom, ListExpr, Module, Name, StrLit, Subscript, TupleExpr, Type,
+)
+
+_DYN = DynType(name="dyn")
+FORMS = "_typing_forms"
+DICTS = "_typing_dicts"
+_TYPE_CHECKING = "TYPE_CHECKING"
+
+
+def _value_modules() -> dict:
+    result = {}
+    for owner, names in (
+        (FORMS, (
+            "Annotated", "Any", "AnyStr", "ClassVar", "Dict", "Final", "FrozenSet", "List", "Literal",
+            "LiteralString", "Never", "NewType", "NoReturn", "NotRequired", "Optional", "ReadOnly", "Required",
+            "Self", "Set", "Text", "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union",
+            "assert_never", "assert_type", "cast", "dataclass_transform", "disjoint_base", "final", "get_args", "get_origin", "no_type_check",
+            "overload", "override", "reveal_type",
+        )),
+        ("_typing", ("ForwardRef", "NoDefault", "TypeAliasType")),
+        ("_typing_aliases", (
+            "AbstractSet", "AsyncGenerator", "AsyncIterable", "AsyncIterator", "Awaitable", "Callable", "Collection",
+            "Container", "Coroutine", "Generator", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView",
+            "Mapping", "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Reversible", "Sequence",
+            "Sized", "ValuesView",
+        )),
+        ("_typing_collections", ("ChainMap", "Counter", "DefaultDict", "Deque", "OrderedDict")),
+        ("_typing_contexts", ("AsyncContextManager", "ContextManager")),
+        (DICTS, ("NoExtraItems", "TypedDict", "is_typeddict")),
+        ("_typing_hints", ("evaluate_forward_ref", "get_type_hints")),
+        ("_typing_params", (
+            "Concatenate", "ParamSpec", "ParamSpecArgs", "ParamSpecKwargs", "TypeVarTuple", "Unpack",
+        )),
+        ("_typing_patterns", ("Match", "Pattern")),
+        ("_typing_tuples", ("NamedTuple",)),
+        ("_typing_protocols", (
+            "BinaryIO", "IO", "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat", "SupportsIndex",
+            "SupportsInt", "SupportsRound", "TextIO",
+        )),
+    ):
+        for name in names:
+            result[name] = owner
+    return result
+
+
+# typing's name -> the owned module that defines its run-time object.
+VALUE_MODULES = _value_modules()
+# What nothing at run time answers yet: a read of one is an error. typing
+# keeps no registry of overloads, and isinstance() with a protocol does not
+# compare members.
+_WITHOUT_VALUE = ("clear_overloads", "get_overloads", "get_protocol_members", "is_protocol", "runtime_checkable")
+# Decorators that class and function lowering apply on their own.
+COMPILE_TIME_DECORATORS = ("final", "overload", "runtime_checkable")
+# As a base these contribute a builtin class or one of collections, which
+# the alias's __mro_entries__ gives at run time.
+CONTAINER_BASES = (
+    "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
+)
+
+# A call of one of these passes the name of the calling module along.
+_FUNCTIONAL_FORMS = {
+    "NamedTuple": "_functional_named_tuple", "NewType": "_new_type", "TypedDict": "_functional_typed_dict",
+}
+_FUNCTION_MODULES = {
+    "_functional_named_tuple": "_typing_tuples", "_functional_typed_dict": DICTS, "_new_type": FORMS,
+}
+# What ``from typing import *`` binds.
+_STAR_NAMES = frozenset(VALUE_MODULES) | frozenset(_WITHOUT_VALUE) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
+
+
+class _Uses:
+    """What a module does with the names of typing."""
+
+    def __init__(self):
+        self.names = {}     # local name -> typing's name
+        self.modules = set()  # local names of the module itself
+        self.bound = set()  # names that something else binds
+        self.read = set()   # local names read outside annotations
+        self.listed = set()  # the strings of ``__all__``
+
+
+def _walk(node, uses, visit) -> None:
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            visit(item, uses)
+        return
+    if node is None or isinstance(node, (str, int, float, bool, bytes)):
+        return
+    for field in _py_ast_field_names(node):
+        if field != "span" and field != "ty":
+            visit(_py_ast_field_value(node, field, None), uses)
+
+
+def _find_imports(node, uses) -> None:
+    if isinstance(node, ImportFrom):
+        if node.module == "typing" and not node.level:
+            for imported, alias in node.names:
+                uses.names[alias or imported] = imported
+        return
+    if isinstance(node, Import):
+        for module, alias in node.names:
+            if module == "typing":
+                uses.modules.add(alias or module)
+        return
+    if isinstance(node, (list, tuple)) or not isinstance(node, (Name, Attr, Call, Type)):
+        _walk(node, uses, _find_imports)
+
+
+def _bind_target(target, uses) -> None:
+    if isinstance(target, Name):
+        uses.bound.add(target.ident)
+        return
+    if isinstance(target, (Attr, Subscript)):
+        _find_uses(target, uses)
+        return
+    _walk(target, uses, _bind_target)
+
+
+def _typing_name(node, uses) -> str:
+    """typing's name that ``node`` names, or ""."""
+    if isinstance(node, Name):
+        return uses.names.get(node.ident, "")
+    if isinstance(node, Attr) and isinstance(node.obj, Name) and node.obj.ident in uses.modules:
+        return node.name
+    return ""
+
+
+def _keeps_compile_time_base(base, uses) -> bool:
+    name = _typing_name(base.obj if isinstance(base, Subscript) else base, uses)
+    return bool(name) and name not in CONTAINER_BASES
+
+
+def _takes_type_parameters(base, uses) -> bool:
+    return isinstance(base, Subscript) and _typing_name(base.obj, uses) in ("Generic", "Protocol")
+
+
+def _without_value(name: str, span):
+    return PyFrontendError(
+        span, "PCC-PY-TYPING-VALUE-UNIMPLEMENTED: typing." + name + " has no run-time value",
+    )
+
+
+def _find_uses(node, uses) -> None:
+    if isinstance(node, Name):
+        uses.read.add(node.ident)
+        return
+    if isinstance(node, Type):
+        return
+    if isinstance(node, Import):
+        for module, alias in node.names:
+            if module != "typing":
+                uses.bound.add(alias or module.split(".")[0])
+        return
+    if isinstance(node, ImportFrom):
+        if node.module != "typing" or node.level:
+            for imported, alias in node.names:
+                uses.bound.add(alias or imported)
+        return
+    if isinstance(node, Call) and _typing_name(node.func, uses) == "cast" and len(node.args) == 2:
+        _find_uses(node.args[1], uses)
+        return
+    if isinstance(node, If) and _typing_name(node.cond, uses) == _TYPE_CHECKING:
+        _find_uses(node.body, uses)
+        _find_uses(node.else_body, uses)
+        return
+    if isinstance(node, Assign):
+        for target in node.targets:
+            _bind_target(target, uses)
+            if isinstance(target, Name) and target.ident == "__all__" and isinstance(
+                    node.value, (ListExpr, TupleExpr)):
+                for item in node.value.elems:
+                    if isinstance(item, StrLit):
+                        uses.listed.add(item.value)
+        _find_uses(node.value, uses)
+        return
+    if isinstance(node, For):
+        _bind_target(node.target, uses)
+    elif isinstance(node, (FuncDef, ClassDef)):
+        uses.bound.add(node.name)
+        for decorator in node.decorators:
+            if _typing_name(decorator, uses) not in COMPILE_TIME_DECORATORS:
+                _find_uses(decorator, uses)
+        if isinstance(node, ClassDef):
+            for base in node.bases:
+                if not _keeps_compile_time_base(base, uses):
+                    _find_uses(base, uses)
+                elif _takes_type_parameters(base, uses):
+                    _find_uses(base.idx, uses)
+            for _keyword, value in node.keywords:
+                _find_uses(value, uses)
+        else:
+            _find_uses(node.args, uses)
+        _find_uses(node.body, uses)
+        return
+    elif isinstance(node, (Arg, ExceptHandler)) and node.name:
+        uses.bound.add(node.name)
+    _walk(node, uses, _find_uses)
+
+
+class _Rewrite:
+    def __init__(self, uses):
+        self.uses = uses
+        self.values = {}  # local name -> the global to read instead
+        self.fetched = {}  # local names that their import fetches
+        self.imports = {}  # owned module -> its (name, alias) pairs
+
+    def want(self, name: str, local: str) -> str:
+        owner = VALUE_MODULES.get(name) or _FUNCTION_MODULES[name]
+        pairs = self.imports.setdefault(owner, [])
+        if (name, local) not in pairs:
+            pairs.append((name, local))
+        return local
+
+    def value(self, name: str, span):
+        return Name(span, _DYN, self.want(name, typing_value(name)))
+
+    def nodes(self, items):
+        changed = False
+        result = []
+        for item in items:
+            if isinstance(item, ImportFrom):
+                statements = self.import_from(item)
+                if len(statements) != 1 or statements[0] is not item:
+                    changed = True
+                result.extend(statements)
+                continue
+            replacement = self.node(item)
+            if replacement is not item:
+                changed = True
+            result.append(replacement)
+        if not changed:
+            return items
+        return tuple(result)
+
+    def kept(self, nodes, keep):
+        """``nodes`` rewritten, except those that ``keep`` leaves to the
+        lowerings of their own."""
+        changed = False
+        result = []
+        for node in nodes:
+            replacement = node if keep(node, self.uses) else self.node(node)
+            if replacement is not node:
+                changed = True
+            result.append(replacement)
+        return tuple(result) if changed else nodes
+
+    def bases(self, bases):
+        """The bases of a class rewritten. Class lowering resolves a typing
+        class among them; ``__orig_bases__`` holds the type arguments of
+        Generic and Protocol, which are values."""
+        changed = False
+        result = []
+        for base in bases:
+            replacement = base
+            if not _keeps_compile_time_base(base, self.uses):
+                replacement = self.node(base)
+            elif _takes_type_parameters(base, self.uses):
+                index = self.node(base.idx)
+                if index is not base.idx:
+                    replacement = _py_ast_node_replace(base, {"idx": index})
+            if replacement is not base:
+                changed = True
+            result.append(replacement)
+        return tuple(result) if changed else bases
+
+    def node(self, node):
+        if isinstance(node, tuple):
+            return self.nodes(node)
+        if node is None or isinstance(node, (str, int, float, bool, bytes, Type)):
+            return node
+        if isinstance(node, Name):
+            local = self.values.get(node.ident)
+            if local is None:
+                if self.uses.names.get(node.ident) in _WITHOUT_VALUE and node.ident not in self.uses.bound:
+                    raise _without_value(node.ident, node.span)
+                return node
+            return self.value(self.uses.names[node.ident], node.span)
+        if isinstance(node, Attr):
+            name = _typing_name(node, self.uses)
+            if name == _TYPE_CHECKING:
+                return BoolLit(node.span, BoolType(name="bool"), False)
+            if name in VALUE_MODULES:
+                return self.value(name, node.span)
+            if name in _WITHOUT_VALUE:
+                raise _without_value(name, node.span)
+        changes = {}
+        member = _member_read(node, self.uses)
+        if member is not node:
+            return self.node(member)
+        if isinstance(node, Call):
+            name = _typing_name(node.func, self.uses)
+            if name == "cast" and len(node.args) == 2:
+                value = self.node(node.args[1])
+                if value is node.args[1]:
+                    return node
+                return _py_ast_node_replace(node, {"args": (node.args[0], value)})
+            function = _FUNCTIONAL_FORMS.get(name)
+            if function is not None:
+                function = self.value(function, node.span)
+                return _py_ast_node_replace(node, {
+                    "func": function,
+                    "args": (Name(node.span, _DYN, "__name__"),) + self.nodes(node.args),
+                    "kwargs": self.node(node.kwargs), "operand_order": (),
+                })
+        elif isinstance(node, If) and _typing_name(node.cond, self.uses) == _TYPE_CHECKING:
+            changes["cond"] = node.cond
+        elif isinstance(node, (FuncDef, ClassDef)):
+            changes["decorators"] = self.kept(node.decorators, _is_compile_time_decorator)
+            if isinstance(node, ClassDef):
+                changes["bases"] = self.bases(node.bases)
+        elif isinstance(node, Assign) and self.is_type_alias(node.annotation):
+            changes["annotation"] = None
+        changed = "annotation" in changes
+        for field in _py_ast_field_names(node):
+            if field == "span" or field == "ty":
+                continue
+            old = _py_ast_field_value(node, field, None)
+            if field not in changes:
+                changes[field] = self.node(old)
+            if changes[field] is not old:
+                changed = True
+        if not changed:
+            return node
+        return _py_ast_node_replace(node, changes)
+
+    def is_type_alias(self, annotation) -> bool:
+        if not isinstance(annotation, ClassType):
+            return False
+        owner, dot, name = annotation.name.rpartition(".")
+        if dot:
+            return name == "TypeAlias" and owner in self.uses.modules
+        return self.uses.names.get(name) == "TypeAlias"
+
+    def import_from(self, node) -> list:
+        """The statements that ``node`` becomes: what stays with typing, and
+        an import from each owned module that has a fetched name."""
+        if node.module != "typing" or node.level:
+            return [node]
+        kept = []
+        fetched: dict = {}
+        for imported, alias in node.names:
+            if (alias or imported) in self.fetched:
+                fetched.setdefault(VALUE_MODULES[imported], []).append((imported, alias))
+            else:
+                kept.append((imported, alias))
+        if not fetched:
+            return [node]
+        result = []
+        if kept:
+            result.append(_py_ast_node_replace(node, {"names": tuple(kept)}))
+        for owner in sorted(fetched):
+            result.append(ImportFrom(node.span, owner, tuple(fetched[owner])))
+        return result
+
+
+def _is_compile_time_decorator(decorator, uses) -> bool:
+    return _typing_name(decorator, uses) in COMPILE_TIME_DECORATORS
+
+
+def _member_read(node, uses):
+    """The Attr that ``getattr(typing, "Optional")`` stands for, or ``node``."""
+    if (isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident == "getattr"
+            and "getattr" not in uses.bound and len(node.args) == 2 and not node.kwargs
+            and isinstance(node.args[0], Name) and node.args[0].ident in uses.modules
+            and isinstance(node.args[1], StrLit)):
+        return Attr(node.span, node.ty, node.args[0], node.args[1].value)
+    return node
+
+
+def _imports_all(statement) -> bool:
+    return (isinstance(statement, ImportFrom) and statement.module == "typing" and not statement.level
+            and statement.names[0][0] == "*")
+
+
+def _expand_star_imports(module: Module) -> Module:
+    """``module`` with ``from typing import *`` naming what the module reads."""
+    if not any(_imports_all(statement) for statement in module.body):
+        return module
+    uses = _Uses()
+    _find_uses(module.body, uses)
+    names = []
+    for name in sorted(uses.read):
+        if name in _STAR_NAMES:
+            names.append((name, None))
+    body = []
+    for statement in module.body:
+        if not _imports_all(statement):
+            body.append(statement)
+        elif names:
+            body.append(_py_ast_node_replace(statement, {"names": tuple(names)}))
+    return _py_ast_node_replace(module, {"body": tuple(body)})
+
+
+def lower_typing_values(module: Module) -> Module:
+    """``module`` with its value uses of typing's names bound at run time."""
+    module = _expand_star_imports(module)
+    uses = _Uses()
+    _find_imports(module.body, uses)
+    if not uses.names and not uses.modules:
+        return module
+    from pcc.frontends.python.builtin_function_values import declares_raw_module
+
+    if declares_raw_module(module):
+        return module
+    _find_uses(module.body, uses)
+    rewrite = _Rewrite(uses)
+    for local, name in uses.names.items():
+        if name not in VALUE_MODULES:
+            continue
+        if local in uses.listed or local in uses.bound and local in uses.read:
+            rewrite.fetched[local] = True
+        elif local in uses.read:
+            rewrite.values[local] = typing_value(name)
+    for local in uses.bound:
+        uses.modules.discard(local)
+    body = rewrite.nodes(module.body)
+    if body is module.body:
+        return module
+    if not rewrite.imports:
+        return _py_ast_node_replace(module, {"body": body})
+    imports = []
+    span = module.body[0].span
+    for owner in sorted(rewrite.imports):
+        pairs = []
+        for name, local in rewrite.imports[owner]:
+            pairs.append((name, None if local == name else local))
+        imports.append(ImportFrom(span, owner, tuple(pairs)))
+    at = 0
+    while at < len(body) and isinstance(body[at], ImportFrom) and body[at].module == "__future__":
+        at += 1
+    return _py_ast_node_replace(module, {"body": tuple(body[:at]) + tuple(imports) + tuple(body[at:])})

@@ -21,7 +21,7 @@ COMPILE_TIME_ONLY_IMPORT_FROMS = {
 
 def compile_time_export(info):
     """These exports have no runtime binding to stage or publish."""
-    return info.get("kind") in ("typing_metadata", "extern", "extern_marker")
+    return info.get("kind") in ("extern", "extern_marker")
 
 
 def dataclasses_field_binding_names(module):

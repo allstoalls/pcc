@@ -410,7 +410,9 @@ def _compile_typespec_extension(tmp_path: Path) -> Path:
         "    if (PyType_GetSlot((PyTypeObject *)type, Py_tp_new) == PyType_GenericNew) score += 1;\n"
         "    const char *doc = (const char *)PyType_GetSlot((PyTypeObject *)type, Py_tp_doc);\n"
         "    if (doc != NULL && doc[0] == 's') score += 2;\n"
-        "    if (PyType_GetSlot((PyTypeObject *)type, 9999) == NULL) score += 4;\n"
+        "    if (PyType_GetSlot((PyTypeObject *)type, 9999) == NULL\n"
+        "        && PyErr_ExceptionMatches(PyExc_SystemError)) score += 4;\n"
+        "    PyErr_Clear();\n"
         "    return PyLong_FromLong(score);\n"
         "}\n"
         "\n"
@@ -845,10 +847,10 @@ def _compile_vaparse_extension(tmp_path: Path) -> Path:
 def _compile_getbuiltins_extension(tmp_path: Path) -> Path:
     # Behavioral regression for PyEval_GetBuiltins (numpy's sole consumer is
     # npy_PyFile_OpenFile in npy_3kcompat.h: PyDict_GetItemString(
-    # PyEval_GetBuiltins(), "open"), which returns NULL gracefully if absent).
+    # PyEval_GetBuiltins(), "open")).
     # check() returns 7:
     #   1  PyEval_GetBuiltins() is non-NULL (a real dict, not NULL/fake)
-    #   2  numpy's pattern: an absent key ("open") -> NULL, no crash (import-safe)
+    #   2  numpy's pattern: "open" is there, and an absent key gives NULL
     #   4  it is a real mutable dict AND a persistent singleton (a second call
     #      returns the same pointer; set/get roundtrips) — i.e. borrowed-ref
     #      semantics, not a throwaway.
@@ -862,7 +864,8 @@ def _compile_getbuiltins_extension(tmp_path: Path) -> Path:
         "    long r = 0;\n"
         "    PyObject *b = PyEval_GetBuiltins();\n"
         "    if (b != NULL) r += 1;\n"
-        '    if (PyDict_GetItemString(b, "open") == NULL) r += 2;\n'
+        '    if (PyDict_GetItemString(b, "open") != NULL\n'
+        '        && PyDict_GetItemString(b, "no_such_builtin") == NULL) r += 2;\n'
         '    PyDict_SetItemString(b, "answer", PyLong_FromLong(42));\n'
         "    PyObject *b2 = PyEval_GetBuiltins();\n"
         '    PyObject *v = PyDict_GetItemString(b2, "answer");\n'
@@ -4555,7 +4558,7 @@ def test_pcc_native_metatype_derived_from_type_under_self_backend_no_libpython(
     # CPython 3.14 prints the same for the same extension and script.
     assert run.stdout.splitlines() == [
         "255", "1203", "1203", "3", "1", "native", "Msg", "7",
-        "True", "True", "True", "True", "missing", "782", "1", "value 7", "4",
+        "True", "True", "True", "True", "missing", "783", "1", "value 7", "4",
         "<class 'metademo.Base'>",
         "<class 'metademo.Meta'> <class 'fake_pb2.Doc'>",
         "cls=<class 'metademo.Base'>",
@@ -6237,8 +6240,7 @@ def test_pcc_native_vaparse_tuple_and_keywords_under_self_backend_no_libpython(
 
 def test_pcc_native_eval_getbuiltins_under_self_backend_no_libpython(tmp_path):
     """Behavioral regression for PyEval_GetBuiltins — numpy's sole consumer
-    (npy_PyFile_OpenFile) does PyDict_GetItemString(PyEval_GetBuiltins(), "open")
-    and returns NULL gracefully if absent, so an empty real dict is import-safe.
+    (npy_PyFile_OpenFile) does PyDict_GetItemString(PyEval_GetBuiltins(), "open").
     check() returns 7: GetBuiltins is a non-NULL real dict, an absent key yields
     NULL without crashing, and it is a mutable persistent singleton (borrowed-ref
     semantics) under strict --backend self."""
@@ -8054,7 +8056,7 @@ def test_pcc_native_extension_method_flags_keywords(tmp_path):
         "5",
         "8",
         "9",
-        "argument type mismatch",
+        "function missing required argument 'value' (pos 1)",
     ]
 
 

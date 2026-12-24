@@ -358,9 +358,6 @@ class Layer1InitMixin:
         self._native_extension_module_env: dict[str, ir.GlobalVariable] = {}
         self._native_builtin_module_aliases: dict[str, str] = {}
         self._native_builtin_value_aliases: dict[str, str] = {}
-        self._typing_typevar_aliases: dict[str, str] = {}
-        self._typing_optional_aliases: dict[str, str] = {}
-        self._typing_metadata_aliases: set = set()
         self._native_module_attr_globals: dict[
             tuple[str, str],
             ir.GlobalVariable,

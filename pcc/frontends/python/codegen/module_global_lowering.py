@@ -617,8 +617,6 @@ class ModuleGlobalLoweringMixin:
                     stack.extend(x for x in child if hasattr(x, "__dict__"))
 
     def _module_global_needs_bound_check(self, name: str) -> bool:
-        # Every read of a module global asks this first.
-        self._reject_typing_form_value(name)
         return name in getattr(self, "_module_del_target_names", set())
 
     def _mark_module_global_initialized(self, gv: ir.GlobalVariable) -> None:

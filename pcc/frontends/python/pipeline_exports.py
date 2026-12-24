@@ -16,6 +16,7 @@ from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.raw_pointer_types import resolve_raw_pointer_annotation
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.symbol_names import identifier_symbol, module_symbol_suffix
+from pcc.frontends.python.type_parameter_names import TYPING_MODULES
 
 
 _py_ast_field_value = _pipeline_ast_wire._py_ast_field_value
@@ -376,125 +377,6 @@ def function_bound_module_names(body) -> set:
     _count_nested_declarations(body, counts, True)
     bindings = scope_binding_counts(body)
     return {name for name in counts if bindings.get(name, 0) == counts[name]}
-
-
-_TYPING_RUNTIME_NAMES = ("Generic", "Protocol", "TypeVar")
-
-
-def compile_time_typevar_names(body) -> frozenset:
-    """Module-level ``T = TypeVar(...)`` bindings that stay compile-time only.
-
-    typing's TypeVar, Generic and Protocol have run-time values (the owned
-    _typing module); its other forms (Callable, Any, List[int]...) do not. A
-    TypeVar whose bound, constraints or default name such a form, directly
-    or through a module-level alias of one, cannot be built: its assignment
-    binds nothing at run time, its exporter publishes typing metadata and a
-    class over it keeps the compile-time handling of its typing bases.
-    """
-    return typing_compile_time_names(body)[2]
-
-
-def typing_compile_time_names(body) -> tuple:
-    """(names, typing module aliases, compile-time TypeVars) of a module body.
-
-    ``names`` are the local names without a run-time value: typing forms
-    imported from typing other than Generic, Protocol and TypeVar,
-    module-level aliases of them and the compile-time-only TypeVars
-    (compile_time_typevar_names). ``typing.X`` through a module alias is such
-    a form too.
-    """
-    from pcc.frontends.python.py_ast import (
-        Assign as _Assign,
-        Attr as _Attr,
-        BinOp as _BinOp,
-        Call as _Call,
-        If as _If,
-        Import as _Import,
-        ImportFrom as _ImportFrom,
-        ListExpr as _ListExpr,
-        Name as _Name,
-        Subscript as _Subscript,
-        Try as _Try,
-        TupleExpr as _TupleExpr,
-    )
-
-    forms = set()
-    typevar_callees = set()
-    typing_modules = set()
-    result = set()
-
-    def is_form(expr) -> bool:
-        if _closed_world_is_node(expr, _Name):
-            return _py_ast_field_value(expr, "ident", "") in forms
-        if _closed_world_is_node(expr, _Attr):
-            obj = _py_ast_field_value(expr, "obj", None)
-            return (_closed_world_is_node(obj, _Name)
-                    and _py_ast_field_value(obj, "ident", "") in typing_modules
-                    and _py_ast_field_value(expr, "name", "") not in _TYPING_RUNTIME_NAMES)
-        if _closed_world_is_node(expr, _Subscript):
-            return (is_form(_py_ast_field_value(expr, "obj", None))
-                    or is_form(_py_ast_field_value(expr, "idx", None)))
-        if _closed_world_is_node(expr, _BinOp):
-            return (_py_ast_field_value(expr, "op", "") == "|"
-                    and (is_form(_py_ast_field_value(expr, "lhs", None))
-                         or is_form(_py_ast_field_value(expr, "rhs", None))))
-        if _closed_world_is_node(expr, (_TupleExpr, _ListExpr)):
-            for element in _py_ast_field_value(expr, "elems", ()):
-                if is_form(element):
-                    return True
-        return False
-
-    def is_typevar_callee(func) -> bool:
-        if _closed_world_is_node(func, _Name):
-            return _py_ast_field_value(func, "ident", "") in typevar_callees
-        if _closed_world_is_node(func, _Attr):
-            obj = _py_ast_field_value(func, "obj", None)
-            return (_closed_world_is_node(obj, _Name)
-                    and _py_ast_field_value(obj, "ident", "") in typing_modules
-                    and _py_ast_field_value(func, "name", "") == "TypeVar")
-        return False
-
-    pending = list(body)
-    while pending:
-        stmt = pending.pop(0)
-        if _closed_world_is_node(stmt, _ImportFrom):
-            if (_py_ast_field_value(stmt, "module", "") == "typing"
-                    and not _py_ast_field_value(stmt, "level", 0)):
-                for imported, alias in _py_ast_field_value(stmt, "names", ()):
-                    local = alias or imported
-                    if imported == "TypeVar":
-                        typevar_callees.add(local)
-                    elif imported not in _TYPING_RUNTIME_NAMES:
-                        forms.add(local)
-        elif _closed_world_is_node(stmt, _Import):
-            for module_name, alias in _py_ast_field_value(stmt, "names", ()):
-                if module_name == "typing":
-                    typing_modules.add(alias or "typing")
-        elif _closed_world_is_node(stmt, _If):
-            pending.extend(_py_ast_field_value(stmt, "body", ()))
-            pending.extend(_py_ast_field_value(stmt, "else_body", ()))
-        elif _closed_world_is_node(stmt, _Try):
-            pending.extend(_py_ast_field_value(stmt, "body", ()))
-            pending.extend(_py_ast_field_value(stmt, "else_body", ()))
-        elif _closed_world_is_node(stmt, _Assign):
-            targets = _py_ast_field_value(stmt, "targets", ())
-            if len(targets) != 1 or not _closed_world_is_node(targets[0], _Name):
-                continue
-            target = _py_ast_field_value(targets[0], "ident", "")
-            value = _py_ast_field_value(stmt, "value", None)
-            if _closed_world_is_node(value, _Call) and is_typevar_callee(
-                    _py_ast_field_value(value, "func", None)):
-                operands = list(_py_ast_field_value(value, "args", ())[1:])
-                for _keyword, keyword_value in _py_ast_field_value(value, "kwargs", ()):
-                    operands.append(keyword_value)
-                for operand in operands:
-                    if is_form(operand):
-                        result.add(target)
-                        forms.add(target)
-            elif is_form(value):
-                # A module-level alias of a typing form has no run-time value.
-                forms.add(target)
-    return frozenset(forms), frozenset(typing_modules), frozenset(result)
 
 
 # typing's aliases of collections.abc classes: as a base, ``typing.X[...]``
@@ -1472,6 +1354,9 @@ def annotation_module_bindings(module):
                 # the native closure; all four names select this provider.
                 if owner == "pcc.ir.compat" and imported in ("ir", "ir_py", "ir_c", "ir_passes"):
                     imported_module = "pcc.ir.ir"
+                elif owner in TYPING_MODULES:
+                    # typing_values.py fetches the names of typing there.
+                    imported_module = "typing." + imported
                 bindings[alias or imported] = imported_module
         elif _closed_world_is_node(statement, (ClassDef, FuncDef)):
             bindings.pop(statement.name, None)

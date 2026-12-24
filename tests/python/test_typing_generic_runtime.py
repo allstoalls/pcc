@@ -14,12 +14,10 @@ Protocol from the bases, so classes had neither in their MRO, no
 nothing. The values now come from the owned ``_typing`` module
 (pcc/stdlib/_typing.py), which the runtime imports on first use.
 
-A typing import binds nothing at run time. One that also names a form
-without a run-time value (``from typing import Callable, TypeVar``) used to
-plan a CPython module global per name, which stayed NULL in a native
-program, and ``TypeVar(...)`` called it. A TypeVar whose bound or
-constraints name such a form (``TypeVar("F", bound=Callable)``) stays
-compile-time.
+A typing import binds nothing at run time. One that also names a form of
+typing (``from typing import Callable, TypeVar``) used to plan a CPython
+module global per name, which stayed NULL in a native program, and
+``TypeVar(...)`` called it.
 """
 import os
 import re
@@ -32,7 +30,6 @@ import pytest
 from pcc.frontends.python import type_infer
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline import compile_python
-from pcc.frontends.python.pipeline_exports import compile_time_typevar_names
 from pcc.frontends.python.pipeline_import_scan import (
     _iter_source_import_specs_with_scope_state,
     _source_uses_typing_runtime,
@@ -296,20 +293,6 @@ def test_typing_import_with_a_compile_time_form_plans_no_cpython_global(imports)
     # typing's run-time TypeVar.
     assert ".cpy.modref." not in text
     assert len(_calls(text, "py_typing_attr")) >= 1
-
-
-def test_typevar_bound_to_a_typing_form_stays_compile_time():
-    source = (
-        "from typing import Callable, TypeVar\nimport typing as t\n"
-        "F = TypeVar('F', bound=Callable)\nG = TypeVar('G', int, t.Any)\nT = TypeVar('T', bound=int)\n"
-        "def apply(f: F) -> F:\n    return f\n"
-    )
-    module = parse_and_lift(source, "typing_runtime.py", "typing_runtime")
-    assert compile_time_typevar_names(module.body) == {"F", "G"}
-    text = _codegen(source)
-    assert ".cpy.modref.Callable" not in text and ".cpy.modref.TypeVar" not in text
-    # T alone is created at run time.
-    assert len(_calls(text, "py_typing_attr")) == 1
 
 
 def test_reference_output(tmp_path):

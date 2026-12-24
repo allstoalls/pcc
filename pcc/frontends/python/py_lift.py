@@ -40,6 +40,7 @@ from pcc.frontends.python.builtin_function_values import (
     walrus_target_names,
 )
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
+from pcc.frontends.python.typing_values import lower_typing_values
 from pcc.frontends.python.assignment_expressions import (
     bind_generator_walruses,
     spell_lambda_locals,
@@ -284,6 +285,7 @@ class _Lifter:
         # Whether classes keep a function for their annotations
         # (class_annotations.py).
         self.reads_annotations = False
+        self.typed_dicts: set = set()  # the TypedDict classes lifted so far
         # Local names of typing.overload and of the typing module, from the
         # imports lifted so far (method_decorators.drop_superseded_overloads).
         self.overload_names: set[str] = set()
@@ -674,10 +676,16 @@ class _Lifter:
         statements = annotated_statements(s.body)
         if not statements:
             return ()
+        typed_dict = False
         for base in s.bases:
-            if self.dataclass_imports.member(base)[1] == "TypedDict":
-                return ()  # typeddict_classes.py makes no class.
-        if not self.reads_annotations:
+            if isinstance(base, pp._Subscript):
+                base = base.obj
+            if (self.dataclass_imports.member(base)[1] == "TypedDict"
+                    or isinstance(base, pp._Name) and base.ident in self.typed_dicts):
+                # typeddict_classes.py reads its keys from the function.
+                self.typed_dicts.add(s.name)
+                typed_dict = True
+        if not self.reads_annotations and not typed_dict:
             for statement in statements:
                 if statement[1] < 0:
                     return ()  # class_gen.py notes them.
@@ -2074,7 +2082,8 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
     ``with vt.scope()`` waits through a method call that can park, a
-    TypedDict class statement binds its typing form, an enum class statement
+    TypedDict class statement makes its class, a name of typing used as a
+    value reads the run-time object, an enum class statement
     reports its members, a definition whose name an import also binds gets a
     name of its own, freestanding integer constants fold to their values, and a
     builtin named as a value (``f = len``) gets its Python wrapper before
@@ -2083,6 +2092,7 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     """
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_typeddict_classes(lifted)
+    lifted = lower_typing_values(lifted)
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)

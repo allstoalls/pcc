@@ -57,7 +57,7 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
-    stack_alloc,
+    strlen,
     untag_int,
 )
 
@@ -72,10 +72,6 @@ pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
-py_builtin_member_begin = extern(
-    "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
-py_builtin_member_captures = extern("py_builtin_member_captures", (), c_ptr)
-py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
 py_builtin_member_receiver_error = extern(
     "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
@@ -96,8 +92,11 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
+py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
 py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int64)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -504,35 +503,60 @@ def _member_name(member: int) -> c_ptr:
     return cstr("__subclasscheck__")
 
 
+def _member_qualname(member: int) -> c_ptr:
+    if member == _REGISTER:
+        return cstr("ABCMeta.register")
+    if member == _INSTANCE_CHECK:
+        return cstr("ABCMeta.__instancecheck__")
+    return cstr("ABCMeta.__subclasscheck__")
+
+
+def _member_captures(member: int) -> c_ptr:
+    """The captures of a member with the formals CPython's function has:
+    (cls, instance) for __instancecheck__, else (cls, subclass). NEW."""
+    signature = py_member_signature_new(2)
+    if ptr_is_null(signature) != 0:
+        return null()
+    operand = cstr("instance") if member == _INSTANCE_CHECK else cstr("subclass")
+    if (py_member_formal(signature, 0, cstr("cls"), 0, null()) != 0
+            or py_member_formal(signature, 1, operand, 0, null()) != 0):
+        py_decref(signature)
+        return null()
+    captures = py_tuple_new(2)
+    if ptr_is_null(captures) == 0:
+        inner = py_tuple_new(0)
+        py_tuple_set_item(captures, 0, inner)
+        py_decref(inner)
+        py_tuple_set_item(captures, 1, signature)
+    py_decref(signature)
+    return captures
+
+
 def _member_call(args, member: int):
-    slots = stack_alloc(3 * C_POINTER_SIZE)
-    name = _member_name(member)
+    cls = py_tuple_get(args, 0)
+    operand = py_tuple_get(args, 1)
     result = null()
-    if py_builtin_member_begin(args, slots, cstr("ABCMeta"), name, 0, 1) == 0:
-        cls = load_ptr(slots, 0)
-        is_class: int = 0
-        if is_tagged_int(cls) == 0:
-            if load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
-                is_class = 1
-        if is_class == 0:
-            py_builtin_member_receiver_error(0, cstr("ABCMeta"), name, cls)
+    is_class: int = 0
+    if is_tagged_int(cls) == 0 and ptr_is_null(cls) == 0:
+        if load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
+            is_class = 1
+    if is_class == 0:
+        py_builtin_member_receiver_error(0, cstr("ABCMeta"), _member_name(member), cls)
+    elif member == _REGISTER:
+        if _register(cls, operand) == 0:
+            # The class itself, so register works as a decorator.
+            py_incref(operand)
+            result = operand
+    else:
+        matched: int = 0
+        if member == _INSTANCE_CHECK:
+            matched = py_abc_instance_check(cls, operand)
         else:
-            operand = py_tuple_get(load_ptr(slots, C_POINTER_SIZE), 0)
-            if member == _REGISTER:
-                if _register(cls, operand) == 0:
-                    # The class itself, so register works as a decorator.
-                    py_incref(operand)
-                    result = operand
-            else:
-                matched: int = 0
-                if member == _INSTANCE_CHECK:
-                    matched = py_abc_instance_check(cls, operand)
-                else:
-                    matched = py_abc_subclass_check(cls, operand)
-                if matched >= 0:
-                    result = py_bool_from_bit(matched)
-            py_decref(operand)
-    py_builtin_member_end(slots)
+            matched = py_abc_subclass_check(cls, operand)
+        if matched >= 0:
+            result = py_bool_from_bit(matched)
+    py_decref(operand)
+    py_decref(cls)
     return result
 
 
@@ -553,7 +577,7 @@ def py_abc_metaclass_fill(metaclass) -> int:
     """Install the members in the new ABCMeta; 0, or -1."""
     member: int = _REGISTER
     while member <= _SUBCLASS_CHECK:
-        captures = py_builtin_member_captures()
+        captures = _member_captures(member)
         if ptr_is_null(captures) != 0:
             return -1
         name = _member_name(member)
@@ -567,6 +591,10 @@ def py_abc_metaclass_fill(metaclass) -> int:
         py_decref(captures)
         if ptr_is_null(function) != 0:
             return -1
+        qualname = _member_qualname(member)
+        text = py_str_new(qualname, strlen(qualname))
+        py_obj_setattr(function, cstr("__qualname__"), text)
+        py_decref(text)
         status: int = py_class_setattr_raw(metaclass, name, function)
         # isinstance() and issubclass() look in the method table, attribute
         # access in the namespace.

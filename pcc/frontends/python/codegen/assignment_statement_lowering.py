@@ -1016,55 +1016,6 @@ class AssignmentStatementLoweringMixin:
             self.env.pop(target.ident, None)
             return
 
-        typevar_name = self._typing_typevar_name(stmt.value)
-        if self._typing_compile_time_typevar(target.ident, stmt.value):
-            # A TypeVar over a typing form without a run-time value
-            # (bound=Callable) cannot be built and binds nothing.
-            target_ident = target.ident
-            self._typing_typevar_aliases[target_ident] = typevar_name or target_ident
-            self._native_builtin_value_aliases.pop(target_ident, None)
-            self._native_module_object_aliases.pop(target_ident, None)
-            self.env.pop(target_ident, None)
-            self.env_class_hint.pop(target_ident, None)
-            self.env_class_object_hint.pop(target_ident, None)
-            self._cpy_env_flags.pop(target_ident, None)
-            self._weak_dict_env_flags.pop(target_ident, None)
-            self._weakref_env_flags.pop(target_ident, None)
-            return
-        if typevar_name is not None:
-            # ``T = TypeVar("T")`` binds a run-time TypeVar (the owned _typing
-            # module's); the ordinary assignment below stores it.
-            self._typing_typevar_aliases[target.ident] = typevar_name
-
-        optional_arg_name = self._typing_optional_arg_name(stmt.value)
-        if optional_arg_name is not None:
-            target_ident = target.ident
-            self._typing_optional_aliases[target_ident] = optional_arg_name
-            self._native_builtin_value_aliases.pop(target_ident, None)
-            self._native_module_object_aliases.pop(target_ident, None)
-            self.env.pop(target_ident, None)
-            self.env_class_hint.pop(target_ident, None)
-            self.env_class_object_hint.pop(target_ident, None)
-            self._cpy_env_flags.pop(target_ident, None)
-            self._weak_dict_env_flags.pop(target_ident, None)
-            self._weakref_env_flags.pop(target_ident, None)
-            return
-
-        if self._typing_type_alias_annotation(
-            stmt.annotation
-        ) or self._typing_metadata_alias_expr(stmt.value):
-            target_ident = target.ident
-            self._typing_metadata_aliases.add(target_ident)
-            self._native_builtin_value_aliases.pop(target_ident, None)
-            self._native_module_object_aliases.pop(target_ident, None)
-            self.env.pop(target_ident, None)
-            self.env_class_hint.pop(target_ident, None)
-            self.env_class_object_hint.pop(target_ident, None)
-            self._cpy_env_flags.pop(target_ident, None)
-            self._weak_dict_env_flags.pop(target_ident, None)
-            self._weakref_env_flags.pop(target_ident, None)
-            return
-
         imported_native_module = self._native_literal_dunder_import_module(
             stmt.value
         )

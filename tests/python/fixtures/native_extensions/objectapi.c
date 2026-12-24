@@ -146,10 +146,10 @@ static PyObject *objectapi_unicode_decode_length_score(PyObject *self, PyObject 
     raw = PyUnicode_AsUTF8(text);
     if (raw == NULL) return NULL;
     score += raw[0] == 'h' && raw[4] == 'o' ? 10 : 0;
+    /* a str has no encoding to decode */
     same = PyUnicode_FromEncodedObject(text, NULL, NULL);
-    if (same == NULL) return NULL;
-    score += same == text ? 100 : 0;
-    Py_DECREF(same);
+    score += same == NULL && PyErr_ExceptionMatches(PyExc_TypeError) ? 100 : 0;
+    PyErr_Clear();
     bad = PyLong_FromLong(1);
     if (bad == NULL) return NULL;
     score += PyUnicode_FromEncodedObject(bad, NULL, NULL) == NULL && PyErr_ExceptionMatches(PyExc_TypeError) ? 1000 : 0;

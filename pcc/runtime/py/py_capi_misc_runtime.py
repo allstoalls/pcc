@@ -269,7 +269,9 @@ define_global_ptr_null("pcc_capi_sys_flags")
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-PyTuple_Size = extern("PyTuple_Size", (c_ptr,), c_int64)
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
+py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 PyTuple_New = extern("PyTuple_New", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 
@@ -285,7 +287,11 @@ def Py_GenericAlias(origin, args) -> c_ptr:
 def PyTuple_GetSlice(tuple_obj, lo: int, hi: int) -> c_ptr:
     if ptr_is_null(tuple_obj):
         return null()
-    n = PyTuple_Size(tuple_obj)
+    items = py_tuple_payload(tuple_obj)
+    if ptr_is_null(items):
+        PyErr_BadInternalCall()
+        return null()
+    n = py_tuple_len(items)
     if lo < 0:
         lo = 0
     if hi > n:
@@ -297,7 +303,7 @@ def PyTuple_GetSlice(tuple_obj, lo: int, hi: int) -> c_ptr:
         return null()
     i: int = lo
     while i < hi:
-        item = py_tuple_get(tuple_obj, i)
+        item = py_tuple_get(items, i)
         py_tuple_set_item(result, i - lo, item)
         py_decref(item)
         i += 1
@@ -427,7 +433,7 @@ def PyEval_EvalCode(code, global_names, local_names) -> c_ptr:
 py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr)
 PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
-py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_int64)
 
 
@@ -445,8 +451,9 @@ def _sys_flags_class() -> c_ptr:
         return null()
     zero = PyLong_FromLong(0)
     if not ptr_is_null(zero):
-        # py_obj_setattr takes a C string name, not a py str object.
-        py_obj_setattr(cls, cstr("optimize"), zero)
+        # The class is one of the runtime's own, which py_obj_setattr refuses
+        # to change.
+        py_class_setattr_raw(cls, cstr("optimize"), zero)
         py_decref(zero)
     return cls
 

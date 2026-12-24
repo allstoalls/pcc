@@ -5,6 +5,7 @@ from __future__ import annotations
 from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_parse import reads_annotations
+from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, VALUE_MODULES
 
 
 def _source_class_names(source: str) -> list[str]:
@@ -298,6 +299,133 @@ def _source_uses_typing_runtime(source: str) -> bool:
     return _has_type_parameters(source)
 
 
+def _typing_imports(text: str) -> tuple:
+    """(local name -> typing's name, the names of the module itself) that the
+    import statements of ``text`` bind."""
+    names = {}
+    modules = []
+    pending = ""
+    collecting = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if collecting:
+            pending += stripped
+            if ")" not in stripped:
+                continue
+            collecting = False
+        elif stripped.startswith("from typing import"):
+            pending = stripped[len("from typing import"):].strip()
+            if pending.startswith("(") and ")" not in pending:
+                collecting = True
+                continue
+        else:
+            if stripped.startswith("import ") and "typing" in stripped:
+                for item in stripped[len("import "):].split(","):
+                    words = item.split()
+                    if words and words[0] == "typing":
+                        modules.append(words[-1])
+            continue
+        for item in pending.strip("()").split(")")[0].split(";")[0].split(","):
+            words = item.split()
+            if words and words[0] == "*":
+                for name in VALUE_MODULES:
+                    if name in text:
+                        names[name] = name
+            elif words:
+                names[words[-1]] = words[0]
+    return names, modules
+
+
+def _base_is_typing_name(head: str, names, modules) -> bool:
+    """Whether the end of ``head``, the start of a class statement, is inside
+    a base such as ``Mapping[str, `` that names a form of typing."""
+    start = head.find("(") + 1
+    depth = 0
+    for index in range(start, len(head)):
+        letter = head[index]
+        if letter in "[(":
+            depth += 1
+        elif letter in "])":
+            depth -= 1
+        elif letter == "," and depth == 0:
+            start = index + 1
+    root = head[start:].split("[")[0].strip()
+    if "[" in head[start:] and names.get(root, root.split(".")[-1]) in ("Generic", "Protocol"):
+        return False
+    return not root or root in names or root.split(".")[0] in modules
+
+
+def _source_typing_value_modules(source: str) -> list[str]:
+    """The owned modules that hold the names of typing ``source`` evaluates
+    (typing_values.py): each one outside an annotation. It includes every
+    use that the rewrite of the syntax tree finds, and may include more."""
+    if "typing" not in source:
+        return []
+    text = _source_import_discovery_text(source)
+    names, modules = _typing_imports(text)
+    spellings = []
+    for local in names:
+        if names[local] in VALUE_MODULES:
+            spellings.append((local, names[local]))
+    for module in modules:
+        for name in VALUE_MODULES:
+            if module + "." + name in text:
+                spellings.append((module + "." + name, name))
+    found = []
+    if modules and "getattr(" in source:
+        for name in VALUE_MODULES:
+            if VALUE_MODULES[name] not in found and _reads_member(source, modules, name):
+                found.append(VALUE_MODULES[name])
+    if not spellings:
+        return found
+    evaluated = reads_annotations(source) and "import annotations" not in source
+    importing = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if importing or stripped.startswith("from typing import"):
+            importing = "(" in stripped and ")" not in stripped or importing and ")" not in stripped
+            continue
+        for spelling, name in spellings:
+            owner = VALUE_MODULES[name]
+            if owner in found:
+                continue
+            at = line.find(spelling)
+            while at >= 0:
+                if _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated):
+                    found.append(owner)
+                    break
+                at = line.find(spelling, at + 1)
+    if "__all__" in source:
+        for local in names:
+            if names[local] in VALUE_MODULES and VALUE_MODULES[names[local]] not in found and ('"' + local + '"' in source or "'" + local + "'" in source):
+                found.append(VALUE_MODULES[names[local]])
+    return found
+
+
+def _reads_member(source: str, modules, name: str) -> bool:
+    """Whether ``source`` holds ``getattr(typing, "name")``."""
+    for module in modules:
+        read = "getattr(" + module + ", "
+        if read + '"' + name + '"' in source or read + "'" + name + "'" in source:
+            return True
+    return False
+
+
+def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated) -> bool:
+    head = line[:at]
+    rest = line[at + len(spelling):at + len(spelling) + 1]
+    if head and (head[-1].isalnum() or head[-1] in "_.") or rest and (rest.isalnum() or rest == "_"):
+        return False
+    before = head.strip()
+    if before == "@" and name in COMPILE_TIME_DECORATORS:
+        return False
+    if name == "cast" and rest == "(" or before.endswith("cast("):
+        return False
+    if before.startswith("class ") and "(" in before and name != "TypedDict" and name not in CONTAINER_BASES:
+        return not _base_is_typing_name(head, names, modules)
+    return evaluated or not _in_annotation(head)
+
+
 def _has_type_parameters(source: str) -> bool:
     """Whether a line starts like ``type A =``, ``def f[T]`` or ``class C[T]``.
 
@@ -550,6 +678,7 @@ def _iter_source_import_specs_with_scope_state(
     """Return module names from simple ``import mod[, other]`` lines,
     ``types`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
+    the modules of the other names of typing that it evaluates,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
@@ -563,6 +692,7 @@ def _iter_source_import_specs_with_scope_state(
         out.append("types")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
+    out.extend(_source_typing_value_modules(source))
     # Dependency discovery precedes class lifting. Include the owned factory
     # even if the source only imports NamedTuple (possibly under an alias).
     if "NamedTuple" in source and "class" in source and _mentions_typing_name(source, ("NamedTuple",)):

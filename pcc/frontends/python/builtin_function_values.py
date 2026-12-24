@@ -722,7 +722,7 @@ def builtin_helper_definition(name: str) -> FuncDef:
 _RAW_MODULE_DIRECTIVES = ("__pcc_freestanding__", "__pcc_runtime_port__")
 
 
-def _declares_raw_module(module: Module) -> bool:
+def declares_raw_module(module: Module) -> bool:
     """Freestanding and runtime-port modules have no Python builtins."""
     for stmt in module.body:
         if (
@@ -790,7 +790,7 @@ def inject_builtin_function_values(module: Module) -> Module:
     timing = _stream_timing_enabled()
     if timing:
         started = profile_begin(None)
-    raw_module = _declares_raw_module(module)
+    raw_module = declares_raw_module(module)
     if timing:
         profile_end(None, "lift_builtin_raw_check", started, None)
     if raw_module:

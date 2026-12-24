@@ -888,6 +888,11 @@ def _populate_static_native_exports_2(out):
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
         ),
     }
+    out["pcc.frontends.python.typing_values"] = {
+        "lower_typing_values": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),
+        ),
+    }
     out["pcc.frontends.python.async_generators"] = {
         "lower_async_generators": _function_export(
             ("dyn",), (("dyn",), ("dyn",)),

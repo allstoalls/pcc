@@ -12,9 +12,11 @@ these names includes it.
 ``class Box[T]``, ``def f[T]`` and ``type A = ...`` make their objects with
 _type_parameter and _type_alias (pcc/frontends/python/type_parameters.py).
 
-Not provided: ParamSpec, TypeVarTuple and Unpack, the ``|`` of an alias,
-runtime_checkable protocol checks, and refusing to instantiate a protocol
-class.
+The other names of typing (Optional, List, ParamSpec, ...) are in
+_typing_forms, which a program contains only when it evaluates one.
+
+Not provided: runtime_checkable protocol checks, and refusing to instantiate
+a protocol class.
 """
 
 
@@ -52,6 +54,8 @@ def _type_repr(obj):
 
 class ForwardRef:
     """A string used as a type argument (typing.ForwardRef)."""
+
+    _union_member = True
 
     def __init__(self, arg, is_argument=True, module=None, *, is_class=False):
         if not isinstance(arg, str):
@@ -91,10 +95,66 @@ def _type_convert(arg):
     return arg
 
 
-def _type_check(arg, msg):
+class _SpecialForm:
+    """A name of typing that is no class, such as Optional: ``getitem``
+    makes ``form[parameters]``."""
+
+    _union_member = True
+    # 1: a type on its own (Never); 2: one where a class or function is
+    # annotated (ClassVar); 0: only with parameters (Optional).
+    _plain = 0
+
+    def __init__(self, name, getitem):
+        self._name = name
+        self._getitem = getitem
+        self.__name__ = name
+        self.__qualname__ = name
+        self.__module__ = "typing"
+
+    def __mro_entries__(self, bases):
+        raise TypeError("Cannot subclass " + repr(self))
+
+    def __repr__(self):
+        return "typing." + self._name
+
+    def __call__(self, *args, **kwds):
+        raise TypeError("Cannot instantiate " + repr(self))
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
+
+    def __instancecheck__(self, obj):
+        raise TypeError(repr(self) + " cannot be used with isinstance()")
+
+    def __subclasscheck__(self, cls):
+        raise TypeError(repr(self) + " cannot be used with issubclass()")
+
+    def __getitem__(self, parameters):
+        return self._getitem(self, parameters)
+
+
+def _union(left, right):
+    """``left | right`` where an operand is an object of this module."""
+    from pcc.extern import c_obj, extern
+    union_of = extern("py_typing_union", (c_obj, c_obj), c_obj)
+    return union_of(_type_convert(left), _type_convert(right))
+
+
+def _type_check(arg, msg, allow_special_forms=False):
     arg = _type_convert(arg)
-    if isinstance(arg, _GenericAlias) and (arg.__origin__ is Generic or arg.__origin__ is Protocol):
-        raise TypeError(str(arg) + " is not valid as type argument")
+    if isinstance(arg, _GenericAlias):
+        origin = arg.__origin__
+        if (origin is Generic or origin is Protocol
+                or isinstance(origin, _SpecialForm) and origin._plain == 2 and not allow_special_forms):
+            raise TypeError(str(arg) + " is not valid as type argument")
+        return arg
+    if isinstance(arg, _SpecialForm):
+        if arg._plain == 1 or allow_special_forms and arg._plain == 2:
+            return arg
+        raise TypeError("Plain " + str(arg) + " is not valid as type argument")
     if arg is Generic or arg is Protocol:
         raise TypeError("Plain " + str(arg) + " is not valid as type argument")
     if type(arg) is tuple:
@@ -104,6 +164,8 @@ def _type_check(arg, msg):
 
 class TypeVar:
     """Type variable (typing.TypeVar)."""
+
+    _union_member = True
 
     def __init__(self, name, *constraints, bound=None, covariant=False,
                  contravariant=False, infer_variance=False, default=NoDefault):
@@ -179,7 +241,13 @@ class TypeVar:
                         + str(len(args)) + ", expected at least " + str(index + 1))
 
     def __mro_entries__(self, bases):
-        raise TypeError("Cannot subclass an instance of TypeVar")
+        raise TypeError("Cannot subclass an instance of " + type(self).__name__)
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
 
     def __reduce__(self):
         return self.__name__
@@ -203,6 +271,8 @@ def _type_parameter(name, bound, constraints, default):
 
 class TypeAliasType:
     """What a ``type`` statement binds (typing.TypeAliasType)."""
+
+    _union_member = True
 
     def __init__(self, name, value, *, type_params=()):
         if not isinstance(name, str):
@@ -229,6 +299,12 @@ class TypeAliasType:
         if not isinstance(args, tuple):
             args = (args,)
         return _GenericAlias(self, args)
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
 
     def __repr__(self):
         return self.__name__
@@ -398,6 +474,10 @@ Protocol.__module__ = "typing"
 class _GenericAlias:
     """A subscripted generic class: ``Box[int]`` (typing._GenericAlias)."""
 
+    _union_member = True
+    # Whether __args__ holds the elements of an argument list (Callable).
+    _flat = False
+
     def __init__(self, origin, args, *, inst=True, name=None):
         self._inst = inst
         self._name = name
@@ -422,6 +502,17 @@ class _GenericAlias:
         return result
 
     def __mro_entries__(self, bases):
+        if isinstance(self.__origin__, _SpecialForm):
+            raise TypeError("Cannot subclass " + repr(self))
+        if self._name:
+            # typing's alias of a builtin or of an ABC: Generic joins the
+            # bases unless a later one brings it.
+            index = bases.index(self)
+            for base in bases[index + 1:]:
+                if (isinstance(base, _GenericAlias)
+                        or isinstance(base, type) and issubclass(base, Generic)):
+                    return () if self.__origin__ in bases else (self.__origin__,)
+            return (Generic,) if self.__origin__ in bases else (self.__origin__, Generic)
         if self.__origin__ is Generic:
             if Protocol in bases:
                 return ()
@@ -451,6 +542,12 @@ class _GenericAlias:
 
     def __hash__(self):
         return hash((self.__origin__, self.__args__))
+
+    def __or__(self, other):
+        return _union(self, other)
+
+    def __ror__(self, other):
+        return _union(other, self)
 
     def __getitem__(self, args):
         if self.__origin__ is Generic or self.__origin__ is Protocol:
@@ -488,8 +585,18 @@ class _GenericAlias:
                 if not subparams:
                     new_arg = old_arg
                 else:
-                    new_arg = old_arg[tuple(substitution[x] for x in subparams)]
-            if isinstance(old_arg, tuple):
+                    inner = []
+                    for x in subparams:
+                        if hasattr(x, "__typing_subst__") and isinstance(substitution[x], tuple) and (
+                                type(x).__name__ == "TypeVarTuple"):
+                            inner.extend(substitution[x])
+                        else:
+                            inner.append(substitution[x])
+                    new_arg = old_arg[tuple(inner)]
+            unpacked = getattr(old_arg, "__typing_is_unpacked_typevartuple__", False) is True
+            if isinstance(new_arg, tuple) and (unpacked or self._flat):
+                new_args.extend(new_arg)
+            elif isinstance(old_arg, tuple):
                 new_args.append(tuple(self._make_substitution(old_arg, substitution)))
             else:
                 new_args.append(new_arg)

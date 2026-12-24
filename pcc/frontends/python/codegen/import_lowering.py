@@ -762,35 +762,7 @@ class ImportLoweringMixin:
                     "typing.TYPE_CHECKING",
                 )
                 continue
-            if attr_name in (
-                "Generic",
-                "Protocol",
-                "TypeVar",
-                "runtime_checkable",
-                "get_origin",
-                "get_args",
-                "Optional",
-                "Literal",
-                "Union",
-                "Any",
-                "Type",
-                "ClassVar",
-                "Final",
-                "NoReturn",
-                "Callable",
-                "Iterator",
-                "Iterable",
-                "Sequence",
-                "Mapping",
-                "List",
-                "Dict",
-                "Set",
-                "Tuple",
-                "SupportsIndex",
-                "TypeAlias",
-                "TypeAliasType",
-                "TypedDict",
-            ):
+            if attr_name in ("Generic", "Protocol", "TypeVar"):
                 self._register_native_builtin_value_alias(
                     local_name,
                     "typing." + attr_name,

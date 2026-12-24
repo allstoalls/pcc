@@ -57,19 +57,14 @@ def test_llvmlite_import_used_only_in_annotations_does_not_emit_cpython_import()
     ("from pcc_missing_external_provider import run", "run(text)"),
 ])
 def test_unowned_runtime_imports_use_uniform_strict_rejection(import_statement, expression):
-    from pcc.backend.self_backend_parse import decode_llvm_c_string
-
     program = (
         "from __future__ import annotations\n" + import_statement
         + "\ndef f(text: str) -> object:\n    return " + expression + "\n"
     )
     ir = _compile_to_ll(program, "strict_runtime_import_" + str(len(import_statement)) + "_" + str(len(expression)))
     assert not re.search(r"\bcall [^\n]*@py_cpy_", ir)
-    messages = [decode_llvm_c_string(token) for token in re.findall(r'c"[^"\n]*"', ir)]
-    assert any(message.startswith(b"No module named ") for message in messages)
     # ModuleNotFoundError, as CPython raises for a module it cannot find.
-    assert re.search(r"\bcall [^\n]*@py_exc_new\(i64 21,", ir)
-    assert re.search(r"\bcall [^\n]*@py_raise\b", ir)
+    assert re.search(r"\bcall [^\n]*@py_raise_module_not_found\(ptr @\.import\.missing\.", ir)
 
 
 def test_native_lift_preserves_callable_annotation_shape():

@@ -428,6 +428,8 @@ def _is_parameter_expression(value):
 class _CallableAlias(GenericAlias):
     """``Callable[[int, str], float]``, whose ``__args__`` is flat."""
 
+    _flat = True
+
     def __init__(self, origin, args):
         if not (isinstance(args, tuple) and len(args) == 2):
             raise TypeError("Callable must be used as Callable[[arg, ...], result].")

@@ -1732,6 +1732,8 @@ def pcc_capi_type_type_ready() -> None:
     store_ptr(token, 200, function_addr("pcc_capi_type_clear"))
     store_ptr(token, 320, function_addr("pcc_capi_type_new"))
     store_ptr(token, 336, function_addr("pcc_capi_type_tp_is_gc"))
+    # A metatype inherits tp_traverse and tp_clear with this flag.
+    store_i64(token, 176, load_i64(token, 176) | 0x4000)  # Py_TPFLAGS_HAVE_GC
     # A class's own dictionary is its tp_dict: C code that sets a class
     # attribute through type.__dictoffset__ finds it there.
     store_i64(token, 296, 272)  # tp_dictoffset

@@ -1,16 +1,13 @@
-"""TypedDict class statements bind typing forms.
+"""TypedDict class statements.
 
-pcc resolves ``typing`` at compile time. A name imported from typing other
-than Generic, Protocol and TypeVar has no run-time value, and a module-level
-alias of one binds none (``Shape: TypeAlias = int | Sequence[int]``). A
-class statement whose base is TypedDict, or a class defined that way, is such
-a form too: its body holds only annotations, which pcc does not evaluate.
-
-This pass rewrites the statement into the assignment ``Name = Base`` of its
-first TypedDict base, so exports, inference and code generation all bind the
-name as the typing form it is. Keywords such as ``total=False`` only describe
-the keys and are dropped with the body. Reading the name as a value, which in
-CPython gives a class whose call builds a dict, is a compile-time error.
+``class Movie(TypedDict)`` makes a class whose call builds a dict and whose
+body holds only annotations. No such class needs the layout, methods or
+fields of a compiled class, so this pass rewrites the statement into the
+assignment ``Movie = _typed_dict(...)`` (pcc/stdlib/_typing_dicts.py). Its
+arguments are the module's name, the class's name and bases, for each key its
+name and the qualifiers written around its type, the function that evaluates
+the annotations when something reads them, and the value of ``total``. An
+annotation that names the class gives no static type.
 
 Only statements of the module body and of its ``if`` and ``try`` blocks are
 rewritten. A decorated class is left alone and keeps class lowering's error.
@@ -18,10 +15,18 @@ rewritten. A decorated class is left alone and keeps class lowering's error.
 
 from __future__ import annotations
 
+from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
-from pcc.frontends.python.py_ast import Assign, Attr, ClassDef, DynType, If, Import, ImportFrom, Module, Name, Subscript, Try
+from pcc.frontends.python.py_ast import (
+    Assign, Attr, BoolLit, BoolType, Call, ClassDef, DictExpr, DynType, FuncDef, If, Import, ImportFrom, Module, Name,
+    NoneLit, NoneType, Return, StrLit, StrType, Subscript, Try, TupleExpr,
+)
+from pcc.frontends.python.type_parameter_names import typing_value
 
 _DYN = DynType(name="dyn")
+_MAKE = "_typed_dict"
+_FIELDS = "_pcc_typed_dict_fields_"
+_QUALIFIERS = ("Annotated", "ReadOnly", "Required", "NotRequired")
 
 
 def _typing_bindings(statements, typeddict_names: set, typing_modules: set) -> None:
@@ -58,9 +63,62 @@ def _typeddict_base(base, typeddict_names: set, typing_modules: set):
     return None
 
 
+def _head(node) -> str:
+    if isinstance(node, Attr):
+        return node.name
+    return node.ident if isinstance(node, Name) else ""
+
+
+def _key(key, annotation):
+    """``(name, whether it is required or None, whether it is read-only)``."""
+    span = key.span
+    required = NoneLit(span, NoneType(name="None"))
+    readonly = False
+    while isinstance(annotation, Subscript) and _head(annotation.obj) in _QUALIFIERS:
+        name = _head(annotation.obj)
+        if name == "ReadOnly":
+            readonly = True
+        elif name != "Annotated" and isinstance(required, NoneLit):
+            required = BoolLit(span, BoolType(name="bool"), name == "Required")
+        annotation = annotation.idx
+        if isinstance(annotation, TupleExpr):
+            annotation = annotation.elems[0]
+    return TupleExpr(span, _DYN, (key, required, BoolLit(span, BoolType(name="bool"), readonly)))
+
+
+def _class_statements(stmt) -> list:
+    """The statements that make the TypedDict class ``stmt``."""
+    span = stmt.span
+    fields = NoneLit(span, NoneType(name="None"))
+    keys = []
+    result = []
+    for item in stmt.body:
+        if not isinstance(item, FuncDef) or item.name != ANNOTATE_FUNCTION:
+            continue
+        name = _FIELDS + stmt.name
+        result.append(_py_ast_node_replace(item, {"name": name, "decorators": (), "is_method": False}))
+        fields = Name(span, _DYN, name)
+        for inner in item.body:
+            if isinstance(inner, Return) and isinstance(inner.value, DictExpr):
+                for key, annotation in inner.value.pairs:
+                    keys.append(_key(key, annotation))
+    arguments = (
+        Name(span, _DYN, "__name__"), StrLit(span, StrType(name="str"), stmt.name),
+        TupleExpr(span, _DYN, tuple(stmt.bases)), TupleExpr(span, _DYN, tuple(keys)), fields,
+    )
+    total = []
+    for keyword, value in stmt.keywords:
+        if keyword == "total":
+            total.append((keyword, value))
+    call = Call(span, _DYN, Name(span, _DYN, typing_value(_MAKE)), arguments, tuple(total))
+    target = Name(span=span, ty=_DYN, ident=stmt.name)
+    result.append(Assign(span=span, targets=(target,), value=call, annotation=None))
+    return result
+
+
 def _rewrite(statements, typeddict_names: set, typing_modules: set):
-    """``statements`` with each TypedDict class statement made an assignment,
-    or the same tuple when none is."""
+    """``statements`` with each TypedDict class statement rewritten, or the
+    same tuple when there is none."""
     changed = False
     result = []
     for stmt in statements:
@@ -69,9 +127,9 @@ def _rewrite(statements, typeddict_names: set, typing_modules: set):
             for base in stmt.bases:
                 form = _typeddict_base(base, typeddict_names, typing_modules)
                 if form is not None:
-                    target = Name(span=stmt.span, ty=_DYN, ident=stmt.name)
-                    replacement = Assign(span=stmt.span, targets=(target,), value=form, annotation=None)
                     typeddict_names.add(stmt.name)
+                    result.extend(_class_statements(stmt))
+                    replacement = None
                     break
         elif isinstance(stmt, If):
             body = _rewrite(stmt.body, typeddict_names, typing_modules)
@@ -85,14 +143,15 @@ def _rewrite(statements, typeddict_names: set, typing_modules: set):
                 replacement = _py_ast_node_replace(stmt, {"body": body, "else_body": else_body})
         if replacement is not stmt:
             changed = True
-        result.append(replacement)
+        if replacement is not None:
+            result.append(replacement)
     if not changed:
         return statements
     return tuple(result)
 
 
 def lower_typeddict_classes(module: Module) -> Module:
-    """``module`` with its TypedDict class statements bound as typing forms."""
+    """``module`` with its TypedDict class statements rewritten."""
     typeddict_names: set = set()
     typing_modules: set = set()
     _typing_bindings(module.body, typeddict_names, typing_modules)
@@ -101,4 +160,8 @@ def lower_typeddict_classes(module: Module) -> Module:
     body = _rewrite(module.body, typeddict_names, typing_modules)
     if body is module.body:
         return module
-    return _py_ast_node_replace(module, {"body": body})
+    at = 0
+    while isinstance(body[at], ImportFrom) and body[at].module == "__future__":
+        at += 1
+    make = ImportFrom(body[at].span, "_typing_dicts", ((_MAKE, typing_value(_MAKE)),))
+    return _py_ast_node_replace(module, {"body": tuple(body[:at]) + (make,) + tuple(body[at:])})
