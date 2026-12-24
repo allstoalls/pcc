@@ -31,6 +31,9 @@ extern int64_t pcc_gc_backend0_full_step(void);
 extern int pcc_gc_full_phase;
 extern int pcc_gc_config_initialized;
 extern int pcc_diagnostics_runtime_log_fast_state;
+extern int pcc_gc_refcount_atomic;
+extern int pcc_gc_refcount_fast;
+extern int pcc_gc_refcount_provenance_probe;
 extern int64_t pcc_diagnostics_runtime_log_enabled(const char *);
 static const int64_t bytes_desc[] = {1,32,1,0,0};
 static const int64_t cycle_desc[] = {1,48,0,1,0,40};
@@ -46,6 +49,20 @@ typedef struct ByteView {
    Observe the production words rather than assuming which entry branch ran. */
 static int in_proved_mode(void) {
     return pcc_gc_backend()==0&&pcc_gc_config_initialized==1&&pcc_diagnostics_runtime_log_fast_state==0;
+}
+
+/* The described-copy proof follows the checked tail, not the ordinary
+   fast-tag retain. Confirm its actual threaded, no-probe premises and the
+   pointer-free described base header before invoking the real copy. */
+static int in_proved_copy_mode(ByteView *v) {
+    if(!in_proved_mode() || !pcc_threads_enabled() || pcc_gc_refcount_atomic!=1 ||
+       pcc_gc_refcount_fast!=0 || pcc_gc_refcount_provenance_probe!=0)return 0;
+    pcc_thread_no_park_enter();
+    PyObjectHeader *header=(PyObjectHeader *)v->owner;
+    int valid=header && header->type_tag==PY_TYPE_DESCRIBED_LAYOUT && header->flags==0 &&
+        header->refcount>0 && header->refcount<9223372036854775807LL;
+    pcc_thread_no_park_exit();
+    return valid;
 }
 
 static int64_t count(ByteView *v) {
@@ -127,9 +144,11 @@ static int exercise(int64_t capacity) {
     caller.length=producer.length;caller.capacity=producer.capacity;
     producer.length=producer.capacity=0;
     if(caller.length && read_byte(&caller,caller.length-1)!=19)return 11;
+    if(!in_proved_copy_mode(&caller))return 31;
     /* Independent alias owns a reference but has separate scalar bounds. */
     if(pcc_gc_root_copy_local(&alias.owner,&caller.owner,0)||
        alias.owner!=caller.owner||count(&alias)!=2)return 12;
+    if(!in_proved_copy_mode(&alias)||count(&caller)!=2)return 32;
     alias.offset=capacity?capacity-5:0;
     alias.length=capacity?2:0;alias.capacity=capacity?3:0;
     if(alias.length && read_byte(&alias,0)!=0)return 13;
@@ -146,7 +165,10 @@ static int exercise(int64_t capacity) {
        pcc_gc_root_move(&alias.owner,&alias.owner)!=-1 ||
        pcc_gc_root_move(0,&alias.owner)!=-1 ||
        pcc_gc_root_move(&producer.owner,0)!=-1 ||
-       pcc_gc_root_copy_local(&producer.owner,&alias.owner,2)!=-1)return 16;
+       pcc_gc_root_copy_local(&producer.owner,&alias.owner,2)!=-1 ||
+       pcc_gc_root_copy_local(&alias.owner,&alias.owner,0)!=-1 ||
+       pcc_gc_root_copy_local(0,&alias.owner,0)!=-1 ||
+       pcc_gc_root_copy_local(&producer.owner,0,0)!=-1)return 16;
     if(pcc_gc_described_alloc_into_root(&other.owner,bytes_desc,sizeof(bytes_desc),1)||
        (uintptr_t)other.owner!=other_address||producer.owner||
        (uintptr_t)alias.owner!=address||count(&alias)!=2||count(&other)!=1)return 17;
@@ -198,6 +220,6 @@ def test_described_byte_view_owners_native(tmp_path, pcc_runtime_archive):
     assert result.returncode == 0, (result.stdout, result.stderr)
     # No diagnostics logging: this is a real runtime configuration and the C
     # control asserts the resulting production branch words are exactly 1/0.
-    env = dict(os.environ, PCC_LOG='')
+    env = dict(os.environ, PCC_LOG='', PCC_GC_REFCOUNT_PROVENANCE_PROBE='0')
     run = subprocess.run([str(exe)], capture_output=True, timeout=30, env=env)
     assert (run.returncode, run.stdout, run.stderr) == (42, b'', b''), (run.returncode, run.stdout, run.stderr)
