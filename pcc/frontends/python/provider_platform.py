@@ -28,6 +28,7 @@ _PROVIDER_PLATFORMS = {
     "_posix_system_darwin": ("darwin",),
     "_posix_system_linux": ("linux",),
     "_posixsubprocess": _POSIX,
+    "_scproxy": ("darwin",),
     "_select_darwin": ("darwin",),
     "_select_linux": ("linux",),
     "_select_posix": _POSIX,
@@ -49,6 +50,10 @@ _PROVIDER_PLATFORMS = {
     "_uuid": ("darwin",),
     "fcntl": _POSIX,
     "grp": _POSIX,
+    # These files are _frozen_importlib and _frozen_importlib_external, which
+    # importlib puts in sys.modules under the two names.
+    "importlib._bootstrap": (),
+    "importlib._bootstrap_external": (),
     "msvcrt": ("win32",),
     "nt": ("win32",),
     "posix": _POSIX,
@@ -58,6 +63,13 @@ _PROVIDER_PLATFORMS = {
     "syslog": _POSIX,
     "termios": _POSIX,
     "tty": _POSIX,
+    "winreg": ("win32",),
+}
+
+# The files of modules that have another name than their file.
+_SOURCE_NAMES = {
+    "_frozen_importlib": "importlib._bootstrap",
+    "_frozen_importlib_external": "importlib._bootstrap_external",
 }
 
 # Where a module comes from another file than its own name on one platform.
@@ -112,22 +124,33 @@ def provider_exists(module_name: str) -> bool:
     return platforms is None or provider_platform() in platforms
 
 
+def is_other_platform_module(module_name: str) -> bool:
+    """Whether only other platforms have the module."""
+    platforms = _PROVIDER_PLATFORMS.get(module_name)
+    return bool(platforms) and provider_platform() not in platforms
+
+
 def provider_file_name(module_name: str) -> str:
     """The name of the stdlib file that holds the module on the selected
     platform, as a dotted module name."""
-    return _PLATFORM_SOURCES.get((module_name, provider_platform()), module_name)
+    source = _PLATFORM_SOURCES.get((module_name, provider_platform()))
+    return source or _SOURCE_NAMES.get(module_name, module_name)
 
 
 def _platform_guard(code: str, imported: bool) -> Optional[bool]:
     """Whether the suite of ``if <code>:`` runs on the selected platform, in
     an ``imported`` module; None when the condition does not only compare
-    ``sys.platform`` or tell whether the module is the main program."""
+    ``sys.platform`` or ``sys.implementation.name`` or tell whether the module
+    is the main program."""
     if imported and code.replace("'", '"') == '__name__ == "__main__"':
         return False
-    for alias in ("_sys.platform", "sys.platform"):
-        if code.startswith(alias):
-            rest = code[len(alias):].strip()
-            break
+    code = code.removeprefix("_")
+    if code.startswith("sys.platform"):
+        rest = code[len("sys.platform"):].strip()
+        running = provider_platform()
+    elif code.startswith("sys.implementation.name"):
+        rest = code[len("sys.implementation.name"):].strip()
+        running = "pcc"
     else:
         return None
     if rest.startswith("=="):
@@ -142,7 +165,7 @@ def _platform_guard(code: str, imported: bool) -> Optional[bool]:
     name = literal[1:-1]
     if not name.isalnum():
         return None
-    return (provider_platform() == name) == same
+    return (running == name) == same
 
 
 def without_other_platforms_imports(source: str, imported: bool = True) -> str:
@@ -150,10 +173,10 @@ def without_other_platforms_imports(source: str, imported: bool = True) -> str:
     an ``imported`` module does only as the main program.
 
     Only for finding its imports, and only at module level: ``if sys.platform
-    == "win32":`` with its ``elif`` and ``else:``. The compiled module keeps
-    them all.
+    == "win32":`` or ``if sys.implementation.name == "pcc":`` with its
+    ``elif`` and ``else:``. The compiled module keeps them all.
     """
-    if "sys.platform" not in source and "__main__" not in source:
+    if "sys.platform" not in source and "sys.implementation" not in source and "__main__" not in source:
         return source
     out: list[str] = []
     active: Optional[bool] = None

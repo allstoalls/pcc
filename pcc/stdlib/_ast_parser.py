@@ -7,13 +7,13 @@ gives them. It reads one token ahead and stops at the first one it cannot use;
 """
 from __future__ import annotations
 
-import ast
+import _ast as ast
 import sys
 from _tokenize import EndOfSource, SourceTokens, invalid_escape
 from token import (
     DEDENT, ENDMARKER, FSTRING_END, FSTRING_MIDDLE, FSTRING_START, INDENT,
     NAME, NEWLINE, NUMBER, OP, STRING, TSTRING_END, TSTRING_MIDDLE,
-    TSTRING_START,
+    TSTRING_START, TYPE_COMMENT,
 )
 
 # The functions that count toward the recursion limit: one in every cycle of calls.
@@ -30,6 +30,7 @@ _KEYWORDS = frozenset((
 
 # Flags of compile() that change the reading of the source.
 DONT_IMPLY_DEDENT = 0x200
+TYPE_COMMENTS = 0x1000
 ALLOW_INCOMPLETE_INPUT = 0x4000
 BARRY_AS_BDFL = 0x400000
 FUTURE_ANNOTATIONS = 0x1000000
@@ -39,25 +40,27 @@ _FUTURES = (
     "print_function", "unicode_literals", "generator_stop",
 )
 
+# One node of each kind serves all trees.
+_LOAD, _STORE, _DEL = ast.Name("").ctx, ast.Store(), ast.Del()
+_AND, _OR, _NOT = ast.And(), ast.Or(), ast.Not()
+_POW, _NOT_EQUAL = ast.Pow(), ast.NotEq()
+_IN, _NOT_IN, _IS, _IS_NOT = ast.In(), ast.NotIn(), ast.Is(), ast.IsNot()
+
 _BINARY_LEVELS = {
     "|": 1, "^": 2, "&": 3, "<<": 4, ">>": 4, "+": 5, "-": 5,
     "*": 6, "/": 6, "//": 6, "%": 6, "@": 6,
 }
 _BINARY_NODES = {
-    "|": ast.BitOr, "^": ast.BitXor, "&": ast.BitAnd, "<<": ast.LShift,
-    ">>": ast.RShift, "+": ast.Add, "-": ast.Sub, "*": ast.Mult,
-    "/": ast.Div, "//": ast.FloorDiv, "%": ast.Mod, "@": ast.MatMult,
+    "|": ast.BitOr(), "^": ast.BitXor(), "&": ast.BitAnd(), "<<": ast.LShift(),
+    ">>": ast.RShift(), "+": ast.Add(), "-": ast.Sub(), "*": ast.Mult(),
+    "/": ast.Div(), "//": ast.FloorDiv(), "%": ast.Mod(), "@": ast.MatMult(),
+    "**": _POW,
 }
-_PREFIX_NODES = {"-": ast.USub, "+": ast.UAdd, "~": ast.Invert}
-_AUGMENTED_NODES = {
-    "|=": ast.BitOr, "^=": ast.BitXor, "&=": ast.BitAnd, "<<=": ast.LShift,
-    ">>=": ast.RShift, "+=": ast.Add, "-=": ast.Sub, "*=": ast.Mult,
-    "/=": ast.Div, "//=": ast.FloorDiv, "%=": ast.Mod, "@=": ast.MatMult,
-    "**=": ast.Pow,
-}
+_PREFIX_NODES = {"-": ast.USub(), "+": ast.UAdd(), "~": ast.Invert()}
+_AUGMENTED_NODES = {text + "=": node for text, node in _BINARY_NODES.items()}
 _COMPARE_NODES = {
-    "==": ast.Eq, "!=": ast.NotEq, "<": ast.Lt, "<=": ast.LtE,
-    ">": ast.Gt, ">=": ast.GtE, "<>": ast.NotEq,
+    "==": ast.Eq(), "!=": _NOT_EQUAL, "<": ast.Lt(), "<=": ast.LtE(),
+    ">": ast.Gt(), ">=": ast.GtE(), "<>": _NOT_EQUAL,
 }
 
 _SIMPLE_ESCAPES = {
@@ -210,10 +213,14 @@ class _Rejected(Exception):
 class Parser:
     keywords = _KEYWORDS
 
-    def __init__(self, source, filename, mode, flags=0, module=None):
+    def __init__(self, source, filename, mode, flags=0, module=None, version=15):
         self.filename = filename
         self.single = mode == "single"
-        self.start_rule = {"exec": "file", "eval": "eval", "single": "interactive"}[mode]
+        self.start_rule = {
+            "exec": "file", "eval": "eval", "single": "interactive", "func_type": "func_type",
+        }[mode]
+        # The minor version of the Python whose grammar the source must keep.
+        self.version = version
         self.allows_incomplete = bool(flags & ALLOW_INCOMPLETE_INPUT)
         self.implies_dedent = not flags & DONT_IMPLY_DEDENT
         self.lines = _split_lines(source)
@@ -224,6 +231,7 @@ class Parser:
                                    self.warnings.give)
         self.flufl = bool(flags & BARRY_AS_BDFL)
         self.tokens.flufl = self.flufl
+        self.tokens.type_comments = bool(flags & TYPE_COMMENTS)
         # The tokens read so far; ``index`` is the next one to use.
         self.kinds = []
         self.texts = []
@@ -307,6 +315,20 @@ class Parser:
     def fail(self):
         raise _Rejected()
 
+    def needs(self, version, what, complete=False):
+        """Refuse ``what`` in the source of an older Python. It is ``complete``
+        if CPython's parser sees no token after it."""
+        if self.version < version:
+            self.refuse(what + " only supported in Python 3." + str(version) + " and greater",
+                        self.index if complete else self.index + 1)
+
+    def refuse(self, message, count):
+        """A mistake that stops CPython's parser at once, after ``count`` tokens."""
+        from _ast_errors import refusal
+
+        self.refusal = refusal(self, message, count)
+        raise self.refusal
+
     def advance(self):
         index = self.index
         kind = self.kinds[index]
@@ -372,6 +394,20 @@ class Parser:
         if not self.take_word(word):
             self.fail()
 
+    def type_comment(self):
+        """The type comment that may stand here, or None."""
+        return self.advance() if self.kinds[self.index] == TYPE_COMMENT else None
+
+    def function_comment(self):
+        """The one of a function: at the end of the line, or alone in the next."""
+        if self.kinds[self.index] == NEWLINE and self.tokens.type_comments:
+            index = self.index
+            while len(self.kinds) <= index + 3 and self.kinds[-1] != ENDMARKER:
+                self.fetch()
+            if self.kinds[index + 1:index + 4] == [TYPE_COMMENT, NEWLINE, INDENT]:
+                self.advance()
+        return self.type_comment()
+
     def expect_kind(self, kind):
         if self.kinds[self.index] != kind:
             self.fail()
@@ -434,6 +470,8 @@ class Parser:
         self.fetch()
         if self.start_rule == "file":
             return self.module()
+        if self.start_rule == "func_type":
+            return self.function_type()
         return self.interactive() if self.single else self.expression_input()
 
     def module(self):
@@ -442,7 +480,35 @@ class Parser:
             self.reading_from = self.top_statement
             self.top_statement = self.index
             self.statement(body)
-        return ast.Module(body, [])
+        return ast.Module(body, [ast.TypeIgnore(row, tag) for row, tag in self.tokens.type_ignores])
+
+    def function_type(self):
+        """``(int, *str, **Any) -> bool``, what a type comment of a function says."""
+        self.expect_op("(")
+        kinds = []
+        stars = 0
+        while not self.at_op(")"):
+            if kinds:
+                self.expect_op(",")
+            if self.at_op("*") or self.at_op("**"):
+                count = len(self.advance())
+                if count <= stars:
+                    self.fail()
+                stars = count
+            elif stars:
+                self.fail()
+            kinds.append(self.expression())
+        self.expect_op(")")
+        self.expect_op("->")
+        return ast.FunctionType(kinds, self.whole(self.expression()))
+
+    def whole(self, value):
+        """``value``, which only newlines follow."""
+        while self.kinds[self.index] == NEWLINE:
+            self.advance()
+        if self.kinds[self.index] != ENDMARKER:
+            self.fail()
+        return value
 
     def interactive(self):
         body = []
@@ -463,15 +529,14 @@ class Parser:
                 if self.at_expression_end():
                     break
                 items.append(self.expression())
-            body = self.place(ast.Tuple(items, ast.Load()), start)
-        while self.kinds[self.index] == NEWLINE:
-            self.advance()
-        if self.kinds[self.index] != ENDMARKER:
-            self.fail()
-        return ast.Expression(body)
+            body = self.place(ast.Tuple(items, _LOAD), start)
+        return ast.Expression(self.whole(body))
 
     def block(self):
         self.expect_op(":")
+        return self.suite()
+
+    def suite(self):
         body = []
         self.depth += 1
         if self.kinds[self.index] != NEWLINE:
@@ -571,26 +636,34 @@ class Parser:
         target = self.targets()
         self.expect_word("in")
         iterable = self.star_expressions()
-        body = self.block()
+        self.expect_op(":")
+        comment = self.type_comment()
+        body = self.suite()
         orelse = self.else_block()
         if is_async:
-            node = ast.AsyncFor(target, iterable, body, orelse, None)
+            self.needs(5, "Async for loops are", bool(orelse))
+            node = ast.AsyncFor(target, iterable, body, orelse, comment)
         else:
-            node = ast.For(target, iterable, body, orelse, None)
+            node = ast.For(target, iterable, body, orelse, comment)
         return self.place(node, start)
 
     def with_statement(self, start, is_async):
         self.advance()
         items = self.parenthesized_with_items() if self.at_op("(") else None
-        if items is None:
+        plain = items is None
+        if plain:
             items = [self.with_item()]
             while self.take_op(","):
                 items.append(self.with_item())
-        body = self.block()
+        self.expect_op(":")
+        # CPython forgets it after ``async with (a as b)``.
+        comment = self.type_comment() if plain or not is_async else None
+        body = self.suite()
         if is_async:
-            node = ast.AsyncWith(items, body, None)
+            self.needs(5, "Async with statements are", True)
+            node = ast.AsyncWith(items, body, comment)
         else:
-            node = ast.With(items, body, None)
+            node = ast.With(items, body, comment)
         return self.place(node, start)
 
     def parenthesized_with_items(self):
@@ -635,6 +708,7 @@ class Parser:
                 self.fail()
             kind = None
             name = None
+            bare = False                # several kinds without parentheses
             if not self.at_op(":"):
                 first = self.starts[self.index]
                 kind = self.expression()
@@ -644,17 +718,22 @@ class Parser:
                         if self.at_op(":"):
                             break
                         kinds.append(self.expression())
-                    kind = self.place(ast.Tuple(kinds, ast.Load()), first)
+                    kind = self.place(ast.Tuple(kinds, _LOAD), first)
+                    bare = True
                 elif self.take_word("as"):
                     name = self.identifier()
             elif star:
                 self.fail()
-            handlers.append(self.place(ast.ExceptHandler(kind, name, self.block()), at))
+            handler = self.block()
+            if bare:
+                self.needs(14, "except expressions without parentheses are", True)
+            handlers.append(self.place(ast.ExceptHandler(kind, name, handler), at))
         orelse = self.else_block() if handlers else []
         final = self.block() if self.take_word("finally") else []
         if not handlers and not final:
             self.fail()
         if star:
+            self.needs(11, "Exception groups are", bool(final))
             node = ast.TryStar(body, handlers, orelse, final)
         else:
             node = ast.Try(body, handlers, orelse, final)
@@ -684,13 +763,16 @@ class Parser:
         arguments = self.parameters(")", True)
         self.expect_op(")")
         returns = self.expression() if self.take_op("->") else None
-        body = self.block()
+        self.expect_op(":")
+        comment = self.function_comment()
+        body = self.suite()
         if is_async:
+            self.needs(5, "Async functions are", True)
             node = ast.AsyncFunctionDef(
-                name, arguments, body, decorators, returns, None, type_params
+                name, arguments, body, decorators, returns, comment, type_params
             )
         else:
-            node = ast.FunctionDef(name, arguments, body, decorators, returns, None, type_params)
+            node = ast.FunctionDef(name, arguments, body, decorators, returns, comment, type_params)
         return self.place(node, start)
 
     def class_definition(self, start, decorators):
@@ -716,24 +798,33 @@ class Parser:
             start = self.starts[self.index]
             if self.take_op("**"):
                 name = self.identifier()
-                default = self.expression() if self.take_op("=") else None
+                default = self.type_default()
                 node = ast.ParamSpec(name, default)
             elif self.take_op("*"):
                 name = self.identifier()
                 default = None
                 if self.take_op("="):
                     default = self.star_expression()
+                    self.needs(13, "Type parameter defaults are")
                 node = ast.TypeVarTuple(name, default)
             else:
                 name = self.identifier()
                 bound = self.expression() if self.take_op(":") else None
-                default = self.expression() if self.take_op("=") else None
+                default = self.type_default()
                 node = ast.TypeVar(name, bound, default)
             params.append(self.place(node, start))
             if not self.take_op(",") or self.at_op("]"):
                 break
         self.expect_op("]")
+        self.needs(12, "Type parameter lists are", True)
         return params
+
+    def type_default(self):
+        if not self.take_op("="):
+            return None
+        value = self.expression()
+        self.needs(13, "Type parameter defaults are")
+        return value
 
     def parameter(self, annotated, starred=False):
         start = self.starts[self.index]
@@ -755,12 +846,13 @@ class Parser:
         kwarg = None
         defaults = []
         after_star = False
-        while not self.at_op(closing):
+        more = True
+        while more and not self.at_op(closing):
+            argument = None             # the one a type comment is about
             if self.take_op("**"):
-                kwarg = self.parameter(annotated)
-                self.take_op(",")
-                break
-            if self.at_op("/"):
+                kwarg = argument = self.parameter(annotated)
+                more = False
+            elif self.at_op("/"):
                 if after_star or positional_only or not plain:
                     self.fail()
                 self.advance()
@@ -775,7 +867,7 @@ class Parser:
                     if self.next_is(OP, closing) or self.next_is(OP, "**"):
                         self.fail()
                 else:
-                    vararg = self.parameter(annotated, True)
+                    vararg = argument = self.parameter(annotated, True)
             else:
                 argument = self.parameter(annotated)
                 default = self.expression() if self.take_op("=") else None
@@ -789,11 +881,17 @@ class Parser:
                     elif defaults:
                         self.fail()
             if not self.take_op(","):
-                break
+                more = False
+            if argument is not None and annotated:
+                comment = self.type_comment()
+                if comment is not None:
+                    argument.type_comment = comment
         if not self.at_op(closing):
             self.fail()
         if after_star and vararg is None and not keyword_only:
             self.fail()
+        if positional_only:
+            self.needs(8, "Positional-only parameters are")
         return ast.arguments(
             positional_only, plain, vararg, keyword_only, keyword_defaults, kwarg, defaults
         )
@@ -866,6 +964,8 @@ class Parser:
             names = [self.import_name(True)]
             while self.take_op(","):
                 names.append(self.import_name(True))
+            if is_lazy:
+                self.needs(15, "Lazy imports are")
             return ast.Import(names, is_lazy)
         self.expect_word("from")
         level = 0
@@ -893,6 +993,8 @@ class Parser:
                 names.append(self.import_name(False))
             if parenthesized:
                 self.expect_op(")")
+        if is_lazy:
+            self.needs(15, "Lazy imports are")
         if module == "__future__" and not level:
             if is_lazy:
                 self.fail()
@@ -904,7 +1006,7 @@ class Parser:
             shown = "." * level
             self.warn_node("'from " + shown + " lazy import' is the same as 'from " + shown
                            + "lazy import'; did you mean 'lazy from " + shown + " import'?",
-                           self.place(ast.Name(module, ast.Load()), start, end))
+                           self.place(ast.Name(module, _LOAD), start, end))
         return ast.ImportFrom(module, names, level, is_lazy)
 
     def dotted_name(self):
@@ -922,10 +1024,12 @@ class Parser:
     def type_alias(self, start):
         self.advance()
         at = self.starts[self.index]
-        name = self.place(ast.Name(self.identifier(), ast.Store()), at)
+        name = self.place(ast.Name(self.identifier(), _STORE), at)
         type_params = self.type_parameters()
         self.expect_op("=")
-        return self.place(ast.TypeAlias(name, type_params, self.expression()), start)
+        value = self.expression()
+        self.needs(12, "Type statement is")
+        return self.place(ast.TypeAlias(name, type_params, value), start)
 
     def right_side(self):
         return self.yield_expression() if self.at_word("yield") else self.star_expressions()
@@ -939,7 +1043,7 @@ class Parser:
                 targets.append(self.store(value))
                 self.advance()
                 value = self.right_side()
-            return self.place(ast.Assign(targets, value, None), start)
+            return self.place(ast.Assign(targets, value, self.type_comment()), start)
         if self.at_op(":"):
             if not isinstance(value, (ast.Name, ast.Attribute, ast.Subscript)):
                 self.fail()
@@ -948,6 +1052,7 @@ class Parser:
             target = self.store(value)
             annotation = self.expression()
             assigned = self.right_side() if self.take_op("=") else None
+            self.needs(6, "Variable annotation syntax is" if simple else "Variable annotations syntax is")
             return self.place(ast.AnnAssign(target, annotation, assigned, simple), start)
         if self.kinds[self.index] == OP:
             operator = _AUGMENTED_NODES.get(self.texts[self.index])
@@ -955,8 +1060,10 @@ class Parser:
                 if not isinstance(value, (ast.Name, ast.Attribute, ast.Subscript)):
                     self.fail()
                 self.advance()
+                if self.texts[self.index - 1] == "@=":
+                    self.needs(5, "The '@' operator is", True)
                 target = self.store(value)
-                return self.place(ast.AugAssign(target, operator(), self.right_side()), start)
+                return self.place(ast.AugAssign(target, operator, self.right_side()), start)
         return self.place(ast.Expr(value), start)
 
     # -- targets -----------------------------------------------------------------
@@ -972,7 +1079,7 @@ class Parser:
                 self.store(item)
         else:
             self.fail()
-        node.ctx = ast.Store()
+        node.ctx = _STORE
         return node
 
     def delete(self, node):
@@ -981,14 +1088,14 @@ class Parser:
                 self.delete(item)
         elif not isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)):
             self.fail()
-        node.ctx = ast.Del()
+        node.ctx = _DEL
         return node
 
     def star_target(self):
         if self.at_op("*"):
             start = self.starts[self.index]
             self.advance()
-            return self.place(ast.Starred(self.binary(1), ast.Load()), start)
+            return self.place(ast.Starred(self.binary(1), _LOAD), start)
         return self.binary(1)
 
     def targets(self):
@@ -1002,7 +1109,7 @@ class Parser:
             if self.at_word("in"):
                 break
             items.append(self.star_target())
-        return self.store(self.place(ast.Tuple(items, ast.Load()), start))
+        return self.store(self.place(ast.Tuple(items, _LOAD), start))
 
     # -- expressions -------------------------------------------------------------
 
@@ -1021,7 +1128,7 @@ class Parser:
         if self.at_op("*"):
             start = self.starts[self.index]
             self.advance()
-            return self.place(ast.Starred(self.binary(1), ast.Load()), start)
+            return self.place(ast.Starred(self.binary(1), _LOAD), start)
         return self.expression()
 
     def star_expressions(self):
@@ -1034,7 +1141,7 @@ class Parser:
             if self.at_expression_end():
                 break
             items.append(self.star_expression())
-        return self.place(ast.Tuple(items, ast.Load()), start)
+        return self.place(ast.Tuple(items, _LOAD), start)
 
     def star_named_expression(self):
         return self.star_expression() if self.at_op("*") else self.named_expression()
@@ -1042,9 +1149,11 @@ class Parser:
     def named_expression(self):
         if self.at_name() and self.next_is(OP, ":="):
             start = self.starts[self.index]
-            target = self.place(ast.Name(self.identifier(), ast.Store()), start)
+            target = self.place(ast.Name(self.identifier(), _STORE), start)
             self.advance()
-            return self.place(ast.NamedExpr(target, self.expression()), start)
+            value = self.expression()
+            self.needs(8, "Assignment expressions are")
+            return self.place(ast.NamedExpr(target, value), start)
         return self.expression()
 
     def yield_expression(self):
@@ -1094,7 +1203,7 @@ class Parser:
         values = [value]
         while self.take_word("or"):
             values.append(self.conjunction())
-        return self.place(ast.BoolOp(ast.Or(), values), start)
+        return self.place(ast.BoolOp(_OR, values), start)
 
     def conjunction(self):
         start = self.starts[self.index]
@@ -1104,7 +1213,7 @@ class Parser:
         values = [value]
         while self.take_word("and"):
             values.append(self.inversion())
-        return self.place(ast.BoolOp(ast.And(), values), start)
+        return self.place(ast.BoolOp(_AND, values), start)
 
     def inversion(self):
         if not self.at_word("not"):
@@ -1115,7 +1224,7 @@ class Parser:
             self.advance()
         value = self.comparison()
         while starts:
-            value = self.place(ast.UnaryOp(ast.Not(), value), starts.pop())
+            value = self.place(ast.UnaryOp(_NOT, value), starts.pop())
         return value
 
     def comparison_operator(self):
@@ -1128,19 +1237,19 @@ class Parser:
             if text == "!=" and self.flufl:
                 self.fail()
             self.advance()
-            return node()
+            return node
         if kind != NAME:
             return None
         if text == "in":
             self.advance()
-            return ast.In()
+            return _IN
         if text == "is":
             self.advance()
-            return ast.IsNot() if self.take_word("not") else ast.Is()
+            return _IS_NOT if self.take_word("not") else _IS
         if text == "not" and self.next_is(NAME, "in"):
             self.advance()
             self.advance()
-            return ast.NotIn()
+            return _NOT_IN
         return None
 
     def comparison(self):
@@ -1168,7 +1277,9 @@ class Parser:
                 break
             self.advance()
             right = self.binary(level + 1)
-            left = self.place(ast.BinOp(left, _BINARY_NODES[text](), right), start)
+            if text == "@":
+                self.needs(5, "The '@' operator is")
+            left = self.place(ast.BinOp(left, _BINARY_NODES[text], right), start)
         return left
 
     def factor(self):
@@ -1201,15 +1312,17 @@ class Parser:
             start = self.starts[self.index]
         while pending:
             start, operator, left = pending.pop()
-            value = self.place(ast.BinOp(left, ast.Pow(), value) if operator is None
-                               else ast.UnaryOp(operator(), value), start)
+            value = self.place(ast.BinOp(left, _POW, value) if operator is None
+                               else ast.UnaryOp(operator, value), start)
         return value
 
     def awaited(self):
         if self.at_word("await"):
             start = self.starts[self.index]
             self.advance()
-            return self.place(ast.Await(self.primary()), start)
+            value = self.primary()
+            self.needs(5, "Await expressions are")
+            return self.place(ast.Await(value), start)
         return self.primary()
 
     def primary(self):
@@ -1219,7 +1332,7 @@ class Parser:
             text = self.texts[self.index]
             if text == ".":
                 self.advance()
-                value = self.place(ast.Attribute(value, self.identifier(), ast.Load()), start)
+                value = self.place(ast.Attribute(value, self.identifier(), _LOAD), start)
             elif text == "(":
                 opening = self.starts[self.index]
                 self.advance()
@@ -1235,7 +1348,7 @@ class Parser:
                 self.advance()
                 index = self.subscript()
                 self.expect_op("]")
-                value = self.place(ast.Subscript(value, index, ast.Load()), start)
+                value = self.place(ast.Subscript(value, index, _LOAD), start)
             else:
                 break
         return value
@@ -1256,7 +1369,7 @@ class Parser:
                 starred = self.at_op("*")
                 if starred:
                     self.advance()
-                    value = self.place(ast.Starred(self.expression(), ast.Load()), start)
+                    value = self.place(ast.Starred(self.expression(), _LOAD), start)
                 else:
                     value = self.named_expression()
                 if self.at_comprehension():
@@ -1277,19 +1390,19 @@ class Parser:
         first = self.slice()
         if not self.at_op(","):
             if isinstance(first, ast.Starred):
-                return self.place(ast.Tuple([first], ast.Load()), start)
+                return self.place(ast.Tuple([first], _LOAD), start)
             return first
         items = [first]
         while self.take_op(","):
             if self.at_op("]"):
                 break
             items.append(self.slice())
-        return self.place(ast.Tuple(items, ast.Load()), start)
+        return self.place(ast.Tuple(items, _LOAD), start)
 
     def slice(self):
         start = self.starts[self.index]
         if self.take_op("*"):
-            return self.place(ast.Starred(self.expression(), ast.Load()), start)
+            return self.place(ast.Starred(self.expression(), _LOAD), start)
         lower = None
         if not self.at_op(":"):
             opening = self.texts[self.index]
@@ -1314,7 +1427,7 @@ class Parser:
         start = self.starts[index]
         if kind == NAME:
             if text not in _KEYWORDS:
-                return self.place(ast.Name(self.identifier(), ast.Load()), start)
+                return self.place(ast.Name(self.identifier(), _LOAD), start)
             if text == "None":
                 value = None
             elif text == "True":
@@ -1326,6 +1439,9 @@ class Parser:
             self.advance()
             return self.place(ast.Constant(value, None), start)
         if kind == NUMBER:
+            if self.version < 6 and "_" in text:
+                self.refuse("Underscores in numeric literals are only supported in Python 3.6 and greater",
+                            index + 1)
             try:
                 value = self.number(text)
             except ValueError:
@@ -1371,6 +1487,8 @@ class Parser:
             conditions = []
             while self.take_word("if"):
                 conditions.append(self.disjunction())
+            if is_async:
+                self.needs(6, "Async comprehensions are")
             generators.append(ast.comprehension(target, iterable, conditions, is_async))
         return generators
 
@@ -1385,7 +1503,7 @@ class Parser:
     def parenthesized(self, start):
         self.advance()
         if self.take_op(")"):
-            return self.place(ast.Tuple([], ast.Load()), start)
+            return self.place(ast.Tuple([], _LOAD), start)
         if self.at_word("yield"):
             value = self.yield_expression()
             self.expect_op(")")
@@ -1393,7 +1511,7 @@ class Parser:
         if self.at_op("*"):
             at = self.starts[self.index]
             self.advance()
-            first = self.place(ast.Starred(self.spread_operand(")"), ast.Load()), at)
+            first = self.place(ast.Starred(self.spread_operand(")"), _LOAD), at)
         else:
             first = self.named_expression()
         if self.at_comprehension():
@@ -1403,7 +1521,7 @@ class Parser:
         if self.at_op(","):
             items = self.display_items(first, ")")
             self.expect_op(")")
-            return self.place(ast.Tuple(items, ast.Load()), start)
+            return self.place(ast.Tuple(items, _LOAD), start)
         if isinstance(first, ast.Starred):
             self.fail()
         self.expect_op(")")
@@ -1426,7 +1544,7 @@ class Parser:
     def list_display(self, start):
         self.advance()
         if self.take_op("]"):
-            return self.place(ast.List([], ast.Load()), start)
+            return self.place(ast.List([], _LOAD), start)
         first = self.star_named_expression()
         if self.at_comprehension():
             generators = self.comprehensions()
@@ -1434,7 +1552,7 @@ class Parser:
             return self.place(ast.ListComp(first, generators), start)
         items = self.display_items(first, "]")
         self.expect_op("]")
-        return self.place(ast.List(items, ast.Load()), start)
+        return self.place(ast.List(items, _LOAD), start)
 
     def brace_display(self, start):
         self.advance()
@@ -1516,6 +1634,8 @@ class Parser:
                 ending = FSTRING_END if kind == FSTRING_START else TSTRING_END
                 pieces.extend(self.string_parts(raw, kind == TSTRING_START, ending))
                 self.expect_kind(ending)
+                if kind == TSTRING_START:
+                    self.needs(14, "t-strings are", True)
             else:
                 break
         if template and (formatted or plain):
@@ -1749,7 +1869,7 @@ class Parser:
                     if self.at_op(":"):
                         break
                     items.append(self.star_named_expression())
-                subject = self.place(ast.Tuple(items, ast.Load()), first)
+                subject = self.place(ast.Tuple(items, _LOAD), first)
             elif isinstance(subject, ast.Starred):
                 subject = None
             if not (self.take_op(":") and self.kinds[self.index] == NEWLINE):
@@ -1768,6 +1888,7 @@ class Parser:
             guard = self.named_expression() if self.take_word("if") else None
             cases.append(ast.match_case(pattern, guard, self.block()))
         self.advance()
+        self.needs(10, "Pattern matching is", True)
         return self.place(ast.Match(subject, cases), start)
 
     def open_pattern(self):
@@ -1833,9 +1954,9 @@ class Parser:
     def pattern_name(self):
         """``name`` or ``name.attribute...``."""
         start = self.starts[self.index]
-        value = self.place(ast.Name(self.identifier(), ast.Load()), start)
+        value = self.place(ast.Name(self.identifier(), _LOAD), start)
         while self.take_op("."):
-            value = self.place(ast.Attribute(value, self.identifier(), ast.Load()), start)
+            value = self.place(ast.Attribute(value, self.identifier(), _LOAD), start)
         return value
 
     def signed_number(self):
@@ -1991,9 +2112,9 @@ def placed_error(message, filename, node):
     return error
 
 
-def parse_source(source, filename, mode, flags=0, module=None):
+def parse_source(source, filename, mode, flags=0, module=None, version=15):
     """The tree of a source. ``module`` is the module name for its warnings."""
-    parser = Parser(source_text(source, filename), filename, mode, flags, module)
+    parser = Parser(source_text(source, filename), filename, mode, flags, module, version)
     try:
         tree = parser.tree()
     except (SyntaxError, _Rejected):

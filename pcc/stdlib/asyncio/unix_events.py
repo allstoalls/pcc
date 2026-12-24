@@ -32,7 +32,7 @@ from . import futures
 from . import selector_events
 from . import tasks
 from . import transports
-from ._reports import logger
+from .log import logger
 
 
 def waitstatus_to_exitcode(status):

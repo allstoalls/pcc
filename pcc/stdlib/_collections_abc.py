@@ -4,6 +4,8 @@ CPython; pcc's ``collections.abc`` holds the classes themselves."""
 from collections.abc import *
 from collections.abc import __all__
 
+__name__ = "collections.abc"
+
 
 def _check_methods(C, *methods):
     mro = C.__mro__
@@ -19,8 +21,8 @@ def _check_methods(C, *methods):
 
 
 def _frame_locals_proxy():
-    import sys
-    return type(sys._getframe().f_locals)
+    from types import FrameLocalsProxyType  # a frame's f_locals is a dict here
+    return FrameLocalsProxyType
 
 
 def _coroutine():

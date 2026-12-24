@@ -694,6 +694,13 @@ def register_at_fork(*positional, before=_unchanged, after_in_child=_unchanged,
         _after_fork_in_parent.append(after_in_parent)
 
 
+def _forget_fork_hooks():
+    """What a program's end does before its modules go: an object that only a
+    hook holds would outlive the functions of this module."""
+    for hooks in (_before_fork, _after_fork_in_parent, _after_fork_in_child):
+        hooks.clear()
+
+
 def _run_fork_hooks(hooks):
     for hook in list(hooks):
         try:
@@ -717,10 +724,6 @@ def fork():
                            "use subprocess or os.posix_spawn()")
     _run_fork_hooks(_before_fork)
     pid = _k.call(57, 0, 0, 0, 0, 0, 0)
-    if pid == 0:
-        threading = _sys.modules.get("threading")
-        if threading is not None:
-            threading.main_thread()._set_native_id()
     _run_fork_hooks(_after_fork_in_child if pid == 0 else _after_fork_in_parent)
     return _k.check(pid)
 

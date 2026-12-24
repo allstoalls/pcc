@@ -6,7 +6,7 @@ from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 
 from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
-from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
+from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures, runs_a_generator
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
 from pcc.frontends.python.private_names import source_name
@@ -243,7 +243,9 @@ class CoreHelperMixin:
         self.builder.branch(continuation)
         self.builder.position_at_end(continuation)
 
-    def _instrument_python_activation(self, fn, qualname=None, module_frame=False, captured=None) -> None:
+    def _instrument_python_activation(
+        self, fn, qualname=None, module_frame=False, captured=None, generator=None,
+    ) -> None:
         """Pair an active Python entry with every normal or exceptional return.
 
         The entry also links a frame record, in this native frame, onto the
@@ -251,7 +253,9 @@ class CoreHelperMixin:
         static descriptor (code_descriptors.py) names the code, and its first
         word is the line the body stores before calls (_publish_frame_line).
         ``captured`` is its variables from around it, if the caller knows
-        better than function_captures. A module body
+        better than function_captures. The record of a generator function or
+        coroutine function has one more word: ``generator``, the running one,
+        or NULL in the call that makes it. A module body
         (``module_frame``) links its record without counting toward the
         recursion limit, so its entry cannot fail. A function that stands for
         C code links no record, and counts only if its module lists it.
@@ -276,9 +280,16 @@ class CoreHelperMixin:
         record = ir.Constant(_CSTR, None)
         descriptor = ir.Constant(_CSTR, None)
         if has_frame:
-            record_storage = builder.define_frame_record(ir.ArrayType(_I64, 3))
-            record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
             fd = None if module_frame else self.current_func_def
+            suspends = fd is not None and runs_a_generator(fd)
+            record_storage = builder.define_frame_record(ir.ArrayType(_I64, 4 if suspends else 3))
+            record = builder.bitcast(record_storage, _CSTR, name="activation.frame.record")
+            if suspends:
+                word = builder.gep(record, [ir.Constant(_I64, 24)], name="activation.generator.byte")
+                builder.store(
+                    generator if generator is not None else ir.Constant(_CSTR, None),
+                    builder.bitcast(word, _CSTR.as_pointer(), name="activation.generator.word"),
+                )
             if fd is not None:
                 if not qualname:
                     qualname = self._hoisted_qualnames.get(fd.name) or source_name(fd)

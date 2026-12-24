@@ -67,3 +67,9 @@ p = os.popen("cat; exit 3", "w"); show(p.write("typed\n")); show(p.close(), p.cl
 p = os.popen("printf 'a\\nb\\n'"); show(list(p), p.close(), p.closed)
 show([line for line in os.popen("echo x", "r", 1)])
 pid = child(lambda: os.abort()); show(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+# an object that only a hook holds goes while os still works
+class Waiter:
+    def __init__(self): self.pid = child(lambda: 0)
+    def hook(self): pass
+    def __del__(self, waitpid=os.waitpid): assert waitpid(self.pid, 0) == (self.pid, 0)
+os.register_at_fork(after_in_child=Waiter().hook)

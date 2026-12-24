@@ -25,7 +25,7 @@ from . import futures
 from . import protocols
 from . import transports
 from . import trsock
-from ._reports import logger
+from .log import logger
 
 _HAS_SENDMSG = hasattr(socket.socket, 'sendmsg')
 

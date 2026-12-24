@@ -10,7 +10,8 @@ Coroutine object layout:
     offset 56   closed i32
     offset 60   state: -3 executing, -2 suspended, -1 factory, 0 legacy, 1 done
     offset 64   code descriptor (py_code_object)
-    total size: 72 bytes
+    offset 72   borrowed async generator whose body it is, or NULL
+    total size: 80 bytes
 """
 
 __pcc_runtime_port__ = True
@@ -36,6 +37,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -69,7 +71,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
-py_gen_line = extern("py_gen_line", (c_ptr,), c_int64)
+py_gen_code = extern("py_gen_code", (c_ptr,), c_ptr)
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_throw = extern("py_gen_throw", (c_ptr, c_ptr), c_ptr)
 py_gen_close = extern("py_gen_close", (c_ptr,), c_ptr)
@@ -162,7 +164,7 @@ def py_coroutine_new(name):
 
 @c_abi_export("py_coroutine_new_native")
 def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
-    coro = pcc_gc_alloc(72, PY_TYPE_COROUTINE, 0)
+    coro = pcc_gc_alloc(_CORO_SHOWN_OFFSET + 8, PY_TYPE_COROUTINE, 0)
     if ptr_is_null(coro):
         return _coroutine_require_result(
             null(),
@@ -203,6 +205,7 @@ def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
     store_i32(coro, 56, 0)  # closed
     store_i32(coro, 60, 0)  # done
     store_ptr(coro, _CORO_CODE_OFFSET, null())
+    store_ptr(coro, _CORO_SHOWN_OFFSET, null())
     pcc_gc_store_ptr(coro, ptr_add(coro, 32), captures_tuple)
     pcc_gc_store_ptr(coro, ptr_add(coro, 40), args_tuple)
     if made_captures != 0:
@@ -224,13 +227,36 @@ def py_coroutine_new_resumable(descriptor, entry, captures_tuple, args_tuple):
     return coro
 
 
-@c_abi_export("py_coroutine_line")
-def py_coroutine_line(coro) -> int:
-    """The line at which a coroutine is suspended, or 0."""
+@c_abi_export("py_coroutine_body")
+def py_coroutine_body(coro):
+    """The borrowed generator that runs a coroutine, or NULL before its start."""
     body = pcc_gc_load_ptr(coro, ptr_add(coro, 48))
     if ptr_is_null(body) != 0 or is_tagged_int(body) != 0 or load_i32(body, 8) != PY_TYPE_GEN:
-        return 0
-    return py_gen_line(body)
+        return null()
+    return body
+
+
+@c_abi_export("py_coroutine_show_as")
+def py_coroutine_show_as(coro, generator) -> None:
+    """Name the async generator whose body ``coro`` runs. It holds the
+    coroutine, which borrows it; None takes the name back."""
+    if ptr_eq(generator, global_load_ptr("py_None")) != 0:
+        generator = null()
+    store_ptr(coro, _CORO_SHOWN_OFFSET, generator)
+
+
+@c_abi_export("py_gen_shown")
+def py_gen_shown(gen):
+    """Borrowed object that programs know ``gen`` as: a generator itself, and
+    for a coroutine or its body that coroutine or its async generator."""
+    coroutine = gen
+    if load_i32(gen, 8) == PY_TYPE_GEN:
+        owner: int = load_i64(gen, PYGENOBJECT_CODE_OFFSET)
+        if (owner & 1) == 0:
+            return gen
+        coroutine = int_to_ptr(owner - 1)
+    shown = load_ptr(coroutine, _CORO_SHOWN_OFFSET)
+    return coroutine if ptr_is_null(shown) != 0 else shown
 
 
 def _checked_coroutine(coro):
@@ -321,6 +347,7 @@ def py_coroutine_get_result(coro):
 # Existing object layouts; the protocol adds no fields or trace families.
 _CORO_ENTRY_OFFSET = 24
 _CORO_CODE_OFFSET = 64
+_CORO_SHOWN_OFFSET = 72
 _CORO_CAPTURES_OFFSET = 32
 _CORO_ARGUMENTS_OFFSET = 40
 _CORO_SUSPENDED_OFFSET = 48
@@ -384,6 +411,8 @@ def _coroutine_resume(coro, value, error, slots, scratch):
         if ptr_is_null(iterator):
             store_i32(coro, _CORO_STATE_OFFSET, _CORO_DONE_STATE)
             return _coroutine_require_result(null(), cstr("coroutine factory"), cstr("coroutine factory returned NULL"))
+        # The coroutine has the code descriptor; its body has it, marked.
+        store_ptr(iterator, PYGENOBJECT_CODE_OFFSET, ptr_add(coro, 1))
         pcc_gc_store_ptr(coro, ptr_add(coro, _CORO_SUSPENDED_OFFSET), iterator)
         store_i32(coro, _CORO_STATE_OFFSET, _CORO_SUSPENDED_STATE)
     if _coroutine_slot_borrow(slots, scratch, _CORO_ARGS, ptr_add(coro, _CORO_SUSPENDED_OFFSET)) < 0:
@@ -462,6 +491,13 @@ def _coroutine_finish(slots, scratch):
     return pcc_gc_take_slot(ptr_add(slots, _CORO_RESULT))
 
 
+def _coroutine_part_from_body(coro) -> None:
+    """Give the body its own code descriptor instead of the coroutine."""
+    body = py_coroutine_body(coro)
+    if ptr_is_null(body) == 0:
+        store_ptr(body, PYGENOBJECT_CODE_OFFSET, load_ptr(coro, _CORO_CODE_OFFSET))
+
+
 def _coroutine_release_completed(slots, scratch, keep_result: int) -> None:
     # Save the original outcome before frame destruction can invoke finalizers.
     _coroutine_keep_error(slots, scratch)
@@ -475,6 +511,7 @@ def _coroutine_release_completed(slots, scratch, keep_result: int) -> None:
     if ptr_is_null(completed):
         completed = global_load_ptr("py_None")
     coro = load_ptr(slots, _CORO_RECEIVER)
+    _coroutine_part_from_body(coro)
     pcc_gc_store_ptr(coro, ptr_add(coro, _CORO_SUSPENDED_OFFSET), completed)
     pcc_gc_store_ptr(coro, ptr_add(coro, _CORO_CAPTURES_OFFSET), null())
     pcc_gc_store_ptr(coro, ptr_add(coro, _CORO_ARGUMENTS_OFFSET), null())
@@ -989,7 +1026,7 @@ def py_await_iterator(awaitable):
 
 def _awaits_as_coroutine(generator) -> int:
     """Whether the code of ``generator`` has CO_ITERABLE_COROUTINE."""
-    descriptor = load_ptr(generator, PYGENOBJECT_CODE_OFFSET)
+    descriptor = py_gen_code(generator)
     if ptr_is_null(descriptor):
         return 0
     return 1 if (load_i64(descriptor, 56) & 0x100) != 0 else 0
@@ -1475,6 +1512,8 @@ def py_dealloc_coroutine(o) -> None:
     args = pcc_gc_load_ptr(o, ptr_add(o, 40))
     if not ptr_is_null(args):
         py_decref(args)
+    # The body's cleanup code may run now, when nothing can own this object.
+    _coroutine_part_from_body(o)
     result = pcc_gc_load_ptr(o, ptr_add(o, 48))
     if not ptr_is_null(result):
         py_decref(result)

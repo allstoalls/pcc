@@ -2101,7 +2101,7 @@ def _dir_type_names(type_name):
         return cstr(' __class_getitem__ __doc__ __iter__ __new__ __next__ __reduce__ ')
     if _names_contain(cstr(' reversed '), type_name) != 0:
         return cstr(' __doc__ __iter__ __length_hint__ __new__ __next__ __reduce__ __setstate__ ')
-    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator '), type_name) != 0:
+    if _names_contain(cstr(' list_iterator tuple_iterator str_ascii_iterator str_iterator bytes_iterator bytearray_iterator list_reverseiterator range_iterator longrange_iterator '), type_name) != 0:
         return cstr(' __doc__ __iter__ __length_hint__ __next__ __reduce__ __setstate__ ')
     if _names_contain(cstr(' memory_iterator '), type_name) != 0:
         return cstr(' __doc__ __iter__ __next__ ')

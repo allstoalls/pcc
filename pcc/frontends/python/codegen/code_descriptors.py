@@ -76,6 +76,12 @@ def lambda_captures(body, names) -> tuple:
     return tuple(out)
 
 
+def main_module_runs_by_name(host) -> bool:
+    """Whether the module is the program's and code of the program can run it
+    under another ``__name__``, as ``runpy.run_path`` does."""
+    return not host._skip_program_main and "runpy" in getattr(host, "_sibling_module_inits", ())
+
+
 def public_module_name(host, line: int = 0) -> str:
     """The ``__name__`` of the module where ``line`` runs: what a definition
     there has as ``__module__``. A module may give itself another name first
@@ -103,6 +109,14 @@ def _future_annotations(module) -> bool:
         elif not isinstance(statement, ExprStmt):
             return False
     return False
+
+
+def runs_a_generator(fd) -> bool:
+    """Whether the descriptor of ``fd`` has a flag of a generator, a coroutine
+    or an async generator, whose body shows the descriptor of its function."""
+    from pcc.frontends.python.codegen.generator_lowering import function_kind_flags
+
+    return ASYNC_GENERATOR_BODY in fd.name or function_kind_flags(fd) != 0
 
 
 def _function_flags(host, fd, qualname: str) -> int:

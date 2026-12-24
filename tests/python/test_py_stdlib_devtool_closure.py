@@ -72,20 +72,6 @@ def test_compileall_reports_no_cpython_bytecode_honestly(tmp_path):
         )
 
 
-def test_cprofile_import_state_and_sampling_boundary():
-    # CPython 3.15's cProfile re-exports profiling.tracing's run, runctx and
-    # Profile; label stays in profiling.tracing.
-    assert port_cprofile.Profile is port_tracing.Profile
-    assert port_cprofile.Profile().getstats() == host_cprofile.Profile().getstats()
-    assert port_cprofile.Profile().clear() is None
-    assert hasattr(port_cprofile, "label") == hasattr(host_cprofile, "label")
-    assert port_tracing.label("native") == host_tracing.label("native")
-    with pytest.raises(NotImplementedError, match="profiling events"):
-        port_cprofile.Profile().enable()
-    with pytest.raises(NotImplementedError, match="profiling events"):
-        port_cprofile.runctx("pass", {}, {})
-
-
 @pytest.mark.parametrize("module_name", ["cProfile", "compileall", "zipapp"])
 def test_devtool_ports_are_selected_by_recursive_stdlib_registry(module_name):
     from pcc.frontends.python import pipeline

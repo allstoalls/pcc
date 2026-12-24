@@ -73,7 +73,7 @@ tokenizer = load("_tokenize")
 sys.modules["_pcc_type_parameters"] = _type_parameters()
 # CPython has no modules of these names.
 for _name in ("_ast_errors", "_ast_parser", "_pcc_annotation_text", "_pcc_incomplete", "_pcc_symbols",
-              "_pcc_compile", "_pcc_frames", "_pcc_eval"):
+              "_pcc_tree", "_pcc_compile", "_pcc_frames", "_pcc_eval"):
     if _name not in sys.modules:
         sys.modules[_name] = load(_name, {"_tokenize": tokenizer})
 parser = sys.modules["_ast_parser"]

@@ -74,6 +74,7 @@ _NATIVE_CODECS = (
 # The codecs that a module of the library asks the registry for.
 _CODEC_NEEDS = {
     "encodings.idna": ("encodings.punycode",),
+    "http.client": ("encodings.idna",),
     "ssl": ("encodings.idna",),
 }
 

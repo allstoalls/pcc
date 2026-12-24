@@ -37,10 +37,12 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
+    PY_TYPE_COROUTINE,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
+    PY_TYPE_COROUTINE,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -134,6 +136,7 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_to_str_obj = extern("py_int_to_str_obj", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
+py_frame_is = extern("py_frame_is", (c_ptr,), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
@@ -5494,14 +5497,23 @@ def _default_object_repr(o, tag: int):
             py_decref(head)
             head = py_str_new(cstr("<released memory at "), 20)
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
-    if tag == PY_TYPE_GEN:
-        qualname = py_gen_qualname(o)
+    if tag == PY_TYPE_GEN or tag == PY_TYPE_COROUTINE:
+        # A coroutine has the C string of its __qualname__ in word 16.
+        qualname = py_gen_qualname(o) if tag == PY_TYPE_GEN else load_ptr(o, 16)
         if ptr_is_null(qualname) == 0:
             # <generator object outer.<locals>.gen at 0x...>
             head = py_str_new(cstr("<generator object "), 18)
+            if tag == PY_TYPE_COROUTINE:
+                py_decref(head)
+                head = py_str_new(cstr("<coroutine object "), 18)
             head = _cat_take(head, py_str_new(qualname, strlen(qualname)))
             head = _cat_take(head, py_str_new(cstr(" at "), 4))
             return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_COROUTINE and ptr_is_null(load_ptr(o, 16)) == 0:
+        qualname = load_ptr(o, 16)
+        head = _cat_take(py_str_new(cstr("<coroutine object "), 18), py_str_new(qualname, strlen(qualname)))
+        head = _cat_take(head, py_str_new(cstr(" at "), 4))
+        return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
     shown = null()
     if pcc_capi_is_cext_type_tag(tag) != 0:
         # A C-extension object's type is a PyTypeObject, not a pcc class:
@@ -5522,6 +5534,37 @@ def _default_object_repr(o, tag: int):
     out = _cat_take(_str_lit1(60), shown)  # '<'
     out = _cat_take(out, py_str_new(cstr(" object at "), 11))
     return _cat_take(_cat_take(out, _identity_hex(o)), _str_lit1(62))  # '>'
+
+
+def _attribute_text(o, name, quoted: int):
+    """NEW text of the attribute ``name``, or NULL with an error."""
+    value = py_obj_getattr(o, name)
+    if ptr_is_null(value) != 0:
+        return null()
+    text = py_obj_repr(value) if quoted != 0 else py_obj_str(value)
+    py_decref(value)
+    return text
+
+
+def _frame_repr(o):
+    """``<frame at 0x..., file 'a.py', line 3, code f>``"""
+    code = py_obj_getattr(o, cstr("f_code"))
+    if ptr_is_null(code) != 0:
+        return null()
+    file = _attribute_text(code, cstr("co_filename"), 1)
+    name = _attribute_text(code, cstr("co_name"), 0)
+    py_decref(code)
+    line = _attribute_text(o, cstr("f_lineno"), 1)
+    if ptr_is_null(file) != 0 or ptr_is_null(name) != 0 or ptr_is_null(line) != 0:
+        py_decref(file)
+        py_decref(name)
+        py_decref(line)
+        return null()
+    out = _cat_take(py_str_new(cstr("<frame at "), 10), _identity_hex(o))
+    out = _cat_take(_cat_take(out, py_str_new(cstr(", file "), 7)), file)
+    out = _cat_take(_cat_take(out, py_str_new(cstr(", line "), 7)), line)
+    out = _cat_take(_cat_take(out, py_str_new(cstr(", code "), 7)), name)
+    return _cat_take(out, _str_lit1(62))  # '>'
 
 
 @c_abi_export("py_obj_default_repr")
@@ -5771,6 +5814,8 @@ def py_obj_repr(o):
         return py_weakref_repr(o)
     if tag == PY_TYPE_FILE:
         return py_file_repr(o)
+    if py_frame_is(o) != 0:
+        return _frame_repr(o)
     sync_class = py_threading_class_of(o)
     if ptr_is_null(sync_class) == 0:
         # A lock, event, condition or semaphore: its class writes it.

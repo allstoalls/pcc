@@ -11,7 +11,9 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PY_FLAG_IMMORTAL,
     PYCLASSOBJECT_NAME_OFFSET,
+    PYINSTANCEOBJECT_CLS_OFFSET,
     PY_FLAG_EXC_SUPPRESS_CONTEXT,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_EXC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -165,6 +167,7 @@ pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
 py_frame_top = extern("py_frame_top", (), c_ptr)
+py_gen_shown = extern("py_gen_shown", (c_ptr,), c_ptr)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_module_namespace_of_file = extern("py_module_namespace_of_file", (c_ptr,), c_ptr)
@@ -1111,6 +1114,20 @@ def py_traceback_object_type(frame: int):
     return pcc_gc_take_slot(found)
 
 
+@c_abi_export("py_frame_is")
+def py_frame_is(o) -> int:
+    """Whether ``o`` is a frame object of compiled code."""
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = load_i32(o, 8)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    frame_class = load_ptr(global_addr("py_frame_class_cache"), 0)
+    if ptr_is_null(frame_class) != 0:
+        return 0
+    return ptr_eq(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), frame_class)
+
+
 def _tb_discard_class(candidate) -> None:
     # Only our unexposed, empty, zero-base synthetic class reaches this path.
     # Its self-MRO entries are borrowed, and its initial reference is the sole
@@ -1258,6 +1275,9 @@ def _tb_new_entry_from(slots, func_name, filename, source_line, line: int, caret
     if _tb_set_value(slots, _TB_FRAME, cstr("f_locals")) != 0:
         return -1
     pcc_gc_store_root(value, global_load_ptr("py_None"))
+    if _tb_set_value(slots, _TB_FRAME, cstr("f_generator")) != 0:
+        return -1
+    pcc_gc_store_root(value, global_load_ptr("py_None"))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_back")) != 0:
         return -1
     if _tb_new_instance(slots, _TB_CLASS, _TB_ENTRY) != 0:
@@ -1371,7 +1391,7 @@ def _tb_resolve_link(slots, place: int, record_index: int) -> int:
     # It gave (frame object, line, name, file name).
     store_ptr(frame, 0, py_tuple_get(load_ptr(code, 0), 0))
     line: int = py_int_value_i64(py_tuple_get(load_ptr(code, 0), 1))
-    if _tb_new_frame_entry(slots, line, 2 * py_int_value_i64(at) - 2) != 0:
+    if _tb_new_frame_entry(slots, line, 2 * py_int_value_i64(at)) != 0:
         return -1
     py_cleanup_one_root_preserving_exception(frame)
     name = _tb_link_text(slots, 2)
@@ -1975,9 +1995,12 @@ _FRAME_RECORD_LINE = 0
 _FRAME_RECORD_BACK = 8
 _FRAME_RECORD_DESC = 16
 _FRAME_RECORD_STATE = 24  # of a frame of the evaluator
+_FRAME_RECORD_GENERATOR = 24  # of a generator's or coroutine's body, or NULL
 _FRAME_DESC_MODULE = 0
 _FRAME_DESC_FIRSTLINENO = 32
 _FRAME_DESC_IS_MODULE = 40
+_FRAME_DESC_FLAGS = 56
+_CO_ANY_GENERATOR = 0x2A0  # CO_GENERATOR, CO_COROUTINE, CO_ASYNC_GENERATOR
 
 
 def _frame_set_namespace(slots, name, namespace) -> int:
@@ -1998,6 +2021,17 @@ def _source_frame_entry(slots, record) -> int:
     if ptr_is_null(load_ptr(slots, _TB_FRAME * C_POINTER_SIZE)) != 0:
         return -1
     return 0
+
+
+def _record_generator(record):
+    """Borrowed generator, coroutine or async generator that the activation of
+    ``record`` runs for, or NULL."""
+    if (load_i64(load_ptr(record, _FRAME_RECORD_DESC), _FRAME_DESC_FLAGS) & _CO_ANY_GENERATOR) == 0:
+        return null()
+    generator = load_ptr(record, _FRAME_RECORD_GENERATOR)
+    if ptr_is_null(generator) != 0:
+        return null()  # the call that makes the generator
+    return py_gen_shown(generator)
 
 
 def _frame_new_entry(slots, record, suspended: int) -> int:
@@ -2029,6 +2063,10 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
+        # A generator of source that exec() runs. Only the evaluator knows
+        # its variables.
+        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
     namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
     if ptr_is_null(namespace):
         return _tb_error(cstr("frame module namespace unavailable"))
@@ -2042,6 +2080,13 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
         store_ptr(value, 0, py_dict_new())
         if _tb_set_value(slots, _TB_FRAME, cstr("f_locals")) != 0:
             return -1
+    generator = _record_generator(record)
+    if ptr_is_null(generator) != 0:
+        generator = global_load_ptr("py_None")
+    py_incref(generator)
+    store_ptr(value, 0, generator)
+    if _tb_set_value(slots, _TB_FRAME, cstr("f_generator")) != 0:
+        return -1
     return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
 
 
@@ -2077,14 +2122,32 @@ def py_sys_getframe(depth: int):
 
 
 @c_abi_export("py_frame_suspended")
-def py_frame_suspended(descriptor, line: int):
-    """NEW frame object of a generator or coroutine that is not running, at
-    ``line`` or, for 0, at its first line. It has no f_back."""
-    record = stack_alloc(3 * C_POINTER_SIZE)
+def py_frame_suspended(descriptor, line: int, generator):
+    """NEW frame object of ``generator``, or a coroutine, that is not running,
+    at ``line`` or, for 0, at its first line. It has no f_back. For source
+    that exec() runs, ``line`` is one of the evaluator."""
+    if load_i64(descriptor, _FRAME_DESC_IS_MODULE) == 2:
+        line = 0
+    record = stack_alloc(4 * C_POINTER_SIZE)
     store_i64(record, _FRAME_RECORD_LINE, line)
     store_ptr(record, _FRAME_RECORD_BACK, null())
     store_ptr(record, _FRAME_RECORD_DESC, descriptor)
+    store_ptr(record, _FRAME_RECORD_GENERATOR, generator)
     return _frame_chain(record, 1)
+
+
+@c_abi_export("py_frame_running")
+def py_frame_running(generator):
+    """NEW frame object of a generator or a coroutine's body that this thread
+    runs, or NULL without an error for one that another thread runs."""
+    record = py_frame_top()
+    while ptr_is_null(record) == 0:
+        if (_is_source_record(record) == 0
+                and (load_i64(load_ptr(record, _FRAME_RECORD_DESC), _FRAME_DESC_FLAGS) & _CO_ANY_GENERATOR) != 0
+                and ptr_eq(load_ptr(record, _FRAME_RECORD_GENERATOR), generator) != 0):
+            return _frame_chain(record, 0)
+        record = load_ptr(record, _FRAME_RECORD_BACK)
+    return null()
 
 
 @c_abi_export("py_source_frame_back")
@@ -2107,6 +2170,20 @@ def py_source_frame_below(record):
     state = global_load_ptr("py_None")
     if ptr_is_null(below) == 0 and _is_source_record(below) != 0:
         state = load_ptr(below, _FRAME_RECORD_STATE)
+    py_incref(state)
+    return state
+
+
+@c_abi_export("py_source_frame_outer")
+def py_source_frame_outer(record):
+    """NEW evaluator's own frame that is next below ``record``, or below the
+    top of this thread for NULL, with any compiled ones between; or None."""
+    walk = py_frame_top() if ptr_is_null(record) != 0 else load_ptr(record, _FRAME_RECORD_BACK)
+    while ptr_is_null(walk) == 0 and _is_source_record(walk) == 0:
+        walk = load_ptr(walk, _FRAME_RECORD_BACK)
+    state = global_load_ptr("py_None")
+    if ptr_is_null(walk) == 0:
+        state = load_ptr(walk, _FRAME_RECORD_STATE)
     py_incref(state)
     return state
 

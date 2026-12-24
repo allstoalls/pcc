@@ -10,6 +10,9 @@ Owned surface (stable C ABI names):
   PyImport_ImportModuleLevelObject, PyImport_GetModuleDict, PyImport_GetModule,
   PyImport_AddModuleRef, PyImport_AddModule, py_builtin_import
 
+and what an import statement needs beyond its linked module: a module that
+only the import system finds, and a replaced ``builtins.__import__``.
+
 Constants (inlined per the pcc-Python runtime-module contract):
   PY_EXC_RUNTIMEERROR = 7, PY_EXC_TYPEERROR = 3, PY_EXC_VALUEERROR = 2,
   PY_EXC_MODULENOTFOUNDERROR = 21
@@ -25,6 +28,8 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i64,
+    atomic_store_i64,
     cstr,
     define_global_i32,
     define_global_i64,
@@ -57,6 +62,8 @@ py_native_extension_import_by_name = extern(
 py_compiled_module_import_by_name = extern(
     "py_compiled_module_import_by_name", (c_ptr,), c_ptr
 )
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
+py_import_system_started = extern("py_import_system_started", (), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -65,6 +72,7 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
+PyUnicode_FromStringAndSize = extern("PyUnicode_FromStringAndSize", (c_ptr, c_int64), c_ptr)
 pcc_runtime_module_class = extern("pcc_runtime_module_class", (), c_ptr)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_void)
@@ -168,7 +176,7 @@ def PyImport_AddModuleRef(name) -> c_ptr:
     if _cstr_is(name, cstr("builtins")) != 0:
         # CPython imports builtins before any other module: an empty module
         # of that name never stands for it.
-        module = py_compiled_module_import_by_name(name)
+        module = py_linked_module_import(name)
         if not ptr_is_null(module) or py_err_occurred():
             return module
     key = PyUnicode_FromString(name)
@@ -205,6 +213,8 @@ def PyImport_ImportModule(name) -> c_ptr:
 
 def _import_by_name(name) -> c_ptr:
     """NEW module, or NULL: with an exception unless nothing has the name."""
+    if py_import_system_started() != 0:
+        return py_compiled_module_import_by_name(name)
     module = py_native_extension_import_by_name(name)
     if ptr_is_null(module) and py_err_occurred() == 0:
         module = py_compiled_module_import_by_name(name)
@@ -219,6 +229,7 @@ py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
 py_raise_module_not_found = extern("py_raise_module_not_found", (c_ptr, c_ptr), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
@@ -234,6 +245,11 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
+PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
+py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
+py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 
 
 # Borrowed inputs are registered before owner-copy operations may park. Each
@@ -371,12 +387,34 @@ def _import_submodule(module, module_name, item) -> int:
     if ptr_is_null(full):
         return -1
     child = _import_by_name(full)
+    if ptr_is_null(child) and _names_missing_module(full) != 0:
+        py_clear_exception()
     free(full)
     if ptr_is_null(child):
         # A name that is no submodule is the importing statement's error.
         return -1 if py_err_occurred() != 0 else 0
     py_decref(child)
     return 0
+
+
+def _names_missing_module(name) -> int:
+    """Whether the pending exception is that no finder has the module ``name``."""
+    error = py_current_exception()
+    if ptr_is_null(error) or py_exc_matches(error, py_exc_builtin_class(21)) == 0:
+        return 0
+    # An attribute is read with no exception pending.
+    saved = stack_alloc(C_POINTER_SIZE)
+    store_ptr(saved, 0, null())
+    py_tls_exc_swap_slot(saved)
+    missing = py_obj_getattr_maybe(load_ptr(saved, 0), cstr("name"))
+    same: int = 0
+    if not ptr_is_null(missing):
+        if not is_tagged_int(missing) and py_type_of(missing) == PY_TYPE_STR:
+            same = _cstr_is(py_str_utf8(missing), name)
+        py_decref(missing)
+    py_clear_exception()
+    py_tls_exc_swap_slot(saved)
+    return same
 
 
 def _import_submodules(module, module_name, fromlist, star: int) -> int:
@@ -645,6 +683,251 @@ def PyImport_ImportModuleLevelObject(name, globals, locals, fromlist, level: int
 @c_abi_typed_export("py_builtin_import", "ptr", ("ptr", "ptr"))
 def py_builtin_import(name, fromlist) -> c_ptr:
     return _import_with_roots(name, fromlist, 1)
+
+
+# --- import statements ---------------------------------------------------------
+#
+# The compiler binds the names of a linked module itself. It asks here for a
+# module that the program does not have, which the import system may find, and,
+# in a program that has the module builtins, for a replaced __import__.
+
+define_global_i64("pcc_import_replaceable", 0)
+
+_AT_MODULE_SCOPE = 256
+
+
+def _import_state():
+    """The namespace of the import system's own values; no module has the name."""
+    return cstr("<import system>")
+
+
+@c_abi_typed_export("py_import_set_original", "i32", ("ptr",))
+def py_import_set_original(function) -> int:
+    """The module builtins calls this with the ``__import__`` it starts with."""
+    if py_module_attr_store(_import_state(), cstr("original_import"), function) != 0 or py_err_occurred() != 0:
+        return -1
+    atomic_store_i64(global_addr("pcc_import_replaceable"), 0, 1, "release")
+    return 0
+
+
+def _replacement() -> c_ptr:
+    """NEW ``builtins.__import__`` when the program replaced it. NULL when it
+    did not, or with an exception."""
+    if atomic_load_i64(global_addr("pcc_import_replaceable"), 0, "acquire") == 0:
+        return null()
+    current = py_module_attr_get(cstr("builtins"), cstr("__import__"))
+    if ptr_is_null(current):
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(20, cstr("__import__ not found")))
+        return null()
+    original = py_module_attr_get(_import_state(), cstr("original_import"))
+    if ptr_is_null(original):
+        py_decref(current)
+        return null()
+    same: int = ptr_eq(original, current)
+    py_decref(original)
+    if same != 0:
+        py_decref(current)
+        return null()
+    return current
+
+
+def _names_of(fromlist) -> c_ptr:
+    """NEW tuple of the lines of the C string ``fromlist``."""
+    count: int = 1
+    index: int = 0
+    while load_i8(fromlist, index) != 0:
+        if load_i8(fromlist, index) == 10:
+            count += 1
+        index += 1
+    names = py_tuple_new(count)
+    if ptr_is_null(names):
+        return null()
+    start: int = 0
+    at: int = 0
+    while at < count:
+        end: int = start
+        while load_i8(fromlist, end) != 0 and load_i8(fromlist, end) != 10:
+            end += 1
+        text = PyUnicode_FromStringAndSize(ptr_add(fromlist, start), end - start)
+        if ptr_is_null(text):
+            py_decref(names)
+            return null()
+        py_tuple_set_item(names, at, text)
+        py_decref(text)
+        start = end + 1
+        at += 1
+    return names
+
+
+def _none() -> c_ptr:
+    value = global_load_ptr("py_None")
+    py_incref(value)
+    return value
+
+
+def _call_replacement(function, importer, name, fromlist, level: int) -> c_ptr:
+    """``function(name, globals, locals, fromlist, level)`` as the statement in
+    the module ``importer`` calls it. locals is None within a function."""
+    arguments = py_tuple_new(5)
+    if ptr_is_null(arguments):
+        return null()
+    scope = py_module_attrs_dict(importer, 1)
+    position: int = 0
+    while position < 5:
+        if position == 0:
+            value = PyUnicode_FromString(name)
+        elif position == 1 or (position == 2 and level >= _AT_MODULE_SCOPE):
+            value = scope
+            py_incref(value)
+        elif position == 3 and not ptr_is_null(fromlist):
+            value = _names_of(fromlist)
+        elif position == 4:
+            value = py_int_from_i64(level & 255)
+        else:
+            value = _none()
+        if ptr_is_null(value):
+            py_decref(arguments)
+            return null()
+        py_tuple_set_item(arguments, position, value)
+        py_decref(value)
+        position += 1
+    result = py_obj_call(function, arguments, null())
+    py_decref(arguments)
+    return result
+
+
+@c_abi_typed_export("py_import_replaced", "ptr", ("ptr", "ptr", "ptr", "i64"))
+def py_import_replaced(importer, name, fromlist, level: int) -> c_ptr:
+    """NEW result of a replaced ``builtins.__import__`` for an import
+    statement; NULL without an exception when it is the original one."""
+    function = _replacement()
+    if ptr_is_null(function):
+        return null()
+    result = _call_replacement(function, importer, name, fromlist, level)
+    py_decref(function)
+    return result
+
+
+def _leaf_of(module, name) -> c_ptr:
+    """NEW module that ``import name as other`` binds; takes ``module``, the
+    package at the start of ``name``."""
+    start: int = _cstr_find_char(name, 46)
+    while start >= 0 and not ptr_is_null(module):
+        part = _join_text(ptr_add(name, start + 1), cstr(""), cstr(""))
+        if ptr_is_null(part):
+            py_decref(module)
+            return null()
+        end: int = _cstr_find_char(part, 46)
+        if end >= 0:
+            store_i8(part, end, 0)
+            start = start + 1 + end
+        else:
+            start = -1
+        child = py_obj_getattr(module, part)
+        py_decref(module)
+        free(part)
+        module = child
+    return module
+
+
+@c_abi_typed_export("py_import_unlinked", "ptr", ("ptr", "ptr", "ptr", "ptr", "i64", "i64"))
+def py_import_unlinked(importer, name, absolute, fromlist, level: int, form: int) -> c_ptr:
+    """NEW module that an import statement binds or reads, for a module that
+    the program does not have. ``form`` is 0 for ``import a.b``, 1 for
+    ``import a.b as c`` and 2 for ``from a.b import c``; ``name`` is the name
+    as written and ``absolute`` the module's."""
+    function = _replacement()
+    if not ptr_is_null(function):
+        module = _call_replacement(function, importer, name, fromlist, level)
+        py_decref(function)
+        if form == 1:
+            module = _leaf_of(module, name)
+        return module
+    if py_err_occurred() != 0:
+        return null()
+    module = PyImport_ImportModule(absolute)
+    if ptr_is_null(module):
+        return null()
+    dot: int = _cstr_find_char(absolute, 46)
+    if form == 0 and dot >= 0:
+        py_decref(module)
+        top = _join_text(absolute, cstr(""), cstr(""))
+        if ptr_is_null(top):
+            return null()
+        store_i8(top, dot, 0)
+        module = PyImport_ImportModule(top)
+        free(top)
+    elif form == 2 and load_i8(fromlist, 0) == 42:
+        # The submodules that __all__ names.
+        names = _names_of(fromlist)
+        status: int = -1
+        if not ptr_is_null(names):
+            status = _import_submodules(module, absolute, names, 1)
+            py_decref(names)
+        if status != 0:
+            py_decref(module)
+            return null()
+    return module
+
+
+@c_abi_typed_export("py_import_member", "ptr", ("ptr", "ptr"))
+def py_import_member(module, name) -> c_ptr:
+    """NEW value that ``from module import name`` binds: an attribute, or a
+    submodule that the import system finds."""
+    value = py_obj_getattr(module, name)
+    if not ptr_is_null(value) or py_import_system_started() == 0:
+        return value
+    if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
+        return null()
+    py_clear_exception()
+    package = _module_attr(module, cstr("__name__"))
+    names = _names_of(name)
+    if not ptr_is_null(package) and not ptr_is_null(names) and py_type_of(package) == PY_TYPE_STR:
+        _import_submodules(module, py_str_utf8(package), names, 0)
+    if not ptr_is_null(package):
+        py_decref(package)
+    if not ptr_is_null(names):
+        py_decref(names)
+    if py_err_occurred() != 0:
+        return null()
+    return py_obj_getattr(module, name)
+
+
+@c_abi_typed_export("py_builtin_import_call", "ptr", ("ptr", "ptr", "ptr", "ptr", "ptr"))
+def py_builtin_import_call(name, globals, locals, fromlist, level) -> c_ptr:
+    """The call ``__import__(name, globals, locals, fromlist, level)``; the
+    last arguments are NULL when the call does not pass them."""
+    function = _replacement()
+    if not ptr_is_null(function):
+        given = stack_alloc(5 * C_POINTER_SIZE)
+        store_ptr(given, 0, name)
+        store_ptr(given, C_POINTER_SIZE, globals)
+        store_ptr(given, 2 * C_POINTER_SIZE, locals)
+        store_ptr(given, 3 * C_POINTER_SIZE, fromlist)
+        store_ptr(given, 4 * C_POINTER_SIZE, level)
+        count: int = 0
+        while count < 5 and not ptr_is_null(load_ptr(given, count * C_POINTER_SIZE)):
+            count += 1
+        result = null()
+        arguments = py_tuple_new(count)
+        if not ptr_is_null(arguments):
+            index: int = 0
+            while index < count:
+                py_tuple_set_item(arguments, index, load_ptr(given, index * C_POINTER_SIZE))
+                index += 1
+            result = py_obj_call(function, arguments, null())
+            py_decref(arguments)
+        py_decref(function)
+        return result
+    if py_err_occurred() != 0:
+        return null()
+    number: int = 0
+    if not ptr_is_null(level):
+        number = PyLong_AsLong(level)
+        if number == -1 and py_err_occurred() != 0:
+            return null()
+    return PyImport_ImportModuleLevelObject(name, globals, locals, fromlist, number)
 
 
 def _cstr_find_char(s, ch: int) -> int:
