@@ -573,7 +573,8 @@ class Emitter:
             return self.checked(builder.call(self.symbols[term.symbol], values), keep, term.symbol in self.raising)
         if isinstance(term, Call):
             values = self.operands((term.function, *term.arguments), keep)
-            return self.checked(builder.call(runtime.apply(len(term.arguments), term.count), values), keep, runtime.raises)
+            result = builder.call(runtime.apply(len(term.arguments), term.count), values)
+            return self.checked(result, keep, runtime.raises)
         if isinstance(term, Spread):
             values = self.operands((term.function, term.list), keep)
             return self.checked(builder.call(runtime.spread(), values), keep, runtime.raises)

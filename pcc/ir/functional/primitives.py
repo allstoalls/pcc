@@ -72,7 +72,7 @@ def has_tag(runtime, builder, value, tag):
         b.ret(b.zext(b.icmp_signed("==", runtime.tag_of(b, value), tag), I64))
         b.position_at_end(constant)
         b.ret(word(0))
-    result = builder.call(runtime.helper("has_tag", I64, [I64, I64], emit), [value, word(tag)])
+    result = builder.call(runtime.helper("has_tag", I64, [I64, I64], emit), [value, tag])
     return builder.icmp_unsigned("!=", result, word(0))
 
 
@@ -80,13 +80,20 @@ for _name, _tag in (("is_text", TEXT), ("is_float", FLOAT), ("is_array", -4)):
     def _add(name, tag):
         @condition(name, "b")
         def emit(runtime, builder, value):
-            return has_tag(runtime, builder, value, tag)
+            return has_tag(runtime, builder, value, word(tag))
     _add(_name, _tag)
+
+
+@condition("has_tag", "bi")
+def _has_tag(runtime, builder, value, tag):
+    """Whether the value is an object with the tag, which is a constant of the program."""
+    return has_tag(runtime, builder, value, runtime.native(builder, tag))
 
 
 @condition("is_function", "b")
 def _is_function(runtime, builder, value):
-    return builder.or_(has_tag(runtime, builder, value, FUNCTION), has_tag(runtime, builder, value, PARTIAL))
+    return builder.or_(has_tag(runtime, builder, value, word(FUNCTION)),
+                       has_tag(runtime, builder, value, word(PARTIAL)))
 
 
 # Integers. A result wraps to 63 bits, like OCaml's int.
