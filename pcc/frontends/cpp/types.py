@@ -504,6 +504,7 @@ OPERATOR_CODES = {
     "operator|=": (None, "oR"), "operator^=": (None, "eO"), "operator=": (None, "aS"), "operator[]": (None, "ix"),
     "operator()": ("cl", "cl"), "operator<<": (None, "ls"), "operator>>": (None, "rs"),
     "operator->": ("pt", None), "operator<=>": (None, "ss"), "operator,": (None, "cm"),
+    "operator&&": (None, "aa"), "operator||": (None, "oo"),
 }
 
 

@@ -486,7 +486,10 @@ the receiver is evaluated once. Each selected non-static member supplies
 the next receiver until a pointer is reached. A repeated receiver type
 and value category diagnoses a cycle. Operator lookup follows the same
 rules as ordinary members and respects hiding and access.
-Overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
+`&&` and `||` with an operand of class or enumeration type call an overloaded operator if
+one is viable. Such a call evaluates both operands, the left one first
+([tests](../tests/cpp/test_cpp_logical_operator_functions.py)). Overloaded `,` and unary `&`
+remain outside this subset.
 
 ### Deleted functions, calls and allocation
 
