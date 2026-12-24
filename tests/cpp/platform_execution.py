@@ -168,8 +168,6 @@ def exception_support(ir_texts):
     from pcc.backend.owned_object_emit import emit_owned_object
     from tests.cpp.darwin_execution import allocation_support
 
-    if not any("@__pcc_cxx_" in ir_text for ir_text in ir_texts):
-        return []
     return [emit_owned_object(ir_text, DARWIN_TARGET) for ir_text in allocation_support("\n".join(ir_texts))]
 
 

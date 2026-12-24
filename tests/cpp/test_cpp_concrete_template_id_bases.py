@@ -10,7 +10,7 @@ from pcc.frontends.cpp import CppDiagnostic
 from tests.cpp.test_cpp_class_template_enums import lower, oracle
 
 POSITIVE={
- 'partial-nonempty-base':'template<int N>struct B{int v;};template<class T,class U>struct X{};template<class T>struct X<T,T>:B<1>{};int main(){X<int,int> x;x.v=0;return x.v;}',
+ 'partial-nonempty-base':'template<int N>struct B{int v;};template<class T,class U>struct X{};template<class T>struct X<T,T>:B<1>{};int main(){X<int,int> x;x.v=42;return x.v;}',
  'nondependent-base-enumerator':'template<int N> struct B{enum{K=N};};template<class T> struct X:B<42>{};int main(){return X<int>::K;}',
  'concrete-base-type-alias':'template<class T> struct B{using type=T;};template<class T> struct X:B<int>{};using I=typename X<double>::type;int main(){I n=42;return n;}',
  'partial-selects-concrete-base':'template<int N> struct B{enum{K=N};};template<class T,class U>struct X:B<1>{};template<class T>struct X<T,T>:B<41>{};int main(){return X<int,int>::K+X<int,unsigned int>::K;}',

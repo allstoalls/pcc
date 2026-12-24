@@ -30,6 +30,9 @@ def parse(source):
     'H g(){return H(1).get();}',
     'void g(){H x(1);x=f();}',
     'void g(){for(int i=0;i<1;f()){i+=1;}}',
+    'int g(){return (f(),42);}',
+    'H g(){return (0,f());}',
+    'H g(){return (H(1),H(2));}',
 ])
 def test_result_has_a_complete_destination(source):
     parse(source)
@@ -37,9 +40,6 @@ def test_result_has_a_complete_destination(source):
 
 @pytest.mark.parametrize('source,code', [
     ('int g(){return f()?1:2;}', 'class-result-context'),
-    ('int g(){return (f(),42);}', 'class-result-context'),
-    ('H g(){return (0,f());}', 'class-result-context'),
-    ('H g(){return (H(1),H(2));}', 'class-result-context'),
     ('void g(){&f();}', 'class-result-context'),
     ('H g(int n){if(n)return H(n);}', 'class-result-fallthrough'),
     ('H g(){goto e;e:return H(42);}', 'class-result-control-flow'),

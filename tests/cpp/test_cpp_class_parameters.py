@@ -16,6 +16,15 @@ from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('captured-and-discarded-values', 1720, '''
+int live;
+struct T { int v; T(int a) : v(a) { live++; } T(const T &o) : v(o.v) { live++; } ~T() { live--; } };
+T made() { return T(5); }
+int after() { return (made(), 42); }
+T last() { return (T(1), T(2)); }
+int captured() { T t(7); auto l = [t] { return t.v; }; auto m = l; return l() + m() + live; }
+int cpp_test_entry() { int a = captured(); int b = after(); int c = last().v; return a * 100 + (b + c - 24) + live * 10000; }
+'''),
     ('caller-owns-the-object', 394688422, RECORDER + r'''
 int live, copies, moves;
 struct T { int v; T(int x) : v(x) { live++; } T(const T &o) : v(o.v) { live++; copies++; } T(T &&o) : v(o.v) { o.v = -1; live++; moves++; } ~T() { live--; v = -7; } };
@@ -153,7 +162,6 @@ INVALID = (
 GAPS = (
     ('struct P{int x,y;};int f(P p={1,2});', 'cpp.unsupported.default-argument-context'),
     ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};int f(int,...);int g(T&t){return f(1,t);}', 'cpp.unsupported.class-value-abi'),
-    ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};void f(){T t(1);auto l=[t]{return t.v;};}', 'cpp.unsupported.lambda'),
 )
 
 
