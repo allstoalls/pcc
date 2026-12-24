@@ -184,6 +184,11 @@ modules are not here.
 | `Lib/sqlite3/_completer.py` | 3793 | `e438b509dc37dc505d8a410cc5cb2a326c5da01d8a95befbf56e3c807b91316b` |
 | `Lib/sqlite3/dbapi2.py` | 3120 | `a79d47b93dba1aa26c3908d0d960b513e498e125bb54812cb52fbc75ec0e9f3a` |
 | `Lib/sqlite3/dump.py` | 4370 | `ebbe93df602f6bde103d48835df31a099924d1564e2b393556189f22c2d27bc2` |
+| `Lib/curses/__init__.py` | 3470 | `4e236c4f25a5eab3d9e5b277dfa817cb2e67f1f093f3b24d4c70e255d5f0358c` |
+| `Lib/curses/ascii.py` | 2543 | `780dd8bbaf0ee7e832f164c1772953e694a9cd1031d1ab1471af65344d3645e6` |
+| `Lib/curses/has_key.py` | 5644 | `008211a5f708abb0d48311bc17942cba51b9655a94495ba99962f82d5c116eb6` |
+| `Lib/curses/panel.py` | 87 | `13ef404a30da1825a612ca3e453db88c305d45deef4441c4c9e2ef7ee0ef50c7` |
+| `Lib/curses/textpad.py` | 9337 | `a62185f0041a70132426f7d1a2660c1d1b76da2f314d644b310697182d06d343` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
