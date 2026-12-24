@@ -332,7 +332,7 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
         "program", "weakref", "_weakref", "_weakrefset", "itertools",
         "_collections_abc", "collections", "collections.abc", "keyword", "_pcc_frozendict",
         "types", "_types", "_pcc_async", "_pcc_type_alias", "_thread",
-        "sys", "_namespace", "_pcc_site", "_sitebuiltins", "_pcc_audit", "pcc.driver.python_target",
+        "sys", "_namespace", "_pcc_audit", "pcc.driver.python_target",
     }
     # The CI build directory sees the enclosing checkout. A package site
     # exposes the same sources without depending on host symlink privileges.
@@ -487,7 +487,9 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     ("import datetime\nprint(datetime.date.today())\n", 34, ("datetime",), ("_strptime", "calendar")),
     ("from datetime import datetime as moment\nprint(moment.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
     ("print(eval('1 + 2'))\n", 56, ("_pcc_eval", "_ast_errors"), ("inspect", "types", "pcc.frontends.python.py_parse")),
-    ("import ast\nprint(ast.parse('a'))\n", 32, ("_ast_parser",), ("inspect", "_pcc_eval")),
+    ("import ast\nprint(ast.parse('a'))\n", 50, ("_ast_parser",), ("inspect", "_ast_unparse", "_pcc_tree", "re")),
+    ("import ast\nprint(ast.unparse(ast.parse('a')))\n", 54, ("_ast_unparse",), ("inspect", "_pcc_tree", "re")),
+    ("import ast\nexec(compile(ast.parse('a = 1'), '', 'exec'))\n", 61, ("_pcc_tree",), ("inspect", "re")),
     ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
 ))
 def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):

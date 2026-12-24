@@ -8,7 +8,7 @@ they are met, and last the free variables. A cell is a list with one item,
 which is ``UNBOUND`` while the variable has no value.
 """
 
-import ast
+import _ast as ast
 import sys
 
 import _pcc_symbols
@@ -997,11 +997,7 @@ class _Compiler:
             if annotation is None:
                 continue
             self.constant(self.unit.block.mangle(argument.arg), node)
-            if type(annotation) is ast.Starred and not self.flags & FUTURE_ANNOTATIONS:
-                self.expression(annotation.value)
-                self.emit(UNPACK, 1, annotation)
-            else:
-                self.annotation(annotation)
+            self.annotation(annotation)
             count += 1
         if node.returns is not None:
             self.constant("return", node)
@@ -1023,6 +1019,9 @@ class _Compiler:
             from _pcc_annotation_text import annotation_text
 
             self.constant(annotation_text(node), node)
+        elif type(node) is ast.Starred:
+            self.expression(node.value)
+            self.emit(UNPACK, 1, node)
         else:
             self.expression(node)
 
@@ -1062,13 +1061,13 @@ class _Compiler:
             self.mark(skip)
         self.end_annotations(node, 0)
 
-    def type_expression(self, node, name, key):
+    def type_expression(self, node, name, key, starred=False):
         """A function of a bound, a default or an alias, called when it is
         asked for."""
         self.constant((1,), node)
         self.enter(key, name, node.lineno)
         self.begin_annotations(node)
-        if type(node) is ast.Starred:
+        if type(node) is ast.Starred and starred:
             self.expression(node.value)
             self.emit(UNPACK, 1, node)
         else:
@@ -1085,7 +1084,8 @@ class _Compiler:
                 self.type_expression(bound, node.name, ("bound", id(node)))
             if node.default_value is not None:
                 seen_default = True
-                self.type_expression(node.default_value, node.name, ("default", id(node)))
+                self.type_expression(node.default_value, node.name, ("default", id(node)),
+                                     kind is ast.TypeVarTuple)
             elif seen_default:
                 self.fail("non-default type parameter '" + node.name
                           + "' follows default type parameter", node)
@@ -1950,6 +1950,8 @@ class _Compiler:
         elif kind is ast.FormattedValue:
             self.expression(node.value)
             if node.conversion != -1:
+                if node.conversion not in (115, 114, 97):
+                    raise SystemError("Unrecognized conversion character " + str(node.conversion))
                 self.emit(CONVERT, node.conversion, node)
             if node.format_spec is not None:
                 self.expression(node.format_spec)

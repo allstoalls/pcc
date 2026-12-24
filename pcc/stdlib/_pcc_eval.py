@@ -26,14 +26,16 @@ functions (:mod:`_pcc_frames`), so that ``sys._getframe`` and tracebacks show
 the source's frames and none of this module's. An instruction with a negative
 number is one that a trace function or sys.monitoring waits for (:mod:`_pcc_watch`).
 
-Not supported, each with a NotImplementedError before any of the source runs:
-template strings, ``compile`` of an ``ast`` tree, the mode "func_type", type
-comments, optimized trees and trees of an older Python. A frame has no
-``f_generator``, the ``gi_frame`` of a generator that waits has only its code
-and first line, and a generator that another one delegates to with ``yield
-from`` has the ``f_back`` of its own caller. The flags that ``compile``,
-``eval`` and ``exec`` inherit are those of a source that calls them, not of
-compiled code.
+``compile`` of an ``ast`` tree copies and checks it first (:mod:`_pcc_tree`),
+as the nodes stay the caller's.
+
+Not supported, with a NotImplementedError before any of the source runs:
+template strings. A frame has no ``f_generator``, the ``gi_frame`` of a
+generator that waits has only its code and first line, and a generator that
+another one delegates to with ``yield from`` has the ``f_back`` of its own
+caller. The ``traceback`` module prints no carets under the lines of the
+source. The flags that ``compile``, ``eval`` and ``exec`` inherit are those of
+a source that calls them, not of compiled code.
 """
 
 from __future__ import annotations
@@ -2193,12 +2195,17 @@ def _checked_source(source, name):
     if isinstance(source, (bytes, bytearray, memoryview)):
         return bytes(source)
     if name == "compile":
+        import _ast
+
+        if isinstance(source, _ast.AST):
+            return source
         raise TypeError("compile() arg 1 must be a string, bytes or AST object")
     raise TypeError(name + "() arg 1 must be a string, bytes or code object")
 
 
 def _compiled(source, filename, mode, flags=0, optimize=-1, module=None):
     from _ast_parser import give_warning, parse_source, place_of
+    import _ast
 
     def warn(message, node):
         place = place_of(filename, node)
@@ -2207,8 +2214,38 @@ def _compiled(source, filename, mode, flags=0, optimize=-1, module=None):
 
     if optimize < 0:
         optimize = sys.flags.optimize
-    tree = parse_source(source, filename, mode, flags, module)
+    if isinstance(source, _ast.AST):
+        from _ast_parser import future_flags
+        from _pcc_tree import checked
+
+        tree = checked(source, mode)
+        future_flags(tree, filename)
+    else:
+        tree = parse_source(source, filename, mode, flags, module)
     return _compile_tree(tree, filename, flags, optimize, warn)
+
+
+def _tree(source, filename, mode, flags, optimize, module, version):
+    """The tree for PyCF_ONLY_AST: of a source, or a copy of another tree."""
+    from _ast_parser import FUTURE_ANNOTATIONS, future_flags, parse_source
+    import _ast
+
+    if isinstance(source, _ast.AST):
+        from _pcc_tree import checked
+
+        tree = checked(source, mode)
+        found, _ = future_flags(tree, filename)
+    else:
+        tree = parse_source(source, filename, mode, flags, module, version)
+        found, _ = future_flags(tree, filename)
+    if optimize < 0:
+        optimize = sys.flags.optimize
+    folds = flags & _OPTIMIZED_AST == _OPTIMIZED_AST
+    if folds or optimize >= 2:
+        from _pcc_tree import optimized
+
+        optimized(tree, optimize, folds, bool((flags | found) & FUTURE_ANNOTATIONS))
+    return tree
 
 
 def compile_string(source, filename, start):
@@ -2283,19 +2320,13 @@ def run_compile(args, kwargs, inherited=0):
     if mode == "func_type":
         if not only_ast:
             raise ValueError("compile() mode 'func_type' requires flag PyCF_ONLY_AST")
-        raise NotImplementedError("compile() does not support mode 'func_type' yet")
-    if mode not in ("exec", "eval", "single"):
+    elif mode not in ("exec", "eval", "single"):
         raise ValueError("compile() mode must be 'exec', 'eval', 'single' or 'func_type'" if only_ast
                          else "compile() mode must be 'exec', 'eval' or 'single'")
-    if flags & 0x1000:
-        raise NotImplementedError("compile() does not support type comments yet")
-    if flags & _OPTIMIZED_AST or (only_ast and 0 <= feature_version < 15):
-        raise NotImplementedError("compile() makes no optimized tree and none of an older Python yet")
     source = _checked_source(values[0], "compile")
     if only_ast:
-        from _ast_parser import parse_source
-
-        return parse_source(source, filename, mode, flags, module)
+        version = feature_version if feature_version >= 0 else sys.version_info[1]
+        return _tree(source, filename, mode, flags, optimize, module, version)
     return _compiled(source, filename, mode, flags, optimize, module)
 
 
