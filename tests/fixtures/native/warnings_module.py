@@ -259,3 +259,9 @@ with W.catch_warnings(record=True) as log:
     print([(x.message, x.category) for x in log])
 W.showwarning = 5
 err(lambda: W.warn('zz'))
+with catch_warnings(record=True) as shown:
+    simplefilter('always')
+    warn_explicit('first', UserWarning, 'probe.py', 7)
+    filterwarnings('ignore', message='skip')
+    warn_explicit('skip this', UserWarning, 'probe.py', 8)
+print([(str(w.message), w.filename, w.lineno) for w in shown])

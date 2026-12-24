@@ -79,12 +79,12 @@ def test_generic_alias_program_matches_cpython(tmp_path, program):
     assert result.stdout.splitlines() == reference.stdout.splitlines()
 
 
-def test_builtin_generic_subscript_brings_in_the_types_module():
+def test_builtin_generic_subscript_brings_in_its_class():
     from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
 
-    assert "types" in _iter_source_import_specs("Path = tuple[int, ...]\n", top_level_only=True)
-    assert "types" not in _iter_source_import_specs("value = items[0]\nx = mylist[1]\n",
-                                                    top_level_only=True)
+    assert "_pcc_type_alias" in _iter_source_import_specs("Path = tuple[int, ...]\n", top_level_only=True)
+    assert "_pcc_type_alias" not in _iter_source_import_specs(
+        "value = items[0]\nx = mylist[1]\n", top_level_only=True)
 
 
 @pytest.mark.parametrize("line, needed", [
@@ -93,7 +93,7 @@ def test_builtin_generic_subscript_brings_in_the_types_module():
     ("def f(a=int | None): pass", True), ("forms = {'a': int | None}", True), ("x: Alias = int | None", True),
     ("flags = O_RDWR | O_CREAT", False), ("total = left | right", False),
 ])
-def test_a_union_of_types_brings_in_the_types_module(line, needed):
+def test_a_union_of_types_brings_in_its_class(line, needed):
     from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
 
-    assert ("types" in _iter_source_import_specs(line + "\n", top_level_only=True)) is needed
+    assert ("_pcc_type_alias" in _iter_source_import_specs(line + "\n", top_level_only=True)) is needed

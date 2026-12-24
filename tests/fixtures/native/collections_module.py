@@ -214,3 +214,6 @@ print(s.splitlines(), s.rsplit('l', 1))
 err(lambda: s.index('q'))
 print(sorted(collections.__all__))
 print(collections.abc.__name__)
+# The elements are hashed before they are looked up.
+err(lambda: Counter([[1]]))
+err(lambda: Counter([{1: 2}]))
