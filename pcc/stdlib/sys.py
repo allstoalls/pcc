@@ -209,7 +209,7 @@ hexversion: int = (
 )
 maxsize: int = 9223372036854775807
 implementation = _SimpleNamespace(
-    name="pcc", cache_tag=None, version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
+    name="pcc", cache_tag="pcc-315", version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
 prefix = _native_sys.prefix
 base_prefix = _native_sys.base_prefix
 exec_prefix = prefix

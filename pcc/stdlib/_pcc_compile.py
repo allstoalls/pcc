@@ -21,7 +21,7 @@ from _pcc_symbols import (
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
     "expression", "statement", "with_statement", "pattern", "target", "remove", "jump_if", "generate",
-    "check_subscript", "_number", "_constant_key", "_folded", "_count_items",
+    "check_subscript", "_number", "_constant_key", "_folded", "_count_items", "stored", "restored",
 )
 
 UNBOUND = object()
@@ -516,6 +516,102 @@ def _same_constants(first, second):
 
 Code = code
 
+# The fields of a code object that marshal writes as they are.
+_STORED = (
+    "_name", "_qualname", "_first", "_shift", "_flags", "_argcount", "_posonly", "_kwonly", "_parameters",
+    "_names", "_varnames", "_cellvars", "_freevars", "_data", "_size", "_cells", "_shown", "_slot_names",
+    "_guarded", "_comprehensions", "_loops", "_repeats",
+)
+
+
+def stored(code, filename=None):
+    """The values that marshal writes for ``code``: its fields, its
+    instructions and constants, those of the code objects inside, and its
+    file unless that is ``filename``."""
+    consts = []
+    inside = []
+    for value in code._consts:
+        if type(value) is Code:
+            inside.append((len(consts), stored(value, code._filename)))
+            value = None
+        consts.append(value)
+    numbers = []
+    line = 0
+    for op, arg, place in zip(_unmarked(code), code._args, code._places):
+        numbers.append(op)
+        numbers.append(arg)
+        if place[0] < 0:
+            numbers.append(-1)
+        else:
+            step = place[0] - line
+            numbers.append(step * 2 if step >= 0 else 1 - step * 2)
+            line = place[0]
+            numbers.append(place[1] - line)
+            numbers.append(place[2])
+            numbers.append(place[3])
+    return (tuple([getattr(code, name) for name in _STORED]), _packed(numbers), tuple(consts), tuple(inside),
+            None if code._filename == filename else code._filename)
+
+
+def restored(values, filename=""):
+    """The code object that ``stored`` made ``values`` of."""
+    fields, instructions, consts, inside, own = values
+    code = Code()
+    for name, value in zip(_STORED, fields, strict=True):
+        setattr(code, name, value)
+    code._filename = filename = filename if own is None else own
+    code._consts = list(consts)
+    for index, value in inside:
+        code._consts[index] = restored(value, filename)
+    numbers = _unpacked(instructions)
+    ops = code._ops
+    args = code._args
+    places = code._places
+    line = 0
+    at = 0
+    while at < len(numbers):
+        ops.append(numbers[at])
+        args.append(numbers[at + 1])
+        step = numbers[at + 2]
+        if step < 0:
+            places.append((-1, -1, -1, -1))
+            at += 3
+            continue
+        line += (1 - step) // 2 if step & 1 else step // 2
+        places.append((line, line + numbers[at + 3], numbers[at + 4], numbers[at + 5]))
+        at += 6
+    return code
+
+
+def _packed(numbers):
+    """The numbers in groups of seven bits, the lowest group first. All of a
+    number's bytes but the last have the highest bit set. The numbers begin
+    at -1, so each is stored as one more."""
+    data = bytearray()
+    for number in numbers:
+        number += 1
+        if number < 0:
+            raise ValueError("unmarshallable object")
+        while number > 127:
+            data.append(number & 127 | 128)
+            number >>= 7
+        data.append(number)
+    return bytes(data)
+
+
+def _unpacked(data):
+    numbers = []
+    number = 0
+    shift = 0
+    for byte in data:
+        if byte > 127:
+            number |= (byte & 127) << shift
+            shift += 7
+        else:
+            numbers.append((number | byte << shift) - 1)
+            number = shift = 0
+    return numbers
+
 
 class _Label:
     def __init__(self):
@@ -530,6 +626,10 @@ def _constant_key(value):
         return kind, value
     if kind is tuple:
         return kind, tuple([_constant_key(item) for item in value])
+    if kind is frozenset:
+        return kind, frozenset([_constant_key(item) for item in value])
+    if kind is slice:
+        return kind, _constant_key((value.start, value.stop, value.step))
     if kind is float or kind is complex:
         return kind, repr(value)
     return kind, id(value)
