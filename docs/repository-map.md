@@ -60,9 +60,12 @@ missing from this page, or when an entry here no longer exists.
   - `pcc/frontends/go/`: typed Go frontend.
   - `pcc/frontends/typescript/`, `pcc/frontends/scheme/`,
     `pcc/frontends/ocaml/`, `pcc/frontends/prolog/`, `pcc/frontends/haskell/`:
-    scanners and parsers only. They share the tree of
-    `pcc/frontends/source_tree.py`.
+    frontends over the [functional layer](design/functional-layer.md) that only
+    tests reach. They share the tree of `pcc/frontends/source_tree.py`; OCaml and
+    Haskell share the type inference of `pcc/frontends/inference.py`.
 - `pcc/ir/`: shared PCC IR construction, optimization and capture.
+  `functional/` compiles closures, data and tail calls for several languages, and
+  `managed.py` holds objects of the shared collector.
 - `pcc/backend/`: the self backend: instruction selection, assemblers, object
   writers, linkers and archivers.
 - `pcc/runtime/`: the runtime. `py/` holds the pcc-Python runtime modules,
@@ -98,8 +101,9 @@ missing from this page, or when an entry here no longer exists.
 - `tests/c/`, `tests/cpp/`, `tests/rust/`, `tests/java/`, `tests/go/`: language
   frontend suites; many compile `projects/` sources.
 - `tests/typescript/`, `tests/scheme/`, `tests/ocaml/`, `tests/prolog/`,
-  `tests/haskell/`: parser suites, each with the first blockers of its target
-  project, which `scripts/source_frontier.py` records.
+  `tests/haskell/`: parsers, with the first blockers of each target project, which
+  `scripts/source_frontier.py` records, and programs whose output is compared.
+- `tests/functional/`: the layer that these languages share.
 - `tests/integration/`: end-to-end builds of real programs and packages from
   `projects/` (SQLite, PostgreSQL, nginx, PCRE, readline, zstd, NumPy) and
   installed-pcc1 scenarios.

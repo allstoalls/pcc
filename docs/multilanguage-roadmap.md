@@ -87,25 +87,36 @@ frontends must resolve names in one project. Neither goes through class files.
 7. Run a local Spark job, then Spark's own JUnit and ScalaTest suites, with
    pcc0 and with pcc1.
 
-### Languages with only a parser
+### Languages over the functional layer
 
-Scala is described above. TypeScript, Scheme, OCaml, Prolog and Haskell have a
-scanner and a parser written in Python, and nothing else: no names, no types and
-no code. `scripts/source_frontier.py LANGUAGE` parses the whole target and
-compares the first blocker of each file with the record in `tests/LANGUAGE/`.
+TypeScript, Scheme, OCaml, Prolog and Haskell compile through one
+[shared layer](design/functional-layer.md) for closures, data, tail calls, raised
+values, continuations and delayed values. Each language is here for what it
+demands of the shared compiler and runtime, so its next step builds one more such
+ability. Python comes first in the [work order](status.md#work-order).
 
-Parsing more files does not make pcc more capable. Each language is here for
-what it demands of the shared compiler and runtime, so its next step builds one
-such ability. The order follows the [work order](status.md#work-order), and
-Python comes first.
+These steps serve all five:
+
+1. Run the layer on the managed runtime with its collector, first on Linux x86-64
+   and then on macOS. The tests use an observer in its place.
+2. Measure the time of Stage1 and Stage2 with and without these frontends. Then
+   give `pcc FILE` a route for each language.
+3. Make allocation cheap: a field of one word, and handles that need no cell.
+4. Large integers as a part of the layer. Scheme, Prolog and Haskell need them.
 
 | Language | Abilities it demands | Next step |
 | --- | --- | --- |
-| Scheme | Proper tail calls, multiple values, first-class continuations, hygienic macros and code generation at run time | A tail call that every self backend guarantees. Today only some calls qualify, as an optimization. |
-| OCaml | Type inference with modules and functors, algebraic data types, effect handlers | Infer the types of `stdlib/list.mli` and `list.ml`, then compile their pattern matches. |
-| Prolog | Unification, backtracking, cut, attributed variables | Compile Scryer's Rust engine with the Rust frontend. It then reads `src/lib` itself. |
-| Haskell | Lazy evaluation, type classes, higher-rank types and GHC's extensions | A thunk of the shared managed runtime that is evaluated once and then replaced by its value. |
-| TypeScript | Structural types, closures over mutable variables, `async` and generators with JavaScript values | Check structural types, then compile a closure that shares a variable with its function. |
+| Scheme | Multiple values, first-class continuations, hygienic macros and code generation at run time | `syntax-case` with Scheme code that runs during expansion. Most of Chez Scheme is written with it. |
+| OCaml | Modules and functors, algebraic data types, effect handlers | GADTs, optional arguments and `stdlib/*.ml` from its own source instead of pcc's version. |
+| Prolog | Unification, backtracking, cut, attributed variables | Streams and `read_term`, then `src/lib` from its own source. Scryer's engine needs the Rust frontend. |
+| Haskell | Delayed values, type classes, higher-rank types and GHC's extensions | Pattern synonyms and type families, which `containers` needs. GHC itself depends on it. |
+| TypeScript | Closures over mutable variables, objects that change their shape, `async` and generators with JavaScript values | Generators and `async` over continuations, then the runtime files of pcc-node. |
+
+`scripts/source_frontier.py LANGUAGE` parses a whole target and compares the first
+blocker of each file with the record in `tests/LANGUAGE/`.
+
+A later user of required tail calls is
+[Python](design/functional-layer.md#a-later-user-python).
 
 ### Rust
 
