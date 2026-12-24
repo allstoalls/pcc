@@ -1140,16 +1140,21 @@ class CppParser:
     def _scalar_type(name, dtype, coord):
         if isinstance(dtype, ReferenceType):
             return c_ast.PtrDecl([], CppParser._scalar_type(name, dtype.referent, coord), coord)
-        if volatile_qualified(dtype):
-            # The type is known, but accesses through it have no lowering yet.
+        plain = unqualified(dtype)
+        while array_type(plain):
+            plain = plain.element
+        if volatile_qualified(dtype) and is_class_type(plain):
+            # C gives the access to a whole structure no volatile meaning.
             # Every object, cast and signature takes its C type from here.
-            raise CppDiagnostic("cpp.unsupported.volatile", "volatile access lowering is not implemented", coord)
+            raise CppDiagnostic("cpp.unsupported.volatile", "volatile class objects are not implemented", coord)
         if array_type(dtype):
             dimension = None if dtype.bound is None else c_ast.Constant("int", str(dtype.bound), coord)
             return c_ast.ArrayDecl(CppParser._scalar_type(name, dtype.element, coord), dimension, [], coord)
         if is_class_type(dtype):
             return c_class_type(name, dtype, coord)
         qualifiers = ["const"] if isinstance(dtype, ConstType) else []
+        if volatile_qualified(dtype) and plain != "void":  # Nothing accesses an object of type void.
+            qualifiers.append("volatile")
         if restrict_qualified(dtype):
             qualifiers.append("restrict")
         dtype = unqualified(dtype)
@@ -3346,7 +3351,7 @@ class CppParser:
             # a runtime helper. Only builtin scalar/pointer values enter here.
             name = "__pcc_cpp_assignment_" + str(self.assignment_index)
             self.assignment_index += 1
-            temporary = self._decl(name, lhs.dtype, coord, converted)
+            temporary = self._decl(name, unqualified(lhs.dtype), coord, converted)
             assignment = c_ast.Assignment("=", lhs.node, c_ast.ID(name, coord), coord)
             node = c_ast.StmtExpr(c_ast.Compound([temporary, assignment], coord), coord)
         else:

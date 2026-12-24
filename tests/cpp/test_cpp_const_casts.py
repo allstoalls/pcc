@@ -115,7 +115,6 @@ def test_function_pointer_same_shape_is_still_invalid():
     ('int f(const int&n){return const_cast<long&>(n);}','cpp.invalid-const-cast'),
     ('int&f(){return const_cast<int&>(3);}','cpp.invalid-const-cast'),
     ('int f(){return const_cast<int&&>(3);}','cpp.unsupported.references'),
-    ('int*f(const int*p){return const_cast<volatile int*>(p);}','cpp.unsupported.volatile'),
 ))
 def test_invalid_shapes_and_explicit_cast_boundaries(source,code):
     with pytest.raises(CppDiagnostic) as caught:

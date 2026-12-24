@@ -118,7 +118,6 @@ INVALID = (
 DEFERRED = (
     ('array-pointer', 'void f(int(*p)[2]){reinterpret_cast<char(*)[8]>(p);}', 'cpp.unsupported.syntax'),
     ('reference-result', 'void f(int&n){reinterpret_cast<char&>(n);}', 'cpp.unsupported.references'),
-    ('volatile-pointee', 'void f(int*p){reinterpret_cast<volatile char*>(p);}', 'cpp.unsupported.volatile'),
 )
 
 

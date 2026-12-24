@@ -72,7 +72,6 @@ INVALID = (
     ('void-pointee-instantiation', 'template<class T>struct S{T*p;int f(){T*local=p;return*local;}};int g(S<void>*p){return p->f();}', 'cpp.invalid-dereference'),
 )
 GAPS = (
-    ('volatile-local', 'template<class T>struct S{int f(){volatile int local=0;return local;}};int g(S<int>*p){return p->f();}', 'cpp.unsupported.volatile'),
 )
 
 

@@ -7495,6 +7495,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_volatile_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[scalar-accesses]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_wide_string_literals.py::test_programs_run_natively_with_owned_compile_assemble_and_link[wide-text-and-characters]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

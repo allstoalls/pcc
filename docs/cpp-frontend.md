@@ -131,7 +131,7 @@ owned statement-expression containing one converted RHS temporary and one LHS
 evaluation; C's existing assignment policy is unchanged. Assignment result
 values are supported, and an assignment to a scalar is an lvalue of its left
 operand. Compound assignment, pointer arithmetic/order, multilevel/function/member
-pointers, volatile access, references, arrays, pointer type-pattern/deduction
+pointers, references, arrays, pointer type-pattern/deduction
 overload sets were outside that pointer increment. Bounded complete-object
 construction and normal-exit destruction are now described below; allocation
 and unmodeled lifetime paths still fail explicitly. These increment boundaries
@@ -561,8 +561,9 @@ of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_cons
 compare values and rejections with a C++17 reference.
 
 A `volatile` type is a distinct template argument, partial specialization pattern
-and mangled name, and `sizeof` accepts it. Volatile objects and accesses have no
-lowering and stay under `cpp.unsupported.volatile`. Partial specializations also
+and mangled name. Every access to a volatile object of scalar type is one load or
+store of the output ([tests](../tests/cpp/test_cpp_volatile_objects.py)). Volatile class
+objects stay under `cpp.unsupported.volatile`. Partial specializations also
 match `T[]` and `T[N]`, and `char16_t` and `char32_t` are distinct types
 ([tests](../tests/cpp/test_cpp_qualified_template_types.py)).
 
