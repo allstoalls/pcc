@@ -281,13 +281,29 @@ def _without_enum_import(stmt):
     return stmt
 
 
+def _imports_inspect(body) -> bool:
+    for stmt in body:
+        if isinstance(stmt, pa.ImportFrom):
+            if stmt.module == "inspect" and not stmt.level:
+                return True
+        elif isinstance(stmt, pa.Import):
+            for name, _alias in stmt.names:
+                if name == "inspect":
+                    return True
+    return False
+
+
 def lower_intenum_classes(module):
     """Expand the enums of a module that uses ``enum`` for nothing else.
 
     The module then needs no ``enum`` at run time and the import goes away. If
     a single enum is not one of literals, or the module names something else
-    of ``enum``, the module gets its classes from pcc/stdlib/enum.py.
+    of ``enum``, the module gets its classes from pcc/stdlib/enum.py. So does
+    one that imports ``inspect``, which shows how a class is made and has
+    ``enum`` in the program anyway.
     """
+    if _imports_inspect(module.body):
+        return module
     aliases = {}
     auto_names = set()
     modules = set()

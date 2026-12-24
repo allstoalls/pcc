@@ -2621,11 +2621,13 @@ _UNLINKED_PROVIDER_EDGES = {
     "collections": ("copy",),
     "contextlib": ("os",),
     "datetime": ("_strptime",),
-    "enum": ("dataclasses",),  # a member whose value is a dataclass has the module
+    # A member whose value is a dataclass has the module; __signature__, which inspect reads.
+    "enum": ("dataclasses", "inspect"),
     "functools": ("collections",),
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name
+    "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
@@ -2637,6 +2639,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "sys": ("_sys_tools",),
     "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
+    "tokenize": ("_colorize", "argparse"),  # its command line
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
@@ -2680,6 +2683,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("gettext", "translation", "_pcc_eval"),
     ("gzip", ".main", "argparse"),
     ("importlib", "import_module", "builtins"),
+    ("inspect", "BlockFinder", "tokenize"),
+    ("inspect", "getblock", "tokenize"),
+    ("inspect", "getsource", "tokenize"),
+    ("inspect", "getsourcelines", "tokenize"),
     ("operator", "methodcaller", "functools"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
@@ -2692,6 +2699,8 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
     ("time", "strptime", "_strptime"),
+    ("tokenize", "._main", "argparse"),
+    ("tokenize", "._main", "_colorize"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),

@@ -1672,9 +1672,6 @@ class MethodCallExpressionLoweringMixin:
         builtin_type_call = self._maybe_emit_builtin_type_method(expr)
         if builtin_type_call is not None:
             return builtin_type_call
-        native_inspect_call = self._maybe_emit_native_inspect_call(expr)
-        if native_inspect_call is not None:
-            return native_inspect_call
         # A lexically proven virtual-thread builtin must lower to the native
         # scheduler even when its public Python facade is a compiled sibling.
         # That facade deliberately traps on host-only execution; generic
