@@ -89,6 +89,7 @@ that bring them back.
 | `_uuid` | port | Modules/_uuidmodule.c in Python over macOS's libSystem |
 | `mmap` | port | Modules/mmapmodule.c in Python; macOS and Linux |
 | `faulthandler` | port | macOS and Linux; on Windows only `dump_traceback` and `dump_traceback_later`. A handler and the watching thread write the frames of compiled functions. The C stack is not written: the text is that of a CPython without `backtrace()`. |
+| `tracemalloc`, `_tracemalloc` | port | CPython's file, see `unchanged_modules.README.md`, over the runtime's allocator. The sizes are those asked for, of every block given to the program and to the runtime since `start()`: objects and what lists, dicts and the like keep outside of them. Memory that a system library allocates is not counted. The numbers differ from CPython's, whose objects have other sizes. |
 | `signal`, `_signal` | port | CPython's file, see `unchanged_modules.README.md`, over a Python `_signal`. The main thread runs a handler at the next function entry, loop back edge or return from an interruptible wait. |
 | `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
 | `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
