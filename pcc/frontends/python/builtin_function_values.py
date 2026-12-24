@@ -85,14 +85,15 @@ _HELPERS = {
             raise TypeError("argument for " + name + "() given by name ('" + keyword + "') and position (" + str(position + 1) + ")")
     return values
 ''',
-    # site puts its Quitter objects in builtins; pcc keeps them in the
-    # _sitebuiltins module, imported the first time a name is read.
+    # The objects that site puts in builtins: their module is imported the
+    # first time a name is read.
     "site": \
 '''def __pcc_builtin_site(name):
-    import _sitebuiltins
-    if name == "quit":
-        return _sitebuiltins.quit
-    return _sitebuiltins.exit
+    if name == "copyright" or name == "credits" or name == "license":
+        import _pcc_site_texts
+        return getattr(_pcc_site_texts, name)
+    import _pcc_site
+    return getattr(_pcc_site, name)
 ''',
     "async_generator": \
 '''def __pcc_builtin_async_generator(function, arguments, name):
@@ -202,6 +203,13 @@ _SOURCES = {
                "def " + BUILTIN_VALUE_PREFIX + "locals(*args, **kwargs):\n"
                "    " + _no_frame("locals") + "\n"),
     "vars": _positional("vars", 0, 1, {0: _no_frame("vars"), 1: "return vars(args[0])"}),
+    "breakpoint": ((),
+                   "def " + BUILTIN_VALUE_PREFIX + "breakpoint(*args, **kws):\n"
+                   "    import sys\n"
+                   "    hook = getattr(sys, \"breakpointhook\", None)\n"
+                   "    if hook is None:\n"
+                   "        raise RuntimeError(\"lost sys.breakpointhook\")\n"
+                   "    return hook(*args, **kws)\n"),
     "abs": _exactly_one("abs"),
     "all": _exactly_one("all"),
     "any": _exactly_one("any"),
@@ -348,9 +356,16 @@ _SOURCES = {
 }
 
 
-# The builtins site adds: objects of _sitebuiltins, read through the
-# "site" helper.
-SITE_BUILTIN_NAMES = ("exit", "quit")
+# The builtins site adds and the module of each: the "site" helper reads them.
+SITE_BUILTIN_MODULES = {
+    "copyright": "_pcc_site_texts",
+    "credits": "_pcc_site_texts",
+    "exit": "_pcc_site",
+    "help": "_pcc_site",
+    "license": "_pcc_site_texts",
+    "quit": "_pcc_site",
+}
+SITE_BUILTIN_NAMES = tuple(SITE_BUILTIN_MODULES)
 
 # The builtin classes that are written in Python and the module of each: a
 # module that names one without binding it imports it from there.
@@ -396,7 +411,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext")
+_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext", "breakpoint")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -954,9 +969,9 @@ def inject_builtin_function_values(module: Module) -> Module:
             if name not in module_bound_names(module.body) and _reads_global(module.body, name):
                 imports.append(ImportFrom(
                     module.body[0].span, PYTHON_BUILTIN_CLASSES[name], ((name, None),)))
-    if module.name == "_sitebuiltins":
-        # It defines the objects the helper reads from it.
-        for name in SITE_BUILTIN_NAMES:
+    for name in SITE_BUILTIN_NAMES:
+        # The module that defines the object is where the helper reads it.
+        if module.name == SITE_BUILTIN_MODULES[name]:
             found.discard(name)
     if timing:
         profile_end(None, "lift_builtin_discovery", started, None)

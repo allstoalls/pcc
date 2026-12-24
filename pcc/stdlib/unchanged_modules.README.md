@@ -16,6 +16,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/_markupbase.py` | 14695 | `01046da4883344a898fb1261a0805a7ab1bae371e95ade31311ac03b43b33c98` |
 | `Lib/_opcode_metadata.py` | 10135 | `3a451ba73726b21e47424721df8fb42dc43b7e9cc29579cd60e36e9bc2157d7e` |
 | `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
+| `Lib/_sitebuiltins.py` | 3007 | `90f81ebf8ec61dd3f79d642cbab7c6e92c6dfd746cbd121fb11f83cf5647d47c` |
 | `Lib/_strptime.py` | 36884 | `19929250bbd4494d586343214961c035a935fcc6f46352ce88390f460d9b8ee3` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/antigravity.py` | 500 | `8a5ee63e1b79ba2733e7ff4290b6eefea60e7f3a1ccb6bb519535aaf92b44967` |
@@ -24,7 +25,9 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/bz2.py` | 11845 | `ecbba72ba4e8b36a8552d3fc972c8c504bb7fae3b8e4b5bce40ba6ebd718fa93` |
 | `Lib/calendar.py` | 32396 | `af59a85ff831a28bc9d37b0fabcd260b198e55b09db32fb170536f0e2f8daf1c` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
+| `Lib/code.py` | 13386 | `69c888362e47838ffbe9e5d31af204fcf2b23e614d629f4e343402b4c8a0f66b` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
+| `Lib/codeop.py` | 5892 | `439aee4fb7caea581d11fdcaeb5cba9fcf98ebc1407e72e95970defac16c3e04` |
 | `Lib/colorsys.py` | 4062 | `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d` |
 | `Lib/configparser.py` | 57307 | `833ab776ea575dc42f3a2278844eb440cf07c8999a66bf140f5a473f0954d95c` |
 | `Lib/difflib.py` | 85247 | `aaa3d1ccdb8d8f0d2e8c99fe1a320a983b770fad94779f1dd417cdd37c033159` |
@@ -68,6 +71,7 @@ single-byte codecs as tables (`_codec_tables`, `_codec_fallback`), so their
 | `Lib/statistics.py` | 62238 | `a37d2238bf63d464b16aaa76e017061bd06061a56b7d49ebf9da987513382bc5` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
 | `Lib/subprocess.py` | 102766 | `73010bcf88746953cd8d59f4118efd985e35d8bd4e8ba0ac4b6ccc72a257721a` |
+| `Lib/symtable.py` | 14889 | `a8a4cc5fd2486963d03eef78a0ff604afa24c9d722520aa983125029ce3fa4f0` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
 | `Lib/tarfile.py` | 123255 | `f5bcac71ef3ffff786a92fabe16dfd93b9ef9497a39d2843ebecb99179fdaa26` |
 | `Lib/tempfile.py` | 36270 | `a3ca0b904a5d0d0cf11bb37a6082a93e1a8ead185434c977db093f55498ea681` |

@@ -133,11 +133,12 @@ def _decoded(source, filename):
         message = str(error)
         if message.startswith("unknown encoding"):
             message = "unknown encoding: " + encoding
-        raise SyntaxError(message, (filename, 0, -1, None)) from None
+        row = 1
     except UnicodeDecodeError as error:
-        if row:
-            raise SyntaxError(str(error), (filename, 0, -1, None)) from None
+        message = str(error)
         at = error.start
+    if row:
+        raise SyntaxError(message, (filename, 0, -1, None))
     row = source.count(b"\n", 0, at) + 1
     first = source.rfind(b"\n", 0, at) + 1
     last = source.find(b"\n", at)
@@ -1998,11 +1999,14 @@ def parse_source(source, filename, mode, flags=0, module=None):
     except (SyntaxError, _Rejected):
         tree = None
     if tree is None:
-        if parser.refusal is not None:
-            raise parser.refusal
-        from _ast_errors import explain
+        error = parser.refusal
+        if error is None:
+            from _ast_errors import explain
 
-        raise explain(parser)
+            error = explain(parser)
+        # How the parser found it is not the program's business.
+        error.__context__ = None
+        raise error
     if parser.single:
         place = parser.tokens.place()
         if not parser.tokens.rest_is_blank():

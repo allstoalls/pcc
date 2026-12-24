@@ -15,6 +15,10 @@ a call that can run Python code; 0 is no line yet. Module bodies link a
 record with ``py_frame_push``/``py_frame_pop``, which never count toward the
 recursion limit. Activations are strictly nested on each thread: a parked
 virtual thread has already returned from every resume activation.
+
+A frame of source that the evaluator (_pcc_eval) runs has a record of four
+words, from ``py_source_frame_enter``. Its descriptor is
+``pcc_source_frame_code``, and word 3 is the evaluator's own frame.
 """
 
 __pcc_runtime_port__ = True
@@ -27,8 +31,12 @@ from pcc.unsafe import (
     atomic_store_i32,
     cstr,
     define_global_i32,
+    define_global_i64,
+    define_global_ptr_null,
+    define_global_struct_words,
     define_thread_local_i32,
     define_thread_local_ptr_null,
+    free,
     global_addr,
     is_tagged_int,
     load_i32,
@@ -56,6 +64,13 @@ define_thread_local_ptr_null("pcc_py_frame_top")
 PCC_FRAME_RECORD_LINE = 0
 PCC_FRAME_RECORD_BACK = 8
 PCC_FRAME_RECORD_DESC = 16
+
+PCC_FRAME_RECORD_STATE = 24
+# As wide as the compiler's descriptors, with an empty text for each name.
+define_global_i64("pcc_source_frame_name", 0)
+define_global_struct_words(
+    "pcc_source_frame_code", "pcc_source_frame_name", "pcc_source_frame_name", "pcc_source_frame_name",
+    "pcc_source_frame_name", 0, 0, "pcc_source_frame_name", 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 
 def _frame_link(record, descriptor) -> None:
@@ -90,6 +105,26 @@ def py_frame_push(record, descriptor) -> None:
 @c_abi_export("py_frame_pop")
 def py_frame_pop(record) -> None:
     _frame_unlink(record)
+
+
+@c_abi_export("py_source_frame_enter")
+def py_source_frame_enter(state):
+    """Link a record for ``state``, a running frame of the evaluator, which
+    keeps the object alive and gives the record to py_source_frame_leave.
+    NULL with MemoryError."""
+    record = malloc(PCC_FRAME_RECORD_STATE + 8)
+    if ptr_is_null(record):
+        py_raise_owned(py_exc_new(19, null()))  # PY_EXC_MEMORYERROR
+        return null()
+    store_ptr(record, PCC_FRAME_RECORD_STATE, state)
+    _frame_link(record, global_addr("pcc_source_frame_code"))
+    return record
+
+
+@c_abi_export("py_source_frame_leave")
+def py_source_frame_leave(record) -> None:
+    _frame_unlink(record)
+    free(record)
 
 
 @c_abi_export("py_sys_getrecursionlimit")

@@ -1061,6 +1061,8 @@ class CallObjectLoweringMixin:
         source_line = ir.Constant(_CSTR, None)
         line = ir.Constant(_I32, 0)
         carets = ir.Constant(_I64, 0)
+        if self._stands_for_c_code():
+            span = None
         if span is not None:
             function_name = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")
             filename = self._pooled_cstr_ptr(span.file or "<unknown>", ".tb.file")

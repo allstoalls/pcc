@@ -9,6 +9,8 @@ which is ``UNBOUND`` while the variable has no value.
 """
 
 import ast
+import sys
+
 import _pcc_symbols
 from _ast_parser import FUTURE_ANNOTATIONS, docstring, future_flags, place_of, placed_error
 from _pcc_symbols import (
@@ -171,8 +173,17 @@ _GROUP = 10
 _MOST_BLOCKS = 21
 
 
-class Code:
+# A program's code objects are instances of types.CodeType, those here too.
+_CodeType = type((lambda: None).__code__) if sys.implementation.name == "pcc" else object
+
+
+class code(_CodeType):
     """What compile() returns and what functions of such source run."""
+
+    __module__ = "builtins"
+
+    def __new__(cls):
+        return object.__new__(cls)
 
     def __init__(self):
         self._name = ""
@@ -255,6 +266,22 @@ class Code:
     @property
     def co_freevars(self):
         return self._freevars
+
+    def co_positions(self):
+        """The place in the source of each instruction."""
+        shift = self._shift
+        for line, last, column, end in self._places:
+            yield line + shift, last + shift, column, end
+
+    def co_lines(self):
+        """(start, end, line) of the instructions, two units each as f_lasti
+        counts them."""
+        places = self._places
+        first = 0
+        for index in range(1, len(places) + 1):
+            if index == len(places) or places[index][0] != places[first][0]:
+                yield 2 * first, 2 * index, places[first][0] + self._shift
+                first = index
 
     def __repr__(self):
         return ("<code object " + self._name + " at " + hex(id(self)) + ', file "'
@@ -344,6 +371,9 @@ def _same_constants(first, second):
         elif _constant_key(one) != _constant_key(second[index]):
             return False
     return True
+
+
+Code = code
 
 
 class _Label:

@@ -2451,8 +2451,10 @@ class CallExpressionLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 try:
+                    # A local of the class's own name hides it from the alias.
                     callable_expr = func_expr if classmethod_constructor else Name(
-                        span=span, ty=DynType(name="dyn"), ident=class_name,
+                        span=span, ty=DynType(name="dyn"),
+                        ident=name if self._local_hides_class(class_name) else class_name,
                     )
                     callable_root = self._emit_slot_call_operand(callable_expr, "ctor.unpack.class")
                     roots.append(callable_root)

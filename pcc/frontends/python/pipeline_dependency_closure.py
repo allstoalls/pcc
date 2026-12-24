@@ -2616,6 +2616,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
     "ast": ("inspect",),  # get_docstring
     "base64": ("getopt", "io", "sys"),  # its command line
+    "builtins": ("_pcc_breakpoint",),
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
@@ -2635,8 +2636,9 @@ _UNLINKED_PROVIDER_EDGES = {
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_sys_tools",),
+    "sys": ("_pcc_breakpoint", "_sys_tools"),
     "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
@@ -2698,6 +2700,7 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("shutil", "unregister_archive_format", "tarfile"),
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
+    ("sys", "breakpointhook", "_pcc_breakpoint"),
     ("time", "strptime", "_strptime"),
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),

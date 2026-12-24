@@ -19,8 +19,14 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "__hello__", "__phello__/__init__", "__phello__/spam", "_colorize", "_markupbase", "_opcode_metadata",
+    "__hello__",
+    "__phello__/__init__",
+    "__phello__/spam",
+    "_colorize",
+    "_markupbase",
+    "_opcode_metadata",
     "_py_warnings",
+    "_sitebuiltins",
     "_strptime",
     "_weakrefset",
     "antigravity",
@@ -29,7 +35,9 @@ _UNCHANGED = (
     "bz2",
     "calendar",
     "cmd",
+    "code",
     "codecs",
+    "codeop",
     "colorsys",
     "configparser",
     "difflib",
@@ -78,6 +86,7 @@ _UNCHANGED = (
     "string/templatelib",
     "stringprep",
     "subprocess",
+    "symtable",
     "tabnanny",
     "tarfile",
     "tempfile",
