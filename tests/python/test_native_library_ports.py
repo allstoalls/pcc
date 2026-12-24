@@ -25,7 +25,7 @@ _UNCHANGED = (
     "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities",
     "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
     "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
-    "shlex", "shutil", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "tarfile",
+    "shlex", "shutil", "signal", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "tarfile",
     "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "warnings", "wave",
     "weakref", "webbrowser", "zipapp",
 ) + tuple(sorted(
@@ -213,7 +213,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "types_module", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("file_control", "mmap_module", "system_log", "terminal_control", "posix_subprocess"):
+    for _name in ("file_control", "mmap_module", "signal_module", "system_log", "terminal_control", "posix_subprocess"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 # One program for each module that is CPython's own file.
 for _path in sorted(_FIXTURES.glob("library_*.py")):

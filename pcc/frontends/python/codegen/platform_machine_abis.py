@@ -180,6 +180,10 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_thread_blocking_enter": ("(c_ptr,)", "c_int64"),
     "pcc_thread_blocking_leave": ("(c_int64,)", "c_void"),
     "pcc_thread_blocking_interrupt": ("()", "c_ptr"),
+    # Signals to a thread, the stack and flags of a handler: one
+    # implementation per system.
+    "pcc_system_thread_identity": ("()", "c_int64"),
+    "pcc_system_thread_signal": ("(c_int64,c_int64)", "c_int64"),
     # libSystem leaves of freestanding_darwin_posix. Descriptors, identifiers,
     # flags and raw buffers; ``variadic`` arguments follow the listed ones.
     "alarm": ("(c_uint32,)", "c_int32"),
@@ -254,6 +258,9 @@ PLATFORM_MACHINE_ABIS = {
     "pread": ("(c_int32,c_ptr,c_int64,c_int64)", "c_int64"),
     "preadv": ("(c_int32,c_ptr,c_int32,c_int64)", "c_int64"),
     "proc_pidinfo": ("(c_int32,c_int32,c_int64,c_ptr,c_int32)", "c_int32"),
+    "pthread_kill": ("(c_int64,c_int32)", "c_int32"),
+    "pthread_sigmask": ("(c_int32,c_ptr,c_ptr)", "c_int32"),
+    "pthread_self": ("()", "c_int64"),
     "ptsname_r": ("(c_int32,c_ptr,c_int64)", "c_int32"),
     "pwrite": ("(c_int32,c_ptr,c_int64,c_int64)", "c_int64"),
     "pwritev": ("(c_int32,c_ptr,c_int32,c_int64)", "c_int64"),
@@ -281,7 +288,6 @@ PLATFORM_MACHINE_ABIS = {
     "setuid": ("(c_uint32,)", "c_int32"),
     "siginterrupt": ("(c_int32,c_int32)", "c_int32"),
     "sigpending": ("(c_ptr,)", "c_int32"),
-    "sigprocmask": ("(c_int32,c_ptr,c_ptr)", "c_int32"),
     "sigsuspend": ("(c_ptr,)", "c_int32"),
     "sigwait": ("(c_ptr,c_ptr)", "c_int32"),
     "statvfs": ("(c_ptr,c_ptr)", "c_int32"),

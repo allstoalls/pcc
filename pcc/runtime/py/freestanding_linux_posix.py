@@ -60,7 +60,7 @@ def _aarch64_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
         return syscall6(220, 17, 0, 0, 0, 0, 0)
     if number == 111:  # getpgrp
         return syscall6(155, 0, 0, 0, 0, 0, 0)
-    if number >= 434 and number <= 462:  # one table for all machines
+    if number >= 424 and number <= 462:  # one table for all machines
         return syscall6(number, a, b, c, d, e, f)
     if number < 0 or number > 332:
         return -38
@@ -86,6 +86,32 @@ def _signal_default(number: i64) -> i64:
     store_i64(action, 16, 0)
     store_i64(action, 24, 0)
     return _kernel_call(13, number, ptr_to_int(action), 0, 8, 0, 0)
+
+
+@c_abi_export("pcc_linux_posix_interrupt")
+def _interrupt(number: i64, interrupt: i64) -> i64:
+    """siginterrupt: the kernel's sigaction with another SA_RESTART."""
+    action = stack_alloc(32)
+    result: i64 = _kernel_call(13, number, 0, ptr_to_int(action), 8, 0, 0)
+    if result < 0:
+        return result
+    flags: i64 = load_i64(action, 8) & -268435457
+    if interrupt == 0:
+        flags = flags | 268435456
+    store_i64(action, 8, flags)
+    return _kernel_call(13, number, ptr_to_int(action), 0, 8, 0, 0)
+
+
+@c_abi_export("pcc_system_thread_identity")
+def pcc_system_thread_identity() -> i64:
+    """The calling thread, for pcc_system_thread_signal."""
+    return _kernel_call(186, 0, 0, 0, 0, 0, 0)
+
+
+@c_abi_export("pcc_system_thread_signal")
+def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
+    """0 or a negative errno."""
+    return _kernel_call(234, _kernel_call(39, 0, 0, 0, 0, 0, 0), thread, number, 0, 0, 0)
 
 
 @c_abi_export("pcc_linux_posix_login_tty")
@@ -227,6 +253,8 @@ def _library_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
         return _kernel_call(16, a, 21514, b, 0, 0, 0)
     if number == 1050:
         return _signal_default(a)
+    if number == 1052:
+        return _interrupt(a, b)
     if number == 1060:
         return _close_others(a, b, c)
     if number == 1061:

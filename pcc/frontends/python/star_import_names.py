@@ -12,12 +12,23 @@ defines one of them hides that its definitions compete::
 rebound_definitions gives such definitions names of their own. It needs the
 names of the modules of the program that the star imports read. A name too
 many only makes a definition an ordinary module variable.
+
+A module can also give such names new values without naming them. CPython's
+signal turns the constants that it has from _signal into enum members::
+
+    from _signal import *
+    IntEnum._convert_('Signals', __name__, lambda name: ...)
+
+``converts_constants`` finds the call and ``assigned_names`` the constants.
 """
 from __future__ import annotations
 
 from pcc.frontends.python.py_parse import (
     _Assign,
+    _Attr,
+    _Call,
     _ClassDef,
+    _Expr,
     _For,
     _FuncDef,
     _If,
@@ -61,6 +72,47 @@ class StarImportNames:
             found |= self.bound_names(source)
         self.bound[module_name] = found
         return found
+
+    def assigned_names(self, module, module_name, is_package) -> set:
+        """Those of ``names`` that hold values which the modules assign."""
+        found: set = set()
+        pending = [(module, module_name, is_package)]
+        read: set = set()
+        while pending:
+            for source in _star_sources(*_body_and_place(pending.pop())):
+                program_module = None if source in read else self.read_module(source)
+                read.add(source)
+                if program_module is not None:
+                    _collect_assigned(program_module[0].body, found)
+                    pending.append((program_module[0], source, program_module[1]))
+        return found
+
+
+def _body_and_place(entry) -> tuple:
+    module, module_name, is_package = entry
+    return module.body, module_name, is_package
+
+
+def converts_constants(module) -> bool:
+    """Whether the body calls ``SomeEnum._convert_(name, __name__, ...)``."""
+    pending = list(module.body)
+    while pending:
+        stmt = pending.pop()
+        for block in _blocks(stmt):
+            pending.extend(block or ())
+        call = stmt.expr if isinstance(stmt, _Expr) else None
+        if (isinstance(call, _Call) and isinstance(call.func, _Attr) and call.func.name == "_convert_"
+                and len(call.args) > 1 and isinstance(call.args[1], _Name) and call.args[1].ident == "__name__"):
+            return True
+    return False
+
+
+def _collect_assigned(body, names) -> None:
+    for stmt in body or ():
+        if isinstance(stmt, _Assign) and isinstance(stmt.target, _Name):
+            names.add(str(stmt.target.ident))
+        for block in _blocks(stmt):
+            _collect_assigned(block, names)
 
 
 def _blocks(stmt) -> list:

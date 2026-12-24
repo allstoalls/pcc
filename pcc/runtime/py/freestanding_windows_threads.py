@@ -45,6 +45,16 @@ def thread_entry(record: c_ptr) -> i64:
     return 0
 
 
+@c_abi_export("pcc_system_thread_identity")
+def pcc_system_thread_identity() -> i64:
+    return 0
+
+
+@c_abi_export("pcc_system_thread_signal")
+def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
+    return -38  # ENOSYS: Windows sends no signal to a thread
+
+
 @c_abi_export("pthread_create")
 def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr) -> i64:
     if not ptr_is_null(attrs):

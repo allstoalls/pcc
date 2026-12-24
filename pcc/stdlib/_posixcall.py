@@ -290,8 +290,10 @@ class Buffers:
 
 def signal_number(value):
     """A member of a signal set."""
-    number = int_argument(value)
+    number = index(value)
     if number < 1 or number >= SIGNAL_LIMIT:
+        if not -(1 << 63) <= number < 1 << 63:
+            number = -1
         raise ValueError("signal number " + str(number) + " out of range [1; "
                          + str(SIGNAL_LIMIT - 1) + "]")
     return number

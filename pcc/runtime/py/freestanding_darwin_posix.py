@@ -132,7 +132,8 @@ tcsendbreak_c = extern("tcsendbreak", (c_int32, c_int32), c_int32)
 tcdrain_c = extern("tcdrain", (c_int32,), c_int32)
 tcflush_c = extern("tcflush", (c_int32, c_int32), c_int32)
 tcflow_c = extern("tcflow", (c_int32, c_int32), c_int32)
-sigprocmask_c = extern("sigprocmask", (c_int32, c_ptr, c_ptr), c_int32)
+# sigprocmask changes the mask of every thread there.
+pthread_sigmask_c = extern("pthread_sigmask", (c_int32, c_ptr, c_ptr), c_int32)
 sigpending_c = extern("sigpending", (c_ptr,), c_int32)
 sigsuspend_c = extern("sigsuspend", (c_ptr,), c_int32)
 sigwait_c = extern("sigwait", (c_ptr, c_ptr), c_int32)
@@ -143,6 +144,8 @@ alarm_c = extern("alarm", (c_uint32,), c_int32)
 pause_c = extern("pause", (), c_int32)
 setrlimit_c = extern("setrlimit", (c_int32, c_ptr), c_int32)
 sigaction_c = extern("sigaction", (c_int, c_ptr, c_ptr), c_int)
+pthread_self_c = extern("pthread_self", (), c_int64)
+pthread_kill_c = extern("pthread_kill", (c_int64, c_int32), c_int32)
 mmap_c = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
 munmap_c = extern("munmap", (c_int64, c_int64), c_int32)
 msync_c = extern("msync", (c_int64, c_int64, c_int32), c_int32)
@@ -238,7 +241,7 @@ def _process_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
     if number == 13:
         result = sigaction_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 14:
-        result = sigprocmask_c(a, int_to_ptr(b), int_to_ptr(c))
+        return -pthread_sigmask_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 34:
         result = pause_c()
     elif number == 36:
@@ -499,6 +502,19 @@ def _signal_default(number: i64) -> i64:
     store_i64(action, 8, 0)
     result: i64 = sigaction_c(number, action, int_to_ptr(0))
     return _result(result)
+
+
+@c_abi_export("pcc_system_thread_identity")
+def pcc_system_thread_identity() -> i64:
+    """The calling thread, for pcc_system_thread_signal."""
+    return pthread_self_c()
+
+
+@c_abi_export("pcc_system_thread_signal")
+def pcc_system_thread_signal(thread: i64, number: i64) -> i64:
+    """0 or a negative errno. The thread must not have ended."""
+    result: i64 = pthread_kill_c(thread, number)
+    return 0 - result
 
 
 @c_abi_export("pcc_darwin_posix_close_others")
