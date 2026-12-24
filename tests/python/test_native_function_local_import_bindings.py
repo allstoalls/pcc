@@ -11,7 +11,9 @@ flow and outlived the function:
 * a branch that binds the name by assignment left the import path's local
   slot NULL (``py_obj_call received NULL callable``);
 * a function-local import overwrote the module's own ``f`` for functions
-  emitted later.
+  emitted later;
+* the import of a decorated function reserved an empty module slot and left the
+  local name unbound, and a call of an imported ``max`` read the builtin.
 
 Names with more than one provider or binding now get the executing runtime
 binding, and overwritten module aliases are restored when the function ends.
@@ -77,6 +79,58 @@ def local_import_first(text):
 
 def module_function_after(text):
     return assemble_file(text)
+
+
+def decorated(values):
+    from pkg import max, all, min, traced
+
+    def nested(value):
+        return max(value), all(value)
+    try:
+        if values:
+            return max(values), all(values), min(values), traced(values), nested(values)
+    except TypeError:
+        return None
+
+
+def builtins_after(values):
+    return max(values), all(values), min(values)
+'''
+_PACKAGE = '''\
+from .c import *
+'''
+_PROVIDER_C = '''\
+import functools
+
+__all__ = ["max", "all", "min", "traced"]
+
+
+def dispatch(name):
+    def wrap(function):
+        @functools.wraps(function)
+        def inner(*args, **kwargs):
+            return name, function(*args, **kwargs)
+        return inner
+    return wrap
+
+
+@dispatch("m")
+def max(values):
+    return len(values)
+
+
+@dispatch("a")
+def all(values):
+    return values[0]
+
+
+def min(values):
+    return "min", values[-1]
+
+
+@dispatch("t")
+def traced(values):
+    return max(values)
 '''
 _MAIN = '''\
 from pkg import mod
@@ -92,6 +146,8 @@ def main():
     print(mod.import_or_assignment("x", "b"))
     print(mod.local_import_first("x"))
     print(mod.module_function_after("x"))
+    print(mod.decorated([4, 9, 2]))
+    print(mod.builtins_after([4, 9, 2]))
 
 
 main()
@@ -106,13 +162,16 @@ _EXPECTED = [
     "b-timed:x",
     "a:x",
     "mod:x",
+    "(('m', 3), ('a', 4), ('min', 2), ('t', ('m', 3)), (('m', 3), ('a', 4)))",
+    "(9, True, 2)",
 ]
 
 
 def test_function_local_from_imports_follow_control_flow_and_scope(tmp_path):
     package = tmp_path / "pkg"
     package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__init__.py").write_text(_PACKAGE, encoding="utf-8")
+    (package / "c.py").write_text(_PROVIDER_C, encoding="utf-8")
     (package / "a.py").write_text(_PROVIDER_A, encoding="utf-8")
     (package / "b.py").write_text(_PROVIDER_B, encoding="utf-8")
     (package / "mod.py").write_text(_CONSUMER, encoding="utf-8")

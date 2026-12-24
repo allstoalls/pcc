@@ -15,6 +15,7 @@ from pcc.frontends.python.import_alternatives import import_fallbacks, import_st
 from pcc.frontends.python.pipeline_import_policy import THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns
 from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassDef, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, IntLit, Name, NoneLit, NoneType, SourceSpan, StrLit, Subscript, Try, While, With
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_expr_binding,
@@ -1971,7 +1972,8 @@ class NativeModuleAliasMixin:
                 info.get("kind") in ("module_global", "constant")
                 or (
                     info.get("kind") in ("function", "class")
-                    and (name_in(conflict_names, local_name) or local_name in self._module_globals)
+                    and (name_in(conflict_names, local_name) or local_name in self._module_globals
+                         or info.get("semantic_decorator") or is_builtin_name(local_name))
                 )
             ):
                 # A from-import executes a binding in this function's scope.
@@ -1981,6 +1983,9 @@ class NativeModuleAliasMixin:
                 # name with another provider or binding needs this value too.
                 # An outer module binding is not in the function's own
                 # conflict set. Give a shadowing import a real local owner.
+                # A decorated function is a value that the provider computes,
+                # and a call of a builtin's name reads the builtin unless the
+                # function itself binds that name.
                 self._emit_compiled_module_import_from(
                     src_module,
                     [(attr_name, as_name)],
