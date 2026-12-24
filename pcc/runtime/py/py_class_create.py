@@ -3076,6 +3076,12 @@ def py_obj_call_loaded_method_owned_roots(method_slot, receiver_slot, sources, c
     return i64(status)
 
 
+def _is_function(value) -> int:
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC else 0
+
+
 @c_abi_export("py_obj_call_vector_borrowed_roots")
 def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, count: i64, result_slot, loaded_method: i64) -> i64:
     """Non-consuming invocation using private activation roots.
@@ -3130,6 +3136,17 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
                                             current_receiver, load_ptr(args, 0))
                 store_ptr(result_slot, 0, result)
                 if ptr_is_null(result) == 0 and pcc_gc_publish_owned_root(result_slot) == 0:
+                    status = 0
+            elif py_err_occurred() == 0 and _is_function(load_ptr(callable_slot, 0)) != 0:
+                # A function without a vector entry: these roots already
+                # hold it and its arguments, as py_obj_call_slots's would.
+                result = py_func_call_kwargs(load_ptr(callable_slot, 0), load_ptr(args, 0), null())
+                store_ptr(result_slot, 0, result)
+                if ptr_is_null(result) != 0:
+                    _special_error(cstr("call failed without an exception"))
+                elif py_err_occurred() != 0:
+                    pcc_gc_store_root(result_slot, null())
+                elif pcc_gc_publish_owned_root(result_slot) == 0:
                     status = 0
             else:
                 status = py_obj_call_slots(callable_slot, args, null(), result_slot)

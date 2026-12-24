@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_FLAG_ITER_DICT,
     PY_FLAG_ITER_SET,
     PY_TYPE_BOOL,
@@ -19,6 +20,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_DICT,
     PY_TYPE_FILE,
+    PY_TYPE_FUNC,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -101,6 +103,9 @@ py_tuple_new     = extern("py_tuple_new",     (c_int64,),               c_ptr)
 py_tuple_set_item= extern("py_tuple_set_item",(c_ptr, c_int64, c_ptr),  c_void)
 py_tuple_get     = extern("py_tuple_get",     (c_ptr, c_int64),         c_ptr)
 py_obj_call      = extern("py_obj_call",      (c_ptr, c_ptr, c_ptr),    c_ptr)
+py_builtin_type_call_one = extern("py_builtin_type_call_one", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_vector_borrowed_roots = extern(
+    "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64)
 py_obj_eq        = extern("py_obj_eq",        (c_ptr, c_ptr),           c_int64)
 py_exc_new       = extern("py_exc_new",       (c_int64, c_ptr),         c_ptr)
 py_err_occurred  = extern("py_err_occurred",  (),                       c_int64)
@@ -1457,11 +1462,54 @@ def _adapter_items(o, owner, its, quiet: i64):
     return items
 
 
+def _call_with(fn, item):
+    """``fn(item)``, a NEW reference, or NULL with an error set.
+
+    A function takes the item from a root of this frame, and int, str, float
+    and bool convert it; only another callable needs an argument tuple.
+    """
+    tag: int = -1
+    if is_tagged_int(fn) == 0:
+        tag = load_i32(fn, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_CLASS:
+        handled = stack_alloc(8)
+        converted = py_builtin_type_call_one(fn, item, handled)
+        if load_i64(handled, 0) != 0:
+            return converted
+    if tag == PY_TYPE_FUNC:
+        roots = stack_alloc(4 * C_POINTER_SIZE)
+        store_ptr(roots, 0, fn)
+        store_ptr(roots, C_POINTER_SIZE, item)
+        store_ptr(roots, 2 * C_POINTER_SIZE, null())
+        store_ptr(roots, 3 * C_POINTER_SIZE, ptr_add(roots, C_POINTER_SIZE))
+        result_slot = ptr_add(roots, 2 * C_POINTER_SIZE)
+        if py_obj_call_vector_borrowed_roots(
+                roots, null(), ptr_add(roots, 3 * C_POINTER_SIZE), 1, result_slot, 0) != 0:
+            return null()
+        return pcc_gc_take_slot(result_slot)
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        return null()
+    py_tuple_set_item(args, 0, item)
+    result = py_obj_call(fn, args, global_load_ptr("py_None"))
+    py_decref(args)
+    return result
+
+
 def _map_next(o, quiet: i64):
     its = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(its) != 0:
         return null()
-    args = _adapter_items(o, cstr("map()"), its, quiet)
+    owner = cstr("map()")
+    single: int = 1 if py_tuple_len(its) == 1 else 0
+    if single != 0:
+        it = py_tuple_get(its, 0)
+        args = _adapter_step(it)
+        py_decref(it)
+        if ptr_is_null(args) != 0 and py_err_occurred() == 0:
+            _adapter_end(o, owner, its, 0, quiet)
+    else:
+        args = _adapter_items(o, owner, its, quiet)
     py_decref(its)
     if ptr_is_null(args) != 0:
         return null()
@@ -1469,7 +1517,10 @@ def _map_next(o, quiet: i64):
     if ptr_is_null(fn) != 0:
         py_decref(args)
         return null()
-    result = py_obj_call(fn, args, global_load_ptr("py_None"))
+    if single != 0:
+        result = _call_with(fn, args)
+    else:
+        result = py_obj_call(fn, args, global_load_ptr("py_None"))
     py_decref(fn)
     py_decref(args)
     return result
@@ -1510,14 +1561,10 @@ def _filter_next(o, quiet: i64):
             if ptr_eq(fn, none) != 0:
                 truth = py_obj_truthy(item)
             else:
-                args = py_tuple_new(1)
-                if ptr_is_null(args) == 0:
-                    py_tuple_set_item(args, 0, item)
-                    verdict = py_obj_call(fn, args, none)
-                    py_decref(args)
-                    if ptr_is_null(verdict) == 0:
-                        truth = py_obj_truthy(verdict)
-                        py_decref(verdict)
+                verdict = _call_with(fn, item)
+                if ptr_is_null(verdict) == 0:
+                    truth = py_obj_truthy(verdict)
+                    py_decref(verdict)
             if py_err_occurred() != 0:
                 py_decref(item)
                 searching = 0
