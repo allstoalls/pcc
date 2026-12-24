@@ -61,6 +61,7 @@ KEYWORD_MAP: dict[str, str] = {
     "volatile": "VOLATILE", "while": "WHILE",
     "__alignof": "_ALIGNOF", "__alignof__": "_ALIGNOF",
     "__builtin_va_arg": "BUILTIN_VA_ARG", "__builtin_offsetof": "OFFSETOF",
+    "__builtin_types_compatible_p": "BUILTIN_TYPES_COMPATIBLE",
     "__const": "CONST",
     "__const__": "CONST", "__inline": "INLINE", "__inline__": "INLINE",
     "__int128": "INT128", "__restrict": "RESTRICT",

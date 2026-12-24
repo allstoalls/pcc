@@ -2359,6 +2359,17 @@ jobs:
         if: ${{ runner.os == 'macOS' && matrix.partition != 'pressure' }}
         run: echo "PCC_CPP_ORACLE=$(command -v clang++)" >> "$GITHUB_ENV"
 
+      # CPython tool-cache builds on Linux can omit libmpdec. Only the
+      # current owning decimal integration shard may provision its separate
+      # C-accelerated oracle; the synced test/Stage1 interpreter is unchanged.
+      - name: Admit the pinned C decimal oracle for its owning integration shard
+        if: ${{ runner.os == 'Linux' && matrix.marker == 'integration' && matrix.partition == 'remainder' }}
+        run: |
+          uv run --frozen --no-sync python -m scripts.ci_decimal_oracle \
+            --marker "${{ matrix.marker }}" --partition "${{ matrix.partition }}" --shard "${{ matrix.shard }}" \
+            --install-dir "$RUNNER_TEMP/pcc-decimal-oracle-python" --github-env "$GITHUB_ENV" \
+            --receipt build/pytest-markers/decimal-oracle.json
+
       - name: Execute the complete marker selection with default six workers
         env:
           PCC_DS4_ROOT: ${{ github.workspace }}/build/ds4-reference
@@ -2388,6 +2399,7 @@ jobs:
             build/pytest-markers/**/junit.xml
             build/pytest-markers/**/inventory-*.json
             build/pytest-markers/**/configuration.json
+            build/pytest-markers/decimal-oracle.json
             build/pytest-markers/**/weakset-owners/**
 
   pytest-coverage:

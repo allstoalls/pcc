@@ -421,11 +421,13 @@ def _build_vthread_effect_summaries(
     ) <= 0:
         ast_sizes = [
             _summary_input_size_bytes(os.path.join(ast_dir, "module_" + str(index) + ".json"))
-            for index in range(len(module_names))
+            for index in pending
         ]
-        summary_chunks, summary_parallel, admission = _compiled_native_summary_plan(
+        planned, summary_parallel, admission = _compiled_native_summary_plan(
             summary_parallel, ast_sizes, _summary_input_size_bytes(exports_path),
         )
+        # The plan numbers the trees it was given, not the program's modules.
+        summary_chunks = [[pending[position] for position in chunk] for chunk in planned]
         selected_worker_environment = str(admission["worker_env"])
         with open(os.path.join(tmp, "summary-admission.json"), "w", encoding="utf-8") as stream:
             json.dump(admission, stream, sort_keys=True)

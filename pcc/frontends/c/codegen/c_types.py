@@ -73,6 +73,7 @@ def get_ir_type(type_str, target_triple=""):
 def get_ir_type_from_names(names, target_triple=""):
     """Project a list of C type specifiers to its physical IR type."""
 
+    has_signed = "signed" in names
     names = [
         name
         for name in names
@@ -91,6 +92,8 @@ def get_ir_type_from_names(names, target_triple=""):
             "static",
         )
     ]
+    if not names and has_signed:
+        names = ["int"]  # C's lone signed specifier denotes signed int.
     # Do not let the compatibility tail map a complex type to its
     # real component (or an unrecognized type to i64).
     if "_Complex" in names:
