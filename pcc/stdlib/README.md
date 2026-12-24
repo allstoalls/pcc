@@ -104,9 +104,9 @@ that bring them back.
 | `_pcc_type_alias` | pcc | `types.GenericAlias` and `typing.Union`, which `list[int]` and `int \| str` make |
 | `abc` | skeleton+ | ABCMeta, abstract decorators, register/cache token |
 | `numbers` | skeleton+ | numeric ABC hierarchy and registration surface |
-| `enum` | finite port | The whole public API of CPython 3.15.3's `Lib/enum.py`, written anew over the compiler's reading of the class body. A module that uses `enum` only for literal `Enum` and `IntEnum` classes has them expanded in place (`intenum_classes`) and does not compile this module in. No `__signature__` for `inspect`. `EnumType(name, bases, namespace)` also takes a plain dict, which CPython refuses |
+| `enum` | finite port | The whole public API of CPython 3.15.3's `Lib/enum.py`, written anew over the compiler's reading of the class body. A module that uses `enum` only for literal `Enum` and `IntEnum` classes has them expanded in place (`intenum_classes`) and does not compile this module in. `__signature__` needs a program that links `inspect`. `EnumType(name, bases, namespace)` also takes a plain dict, which CPython refuses |
 | Literal `IntEnum` subclasses | finite port | Direct module definitions with integer literals preserve member methods, aliases and value lookup. Custom construction and decorated classes are outside this lowering. |
-| `inspect` | skeleton | signature, predicates including isbuiltin, dynamic getmro, getmembers/getdoc/unwrap |
+| `inspect` | CPython's file, changed | `Lib/inspect.py` of 3.15.3; its header lists the changes. `getclosurevars()` raises `NotImplementedError`. A frame's `f_lasti` is -1, so `positions` has the line alone. `tokenize` is linked for a program that names `getsource`, `getsourcelines`, `getblock` or `BlockFinder`. The signature of a compiled dataclass has no annotations |
 | `weakref`, `_weakrefset` | CPython's file | see `unchanged_modules.README.md`; a call `weakref.ref(x)` goes to the runtime directly |
 | `_weakref` | port | `ref` is the runtime's class; `proxy` and the two proxy types are Python classes |
 | `_collections_abc` | names | the ABCs that `collections.abc` defines |

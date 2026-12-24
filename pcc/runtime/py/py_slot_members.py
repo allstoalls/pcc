@@ -447,7 +447,7 @@ def _attribute_names(cls, kind: int):
     if strcmp(name, cstr("code")) == 0:
         return cstr("co_freevars co_varnames ") if getset != 0 else cstr("co_argcount co_filename co_firstlineno co_flags co_kwonlyargcount co_name co_posonlyargcount co_qualname ")
     if strcmp(name, cstr("frame")) == 0:
-        return cstr("f_back f_code f_globals f_lineno f_locals ") if getset != 0 else null()
+        return cstr("f_back f_code f_globals f_lasti f_lineno f_locals ") if getset != 0 else null()
     if strcmp(name, cstr("traceback")) == 0:
         return cstr("tb_next tb_lineno ") if getset != 0 else cstr("tb_frame tb_lasti ")
     if strcmp(name, cstr("module")) == 0:

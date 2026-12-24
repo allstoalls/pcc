@@ -5672,15 +5672,23 @@ def _unbound_type_name(tag: int):
         return cstr("staticmethod")
     if tag == PY_TYPE_CLASSMETHOD:
         return cstr("classmethod")
+    if tag == -7:
+        return cstr("wrapper_descriptor")
+    if tag == -9:
+        return cstr("method_descriptor")
     return cstr("bytes")
 
 
 def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
     """CPython's method-descriptor TypeErrors: no receiver, or a receiver of
     another type ("descriptor 'intersection' for 'set' objects doesn't apply
-    to a 'list' object")."""
+    to a 'list' object"). A descriptor type's ``__get__``, ``__set__`` and
+    ``__delete__`` are slot wrappers, whose texts differ."""
     type_name = _unbound_type_name(tag)
     method_name = _bound_method_name(operation)
+    slot: int = 0
+    if operation == _BOUND_METHOD_FUNCTION_GET or operation == _PROPERTY_SET or operation == _PROPERTY_DELETE:
+        slot = 1
     other = cstr("")
     if ptr_is_null(receiver) == 0:
         other = _obj_type_name_cstr(receiver)
@@ -5689,7 +5697,18 @@ def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
         py_raise_owned(py_exc_new(3, cstr("unbound method called with a wrong receiver")))
         return
     pos: int = 0
-    if ptr_is_null(receiver) != 0:
+    if slot != 0:
+        pos = _cstr_append(buf, pos, cstr("descriptor '"))
+        pos = _cstr_append(buf, pos, method_name)
+        pos = _cstr_append(buf, pos, cstr("' of '") if ptr_is_null(receiver) != 0 else cstr("' requires a '"))
+        pos = _cstr_append(buf, pos, type_name)
+        if ptr_is_null(receiver) != 0:
+            pos = _cstr_append(buf, pos, cstr("' object needs an argument"))
+        else:
+            pos = _cstr_append(buf, pos, cstr("' object but received a '"))
+            pos = _cstr_append(buf, pos, other)
+            pos = _cstr_append(buf, pos, cstr("'"))
+    elif ptr_is_null(receiver) != 0:
         pos = _cstr_append(buf, pos, cstr("unbound method "))
         pos = _cstr_append(buf, pos, type_name)
         pos = _cstr_append(buf, pos, cstr("."))
@@ -5727,8 +5746,8 @@ def _py_unbound_method_entry(captures, args):
         receiver_tag = load_i32(receiver, 8)  # the header type tag
         if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
             receiver_tag = -6  # frozenset's descriptors take only frozensets
-        elif receiver_tag == PY_TYPE_FUNC and py_func_kind(receiver) == 2:
-            receiver_tag = -5
+        elif receiver_tag == PY_TYPE_FUNC:
+            receiver_tag = _func_type_tag(receiver)
     if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == -6):
         # A subclass instance: act on the container it holds, past an override.
         held = py_container_subclass_storage(receiver, tag)
@@ -5796,8 +5815,8 @@ def _builtin_type_unbound_method(cls, name):
             or builtin_tag == -7 or builtin_tag == -8 or builtin_tag == -9)
             and strcmp(name, cstr("__call__")) == 0):
         return py_function_call_member()
-    if (builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == PY_TYPE_PROPERTY
-            or builtin_tag == PY_TYPE_STATICMETHOD or builtin_tag == PY_TYPE_CLASSMETHOD):
+    if (builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -7 or builtin_tag == -9
+            or builtin_tag == PY_TYPE_PROPERTY or builtin_tag == PY_TYPE_STATICMETHOD or builtin_tag == PY_TYPE_CLASSMETHOD):
         operation = _descriptor_type_operation(builtin_tag, name)
     elif builtin_tag == PY_TYPE_LIST or builtin_tag == PY_TYPE_SET:
         # bytes and bytearray, too, keep every method in their namespaces.
@@ -6548,7 +6567,10 @@ def _py_obj_getattr_impl(o, name, fallback):
             py_decref(key)
             if ptr_is_null(value) == 0:
                 return value
-        if strcmp(name, cstr("__get__")) == 0 and py_func_kind(o) != 1:
+        if strcmp(name, cstr("__get__")) == 0:
+            func_tag: int = _func_type_tag(o)
+            if func_tag == -4 or func_tag == -8:
+                return _getattr_missing(o, name, fallback)
             return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
         if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2 and _names_contain(
             cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ "),

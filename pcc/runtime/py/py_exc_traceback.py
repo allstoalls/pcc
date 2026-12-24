@@ -1688,6 +1688,10 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
     store_ptr(value, 0, py_int_from_i64(line))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lineno")) != 0:
         return -1
+    # Compiled code has no bytecode for it to index.
+    store_ptr(value, 0, py_int_from_i64(-1))
+    if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
+        return -1
     namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
     if ptr_is_null(namespace):
         return _tb_error(cstr("frame module namespace unavailable"))

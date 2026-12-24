@@ -410,9 +410,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # Worker command construction needs those values in the native closure.
     # ``weakref``: builtin dispatch owns the call ``weakref.ref(...)``; every
     # value of the module, ``ref`` included, is CPython's own weakref.py's.
-    # ``inspect``: builtin dispatch folds signature, getsource, getmro and
-    # the is* predicates where the target is known at compile time; module
-    # lookup, source files and currentframe are the provider's. PLY's lex
+    # ``inspect``: every function is the provider's. PLY's lex
     # and yacc validators call getmodule, getsourcefile and getsourcelines,
     # and value_model walks currentframe(), so each of those functions was
     # a fail-closed no-libpython stub.

@@ -278,7 +278,8 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
               "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
               "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings", "types_module",
-              "definition_objects", "annotationlib_module", "typing_hints_module", "warnings_module"):
+              "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
+              "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("faulthandler_module", "file_control", "mmap_module", "signal_module", "system_log", "terminal_control", "posix_subprocess"):
