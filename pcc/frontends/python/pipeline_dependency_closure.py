@@ -276,19 +276,22 @@ def _top_level_import_targets(
                 and _is_foreign_extern_import(src, importer_src)):
             seen.add(module_name)
             return
-        # A stdlib port uses the compiler's declarations and owned runtime
-        # components even when an enclosing checkout makes the compiler
-        # package visible. The package itself is not part of the program: its
-        # initializer would run in the middle of ``sys``. Match recursive
-        # stdlib discovery, which admits the rest, without changing local
-        # shadow packages.
+        # A library module uses extern declarations and owned components even
+        # when an enclosing checkout makes the compiler package visible.
+        # ``from pcc.stdlib import _structseq`` names a component, never the
+        # package around it, whose initializer would run the compiler's own.
+        # Match recursive stdlib discovery without changing local shadow packages.
         if importer_src is not None and module_name.startswith("pcc."):
-            package_dir = _owned_library_package_dir(importer_src)
-            if package_dir is not None:
-                owned = _resolve_module_src(package_dir, module_name[4:])
+            is_component = _is_pcc_owned_component_module(module_name)
+            library_root = _pcc_dir_of_library_importer(importer_src, is_component)
+            if library_root is not None:
+                owned = _resolve_module_src(library_root, module_name[4:])
                 if owned is not None and os.path.realpath(owned) == os.path.realpath(src):
                     seen.add(module_name)
-                    if _is_pcc_owned_component_module(module_name):
+                    if is_component:
+                        parent_name = module_name.rpartition(".")[0]
+                        if _is_pcc_owned_component_module(parent_name):
+                            add_candidate(parent_name)
                         targets.append((src, module_name))
                     return
         # Importing a leaf executes its regular parent packages too. Their
@@ -1344,17 +1347,24 @@ def _is_pcc_owned_component_module(mod_name: str) -> bool:
     return mod_name in _pipeline_import_policy.PCC_OWNED_PARSER_MODULES
 
 
-def _owned_library_package_dir(src_path: str) -> Optional[str]:
-    """The compiler's package directory, for a file that programs get from it:
-    a stdlib module, or a module of the parser that eval and exec use."""
-    stdlib_root = _native_stdlib_root_for_path(src_path)
+def _pcc_dir_of_library_importer(importer_src: str, imports_component: bool) -> Optional[str]:
+    """The ``pcc`` directory whose library ``importer_src`` belongs to: that of
+    a stdlib port, and for the import of an owned component also that of
+    another one. None for a program's own source."""
+    stdlib_root = _native_stdlib_root_for_path(importer_src)
     if stdlib_root is not None:
         return str(os.path.dirname(stdlib_root))
-    for name in _pipeline_import_policy.PCC_OWNED_PARSER_MODULES:
-        if os.path.basename(src_path) == name.rsplit(".", 1)[1] + ".py":
-            owned = _locate_pcc_owned_component_source(name)
-            if owned is not None and os.path.realpath(owned) == os.path.realpath(src_path):
-                return str(_PCC_DIR)
+    if not imports_component:
+        return None
+    normalized = str(os.path.abspath(importer_src))
+    for pcc_package_dir in _pcc_package_dir_candidates():
+        prefix = str(os.path.abspath(pcc_package_dir)) + os.sep
+        if normalized.startswith(prefix) and normalized.endswith(".py"):
+            parts = normalized[len(prefix):-3].split(os.sep)
+            if parts[-1] == "__init__":
+                parts.pop()
+            if _is_pcc_owned_component_module("pcc." + ".".join(parts)):
+                return pcc_package_dir
     return None
 
 
@@ -2702,6 +2712,9 @@ def _expand_recursive_stdlib(
             if (lazy_name == "sys" and lazy_name not in seen and lazy_name not in import_names
                     and not _pipeline_import_scan.sys_import_needs_module(source)):
                 continue
+            if _is_pcc_owned_component_module(lazy_name) and _is_pcc_owned_component_module(cur_mod):
+                import_names.append(lazy_name)  # the parser's own except*
+                continue
             lazy_provider = _locate_native_stdlib_module_source(lazy_name)
             if (
                 lazy_provider is not None
@@ -2733,6 +2746,8 @@ def _expand_recursive_stdlib(
                 or (
                     top in _COMPILE_TIME_ONLY_IMPORT_MODULES
                     and import_name not in _RUNTIME_IMPORTED_DIRECTIVE_MODULES
+                    and (top in _UNLINKED_COMPILE_TIME_PROVIDERS
+                         or _native_stdlib_root_for_path(cur_src) is None)
                 )
                 or (
                     top in _NATIVE_BUILTIN_IMPORTS

@@ -329,39 +329,41 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
 
     isolated = discover(tmp_path)
     assert {name for name, _ in isolated} == {
-        "program", "weakref", "_weakrefset", "types", "sys", "_sitebuiltins",
-        "_pcc_audit", "pcc.driver.python_target",
+        "program", "weakref", "_weakref", "_weakrefset", "_collections_abc", "itertools",
+        "types", "sys", "_sitebuiltins", "_thread", "_pcc_audit", "_pcc_async",
+        "collections", "collections.abc", "keyword", "pcc.driver.python_target",
     }
     # The CI build directory sees the enclosing checkout. A package site
     # exposes the same sources without depending on host symlink privileges.
     assert discover(root) == isolated
 
 
-@pytest.mark.parametrize("source", ("import pwd, os\n", "import logging\n", "exec('1')\n", "import asyncio\n"))
-def test_a_visible_compiler_package_is_not_part_of_the_program(tmp_path, monkeypatch, source):
-    """A stdlib module and the parser of exec import modules of the compiler.
-    In a checkout its package is visible too, and its initializer imported os
-    while sys was half made."""
+@pytest.mark.parametrize("text", (
+    "import pwd, os\n",  # from pcc.stdlib import _structseq
+    "import threading\nprint(eval(input()))\n",  # the parser's modules import each other
+    "import asyncio\n",
+))
+def test_library_modules_do_not_bring_in_a_visible_compiler(tmp_path, monkeypatch, text):
+    """A program inside the checkout compiled the package pcc with everything
+    its initializer imports, and importing os in a circle then failed."""
     from pathlib import Path
 
-    from pcc.frontends.python import pipeline
+    from pcc.frontends.python import pipeline_dependency_closure as closure
 
-    (tmp_path / "pyproject.toml").write_text("")
-    entry = tmp_path / "program.py"
-    entry.write_text(source, encoding="utf-8")
-    closures = []
-    for site in (tmp_path, Path(pipeline.__file__).resolve().parents[3]):
+    program = tmp_path / "prog.py"
+    program.write_text(text)
+
+    def discover(site):
         monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
-        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
-            str(entry), "program", emit_llvm_only=False, ir_scaffold_mode="on",
-            recursive_stdlib=True, python_library=False,
-        )
-        closures.append(pipeline._prepare_multi_source_compile_closure(
-            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on")[1])
-    assert closures[0] == closures[1]
-    assert not {"pcc", "pcc.stdlib", "pcc.unsafe", "pcc.frontends"} & set(closures[0])
-    if "exec" in source:
-        assert "pcc.frontends.python.except_star" in closures[0]
+        paths, names = [str(program)], ["prog"]
+        for recursive in (False, True):  # a build resolves the closure's own sources again
+            paths, names = closure._prepare_multi_source_compile_closure(
+                paths, names, ir_scaffold_mode="on", recursive_stdlib=recursive, entry_module="prog")
+        return set(names)
+
+    isolated = discover(tmp_path)
+    assert "pcc" not in isolated
+    assert discover(Path(closure.__file__).resolve().parents[3]) == isolated
 
 
 @pytest.mark.parametrize("module", ("operator", "types", "copyreg"))

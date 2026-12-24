@@ -79,8 +79,9 @@ class FileRuntime(Runtime):
             'open_file_flags':self.open_file_flags,
             'isatty':lambda fd:int(os.isatty(fd)),
             'py_obj_special_call_slots':self.special_call,
-            'py_obj_special_state':self.special_state,
-            'py_type_builtin':lambda value:Obj('class',self.type_name(value)),
+            'py_obj_special_state':lambda obj,name:int(
+                self.raw(name).decode() in getattr(getattr(obj,'cls',None),'attrs',{})),
+            'py_type_builtin':lambda obj:Obj('class',{'str':str,'float':float,'none':type(None)}.get(obj.kind,object)),
         })
         self.load(ROOT/'pcc/runtime/py/freestanding_stdio.py')
         self.load(ROOT/'pcc/runtime/py/py_file.py')
@@ -106,7 +107,7 @@ class FileRuntime(Runtime):
         self.ns.update({
             'untag_int':lambda value:value,
             'pcc_capi_is_cext_type_tag':lambda tag:0,
-            'py_number_payload':lambda value:None,  # no int subclasses here
+            'py_number_payload':lambda obj:None,  # no instance here holds a number
             'pcc_gc_note_slot_write_barrier':lambda *args:None,
             'py_runtime_error_if_unset':self.error_if_unset,
             # The index protocol's TypeErrors name the operand types
@@ -119,8 +120,8 @@ class FileRuntime(Runtime):
         self.load_selected(ROOT/'pcc/runtime/py/py_int_convert.py',
             {'_set_overflow','_load_u32','py_int_to_i64'})
         self.load_selected(ROOT/'pcc/runtime/py/py_protocol_runtime.py',
-            {'_index_slot_error','_index_slot_open','_index_slot_copy','_index_slot_adopt',
-             '_index_slot_close','_int_subclass_value','_index_slot_dispatch','_index_slot_checked',
+            {'_int_subclass_value','_index_slot_error','_index_slot_open','_index_slot_copy','_index_slot_adopt',
+             '_index_slot_close','_index_slot_dispatch','_index_slot_checked',
              'py_index_i64_checked_slots'}, ('_INDEX_',))
 
     def type_name(self, value):
@@ -168,10 +169,6 @@ class FileRuntime(Runtime):
 
     def instance(self,cls):
         obj=Obj('instance');obj.cls=cls;return obj
-
-    def special_state(self,receiver,name):
-        cls=getattr(receiver,'cls',None)
-        return int(cls is not None and self.raw(name).decode() in cls.attrs)
 
     def special_call(self,receiver_slot,name,args_slot,kwargs_slot,result_slot,handled):
         receiver=self.read(receiver_slot,0);cls=getattr(receiver,'cls',None)

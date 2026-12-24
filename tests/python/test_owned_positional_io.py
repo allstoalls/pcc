@@ -1,7 +1,7 @@
 """Actual positional provider bodies over the existing bounded file ABI model.
 
-Host syscall oracles and an immutable-buffer model isolate protocol ordering,
-errors, descriptor lifetime and rooted syscall payloads. Emitted execution is
+Host syscall oracles and a buffer-export model isolate protocol ordering,
+errors, descriptor lifetime and the memory a syscall reads. Emitted execution is
 separately required; these models are not native or moving-GC qualification.
 """
 import os
@@ -18,14 +18,14 @@ class PositionalRuntime(FileRuntime):
     def __init__(self):
         super().__init__()
         self.calls = []
-        self.views = []
+        self.buffers = []
         self.interrupts = 0
         self.short = None
         self.safepoints = 0
         self.ns.update(pcc_platform_pwrite=self.pwrite,
                        pcc_platform_ftruncate=self.ftruncate,
-                       PyObject_GetBuffer=self.export,
-                       PyBuffer_Release=self.release,
+                       PyObject_GetBuffer=self.get_buffer,
+                       PyBuffer_Release=self.release_buffer,
                        pcc_thread_safepoint=self.safepoint)
 
     def read(self, value, offset):
@@ -34,29 +34,35 @@ class PositionalRuntime(FileRuntime):
             if value.kind == 'memoryview': return abi.PY_TYPE_MEMORYVIEW
         return super().read(value, offset)
 
-    def export(self, value, view, flags):
+    def get_buffer(self, value, view, flags):
         assert self.frames and flags == 0
-        if value.kind not in ('bytes', 'bytearray', 'memoryview'):
-            self.error = Obj('exception', (3, 'a bytes-like object is required'))
+        owner = value
+        while isinstance(owner, Obj) and owner.kind == 'memoryview':
+            owner = owner.value
+        if not isinstance(owner, Obj) or owner.kind not in ('bytes', 'bytearray'):
+            self.error = Obj('exception', (3, "a bytes-like object is required"))
             return -1
-        data = value.value.value if value.kind == 'memoryview' else value.value
-        memory = self.alloc(len(data))
-        memory.memory.data[:] = data
+        memory = self.alloc(len(owner.value))
+        # A bytearray's export is its own memory; a write to it shows.
+        memory.memory.data = owner.value if owner.kind == 'bytearray' else bytearray(owner.value)
         self.write(view, 0, memory)
-        self.write(view, 16, len(data))
-        self.views.append(value)
+        self.write(view, 16, len(owner.value))
+        owner.pins += 1
+        self.buffers.append((view, owner))
         return 0
 
-    def release(self, view):
-        self.views.pop()
-        self.free(self.read(view, 0))
+    def release_buffer(self, view):
+        held, owner = self.buffers.pop()
+        assert held is view
+        owner.pins -= 1
 
     def safepoint(self):
         self.safepoints += 1
-        assert self.frames
+        assert self.frames and all(owner.pins == 1 for _, owner in self.buffers)
 
     def pwrite(self, fd, payload, length, offset):
-        assert self.frames and self.views
+        assert self.frames
+        assert [owner.pins for _, owner in self.buffers] == [1]
         data = self.raw_count(payload, length)
         self.calls.append(('pwrite', fd, data, offset))
         if self.interrupts:
@@ -89,11 +95,10 @@ class PositionalRuntime(FileRuntime):
             None, Obj('tuple', [self.box(arg) for arg in args]))
 
     def clean(self):
-        assert not self.frames and not self.leases
-        assert not self.views
+        assert not self.frames and not self.leases and not self.buffers
 
 
-def test_positional_provider_exact_bytes_cursor_and_snapshot_lifetime(tmp_path):
+def test_positional_provider_exact_bytes_and_cursor(tmp_path):
     runtime = PositionalRuntime()
     argument = runtime.box(b'XYZ')
     path = tmp_path / 'owned'
@@ -150,7 +155,7 @@ def test_positional_provider_invalid_buffer_precedes_offset_callback():
     runtime.clean()
 
 
-def test_positional_provider_index_order_snapshot_and_original_callback_error(tmp_path):
+def test_positional_provider_index_order_and_original_callback_error(tmp_path):
     runtime = PositionalRuntime()
     events = []
     data = b'abc'
@@ -258,17 +263,37 @@ def test_fcntl_repeats_an_interrupted_call_and_raises_its_errno():
     assert error.value.errno == 9 and attempts == [12345, 12345]
 
 
-@pytest.mark.parametrize('kind', ['bytearray', 'memoryview'])
-def test_a_mutable_buffer_stays_exported_during_the_offset_callback(kind, tmp_path):
+@pytest.mark.parametrize('view', [False, True])
+def test_mutable_buffer_stays_exported_while_the_offset_is_read(tmp_path, view):
+    """The offset's __index__ runs after the buffer is taken: it may change the
+    bytes that are written, and may not resize the bytearray."""
     runtime = PositionalRuntime()
-    value = Obj('bytearray', bytearray(b'abc'))
-    if kind == 'memoryview': value = Obj('memoryview', value)
-    offset = runtime.index_object(1, callback=lambda: events.append(list(runtime.views)))
-    events = []
+    data = Obj('bytearray', bytearray(b'abc'))
+    held = []
+
+    def callback():
+        held.append(data.pins)
+        data.value[0] = ord('X')
+
     with (tmp_path / 'mutable').open('w+b', buffering=0) as stream:
+        offset = runtime.index_object(1, callback=callback)
+        value = Obj('memoryview', data) if view else data
         assert runtime.invoke('pwrite', stream.fileno(), value, offset) == 3
-        assert stream.read() == b'\0abc'
-    assert events == [[value]]
+        stream.seek(0)
+        assert stream.read() == b'\0Xbc'
+
+        class Offset:
+            def __index__(self):
+                expected[0] = ord('X')
+                with pytest.raises(BufferError):
+                    expected.append(1)
+                return 1
+
+        expected = bytearray(b'abc')
+        assert os.pwrite(stream.fileno(), memoryview(expected) if view else expected, Offset()) == 3
+        stream.seek(0)
+        assert stream.read() == b'\0Xbc'
+    assert held == [1] and data.pins == 0 and runtime.error is None
     runtime.clean()
 
 

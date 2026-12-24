@@ -26,9 +26,10 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     ("replaced_definitions", "replaced_provider"),
     ("assigned_variables", "assigned_settings"),
     ("rebound_modules", "rebound_module_provider"),
+    ("platform_star_imports", "platform_star_provider platform_star_parts platform_star_windows"),
 ])
 def test_program_matches_cpython(program, provider, tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
-    for module in (program, provider):
+    for module in (program, *provider.split()):
         shutil.copy(PROGRAMS / (module + ".py"), tmp_path)
     source = tmp_path / (program + ".py")
     expected = subprocess.run([sys.executable, "-B", str(source)], capture_output=True, text=True, timeout=60)
