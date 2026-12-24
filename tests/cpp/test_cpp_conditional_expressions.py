@@ -170,11 +170,11 @@ INVALID = (
      'struct S{int x;};void f(){&S::x++;}', 'cpp.nonstatic-member-without-object'),
     ('qualified-member-address-keeps-private-access',
      'class S{int x;};void f(){&S::x;}', 'cpp.member-access'),
+    ('class-without-conversion', 'struct S{};void f(bool c,S*p){c?*p:42;}', 'cpp.invalid-operands'),
 )
 # These inputs are valid C++17. Rejection documents an ownership gap, never
 # language invalidity; their reference lane must accept the exact originals.
 DEFERRED = (
-    ('class-without-conversion', 'struct S{};void f(bool c,S*p){c?*p:42;}', 'cpp.invalid-operands'),
     ('member-pointers', 'struct S{int a;int b;};void f(bool c){c?&S::a:&S::b;}', 'cpp.unsupported.member-pointers'),
     ('qualified-data-member-pointer',
      'struct S{int x;};void f(){&S::x;}', 'cpp.unsupported.member-pointers'),

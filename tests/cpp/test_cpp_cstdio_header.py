@@ -92,9 +92,11 @@ def test_preserved_va_list_storage_original_is_real_trivial_record_array():
     assert compile_host_cpp(units)==compile_host_cpp(units)
 
 
-def test_nontrivial_record_arrays_still_require_lifetime_ownership():
-    with pytest.raises(CppDiagnostic, match='class-array'):
-        parse('struct Nontrivial{~Nontrivial();};int f(){Nontrivial args[1];return 0;}')
+def test_a_record_array_runs_its_destructor():
+    from tests.cpp.owned_execution import compile_host_cpp
+    source = 'int ended;struct Nontrivial{~Nontrivial(){++ended;}};int cpp_test_entry(){Nontrivial args[1];return 0;}'
+    artifact = compile_host_cpp((('record-array.cpp', source),))
+    assert b'_ZN10NontrivialD1Ev' in artifact.objects[0]
 
 
 @pytest.mark.integration
