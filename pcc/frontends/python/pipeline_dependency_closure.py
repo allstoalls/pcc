@@ -1783,6 +1783,10 @@ def _source_absolute_imports_for_discovery_with_field_state(
             and _pipeline_import_scan._formatted_source_needs_evaluator(source)):
         seen.add("_pcc_eval")
         out.append("_pcc_eval")
+    if (include_function_bodies and "_templatelib" not in seen
+            and _pipeline_import_scan._source_uses_template_strings(source)):
+        seen.add("_templatelib")
+        out.append("_templatelib")
     # object.__reduce_ex__() and object.__reduce__() are functions of this
     # provider; a call through super() or of an instance may reach them.
     if (include_function_bodies and "_pcc_reduce" not in seen

@@ -9,6 +9,8 @@ PREFIX = "_pcc_type_param_"
 GENERIC = "_pcc_typing_generic"
 PARAMETER = "_pcc_typing_parameter"
 ALIAS = "_pcc_typing_alias"
+TEMPLATE = "_pcc_template"
+INTERPOLATION = "_pcc_interpolation"
 
 # The global that holds the run-time object of typing's name
 # (typing_values.py).
