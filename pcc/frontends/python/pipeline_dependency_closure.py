@@ -8,6 +8,7 @@ import sys
 import zlib
 from typing import Optional
 
+from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_codec_links as _pipeline_codec_links
 from pcc.frontends.python import pipeline_os_links as _pipeline_os_links
@@ -15,6 +16,7 @@ from pcc.frontends.python import pipeline_import_policy as _pipeline_import_poli
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_packages as _pipeline_packages
+from pcc.frontends.python import source_answers as _source_answers
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
@@ -1438,6 +1440,10 @@ def _locate_native_stdlib_module_source(mod_name: str) -> Optional[str]:
     that the target platform does not have is not there."""
     if not provider_exists(mod_name):
         return None
+    return _module_lookup.look("provider", mod_name, _find_native_stdlib_module_source)
+
+
+def _find_native_stdlib_module_source(mod_name: str) -> Optional[str]:
     rel = mod_name.replace(".", os.sep)
     for pcc_package_dir in _pcc_package_dir_candidates():
         for dirname in ("stdlib",):
@@ -1503,6 +1509,10 @@ def _locate_stdlib_module_source(mod_name: str) -> Optional[str]:
 
 
 def _native_stdlib_root_for_path(path: str) -> Optional[str]:
+    return _module_lookup.look("provider root", path, _find_native_stdlib_root_for_path)
+
+
+def _find_native_stdlib_root_for_path(path: str) -> Optional[str]:
     normalized = os.path.abspath(path)
     candidates = _pcc_package_dir_candidates()
     for pcc_package_dir in candidates:
@@ -1782,6 +1792,13 @@ def _source_absolute_imports_for_discovery_with_field_state(
     Class bodies remain part of module initialization.  Function bodies are
     included only for the narrower pcc-owned-provider decision.
     """
+    return list(_source_answers.answer(
+        "modules imported in any scope" if include_function_bodies else "modules imported", source,
+        lambda: _find_absolute_imports(source, include_function_bodies, field_state),
+    ))
+
+
+def _find_absolute_imports(source: str, include_function_bodies: bool, field_state) -> list[str]:
     ordinary_source = type(source) is str
     source = _without_inactive_runtime_imports(source)
     masked_source = _source_import_discovery_text(source)

@@ -89,6 +89,10 @@ stands for a module of the program exactly where it did before. A module with
 star imports also needs the sources they read to be the same. One whose
 definitions another module assigns has results of its own for those names.
 
+One file there holds what the texts of all sources say about their imports,
+at most 4096 answers for each compiler and its settings. The passes that find
+a program's modules scan and parse only the sources that are not in it.
+
 | Limit | Value |
 |---|---:|
 | Objects, and sets of exports, kept for one module and settings | 8 |

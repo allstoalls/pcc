@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python import source_answers as _source_answers
 from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_parse import reads_annotations
@@ -185,7 +186,10 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     if kept is None:
         if len(_IMPORT_SPECS) >= _SCANS_KEPT:
             _IMPORT_SPECS.clear()
-        kept = _scan_import_specs(source, top_level_only)
+        kept = _source_answers.answer(
+            "imports" if top_level_only else "imports in any scope", source,
+            lambda: _scan_import_specs(source, top_level_only),
+        )
         _IMPORT_SPECS[key] = kept
     return list(kept)
 
@@ -600,6 +604,16 @@ def _source_uses_vthread_loop(source: str) -> bool:
 _EVALUATOR_BUILTINS = ("compile", "eval", "exec")
 
 
+def _lifts_without_enum(source: str) -> bool:
+    from pcc.frontends.python.enum_class_bodies import imports_enum
+    from pcc.frontends.python.py_lift import parse_and_lift
+    try:
+        return not imports_enum(parse_and_lift(source, "<enum-import-scan>", "<scan>").body)
+    except Exception:
+        # Compiling the source reports why it does not lift.
+        return False
+
+
 def _source_expands_every_enum(source: str) -> bool:
     """Whether ``source`` imports ``enum`` only for enums of literals.
 
@@ -620,14 +634,7 @@ def _source_expands_every_enum(source: str) -> bool:
     known = _ENUM_EXPANSION_CACHE.get(source)
     if known is not None:
         return known
-    from pcc.frontends.python.enum_class_bodies import imports_enum
-    from pcc.frontends.python.py_lift import parse_and_lift
-    known = False
-    try:
-        known = not imports_enum(parse_and_lift(source, "<enum-import-scan>", "<scan>").body)
-    except Exception:
-        # Compiling the source reports why it does not lift.
-        pass
+    known = _source_answers.answer("enums expand", source, lambda: _lifts_without_enum(source))
     if len(_ENUM_EXPANSION_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _ENUM_EXPANSION_CACHE.clear()
     _ENUM_EXPANSION_CACHE[source] = known
@@ -1070,7 +1077,10 @@ def _iter_source_import_from_specs(
     if kept is None:
         if len(_IMPORT_FROM_SPECS) >= _SCANS_KEPT:
             _IMPORT_FROM_SPECS.clear()
-        kept = _scan_import_from_specs(source, top_level_only)
+        kept = _source_answers.answer(
+            "names imported" if top_level_only else "names imported in any scope", source,
+            lambda: _scan_import_from_specs(source, top_level_only),
+        )
         _IMPORT_FROM_SPECS[key] = kept
     return [(module_spec, list(names)) for module_spec, names in kept]
 
@@ -1544,11 +1554,21 @@ def _source_import_discovery_text(source: str) -> str:
     return masked
 
 
+def _changed_without_type_checking(source: str):
+    """What ``_without_type_checking_imports`` returns, or None for ``source``."""
+    masked = _without_type_checking_imports_uncached(source)
+    return None if masked == source else masked
+
+
 def _without_type_checking_imports(source: str) -> str:
     cached = _WITHOUT_TYPE_CHECKING_CACHE.get(source)
     if cached is not None:
         return cached
-    masked = _without_type_checking_imports_uncached(source)
+    masked = _source_answers.answer(
+        "without type checking", source, lambda: _changed_without_type_checking(source),
+    )
+    if masked is None:
+        masked = source
     if len(_WITHOUT_TYPE_CHECKING_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _WITHOUT_TYPE_CHECKING_CACHE.clear()
     _WITHOUT_TYPE_CHECKING_CACHE[source] = masked

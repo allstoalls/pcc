@@ -41,6 +41,8 @@ from pcc.frontends.python.codegen.class_override_index import own_class_descenda
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.port_abi_exports import PORT_ABI_NATIVE_EXPORTS
 from pcc.driver import paths as _pipeline_paths
+from pcc.frontends.python import module_lookup as _module_lookup
+from pcc.frontends.python import source_answers as _source_answers
 from pcc.frontends.python import pipeline_profile as _pipeline_profile
 from pcc.frontends.python import pipeline_modes as _pipeline_modes
 from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
@@ -2687,6 +2689,27 @@ def _lower_gpu_kernels_for_multi_module(
     return srcs, mods, tuple(object_inputs) + (str(metal_device_obj),)
 
 
+def _begin_discovery(ir_scaffold_mode: Optional[str]) -> bool:
+    """Keep what the passes that find a program's modules learn from the file
+    system and from each source, until ``_end_discovery``."""
+    if not _module_lookup.hold():
+        return False
+    try:
+        worker = _python_frontend_worker_command_prefix()
+        _source_answers.open_answers(
+            _resolve_ir_scaffold_mode(ir_scaffold_mode), worker[0] if worker else "",
+        )
+    except BaseException:
+        _module_lookup.release()
+        raise
+    return True
+
+
+def _end_discovery() -> None:
+    _module_lookup.release()
+    _source_answers.close_answers()
+
+
 def compile_python(
     src_path: str,
     out_path: str,
@@ -2753,7 +2776,9 @@ def compile_python(
         gpu_backend=gpu_backend,
     )
     provider_platform = select_provider_platform(target_triple)
+    discovers = False
     try:
+        discovers = _begin_discovery(ir_scaffold_mode)
         _compile_python_routed(
             src_path,
             out_path,
@@ -2772,6 +2797,8 @@ def compile_python(
             profile=profile,
         )
     finally:
+        if discovers:
+            _end_discovery()
         restore_provider_platform(provider_platform)
         _restore_direct_indexed_route(route)
 
@@ -2870,6 +2897,7 @@ def _compile_python_routed(
             object_inputs=object_inputs,
             profile=profile,
         )
+        _module_lookup.forget()
     direct_indexed_assembly = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
     ).strip().lower() in ("1", "true", "yes", "on")
@@ -4028,7 +4056,9 @@ def compile_python_multi(
         gpu_backend=None,
     )
     provider_platform = select_provider_platform(target_triple)
+    discovers = False
     try:
+        discovers = _begin_discovery(ir_scaffold_mode)
         _compile_python_multi_routed(
             src_paths,
             out_path,
@@ -4046,6 +4076,8 @@ def compile_python_multi(
             profile=profile,
         )
     finally:
+        if discovers:
+            _end_discovery()
         restore_provider_platform(provider_platform)
         _restore_direct_indexed_route(route)
 
@@ -4139,6 +4171,7 @@ def _compile_python_multi_routed(
     t = _profile_begin(profile)
     sibling_inits = _order_module_inits(src_paths, module_names, entry_module)
     _profile_end(profile, "order_module_inits", t)
+    _end_discovery()
     _coordinator_memory_phase("init-order-returned")
     _release_selfhost_coordinator_lexical_caches(
         src_paths, module_names, entry_module,
