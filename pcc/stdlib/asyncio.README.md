@@ -22,8 +22,13 @@ unchanged. Differences in the others:
   is no DNS client.
 - TLS needs a provider library (see `ssl.py`), which works on the connected
   socket itself. `sslproto.TLSTransport` does what `SSLProtocol` and its
-  transport do together, for clients. `sslproto.SSLProtocol` raises
-  `NotImplementedError`: there is no TLS over other transports.
+  transport do together, for clients and servers. `sslproto.SSLProtocol` raises
+  `NotImplementedError`: there is no TLS over other transports. Clients verify
+  the server and its name; a context without these checks is refused. A server
+  has one certificate, answers clients that offer protocols (ALPN) with
+  `http/1.1` or refuses them, and reports a missing provider or an unusable
+  certificate when it starts. `get_extra_info()` knows `sslcontext`, but no
+  `peercert`, `cipher`, `compression` or `ssl_object`.
 - Child processes come from `_process.py`, because `subprocess.py` waits for a
   child in a system call. The loop learns of a child's end from the kernel
   (`EVFILT_PROC` or a pidfd) or, without either, looks every few milliseconds.
@@ -88,4 +93,4 @@ The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).
 
 `tests/python/test_native_asyncio_package.py` runs a program for each part under
-CPython and as a native program.
+CPython and as a native program; `test_native_asyncio_tls.py` does so for TLS.

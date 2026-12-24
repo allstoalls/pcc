@@ -1,9 +1,11 @@
-"""TLS client streams.
+"""TLS streams.
 
 The TLS provider of pcc's ssl module reads and writes the connected socket
 itself. One transport therefore does what CPython's SSLProtocol and its
 application transport do together; see ../asyncio.README.md.
 """
+
+import ssl
 
 from . import constants
 from . import protocols
@@ -41,10 +43,15 @@ class TLSTransport(selector_events._SelectorTransport):
                                      constants.SSL_HANDSHAKE_TIMEOUT)
         self._shutdown_timeout = _timeout('ssl_shutdown_timeout', ssl_shutdown_timeout,
                                           constants.SSL_SHUTDOWN_TIMEOUT)
-        if server_side:
-            raise NotImplementedError('native TLS streams are client streams')
+        if sslcontext is None:
+            if server_side:
+                raise ValueError('Server side SSL needs a valid SSLContext')
+            sslcontext = ssl.create_default_context()
         # First: when it fails, the socket still belongs to the caller.
-        self._session = sslcontext._start_tls(sock.fileno(), server_hostname)
+        if server_side:
+            self._session = sslcontext._accept_tls(sock.fileno())
+        else:
+            self._session = sslcontext._start_tls(sock.fileno(), server_hostname)
         super().__init__(loop, sock, protocol, extra, server, context)
         self._extra['sslcontext'] = sslcontext
         self._call_connection_made = call_connection_made
@@ -52,6 +59,9 @@ class TLSTransport(selector_events._SelectorTransport):
         self._waiter = waiter
         self._handshaking = True
         self._read_pending = False
+        self._eof_reported = False
+        # The peer closed the socket without a word.
+        self._peer_gone = False
         self._late_writes = 0
         # The part of the first buffer that the session has taken.
         self._offset = 0
@@ -103,6 +113,8 @@ class TLSTransport(selector_events._SelectorTransport):
         except (SystemExit, KeyboardInterrupt):
             raise
         except BaseException as exc:
+            if isinstance(exc, ssl.SSLEOFError):
+                exc = ConnectionResetError()
             self._fatal_error(exc, 'SSL handshake failed')
             self._wakeup_waiter(exc)
             return
@@ -155,35 +167,54 @@ class TLSTransport(selector_events._SelectorTransport):
     def _read_ready(self):
         if self._conn_lost or not self.is_reading():
             return
+        chunks = []
+        size = 0
+        ended = False
         try:
-            self._read_want, data = self._session.read(self.max_size)
-        except (SystemExit, KeyboardInterrupt):
-            raise
-        except BaseException as exc:
-            self._fatal_error(exc, 'Fatal error on SSL protocol')
-            return
-        if self._read_want:
-            self._watch()
-            return
-        try:
-            if data:
+            while size < self.max_size:
+                try:
+                    self._read_want, data = self._session.read(self.max_size)
+                except ssl.SSLEOFError:
+                    self._peer_gone = ended = True
+                    break
+                if self._read_want:
+                    break
+                if not data:
+                    ended = True
+                    break
+                chunks.append(data)
+                size += len(data)
+            if chunks:
+                data = chunks[0] if len(chunks) == 1 else b''.join(chunks)
                 if isinstance(self._protocol, protocols.BufferedProtocol):
                     protocols._feed_data_to_buffered_proto(self._protocol, data)
                 else:
                     self._protocol.data_received(data)
-            elif self._protocol.eof_received():
+        except Exception as exc:
+            self._fatal_error(exc, 'Fatal error on SSL protocol')
+            return
+        if ended:
+            self._report_eof()
+            self.close()
+        elif self._conn_lost:
+            return
+        elif self._read_want:
+            self._watch()
+        else:
+            self._read_soon()
+
+    def _report_eof(self):
+        if self._eof_reported or not self._protocol_connected:
+            return
+        self._eof_reported = True
+        try:
+            if self._protocol.eof_received():
                 logger.warning('returning true from eof_received() '
                                'has no effect when using ssl')
         except (SystemExit, KeyboardInterrupt):
             raise
         except BaseException as exc:
-            self._fatal_error(
-                exc, 'Fatal error: application protocol callback failed.')
-            return
-        if data:
-            self._read_soon()
-        else:
-            self.close()
+            self._fatal_error(exc, 'Error calling eof_received()')
 
     def pause_reading(self):
         if self.is_reading():
@@ -265,8 +296,12 @@ class TLSTransport(selector_events._SelectorTransport):
         # Tell the peer, and wait for its answer.
         if self._conn_lost:
             return
+        want = 0
         try:
-            want = self._session.shutdown()
+            if not self._peer_gone:
+                want = self._session.shutdown()
+        except ssl.SSLEOFError:
+            pass
         except OSError as exc:
             self._force_close(exc)
             return
@@ -274,6 +309,7 @@ class TLSTransport(selector_events._SelectorTransport):
             self._write_want = want
             self._watch()
         else:
+            self._report_eof()
             self._force_close(None)
 
     def _shutdown_expired(self):

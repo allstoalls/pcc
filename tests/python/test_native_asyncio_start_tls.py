@@ -145,7 +145,8 @@ def test_tls_handshake_data_and_shutdown(model):
         for _ in range(4):
             await model.sleep(0)
         # The end of the stream closes; the shutdown waits for the peer.
-        assert protocol.events == ["made", b"one", b"two", "eof"]
+        # What has arrived comes in one piece, as with CPython's SSLProtocol.
+        assert protocol.events == ["made", b"onetwo", "eof"]
         assert transport.is_closing() and not session.closed
         loop._readers[fd]._run()
         await model.sleep(0)
@@ -206,8 +207,8 @@ async def main():
         print("certificate rejected")
     except ssl.SSLError:
         print("provider rejected")
-    except TimeoutError:
-        print("timed out")
+    except ConnectionAbortedError as error:
+        print(error)
     except asyncio.CancelledError:
         print("cancelled")
     else:
@@ -223,11 +224,8 @@ async def main():
         await writer.wait_closed()
     except ssl.SSLCertVerificationError:
         print("verification error on close")
-    except TimeoutError:
-        if mode == "shutdown":
-            print("shutdown timed out")
-        else:
-            assert mode == "timeout"
+    except (TimeoutError, ConnectionAbortedError) as error:
+        print("on close", type(error).__name__, error)
 
 asyncio.run(main())
 '''
@@ -303,11 +301,14 @@ def test_native_start_tls_matches_cpython(tmp_path, pcc_runtime_archive):
                         "-out", str(cert)], check=True, timeout=15, capture_output=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(ca, str(ca) + ".key")
-    for mode in ("ok", "name", "trust"):
+    for mode in ("ok", "name", "trust", "shutdown"):
         root = other if mode == "trust" else ca
         reference = _exchange([sys.executable, str(source)], context, root, mode)
         assert _exchange([str(binary)], context, root, mode) == reference
-    for mode, expected in (("shutdown", b"upgraded\nshutdown timed out"),
-                           ("timeout", b"timed out"), ("cancel", b"cancelled"),
-                           ("digest", b"provider rejected")):
-        assert _exchange([str(binary)], context, ca, mode) == (expected + b"\n", b"")
+    # CPython reports the lost connection to wait_closed() since 3.15.3.
+    late = b"SSL handshake is taking longer than 0.1 seconds: aborting the connection\n"
+    for mode, expected in (("timeout", late + b"on close ConnectionAbortedError " + late),
+                           ("cancel", b"cancelled\n"), ("digest", b"provider rejected\n")):
+        if mode != "digest" and sys.version_info >= (3, 15, 3):
+            assert _exchange([sys.executable, str(source)], context, ca, mode) == (expected, b"")
+        assert _exchange([str(binary)], context, ca, mode) == (expected, b"")
