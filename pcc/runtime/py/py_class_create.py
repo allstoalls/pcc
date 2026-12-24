@@ -998,9 +998,8 @@ def py_class_finish_native_bases(cls):
     return result
 
 
-def _refuse_final_base(base) -> int:
-    """-1 with CPython's TypeError when ``base`` is a builtin type without
-    Py_TPFLAGS_BASETYPE."""
+def _is_final(base) -> int:
+    """Whether ``base`` is a builtin type without Py_TPFLAGS_BASETYPE."""
     tag: int = py_builtin_type_class_tag(base)
     if (tag != PY_TYPE_BOOL and tag != PY_TYPE_NONE and tag != PY_TYPE_MEMORYVIEW
             and tag != PY_TYPE_FUNC and tag != PY_TYPE_ELLIPSIS and tag != PY_TYPE_NOTIMPLEMENTED
@@ -1009,6 +1008,58 @@ def _refuse_final_base(base) -> int:
             and ptr_eq(base, global_load_ptr("pcc_slice_cls")) == 0
             and py_iter_adapter_class_kind(base) < 5
             and py_weakref_is_proxy_class(base) == 0):
+        return 0
+    return 1
+
+
+@c_abi_export("py_class_type_flags")
+def py_class_type_flags(cls) -> int:
+    """``cls.__flags__``: the Py_TPFLAGS bits that describe the class itself,
+    not CPython's layout of its instances."""
+    flags: int = 0x1000  # READY
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        flags = flags | 0x100  # IMMUTABLETYPE
+        if _is_final(cls) == 0:
+            flags = flags | 0x400  # BASETYPE
+    else:
+        flags = flags | 0x4600  # HEAPTYPE, BASETYPE, HAVE_GC
+        key = _abc_text(cstr("__abstractmethods__"))
+        names = null()
+        if ptr_is_null(key) == 0:
+            names = py_dict_get(py_class_attrs_dict(cls, 1), key)
+            py_decref(key)
+        if ptr_is_null(names) == 0:
+            if py_obj_truthy(names) != 0:
+                flags = flags | 0x100000  # IS_ABSTRACT
+            py_decref(names)
+    index: int = 0
+    while index < load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET):
+        base = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(base)
+        if tag == PY_TYPE_INT:
+            flags = flags | 0x1000000
+        elif tag == PY_TYPE_LIST:
+            flags = flags | 0x2000000
+        elif tag == PY_TYPE_TUPLE:
+            flags = flags | 0x4000000
+        elif tag == PY_TYPE_BYTES:
+            flags = flags | 0x8000000
+        elif tag == PY_TYPE_STR:
+            flags = flags | 0x10000000
+        elif tag == PY_TYPE_DICT:
+            flags = flags | 0x20000000
+        elif ptr_eq(base, py_exc_builtin_class(0)) != 0:
+            flags = flags | 0x40000000
+        elif ptr_eq(base, global_load_ptr("pcc_type_cls_type")) != 0:
+            flags = flags | 0x80000000
+        index = index + 1
+    return flags
+
+
+def _refuse_final_base(base) -> int:
+    """-1 with CPython's TypeError when ``base`` is a builtin type without
+    Py_TPFLAGS_BASETYPE."""
+    if _is_final(base) == 0:
         return 0
     message = stack_alloc(200)
     length: int = _type_new_message_append(message, 0, cstr("type '"))
@@ -2221,6 +2272,12 @@ def _abc_function_is_abstract(function) -> int:
     truth: int = py_obj_truthy(flag)
     py_decref(flag)
     return -1 if py_err_occurred() != 0 else truth
+
+
+@c_abi_export("py_value_is_abstract")
+def py_value_is_abstract(value) -> int:
+    """_abc_value_is_abstract, for ``__isabstractmethod__`` itself."""
+    return _abc_value_is_abstract(value)
 
 
 def _abc_value_is_abstract(value) -> int:

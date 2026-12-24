@@ -87,7 +87,8 @@ def _join_strings(parts: list[str], sep: str) -> str:
 
 # What makes annotations readable at run time.
 _ANNOTATION_READERS = (
-    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "annotationlib",
+    "__type_params__", "__annotations__", "__annotate__", "get_type_hints", "get_annotations",
+    "annotationlib",
 )
 
 

@@ -9,7 +9,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYLISTOBJECT_SIZE,
-    PYGENOBJECT_QUALNAME_OFFSET,
+    PYGENOBJECT_CODE_OFFSET,
     PYINLINEGENOBJECT_LENGTH_OFFSET,
     PYINLINEGENOBJECT_ITEMS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
@@ -442,7 +442,7 @@ def py_gen_inline_frame_new(slot_count: i64):
     store_i64(gen, 32, 0)
     store_i64(gen, 40, 0)
     store_ptr(gen, 48, global_load_ptr("py_None"))
-    store_ptr(gen, PYGENOBJECT_QUALNAME_OFFSET, null())
+    store_ptr(gen, PYGENOBJECT_CODE_OFFSET, null())
     store_i64(gen, PYINLINEGENOBJECT_LENGTH_OFFSET, 0)
     none = global_load_ptr("py_None")
     index: i64 = 0
@@ -508,21 +508,24 @@ def py_gen_from_inline_frame(resume, frame):
     return py_gen_new(resume, frame)
 
 
-@c_abi_export("py_gen_set_qualname")
-def py_gen_set_qualname(gen, qualname) -> None:
-    """Record the generator function's __qualname__, a static C string.
+@c_abi_export("py_gen_set_code")
+def py_gen_set_code(gen, descriptor) -> None:
+    """Record the static descriptor of the generator function (py_code_object).
 
     The compiler calls this on the generator it just made; a failed
     construction (NULL) is left alone.
     """
     if ptr_is_null(gen) == 0 and is_tagged_int(gen) == 0 and load_i32(gen, 8) == PY_TYPE_GEN:
-        store_ptr(gen, PYGENOBJECT_QUALNAME_OFFSET, qualname)
+        store_ptr(gen, PYGENOBJECT_CODE_OFFSET, descriptor)
 
 
 @c_abi_export("py_gen_qualname")
 def py_gen_qualname(gen):
     """The generator function's __qualname__ as a C string, or NULL."""
-    return load_ptr(gen, PYGENOBJECT_QUALNAME_OFFSET)
+    descriptor = load_ptr(gen, PYGENOBJECT_CODE_OFFSET)
+    if ptr_is_null(descriptor) != 0:
+        return null()
+    return load_ptr(descriptor, 16)
 
 
 @c_abi_export("py_gen_new")
@@ -533,7 +536,7 @@ def py_gen_new(resume, frame):
             cstr("py_gen_new"),
             cstr("generator construction received a NULL resume thunk or frame"),
         )
-    g = pcc_gc_alloc(PYGENOBJECT_QUALNAME_OFFSET + C_POINTER_SIZE, PY_TYPE_GEN, 0)
+    g = pcc_gc_alloc(PYGENOBJECT_CODE_OFFSET + C_POINTER_SIZE, PY_TYPE_GEN, 0)
     if ptr_is_null(g):
         return _require_result(
             null(),
@@ -545,7 +548,7 @@ def py_gen_new(resume, frame):
     store_i64(g, 32, 0)       # state
     store_i64(g, 40, 0)       # done
     store_ptr(g, 48, null())   # pending send value
-    store_ptr(g, PYGENOBJECT_QUALNAME_OFFSET, null())
+    store_ptr(g, PYGENOBJECT_CODE_OFFSET, null())
     pcc_gc_store_ptr(g, ptr_add(g, 24), frame)
     pcc_gc_store_ptr(g, ptr_add(g, 48), global_load_ptr("py_None"))
     py_gc_track(g)
@@ -706,7 +709,15 @@ def py_gen_state(gen) -> int:
     state: int = load_i64(gen, 32)
     # A suspended coroutine may temporarily own raw throw arguments in its
     # traced send slot. Dispatch still targets the same positive resume index.
-    return -state if state < 0 else state
+    # The upper half is the line it waits at (py_gen_line).
+    return (-state if state < 0 else state) & 0xFFFFFFFF
+
+
+@c_abi_export("py_gen_line")
+def py_gen_line(gen) -> int:
+    """The line at which a generator is suspended, or 0."""
+    state: int = load_i64(gen, 32)
+    return (-state if state < 0 else state) >> 32
 
 
 @c_abi_export("py_gen_set_state")

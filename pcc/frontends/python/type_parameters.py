@@ -21,6 +21,8 @@ annotations name them.
 
 from __future__ import annotations
 
+from copy import copy
+
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.type_parameter_names import ALIAS, GENERIC, PARAMETER, PREFIX
 
@@ -65,7 +67,8 @@ class _Rewrite:
         """The names a function body binds or declares global or nonlocal."""
         bindings: dict = {}
         declared: list = []
-        self.collect(body, bindings, declared)
+        if body:
+            self.collect(body, bindings, declared)
         for param in params or ():
             if param[1]:
                 bindings[param[1]] = ""
@@ -390,6 +393,32 @@ class _Rewrite:
             self.expr(node.msg, env, inner)
         elif isinstance(node, pp._Del):
             self.exprs(node.targets, env, inner)
+
+
+# The fields of the parser's expressions that hold other expressions.
+_CHILDREN = (
+    "obj", "idx", "func", "args", "lo", "hi", "step", "elems", "lhs", "rhs", "operand", "keys", "values", "key",
+    "value", "cond", "then_expr", "else_expr", "params", "body", "elt", "generators", "target", "parts",
+)
+
+
+def copied(node, names: dict):
+    """A copy of an expression that rename_reads can change; ``names`` gets
+    each name in it."""
+    if isinstance(node, list):
+        return [copied(item, names) for item in node]
+    if isinstance(node, tuple):
+        return tuple([copied(item, names) for item in node])
+    if node is None or isinstance(node, (str, int, float, bytes)):
+        return node
+    made = copy(node)
+    if isinstance(node, pp._Name):
+        names[node.ident] = ""
+        return made
+    for field in _CHILDREN:
+        if hasattr(made, field):
+            setattr(made, field, copied(getattr(made, field), names))
+    return made
 
 
 def rename_reads(nodes, names, prefix: str) -> list:
