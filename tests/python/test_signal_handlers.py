@@ -8,7 +8,7 @@ import pytest
 
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+pytestmark = pytest.mark.pcc_gate(unavailable="POSIX signals" if sys.platform == "win32" else None)
 
 
 PROGRAM = '''

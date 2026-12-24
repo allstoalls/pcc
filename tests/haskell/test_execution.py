@@ -10,11 +10,11 @@ import pytest
 from pcc.frontends.haskell.programs import elaborate
 from pcc.frontends.source_tree import SourceError
 from pcc.ir.functional import compile_program
-from tests.functional.execution import HOST, UNAVAILABLE, execute
+from tests.functional.execution import HOST, UNAVAILABLE, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
 LIBRARIES = Path(__file__).parents[2] / "projects/ghc-9.14.2/libraries"
-native = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
+native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 # Lazy values that refer to themselves, such as `fibs = 0 : 1 : zipWith (+) fibs (tail fibs)`, are left to a collector.
 CYCLES = {"arrays", "classes", "containers", "laziness", "monads", "sequences"}
 TRANSFORMERS, CONTAINERS = ("transformers", "mtl"), ("containers/containers/src",)
@@ -30,7 +30,7 @@ def libraries(*folders):
 
 
 @native
-@pytest.mark.parametrize("name", sorted(path.stem for path in PROGRAMS.glob("*.hs")))
+@pytest.mark.parametrize("name", programs(PROGRAMS, ".hs", "reading"))
 def test_a_program_prints_what_ghc_prints(tmp_path, name):
     source, given = PROGRAMS / (name + ".hs"), PROGRAMS / (name + ".input")
     sources = libraries(*REAL.get(name, ()))
