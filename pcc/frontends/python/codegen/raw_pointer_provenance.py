@@ -4,6 +4,7 @@ from pcc.frontends.python.py_ast import (
     For, FuncDef, Global, IfExpr, Import, ImportFrom, IntType, Lambda, Name, Nonlocal,
     Raise, RawPointerType, Return, TupleExpr, ListExpr, With,
 )
+from pcc.frontends.python.pipeline_exports import module_import_origins, scope_binding_counts
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 
 # These are explicit unsafe pointer operations, not Python-object producers.
@@ -23,17 +24,33 @@ _RAW_VIEW_INTRINSICS = frozenset({
 })
 
 
-def _is_typing_cast(expr):
-    """``cast(T, v)`` or ``typing.cast(T, v)``, which the call lowering takes
-    by name and lowers to ``v`` itself -- also where a program closure has
-    compiled typing and ``cast`` is a known imported function."""
+def is_typing_cast(host, expr):
+    """``cast(T, v)`` or ``typing.cast(T, v)``, which the call lowering
+    replaces by ``v`` itself -- also where a program closure has compiled
+    typing and ``cast`` is a known imported function. The module's imports
+    decide: a program's own ``cast``, or ctypes', is an ordinary function."""
     if not isinstance(expr, Call) or len(expr.args) != 2 or expr.kwargs:
         return False
     func = expr.func
-    if isinstance(func, Name):
-        return func.ident == "cast"
-    return (isinstance(func, Attr) and func.name == "cast"
-            and isinstance(func.obj, Name) and func.obj.ident == "typing")
+    if isinstance(func, Attr):
+        return (func.name == "cast" and isinstance(func.obj, Name)
+                and (func.obj.ident == "typing"
+                     or host._native_builtin_module_for_name(func.obj.ident) == "typing"))
+    if not isinstance(func, Name) or func.ident in host.env:
+        return False
+    origins = host._module_import_origins
+    if origins is None:
+        origins = module_import_origins(host.ast_module.body)
+        host._module_import_origins = origins
+    origin = origins.get(func.ident)
+    if origin is not None:
+        return origin == ("typing", "cast")
+    if func.ident != "cast" or func.ident in scope_binding_counts(host.ast_module.body):
+        return False
+    current = host.current_func_def
+    if current is not None and module_import_origins(current.body).get("cast") == ("typing", "cast"):
+        return True
+    return "*" not in origins or origins["*"][0] == "typing"
 
 
 def _binds(target, name):
@@ -129,7 +146,7 @@ def raw_abi_expression_provenance(host, expr, visiting=()):
     if isinstance(expr, IfExpr):
         return (raw_abi_expression_provenance(host, expr.then_e, visiting)
                 and raw_abi_expression_provenance(host, expr.else_e, visiting))
-    if _is_typing_cast(expr):
+    if is_typing_cast(host, expr):
         # cast(T, v) is v itself, so it carries v's provenance.
         return raw_abi_expression_provenance(host, expr.args[1], visiting)
     if not isinstance(expr, Call) or not isinstance(expr.func, Name):
