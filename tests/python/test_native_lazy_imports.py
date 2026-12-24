@@ -119,6 +119,27 @@ def read(): return value, sibling.name
     "outer/inner/deep/nested.py": "name = __name__\n",
 }
 
+_PACKAGE_NAMES = {
+    "prog.py": '''
+from pack import second, First, up, deep
+print(First().name, second.name, up())
+from pack.inner import thing, outer
+print(thing, outer.name)
+''',
+    "pack/__init__.py": '''
+print("pack runs")
+lazy from .one import First
+lazy from . import second
+lazy from .inner.leaf import deep
+def up():
+    return First.name, deep
+''',
+    "pack/one.py": "print('one runs')\nclass First: name = 'first'\n",
+    "pack/second.py": "print('second runs')\nname = 'second'\n",
+    "pack/inner/__init__.py": "lazy from .leaf import deep as thing\nlazy from .. import second as outer\n",
+    "pack/inner/leaf.py": "deep = 5\n",
+}
+
 
 def _same_as_cpython(folder, pcc_runtime_archive, compile_program):
     expected = subprocess.run(
@@ -144,6 +165,13 @@ def test_a_module_runs_at_the_first_use_of_its_name(tmp_path, pcc_runtime_archiv
 
 def test_a_package_answers_its_relative_lazy_names(tmp_path, pcc_runtime_archive, python_program_compiler):
     for file, source in _PACKAGE.items():
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text(source, encoding="utf-8")
+    _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler)
+
+
+def test_lazy_relative_imports_of_a_package(tmp_path, pcc_runtime_archive, python_program_compiler):
+    for file, source in _PACKAGE_NAMES.items():
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).write_text(source, encoding="utf-8")
     _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler)

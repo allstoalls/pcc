@@ -35,6 +35,7 @@ from pcc.frontends.python.codegen.hoist_analysis import (
 from pcc.frontends.python.codegen.hoist_boxing import (
     function_binds_one_import,
     function_import_conflict_names,
+    module_import_conflict_names,
 )
 from pcc.frontends.python.codegen.self_module_contracts import (
     IR_PROVIDER_BINDING_CONTRACT,
@@ -1888,6 +1889,9 @@ class NativeModuleAliasMixin:
         conflict_names = ()
         if self.current_func_def is not None:
             conflict_names = function_import_conflict_names(self.current_func_def)
+            if self._module_import_conflicts is None:
+                self._module_import_conflicts = module_import_conflict_names(self.ast_module.body)
+            conflict_names += tuple(self._module_import_conflicts)
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
