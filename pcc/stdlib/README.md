@@ -59,7 +59,7 @@ that bring them back.
 | `_pcc_exception_groups` | provider | The builtins `BaseExceptionGroup` and `ExceptionGroup` and the run-time part of `except*`; the compiler adds it to programs that use them |
 | `_pcc_frozendict` | provider | The builtin `frozendict` of CPython 3.15; the compiler adds it to programs that name it |
 | `_pcc_sentinel` | provider | The builtin `sentinel` of CPython 3.15; the compiler adds it to programs that name it |
-| `itertools` | skeleton | chain, repeat, islice |
+| `itertools` | port | The iterator classes of CPython 3.15.3's `Modules/itertoolsmodule.c` in Python. A call with wrong arguments names `itertools.count.__new__()` where CPython names `count()` |
 | `collections` | port | `Counter`, `ChainMap`, `UserDict`, `UserList` and `UserString` of CPython 3.15.3; `OrderedDict`, `defaultdict` and `deque`, C classes in CPython, are Python classes. `namedtuple` builds its class as CPython's does |
 | `copyreg` | port | CPython 3.15.3's [`Lib/copyreg.py`](https://github.com/python/cpython/blob/v3.15.3/Lib/copyreg.py), unchanged. Covers reducer registration and extension codes. [License and notices](tokenize.LICENSE.txt). |
 | `pickle`, `_compat_pickle` | port | CPython 3.15 `Lib/pickle.py` and `Lib/_compat_pickle.py`: protocols 0 to 5, `Pickler`, `Unpickler` and `PickleBuffer`; see `pickle.README.md` |

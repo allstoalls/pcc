@@ -27,7 +27,7 @@ def test_imported_decorators_are_applied(tmp_path):
 
 
             def same(function):
-                """Return the function."""
+                "Return the function."
                 return function
 
 
