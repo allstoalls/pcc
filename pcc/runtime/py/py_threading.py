@@ -122,7 +122,8 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
-py_str_from_cstr = extern("py_str_from_cstr", (c_ptr,), c_ptr)
+py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+strlen = extern("strlen", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -986,7 +987,7 @@ def _call_method(o, name, first, second, second_name, falsy: int) -> int:
         py_tuple_set_item(arguments, 0, first)
     if not ptr_is_null(second):
         keywords = py_dict_new()
-        key = py_str_from_cstr(second_name)
+        key = py_str_new(second_name, strlen(second_name))
         if not ptr_is_null(keywords) and not ptr_is_null(key):
             py_dict_set(keywords, key, second)
         if not ptr_is_null(key):
