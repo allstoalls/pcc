@@ -19,7 +19,6 @@ import sys
 import tarfile
 import tempfile
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Iterable
@@ -28,6 +27,7 @@ from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_
 from pcc.package.environment import default_package_cache, default_package_site
 from pcc.package.metadata_paths import package_metadata_member_paths, package_metadata_paths
 
+from pcc.stdlib import _pcc_url
 from .inspect import inspect_package
 from .linkage import linkage_report
 from .metadata import inspect_artifact, pcc_native_wheel_tag
@@ -325,7 +325,7 @@ def _download_index_artifact(
     for index_url in index_urls:
         page_url = _simple_index_package_url(index_url, spec)
         try:
-            with urllib.request.urlopen(page_url, timeout=20) as response:
+            with _pcc_url.urlopen(page_url, timeout=20) as response:
                 page_text = response.read().decode("utf-8", errors="replace")
         except (OSError, ValueError):
             continue
@@ -352,7 +352,7 @@ def _download_index_artifact(
     download_dir.mkdir(parents=True, exist_ok=True)
     dest = download_dir / best_name
     try:
-        with urllib.request.urlopen(best_url, timeout=60) as response:
+        with _pcc_url.urlopen(best_url, timeout=60) as response:
             dest.write_bytes(response.read())
     except (OSError, ValueError):
         return None
