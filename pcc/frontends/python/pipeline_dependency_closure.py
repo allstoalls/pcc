@@ -21,7 +21,9 @@ from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
 from pcc.frontends.python.pipeline_freestanding import source_declares_runtime_port_module
-from pcc.frontends.python.provider_platform import provider_exists, without_other_platforms_imports
+from pcc.frontends.python.provider_platform import (
+    provider_exists, provider_file_name, without_other_platforms_imports,
+)
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
@@ -1450,7 +1452,7 @@ def _locate_native_stdlib_module_source(mod_name: str) -> Optional[str]:
 
 
 def _find_native_stdlib_module_source(mod_name: str) -> Optional[str]:
-    rel = mod_name.replace(".", os.sep)
+    rel = provider_file_name(mod_name).replace(".", os.sep)
     for pcc_package_dir in _pcc_package_dir_candidates():
         for dirname in ("stdlib",):
             root = os.path.join(pcc_package_dir, dirname)
@@ -2630,6 +2632,12 @@ def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
         return False
 
 
+def _application_can_import(paths, source_path) -> bool:
+    """Whether ``source_path`` is an application module other than the entry,
+    whose names other application modules import."""
+    return source_path != paths[0] and _native_stdlib_root_for_path(source_path) is None
+
+
 def _entry_uses_native_projections(paths, modules, source_path, source, provider):
     # A second application module can inspect the first one's globals,
     # including an otherwise unused module binding, through an import.
@@ -2647,30 +2655,55 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
+    "_pcc_eval": ("types",),  # only the reference interpreter needs it
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
+    # The alias a source with a generic ``type`` statement links; ForwardRef.evaluate.
+    "_typing": ("_pcc_eval", "_pcc_type_alias", "annotationlib", "builtins"),
+    "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
+    "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
+    "ast": ("inspect",),  # get_docstring
+    # TLS, which brings ssl. These modules spell the names of the edges below.
+    "asyncio": ("asyncio.sslproto",),
+    "asyncio.base_events": ("asyncio.sslproto",),
+    "asyncio.constants": ("asyncio.sslproto",),
+    "asyncio.events": ("asyncio.sslproto",),
+    "asyncio.selector_events": ("asyncio.sslproto",),
+    "asyncio.streams": ("asyncio.sslproto",),
+    "asyncio.unix_events": ("asyncio.sslproto",),
     "base64": ("getopt", "io", "sys"),  # its command line
+    "builtins": ("_pcc_breakpoint",),
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
+    "concurrent.futures": (  # each kind of executor
+        "concurrent.futures.interpreter", "concurrent.futures.process", "concurrent.futures.thread"),
+    "concurrent.futures._base": ("concurrent.futures.process", "concurrent.futures.thread"),  # its texts
     "contextlib": ("os",),
     "datetime": ("_strptime",),
-    "enum": ("dataclasses",),  # a member whose value is a dataclass has the module
+    # A member whose value is a dataclass has the module; __signature__, which inspect reads.
+    "enum": ("dataclasses", "inspect"),
     "functools": ("collections",),
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name
+    "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
+    "pathlib": ("urllib", "warnings"),  # as_uri, from_uri
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
+    "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
+    "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_sys_tools",),
+    "sys": ("_pcc_breakpoint", "_sys_tools", "_sys_windows", "asyncio.sslproto"),  # it lists all modules
     "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
+    "tokenize": ("_colorize", "argparse"),  # its command line
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
@@ -2691,8 +2724,23 @@ _SYS_TOOL_NAMES = (
 # imported): these edges of the table above come back when it does. A name
 # with a dot must be read from the module or imported from it; another counts
 # wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
-_NAMED_PROVIDER_EDGES = (
+_NAMED_PROVIDER_EDGES = tuple([
+    (provider, name, target)
+    for provider, name in (
+        ("annotationlib", "evaluate"), ("annotationlib", "call_evaluate_function"),
+        ("annotationlib", "FORWARDREF"), ("annotationlib", "eval_str"), ("inspect", "eval_str"),
+        ("typing", "evaluate"), ("typing", "evaluate_forward_ref"), ("typing", "get_type_hints"),
+    )
+    for target in ("annotationlib", "_pcc_eval", "builtins")
+]) + (
+    ("ast", "get_docstring", "inspect"),
+    ("asyncio", "ssl", "asyncio.sslproto"),
+    ("asyncio", "sslproto", "asyncio.sslproto"),
+    ("asyncio", "start_tls", "asyncio.sslproto"),
     ("collections", "UserDict", "copy"),
+    ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
+    ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
+    ("concurrent", "ThreadPoolExecutor", "concurrent.futures.thread"),
     ("contextlib", "chdir", "os"),
     # The attribute's value is made by the module; the word itself holds "dataclass".
     ("dataclass", "__dataclass_fields__", "dataclasses"),
@@ -2705,7 +2753,27 @@ _NAMED_PROVIDER_EDGES = (
     ("gettext", "translation", "_pcc_eval"),
     ("gzip", ".main", "argparse"),
     ("importlib", "import_module", "builtins"),
+    ("inspect", "BlockFinder", "tokenize"),
+    ("inspect", "getblock", "tokenize"),
+    ("inspect", "getsource", "tokenize"),
+    ("inspect", "getsourcelines", "tokenize"),
     ("operator", "methodcaller", "functools"),
+    ("pathlib", "as_uri", "urllib.parse"),
+    ("pathlib", "as_uri", "urllib.request"),
+    ("sysconfig", "expand_makefile_vars", "warnings"),
+    ("pathlib", "as_uri", "warnings"),
+    ("pathlib", "from_uri", "urllib.error"),
+    ("pathlib", "from_uri", "urllib.request"),
+    ("platform", ".architecture", "subprocess"),
+    ("platform", ".architecture", "struct"),
+    ("platform", ".ios_ver", "_ios_support"),
+    ("platform", ".mac_ver", "plistlib"),
+    ("platform", ".node", "socket"),
+    ("platform", ".platform", "plistlib"),
+    ("platform", ".platform", "subprocess"),
+    ("platform", ".processor", "subprocess"),
+    ("platform", ".uname", "socket"),
+    ("platform", ".uname", "subprocess"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2716,7 +2784,11 @@ _NAMED_PROVIDER_EDGES = (
     ("shutil", "unregister_archive_format", "tarfile"),
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
+    ("sys", "breakpointhook", "_pcc_breakpoint"),
+    ("sys", ".getwindowsversion", "_sys_windows"),
     ("time", "strptime", "_strptime"),
+    ("tokenize", "._main", "argparse"),
+    ("tokenize", "._main", "_colorize"),
     ("types", ".coroutine", "functools"),
     ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
@@ -2731,11 +2803,17 @@ _NAMED_PROVIDER_EDGES = (
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 
+# Modules that a provider imports by a name it computes.
+_COMPUTED_PROVIDER_EDGES = {
+    "dbm": ("dbm.dumb", "dbm.ndbm"),
+}
+
+
 def _linked_provider_edges(module_name, names):
     skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
-    if skipped is None:
-        return names
-    return [name for name in names if name.split(".", 1)[0] not in skipped]
+    if skipped is not None:
+        names = [name for name in names if name not in skipped and name.split(".", 1)[0] not in skipped]
+    return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
 
 def _named_provider_edges(module_name, source):
@@ -2859,7 +2937,8 @@ def _expand_recursive_stdlib(
                 include_relative=True,
                 include_same_package_absolute=True,
             ):
-                if _native_stdlib_root_for_path(relative_src) is None:
+                if (_native_stdlib_root_for_path(relative_src) is None
+                        or relative_mod in _UNLINKED_PROVIDER_EDGES.get(cur_mod, ())):
                     continue
                 for parent_mod, parent_src in _native_stdlib_parent_package_sources(
                     relative_mod
@@ -2892,6 +2971,7 @@ def _expand_recursive_stdlib(
         if _native_stdlib_root_for_path(cur_src) is not None:
             import_names = _linked_provider_edges(cur_mod, import_names)
         import_names.extend(_named_provider_edges(cur_mod, source))
+        import_names.extend(_pipeline_codec_links.needed_codec_modules(cur_mod))
         for import_name in import_names:
             top = import_name.split(".")[0]
             if (import_name in ("builtins", "weakref") and import_name not in seen
@@ -2900,7 +2980,8 @@ def _expand_recursive_stdlib(
                     )):
                 continue
             if (import_name in ("threading", "gc") and import_name not in seen
-                    and _pipeline_import_policy.uses_only_native_dispatch(source, import_name)):
+                    and _pipeline_import_policy.uses_only_native_dispatch(
+                        source, import_name, _application_can_import(ordered_srcs, cur_src))):
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -2980,7 +3061,8 @@ def _expand_required_native_builtin_providers(
         if _native_stdlib_root_for_path(src_path) is not None:
             source = without_other_platforms_imports(source, src_path != ordered_srcs[0])
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
-                if _native_stdlib_root_for_path(local_src) is not None:
+                if (_native_stdlib_root_for_path(local_src) is not None
+                        and local_mod not in _UNLINKED_PROVIDER_EDGES.get(mod_name, ())):
                     admit(local_mod, local_src)
         os_links.add(mod_name, source, _native_stdlib_root_for_path(src_path) is not None)
         projected = {}
@@ -2993,6 +3075,7 @@ def _expand_required_native_builtin_providers(
         else:
             import_names = _linked_provider_edges(mod_name, import_names)
         import_names.extend(_named_provider_edges(mod_name, source))
+        import_names.extend(_pipeline_codec_links.needed_codec_modules(mod_name))
         for import_name in import_names:
             provider_name = import_name.split(".", 1)[0]
             component = (
@@ -3019,7 +3102,8 @@ def _expand_required_native_builtin_providers(
                 if projected[provider_name]:
                     continue
             if (provider_name in ("threading", "gc")
-                    and _pipeline_import_policy.uses_only_native_dispatch(source, provider_name)):
+                    and _pipeline_import_policy.uses_only_native_dispatch(
+                        source, provider_name, _application_can_import(ordered_srcs, src_path))):
                 continue
             provider = component
             if provider is None:

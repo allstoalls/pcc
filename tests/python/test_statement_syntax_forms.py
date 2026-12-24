@@ -1,13 +1,13 @@
-"""Statement forms CPython accepts, read by pcc's parser.
+"""Statement forms CPython accepts, read by the compiler's parser and by exec's.
 
-pcc's exec reads the same syntax tree as the compiler, so the forms are
-compared with CPython's exec without a build.
+Both run here without a build and are compared with CPython's exec.
 """
 from __future__ import annotations
 
 import pytest
 
-from pcc.stdlib._pcc_eval import run_exec
+from tests.python import parser_tree_as_ast
+from tests.python.host_evaluator import run_exec
 
 _FORMS = {
     "comments between decorators": """
@@ -46,7 +46,8 @@ r = sorted(name for name in ("a", "b", "c") if name in globals())
 
 @pytest.mark.parametrize("name", sorted(_FORMS))
 def test_form_matches_cpython(name):
-    expected, found = {}, {}
+    expected, found, compiled = {}, {}, {}
     exec(_FORMS[name], expected)
     run_exec((_FORMS[name], found), {})
-    assert found["r"] == expected["r"]
+    parser_tree_as_ast.run(_FORMS[name], compiled)
+    assert found["r"] == compiled["r"] == expected["r"]

@@ -21,6 +21,7 @@ from pcc.unsafe import (
     cstr, global_load_ptr, is_tagged_int, load_i8, load_i32, load_ptr, null, ptr_add, ptr_eq, ptr_is_null, stack_alloc, strlen,
 )
 
+pcc_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
@@ -379,17 +380,22 @@ def py_dataclass_doc(cls):
 
 
 @c_abi_export("pcc_dataclass_fields")
-def pcc_dataclass_fields(cls, stored):
-    """NEW ``cls.__dataclass_fields__``. The dataclasses module makes a
-    compiled dataclass's Field objects from its text when they are first read.
-    ``stored`` (NEW, or NULL) is what the class namespaces hold: it answers for
-    another class, and when the program does not have the module."""
+def pcc_dataclass_fields(cls, stored, name, reader):
+    """NEW ``cls.__dataclass_fields__``, or ``cls.__dataclass_params__``, as
+    ``name``. The dataclasses module makes a compiled dataclass's objects from
+    its text when they are first read, with its function ``reader``, and keeps
+    them in the class. ``stored`` (NEW, or NULL) is what the class namespaces
+    hold: it answers for another class, for one whose objects are made, and
+    when the program does not have the module."""
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
     spec = null()
     while index < n_mro and ptr_is_null(spec) != 0:
-        spec = _own_text(pcc_gc_load_ptr(cls, ptr_add(mro, index * 8)), cstr("__pcc_dataclass_fields__"))
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * 8))
+        if ptr_is_null(stored) == 0 and pcc_class_own_member(owner, name) != 0:
+            return stored
+        spec = _own_text(owner, cstr("__pcc_dataclass_fields__"))
         index = index + 1
     if ptr_is_null(spec) != 0:
         return stored
@@ -397,7 +403,7 @@ def pcc_dataclass_fields(cls, stored):
     module = py_compiled_module_import_by_name(cstr("dataclasses"))
     if ptr_is_null(module) != 0:
         return stored
-    function = py_obj_getattr(module, cstr("_declared_of"))
+    function = py_obj_getattr(module, reader)
     py_decref(module)
     found = null()
     arguments = py_tuple_new(1)

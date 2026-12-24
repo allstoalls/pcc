@@ -290,6 +290,9 @@ def cut(function, loops):
 
 
 class Function:
+    given = "w"  # what a translated function takes before the memory, and its declaration
+    declared = "w: World"
+
     def __init__(self, module, node):
         self.module = module
         self.node = node
@@ -319,8 +322,7 @@ class Function:
         node = self.node
         env = {}
         for argument in node.args.args:
-            annotation = argument.annotation
-            env[argument.arg] = ANNOTATIONS[annotation.id] if annotation is not None else "Ptr"
+            env[argument.arg] = self.parameter(argument)
         returned = node.returns
         if isinstance(returned, ast.Constant) and returned.value is None:
             result = "Unit"
@@ -347,10 +349,13 @@ class Function:
         for decorator in node.decorator_list:
             self.module.exported[decorator.args[0].value] = self.name
 
+    def parameter(self, argument):
+        return ANNOTATIONS[argument.annotation.id] if argument.annotation is not None else "Ptr"
+
     def define(self, name, env, result, body):
         fuel = "fuel: Nat, " if self.fuel else ""
         parameters = "".join(f", {v}: {t}" for v, t in env.items())
-        self.module.lines.append(f"def {name}({fuel}w: World, m: Memory{parameters}) -> Out[{result}]:\n{body}\n")
+        self.module.lines.append(f"def {name}({fuel}{self.declared}, m: Memory{parameters}) -> Out[{result}]:\n{body}\n")
 
     def stepped(self, text):
         return (
@@ -389,7 +394,8 @@ class Function:
                 name in self.masked or not self.number(first.value)
             ):
                 kind = "Flags"
-            kind = kind or self.kind(first.value, env) or ("Int" if self.literal(first.value) is not None else None)
+            kind = self.word_kind(name, first.value) or kind or self.kind(first.value, env) or (
+                "Int" if self.literal(first.value) is not None else None)
             after = dict(env)
             after[name] = kind
             return self.value(first.value, env, kind, lambda text: (
@@ -402,6 +408,10 @@ class Function:
         if isinstance(first, ast.While):
             return self.loop(first, rest, env, end)
         raise Unsupported(first, type(first).__name__)
+
+    def word_kind(self, name, value):
+        """A kind that comes from how the function uses ``name``, or None."""
+        return None
 
     def local_array(self, node, rest, env, end):
         """The rest of the function runs with the block, which then ends."""
@@ -458,6 +468,8 @@ class Function:
         both = f"({', '.join(sorted(changed))})"
         if len(changed) == 2 and env[changed[0]] == env[changed[1]] == "Int" and [ast.unparse(s) for s in rest] == [f"return {both}"]:
             kind, left = PAIR, f"Both({', '.join(sorted(changed))})"
+        elif len(changed) == 2 and env[changed[0]] == env[changed[1]] == "Int":
+            kind, left = "both", f"Both({', '.join(sorted(changed))})"
         elif len(changed) > 1:
             raise Unsupported(node, "a loop that leaves several names")
         else:
@@ -465,19 +477,25 @@ class Function:
         arguments = "".join(f", {v}" for v in state)
 
         def again(_):
-            return f"{name}(fuel - 1, w, m{arguments})"
+            return f"{name}(fuel - 1, {self.given}, m{arguments})"
 
         again.needs = set(state)
         text = self.value(node.test, state, "Bool", lambda test: (
             f"({self.block(node.body, state, again)} if {test}"
             f" else Done(m, {left}))"
         ))
-        self.define(name, state, kind, self.stepped(text))
+        self.define(name, state, PAIR if kind == "both" else kind, self.stepped(text))
         if kind == PAIR:
             t = self.temporary()
-            return f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {t}: Done(m, {t}))"
+            return f"bind({name}(fuel, {self.given}, m{arguments}), lambda m: lambda {t}: Done(m, {t}))"
+        if kind == "both":
+            t, (a, b) = self.temporary(), sorted(changed)
+            return (
+                f"bind({name}(fuel, {self.given}, m{arguments}), lambda m: lambda {t}: bind(Done(m, {t}.left), lambda m: "
+                f"lambda {a}: bind(Done(m, {t}.right), lambda m: lambda {b}: {self.block(rest, env, end)})))"
+            )
         return (
-            f"bind({name}(fuel, w, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
+            f"bind({name}(fuel, {self.given}, m{arguments}), lambda m: lambda {changed[0] if changed else '_'}: "
             f"{self.block(rest, env, end)})"
         )
 
@@ -508,6 +526,9 @@ class Function:
             return OUTSIDE.get(name, "Ptr")
         return None
 
+    def flags(self, value):
+        return flags(value)
+
     def number(self, node):
         """Whether ``node`` loads a 32-bit word by itself, which may then be a number."""
         return isinstance(node, ast.Call) and node.func.id == "load_i32"
@@ -534,7 +555,7 @@ class Function:
             if kind == "Int":
                 return then(f"nonneg({number})")
             if kind == "Flags":
-                return then(flags(number))
+                return then(self.flags(number))
             raise Unsupported(node, f"a number as {kind}")
         if isinstance(node, ast.Name):
             if env.get(node.id) != kind:
@@ -606,6 +627,8 @@ class Function:
         def text(a, b):
             if isinstance(operator, ast.Gt):
                 return f"({b} < {a})"
+            if isinstance(operator, ast.GtE):
+                return f"({b} <= {a})"
             if isinstance(operator, ast.NotEq):
                 return f"(not ({a} == {b}))"
             if type(operator) not in COMPARE:
@@ -736,7 +759,7 @@ class Function:
         fuel = self.fuel_for(target, needs_fuel)
         name = self.temporary() if result != "Unit" else "_"
         arguments = "".join(f", {text}" for text in texts)
-        return f"bind({target}({fuel}w, m{arguments}), lambda m: lambda {name}: {then(name)})"
+        return f"bind({target}({fuel}{self.given}, m{arguments}), lambda m: lambda {name}: {then(name)})"
 
 
 HEADER = '''"""The collector's verdict, translated from the runtime's source.

@@ -138,7 +138,15 @@ def test_virtual_class_template_originals_execute_against_explicit_cpp17_referen
     source = PROGRAMS[name]
     expected = Execution(EXPECTED.get(name, 42), b"", b"")
     owned = tmp_path / "owned"
-    owned.write_bytes(owned_executable(source, monkeypatch))
+    if name == "virtual-base-destructor-order":
+        # This exact original destroys a stack object, never deletes it.
+        from tests.cpp.non_deleting_lifetime import d0_tripwire_objects
+        from tests.cpp.platform_execution import native_target
+        data = owned_executable(source, monkeypatch,
+                                test_support_objects=d0_tripwire_objects(native_target()))
+    else:
+        data = owned_executable(source, monkeypatch)
+    owned.write_bytes(data)
     owned.chmod(0o700)
     record_execution(owned, expected)
     unit = tmp_path / "original.cpp"

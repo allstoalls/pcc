@@ -43,7 +43,6 @@ from pcc.unsafe import (
     define_global_i32,
     define_global_null_ptr_array,
     global_addr,
-    free,
     global_load_ptr,
     int_to_ptr,
     is_tagged_int,
@@ -51,7 +50,6 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
-    malloc,
     memset,
     null,
     ptr_add,
@@ -149,6 +147,7 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
 py_range_class_new = extern("py_range_class_new", (), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -439,11 +438,31 @@ def py_obj_raise_not_iterable(o) -> None:
     _raise_typed_object_error(o, cstr("' object is not iterable"))
 
 
+@c_abi_export("py_obj_raise_not_awaitable")
+def py_obj_raise_not_awaitable(o) -> None:
+    """Raise the TypeError of ``await o``: "'int' object can't be awaited"."""
+    _raise_typed_object_error(o, cstr("' object can't be awaited"))
+
+
+@c_abi_export("py_obj_raise_not_exception")
+def py_obj_raise_not_exception(o) -> None:
+    """Raise the TypeError of ``throw(o)`` for something that is no exception."""
+    _raise_type_name_error(
+        cstr("exceptions must be classes or instances deriving from BaseException, not "), o, cstr(""))
+
+
 def _raise_typed_object_error(o, suffix) -> None:
     """TypeError "'<type(o).__name__>" + suffix."""
-    message = stack_alloc(160)
-    store_i8(message, 0, 39)
-    length: int = 1
+    _raise_type_name_error(cstr("'"), o, suffix)
+
+
+def _raise_type_name_error(prefix, o, suffix) -> None:
+    """TypeError prefix + type(o).__name__ + suffix."""
+    message = stack_alloc(240)
+    length: int = 0
+    while load_i8(prefix, length) != 0:
+        store_i8(message, length, load_i8(prefix, length))
+        length = length + 1
     name = py_obj_type_name(o)
     if ptr_is_null(name) == 0:
         text = py_str_utf8(name)
@@ -728,8 +747,14 @@ def _obj_iter_body(o, unpacking: int):
     handled = stack_alloc(8)
     store_i64(handled, 0, 0)
     dunder = py_user_special_dispatch(o, cstr("__iter__"), null(), null(), 0, 0, null(), handled)
-    if not ptr_is_null(dunder) or py_err_occurred() != 0:
+    if not ptr_is_null(dunder):
         return dunder
+    if py_err_occurred() != 0:
+        if py_obj_special_state(o, cstr("__iter__")) == 2:
+            # __iter__ = None says that the type is not iterable.
+            py_clear_exception()
+            py_obj_raise_not_iterable(o)
+        return null()
     if load_i64(handled, 0) == 0 and _iter_type_has_getitem(o) != 0:
         # CPython's sequence protocol: a type with __getitem__ and no
         # __iter__ iterates o[0], o[1], ... until IndexError/StopIteration.
@@ -1315,6 +1340,9 @@ def _adapter_class(kind: int):
         store_ptr(fields, 2 * C_POINTER_SIZE, cstr("__pcc_step__"))
         store_ptr(fields, 3 * C_POINTER_SIZE, cstr("__pcc_left__"))
         made = py_class_new_builtin(_adapter_name(kind), null(), 0, fields, _STATE_FIELDS)
+        if (kind >= _ADAPTER_REVERSED and ptr_is_null(made) == 0
+                and py_iter_class_add_hint(made) != 0):
+            return null()
     if ptr_is_null(made) != 0:
         return null()
     # The first class published is every caller's; a builtin class is

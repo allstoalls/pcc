@@ -12,6 +12,15 @@
  * count. These internal helpers never accept arbitrary untrusted pointers,
  * allocate, retain, publish or walk a registered GC object. */
 #define PCC_DESCRIBED_DESCRIPTOR_VERSION 1
+/* An object whose references compiled code counts itself. Its eight-byte words
+ * are this version, the bytes before the elements, the bytes of an element, the
+ * offset of the first slot, the number of slots, which are adjacent, and the
+ * slots of an element (0 or 1). More words belong to the compiler. A slot is 0,
+ * an owned reference, or a constant, which has one of its two lowest bits set.
+ * Only pcc_gc_described_visit_slots_slice below accepts this version; it counts
+ * an empty slot or a constant as examined and does not report it.
+ * py_counted_objects.py allocates and frees these objects. */
+#define PCC_DESCRIBED_COUNTED_VERSION 2
 #define PCC_DESCRIBED_DESCRIPTOR_HEADER_BYTES 40
 #define PCC_DESCRIBED_OBJECT_DESCRIPTOR_OFFSET 16
 #define PCC_DESCRIBED_OBJECT_REPEAT_COUNT_OFFSET 24

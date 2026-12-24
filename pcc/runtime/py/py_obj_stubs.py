@@ -168,6 +168,8 @@ py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
+py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
+pcc_class_bind_member = extern("pcc_class_bind_member", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_file_repr = extern("py_file_repr", (c_ptr,), c_ptr)
 py_weakref_repr = extern("py_weakref_repr", (c_ptr,), c_ptr)
 py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
@@ -1336,6 +1338,8 @@ def _buffer_object_fill(slots, mutable: int) -> int:
             return _buffer_new_raw(slots, _bytes_data(load_ptr(leaf, 0)), py_bytes_len(load_ptr(leaf, 0)), 1)
         if py_err_occurred() != 0:
             return -1
+    elif tag == PY_TYPE_CLASS and py_obj_has_index(load_ptr(source, 0)) != 0:
+        return _buffer_count_fill(slots, mutable)
     store_ptr(item, 0, py_obj_iter(load_ptr(source, 0)))
     if ptr_is_null(load_ptr(item, 0)) != 0:
         if py_err_occurred() != 0 and _type_error_pending() == 0:
@@ -5418,8 +5422,8 @@ def _default_object_repr(o, tag: int):
                 head = py_str_new(cstr("<method '"), 9)
             head = _cat_take(head, py_func_display_name(o))
             owner_class = py_member_owner(o)
-            if type_tag == -7 and ptr_eq(owner_class, global_load_ptr("py_object_root_cache")) != 0:
-                # wrapperdescr_repr leaves object out.
+            if ptr_eq(owner_class, global_load_ptr("py_object_root_cache")) != 0:
+                # descr_repr and wrapperdescr_repr leave object out.
                 owner_class = null()
             if ptr_is_null(owner_class) == 0:
                 head = _cat_take(head, py_str_new(cstr("' of '"), 6))
@@ -5767,6 +5771,20 @@ def py_obj_repr(o):
         return py_weakref_repr(o)
     if tag == PY_TYPE_FILE:
         return py_file_repr(o)
+    sync_class = py_threading_class_of(o)
+    if ptr_is_null(sync_class) == 0:
+        # A lock, event, condition or semaphore: its class writes it.
+        result = null()
+        method = pcc_class_bind_member(sync_class, o, cstr("__repr__"))
+        py_decref(sync_class)
+        if ptr_is_null(method) == 0:
+            arguments = py_tuple_new(0)
+            if ptr_is_null(arguments) == 0:
+                result = py_obj_call(method, arguments, null())
+                py_decref(arguments)
+            py_decref(method)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
     return _default_object_repr(o, tag)
 
 

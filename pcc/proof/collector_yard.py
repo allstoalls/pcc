@@ -8,8 +8,9 @@ from pcc.proof.collection import tally
 from pcc.proof.collector_batch import at
 from pcc.proof.collector_clear import Pays, can_pay, drop, head_false, pays_next, releases, rest_false, spends_live
 from pcc.proof.collector_ground import Ground, first_or, last_or, not_the_slot, pick_number
-from pcc.proof.collector_hold import both_false, left_false
-from pcc.proof.collector_refinement import branch, differ, look, missed, otherwise, reads_ptr, step, true_is_false
+from pcc.proof.collector_refinement import (
+    and_left_false, both_false, branch, differ, look, missed, otherwise, reads_ptr, step, true_is_false,
+)
 from pcc.proof.collector_worklist import beside
 from pcc.proof.memory import (
     At, Cell, Count, Done, Fault, Field, Gone, Link, Mem, Memory, Null, Out, Ptr, Slot, World, bind, cleared, dispose, end_base, end_owned, end_slot, free, is_gone,

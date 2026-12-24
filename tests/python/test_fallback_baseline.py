@@ -499,14 +499,13 @@ def test_pipeline_contextual_cross_module_exports_stay_clean(focused_counts):
 
 
 def test_pipeline_subprocess_run_kwargs_resolve_without_cpython_bridge():
-    """Keep statement-only ``subprocess.run`` on the native process ABI.
+    """Calls of ``subprocess.run`` need no foreign interpreter.
 
     The full per-module ratchet caught this only after compiling all of
     ``pipeline.py``.  Preserve the exact ingredients that regressed in a small
     canary: an imported-module alias, a starred argv tail, a computed boolean
-    keyword, and the timeout helper.  These calls intentionally discard
-    ``CompletedProcess``; they must lower through ``py_subprocess_run*`` and
-    never materialize ``py_cpy_import/getattr/call_kw``.
+    keyword, and a timeout. They must never materialize
+    ``py_cpy_import/getattr/call_kw``.
     """
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
@@ -532,13 +531,8 @@ def test_pipeline_subprocess_run_kwargs_resolve_without_cpython_bridge():
         emit_cpy_main_exitcode=False,
         ir_scaffold_mode="on",
     )
-    # Match the strict_no_libpython=True contextual closure immediately
-    # above. Compatibility mode correctly permits a CPython provider for
-    # computed capture_output; that is not this native canary's pipeline.
     ir_text = str(gen.generate(typed))
 
-    assert "@py_subprocess_run(" in ir_text
-    assert "@py_subprocess_run_timeout(" in ir_text
     assert _count_py_cpy_calls(ir_text) == 0
 
 

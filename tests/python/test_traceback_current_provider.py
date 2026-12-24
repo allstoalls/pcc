@@ -9,6 +9,7 @@ import pytest
 
 from test_foreign_address_leases import _functions
 from test_traceback_class_roots import Model
+from pcc.runtime.py import py_abi_constants as abi
 from pcc.stdlib import traceback as provider
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -90,9 +91,8 @@ class CurrentModel(Model):
         return 0
 
     def clear_owned(self, slot):
-        self.move()
-        self.check(self.load(slot))
-        self.memory[slot] = 0
+        # Model now tracks counted root replacement and release.
+        self.clear(slot)
 
     def format_current(self, exc):
         self.move()
@@ -130,6 +130,8 @@ def test_current_adapter_keeps_dynamic_owner_and_result_through_moves(handled, p
     assert set(m.roots) == initial_roots and not m.frames
     assert not any(m.leases.values()) and not m.pinned
     assert m.error is None
+    if handled:
+        assert m.load(m.load(m.source), abi.PYOBJECTHEADER_REFCOUNT_OFFSET) == 1
     assert len(m.printed if printing else m.received) == 1
 
 
@@ -141,6 +143,7 @@ def test_current_adapter_error_preserves_owner_and_balances_frames(failure):
     assert set(m.roots) == initial_roots and not m.frames
     assert not any(m.leases.values()) and not m.pinned
     assert m.objects[m.load(m.source)][0] == 'exception'
+    assert m.load(m.load(m.source), abi.PYOBJECTHEADER_REFCOUNT_OFFSET) == 1
     assert m.error
 
 

@@ -75,6 +75,33 @@ def test_from_sys_recursion_limit_reaches_owned_emitter(tmp_path, monkeypatch):
     assert emit_owned_object(ir_text, "arm64-apple-darwin")[:4] == b"\xcf\xfa\xed\xfe"
 
 
+def test_only_the_listed_functions_count():
+    """``__pcc_recursion_counts__`` lists the functions of a library module that count."""
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    source = ("__pcc_recursion_counts__ = ('outer', 'method')\n"
+              "def outer(n):\n    return helper(n)\n"
+              "def helper(n):\n    return n and outer(n - 1)\n"
+              "class Reader:\n"
+              "    def method(self, n):\n        return self.other(n)\n"
+              "    def other(self, n):\n        return n and self.method(n - 1)\n"
+              "def around():\n    def outer(n):\n        return n\n    return outer\n")
+    typed = infer_module(parse_and_lift(source, "counts.py", "counts"))
+    text = str(L1CodeGen(typed, ir_scaffold_mode="on").generate(typed))
+    parts = text.split("\ndefine ")[1:]
+    counted = [part.partition("(")[0] for part in parts if "@py_recursion_enter(" in part]
+    assert len(counted) == 3 and all("outer" in name or "method" in name for name in counted), counted
+    # Like C code, the functions have no frames and are in no traceback.
+    for part in parts:
+        if "@py_recursion_enter(" in part:
+            assert "@py_recursion_enter(ptr null, ptr null)" in part, part
+        if "_status_report" not in part.partition("(")[0]:
+            assert "@py_exc_append_current_frame(" not in part and "@py_exc_append_frame_carets(" not in part, part
+    assert len([line for line in text.splitlines() if " call " in line and "@py_frame_push(" in line]) == 1
+
+
 @pytest.mark.integration
 def test_native_recursion_unwinds_methods_generators_and_errors(
     tmp_path, pcc_runtime_archive, python_program_compiler,

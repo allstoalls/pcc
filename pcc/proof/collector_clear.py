@@ -13,12 +13,12 @@ from pcc.proof.collector_ground import (
     Apart, Ground, Keeps, Kept, Parted, Site, emptied, last_or, recounted, restated, touched,
 )
 from pcc.proof.collector_hold import (
-    Spread, SpreadBlank, SpreadEnd, SpreadGone, SpreadObject, both_false, left_false, link_now, names_object, over, own_now, state_now,
-    tests_gone, tests_node, thing_of,
+    Spread, SpreadBlank, SpreadEnd, SpreadGone, SpreadObject, link_now, names_object, over, own_now, state_now, tests_gone, tests_node,
+    thing_of,
 )
 from pcc.proof.collector_refinement import (
-    Index, Indexed, Layout, branch, covered, chosen, in_collection_result, look, one_if, otherwise, reads_count, reads_flags, reads_ptr,
-    step, stores_count, stores_state, true_is_false,
+    Index, Indexed, Layout, and_left_false, both_false, branch, chosen, covered, in_collection_result, look, one_if, otherwise, reads_count,
+    reads_flags, reads_ptr, step, stores_count, stores_state, true_is_false,
 )
 from pcc.proof.collector_select import unmarked
 from pcc.proof.collector_source import in_collection
@@ -248,7 +248,7 @@ def slot_free(
         case Apart(_, _, _, clean, counts):
             return both_false(
                 s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or (s.spot(b)(o) and done(b)(o)),
-                left_false(s.k.is_node(b), o == 16, clean(b)(o)(here)),
+                and_left_false(s.k.is_node(b), o == 16, clean(b)(o)(here)),
                 both_false(
                     s.thing(b) and o == 0, s.spot(b)(o) and done(b)(o), counts(b)(o)(here),
                     second_false(s.spot(b)(o), done(b)(o), fresh),
@@ -511,7 +511,7 @@ def cut_free(s: Ground, done: Fn[Nat, Nat, Bool], b: Nat, o: Nat, e: Eq[touched(
             head_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
                 s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e
             )),
-            left_false(s.spot(b)(o), done(b)(o), rest_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
+            and_left_false(s.spot(b)(o), done(b)(o), rest_false(s.thing(b) and o == 0, s.spot(b)(o), rest_false(
                 s.k.is_node(b) and o == 16, (s.thing(b) and o == 0) or s.spot(b)(o), e
             ))),
         ),

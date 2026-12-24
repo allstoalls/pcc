@@ -1710,3 +1710,60 @@ import last
         (None, (("context", None),)),
         (None, (("handler", None),)),
     ]
+
+
+LOOKED_UP_METHOD_SOURCE = '''import pcc.virtual_thread as vt
+
+
+class Worker:
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+    def park(self, extra: int = 0, *, times: int = 2) -> int:
+        for _ in range(times):
+            vt.yield_now()
+        return self.number + extra
+
+
+class Plain:
+    def park(self, extra=0, *, times=2):
+        return ("plain", extra, times)
+
+
+class Holder:
+    def __init__(self, workers) -> None:
+        self.workers = workers
+
+    def forward(self) -> list:
+        vt.yield_now()
+        found = []
+        for worker in self.workers:
+            found.append(worker.park(10))
+            found.append(worker.park(times=1))
+            found.append(worker.park(*(5,), **{"times": 3}))
+        return found
+
+
+results = []
+
+
+def handler(holder: Holder) -> None:
+    vt.yield_now()
+    results.append(holder.forward())
+
+
+for base in (1, 2):
+    vt.spawn(handler, Holder([Worker(base), Plain()]))
+vt.run(1, 64)
+print(sorted(map(repr, results)))
+'''
+
+
+@pytest.mark.integration
+def test_method_found_at_run_time_parks_its_resumable_caller(tmp_path, monkeypatch) -> None:
+    executable = _compile_host(tmp_path, monkeypatch, LOOKED_UP_METHOD_SOURCE, "park_effect_looked_up")
+    ran = subprocess.run([str(executable)], text=True, capture_output=True, timeout=30)
+    assert (ran.returncode, ran.stderr) == (0, "")
+    plain = "('plain', 10, 2), ('plain', 0, 1), ('plain', 5, 3)"
+    assert ran.stdout.strip() == repr(
+        [f"[{base + 10}, {base}, {base + 5}, {plain}]" for base in (1, 2)])

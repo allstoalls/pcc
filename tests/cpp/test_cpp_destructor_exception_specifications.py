@@ -130,7 +130,10 @@ def test_nonthrowing_virtual_d1_crosses_translation_units_with_real_overrides(tm
          'Base*p=new(storage)Child(&result);dispose(p);return result;}'),
     )
     expected = Execution(42, struct.pack('<i', 42), b'')
-    artifact = compile_host_cpp(units)
+    # The D0 vtable slot references sized delete, but this test uses placement
+    # new and calls D1 explicitly. Any attempt to deallocate must trap.
+    trap_delete = ".intel_syntax noprefix\n.text\n.globl _ZdlPvm\n_ZdlPvm:\n  ud2\n"
+    artifact = compile_host_cpp(units, owned_support_assembly=(trap_delete,))
     binary = tmp_path / 'owned'
     write_host_executable(artifact, binary)
     reference = compile_reference_with_new(units, tmp_path / 'reference')

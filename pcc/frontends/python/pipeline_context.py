@@ -11,6 +11,7 @@ import os
 import sys
 from typing import Optional
 
+from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     annotate_descendant_class_facts,
@@ -177,7 +178,7 @@ def build_closed_world_context(
     from pcc.frontends.python.py_lift import lift_module as _lift_module
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
-    from pcc.frontends.python.star_import_names import StarImportNames
+    from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
 
     _profile_end(profile, "build_closed_world_context_import_py_lift", import_t)
     source_paths = {}
@@ -247,6 +248,9 @@ def build_closed_world_context(
         full_lift = lift_index_set is None or module_index in lift_index_set or needs_bodies
         star_names = star_imports.names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
         outside = outside_names.get(mod_name, ())
+        if star_names and converts_constants(raw_mod):
+            constants = star_imports.assigned_names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
+            outside = sorted(constants.union(outside))
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -1630,6 +1634,7 @@ def compile_contextual_per_module_fallback_counts(
     if entry_module is None and module_names:
         entry_module = module_names[0]
     sibling_inits = _order_module_inits(src_paths, module_names, entry_module) if module_names else []
+    set_program_modules(module_names or ())
     wanted = []
     for mod_name in contextual_modules:
         wanted.append(mod_name)

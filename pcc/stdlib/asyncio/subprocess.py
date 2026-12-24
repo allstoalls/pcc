@@ -1,11 +1,7 @@
-"""Child processes with streams.
-
-Adapted from CPython 3.15's Lib/asyncio/subprocess.py; see ../asyncio.README.md.
-"""
-
 __all__ = 'create_subprocess_exec', 'create_subprocess_shell'
 
-from . import _process
+import subprocess
+
 from . import events
 from . import protocols
 from . import streams
@@ -13,9 +9,9 @@ from . import tasks
 from ._reports import logger
 
 
-PIPE = _process.PIPE
-STDOUT = _process.STDOUT
-DEVNULL = _process.DEVNULL
+PIPE = subprocess.PIPE
+STDOUT = subprocess.STDOUT
+DEVNULL = subprocess.DEVNULL
 
 
 class SubprocessStreamProtocol(streams.FlowControlMixin,

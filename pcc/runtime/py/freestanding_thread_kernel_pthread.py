@@ -145,7 +145,11 @@ _THREAD_LOCAL_ROOT_ARENA: int = 72
 _THREAD_ROOT_REGISTERS: int = 80
 _THREAD_ROOT_REGISTER_BYTES: int = 128
 _THREAD_NATIVE_FRAME_HEAD: int = 208
-_THREAD_RECORD_BYTES: int = 216
+# Where to send this thread a signal, and the address of its innermost
+# frame record. faulthandler reads the second from a signal handler.
+_THREAD_SYSTEM: int = 216
+_THREAD_FRAME_TOP: int = 224
+_THREAD_RECORD_BYTES: int = 232
 
 # Only contended acquisitions use these cold structures. A context is keyed by
 # the actual lock-word address, not a hash bucket: unrelated lock critical
@@ -188,8 +192,8 @@ _GRAPH_QUEUED_BIT: i64 = 4503599627370496
 define_global_null_ptr_array("pcc_container_lock_stripes", 1024)
 
 
-pthread_create = extern(
-    "pthread_create", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
+pcc_os_thread_create = extern(
+    "pcc_os_thread_create", (c_ptr, c_ptr, c_ptr), c_int64
 )
 pthread_join = extern("pthread_join", (c_ptr, c_ptr), c_int64)
 pthread_detach = extern("pthread_detach", (c_ptr,), c_int64)
@@ -207,6 +211,9 @@ pthread_cond_timedwait = extern(
 pthread_cond_signal = extern("pthread_cond_signal", (c_ptr,), c_int64)
 pthread_cond_broadcast = extern("pthread_cond_broadcast", (c_ptr,), c_int64)
 sched_yield = extern("sched_yield", (), c_int64)
+pcc_system_thread_identity = extern("pcc_system_thread_identity", (), c_int64)
+pcc_system_thread_signal = extern("pcc_system_thread_signal", (c_int64, c_int64), c_int64)
+py_frame_top_address = extern("py_frame_top_address", (), c_ptr)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
@@ -714,6 +721,8 @@ def _thread_record_link(thread_id: int) -> None:
     store_i64(record, _THREAD_ROOT_CAPACITY, 0)
     store_ptr(record, _THREAD_LOCAL_ROOT_ARENA, null())
     store_ptr(record, _THREAD_NATIVE_FRAME_HEAD, null())
+    store_i64(record, _THREAD_SYSTEM, pcc_system_thread_identity())
+    store_ptr(record, _THREAD_FRAME_TOP, py_frame_top_address())
     global_store_ptr("pcc_thread_records_head_py", record)
     global_store_ptr("pcc_tls_thread_record_py", record)
 
@@ -842,6 +851,35 @@ def pcc_thread_safepoint_gate() -> None:
     store_i64(record, 40, 1)
     pcc_thread_safepoint()
     store_i64(record, 40, 0)
+
+
+@c_abi_export("pcc_thread_current_record")
+def pcc_thread_current_record():
+    """This thread's entry in the list of threads, or NULL."""
+    return global_load_ptr("pcc_tls_thread_record_py")
+
+
+@c_abi_export("pcc_thread_signal")
+def pcc_thread_signal(thread_id: int, number: int) -> int:
+    """Send a signal to the thread that pcc_current_thread_id names. 0 or a
+    negative errno, ESRCH for no such thread."""
+    if thread_id == pcc_current_thread_id():
+        # After a fork the record has the parent's identity.
+        return pcc_system_thread_signal(pcc_system_thread_identity(), number)
+    if _world_init() != 0:
+        return -3
+    lock = global_load_ptr("pcc_world_lock_py")
+    # A thread cannot end while this lock is held: it leaves the list first.
+    pthread_mutex_lock(lock)
+    result: int = -3
+    node = global_load_ptr("pcc_thread_records_head_py")
+    while ptr_is_null(node) == 0:
+        if load_i64(node, 8) == thread_id:
+            result = pcc_system_thread_signal(load_i64(node, _THREAD_SYSTEM), number)
+            break
+        node = load_ptr(node, 0)
+    pthread_mutex_unlock(lock)
+    return result
 
 
 @c_abi_export("pcc_thread_all_stopped_at_gates")
@@ -2089,8 +2127,8 @@ def pcc_thread_start(out, entry, arg) -> int:
     store_ptr(start, 16, handle)
     # Attempt is logged before creation, even when the child runs immediately.
     _thread_log(thread_start_event, 0, handle)
-    status = pthread_create(
-        handle, null(), function_addr("pcc_thread_trampoline_py"), start
+    status = pcc_os_thread_create(
+        handle, function_addr("pcc_thread_trampoline_py"), start
     )
     if status != 0:
         _thread_log(thread_start_failed_event, status, handle)

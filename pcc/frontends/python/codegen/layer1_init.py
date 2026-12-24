@@ -12,6 +12,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import FuncDef, Module, Type
 from pcc.frontends.python.codegen.class_gen import ClassLowering
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
+from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime
@@ -28,6 +29,7 @@ class Layer1InitMixin:
         self._ast_body = module.body
         # Builtins' names a module binding hides (module_global_shadows_builtin).
         self._module_bound_builtin_names: frozenset = module_bound_builtin_names(module)
+        self._recursion_counted_names = recursion_counted_names(module)
         self._try_err_block = None
         self._cpy_operand_cleanup_block = None
         self._finally_stack = []
@@ -211,6 +213,7 @@ class Layer1InitMixin:
         self._vthread_may_park_func_names: set[str] = set()
         self._vthread_may_park_method_ids: set[int] = set()
         self._vthread_may_park_method_keys: set[str] = set()
+        self._vthread_may_park_method_names: set[str] = set()
         self._vthread_rejected_park_boundaries: dict[str, str] = {}
         self.builder: Optional[ir.IRBuilder] = None
         self.current_function: Optional[ir.Function] = None
@@ -222,6 +225,8 @@ class Layer1InitMixin:
         # Lazily built set of the names that the module's statements assign.
         self._module_assigned_names: Optional[set] = None
         self._module_declared_names: Optional[set] = None
+        self._module_import_origins: Optional[dict] = None
+        self._module_import_conflicts: Optional[frozenset] = None
         # Source keys of local loads bound on every path (no check needed).
         self._definitely_bound_loads: set = set()
         self._entry_alloca_insert_index = -1
@@ -431,6 +436,11 @@ class Layer1InitMixin:
         self._typed_int_abi_call_arg_safety: list[tuple[str, list[bool]]] = []
         self._bounded_int_abi_function_names: list[str] = []
         self._hoisted_capture_params = {}
+        # (class or "", function, line, column) -> captured names that are cells
+        self._hoisted_capture_cells = {}
+        # Code descriptors made for the body of an async generator whose own
+        # definition has not been compiled yet.
+        self._async_body_descriptors = {}
         self._hoisted_class_capture_params = {}
         # Function-local class methods: (class, method, line, col) ->
         # (capture parameter names, enclosing source names).

@@ -69,8 +69,6 @@ _STDLIB_STUBS_AVAILABLE = frozenset({
     "pathlib", "enum", "copy", "subprocess", "shutil", "tempfile",
     "logging", "warnings", "contextlib", "abc", "platform",
     "operator", "struct", "traceback", "shlex", "fcntl",
-    # ``ctypes`` stub is a name-only placeholder — real FFI routes
-    # through ``pcc.extern`` + ``pcc.ir`` in the self-host build.
     "ctypes",
     # ``multiprocessing`` + ``concurrent`` stubs degrade to sequential
     # execution. The MCJIT subprocess guard and parallel-compile pool

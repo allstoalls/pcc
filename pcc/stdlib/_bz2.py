@@ -1,10 +1,13 @@
 # A port of CPython's Modules/_bz2module.c over the system's libbz2.
 
+from _clibrary import (
+    int_argument as _int_argument, library_function as _library_function, octets as _octets,
+    octets_address as _octets_address, open_library as _open_library, signed as _signed,
+    size_argument as _size_argument,
+)
 from _compression_library import (
     Codec as _Codec, Decompressor as _Decompressor, Output as _Output, State as _State,
-    int_argument as _int_argument, library_function as _library_function, octets as _octets,
-    octets_address as _octets_address, open_library as _open_library,
-    refuse_subclass as _refuse_subclass, signed as _signed, size_argument as _size_argument,
+    refuse_subclass as _refuse_subclass,
 )
 from pcc.unsafe import (
     call_c_abi as _call_c_abi, call_i32_ptr1 as _call_i32_ptr1, call_i32_ptr_i32 as _call_i32_ptr_i32,

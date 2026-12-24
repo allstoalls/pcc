@@ -1,8 +1,10 @@
 # Owned logging implementation
 
 `logging/__init__.py` and `logging/handlers.py` are CPython 3.15.3's files,
-unchanged. `logging.config` is not here: it needs `socketserver` and
-`configparser`. `SMTPHandler` and `HTTPHandler` import `smtplib` and
+unchanged, and so is `logging/config.py`, which
+[`unchanged_modules.README.md`](unchanged_modules.README.md) lists. A class that
+a configuration names by its dotted path has to be linked, so the program must
+import its module. `SMTPHandler` and `HTTPHandler` import `smtplib` and
 `http.client` when they send, and pcc has neither.
 
 Upstream SHA-256:

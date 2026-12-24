@@ -128,7 +128,12 @@ def read_first_recorded_failure(dump, record):
             return failure
         invocation, metadata_bytes = _read_failure_document(manifest_path, LIMIT)
         assert isinstance(invocation, dict)
-        assert invocation.get("schema") == "pcc.indexed-input-invocation.v1"
+        raw_spool = record.get("indexed_retention_format") == "raw-spool-v1"
+        assert invocation.get("schema") == (
+            "pcc.indexed-input-invocation.v2" if raw_spool else "pcc.indexed-input-invocation.v1"
+        )
+        if raw_spool:
+            assert invocation.get("mode") == "raw-spool-v1"
         assert invocation.get("invocation") == token
         rows = invocation.get("modules")
         assert isinstance(rows, list) and 0 < len(rows) <= 31
@@ -387,6 +392,103 @@ def indexed_evidence_shell(record, *, module_limit=LIMIT, total_limit=LIMIT,
     return evidence
 
 
+def verify_indexed_manifest(files, sizes, hashes, documents, record, binary,
+                            read_header, expected_target, expected_passes, *, raw_spool=False):
+    """Check common, ordered invocation/emission/link identities.
+
+    The caller owns resource-bounded bytes, header parsing, and independent
+    semantic verification; neither this function nor a receipt is acceptance.
+    """
+    assert all(isinstance(value, dict) for value in documents.values()), "MALFORMED: indexed JSON document"
+    invocation, link = documents["invocation.json"], documents["link.json"]
+    token = record.get("indexed_input_invocation")
+    assert _hex(token, 32), "MALFORMED: missing invocation request"
+    expected_schema = "pcc.indexed-input-invocation.v2" if raw_spool else "pcc.indexed-input-invocation.v1"
+    assert invocation.get("schema") == expected_schema, "MALFORMED: invocation schema"
+    if raw_spool:
+        assert invocation.get("mode") == "raw-spool-v1", "IDENTITY_CHANGED: invocation mode"
+    assert invocation.get("invocation") == token, "IDENTITY_CHANGED: indexed invocation"
+    rows = invocation.get("modules")
+    assert isinstance(rows, list) and rows, "MISSING: indexed modules"
+    _index(invocation.get("count"), len(rows))
+    assert len(rows) * 4 + 2 <= 128, "OVERSIZE: indexed module inventory"
+    expected_schema = "pcc.indexed-input-link.v2" if raw_spool else "pcc.indexed-input-link.v1"
+    assert link.get("schema") == expected_schema, "MALFORMED: link schema"
+    if raw_spool:
+        assert link.get("mode") == "raw-spool-v1", "IDENTITY_CHANGED: link mode"
+    assert link.get("invocation") == token, "IDENTITY_CHANGED: link invocation"
+    assert binary.is_file() and not binary.is_symlink(), "MISSING: compiler did not emit an executable"
+    binary_size = binary.stat().st_size
+    assert type(link.get("binary_bytes")) is int and link["binary_bytes"] == binary_size, (
+        "IDENTITY_CHANGED: linked executable size"
+    )
+    assert link.get("binary_sha256") == _digest_file(binary, binary_size), "IDENTITY_CHANGED: linked executable"
+    expected_names = {"invocation.json", "link.json"}
+    expected_links, modules, attempts, module_names = [], [], set(), set()
+    for index, row in enumerate(rows):
+        assert isinstance(row, dict), "MALFORMED: invocation module"
+        _index(row.get("index"), index)
+        module_name = row.get("module")
+        assert isinstance(module_name, str) and module_name and module_name not in module_names, (
+            "AMBIGUOUS: indexed module name"
+        )
+        module_names.add(module_name)
+        assert _hex(row.get("source_sha256")), "MALFORMED: indexed source hash"
+        claim_name = f"module_{index}.claim.json"
+        input_name, receipt_name = f"self_backend_input_{index}.pidx", f"self_backend_input_{index}.json"
+        assert all(name in documents for name in (claim_name, receipt_name)), "MISSING: indexed module receipt"
+        claim, emission = documents[claim_name], documents[receipt_name]
+        assert claim.get("schema") == "pcc.indexed-input-claim.v1", "MALFORMED: claim schema"
+        assert emission.get("schema") == "pcc.indexed-executable-input.v1", "MALFORMED: emission schema"
+        attempt = claim.get("attempt")
+        assert _hex(attempt, 32) and attempt not in attempts, "AMBIGUOUS: indexed attempt"
+        assert attempt == hashlib.sha256((token + ":" + str(index)).encode("utf-8")).hexdigest()[:32], (
+            "IDENTITY_CHANGED: assigned indexed attempt"
+        )
+        attempts.add(attempt)
+        for document in (claim, emission):
+            assert document.get("invocation") == token, "IDENTITY_CHANGED: module invocation"
+            _index(document.get("index"), index)
+            assert document.get("module") == module_name and document.get("attempt") == attempt, (
+                "IDENTITY_CHANGED: module claim"
+            )
+        assert emission.get("status") == "EMITTED", "MISSING: incomplete indexed emission"
+        assert isinstance(emission.get("passes"), list) and all(
+            isinstance(value, str) for value in emission["passes"]
+        ), "MALFORMED: indexed pass configuration"
+        assert emission["passes"] == list(expected_passes), "IDENTITY_CHANGED: indexed pass configuration"
+        assert input_name in files, "MISSING: indexed input"
+        assert isinstance(emission.get("input"), dict) and type(emission["input"].get("bytes")) is int, (
+            "MALFORMED: indexed input size"
+        )
+        assert emission.get("input") == {"name": input_name, "bytes": sizes[input_name],
+                                          "sha256": hashes[input_name]}, "IDENTITY_CHANGED: indexed input"
+        header = read_header(input_name)
+        assert emission.get("representation") == header["schema"], "MALFORMED: representation mismatch"
+        target = emission.get("target")
+        assert (isinstance(target, str) and target and target != "unknown-unknown-unknown"
+                and target == header.get("triple")), "IDENTITY_CHANGED: indexed target"
+        if expected_target is not None:
+            assert target == expected_target, "IDENTITY_CHANGED: runtime target"
+        output = emission.get("output")
+        assert isinstance(output, dict) and output.get("kind") in ("PCO", "ASM"), "MALFORMED: indexed output"
+        kind = output["kind"]
+        output_name = f"self_backend_output_{index}." + ("pco" if kind == "PCO" else "s")
+        assert output_name in files, "MISSING: emitted output"
+        assert type(output.get("bytes")) is int, "MALFORMED: indexed output size"
+        assert output == {"name": output_name, "kind": kind, "bytes": sizes[output_name],
+                          "sha256": hashes[output_name]}, "IDENTITY_CHANGED: emitted output"
+        expected_names.update((claim_name, receipt_name, input_name, output_name))
+        expected_links.append({"index": index, "module": module_name, "attempt": attempt,
+                               "input_sha256": hashes[input_name], "output_sha256": hashes[output_name],
+                               "output_name": output_name, "kind": kind})
+        modules.append(input_name)
+    assert set(files) == expected_names, "MALFORMED: partial, stale or mixed indexed inventory"
+    assert link.get("modules") == expected_links, "IDENTITY_CHANGED: linked module inventory"
+    assert record["source_sha256"] in [row["source_sha256"] for row in rows], "IDENTITY_CHANGED: invocation source"
+    return invocation, link, modules
+
+
 def read_indexed_inputs(dump, record, binary, read_bounded, *,
                         module_limit=LIMIT, total_limit=LIMIT, json_limit=LIMIT,
                         expected_target=None, expected_passes=(), selected_required=True):
@@ -436,90 +538,15 @@ def read_indexed_inputs(dump, record, binary, read_bounded, *,
     for name in sorted(files):
         raw_files[name], hashes[name] = read_bounded(files[name], sizes[name])
     documents = {name: unique_json(raw_files[name]) for name in json_names}
-    assert all(isinstance(value, dict) for value in documents.values()), "MALFORMED: indexed JSON document"
-    invocation, link = documents["invocation.json"], documents["link.json"]
-    token = record.get("indexed_input_invocation")
-    assert _hex(token, 32), "MALFORMED: missing invocation request"
-    assert invocation.get("schema") == "pcc.indexed-input-invocation.v1", "MALFORMED: invocation schema"
-    assert invocation.get("invocation") == token, "IDENTITY_CHANGED: indexed invocation"
-    rows = invocation.get("modules")
-    assert isinstance(rows, list) and rows, "MISSING: indexed modules"
-    _index(invocation.get("count"), len(rows))
-    assert len(rows) * 4 + 2 <= 128, "OVERSIZE: indexed module inventory"
-    assert link.get("schema") == "pcc.indexed-input-link.v1", "MALFORMED: link schema"
-    assert link.get("invocation") == token, "IDENTITY_CHANGED: link invocation"
-    assert binary.is_file() and not binary.is_symlink(), "MISSING: compiler did not emit an executable"
-    binary_size = binary.stat().st_size
-    assert type(link.get("binary_bytes")) is int and link["binary_bytes"] == binary_size, (
-        "IDENTITY_CHANGED: linked executable size"
+    invocation, link, module_names = verify_indexed_manifest(
+        files, sizes, hashes, documents, record, binary,
+        lambda name: codec_header(raw_files[name]), expected_target, expected_passes,
     )
-    assert link.get("binary_sha256") == _digest_file(binary, binary_size), "IDENTITY_CHANGED: linked executable"
-    expected_names = {"invocation.json", "link.json"}
-    expected_links, modules, attempts, module_names = [], [], set(), set()
-    for index, row in enumerate(rows):
-        assert isinstance(row, dict), "MALFORMED: invocation module"
-        _index(row.get("index"), index)
-        module_name = row.get("module")
-        assert isinstance(module_name, str) and module_name and module_name not in module_names, (
-            "AMBIGUOUS: indexed module name"
-        )
-        module_names.add(module_name)
-        assert _hex(row.get("source_sha256")), "MALFORMED: indexed source hash"
-        claim_name = f"module_{index}.claim.json"
-        input_name, receipt_name = f"self_backend_input_{index}.pidx", f"self_backend_input_{index}.json"
-        assert all(name in documents for name in (claim_name, receipt_name)), "MISSING: indexed module receipt"
-        claim, emission = documents[claim_name], documents[receipt_name]
-        assert claim.get("schema") == "pcc.indexed-input-claim.v1", "MALFORMED: claim schema"
-        assert emission.get("schema") == "pcc.indexed-executable-input.v1", "MALFORMED: emission schema"
-        attempt = claim.get("attempt")
-        assert _hex(attempt, 32) and attempt not in attempts, "AMBIGUOUS: indexed attempt"
-        assert attempt == hashlib.sha256((token + ":" + str(index)).encode("utf-8")).hexdigest()[:32], (
-            "IDENTITY_CHANGED: assigned indexed attempt"
-        )
-        attempts.add(attempt)
-        for document in (claim, emission):
-            assert document.get("invocation") == token, "IDENTITY_CHANGED: module invocation"
-            _index(document.get("index"), index)
-            assert document.get("module") == module_name and document.get("attempt") == attempt, (
-                "IDENTITY_CHANGED: module claim"
-            )
-        assert emission.get("status") == "EMITTED", "MISSING: incomplete indexed emission"
-        assert isinstance(emission.get("passes"), list) and all(
-            isinstance(value, str) for value in emission["passes"]
-        ), "MALFORMED: indexed pass configuration"
-        assert emission["passes"] == list(expected_passes), "IDENTITY_CHANGED: indexed pass configuration"
-        assert input_name in raw_files, "MISSING: indexed input"
-        assert isinstance(emission.get("input"), dict) and type(emission["input"].get("bytes")) is int, (
-            "MALFORMED: indexed input size"
-        )
-        assert emission.get("input") == {"name": input_name, "bytes": sizes[input_name],
-                                          "sha256": hashes[input_name]}, "IDENTITY_CHANGED: indexed input"
-        header = codec_header(raw_files[input_name])
-        assert emission.get("representation") == header["schema"], "MALFORMED: representation mismatch"
-        target = emission.get("target")
-        assert (isinstance(target, str) and target and target != "unknown-unknown-unknown"
-                and target == header.get("triple")), "IDENTITY_CHANGED: indexed target"
-        if expected_target is not None:
-            assert target == expected_target, "IDENTITY_CHANGED: runtime target"
-        output = emission.get("output")
-        assert isinstance(output, dict) and output.get("kind") in ("PCO", "ASM"), "MALFORMED: indexed output"
-        kind = output["kind"]
-        output_name = f"self_backend_output_{index}." + ("pco" if kind == "PCO" else "s")
-        assert output_name in raw_files, "MISSING: emitted output"
-        assert type(output.get("bytes")) is int, "MALFORMED: indexed output size"
-        assert output == {"name": output_name, "kind": kind, "bytes": sizes[output_name],
-                          "sha256": hashes[output_name]}, "IDENTITY_CHANGED: emitted output"
-        expected_names.update((claim_name, receipt_name, input_name, output_name))
-        expected_links.append({"index": index, "module": module_name, "attempt": attempt,
-                               "input_sha256": hashes[input_name], "output_sha256": hashes[output_name],
-                               "output_name": output_name, "kind": kind})
-        modules.append(raw_files[input_name])
-    assert set(files) == expected_names, "MALFORMED: partial, stale or mixed indexed inventory"
-    assert link.get("modules") == expected_links, "IDENTITY_CHANGED: linked module inventory"
+    modules = [raw_files[name] for name in module_names]
     assert len({hashlib.sha256(raw).hexdigest() for raw in modules}) == len(modules), (
         "AMBIGUOUS: duplicate executable IR module"
     )
-    assert record["source_sha256"] in [row["source_sha256"] for row in rows], "IDENTITY_CHANGED: invocation source"
+    token = record.get("indexed_input_invocation")
     # A bounded JSON envelope carries every input/output byte through existing
     # JSON-only artifact selection. Do not silently truncate to make it fit.
     rows = []

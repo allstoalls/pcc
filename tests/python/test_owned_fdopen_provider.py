@@ -9,7 +9,7 @@ import pytest
 
 from pcc.runtime.freestanding_abi_spec import ABI_SPEC
 from pcc.runtime.py import py_abi_constants as abi
-from tests.python.test_owned_tempfile_provider import Obj, Ptr, Runtime
+from tests.python.owned_runtime_model import Obj, Ptr, Runtime
 
 # The model's descriptor calls are the host's fcntl and POSIX open flags.
 POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
@@ -51,6 +51,8 @@ class FileRuntime(Runtime):
             'atomic_cas_i32':self.cas,'atomic_store_i32':lambda p,n,v,*_:self.write(p,n,v),
             'fd_control':self.fd_control,'seek_file':self.seek,'close':self.close,
             'fstat_fields':self.fstat_fields,
+            # No model file has attributes of its own.
+            'pcc_file_dict_value':lambda file,name:None,
             'read':self.read_fd,'write':self.write_fd,
             'pcc_errno_set':lambda value:setattr(self,'errno',value),
             'pcc_errno_get':lambda:self.errno,'pcc_errno_message_into':self.errno_message,
@@ -79,7 +81,6 @@ class FileRuntime(Runtime):
             'py_builtin_callable':lambda obj:self.true if isinstance(obj,Obj) and obj.kind in ('func','class') else self.false,
             'py_exc_builtin_class':lambda tag:Obj('class',tag),
             'py_exc_matches':lambda error,cls:int(error.value[0]==cls.value),
-            'mkstemps':self.ns['pcc_platform_mkstemp_suffix'],
             'open_file_flags':self.open_file_flags,
             'isatty':lambda fd:int(os.isatty(fd)),
             'py_obj_special_call_slots':self.special_call,

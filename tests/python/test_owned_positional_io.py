@@ -11,7 +11,7 @@ import pytest
 
 from pcc.runtime.py import py_abi_constants as abi
 from tests.python.test_owned_fdopen_provider import FileRuntime
-from tests.python.test_owned_tempfile_provider import Obj
+from tests.python.owned_runtime_model import Obj
 
 # The model's calls are the host's os.pwrite and fcntl.
 POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))

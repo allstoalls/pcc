@@ -2,8 +2,11 @@
 import sys as _sys
 
 import _posixcall as _k
+from pcc.extern import c_int, extern
 from pcc.stdlib import _structseq
 from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i64
+
+_page_size = extern("getpagesize", (), c_int)
 
 error = OSError
 
@@ -190,4 +193,4 @@ if not _k.DARWIN:
 
 def getpagesize():
     """The number of bytes in a memory page."""
-    return _k.page_size()
+    return _page_size()

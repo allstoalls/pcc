@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from pcc.frontends.python import source_answers as _source_answers
-from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES
+from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES, SITE_BUILTIN_MODULES
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_parse import reads_annotations
-from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, VALUE_MODULES
+from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, VALUE_MODULES
 
 
 def _source_class_names(source: str) -> list[str]:
@@ -375,7 +375,7 @@ def _source_uses_typing_runtime(source: str) -> bool:
     """
     if _mentions_typing_name(source, ("Generic", "Protocol", "TypeVar")):
         return True
-    return _has_type_parameters(source)
+    return _type_parameter_kinds(source) > 0
 
 
 def _typing_imports(text: str) -> tuple:
@@ -458,6 +458,7 @@ def _source_typing_value_modules(source: str) -> list[str]:
     if not spellings:
         return found
     evaluated = reads_annotations(source) and "import annotations" not in source
+    marks_final = FINAL_MARK in source
     importing = False
     for line in text.splitlines():
         stripped = line.strip()
@@ -470,7 +471,7 @@ def _source_typing_value_modules(source: str) -> list[str]:
                 continue
             at = line.find(spelling)
             while at >= 0:
-                if _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated):
+                if _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated, marks_final):
                     found.append(owner)
                     break
                 at = line.find(spelling, at + 1)
@@ -490,14 +491,14 @@ def _reads_member(source: str, modules, name: str) -> bool:
     return False
 
 
-def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated) -> bool:
+def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated, marks_final) -> bool:
     head = line[:at]
     rest = line[at + len(spelling):at + len(spelling) + 1]
     if head and (head[-1].isalnum() or head[-1] in "_.") or rest and (rest.isalnum() or rest == "_"):
         return False
     before = head.strip()
     if before == "@" and name in COMPILE_TIME_DECORATORS:
-        return False
+        return name == "final" and marks_final
     if name == "cast" and rest == "(" or before.endswith("cast("):
         return False
     if before.startswith("class ") and "(" in before and name != "TypedDict" and name not in CONTAINER_BASES:
@@ -505,11 +506,14 @@ def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated) 
     return evaluated or not _in_annotation(head)
 
 
-def _has_type_parameters(source: str) -> bool:
-    """Whether a line starts like ``type A =``, ``def f[T]`` or ``class C[T]``.
+def _type_parameter_kinds(source: str) -> int:
+    """Bits: 1 when a line starts like ``type A =``, ``def f[T]`` or
+    ``class C[T]``, 2 when such a list has a ``*Ts`` or ``**P``, 4 when one is
+    of a type alias, whose subscript makes a types.GenericAlias.
 
     A string that holds such a line counts too; the module is then included
     without a use."""
+    found = 0
     for word in ("type ", "def ", "class "):
         start = source.find(word)
         while start >= 0:
@@ -527,11 +531,33 @@ def _has_type_parameters(source: str) -> bool:
                     if word == "type ":
                         while end < len(source) and source[end] == " ":
                             end = end + 1
-                        if source[end:end + 1] == "[" or source[end:end + 1] == "=" and source[end:end + 2] != "==":
-                            return True
-                    elif source[end:end + 1] == "[":
-                        return True
+                        if source[end:end + 1] == "=" and source[end:end + 2] != "==":
+                            found |= 1
+                    if source[end:end + 1] == "[":
+                        found |= 5 if word == "type " else 1
+                        if _has_starred_parameter(source, end + 1):
+                            found |= 2
             start = source.find(word, start + 1)
+    return found
+
+
+def _has_starred_parameter(source: str, at: int) -> bool:
+    """Whether an item of the list that starts at ``at`` starts with ``*``."""
+    depth = 1
+    first = True
+    while at < len(source) and depth > 0:
+        letter = source[at]
+        if letter == "*" and depth == 1 and first:
+            return True
+        if letter in "[(":
+            depth += 1
+        elif letter in "])":
+            depth -= 1
+        if letter == ",":
+            first = True
+        elif letter not in " \t\r\n\\":
+            first = False
+        at += 1
     return False
 
 
@@ -781,7 +807,9 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
 
     The module's injected wrapper imports the owned module behind such a
     builtin when the name is read, so the module must be in the program.
-    ``builtins.eval`` counts, ``sys.exit`` and other attributes do not.
+    ``builtins.eval`` counts, ``sys.exit`` and other attributes do not, nor
+    does a name that an assignment binds or a call has as a keyword, nor one
+    in a line that is a comment.
     """
     for name in names:
         start = source.find(name)
@@ -798,7 +826,12 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
                              or _renamed_import(source, start, end))):
                     start = source.find(name, end)
                     continue
-                return True
+                while after == " ":
+                    end += 1
+                    after = source[end] if end < len(source) else ""
+                if ((after != "=" or source[end + 1 : end + 2] == "=")
+                        and not source[source.rfind("\n", 0, start) + 1 : start].lstrip().startswith("#")):
+                    return True
             start = source.find(name, start + 1)
     return False
 
@@ -822,7 +855,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
-    ``_sitebuiltins`` for one that names ``exit`` or ``quit``,
+    the module of each builtin that site adds, such as ``exit``,
+    ``pdb`` for one that calls ``breakpoint``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
     ``_templatelib`` for one that may hold a template string,
@@ -830,10 +864,13 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     ``_pcc_eval`` for one that names ``compile``, ``eval`` or ``exec`` or calls a
     loader's ``exec_module``."""
     out: list[str] = []
-    if _source_uses_builtin_generic_alias(source):
+    type_parameters = _type_parameter_kinds(source)
+    if type_parameters & 4 or "TypeAliasType" in source or _source_uses_builtin_generic_alias(source):
         out.append("_pcc_type_alias")
     if _source_uses_typing_runtime(source):
         out.append("_typing")
+    if type_parameters & 2:
+        out.append("_typing_params")
     out.extend(_source_typing_value_modules(source))
     # Dependency discovery precedes class lifting. Include the owned factory
     # even if the source only imports NamedTuple (possibly under an alias).
@@ -845,8 +882,12 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
         out.append("_pcc_vthread_scope")
     if _source_uses_vthread_loop(source):
         out.append("_pcc_vthread_loop")
-    if _source_names_builtin(source, ("exit", "quit")):
-        out.append("_sitebuiltins")
+    for name in SITE_BUILTIN_MODULES:
+        if SITE_BUILTIN_MODULES[name] not in out and _source_names_builtin(source, (name,)):
+            out.append(SITE_BUILTIN_MODULES[name])
+    if _source_names_builtin(source, ("breakpoint",)):
+        out.append("_pcc_breakpoint")
+        out.append("pdb")
     for name in sorted(PYTHON_BUILTIN_CLASSES):
         if _source_names_builtin(source, (name,)):
             out.append(PYTHON_BUILTIN_CLASSES[name])

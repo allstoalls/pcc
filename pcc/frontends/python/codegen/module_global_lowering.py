@@ -11,7 +11,9 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import (
     _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
 )
-from pcc.frontends.python.pipeline_import_policy import compile_time_export, native_builtin_import_from_owns
+from pcc.frontends.python.pipeline_import_policy import (
+    compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
+)
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -324,9 +326,6 @@ class ModuleGlobalLoweringMixin:
                         "os",
                         "time",
                         "string",
-                        "platform",
-                        "subprocess",
-                        "tempfile",
                         "fileinput",
                         "shlex",
                         "math",
@@ -436,7 +435,8 @@ class ModuleGlobalLoweringMixin:
                                 continue
                             if module_name == "pcc" and imported in ("valueclass", "i64", "u64"):
                                 continue
-                            if native_builtin_import_from_owns(module_name, imported):
+                            if (native_builtin_import_from_owns(module_name, imported)
+                                    and not native_import_binds_value(module_name)):
                                 # A compile-time alias of builtin dispatch.
                                 continue
                             name = alias or imported
@@ -595,6 +595,7 @@ class ModuleGlobalLoweringMixin:
         # py_raise increfs for the TLS slot; this caller created the exception
         # and still owns its own reference.
         self._gc_release(exc)
+        self.builder.call(self.runtime["py_import_error_name"], [self._pooled_cstr_ptr(name, ".exc.name")])
         self._emit_post_call_err_check(getattr(expr, "span", None))
         self.builder.branch(ok_bb)
 

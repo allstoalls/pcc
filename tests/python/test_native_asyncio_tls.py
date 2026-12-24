@@ -1,8 +1,4 @@
-"""TLS servers and clients of asyncio against CPython's.
-
-The tests use an explicitly pinned pcc-native-tls-v1 provider that has the
-server and the client operations; see pcc/stdlib/ssl.py.
-"""
+"""TLS servers and clients of asyncio against CPython's."""
 import os
 import socket
 import ssl
@@ -40,13 +36,8 @@ async def main():
     if os.environ["TEST_MODE"] == "client certificate":
         context.verify_mode = ssl.CERT_REQUIRED
         context.load_verify_locations(os.path.join(DIRECTORY, "other.pem"))
-    if os.environ["TEST_MODE"] == "wrong key":
-        context.load_cert_chain(os.path.join(DIRECTORY, "localhost.pem"), os.path.join(DIRECTORY, "other.key"))
-    try:
-        server = await asyncio.start_server(answer, "127.0.0.1", 0, ssl=context)
-    except ssl.SSLError as error:
-        print("refused:", str(error).split("/")[0])
-        return
+    context.set_alpn_protocols(["http/1.1"])
+    server = await asyncio.start_server(answer, "127.0.0.1", 0, ssl=context)
     print(server.sockets[0].getsockname()[1], flush=True)
     async with server:
         await asyncio.to_thread(input)
@@ -68,7 +59,6 @@ def certificates(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(env="PCC_TLS_PROVIDER_LIBRARY")
 def test_tls_program_matches_cpython(tmp_path, certificates, pcc_runtime_archive, monkeypatch):
     monkeypatch.setenv("TEST_CERTIFICATES", str(certificates))
     main = tmp_path / "program.py"
@@ -92,7 +82,6 @@ def _ask(port, context, **options):
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(env="PCC_TLS_PROVIDER_LIBRARY")
 def test_tls_server_answers_cpython_clients(tmp_path, certificates, pcc_runtime_archive, monkeypatch):
     monkeypatch.setenv("PCC_SELF_LINK", "pcc")
     source, binary = tmp_path / "server.py", tmp_path / "server.bin"
@@ -138,11 +127,3 @@ def test_tls_server_answers_cpython_clients(tmp_path, certificates, pcc_runtime_
 
     serve("plain", plain)
     serve("client certificate", with_certificate)
-    for mode, changed, message in (
-            ("wrong key", {}, "refused: the TLS provider cannot use the certificate '"),
-            ("plain", {"PCC_TLS_PROVIDER_LIBRARY": ""},
-             "refused: native TLS requires PCC_TLS_PROVIDER_LIBRARY and PCC_TLS_PROVIDER_SHA256")):
-        result = subprocess.run([str(binary)], env=dict(environment, TEST_MODE=mode, **changed),
-                                capture_output=True, text=True, timeout=60)
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, f"no such certificate\n{message}\n", "")

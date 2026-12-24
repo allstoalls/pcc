@@ -79,7 +79,7 @@ def test_managed48_allocation_charges_actual_carve(actual_usable):
         store_i64=lambda *a:requested.append(a),
         load_i64=lambda ptr,off:(-3 if actual_usable==48 else -2) if off==-32 else actual_usable,
         pcc_allocator_account_allocate=lambda *a:account.append(a),
-        global_addr=lambda n:n,
+        global_addr=lambda n:n, global_load_ptr=lambda n:0,
         atomic_rmw_i64=lambda *a:counted.append(a))
     assert ns['pcc_allocator_alloc_object'](40) == 0x100030
     assert chosen == [48]

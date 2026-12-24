@@ -70,7 +70,7 @@ class FloorMemory(NumericMemory):
             }[name],
         )
         functions(RUNTIME / 'py_int_ops.py', {'py_int_floordiv', '_bigint_floor'}, self.environment)
-        functions(RUNTIME / 'py_protocol_runtime.py', {'py_user_binop_dispatch', 'py_obj_floordiv', '_float_div_mod'}, self.environment)
+        functions(RUNTIME / 'py_protocol_runtime.py', {'py_user_binop_dispatch', '_has_class_operators', 'py_obj_floordiv', '_float_div_mod'}, self.environment)
         self.environment['_type_of'] = self.type_of
 
     def binary_type_error(self, prefix, left, right):

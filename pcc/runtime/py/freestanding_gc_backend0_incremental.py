@@ -1241,11 +1241,12 @@ def _concurrent_batch() -> i64:
 def pcc_gc_backend0_full_worker_main(arg):
     """The collector thread of one cycle. It keeps nothing of the cycle
     between two batches: a stop may advance or abort the cycle while this
-    thread is parked. It ends with the cycle, or after two seconds of
-    waiting for a collection that owns the tracked nodes; the cycle then
-    goes on in the mutators' stops."""
+    thread is parked. It ends with the cycle, when concurrency is switched
+    off, or after two seconds of waiting for a collection that owns the
+    tracked nodes; the cycle then goes on in the mutators' stops."""
     waited: i64 = 0
     while (atomic_load_i32(global_addr("pcc_gc_full_worker_shutdown"), 0, "acquire") == 0
+            and atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") > 0
             and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0 and waited < 20000):
         outcome: i64 = _concurrent_batch()
         if outcome == 3:
@@ -1264,7 +1265,7 @@ def pcc_gc_backend0_full_worker_main(arg):
 @c_abi_export("pcc_gc_backend0_full_worker_start")
 def _worker_start() -> None:
     mode: i64 = atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire")
-    if mode == 0 or (mode == 2 and pcc_thread_live_count() <= 1):
+    if mode <= 0 or (mode == 2 and pcc_thread_live_count() <= 1):
         return
     if pcc_threads_enabled() == 0:
         return
@@ -1363,13 +1364,31 @@ def pcc_gc_backend0_full_set_slice_us(microseconds: i64) -> i64:
 @c_abi_export("pcc_gc_backend0_full_set_concurrent")
 def pcc_gc_backend0_full_set_concurrent(enabled: i64) -> i64:
     """Let the next cycles of a threaded program run on a collector thread
-    (1) or in the mutators' stops only (0); the previous value."""
+    (1) or in the mutators' stops only (0), which also ends a running
+    collector thread after its batch. -1 is like 0, and for good. Returns
+    whether a collector thread was allowed before."""
     slot = global_addr("pcc_gc_full_concurrent")
     value: i64 = 0
-    if enabled != 0:
+    if enabled > 0:
         value = 1
-    previous: i64 = atomic_rmw_i32("xchg", slot, 0, value, "acq_rel")
-    return 1 if previous != 0 else 0
+    if enabled < 0:
+        value = -1
+    previous: i64 = atomic_load_i32(slot, 0, "acquire")
+    settled: i64 = 0
+    while previous >= 0 and settled == 0:
+        seen: i64 = atomic_cas_i32(slot, 0, previous, value, "acq_rel", "acquire")
+        if seen == previous:
+            settled = 1
+        previous = seen
+    return 1 if previous > 0 else 0
+
+
+@c_abi_export("pcc_gc_backend0_full_end_concurrent")
+def pcc_gc_backend0_full_end_concurrent() -> None:
+    """No collector thread runs from here on. A running one ends first."""
+    pcc_gc_backend0_full_set_concurrent(-1)
+    while atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") != 0:
+        pcc_thread_safepoint()
 
 
 @c_abi_export("pcc_gc_backend0_full_counter")

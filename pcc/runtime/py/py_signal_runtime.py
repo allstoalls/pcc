@@ -27,6 +27,7 @@ from pcc.unsafe import (
 )
 
 
+pcc_signal_set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
 pcc_signal_request_poll = extern("pcc_signal_request_poll", (), c_void)
 pcc_thread_no_park_depth = extern("pcc_thread_no_park_depth", (), c_int64)
 pcc_thread_world_stop_epoch_held = extern("pcc_thread_world_stop_epoch_held", (), c_int64)
@@ -50,7 +51,12 @@ define_global_i32("pcc_signal_interrupt_raises", 0)
 
 @c_abi_export("py_signal_mark_main_thread")
 def py_signal_mark_main_thread() -> None:
+    """The start of a program. As in CPython, a write to a closed pipe and a
+    file over the size limit are errors of the call and do not end the
+    process. Windows has neither signal and refuses the numbers."""
     store_i32(global_addr("pcc_signal_main_thread"), 0, 1)
+    pcc_signal_set_disposition(13, 1)  # SIGPIPE
+    pcc_signal_set_disposition(25, 1)  # SIGXFSZ
 
 
 @c_abi_export("py_signal_on_main_thread")

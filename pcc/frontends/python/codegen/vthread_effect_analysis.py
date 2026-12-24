@@ -2081,7 +2081,7 @@ def compute_vthread_may_park_methods(
     return method_ids, method_keys
 
 
-def _collect_all_method_effect_names(
+def collect_all_method_effect_names(
     module: Module,
     native_exports: Optional[dict],
     may_park_method_keys: set[str],
@@ -2200,6 +2200,39 @@ def _unresolved_method_effect_reason(
             + ", module " + repr(getattr(receiver_ty, "module", None)) + ")"
         )
     return ""
+
+
+def vthread_unproven_method_call_key(
+    expr: Call,
+    method_names: set[str],
+    module: Module,
+    native_exports: Optional[dict],
+    current_class: Optional[str],
+    fd: Optional[FuncDef] = None,
+    proof_cache: Optional[dict] = None,
+) -> Optional[str]:
+    """The key of a call in a resumable function whose method only the live
+    lookup finds, when a parking method of the program has its name."""
+    func = expr.func
+    if (not isinstance(func, Attr) or func.name not in method_names
+            # The receiver of these decides at run time how it parks.
+            or func.name in ("acquire", "wait", "join")
+            or isinstance(getattr(func.obj, "ty", None), _BUILTIN_VALUE_RECEIVER_TYPES)):
+        return None
+    if isinstance(func.obj, Name):
+        from pcc.frontends.python.pipeline_exports import module_import_origins
+
+        origins = None if proof_cache is None else proof_cache.get(("import-origins", id(module)))
+        if origins is None:
+            origins = module_import_origins(module.body)
+            if proof_cache is not None:
+                proof_cache[("import-origins", id(module))] = origins
+        if func.obj.ident in origins:
+            return None
+    if (vthread_proven_method_call_key(expr, current_class, None, module, fd, proof_cache=proof_cache) is not None
+            or _vthread_proven_export_method_call_target(expr, native_exports, module, proof_cache) is not None):
+        return None
+    return "any." + func.name
 
 
 def _function_attr_calls(
@@ -2729,7 +2762,7 @@ def classify_vthread_park_boundaries(
                 _function_attr_calls(fd, nodes),
                 _function_local_class_hints(fd, methods, nodes),
             )
-    effect_method_names = _collect_all_method_effect_names(
+    effect_method_names = collect_all_method_effect_names(
         module,
         native_exports,
         may_park_method_keys,
@@ -2762,7 +2795,8 @@ def classify_vthread_park_boundaries(
             scope_nodes=nodes,
             binding_state=binding_state,
         )
-        if not reason:
+        # A function that parks calls such a method through its live lookup.
+        if not reason and fd.name not in may_park_function_names:
             reason = _unresolved_method_effect_reason(
                 fd,
                 None,
@@ -2799,7 +2833,7 @@ def classify_vthread_park_boundaries(
             scope_nodes=nodes,
             binding_state=binding_state,
         )
-        if not reason:
+        if not reason and class_name + "." + fd.name not in may_park_method_keys:
             reason = _unresolved_method_effect_reason(
                 fd,
                 class_name,
@@ -3179,4 +3213,5 @@ __all__ = [
     "vthread_proven_export_method_call_key",
     "vthread_proven_method_call_key",
     "vthread_proven_suspension_call_key",
+    "vthread_unproven_method_call_key",
 ]

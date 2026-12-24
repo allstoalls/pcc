@@ -261,7 +261,7 @@ def _instance_class(obj):
 
 
 def _special_call(obj, name, arg, nargs: int, handled):
-    """``type(obj).name(obj, *args)`` for a class instance: a NEW result.
+    """``type(obj).name(obj, *args)`` for a class or its instance: a NEW result.
 
     The owning special dispatch reads every MRO owner's namespace before its
     native method table, so a member a class keeps only in its namespace (a
@@ -270,7 +270,7 @@ def _special_call(obj, name, arg, nargs: int, handled):
     member's failure is NULL with handled=1.
     """
     store_i64(handled, 0, 0)
-    if _is_user_instance(obj) == 0:
+    if _is_user_instance(obj) == 0 and _type_of(obj) != PY_TYPE_CLASS:
         if is_tagged_int(obj) == 0 and pcc_capi_is_cext_type_tag(_type_of(obj)) != 0:
             return _special_call_extension(obj, name, arg, nargs, handled)
         return null()
@@ -1246,7 +1246,7 @@ def _py_obj_unary(value, op: int):
         result = pcc_capi_cext_unary_number(value, offset)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
-    if _is_user_instance(value) != 0:
+    if _has_class_operators(tag) != 0:
         name = cstr("__invert__")
         if op == 45:
             name = cstr("__neg__")
@@ -1293,6 +1293,14 @@ def py_user_binop_dispatch(a, b, name, rname, type_err_msg):
     return py_raise_binary_type_error(type_err_msg, a, b)
 
 
+def _has_class_operators(tag: int) -> int:
+    """Whether a class may define the operators of an object with this tag: an
+    instance, or a class, for which its metaclass defines them."""
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_floordiv")
 def py_obj_floordiv(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
@@ -1317,12 +1325,7 @@ def py_obj_floordiv(a, b):
         return py_float_from_f64(load_f64(quotient, 0))
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 11)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,
@@ -1595,7 +1598,7 @@ def _sequence_inplace(a, b, op_code: int, handled):
     The right operand's reflected method runs first, as binary_op1 tries it
     before PyNumber_InPlaceAdd/Multiply reach sq_inplace_concat/repeat.
     """
-    if _is_user_instance(b) != 0:
+    if _has_class_operators(_type_of(b)) != 0:
         reflected = cstr("__radd__") if op_code == 0 else cstr("__rmul__")
         selected = stack_alloc(8)
         result = py_user_special_dispatch(b, reflected, a, null(), 1, 7, null(), selected)
@@ -1680,7 +1683,7 @@ def py_obj_inplace_op(a, b, op_code: int):
             if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
                 return result
             py_decref(result)
-        elif _is_user_instance(a) != 0:
+        elif _has_class_operators(at) != 0:
             selected = stack_alloc(8)
             result = py_user_special_dispatch(a, _inplace_dunder(op_code), b, null(), 1, 7, null(), selected)
             if load_i64(selected, 0) != 0:

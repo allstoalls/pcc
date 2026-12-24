@@ -32,10 +32,7 @@ def _generate(source):
 
 
 @pytest.mark.parametrize("header,base,qualified", [
-    ("from threading import Event\n", "Event", "threading.Event"),
-    ("from threading import Lock as Base\n", "Base", "threading.Lock"),
-    ("import threading\n", "threading.Condition", "threading.Condition"),
-    ("import threading as th\n", "th.RLock", "threading.RLock"),
+    ("import threading\n", "threading.get_ident", "threading.get_ident"),
     ("from typing import SupportsInt\n", "SupportsInt", "typing.SupportsInt"),
     ("import typing\n", "typing.SupportsInt", "typing.SupportsInt"),
     # typing's collections.abc aliases need the module's own import of
@@ -61,7 +58,10 @@ def test_owned_module_name_without_a_native_class_is_rejected(header, base, qual
     "import abc\n\n\nclass Meta(abc.ABCMeta):\n    pass\n",
     "from abc import ABCMeta as Base\n\n\nclass Meta(Base):\n    pass\n",
     "class Event:\n    pass\n\n\nclass W(Event):\n    pass\n",
-    # The compiled threading provider defines Thread, Timer and local.
+    # The compiled threading provider defines Thread, Timer, local and the
+    # classes of its events, conditions and semaphores.
+    "from threading import Event\n\n\nclass W(Event):\n    pass\n",
+    "import threading\n\n\nclass W(threading.Condition):\n    pass\n",
     "import threading\n\n\nclass W(threading.Thread):\n    pass\n",
     "from threading import Thread, local\n\n\nclass W(Thread):\n    pass\n\n\nclass L(local):\n    pass\n",
     # A TypedDict class binds a typing form (typeddict_classes.py).

@@ -53,7 +53,8 @@ def main():
             strings.append((chr(point), width))
         for text, width in strings:
             only_string = ParsedModule(text, (), (), None)
-            bound = 4096 + 32 + width
+            # Exact strings reserve 8 bytes plus the independent JSON width.
+            bound = 4096 + 8 + width
             assert bound <= receipts.LIMIT
             _bounded_capture_budget(only_string, bound)
             refused = False
@@ -82,7 +83,9 @@ def main():
         type_cases.append((TypeDesc("array", width=1 << 64, count=1 << 64), 165))
         for value, width in type_cases:
             typed = ParsedModule("", (GlobalDef("g", value, "0", False, False),), (), None)
-            bound = 4451 + width
+            # Base 4283 includes 4096, seven exact scalar reserves of 8,
+            # global syntax, fixed fields and the unchanged bool/tuple charges.
+            bound = 4283 + width
             _bounded_capture_budget(typed, bound)
             refused = False
             try:
@@ -93,9 +96,10 @@ def main():
             assert refused
         # Nine-field global syntax is 18 bytes, plus two for the outer list.
         # Keep the conservative cold charge on each flag: False=33, True=34.
+        # Only the seven exact scalar reserves changed from 32 to 8.
         for is_constant, is_internal, width in (
-            (False, False, 4485), (False, True, 4486),
-            (True, False, 4486), (True, True, 4487),
+            (False, False, 4317), (False, True, 4318),
+            (True, False, 4318), (True, True, 4319),
         ):
             global_value = GlobalDef(
                 "g", TypeDesc("int", 64), "0", is_constant, is_internal,
@@ -150,7 +154,9 @@ def main():
         assert failure["stage"] == "codec-preflight"
         assert failure["reason"] == "conservative_limit"
         assert failure["index"] == 0 and failure["remaining_bytes"] == 16
-        assert failure["observed_bytes"] == 4096
+        # The compact wire has a minimum 128-byte preflight, distinct
+        # from the noncompact walk's 4096-byte initial conservative reserve.
+        assert failure["observed_bytes"] == 128
         assert not os.path.exists(os.path.join(dump, "self_backend_input_0.json"))
         assert receipts.prepare_link([("probe", "PCO", "missing-output")]) is None
         assert receipts._read_json(marker) == failure
@@ -174,6 +180,19 @@ def main():
     completed = receipts._read_json(os.path.join(dump, "link.json"))
     assert completed["invocation"] == context["invocation"]
     assert len(receipts._entries(dump)) == 6
+    if sys.argv[2] == "raw":
+        assert invocation["schema"] == "pcc.indexed-input-invocation.v2"
+        assert completed["schema"] == "pcc.indexed-input-link.v2"
+        assert completed["mode"] == receipts.RAW_SPOOL_MODE
+        assert capture["representation"] == "pcc.self-backend.indexed-module.v1"
+        # A mode-specific input mutation must be rejected even though the
+        # actual emitted-object bytes and complete link receipt still match.
+        with open(os.path.join(dump, capture["input"]["name"]), "wb") as stream:
+            assert stream.write(b"changed input") == 13
+        assert receipts.prepare_link(artifacts) is None
+        assert os.path.isfile(os.path.join(dump, "indexed-capture-failed"))
+        print("INDEXED_NATIVE_RAW_PROTOCOL_OK")
+        return
     # Exclusive metadata collisions must preserve the first bytes and poison.
     assert receipts.begin_capture(parsed, context, []) is None
     assert os.path.isfile(os.path.join(dump, "indexed-capture-failed"))
@@ -237,7 +256,7 @@ def test_indexed_receipts_execute_owned_protocol_five_gc(
         assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_FAILURE_OK\n", "")
         failure = read_first_recorded_failure(failure_dump, record)
         assert failure["stage"] == "codec-preflight" and failure["index"] == 0
-        assert failure["remaining_bytes"] == 16 and failure["observed_bytes"] == 4096
+        assert failure["remaining_bytes"] == 16 and failure["observed_bytes"] == 128
         bounded = root / "oversize"
         bounded.mkdir()
         for index in range(129):
@@ -245,3 +264,19 @@ def test_indexed_receipts_execute_owned_protocol_five_gc(
         result = run_process_group_timeout([str(binary), str(bounded), "inventory"],
                                           env=environment, timeout=10)
         assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
+        raw_root = root / "raw"
+        raw_root.mkdir()
+        raw_dump = raw_root / "dump"
+        raw_dump.mkdir()
+        (raw_root / "source.py").write_bytes((root / "source.py").read_bytes())
+        (raw_root / "worker.manifest").write_text("native raw capture assignment\n")
+        raw_environment = dict(environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(raw_dump),
+                               PCC_DEBUG_SELF_IR_RECEIPT_MODE="raw-spool-v1")
+        result = run_process_group_timeout([str(binary), str(raw_root), "raw"],
+                                          env=raw_environment, timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_RAW_PROTOCOL_OK\n", "")
+        raw_link = json.loads((raw_dump / "link.json").read_text())
+        assert raw_link["schema"] == "pcc.indexed-input-link.v2"
+        assert raw_link["mode"] == "raw-spool-v1"
+        raw_record = {**record, "indexed_retention_format": "raw-spool-v1"}
+        assert read_first_recorded_failure(raw_dump, raw_record)["stage"] == "retained-hash"

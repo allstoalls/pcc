@@ -199,7 +199,7 @@ def _emit_unprovided_import_from_error(host, module_name, names, span) -> None:
                 "ImportError",
                 "cannot import name " + repr(attr_name) + " from " + repr(module_name),
                 span,
-                module_name=module_name,
+                about=module_name,
             )
             return
     host._emit_unprovided_import_error(module_name, span)
@@ -536,9 +536,6 @@ class ImportLoweringMixin:
             "os",
             "time",
             "string",
-            "platform",
-            "subprocess",
-            "tempfile",
             "fileinput",
             "shlex",
             "math",
@@ -1290,7 +1287,6 @@ class ImportLoweringMixin:
         case the names are compile-time markers and we register each
         one in a per-module registry without emitting any runtime IR."""
         import_module = _import_from_module_or_empty(stmt)
-        raw_import_module = import_module
         if self._is_extern_scaffold_import_module(import_module):
             self._register_extern_scaffold_imports(stmt)
             self._emit_ir_scaffold_provider_init(import_module, stmt.names)
@@ -1491,26 +1487,6 @@ class ImportLoweringMixin:
             if not remaining_names:
                 return
             stmt_names = remaining_names
-            if (
-                _import_from_level_or_zero(stmt) > 0
-                and raw_import_module == ""
-                and self._native_export_module_in_program(import_module)
-            ):
-                exports = native_table.get(import_module, {})
-                for attr_name, _as_name in stmt_names:
-                    if attr_name == "*":
-                        continue
-                    if attr_name in exports:
-                        continue
-                    self._emit_builtin_exception_and_branch(
-                        "ImportError",
-                        "cannot import name "
-                        + repr(attr_name)
-                        + " from "
-                        + repr(import_module),
-                        stmt.span,
-                    )
-                    return
             if self._has_native_import_from_targets(
                 stmt,
                 import_module,

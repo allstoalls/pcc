@@ -51,6 +51,7 @@ class _ClassLoweringProbe:
 
 class _ClassExportProbe(ClassModelLoweringMixin):
     def __init__(self):
+        self.ast_module = SimpleNamespace(name="pkg.probe")
         self.class_lowering = _ClassLoweringProbe()
         self._class_type_export_cache = {}
         self._native_module_exports = {

@@ -146,7 +146,7 @@ def test_capi_eval_dependencies(tmp_path, monkeypatch, tokens, expected):
         [str(entry)], ["entry"], recursive_stdlib=False, ir_scaffold_mode="on",
     )
     assert modules.count("_pcc_eval") == expected
-    assert modules.count("pcc.frontends.python.py_parse") == expected
+    assert modules.count("_ast_parser") == expected
 
 
 def test_installed_compile_and_eval_prototypes(tmp_path):

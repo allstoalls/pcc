@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from pcc.proof.arithmetic import (band_left, band_right, both, le_antisym, le_false_lt, lt_false_le, lt_suc_le, monus_back,
     mul_mono, mul_mono_right, nat_eq_refl, nat_eq_true, not_true, suc_mul, zero_add)
 from pcc.proof.described_fixed_slots import (ordinals, only_owned_slots,
-    exact_descriptor_bytes, ValidFixedWord, ValidFixedTable, TableSlot, AlignedWord, accepted_fixed_table)
+    immutable_v1_dispatch, exact_descriptor_bytes, ValidFixedWord, ValidFixedTable, TableSlot, AlignedWord, accepted_fixed_table)
 from pcc.proof.described_repeated_slots_source import (described_extent, described_total, described_offset,
     described_visit, described_examined, described_next, described_header_sizes, described_repeat_guard,
     described_alignment_guard, described_header_ok, element_word_ok, element_table_ok, described_descriptor_ok, described_extent_projection)
-from pcc.proof.described_fixed_slots_source import fixed_inputs_nonnegative, fixed_table_ok
+from pcc.proof.described_fixed_slots_source import described_counted_branch, fixed_inputs_nonnegative, fixed_table_ok
 from pcc.proof.integer import pos
 from pcc.proof.division import div, division, mod, mod_less
 from pcc.proof.memory import At, Field, Slot
@@ -456,6 +456,16 @@ class ElementWord[stride: Nat, previous: Int, offset: Nat](ValidElementWord[stri
     within: Eq[offset + 8 <= stride, True]
     alignment: Eq[mod(offset, 8), 0]
     increasing: Eq[previous < nonneg(offset), True]
+
+
+def accepted_repeated_dispatch(missing: Bool, descriptor_bytes: Nat, version: Nat, prefix: Nat, stride: Nat,
+                               fixed_refs: Nat, element_refs: Nat, repeats: Nat, i64_prefix: Eq[prefix <= 9223372036854775807, True],
+                               accepted: Eq[described_header_ok(missing, descriptor_bytes, version, prefix, stride, fixed_refs, element_refs, repeats), True],
+                               visitor_version: Nat, immutable: Eq[visitor_version, version]) -> Eq[described_counted_branch(visitor_version), False]:
+    checked = accepted_described_header(missing, descriptor_bytes, version, prefix, stride, fixed_refs, element_refs, repeats, i64_prefix, accepted)
+    match checked:
+        case DescribedHeaderChecked(_, version_one, _, _, _):
+            return immutable_v1_dispatch(version, version_one, visitor_version, immutable)
 
 
 def accepted_element_word(stride: Nat, previous: Int, value: Int,

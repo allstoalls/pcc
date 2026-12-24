@@ -1231,6 +1231,74 @@ proved about the model alone, and so are the sole reference and the borrowed
 argument. The admission follows calls by name through the runtime, where a
 function whose address is taken counts as called.
 
+#### Objects that compiled code counts
+
+Programs of the [functional layer](../design/functional-layer.md) count the owners
+of their objects in generated code. The runtime allocates such an object, reads
+its slots and collects cycles. Three things are proved: the model, that the
+runtime's source fits it, and that the generated code does what the model says.
+
+**The model.** A program retains, releases, ends, makes and stores objects, and
+takes over what a slot owned. At a gate the collector and the rest of the process
+may do anything that the heap model above allows. For every such program:
+
+| Theorem | What it says |
+| --- | --- |
+| [`stays_reachable`](../../pcc/proof/collector_counted_programs.py) | What the program can still reach has its storage |
+| [`lost_cycle_goes`](../../pcc/proof/collector_counted_programs.py) | A set of objects that nothing outside it names, owns or roots is gone after the next collection whose batch has it, in whatever order the marking goes from the objects that the verdict keeps |
+| [`ends_run`](../../pcc/proof/collector_counted_heap.py) | Ending an object, and all that ends with it, is a run of allowed moves of the heap model, in whatever order the slots are taken |
+| [`can_end`](../../pcc/proof/collector_counted_heap.py) | That work comes to an end, after at most as many objects as there are references |
+
+The first says that nothing in use is freed, the second that no cycle stays.
+
+**The runtime's source.** `python -m pcc.proof.extract_counted` translates it as the
+other extractors do:
+
+| Source function | Theorem | What it covers |
+| --- | --- | --- |
+| `pcc_gc_visit_object_slots` | [`visits_slots`](../../pcc/proof/collector_counted_slots.py) | The visitor sees each slot that names an object, in order, and no constant or empty slot |
+| The verdict and the disposal | [`subtracts_counted`](../../pcc/proof/collector_counted_walk.py), [`marks_counted`](../../pcc/proof/collector_counted_passes.py), [`clears_counted`](../../pcc/proof/collector_counted_clear.py) | Subtraction, marking and clearing treat these objects as their theorems ask of any object, so the results above hold for them |
+| `pcc_rt_object_alloc` | [`allocates`, `refuses`, `turns_back`](../../pcc/proof/collector_counted_alloc.py) | A zeroed object with one owner that the collector can read, or null and no storage lost |
+| `pcc_rt_object_free` | [`frees`, `frees_once`](../../pcc/proof/collector_counted_free.py) | One block goes, and a second call for it is a fault |
+| The switch of the collector's thread | [`never_again`, `barred_stays`, `ends_quietly`, `prepares`](../../pcc/proof/collector_counted_thread.py) | The thread takes no batch once such an object may exist, and no call starts it again |
+
+The proof found a case that it did not cover at first. A dead object that the
+program keeps for later links the next one in the word that otherwise holds the
+number of its elements. The walker multiplies that word by zero, so the theorem
+now speaks of the product instead of the word.
+
+[The tests](../../tests/proof/test_collector_counted.py) state the claims again,
+refuse eleven wrong edits of the source and compare the model of an end with a
+count from scratch. [Others](../../tests/proof/test_collector_counted_source.py)
+run the source beside its translation on random memories.
+
+**The generated code.** `python -m pcc.proof.extract_compiled` lets
+[`objects.py`](../../pcc/ir/objects.py) generate its functions and translates
+their PCC IR. A relation, [`Shown`](../../pcc/proof/collector_counted_shown.py),
+says how memory shows a heap of the model: counts, slots, descriptors and the
+pools of dead objects that the code keeps. For memory that shows a heap of any
+shape:
+
+| Generated function | Theorem | What it covers |
+| --- | --- | --- |
+| `retain`, `release` | [`retains`, `releases`](../../pcc/proof/collector_counted_operations.py) | One count more or less. The last count ends the object. Constants are left alone |
+| `end` | [`it_ends`](../../pcc/proof/collector_counted_ends.py) | The loop comes to an end and has ended what the model ends, cycles included |
+| `discard` | [`lets_go_of`](../../pcc/proof/collector_counted_letting.py) | An object without slots goes to the pool of its size or back to the runtime |
+| `fixed_0` to `fixed_16` | [`reuses`](../../pcc/proof/collector_counted_reuse.py) | A pool gives out a live object with one owner, and never gives it out twice |
+
+After each of them memory shows the heap of the model again, so they can follow
+one another in any order. [The tests](../../tests/proof/test_collector_counted_code.py)
+state the claims again and refuse fourteen wrong edits of the generator.
+[Another](../../tests/proof/test_collector_counted_code_runs.py) runs the IR
+beside its translation on random heaps.
+
+Not proved yet: the generated `take`, `discard` for a size that the compiler
+knows, and the opening and closing of the pools; that a gate of the allocator
+leaves memory that shows a heap; and that a language's compiler places these
+operations rightly and fills each new object. Tests with an observer check them.
+The start of the collector's thread is not translated. The protocol covers it by
+letting a start happen at any time.
+
 Not proved yet about the source: that the state after the selection, the holds,
 the finalizers and the weak references meets the premises of the disposal, and
 steps 4 and 6 above. The world resumes after the freeing loop, but the theorem

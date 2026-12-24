@@ -237,6 +237,12 @@ class _ConditionOracle:
 
         return compare
 
+    def at_most(self, first, second):
+        if isinstance(first, _Raw) or isinstance(second, _Raw):
+            self.error = (3, "'<=' not supported")
+            return 0
+        return 1 if first <= second else 0
+
     def safepoint(self):
         assert not self.mutex.held, "STW acknowledged while holding Condition"
         self.safepoints += 1

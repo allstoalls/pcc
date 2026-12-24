@@ -31,7 +31,9 @@ module-scope ``_NAME = 5`` or ``_NAME: i64 = 5`` there is a module variable,
 and every use of it was a load from memory (6,615 uses of 1,467 names in 60
 ports, header offsets and limb masks in inner loops among them). Its private
 integer constants are substituted into their uses in the same way, and each
-variable keeps its definition for any other object that reads it. A name
+variable keeps its definition for any other object that reads it. As a port
+has no module init either, a constant that is computed is defined with the
+literal of its value. A name
 qualifies only when the whole module binds it once, to an integer literal,
 at module scope: a public name, one a function rebinds through ``global``,
 or one bound again by any other statement stays an ordinary variable. An
@@ -392,7 +394,38 @@ def fold_module_int_constants(module: Module) -> Module:
     return _py_ast_node_replace(module, {"body": tuple(body)})
 
 
+def _spell_port_constants(module: Module) -> Module:
+    """``NAME = 1 << 56`` of a runtime port as the literal of its value.
+
+    A port has no module init, so its variables have to be defined with their
+    values: a computed one would stay zero.
+    """
+    if not _declares_marker(module, _RUNTIME_PORT_MARKER):
+        return module
+    known = {}
+    body = []
+    changed = False
+    for stmt in module.body:
+        if (
+            isinstance(stmt, Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], Name)
+            and stmt.has_value
+        ):
+            value = constant_int_value(stmt.value, known)
+            if value is not None:
+                known[stmt.targets[0].ident] = value
+                if _literal_int_value(stmt.value) is None:
+                    stmt = _py_ast_node_replace(stmt, {"value": _literal_expr(value, stmt.targets[0])})
+                    changed = True
+        body.append(stmt)
+    if not changed:
+        return module
+    return _py_ast_node_replace(module, {"body": tuple(body)})
+
+
 def _fold_runtime_port_int_constants(module: Module) -> Module:
+    module = _spell_port_constants(module)
     constants = collect_runtime_port_int_constants(module)
     if not constants:
         return module

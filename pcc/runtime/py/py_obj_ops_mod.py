@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -59,6 +60,14 @@ def _type_of(o) -> int:
     return load_i32(o, 8)
 
 
+def _has_class_operators(tag: int) -> int:
+    """Whether a class may define the operators of an object with this tag: an
+    instance, or a class, for which its metaclass defines them."""
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:
+        return 1
+    return 0
+
+
 @c_abi_export("py_obj_mod")
 def py_obj_mod(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
@@ -103,12 +112,7 @@ def py_obj_mod(a, b):
         return result
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 3)
-    if (
-        at == PY_TYPE_INSTANCE
-        or at >= PY_TYPE_USER_CLASS_START
-        or bt == PY_TYPE_INSTANCE
-        or bt >= PY_TYPE_USER_CLASS_START
-    ):
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         return py_user_binop_dispatch(
             a,
             b,

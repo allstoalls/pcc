@@ -636,6 +636,8 @@ def py_dealloc_file(o) -> None:
     free(load_ptr(o, 48))  # what the file was opened with (py_file._FILE_OPENED)
     # The file below it, a text file's buffer or a buffered file's raw one.
     py_decref(pcc_gc_load_ptr(o, ptr_add(o, 56)))
+    # The attributes a program gave it (py_file._FILE_DICT).
+    py_decref(pcc_gc_load_ptr(o, ptr_add(o, 64)))
     pcc_gc_free_object_memory(o)
 
 

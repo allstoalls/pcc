@@ -80,7 +80,7 @@ def test_version_literals_emission_and_provider_agree():
         sys.version_info.minor,
         sys.version_info.micro,
     ) == target
-    assert sys.version == "3.15.3 (pcc self-host)"
+    assert sys.version == "3.15.3 (pcc self-host) [pcc]"
     assert platform.python_version() == "3.15.3"
     assert platform.python_version_tuple() == ("3", "15", "3")
 

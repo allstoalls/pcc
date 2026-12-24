@@ -100,6 +100,11 @@ def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr
     return 0
 
 
+@c_abi_export("pcc_os_thread_create")
+def pcc_os_thread_create(output: c_ptr, function: c_ptr, argument: c_ptr) -> i64:
+    return pthread_create(output, null(), function, argument)
+
+
 @c_abi_export("pthread_join")
 def pthread_join(record: c_ptr, output: c_ptr) -> i64:
     if ptr_is_null(record):

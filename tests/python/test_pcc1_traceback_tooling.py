@@ -49,15 +49,14 @@ def test_traceback_runtime_mirrors_keep_source_line_and_function_frames():
         assert "Traceback (most recent call last):" in source
 
 
-def test_inspect_boundaries_are_honest():
+def test_inspect_is_not_answered_by_the_compiler():
+    """Every function is the module's, which is CPython's file: getsource
+    once gave the whole file for a function of the program."""
     inspect_source = (ROOT / "pcc/stdlib/inspect.py").read_text(encoding="utf-8")
-    inspect_lowering = (
-        ROOT / "pcc/frontends/python/codegen/native_modules.py"
-    ).read_text(encoding="utf-8")
-    for name in ("signature", "isfunction", "ismethod", "isclass", "getfullargspec"):
+    for name in ("signature", "isfunction", "ismethod", "isclass", "getfullargspec", "getsource", "getmro"):
         assert "def " + name + "(" in inspect_source
-    for name in ("getsource", "getmro"):
-        assert 'attr_name == "' + name + '"' in inspect_lowering
+    inspect_lowering = (ROOT / "pcc/frontends/python/codegen/native_modules.py").read_text(encoding="utf-8")
+    assert "getsource" not in inspect_lowering
 
 
 def test_compiler_profile_schema_names_mode_and_phase(tmp_path, monkeypatch):

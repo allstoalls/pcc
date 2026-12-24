@@ -1,6 +1,5 @@
-"""Runtime process statuses cross the declared Python constructor ABI once."""
+"""A machine integer crosses the declared Python constructor ABI once."""
 import os
-from pathlib import Path
 import re
 
 import pytest
@@ -19,9 +18,8 @@ PROVIDER = '''class CalledProcessError(Exception):
         self.stderr = stderr
 '''
 CALLS = {
-    "run": "subprocess.run(argv, check=True)",
-    "timeout": "subprocess.run(argv, check=True, timeout=1)",
-    "check_call": "return subprocess.check_call(argv)",
+    "raise": "raise subprocess.CalledProcessError(len(argv), argv)",
+    "return": "return subprocess.CalledProcessError(len(argv), argv)",
 }
 
 
@@ -73,34 +71,21 @@ def test_process_status_matches_actual_constructor_operand_abi(tmp_path, monkeyp
     (tmp_path / "provider.ll").write_text(provider_ir)
     (tmp_path / "caller.ll").write_text(caller_ir)
     definitions = dict(re.findall(r"(?m)^\s*(%[^\s=]+) = ([^\n]+)", caller_ir))
+    # An annotated list may be of a subclass, whose length is asked for in
+    # another block: the status is where the two meet.
+    lengths = [name for name, value in definitions.items() if re.search(r"@py_list_len\(", value)]
     raw_statuses = [name for name, value in definitions.items()
-                    if re.search(r"@py_subprocess_run(?:_timeout)?\(", value)]
+                    if value.startswith("phi i64 ") and "[" + lengths[0] + "," in value]
     assert len(raw_statuses) == 1
     raw_status = raw_statuses[0]
     boxes = [name for name, value in definitions.items()
              if "@py_int_from_i64(i64 " + raw_status + ")" in value]
     status_operand = call.group(1).split(",")[1].strip().split()[-1]
-    assert len(boxes) == (0 if machine_provider else 1) + (shape == "check_call")
+    assert len(boxes) == (0 if machine_provider else 1)
     if machine_provider:
         assert status_operand == raw_status
     else:
-        # The initializer receives a reload of the owned boxed-status root.
-        # Trace its exact slot and stored value, not a guessed SSA name.
-        load = definitions[status_operand]
-        assert "@pcc_gc_load_ptr(" in load
-        root_pointer = load.split("@pcc_gc_load_ptr(", 1)[1].rstrip(")").split(",")[-1].strip().split()[-1]
-        def underlying(value):
-            expression = definitions.get(value, "")
-            return underlying(expression.split()[2]) if expression.startswith("bitcast ") else value
-        rooted_boxes = []
-        for line in caller_ir.splitlines():
-            if "@pcc_gc_store_root(" not in line or "call" not in line:
-                continue
-            operands = line.split("@pcc_gc_store_root(", 1)[1].rstrip(")").split(",")
-            pointer, value = [operand.strip().split()[-1] for operand in operands]
-            if underlying(pointer) == underlying(root_pointer) and value in boxes:
-                rooted_boxes.append(value)
-        assert len(rooted_boxes) == 1
+        assert status_operand in boxes
     assert not re.search(r"\bcall [^\n]*@py_cpy_", caller_ir)
 
 

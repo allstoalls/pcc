@@ -1065,6 +1065,11 @@ class AssignmentStatementLoweringMixin:
             # fallback) can hold a different value when a later read runs,
             # so the name stays an ordinary variable.
             builtin_alias_kind = None
+        if (builtin_alias_kind is not None and builtin_alias_kind.startswith("builtins.")
+                and self.current_func_def is not None and target.ident not in self._current_global_names):
+            # The aliases are the module's: another function that reads its
+            # global of this name would get the class as well.
+            builtin_alias_kind = None
         if builtin_alias_kind is not None:
             self._register_native_builtin_value_alias(
                 target.ident,

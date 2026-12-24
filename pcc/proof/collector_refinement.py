@@ -316,6 +316,12 @@ def and_left_false(a: Bool, b: Bool, e: Eq[a, False]) -> Eq[a and b, False]:
             return Refl()
 
 
+def both_false(a: Bool, b: Bool, p: Eq[a, False], q: Eq[b, False]) -> Eq[a or b, False]:
+    match p, q:
+        case (Refl(), Refl()):
+            return Refl()
+
+
 def alone[w: World, k: Layout](
     index: Indexed[w, k], u: Nat, v: Nat, tu: Eq[k.tracked(u), True], tv: Eq[k.tracked(v), True],
     e: Eq[k.node(u), k.node(v)],
@@ -418,6 +424,12 @@ def missed(ours: Bool, here: Bool, new: Cell, old: Cell, end: Cell, e: Eq[here, 
             return rest
         case (False, Refl()):
             return rest
+
+
+def poked_other(m: Memory, a: Nat, p: Nat, new: Cell, b: Nat, o: Nat, apart: Eq[b == a, False]) -> Eq[
+    put(m, At(a, 0), p, new).heap(b)(o), m.heap(b)(o)
+]:
+    return missed(o == 0 + p, b == a, new, m.heap(b)(o), m.heap(b)(o), apart, Refl())
 
 
 def node_low[w: World](k: Layout, index: Indexed[w, k], c: Nat, tc: Eq[k.tracked(c), True]) -> Eq[

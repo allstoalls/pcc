@@ -49,10 +49,12 @@ def _accessor(module, name):
                 if isinstance(stmt, pa.FuncDef) and stmt.name == ACCESSOR_PREFIX + name)
 
 
-def _accessor_pairs(module, name):
-    display = next(node for node in _nodes(_accessor(module, name).body)
-                   if isinstance(node, pa.DictExpr))
-    return display.pairs
+def _accessor_pairs(module, name, body=-1):
+    """The items of the dict that the accessor returns: the last one evaluates
+    the annotations where the def stands. In a module that reads annotations
+    another comes before it, for a format that brings the values of names."""
+    displays = [node for node in _nodes(_accessor(module, name).body) if isinstance(node, pa.DictExpr)]
+    return displays[body].pairs
 
 
 def _annotate_stores(module):
@@ -90,6 +92,9 @@ def test_a_module_that_reads_annotations_stores_annotate_functions():
     values = [value for _, value in pairs]
     assert [type(value).__name__ for value in values] == ["Name", "Name", "StrLit", "Name", "Subscript"]
     assert [values[0].ident, values[1].ident, values[2].value, values[3].ident] == ["int", "str", "Later", "int"]
+    given = [value for _, value in _accessor_pairs(module, keys[0], 0)]
+    assert [type(value).__name__ for value in given] == ["Name", "Name", "StrLit", "Name", "Subscript"]
+    assert given[0].ident != "int" and given[2].value == "Later"
     assert _annotate_stores(parse_and_lift(source % "__name__", "reads.py", "reads")) == []
 
 

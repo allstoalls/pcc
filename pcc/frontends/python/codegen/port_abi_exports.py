@@ -47,7 +47,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PYDICTOBJECT_INDICES_OFFSET": {"kind": "constant", "value_kind": "int", "value": 32},
         "PYDICTOBJECT_ITEM_COUNT_OFFSET": {"kind": "constant", "value_kind": "int", "value": 16},
         "PYFLOATOBJECT_VALUE_OFFSET": {"kind": "constant", "value_kind": "int", "value": 16},
-        "PYGENOBJECT_QUALNAME_OFFSET": {"kind": "constant", "value_kind": "int", "value": 56},
+        "PYGENOBJECT_CODE_OFFSET": {"kind": "constant", "value_kind": "int", "value": 56},
         "PYINLINEGENOBJECT_ITEMS_OFFSET": {"kind": "constant", "value_kind": "int", "value": 72},
         "PYINLINEGENOBJECT_LENGTH_OFFSET": {"kind": "constant", "value_kind": "int", "value": 64},
         "PYINSTANCEOBJECT_CLS_OFFSET": {"kind": "constant", "value_kind": "int", "value": 16},

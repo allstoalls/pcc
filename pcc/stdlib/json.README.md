@@ -19,7 +19,7 @@ Differences in the source:
   such a result with one `write` call.
 - `json.decoder` keeps its table of constants in a `dict`, and the encoder writes
   `frozendict` values only when that builtin exists.
-- `json.tool` and `python -m json` are absent.
+- `json.tool` and `json.__main__` are CPython's, unchanged.
 
 Upstream SHA-256:
 

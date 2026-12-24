@@ -18,6 +18,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -57,6 +58,9 @@ py_int_from_i64 = extern("py_int_from_i64", (c_int64,),       c_ptr)
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
 py_bigint_to_pyobject = extern("py_bigint_to_pyobject", (c_ptr,), c_ptr)
 py_decref       = extern("py_decref",       (c_ptr,),         c_void)
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
+)
 py_obj_type_tag  = extern("py_obj_type_tag",  (c_ptr,),         c_int64)
 py_str_utf8      = extern("py_str_utf8",      (c_ptr,),         c_ptr)
 py_float_to_f64  = extern("py_float_to_f64",  (c_ptr,),         c_double)
@@ -892,19 +896,31 @@ def py_obj_as_int_object(obj, base: int):
         # Extension scalars publish conversion slots in tp_as_number.
         # Preserve the owned integer result, including arbitrary precision.
         return PyNumber_Long(obj)
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:  # __int__, then __index__
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START or tag == PY_TYPE_CLASS:  # __int__, then __index__
         method_text = cstr(".__int__() must return an int, not ")
-        method = py_obj_getattr(obj, cstr("__int__"))
-        if ptr_is_null(method):
-            if py_err_occurred() != 0:
-                py_clear_exception()
-            method = py_obj_getattr(obj, cstr("__index__"))
-            method_text = cstr(".__index__() must return an int, not ")
-        if not ptr_is_null(method):
-            empty = py_tuple_new(0)
-            result = py_obj_call(method, empty, global_load_ptr("py_None"))
-            py_decref(empty)
-            py_decref(method)
+        called = stack_alloc(8)
+        store_i64(called, 0, 0)
+        result = null()
+        if tag == PY_TYPE_CLASS:
+            # The metaclass's methods; those of the class are its instances'.
+            result = py_user_special_dispatch(obj, cstr("__int__"), null(), null(), 0, 0, null(), called)
+            if load_i64(called, 0) == 0:
+                method_text = cstr(".__index__() must return an int, not ")
+                result = py_user_special_dispatch(obj, cstr("__index__"), null(), null(), 0, 0, null(), called)
+        else:
+            method = py_obj_getattr(obj, cstr("__int__"))
+            if ptr_is_null(method):
+                if py_err_occurred() != 0:
+                    py_clear_exception()
+                method = py_obj_getattr(obj, cstr("__index__"))
+                method_text = cstr(".__index__() must return an int, not ")
+            if not ptr_is_null(method):
+                empty = py_tuple_new(0)
+                result = py_obj_call(method, empty, global_load_ptr("py_None"))
+                py_decref(empty)
+                py_decref(method)
+                store_i64(called, 0, 1)
+        if load_i64(called, 0) != 0:
             if ptr_is_null(result) != 0 or is_tagged_int(result) != 0:
                 return result
             result_tag: int = py_obj_type_tag(result)

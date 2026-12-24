@@ -834,7 +834,6 @@ def _runtime_signatures_part_20():
     "py_recursion_leave": (_VOID, [_PTR, _I64], False),
     "py_frame_push": (_VOID, [_PTR, _PTR], False),
     "py_frame_pop": (_VOID, [_PTR], False),
-    "py_frame_code_register": (_VOID, [_PTR], False),
     "py_sys_getframe": (_PYOBJ, [_I64], False),
     "py_sys_getrecursionlimit": (_I64, [], False),
     "py_exc_handled_current": (_PYOBJ, [], False),
@@ -902,9 +901,9 @@ def _runtime_signatures_part_21():
     "py_obj_property_has_native_getter": (_I64, [_PYOBJ, _CSTR, _PTR], False),
     "py_func_new_named": (_PYOBJ, [_PTR, _PYOBJ, _CSTR], False),
     "py_func_new_signature_slots": (_I64, [_PTR, _PTR, _PTR, _CSTR, _PTR], False),
-    "py_func_init_metadata_slots": (_I64, [_PTR, _CSTR, _CSTR], False),
+    "py_func_init_metadata_slots": (_I64, [_PTR, _CSTR], False),
     "py_func_new_static_def": (
-        _I64, [_PTR, _CSTR, _CSTR, _CSTR, _CSTR, _PYOBJ, _I64, _PTR, _PTR], False,
+        _I64, [_PTR, _CSTR, _CSTR, _CSTR, _PYOBJ, _I64, _PTR, _PTR], False,
     ),
     "py_func_set_vector_entry": (_VOID, [_PYOBJ, _PTR], False),
     "py_func_vector_tuple_entry": (_PYOBJ, [_PTR, _PYOBJ, _PYOBJ, _I64], False),
@@ -933,7 +932,7 @@ def _runtime_signatures_part_22():
     "py_gen_take_completed": (_PYOBJ, [_PYOBJ], False),
     "py_gen_run_may_park_sync": (_PYOBJ, [_PYOBJ], False),
     "py_gen_set_may_park": (_VOID, [_PYOBJ], False),
-    "py_gen_set_qualname": (_VOID, [_PYOBJ, _PTR], False),
+    "py_gen_set_code": (_VOID, [_PYOBJ, _PTR], False),
     "py_gen_is_may_park": (_I64, [_PYOBJ], False),
     "py_gen_is_continuation": (_I64, [_PYOBJ], False),
     "py_gen_next": (_PYOBJ, [_PYOBJ], False),
@@ -1174,30 +1173,18 @@ def _runtime_signatures_part_27():
     "py_os_getpid": (_PYOBJ, [], False),
     "py_msvcrt_locking": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_os_kill": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_subprocess_check_output": (_PYOBJ, [_PYOBJ], False),
-    "py_subprocess_run": (_I64, [_PYOBJ, _I32], False),
-    "py_subprocess_run_timeout": (_I64, [_PYOBJ, _I32, _I64], False),
     "py_sysconfig_get_config_var": (_PYOBJ, [_PYOBJ], False),
     "py_os_listdir": (_PYOBJ, [_PYOBJ], False),
     "py_shlex_split": (_PYOBJ, [_PYOBJ], False),
-    "py_tempdir_type": (_PYOBJ, [], False),
-    "py_tempfile_mkdtemp_function": (_PYOBJ, [], False),
-    # tempfile.mkstemp(suffix, prefix, dir, text) and gettempdir(): NEW
-    # results; mkstemp borrows its arguments.
-    "py_tempfile_mkstemp": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_tempfile_gettempdir": (_PYOBJ, [], False),
     "py_file_fdopen_function": (_PYOBJ, [], False),
     "py_file_fdopen_options": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_file_close_checked": (_VOID, [_PYOBJ], False),
-    "py_namedtempfile_function": (_PYOBJ, [], False),
     "py_file_fspath": (_PYOBJ, [_PYOBJ], False),
     "py_os_open_function": (_PYOBJ, [], False),
     "py_os_close_function": (_PYOBJ, [], False),
     "py_os_pwrite_function": (_PYOBJ, [], False),
     "py_os_ftruncate_function": (_PYOBJ, [], False),
     "py_os_mkdir_function": (_PYOBJ, [], False),
-    "py_tempdir_new": (_PYOBJ, [_PYOBJ], False),
-    "py_tempdir_cleanup": (_VOID, [_PYOBJ], False),
     }
 
 
@@ -1227,9 +1214,6 @@ def _runtime_signatures_part_29():
     # behind it, so everything beyond getitem/setitem/get/contains had
     # no lowering and fell through to CPython.
     "py_os_environ_snapshot": (_PYOBJ, [], False),
-    # subprocess.run(env=...): CPython replaces the environment, which is
-    # `env -i K=V ... cmd` for the shell command the runtime builds.
-    "py_subprocess_run_env": (_I64, [_PYOBJ, _I32, _PYOBJ], False),
     "py_os_environ_setitem": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_os_environ_contains": (_I32, [_PYOBJ], False),
     "py_os_path_join": (_PYOBJ, [_PYOBJ], False),
@@ -1414,6 +1398,7 @@ def _runtime_signatures_part_32():
     "py_valuebox_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_valuebox_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
     "py_instance_new": (_PYOBJ, [_PYOBJ], False),
+    "py_object_new": (_PYOBJ, [_PYOBJ], False),
     "py_instance_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_instance_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_getattr_default": (_PYOBJ, [_PYOBJ, _CSTR], False),
@@ -2663,6 +2648,9 @@ def _cross_object_signatures_part_15():
     # Live bytes are published per thread in batches.
     "pcc_gc_live_bytes_note": (("c_int64",), "c_void"),
     "pcc_gc_live_bytes_flush": ((), "c_void"),
+    # A started thread frees its attribute and method tables when it exits.
+    "py_class_thread_exit": ((), "c_void"),
+    "py_class_special_thread_exit": ((), "c_void"),
     # A registered thread keeps its exception root until it unregisters.
     "py_tls_exc_retire_root": ((), "c_void"),
     # A started thread keeps emptied scheduler-root nodes until it exits.

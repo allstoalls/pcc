@@ -19,7 +19,6 @@ PLATFORM_SYMBOLS = (
     "pcc_platform_stat_kind",
     "pcc_platform_stat_mtime",
     "pcc_platform_realpath",
-    "pcc_platform_mkdtemp",
 )
 
 
@@ -160,54 +159,6 @@ int main(int argc, char **argv) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
-def _run_mkdtemp_harness(tmp_path: Path, name: str, obj: Path) -> None:
-    harness = tmp_path / (name + ".c")
-    executable = tmp_path / name
-    template_prefix = tmp_path / (name + "-owned-")
-    harness.write_text(
-        r"""
-#include <stdio.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
-void *pcc_platform_mkdtemp(char *path_template);
-
-int main(int argc, char **argv) {
-    char first[8192];
-    char second[8192];
-    struct stat st;
-    if (argc != 2) return 1;
-    if (snprintf(first, sizeof(first), "%sXXXXXX", argv[1]) <= 0) return 2;
-    if (snprintf(second, sizeof(second), "%sXXXXXX", argv[1]) <= 0) return 3;
-    if (pcc_platform_mkdtemp(first) != first) return 4;
-    if (pcc_platform_mkdtemp(second) != second) return 5;
-    if (strcmp(first, second) == 0) return 6;
-    if (stat(first, &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 0777) != 0700) return 7;
-    if (stat(second, &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 0777) != 0700) return 8;
-    if (rmdir(first) != 0 || rmdir(second) != 0) return 9;
-    return 0;
-}
-""",
-        encoding="utf-8",
-    )
-    link = subprocess.run(
-        ["clang", "-fno-builtin", str(harness), str(obj),
-         *linux_runtime_objects(tmp_path, "freestanding_linux_directory", "freestanding_errno"), "-o", str(executable)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert link.returncode == 0, link.stdout + link.stderr
-    run = subprocess.run(
-        [str(executable), str(template_prefix)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-
-
 # The C harness and the object checks are written for ELF and Mach-O hosts.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
@@ -230,31 +181,14 @@ def test_platform_fs_object_owns_path_queries_with_platform_boundary(tmp_path):
     assert undefined.returncode == 0, undefined.stdout + undefined.stderr
     if sys.platform == "darwin":
         assert set(undefined.stdout.split()) - {"U"} == {
-            # path queries
             "_access",
             "_getcwd",
-            "_getpid",
-            "_mkdir",
             "_readlink",
             "_stat",
-            # mkstemp-style exclusive files and directory-tree removal
-            "_chmod",
-            "_openat",
-            "_opendir",
-            "_readdir",
-            "_closedir",
-            "_unlinkat",
-            "___error",
-            "_malloc",
-            "_free",
         }
     else:
         assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
-        assert set(undefined.stdout.split()) - {"U"} == {
-            "getcwd", "malloc", "free",
-            "pcc_linux_directory_open", "pcc_linux_directory_next",
-            "pcc_linux_directory_error", "pcc_linux_directory_close",
-        }
+        assert set(undefined.stdout.split()) - {"U"} == {"getcwd"}
     _run_platform_harness(tmp_path, "platform_fs_llvm", obj)
 
 
@@ -264,7 +198,6 @@ def test_platform_fs_self_backend_runs_same_path_query_abi(tmp_path):
     obj = _build_platform_self_object(tmp_path)
     _run_platform_harness(tmp_path, "platform_fs_self", obj)
     _run_realpath_harness(tmp_path, "platform_fs_realpath_self", obj)
-    _run_mkdtemp_harness(tmp_path, "platform_fs_mkdtemp_self", obj)
 
 
 # The C harness and the object checks are written for ELF and Mach-O hosts.
@@ -272,13 +205,6 @@ def test_platform_fs_self_backend_runs_same_path_query_abi(tmp_path):
 def test_platform_fs_realpath_resolves_relative_symlink_components(tmp_path):
     obj = _build_platform_object(tmp_path)
     _run_realpath_harness(tmp_path, "platform_fs_realpath", obj)
-
-
-# The C harness and the object checks are written for ELF and Mach-O hosts.
-@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_platform_fs_mkdtemp_creates_unique_directories(tmp_path):
-    obj = _build_platform_object(tmp_path)
-    _run_mkdtemp_harness(tmp_path, "platform_fs_mkdtemp", obj)
 
 
 @pytest.mark.usefixtures("host_compiler")
@@ -293,9 +219,9 @@ def test_linux_platform_fs_lowers_to_raw_syscalls(tmp_path):
     # getcwd is a named C entry that the owned Linux leaf defines.
     linux_leaf = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_linux_libc.py"
     assert '@c_abi_typed_export("getcwd", "ptr", ("ptr", "u64"))' in linux_leaf.read_text(encoding="utf-8")
-    assert ir_text.count("syscall") >= 6
+    assert ir_text.count("syscall") >= 4
     asm = emit_self_asm(ir_text, target)
-    assert asm.count("syscall") >= 6
+    assert asm.count("syscall") >= 4
 
 
 def test_runtime_archive_plan_selects_platform_fs_object():
@@ -392,5 +318,5 @@ def test_complete_platform_module_owns_new_export(tmp_path, target):
     output=tmp_path/'platform.ll'
     compile_python(str(source),str(output),emit_llvm_only=True,python_library=True,target_triple=target)
     text=output.read_text();verify_ir_text(text)
-    assert re.search(r'define[^\n]*i64 @pcc_platform_mkstemp_suffix\(ptr ',text)
+    assert re.search(r'define[^\n]* @pcc_platform_realpath\(ptr ',text)
     assert not re.search(r'\bcall[^\n]*@py_cpy_',text)

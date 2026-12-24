@@ -55,6 +55,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,
@@ -351,9 +352,10 @@ def _dealloc_ptr_is_instance(o) -> bool:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset
-    and ReferenceType ``cls``'s MRO holds: each keeps its value or its items
-    in the one appended payload owner, so two conflict."""
+    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset,
+    property, staticmethod, classmethod and ReferenceType ``cls``'s MRO holds:
+    each keeps its value or its items in the one appended payload owner, so
+    two conflict."""
     if not _ptr_is_class(cls):
         return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
@@ -364,6 +366,7 @@ def _class_payload_bases(cls) -> int:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
                 or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_WEAKREF):
             count = count + 1
         index = index + 1
@@ -1004,9 +1007,8 @@ def py_class_finish_native_bases(cls):
     return result
 
 
-def _refuse_final_base(base) -> int:
-    """-1 with CPython's TypeError when ``base`` is a builtin type without
-    Py_TPFLAGS_BASETYPE."""
+def _is_final(base) -> int:
+    """Whether ``base`` is a builtin type without Py_TPFLAGS_BASETYPE."""
     tag: int = py_builtin_type_class_tag(base)
     if (tag != PY_TYPE_BOOL and tag != PY_TYPE_NONE and tag != PY_TYPE_MEMORYVIEW
             and tag != PY_TYPE_FUNC and tag != PY_TYPE_ELLIPSIS and tag != PY_TYPE_NOTIMPLEMENTED
@@ -1015,6 +1017,58 @@ def _refuse_final_base(base) -> int:
             and ptr_eq(base, global_load_ptr("pcc_slice_cls")) == 0
             and py_iter_adapter_class_kind(base) < 5
             and py_weakref_is_proxy_class(base) == 0):
+        return 0
+    return 1
+
+
+@c_abi_export("py_class_type_flags")
+def py_class_type_flags(cls) -> int:
+    """``cls.__flags__``: the Py_TPFLAGS bits that describe the class itself,
+    not CPython's layout of its instances."""
+    flags: int = 0x1000  # READY
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        flags = flags | 0x100  # IMMUTABLETYPE
+        if _is_final(cls) == 0:
+            flags = flags | 0x400  # BASETYPE
+    else:
+        flags = flags | 0x4600  # HEAPTYPE, BASETYPE, HAVE_GC
+        key = _abc_text(cstr("__abstractmethods__"))
+        names = null()
+        if ptr_is_null(key) == 0:
+            names = py_dict_get(py_class_attrs_dict(cls, 1), key)
+            py_decref(key)
+        if ptr_is_null(names) == 0:
+            if py_obj_truthy(names) != 0:
+                flags = flags | 0x100000  # IS_ABSTRACT
+            py_decref(names)
+    index: int = 0
+    while index < load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET):
+        base = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(base)
+        if tag == PY_TYPE_INT:
+            flags = flags | 0x1000000
+        elif tag == PY_TYPE_LIST:
+            flags = flags | 0x2000000
+        elif tag == PY_TYPE_TUPLE:
+            flags = flags | 0x4000000
+        elif tag == PY_TYPE_BYTES:
+            flags = flags | 0x8000000
+        elif tag == PY_TYPE_STR:
+            flags = flags | 0x10000000
+        elif tag == PY_TYPE_DICT:
+            flags = flags | 0x20000000
+        elif ptr_eq(base, py_exc_builtin_class(0)) != 0:
+            flags = flags | 0x40000000
+        elif ptr_eq(base, global_load_ptr("pcc_type_cls_type")) != 0:
+            flags = flags | 0x80000000
+        index = index + 1
+    return flags
+
+
+def _refuse_final_base(base) -> int:
+    """-1 with CPython's TypeError when ``base`` is a builtin type without
+    Py_TPFLAGS_BASETYPE."""
+    if _is_final(base) == 0:
         return 0
     message = stack_alloc(200)
     length: int = _type_new_message_append(message, 0, cstr("type '"))
@@ -1397,6 +1451,7 @@ def _class_mark_builtin_roles(cls) -> None:
         if tag == PY_TYPE_DICT or (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
             py_class_mark_dict_subclass(cls)
         if (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG
+                or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0):
             py_class_mark_builtin_container_subclass(cls)
         index = index + 1
@@ -2284,11 +2339,17 @@ def _abc_function_is_abstract(function) -> int:
     return -1 if py_err_occurred() != 0 else truth
 
 
+@c_abi_export("py_value_is_abstract")
+def py_value_is_abstract(value) -> int:
+    """_abc_value_is_abstract, for ``__isabstractmethod__`` itself."""
+    return _abc_value_is_abstract(value)
+
+
 def _abc_value_is_abstract(value) -> int:
     """CPython's ``getattr(value, "__isabstractmethod__", False)`` for the
     values a class body binds: a function, a classmethod or staticmethod
-    (abstract with its function) and a property (abstract when an accessor
-    is). Other values are not abstract."""
+    (abstract with its function), a property (abstract when an accessor is)
+    and an instance of a class. Other values are not abstract."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return 0
     if not _ptr_can_have_header(value):
@@ -2312,8 +2373,9 @@ def _abc_value_is_abstract(value) -> int:
             result = _abc_function_is_abstract(
                 pcc_gc_load_ptr(value, ptr_add(value, PYPROPERTYOBJECT_FDEL_OFFSET)))
         return result
-    if _is_extension_value(value):
-        # A C extension's function type, such as Cython's.
+    if _is_extension_value(value) or tag == PY_TYPE_INSTANCE or (
+            tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        # A C extension's function type, such as Cython's, is one of them.
         flag = py_obj_getattr(value, cstr("__isabstractmethod__"))
         if ptr_is_null(flag) != 0:
             if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
