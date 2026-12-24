@@ -22,6 +22,7 @@ specialization is not a template: its class and bodies are bound where it is
 defined.
 """
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.deduced_results import bind_member
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 from pcc.frontends.cpp.types import is_enum_type
@@ -393,11 +394,12 @@ class Instantiation:
         self.dtype, self.pattern, self.scope = dtype, pattern, scope
         self.members = []
 
-    def defer(self, definition):
+    def defer(self, parser, definition):
         """Give each in-class body to the request that first uses it."""
         for pending in definition.inline_constructors + definition.inline_methods:
             member = DeferredMember(self, definition, pending)
             pending.symbol.class_template_instance = member
+            bind_member(parser, member)
             self.members.append(member)
 
     def request_all(self, parser):
@@ -410,6 +412,7 @@ class DeferredMember:
 
     def __init__(self, instantiation, definition, pending):
         self.instantiation, self.definition, self.pending = instantiation, definition, pending
+        self.bound = None
 
     def request(self, parser, coord):
         from pcc.frontends.cpp.class_template_members import has_tu_local_type
@@ -420,6 +423,11 @@ class DeferredMember:
         parser.instance_registry.request((symbol, ()), symbol, self)
 
     def bind(self, parser):
+        if self.bound is None:
+            self.bound = self._bind(parser)
+        return self.bound
+
+    def _bind(self, parser):
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, project_definition
         pending, pattern = self.pending, self.instantiation.pattern
         saved = enter(parser, pending.tokens, pending.parameter_scope, self.instantiation.scope,
@@ -458,7 +466,7 @@ _CONTEXT = (
     ("partial_variant", None),
     ("instantiating_template", False), ("template_function", None), ("default_argument_binding", None),
     ("member_function", None), ("this_symbol", None), ("return_type", None), ("current_function", None),
-    ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0), ("closure_deduction", None),
+    ("temporary_storage", None), ("unevaluated_depth", 0), ("placeholder_depth", 0),
     ("function_jumps", None), ("constexpr_if_depth", 0),
     ("class_result_projection", None), ("class_result_constructed_returns", None),
     ("class_result_object", None), ("full_expression", None),

@@ -172,13 +172,14 @@ def define_addressed_constants(parser, tree):
 
 def declare_placeholder(parser, definition):
     """`static constexpr auto m = value;` in a class, if it is ahead here."""
+    from pcc.frontends.cpp.deduced_results import ahead as function_ahead
     from pcc.frontends.cpp.placeholder_types import ahead, deduced_type
     with parser.cursor.tentative():
         first = parser._peek()
         specifiers = []
         while parser._peek().value in ("static", "constexpr", "inline"):
             specifiers.append(parser.cursor.take().value)
-        found = ahead(parser)
+        found = ahead(parser) and not function_ahead(parser)
     if not found:
         return False
     if sorted(specifiers) not in (["constexpr", "static"], ["constexpr", "inline", "static"]):

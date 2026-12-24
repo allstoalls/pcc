@@ -216,7 +216,7 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
     if parser._accept(';'):
         tokens = None
     else:
-        tokens = collect_definition(parser, owner.injected) if constructor else collect_body(parser)
+        tokens = collect_definition(parser) if constructor else collect_body(parser)
     record = MethodPattern(owner, symbol, tuple(params), tuple(parameter_symbols), parameter_scope, tokens)
     symbol.member_pattern = record
     owner.methods.append(record)
@@ -225,7 +225,7 @@ def parse_signature(parser, owner, name, result_type, static=False, constructor=
 
 def bind_patterns(parser, owner):
     """Validate every definition at the primary definition point, even if unused."""
-    from pcc.frontends.cpp.constructors import parse_member_initializers
+    from pcc.frontends.cpp.mem_initializers import parse as parse_member_initializers
     from pcc.frontends.cpp.arrays import const_array_elements
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     fields = ('cursor', 'scope', 'template_function', 'return_type', 'member_function',

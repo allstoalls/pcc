@@ -63,6 +63,10 @@ class Symbol:
         self.evaluated_value = None
         # Whether this is `this` in the evaluation of a call.
         self.evaluated_object = False
+        # The placeholder in the declared result type, what a use calls to
+        # replace it, and the definition that this binds (deduced_results.py).
+        self.deduced_result = self.result_binder = self.bound_definition = None
+        self.binding_result = False
         self._nonthrowing = False
         # What decides `nonthrowing` when it is first needed, and what does so
         # for the specializations of a template (exception_specifications.py).
@@ -1091,4 +1095,6 @@ def best_viable(name, found, types, coord):
     # [dcl.fct.def.delete]/2: even in unevaluated expressions, but
     # only *after* normal overload resolution has selected the function.
     require_usable(selected, coord)
+    from pcc.frontends.cpp.deduced_results import use
+    use(selected, coord)
     return selected

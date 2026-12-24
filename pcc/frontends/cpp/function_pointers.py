@@ -77,6 +77,8 @@ def require_class_operands(parser, types, coord):
 
 
 def _type_of(parser, selected, coord):
+    from pcc.frontends.cpp.deduced_results import use
+    use(selected, coord)
     if selected.variadic:
         unsupported(coord, "pointers to functions with an ellipsis are not implemented")
     require_class_operands(parser, (selected.dtype,) + selected.parameters, coord)

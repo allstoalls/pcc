@@ -51,18 +51,23 @@ def parse_decltype(parser):
         parser._expect(")")
     finally:
         parser.unevaluated_depth -= 1
+    return type_of(expression, token.coord)
+
+
+def type_of(expression, coord):
+    """[dcl.type.simple]/4: what `decltype` gives for this expression."""
     if expression.symbol is not None and expression.symbol.kind == "function":
         raise CppDiagnostic("cpp.unsupported.decltype-functions",
-                            "function entity decltype requires overload/type formation", token.coord)
+                            "function entity decltype requires overload/type formation", coord)
     if expression.decltype_entity is not None:
         return expression.decltype_entity
     if expression.xvalue_object is not None:
         from pcc.frontends.cpp.references import rvalue_reference
-        return rvalue_reference(expression.xvalue_object.dtype, token.coord)
+        return rvalue_reference(expression.xvalue_object.dtype, coord)
     if expression.lvalue or expression.assignment_result:
         from pcc.frontends.cpp.types import ReferenceType, array_type
         if array_type(expression.dtype) or getattr(expression, "bit_field", False):
             raise CppDiagnostic("cpp.unsupported.references",
-                                "decltype of this glvalue requires another reference type", token.coord)
+                                "decltype of this glvalue requires another reference type", coord)
         return ReferenceType(expression.dtype)
     return expression.dtype

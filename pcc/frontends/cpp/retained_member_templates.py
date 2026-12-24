@@ -16,6 +16,7 @@ parameters declared between the class and the function parameters. One that no
 call instantiates is not checked ([temp.res]/8). A definition outside the class
 belongs here only if the template has a pack (parameter_packs.py).
 """
+from pcc.frontends.cpp.deduced_results import bind_template
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol, retained_serial
 
@@ -52,9 +53,12 @@ def retain_tokens(parser, definition, symbol, parameter_symbols, tokens):
     symbol.definition_scope = definition.scope
     declare(parser, symbol)
     symbol.retained_body = tuple(tokens)
+    bind_template(parser, symbol)
 
 
 def instantiate_body(parser, instance, request_coord):
+    if instance.bound_definition is not None:
+        return instance.bound_definition
     from pcc.frontends.cpp.class_template_members import has_tu_local_type
     from pcc.frontends.cpp.member_template_instances import concrete_type
     from pcc.frontends.cpp.members import object_pointer_type

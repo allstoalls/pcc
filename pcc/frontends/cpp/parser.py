@@ -30,7 +30,7 @@ from pcc.frontends.cpp.classes import (
 from pcc.frontends.cpp.initializers import (
     lower_aggregate_initializer, parse_initializer_list,
 )
-from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp import deduced_results, floating_constants
 from pcc.frontends.cpp.constants import (
     KNOWN, binary_fact, converted_fact, floating, glvalue_fact, known, not_constant, operands_fact, unary_fact,
     unmodeled,
@@ -264,7 +264,6 @@ class CppParser:
         self.introduced_classes = []
         # The lambda-expressions that were read (closures.py), and the definitions of their functions.
         self.closures, self.closure_definitions = {}, []
-        self.closure_deduction = None
         # unevaluated_depth in the initializer of a placeholder type, which is
         # an evaluated expression that is read for its type first.
         self.placeholder_depth = 0
@@ -1140,6 +1139,8 @@ class CppParser:
     def _scalar_type(name, dtype, coord):
         if isinstance(dtype, ReferenceType):
             return c_ast.PtrDecl([], CppParser._scalar_type(name, dtype.referent, coord), coord)
+        if deduced_results.pending(dtype):
+            dtype = "void"  # Until the body has given the type.
         plain = unqualified(dtype)
         while array_type(plain):
             plain = plain.element
@@ -1733,6 +1734,8 @@ class CppParser:
             if trailing_result:
                 self.cursor.take()
                 result_type = None  # The declarator gives it.
+            elif deduced_results.ahead(self):
+                result_type = deduced_results.take(self)
             elif namespace_declaration and not template_parameters and self._placeholder_variable_ahead():
                 result_type = deduced_type(self)
             else:
@@ -2164,6 +2167,10 @@ class CppParser:
             raise CppDiagnostic("cpp.main-template", "main cannot be a template", name.coord)
         new_symbol = Symbol(name.value, "function", name.coord, arity=len(params), dtype=result_type,
                             parameters=tuple(unqualified(dtype) for param, dtype in params))
+        if deduced_results.pending(result_type):
+            if virtual_specifier is not None:
+                raise CppDiagnostic("cpp.invalid-placeholder", "a virtual function has no deduced result type", name.coord)
+            new_symbol.deduced_result = result_type
         new_symbol.explicit_inline = bool(inline_specifiers)
         # No other unit can name a function whose signature names a class of this one.
         new_symbol.internal_linkage = explicit_static or internal_signature
@@ -2372,6 +2379,9 @@ class CppParser:
                 return defer(self, parent, symbol, result_type, parameter_scope, parameter_symbols, declaration, name.coord)
             return self._bind_function_body(symbol, result_type, parameter_scope, parameter_symbols,
                                             declaration, this_symbol, member_owner, name.coord)
+        if deduced_results.pending(result_type) and not definition:
+            self._expect(";")
+            return None  # Nothing can call the function before its definition, which gives the C type.
         declaration = self._decl(symbol.c_name, result_type, name.coord)
         if symbol.noreturn:
             declaration.funcspec = ["_Noreturn"]
@@ -2454,6 +2464,7 @@ class CppParser:
         previous_class_result = getattr(self, 'class_result_projection', None)
         previous_constructed_returns = getattr(self, 'class_result_constructed_returns', None)
         previous_result_object = getattr(self, 'class_result_object', None)
+        deducing = deduced_results.pending(result_type)
         self.class_result_constructed_returns = []
         result_plan = getattr(symbol, 'class_result_abi', None)
         from pcc.frontends.cpp.exceptions import declare_nonthrowing
@@ -2461,7 +2472,8 @@ class CppParser:
         self.class_result_projection = ((result_plan, symbol.class_result_hidden_name)
                                         if result_plan is not None else None)
         from pcc.frontends.cpp.class_result_objects import ResultObject, place
-        result_object = self.class_result_object = ResultObject(self, result_type) if result_plan is not None else None
+        result_object = self.class_result_object = (
+            ResultObject(self, None if deducing else result_type) if result_plan is not None or deducing else None)
         symbol.parameter_symbols = parameter_symbols
         from pcc.frontends.cpp.jumps import FunctionJumps
         previous_jumps, self.function_jumps = self.function_jumps, FunctionJumps()
@@ -2475,6 +2487,9 @@ class CppParser:
             from pcc.frontends.cpp.noreturn import end_body
             end_body(symbol, body, coord)
             self.function_jumps.finish()
+            if deducing:
+                deduced_results.finish(self, symbol, declaration, coord)
+                result_plan = getattr(symbol, 'class_result_abi', None)
             if result_plan is not None:
                 from pcc.frontends.cpp.class_result_body import require_constructed_returns
                 require_constructed_returns(body, self.class_result_constructed_returns, coord)
@@ -2642,9 +2657,9 @@ class CppParser:
             return self.lifetimes.jump(token.value, jump, token.coord)
         if self._accept("return"):
             if self._peek().value == "{":
-                if self.closure_deduction is not None:
-                    raise CppDiagnostic("cpp.invalid-lambda-result",
-                                        "a braced list has no type to deduce as a result", token.coord)
+                if self.current_function.deduced_result is not None:
+                    raise CppDiagnostic("cpp.invalid-placeholder", "a braced list has no type to deduce as a result",
+                                        token.coord)
                 from pcc.frontends.cpp.returned_lists import parse as parse_returned_list
                 expression = parse_returned_list(self, token.coord)
             else:
@@ -3148,10 +3163,8 @@ class CppParser:
             raise CppDiagnostic("cpp.invalid-object-type", "an object cannot have type void", coord)
 
     def _return_statement(self, expression, coord):
-        deduction = self.closure_deduction
-        if deduction is not None and self.member_function.class_owner is deduction.dtype:
-            from pcc.frontends.cpp.closures import deduce_return
-            return deduce_return(self, deduction, expression, coord)
+        if self.current_function is not None and self.current_function.deduced_result is not None:
+            deduced_results.settle(self, expression, coord)
         if getattr(self, 'class_result_projection', None) is not None:
             from pcc.frontends.cpp.class_result_frontend import finish_return
             return finish_return(self, expression, coord)

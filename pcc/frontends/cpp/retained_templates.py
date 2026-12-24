@@ -24,6 +24,7 @@ definition for a specialization that it names, another unit must provide it.
 """
 from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.closures import introducer_ahead
+from pcc.frontends.cpp.deduced_results import bind_template
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
@@ -429,6 +430,7 @@ def retain(parser, symbol, parameter_symbols, declaration_scope):
     symbol.definition_serial = retained_serial(declaration_scope)
     symbol.definition_scope = declaration_scope
     symbol.retained_body = collect_body(parser)
+    bind_template(parser, symbol)
 
 
 def bind_type(parser, dtype, bindings):
@@ -545,6 +547,8 @@ def require_typename(parser, name):
 
 
 def instantiate_body(parser, instance, request_coord):
+    if instance.bound_definition is not None:
+        return instance.bound_definition
     from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     from pcc.frontends.cpp.retained_class_templates import parameter_scope

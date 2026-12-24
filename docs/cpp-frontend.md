@@ -791,21 +791,40 @@ subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)
 Range-based `for` works for arrays, lists and classes with `begin` and `end`
 as members or as associated functions (`range_loops.py`). `auto` declares block
 objects, also with `*`, `&` and `&&`, from `=`, `(...)` or `{...}`
-(`placeholder_types.py`). Deduced return types and `decltype(auto)` are diagnosed
+(`placeholder_types.py`). Objects declared `decltype(auto)` are diagnosed
 ([loop tests](../tests/cpp/test_cpp_range_loops.py)).
+
+A function can leave its result type to its first `return` statement
+(`deduced_results.py`): `auto`, `auto &`, `const auto &`, `auto *` and
+`decltype(auto)`, in functions, members, templates and class templates. The body
+is bound once, when it is defined, or for a specialization when a call needs the
+type. A use before that is rejected, as are statements that give other types
+([deduced result tests](../tests/cpp/test_cpp_deduced_results.py)).
+
+The left operand of a comma can be any class value, and so can the right one. An
+operator function for the comma takes part if one is viable. One whose only
+parameters are enumerations is diagnosed
+([comma tests](../tests/cpp/test_cpp_comma_expressions.py)).
 
 Each lambda-expression in a function body defines a closure class
 (`closures.py`). Automatic objects, `this` and init-captures can be captured,
 by copy or by reference, and a capture default captures what the body names.
-The result type can be deduced. Closures can be template arguments, and a
-specialization for one is local to the unit. Generic lambdas, conversion to a
-function pointer, `*this` captures, copies of arrays or of classes that are not
-copied trivially, and lambdas outside functions are diagnosed
+Copies are constructed in the closure object, which then has the destructor and
+the copy and move constructors of a class with such members. The result type can
+be deduced. Closures can be template arguments, and a specialization for one is
+local to the unit. Generic lambdas, conversion to a function pointer, `*this`
+captures, copies of arrays, and lambdas outside functions are diagnosed
 ([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
 
 An assignment to a class object evaluates its right operand first, also when
 it calls an operator function
 ([order tests](../tests/cpp/test_cpp_assignment_order.py)).
+
+A mem-initializer can be a braced list, for a member, a member array of scalars
+or the base. A constructor can delegate to another one of its class; an exception
+in its own body then destroys the object (`mem_initializers.py`). A `constexpr`
+constructor that delegates is diagnosed
+([mem-initializer tests](../tests/cpp/test_cpp_mem_initializers.py)).
 
 Parameters, results and locals can be rvalue references (`references.py`). They
 bind to an xvalue or to a temporary, which a local reference keeps for its

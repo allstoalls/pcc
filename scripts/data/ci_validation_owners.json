@@ -1097,6 +1097,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_comma_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[comma-expressions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_common_type.py::test_programs_run_natively_with_owned_compile_assemble_and_link[types-and-their-absence]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1595,6 +1602,27 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_declarator_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link[templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deduced_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link[closures-that-hold-objects]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deduced_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deduced-results]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_deduced_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link[nested-lambdas-and-declarations]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4913,6 +4941,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_max_alignment.py::test_alignment_with_owned_headers",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lists-and-delegation]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

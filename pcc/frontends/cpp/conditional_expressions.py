@@ -106,6 +106,17 @@ class SelectedPrvalue(PendingClassResult):
         return c_ast.If(self.condition, consequent, alternative, coord)
 
 
+class SequencedPrvalue(PendingClassResult):
+    """`a, b` where b is a prvalue of a class that is not copied trivially."""
+
+    def __init__(self, dtype, discarded, result, coord):
+        self.dtype, self.discarded, self.result, self.coord = dtype, discarded, result, coord
+
+    def emit_into(self, parser, destination, coord):
+        from pcc.frontends.cpp.class_result_lifetimes import construct
+        return c_ast.Compound([self.discarded, construct(parser, self.result, self.dtype, destination, coord)], coord)
+
+
 def _class_operand(parser, operand, dtype, coord):
     """This operand as a prvalue of class `dtype`: its C value, or a plan that constructs it."""
     from pcc.frontends.cpp.class_result_prvalues import converted
@@ -299,17 +310,34 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
     return Expression(node, dtype, constant_fact=fact)
 
 
+def _discarded_operand(parser, expression, coord):
+    """The C expression of a left operand, which can be a class prvalue."""
+    if pending_node(expression.node):
+        from pcc.frontends.cpp.class_temporaries import materialize
+        _held, construction = materialize(parser, expression, coord)
+        return construction
+    return _discarded_node(parser, expression, coord)
+
+
 def comma_expression(parser, first, second, coord):
-    reject_pending('comma expression', coord, first, second)
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.types import is_enum_type
+    if any(is_class_type(operand.dtype) or is_enum_type(unqualified(operand.dtype)) for operand in (first, second)):
+        from pcc.frontends.cpp.operators import call
+        called = call(parser, ',', (first, second), coord)
+        if called is not None:
+            return called
+    if pending_node(second.node):
+        dtype = unqualified(second.dtype)
+        return Expression(SequencedPrvalue(dtype, _discarded_operand(parser, first, coord), second, coord), dtype)
+    if pending_node(first.node):
+        from pcc.frontends.cpp.class_temporaries import through_object
+        return through_object(parser, first, coord, lambda held: comma_expression(parser, held, second, coord))
     if second.xvalue_object is not None:
         raise CppDiagnostic('cpp.unsupported.references', 'a comma expression with an xvalue result is not implemented',
                             coord)
-    from pcc.frontends.cpp.parser import Expression
-
     parser._require_value(first, allow_void=True, allow_class=True)
     parser._require_value(second, allow_void=True, allow_class=True)
-    if is_class_type(first.dtype) or is_class_type(second.dtype):
-        raise CppDiagnostic('cpp.unsupported.class-operators', 'class comma requires operator lookup', coord)
     fact = _sequence_fact(parser, first, parser._constant_fact(second), second.dtype, coord)
     if parser.template_function is not None:
         return Expression(Pattern('comma', coord, children=[first, second]), second.dtype,

@@ -153,11 +153,7 @@ INVALID = (
 DEFERRED = (
     ('transitive-member-destruction', 'struct Leaf{~Leaf(){}};struct M{Leaf leaf;};'
      'struct O{M m;O(){}};', 'cpp.unsupported.constructor-subobjects'),
-    ('implicit-member-value-initialization', 'struct M{int value=1;};struct O{M m;O():m(){}};', 'cpp.unsupported.constructor-subobjects'),
-    ('implicit-member-default-initialization', 'struct M{int value=1;};struct O{M m;O(){m.value=42;}};', 'cpp.unsupported.constructor-subobjects'),
-    ('braced-class-member-initializer', 'struct M{M(int){}};struct O{M m;O():m{42}{}};', 'cpp.unsupported.constructor-list-initialization'),
     ('class-member-array', 'struct M{M(){}};struct O{M m[2];O(){}};', 'cpp.unsupported.class-array-members'),
-    ('class-member-template-pattern', 'struct M{M(int){}};template<class T>struct O{M m;O(T n):m(n){}};', 'cpp.unsupported.class-templates'),
 )
 
 

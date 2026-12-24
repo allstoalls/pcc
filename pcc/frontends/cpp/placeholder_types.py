@@ -75,7 +75,7 @@ def _of_declarators(parser, constant, coord):
             name = parser._identifier()
             parser.scope.declare(Symbol(name.value, "placeholder", name.coord))
             expression = _initializer(parser, name.coord)
-            dtype = _deduced(parser, operators, expression, constant, name.coord)
+            dtype = deduce(parser, operators, expression, constant, name.coord)
             if deduced is not None and deduced != dtype:
                 raise CppDiagnostic("cpp.invalid-placeholder",
                                     "the declarators of a placeholder type deduce different types", name.coord)
@@ -119,7 +119,7 @@ def _initializer(parser, coord):
     raise CppDiagnostic("cpp.invalid-placeholder", "a placeholder type requires an initializer", coord)
 
 
-def _deduced(parser, operators, expression, constant, coord):
+def deduce(parser, operators, expression, constant, coord):
     """The type of `auto` in `[const] auto operators name = expression`."""
     reference = operators[-1] if operators and operators[-1] in ("&", "&&") else None
     pointers = operators[:-1] if reference else operators

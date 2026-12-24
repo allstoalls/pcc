@@ -368,7 +368,7 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
     from pcc.frontends.cpp.sema import resolve_overload
     from pcc.frontends.cpp.types import PointerType, ReferenceType
     builtin = builtin_operands(parser, operator, operands)
-    if builtin is None:
+    if builtin is None and operator != ',':
         return False
     receiver, arguments = operands[0], [parser._decay_array(operand) for operand in operands[1:]]
     selected = parameters = None
@@ -386,8 +386,8 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
             [operand.lvalue or operand.assignment_result for operand in decayed]))
         if selected is not None:
             parameters = list(selected.parameters)
-    if selected is None:
-        return True
+    if selected is None or builtin is None:
+        return selected is None  # [over.match.oper]/9: a comma is the built-in one if no function is viable.
     return builtin_wins(parser, operator, operands, parameters, selected.template_origin is not None, builtin, coord)
 
 

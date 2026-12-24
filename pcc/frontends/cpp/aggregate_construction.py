@@ -39,9 +39,11 @@ class AggregatePrvalue(PendingClassResult):
 
 def constructed(dtype):
     """Whether a list for this aggregate class does more than a C initializer can."""
-    definition = unqualified(dtype).definition
-    return definition.aggregate and not unqualified(dtype).is_union and any(
-        _constructed_member(member) for member in definition.members)
+    return unqualified(dtype).definition.aggregate and not unqualified(dtype).is_union and constructed_members(dtype)
+
+
+def constructed_members(dtype):
+    return any(_constructed_member(member) for member in unqualified(dtype).definition.members)
 
 
 def _constructed_member(member):
@@ -78,6 +80,15 @@ def initialize_local(parser, symbol):
     return initialize(parser, symbol, prvalue(parser, symbol.dtype, initializer, symbol.coord), symbol.coord)
 
 
+def empty_base(parser, base, address, coord):
+    """The statements of `B()` for a base subobject whose class is an aggregate."""
+    if constructed(base):
+        return _members(parser, base, address, InitializerClauses(ListInitializer([], coord)), coord)
+    size = c_ast.UnaryOp("sizeof", c_ast.Typename(None, [], parser._scalar_type(None, base, coord), coord), coord)
+    return [c_ast.FuncCall(c_ast.ID("__builtin_memset", coord), c_ast.ExprList(
+        [address, c_ast.Constant("int", "0", coord), size], coord), coord)]
+
+
 def _members(parser, owner, address, clauses, coord):
     """Initialize the members of the object at `address` from the next clauses."""
     from pcc.frontends.cpp.lifetimes import subobject_region
@@ -107,7 +118,7 @@ def _member(parser, member, this, clauses, coord):
     else:
         value = initialize_element(member.dtype, clauses, parser.types, element_conversion(parser), parser.scope)
     if array_type(dtype):
-        return _copied(parser, field, dtype, value, coord)
+        return copied_array(parser, field, dtype, value, coord)
     return [c_ast.Assignment("=", field, value, coord)]
 
 
@@ -154,7 +165,7 @@ def _class_member(parser, dtype, field, clauses, without, coord):
     return [construct(parser, value, dtype, Expression(address, PointerType(dtype)), coord)]
 
 
-def _copied(parser, field, dtype, value, coord):
+def copied_array(parser, field, dtype, value, coord):
     """The member array gets the value of a C initializer."""
     local = parser._fresh_projection_name("__pcc_cpp_initial_")
     size = c_ast.UnaryOp("sizeof", c_ast.ID(local, coord), coord)

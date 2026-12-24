@@ -214,7 +214,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
             raise CppDiagnostic("cpp.unsupported.class-linkage",
                                 "in-class constructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition
-        tokens = collect_definition(parser, owner)
+        tokens = collect_definition(parser)
         own_definition(symbol)
         definition.inline_constructors.append(DeferredConstructor(
             symbol, parameter_scope, declaration, this, tokens, name.coord,
@@ -227,133 +227,15 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     return bind_constructor_body(parser, definition, symbol, parameter_scope, declaration, this, name.coord)
 
 
-def _initialized_name(parser, definition, name):
-    """[class.base.init]/2: what a mem-initializer names, a member or a class.
-
-    The class can be a template-id, and can name its constructor as `B<T>::B`.
-    """
-    target = definition.scope.lookup(name.value, name.coord)
-    base = getattr(definition, "base", None)
-    if (base is None or parser._peek().value not in ("<", ":") or target is not None and target.kind == "member"
-            or getattr(parser, "class_template_method", None) is not None):
-        return target
-    from pcc.frontends.cpp.inline_constructors import class_name
-    from pcc.frontends.cpp.parser import CppToken, TokenCursor
-    start = parser.cursor.position - 1
-    class_name(parser)
-    tokens = tuple(parser.cursor.tokens[start:parser.cursor.position])
-    if _names_constructor(tokens):
-        tokens = tokens[:-3]
-    enclosing, parser.cursor = parser.cursor, TokenCursor(tokens + (CppToken("EOF", "", name.coord),))
-    try:
-        dtype = unqualified(parser._type(check_lowering=False))
-        complete = parser._peek().kind == "EOF"
-    finally:
-        parser.cursor = enclosing
-    if not complete or dtype is not base.dtype and dtype is not definition.dtype:
-        raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name the direct base class", name.coord)
-    return Symbol(dtype.name, "type", name.coord, dtype=dtype)
-
-
-def _names_constructor(tokens):
-    """[class.qual]/2: `B::B`, or `B<T>::B`."""
-    if len(tokens) < 4 or tokens[-2].value != ":" or tokens[-3].value != ":":
-        return False
-    name = tokens[-1].value
-    return tokens[-4].value == name or tokens[-4].value in (">", ">>") and any(
-        token.value == name and tokens[index + 1].value == "<" for index, token in enumerate(tokens[:-4]))
-
-
-def parse_member_initializers(parser, definition):
-    """Bind initializer names/expressions in the active constructor scope.
-
-    The caller may retain typed Pattern expressions; this pass does not emit
-    stores or decide a dependent member's eventual initialization conversion.
-    """
-    owner = definition.dtype
-    initializers = {}
-    if parser._accept(":"):
-        while True:
-            member = parser._identifier()
-            if member.value == owner.name and parser._peek().value != "<":
-                raise CppDiagnostic("cpp.unsupported.delegating-constructors", "delegation requires constructor lifetime integration", member.coord)
-            target = _initialized_name(parser, definition, member)
-            if (target is not None and target.kind == "type"
-                    and unqualified(target.dtype) is owner):
-                raise CppDiagnostic("cpp.unsupported.delegating-constructors",
-                                    "delegation requires constructor lifetime integration", member.coord)
-            base = getattr(definition, "base", None)
-            if (base is not None and target is not None and target.kind == "type"
-                    and unqualified(target.dtype) is base.dtype):
-                # [class.base.init]/2: a mem-initializer naming the direct base.
-                if getattr(parser, 'class_template_method', None) is not None:
-                    raise CppDiagnostic("cpp.unsupported.class-templates",
-                                        "base construction patterns require dependent lifetime semantics", member.coord)
-                if base in initializers:
-                    raise CppDiagnostic("cpp.duplicate-member-initializer", "base class initialized more than once", member.coord)
-                if parser._peek().value != "(":
-                    raise CppDiagnostic("cpp.unsupported.constructor-list-initialization", "braced base initialization requires direct-list conversion rules", parser._peek().coord)
-                parser._expect("(")
-                from pcc.frontends.cpp.member_initialization import MemberArguments
-                arguments = []
-                if parser._peek().value != ")":
-                    while True:
-                        arguments.append(parse_constructor_argument(parser))
-                        if not parser._accept(","):
-                            break
-                parser._expect(")")
-                initializers[base] = MemberArguments(arguments)
-                if not parser._accept(","):
-                    break
-                continue
-            if target is None or target.kind != "member" or target.class_owner is not owner:
-                raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name a direct non-static data member", member.coord)
-            if target in initializers:
-                raise CppDiagnostic("cpp.duplicate-member-initializer", "data member initialized more than once", member.coord)
-            from pcc.frontends.cpp.anonymous_unions import require_single_initializer
-            require_single_initializer(target, initializers, member.coord)
-            if parser._peek().value != "(":
-                raise CppDiagnostic("cpp.unsupported.constructor-list-initialization", "braced member initialization requires direct-list conversion rules", parser._peek().coord)
-            parser._expect("(")
-            if array_type(target.dtype):
-                if parser._peek().value != ')':
-                    if parser._peek().kind == 'STRING_LITERAL':
-                        raise CppDiagnostic('cpp.unsupported.string-array-initialization',
-                                            'array member string encoding and terminator rules are not implemented', member.coord)
-                    # Consume the actual expression grammar first. An unowned
-                    # string/other expression must retain its capability error,
-                    # not be declared ill-formed by inspecting its first token.
-                    parser._expression()
-                    raise CppDiagnostic('cpp.invalid-array-initializer',
-                                        'C++17 array member initialization requires braces, a string literal or empty parentheses', member.coord)
-                expression = None
-            elif is_class_type(target.dtype):
-                if getattr(parser, 'class_template_method', None) is not None:
-                    raise CppDiagnostic("cpp.unsupported.class-templates",
-                                        "class member construction patterns require dependent lifetime semantics", member.coord)
-                from pcc.frontends.cpp.member_initialization import MemberArguments
-                arguments = []
-                if parser._peek().value != ")":
-                    while True:
-                        arguments.append(parse_constructor_argument(parser))
-                        if not parser._accept(","):
-                            break
-                expression = MemberArguments(arguments)
-            else:
-                expression = None if parser._peek().value == ")" else parser._expression()
-            parser._expect(")")
-            initializers[target] = expression
-            if not parser._accept(","):
-                break
-    return initializers
-
-
 def lower_member_initializers(parser, definition, this, initializers):
     """Initialize concrete fields in declaration order, without zeroing omissions.
 
     An exception after a subobject is complete destroys it ([except.ctor]/3).
     """
     from pcc.frontends.cpp.lifetimes import subobject_region
+    from pcc.frontends.cpp.mem_initializers import ArrayList, delegated
+    if definition.dtype in initializers:
+        return delegated(parser, definition.dtype, this, initializers[definition.dtype])
     stores = []
     base = getattr(definition, "base", None)
     if base is not None:
@@ -385,6 +267,9 @@ def lower_member_initializers(parser, definition, this, initializers):
                     raise CppDiagnostic('cpp.const-initializer',
                                         'const array elements require initialization', member.coord)
                 # Default-initialization of scalar elements emits no stores.
+                continue
+            if isinstance(initializers.get(member), ArrayList):
+                stores.extend(initializers[member].stores(parser, member, this))
                 continue
             if initializers.get(member) is not None:
                 raise CppDiagnostic('cpp.invalid-array-initializer',
@@ -434,6 +319,9 @@ def lower_base_initializer(parser, definition, this, initializer):
     copied = initializer is not None and len(initializer.expressions) == 1 and (
         unqualified(initializer.expressions[0].dtype) is base)
     if not base.definition.constructors.overloads and not copied:
+        if initializer is not None and not initializer.expressions and base.definition.aggregate:
+            from pcc.frontends.cpp.aggregate_construction import empty_base
+            return empty_base(parser, base, slot.subobject_address(this, slot.coord), slot.coord)
         if initializer is not None:
             raise CppDiagnostic("cpp.unsupported.base-classes",
                                 "value-initializing a base without constructors is not implemented", slot.coord)
@@ -452,6 +340,7 @@ def lower_base_initializer(parser, definition, this, initializer):
     # [class.base.init]: the base subobject of *this, a `definition` object.
     from pcc.frontends.cpp.class_temporaries import end_statement
     call = constructor_call(parser, base, arguments, slot.subobject_address(this, slot.coord), slot.coord,
+                            direct_list=initializer is not None and initializer.direct_list,
                             initialization_kind="value" if initializer is not None and not arguments else "default",
                             object_type=base, access_object=definition.dtype, temporaries=True)
     return [end_statement(parser, call, slot.coord)]
@@ -489,7 +378,7 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
     members = [initialized_member(member, initializers) for member in definition.members]
     message = "constexpr constructor requires complete integral initialization and an empty body"
     if (getattr(definition, "base", None) is not None or definition.polymorphic
-            or definition.destructor is not None or definition.dtype.is_union
+            or definition.destructor is not None or definition.dtype.is_union or definition.dtype in initializers
             or body.block_items or len(stores) != len(definition.members)
             or any(not literal_type(symbol.parameters[index]) for index in passed)
             or any(not parser.types.integral(m.dtype) for m in members if m is not None)):
@@ -536,6 +425,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
                             "member construction requires a declared enclosing destructor", coord)
     previous_member, previous_this, previous_return = parser.member_function, parser.this_symbol, parser.return_type
     from pcc.frontends.cpp.class_temporaries import FullExpression
+    from pcc.frontends.cpp.mem_initializers import parse
     # [class.temporary]/4: each mem-initializer is a full-expression. A store
     # takes the temporaries that its own tree constructs.
     enclosing = parser.full_expression, parser.temporary_storage
@@ -543,7 +433,7 @@ def bind_constructor_body(parser, definition, symbol, parameter_scope, declarati
     parser.scope = parameter_scope
     parser.member_function, parser.this_symbol, parser.return_type = symbol, this, "void"
     try:
-        initializers = parse_member_initializers(parser, definition)
+        initializers = parse(parser, definition)
         stores = lower_member_initializers(parser, definition, this, initializers)
         storage = parser.temporary_storage
         parser.full_expression, parser.temporary_storage = enclosing

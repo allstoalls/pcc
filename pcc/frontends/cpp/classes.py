@@ -27,6 +27,7 @@ PCC cases, not copied compiler-suite inputs.
 from pcc.frontends.cpp.class_result_guards import pending_node, reject_pending
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp import deduced_results
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
 from pcc.frontends.cpp.sema import Scope, Symbol
@@ -171,6 +172,7 @@ class ClassDefinition:
         self.nested_definitions = []
         self.nested_declarations = []
         self.inline_constructors = []
+        self.delegations = {}  # Of its constructors, by linker names.
         self.inherits_constructors = None
         self.defaulted_constructors = []
         # Copy and move members defaulted here, by name (defaulted_copies.py).
@@ -808,7 +810,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 if declare_placeholder(parser, definition):
                     continue
             if (token.value == "constexpr" or token.value == "__attribute__" and _internal_linkage_ahead(parser)
-                    or token.value == "auto" and parser._trailing_result_ahead()):
+                    or token.value in ("auto", "const", "decltype") and deduced_results.ahead(parser)):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             if token.value == "enum":
@@ -1099,7 +1101,7 @@ def _bind_completed_class_tree(parser, definition):
     bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
     if instantiation is not None:
-        instantiation.defer(definition)
+        instantiation.defer(parser, definition)
         if definition.polymorphic:
             from pcc.frontends.cpp.class_template_members import request_table_bodies
             request_table_bodies(parser, definition)
