@@ -101,7 +101,6 @@ CHANGES = {
     "own exports": lambda p: p.exports.update(alpha=exported(alpha_f="2")),
     "exports it reads": lambda p: p.exports.update(beta=exported(beta_f="2")),
     "its imports": lambda p: p.imports.update(alpha=("beta", "gamma")),
-    "imports of its imports": lambda p: p.imports.update(beta=("gamma",)),
     "derived classes": lambda p: p.derived.update(alpha_c=("gamma", "C")),
     "entry": lambda p: setattr(p, "entry", "alpha"),
     "surface": lambda p: (setattr(p, "contextual", ("alpha",)), p.surface.update(gamma={})),
@@ -135,6 +134,8 @@ def test_modules_it_does_not_read_may_change(program):
     program.exports["app"] = exported(app_f="2", another="1")
     program.exports["gamma"] = exported(gamma_f="2")
     program.imports["app"] = ("alpha",)
+    # It reads what beta exports, and nothing of beta's own imports.
+    program.imports["beta"] = ("gamma",)
     (program.root / "app.py").write_text("# edited\n")
     assert program.kept() == b"object"
 

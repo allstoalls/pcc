@@ -2567,14 +2567,13 @@ def indexed_row_references(row: str, known_modules) -> list:
 
 
 def indexed_export_rows(path: str, digest):
-    """``(rows, digests, derived classes, host surface, surface readers)`` of
-    an exports file.
+    """``(rows, digests, derived classes, host surface, surface readers,
+    dependencies)`` of an exports file.
 
-    A row holds one module's exports as text. Its digest covers the module's
-    dependencies too, and leaves out which functions the program uses as
-    objects; ``note_function_object`` records where that matters. The surface
-    readers are the modules that also decode the host surface. None for a
-    file without an index.
+    A row holds one module's exports as text. Its digest leaves out which
+    functions the program uses as objects; ``note_function_object`` records
+    where that matters. The surface readers are the modules that also decode
+    the host surface. None for a file without an index.
     """
     with open(path, "r", encoding="utf-8") as stream:
         text = stream.read()
@@ -2587,16 +2586,14 @@ def indexed_export_rows(path: str, digest):
     derived_class_map = _indexed_native_export_metadata(metadata, "D")
     digests = {}
     for name in module_order:
-        digests[name] = digest(
-            rows[name].replace(_NEEDS_OBJECT_WIRE, "") + "\n" + "\t".join(dependencies.get(name, ()))
-        )
+        digests[name] = digest(rows[name].replace(_NEEDS_OBJECT_WIRE, ""))
     surface = ""
     readers = ()
     if "C" in metadata:
         readers = _indexed_native_export_metadata(metadata, "C")
     if readers:
         surface = digest(metadata.get("H", ""))
-    return rows, digests, derived_class_map, surface, readers
+    return rows, digests, derived_class_map, surface, readers, dependencies
 
 
 def _load_export_json(text: str):
@@ -2705,7 +2702,12 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
             )
         decoded[module_name] = module_exports
         selected.add(module_name)
-        dependencies = module_dependencies.get(module_name, ())
+        # The code of the root names what it imports. Of any other module it
+        # sees the exports only, and these name the modules of their types
+        # and of the bases of their classes.
+        dependencies = (
+            module_dependencies.get(module_name, ()) if module_name == root_module else ()
+        )
         if not isinstance(dependencies, tuple):
             raise ValueError(
                 "invalid indexed frontend native export dependencies"

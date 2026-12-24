@@ -126,6 +126,7 @@ DESCENDANT_MOVED_FIELDS = "descendant_moved_fields"
 DESCENDANT_METHODS = "descendant_methods"
 ASSIGNED_METHODS = "assigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
+BASE_MODULES = "base_modules"
 
 
 def value_binding_names(stmt):
@@ -207,7 +208,8 @@ def annotate_descendant_class_facts(native_exports):
     the modules that subclass its classes. A method override or a moved field
     slot defined downstream must still reach the base class's own module. Each
     class record (including re-export copies) carries the facts computed here;
-    the readers above add them.
+    the readers above add them. It also names the modules of its bases, so
+    that a view holding the class holds the exports of those modules too.
     """
     records, parents = _export_class_graph(native_exports)
     moved = _moved_fields_for_graph(records, parents)
@@ -220,6 +222,9 @@ def annotate_descendant_class_facts(native_exports):
             key = owner + "." + info.get("class_name", export_name)
             info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved.get(key, ())))
             info[DESCENDANT_METHODS] = tuple(sorted(overrides.get(key, ())))
+            info[BASE_MODULES] = tuple(sorted({
+                str(records[base].get("owning_module") or owner) for base in parents.get(key, ())
+            } - {owner}))
 
 
 def own_class_descendant_facts(module_exports):

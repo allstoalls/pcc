@@ -28,6 +28,38 @@ def test_pipeline_export_metadata_facade_is_thin():
         assert getattr(pipeline, name) is getattr(pipeline_exports, name)
 
 
+def test_a_module_selects_its_imports_and_what_their_exports_name(tmp_path):
+    """Not everything its imports import, which was most of the program."""
+    def class_export(owner, name, *bases):
+        return {"kind": "class", "class_name": name, "owning_module": owner,
+                "base_names": bases, "field_names": (), "field_types": ()}
+
+    function = {"kind": "func", "params": (), "return_ty": ("dyn",)}
+    exports = {
+        "root": {"main": dict(function)},
+        "dep": {"Sub": class_export("dep", "Sub", "Middle"),
+                "make": dict(function, return_ty=("class", "Result", "results"))},
+        "middle": {"Middle": class_export("middle", "Middle", "bases.Base")},
+        "bases": {"Base": class_export("bases", "Base")},
+        "results": {"Result": class_export("results", "Result")},
+        "helper": {"help": dict(function)},
+    }
+    path = tmp_path / "native-exports.indexed"
+    pipeline_exports._write_native_exports_wire(
+        path, exports, {},
+        module_dependencies={"root": ("dep",), "dep": ("middle", "results", "helper"),
+                             "middle": ("bases", "helper")},
+        unique_class_preload_index=type_infer.build_unique_external_class_preload_index(exports),
+    )
+
+    def selected(module):
+        return set(pipeline_exports._read_native_exports_wire_for_module(path, module)[0])
+
+    assert selected("root") == {"root", "dep", "middle", "bases", "results"}
+    assert selected("dep") == set(exports) - {"root"}
+    assert selected("bases") == {"bases"}
+
+
 def test_nested_annotation_text_normalises_without_driver_state():
     annotation = pipeline_exports._normalise_export_annotation_text(
         "dict[str, list[tuple[int, bytes]]]"
@@ -370,7 +402,6 @@ def test_indexed_native_export_wire_materializes_only_the_required_closure(
     assert tuple(selected) == (
         "root",
         "dep",
-        "leaf",
         "metadata.owner",
     )
     assert selected == {name: exports[name] for name in selected}

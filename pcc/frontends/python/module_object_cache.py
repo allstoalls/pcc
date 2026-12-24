@@ -10,9 +10,9 @@ An object is reused when everything its worker would read is the same:
 * the compiler (its sources on CPython, its executable when compiled), the
   target and the ``PCC_`` settings;
 * the module's source and its lifted AST;
-* the exports of the modules it depends on. The worker reports that
-  selection: it follows from the exports it covers, so equal exports select
-  the same modules again;
+* the modules it imports, and the exports of the modules it reads. The worker
+  reports that selection: it follows from the imports and from the exports it
+  covers, so equal ones select the same modules again;
 * what else code generation asked the file system and the rest of the
   program (``module_inputs``).
 
@@ -136,6 +136,7 @@ class ProgramObjects:
         self._derived_classes = exports[2]
         self._surface = exports[3]
         self._surface_readers = exports[4]
+        self._dependencies = exports[5]
         self._references: dict = {}
         self._decoded: dict = {}
         # Answers shared by the modules of this compile.
@@ -156,6 +157,7 @@ class ProgramObjects:
             _file_digest(source),
             _file_digest(os.path.join(self._ast_dir, "module_" + str(index) + ".json")),
             self._own_derived_classes(name),
+            "\t".join(self._dependencies.get(name, ())),
             self._surface if name in self._surface_readers else "",
         ]))
         result = os.path.join(self._directory, key[:2], key)
