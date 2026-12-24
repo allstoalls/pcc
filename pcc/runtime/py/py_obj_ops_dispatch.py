@@ -8842,7 +8842,12 @@ def _obj_isinstance(o, cls, hooks: int) -> int:
     # object_isinstance: the class that the object says it has counts too.
     claimed = py_obj_getattr_maybe(o, cstr("__class__"))
     if ptr_is_null(claimed) != 0:
-        return -1 if py_err_occurred() != 0 else 0
+        if py_err_occurred() == 0:
+            return 0
+        if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:  # AttributeError
+            return -1
+        py_clear_exception()
+        return 0
     if is_tagged_int(claimed) == 0 and load_i32(claimed, 8) == PY_TYPE_CLASS:
         matched = _obj_issubclass(claimed, cls, 0)
     py_decref(claimed)

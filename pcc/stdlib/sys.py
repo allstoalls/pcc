@@ -348,6 +348,7 @@ def _report_unraisable(error, message, object):
     try:
         hook(_UnraisableHookArgs((type(error), error, error.__traceback__, message, object)))
     except BaseException as failed:
+        failed.__traceback__ = failed.__traceback__.tb_next  # without this frame
         __unraisablehook__(_UnraisableHookArgs(
             (type(failed), failed, failed.__traceback__, "Exception ignored in sys.unraisablehook", hook)))
 

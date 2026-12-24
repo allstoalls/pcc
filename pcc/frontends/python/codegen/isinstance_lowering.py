@@ -223,8 +223,14 @@ def _emit_user_subclass_isinstance(host, obj_val, actual, tag: int, matched):
         host.runtime["py_builtin_type_for_tag"], [ir.Constant(_I64, tag)],
         name=host._fresh("builtin.isinstance.class"),
     )
-    raw = host.builder.call(host.runtime["py_obj_isinstance"], [obj_val, cls_val])
+    # The full check also takes the class that the object says it has. The
+    # guarded branch reads a number as an unboxed value, which such an object
+    # is not: for those types only the MRO counts.
+    unboxed = tag in (PY_TYPE_INT, PY_TYPE_FLOAT, PY_TYPE_COMPLEX)
+    raw = host.builder.call(host.runtime["py_isinstance" if unboxed else "py_obj_isinstance"], [obj_val, cls_val])
     host.builder.call(host.runtime["py_decref"], [cls_val])
+    if not unboxed:
+        host._emit_post_call_err_check(None, error_status=raw)
     by_mro = host.builder.icmp_signed("!=", raw, ir.Constant(_I64, 0), name=host._fresh("builtin.isinstance.by_mro"))
     mro_exit = host.builder._block
     host.builder.branch(done_block)
@@ -710,6 +716,7 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
                         [current_operand(), exc_cls_val],
                         name=host._fresh("isinstance.exc"),
                     )
+                    host._emit_post_call_err_check(None, error_status=exc_raw)
                     ct = host.builder.icmp_signed(
                         "!=",
                         exc_raw,
@@ -843,6 +850,7 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
                 [current_operand(), cls_val],
                 name=host._fresh("isinstance.exc"),
             )
+            host._emit_post_call_err_check(None, error_status=raw)
             return host.builder.icmp_signed(
                 "!=",
                 raw,

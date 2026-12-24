@@ -5,9 +5,9 @@ Objects/weakrefobject.c). ``ref`` is pcc's runtime class of weak references
 (pcc/runtime/py/py_weakref_type.py), which also keeps the one of a proxy.
 """
 
-from operator import index
 from pcc.extern import c_int64, c_obj, extern
 
+_index = extern("py_obj_index", (c_obj,), c_obj)
 _reference_type = extern("py_weakref_type", (), c_obj)
 _count = extern("py_weakref_count", (c_obj,), c_int64)
 _append_refs = extern("py_weakref_refs_of", (c_obj, c_obj), c_int64)
@@ -136,7 +136,7 @@ class ProxyType:
         return float(_target(self))
 
     def __index__(self):
-        return index(_target(self))
+        return _index(_target(self))
 
     def __add__(self, other):
         return _target(self) + _target(other)

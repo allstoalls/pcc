@@ -18,7 +18,9 @@ import pytest
 
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
-_UNCHANGED = ("colorsys", "getopt", "graphlib", "nturl2path", "optparse", "quopri", "reprlib", "sched")
+_UNCHANGED = (
+    "_weakrefset", "colorsys", "getopt", "graphlib", "nturl2path", "optparse", "quopri", "reprlib", "sched", "weakref",
+)
 
 _PROGRAMS = {
     "random": r'''
@@ -188,7 +190,8 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-_PROGRAMS["small_modules"] = (_FIXTURES / "small_library_modules.py").read_text(encoding="utf-8")
+for _name in ("small_library_modules", "weakref_references", "weakref_containers"):
+    _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 
 
 @pytest.mark.integration

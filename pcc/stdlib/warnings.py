@@ -7,7 +7,6 @@ source line is read from its file when the warning is shown.
 
 from __future__ import annotations
 
-import re
 import sys
 
 
@@ -111,13 +110,29 @@ def resetwarnings() -> None:
     filters.clear()
 
 
+def _re():
+    """Module re: the only place that reaches it, since it links six modules."""
+    import re
+    return re
+
+
+def _matches_expression(expression: str, text: str, ignore_case: bool) -> bool:
+    """``re.match``; an expression of letters, digits and ``_`` needs no re."""
+    if expression.replace("_", "a").isalnum() and expression.isascii() and text.isascii():
+        if ignore_case:
+            return text[:len(expression)].lower() == expression.lower()
+        return text.startswith(expression)
+    module = _re()
+    return module.match(expression, text, module.IGNORECASE if ignore_case else 0) is not None
+
+
 def _matches_filter(item, text: str, category, module: str, lineno: int) -> bool:
     action, message_expr, filter_category, module_expr, filter_lineno = item
-    if message_expr != "" and re.match(message_expr, text, re.IGNORECASE) is None:
+    if message_expr != "" and not _matches_expression(message_expr, text, True):
         return False
     if not issubclass(category, filter_category):
         return False
-    if module_expr != "" and re.match(module_expr, module) is None:
+    if module_expr != "" and not _matches_expression(module_expr, module, False):
         return False
     if filter_lineno != 0 and filter_lineno != lineno:
         return False

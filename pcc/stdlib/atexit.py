@@ -37,4 +37,5 @@ def _run_exitfuncs():
         try:
             func(*args, **kwargs)
         except BaseException as error:
+            error.__traceback__ = error.__traceback__.tb_next  # without this frame
             _report_ignored(error, "Exception ignored in atexit callback " + repr(func), None)
