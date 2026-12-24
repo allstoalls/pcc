@@ -73,7 +73,9 @@ def throw_expression(parser):
     coord = parser._expect("throw").coord
     _require(parser, coord)
     fact = not_constant("void", "throw-expression", coord)
-    if parser._peek().value in (";", ")", ",", ":", "]", "}"):
+    # `throw ::T()` starts with two tokens `:`, and the end of `a ? throw : b` is one.
+    following = parser.cursor.tokens[parser.cursor.position + 1].value
+    if parser._peek().value in (";", ")", ",", "]", "}") or parser._peek().value == ":" and following != ":":
         records(parser).functions = True
         node = _never(call("__pcc_cxx_rethrow", [], coord), coord)
     else:
