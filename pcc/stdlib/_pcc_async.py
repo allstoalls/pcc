@@ -5,10 +5,27 @@ The compiler turns an ``async def`` that yields into a function returning an
 through to the caller, and what it yields arrives as a ``Yielded``.
 """
 
-from pcc.extern import c_obj, c_ptr, extern
+from pcc.extern import c_int64, c_obj, c_ptr, extern
 
 # (coroutine, None, the exception to raise where it is suspended)
 _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
+
+
+# Identifies the calling thread, or the calling virtual thread.
+_thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
+
+# Thread key -> (firstiter, finalizer), which the thread's running event loop
+# sets, as CPython's does with sys.set_asyncgen_hooks().
+_hooks = {}
+
+
+def set_hooks(hooks):
+    """Set the calling thread's hooks, or None; return the previous ones."""
+    key = _thread_key()
+    previous = _hooks.pop(key, None)
+    if hooks is not None:
+        _hooks[key] = hooks
+    return previous
 
 
 class Yielded:
@@ -43,6 +60,9 @@ class async_generator:
         self._body = None
         self._finished = False
         self._closed = False
+        # The finalizer once the first step has run the hooks, or None.
+        self._hooked = False
+        self._finalizer = None
         self.ag_running = False
         self.__name__ = name
         self.__qualname__ = name
@@ -54,16 +74,43 @@ class async_generator:
         return self
 
     def __anext__(self):
+        if not self._hooked:
+            self._run_hooks()
         return async_generator_asend(self, None)
 
     def asend(self, value):
+        if not self._hooked:
+            self._run_hooks()
         return async_generator_asend(self, value)
 
     def athrow(self, typ, val=None, tb=None):
+        if not self._hooked:
+            self._run_hooks()
         return async_generator_athrow(self, _error_of(typ, val))
 
     def aclose(self):
+        if not self._hooked:
+            self._run_hooks()
         return async_generator_athrow(self, None)
+
+    def _run_hooks(self):
+        self._hooked = True
+        hooks = _hooks.get(_thread_key())
+        if hooks is not None:
+            firstiter, self._finalizer = hooks
+            firstiter(self)
+
+    def __del__(self):
+        finalizer = self._finalizer
+        if finalizer is None or self._body is None or self._closed:
+            return
+        # The finalizer closes the body later, and this object is already
+        # going away: another one takes the body over.
+        heir = async_generator(self._function, self._arguments, self.__name__)
+        heir._body = self._body
+        heir._hooked = True
+        self._body = None
+        finalizer(heir)
 
     def _finish(self):
         self._finished = True

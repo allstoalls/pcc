@@ -78,11 +78,6 @@ class _LocalState:
 _thread_states = {}
 
 
-# The current context of each thread, which contextvars keeps here so that it
-# ends with the thread.
-_thread_contexts = {}
-
-
 def _forget_nothing(_):
     return None
 
@@ -264,7 +259,6 @@ def _run_thread(box):
             stderr.write(_format_exception(error))
     finally:
         _end_thread_locals(ident)
-        _thread_contexts.pop(ident, None)
         with _handles_lock:
             _running -= 1
             _waited_handles.pop(id(handle), None)

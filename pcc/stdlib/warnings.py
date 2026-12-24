@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import sys
 
+from pcc.extern import c_obj, extern
+
+_linked_module = extern("pcc_linked_module", (c_obj,), c_obj)
+
 
 class WarningMessage:
     def __init__(
@@ -110,19 +114,14 @@ def resetwarnings() -> None:
     filters.clear()
 
 
-def _re():
-    """Module re: the only place that reaches it, since it links six modules."""
-    import re
-    return re
-
-
 def _matches_expression(expression: str, text: str, ignore_case: bool) -> bool:
-    """``re.match``; an expression of letters, digits and ``_`` needs no re."""
+    """``re.match``; an expression of letters, digits and ``_`` needs no re,
+    which a program holds when it calls ``filterwarnings`` or imports re."""
     if expression.replace("_", "a").isalnum() and expression.isascii() and text.isascii():
         if ignore_case:
             return text[:len(expression)].lower() == expression.lower()
         return text.startswith(expression)
-    module = _re()
+    module = _linked_module("re")
     return module.match(expression, text, module.IGNORECASE if ignore_case else 0) is not None
 
 

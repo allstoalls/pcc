@@ -1,49 +1,65 @@
-"""pcc.stdlib.contextvars - context variables without libpython.
+"""Context variables: CPython's C module ``_contextvars``.
 
-CPython's `contextvars` is a C extension module, so importing it in the
-native pipeline emits `py_cpy_ensure_init()` and the enclosing
-function is replaced by a fail-closed stub. `asyncio.Task.__init__` calls
-`copy_context()`, so that single import made every task construction
-unavailable natively.
-
-The surface implemented here is the one asyncio uses -- `copy_context()`,
-`Context.run()`, and the `ContextVar` get/set/reset protocol with tokens.
-Contexts are plain snapshots: `copy_context()` copies the active mapping, and
-`run()` installs its context for the duration of one call and restores the
-previous one on the way out, including on an exception. Each thread has its own
-active context, which is empty when the thread starts. That is CPython's
-observable behaviour for this surface. What is NOT implemented is the C
-module's `Context` mapping protocol beyond `get`/`__contains__`/`__iter__`,
-and `Token.MISSING` is a module-level sentinel object rather than the C
-singleton; nothing in asyncio depends on either.
+A thread's current context is the one of the innermost ``Context.run()``. A
+thread outside every ``run()`` gets a context of its own the first time that
+it sets or copies something.
 """
-from __future__ import annotations
+from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new
+from pcc.extern import c_int64, c_obj, extern
 
-from _thread import _thread_contexts, get_ident
+__all__ = ('Context', 'ContextVar', 'Token', 'copy_context')
 
 
 class _Missing:
-    """Sentinel type; a bare object() is not distinguishable enough here."""
+    def __repr__(self):
+        return "<Token.MISSING>"
 
 
 _MISSING = _Missing()
 
+# Identifies the calling thread, or the calling virtual thread, whose key is
+# below zero.
+_thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
+_virtual_thread: "extern" = extern("py_virtual_thread_current", (), c_obj)
 
-def _active():
-    ident = get_ident()
-    current = _thread_contexts.get(ident)
-    if current is None:
-        current = Context()
-        _thread_contexts[ident] = current
-    return current
+# Thread key -> its current context. A thread's entry goes when the thread
+# ends, as the attributes of threading.local() do.
+_state = _LocalState((), {}, False)
+_current = _state.dicts
+# A virtual thread's key -> the weak reference that removes its entry.
+_endings = {}
+
+
+def _forget_with_virtual_thread(key):
+    def forget(_):
+        _current.pop(key, None)
+        _endings.pop(key, None)
+
+    _endings[key] = _weakref_new(_virtual_thread(), forget)
+
+
+def _current_context():
+    key = _thread_key()
+    context = _current.get(key)
+    if context is None:
+        context = Context()
+        _current[key] = context
+        if key < 0:
+            _forget_with_virtual_thread(key)
+        else:
+            states = _thread_states.get(key)
+            if states is not None:
+                states.append(_weakref_new(_state, _forget_nothing))
+    return context
 
 
 class Token:
-    """Undo record returned by `ContextVar.set`."""
+    """What ``ContextVar.set()`` returns, for ``ContextVar.reset()``."""
 
     MISSING = _MISSING
 
-    def __init__(self, var, old_value) -> None:
+    def __init__(self, context, var, old_value):
+        self._context = context
         self._var = var
         self._old_value = old_value
         self._used = False
@@ -56,9 +72,21 @@ class Token:
     def old_value(self):
         return self._old_value
 
+    def __repr__(self):
+        used = " used" if self._used else ""
+        return f"<Token{used} var={self._var!r} at {id(self):#x}>"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self._var.reset(self)
+
 
 class ContextVar:
-    def __init__(self, name, *, default=_MISSING) -> None:
+    def __init__(self, name, *, default=_MISSING):
+        if not isinstance(name, str):
+            raise TypeError("context variable name must be a str")
         self._name = name
         self._default = default
 
@@ -66,76 +94,119 @@ class ContextVar:
     def name(self):
         return self._name
 
-    def get(self, default=_MISSING):
-        data = _active()._data
-        if self in data:
-            return data[self]
-        if not isinstance(default, _Missing):
+    def get(self, default=_MISSING, /):
+        context = _current.get(_thread_key())
+        if context is not None:
+            value = context._data.get(self, _MISSING)
+            if value is not _MISSING:
+                return value
+        if default is not _MISSING:
             return default
-        if not isinstance(self._default, _Missing):
+        if self._default is not _MISSING:
             return self._default
-        raise LookupError(self._name)
+        raise LookupError(self)
 
-    def set(self, value):
-        data = _active()._data
-        if self in data:
-            token = Token(self, data[self])
-        else:
-            token = Token(self, _MISSING)
-        data[self] = value
+    def set(self, value, /):
+        context = _current_context()
+        token = Token(context, self, context._data.get(self, _MISSING))
+        context._data[self] = value
         return token
 
-    def reset(self, token) -> None:
+    def reset(self, token, /):
+        if not isinstance(token, Token):
+            raise TypeError(f"expected an instance of Token, got {token!r}")
         if token._used:
-            raise RuntimeError("Token has already been used once")
+            raise RuntimeError(f"{token!r} has already been used once")
         if token._var is not self:
-            raise ValueError("Token was created by a different ContextVar")
-        data = _active()._data
-        if isinstance(token._old_value, _Missing):
-            if self in data:
-                del data[self]
-        else:
-            data[self] = token._old_value
+            raise ValueError(f"{token!r} was created by a different ContextVar")
+        context = _current.get(_thread_key())
+        if token._context is not context:
+            raise ValueError(f"{token!r} was created in a different Context")
         token._used = True
+        if token._old_value is _MISSING:
+            context._data.pop(self, None)
+        else:
+            context._data[self] = token._old_value
 
-    def __repr__(self) -> str:
-        return "<ContextVar name=" + str(self._name) + ">"
+    def __repr__(self):
+        default = "" if self._default is _MISSING else f" default={self._default!r}"
+        return f"<ContextVar name={self._name!r}{default} at {id(self):#x}>"
 
 
 class Context:
-    def __init__(self, data=None) -> None:
-        if data is None:
-            self._data = {}
-        else:
-            self._data = dict(data)
+    def __init__(self):
+        self._data = {}
+        self._entered = False
 
-    def run(self, callable_, *args):
-        ident = get_ident()
-        previous = _thread_contexts.get(ident)
-        _thread_contexts[ident] = self
+    def run(self, callable, /, *args, **kwargs):
+        previous = self._enter()
         try:
-            return callable_(*args)
+            return callable(*args, **kwargs)
         finally:
-            _thread_contexts[ident] = previous
+            self._leave(previous)
+
+    def _enter(self):
+        """Make this the thread's context; return the one before it, if any."""
+        if self._entered:
+            raise RuntimeError(f"cannot enter context: {self!r} is already entered")
+        key = _thread_key()
+        previous = _current.get(key)
+        self._entered = True
+        _current[key] = self
+        return previous
+
+    def _leave(self, previous):
+        self._entered = False
+        if previous is None:
+            _current.pop(_thread_key(), None)
+        else:
+            _current[_thread_key()] = previous
 
     def copy(self):
-        return Context(self._data)
+        context = Context()
+        context._data = self._data.copy()
+        return context
 
-    def get(self, var, default=None):
-        if var in self._data:
-            return self._data[var]
-        return default
+    def get(self, var, default=None, /):
+        _check_variable(var)
+        return self._data.get(var, default)
 
-    def __contains__(self, var) -> bool:
+    def keys(self):
+        return self._data.keys()
+
+    def values(self):
+        return self._data.values()
+
+    def items(self):
+        return self._data.items()
+
+    def __getitem__(self, var):
+        _check_variable(var)
+        return self._data[var]
+
+    def __contains__(self, var):
+        _check_variable(var)
         return var in self._data
 
-    def __len__(self) -> int:
+    def __eq__(self, other):
+        if not isinstance(other, Context):
+            return NotImplemented
+        return self._data == other._data
+
+    __hash__ = None
+
+    def __len__(self):
         return len(self._data)
 
     def __iter__(self):
         return iter(self._data)
 
 
+def _check_variable(var):
+    if not isinstance(var, ContextVar):
+        raise TypeError(f"a ContextVar key was expected, got {var!r}")
+
+
 def copy_context():
-    """Snapshot the active context."""
-    return _active().copy()
+    """A copy of the current context."""
+    return _current_context().copy()

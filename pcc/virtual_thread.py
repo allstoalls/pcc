@@ -42,6 +42,18 @@ def scope(*, timeout: Optional[float] = None) -> Any:
     _trap("scope")
 
 
+def event_loop() -> Any:
+    """A new asyncio event loop that runs in a virtual thread.
+
+    ``asyncio.run(main(), loop_factory=event_loop)`` and
+    ``asyncio.Runner(loop_factory=event_loop)`` use it. While the loop has
+    nothing to do, its OS thread runs other virtual threads. The functions of
+    ``asyncio.to_thread`` and of ``run_in_executor(None, ...)`` run in virtual
+    threads too.
+    """
+    _trap("event_loop")
+
+
 def spawn(fn: Callable[..., Any], *args: Any) -> Any:
     _trap("spawn")
 
@@ -321,6 +333,7 @@ __all__ = [
     "SELECT_LEFT",
     "SELECT_RIGHT",
     "scope",
+    "event_loop",
     "spawn",
     "continuation",
     "completed",
