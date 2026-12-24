@@ -10,7 +10,8 @@ The surface implemented here is the one asyncio uses -- `copy_context()`,
 `Context.run()`, and the `ContextVar` get/set/reset protocol with tokens.
 Contexts are plain snapshots: `copy_context()` copies the active mapping, and
 `run()` installs its context for the duration of one call and restores the
-previous one on the way out, including on an exception. That is CPython's
+previous one on the way out, including on an exception. Each thread has its own
+active context, which is empty when the thread starts. That is CPython's
 observable behaviour for this surface. What is NOT implemented is the C
 module's `Context` mapping protocol beyond `get`/`__contains__`/`__iter__`,
 and `Token.MISSING` is a module-level sentinel object rather than the C
@@ -18,20 +19,22 @@ singleton; nothing in asyncio depends on either.
 """
 from __future__ import annotations
 
+from _thread import _thread_contexts, get_ident
+
 
 class _Missing:
     """Sentinel type; a bare object() is not distinguishable enough here."""
 
 
 _MISSING = _Missing()
-_CURRENT = [None]
 
 
 def _active():
-    current = _CURRENT[0]
+    ident = get_ident()
+    current = _thread_contexts.get(ident)
     if current is None:
         current = Context()
-        _CURRENT[0] = current
+        _thread_contexts[ident] = current
     return current
 
 
@@ -107,12 +110,13 @@ class Context:
             self._data = dict(data)
 
     def run(self, callable_, *args):
-        previous = _CURRENT[0]
-        _CURRENT[0] = self
+        ident = get_ident()
+        previous = _thread_contexts.get(ident)
+        _thread_contexts[ident] = self
         try:
             return callable_(*args)
         finally:
-            _CURRENT[0] = previous
+            _thread_contexts[ident] = previous
 
     def copy(self):
         return Context(self._data)
