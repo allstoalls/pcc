@@ -278,7 +278,7 @@ def _import_from_error_block(host, module_root, module_name, attr_name, cleanup)
 
 def _emit_owned_import_roots(
     host, runtime_name, arguments, *, local_name=None, names=(), span=None,
-    from_module=None,
+    from_module=None, publish_as=None,
 ):
     """Own a NEW module through imports, member lookups and publication.
 
@@ -299,6 +299,14 @@ def _emit_owned_import_roots(
         )
         if local_name is not None:
             _bind_owned_import_root(host, local_name, module_root, span)
+        if publish_as is not None:
+            status = host._slot_call_runtime_call(
+                "py_module_attr_set", (module_root,),
+                suffix_args=(host._pooled_cstr_ptr(host.ast_module.name or "__main__", ".import.static.module"),
+                             host._attr_name_ptr(publish_as)),
+                argument_order=(1, 2, 0), span=span,
+            )
+            host._slot_call_check_status(status, "static import publication")
         for attr_name, as_name in names:
             if attr_name == "*":
                 destination = host._pooled_cstr_ptr(
@@ -888,12 +896,14 @@ class ImportLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_compiled_module_ensure_initialized(self, module_name: str) -> None:
-        """Run a compiled sibling's guarded top-level initializer on import."""
+    def _emit_compiled_module_ensure_initialized(self, module_name: str, publish_as: Optional[str] = None) -> None:
+        """Run a compiled sibling's guarded top-level initializer on import.
+        ``publish_as`` is the name that the current module's namespace gets
+        for it, where compiled code reads the static alias."""
         mod_ptr = self._ptr_to_cstr(
             self._cstr_global(module_name, f".pcc.compiled.ensure.{module_name}")
         )
-        _emit_owned_import_roots(self, "py_compiled_module_import_by_name", (mod_ptr,))
+        _emit_owned_import_roots(self, "py_compiled_module_import_by_name", (mod_ptr,), publish_as=publish_as)
 
     def _emit_ir_scaffold_provider_init(self, import_module, names) -> None:
         """Run the IR provider's top-level init for an elided scaffold import.
@@ -1096,7 +1106,7 @@ class ImportLoweringMixin:
                     and not self._imports_own_native_builtin(mod_name)
                 ):
                     if self.current_func_def is None and uses_static_sys_import(self, mod_name, as_name):
-                        self._emit_compiled_module_ensure_initialized(mod_name)
+                        self._emit_compiled_module_ensure_initialized(mod_name, as_name or mod_name)
                     else:
                         self._emit_compiled_module_import(mod_name, as_name or mod_name)
                 self._register_native_builtin_module_alias(
