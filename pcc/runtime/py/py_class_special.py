@@ -258,6 +258,7 @@ _is_c_object = extern("pcc_class_is_c_object", (c_ptr,), c_int64)
 _object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 _names_contain = extern("pcc_class_names_contain", (c_ptr, c_ptr), c_int64)
 _builtin_base_names = extern("pcc_class_builtin_base_names", (c_ptr,), c_ptr)
+_builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
 _builtin_namespace_slot = extern("pcc_class_builtin_namespace_slot", (c_int64,), c_ptr)
 _container_namespace_index = extern("pcc_class_container_namespace_index", (c_ptr,), c_int64)
 _member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
@@ -414,6 +415,10 @@ def _special_lookup_locked(cls, name, record, start_index: int = 0):
     # The native namespaces of dict, list and set answer at their positions in
     # the MROs of their subclasses.
     dict_base = _class_dict_base(cls)
+    # Exact dict participates in reflected binary/rich-comparison dispatch
+    # too; its namespace is published before entering the locked lookup.
+    if ptr_eq(cls, global_load_ptr("pcc_type_cls_dict")) != 0:
+        dict_base = cls
     container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
     index: int = start_index
     while index < count:
@@ -2530,14 +2535,15 @@ def _special_resolve_type(slots, tokens, receiver_index: int, class_index: int) 
     elif _special_native_instance(receiver):
         owner_source = ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET)
     elif ptr_is_null(receiver) == 0:
-        # tuple, int, bool and float answer from their type objects'
-        # namespaces, so an int beside an int subclass instance (or a float
-        # beside an int subclass's NotImplemented) reaches its own method.
+        # Exact tuple, int, bool, float and dict answer from their canonical
+        # namespaces. In particular a dict must get its own method's chance
+        # after a dict subclass returns NotImplemented.
         builtin_tag: int = PY_TYPE_INT
         if is_tagged_int(receiver) == 0:
             builtin_tag = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if (builtin_tag == PY_TYPE_TUPLE or builtin_tag == PY_TYPE_INT
-                or builtin_tag == PY_TYPE_BOOL or builtin_tag == PY_TYPE_FLOAT):
+                or builtin_tag == PY_TYPE_BOOL or builtin_tag == PY_TYPE_FLOAT
+                or builtin_tag == PY_TYPE_DICT):
             # Canonical builtin initialization can allocate. The receiver has
             # its own counted lease before this class owner is requested.
             store_ptr(slots, class_index * C_POINTER_SIZE,
@@ -2546,6 +2552,11 @@ def _special_resolve_type(slots, tokens, receiver_index: int, class_index: int) 
                 return -1
             if ptr_is_null(load_ptr(slots, class_index * C_POINTER_SIZE)) != 0:
                 return _special_error(cstr("canonical builtin type is unavailable"))
+            # Dict methods live in its native namespace, not cls.attrs.
+            # Publish it with the existing namespace owner while both the
+            # receiver and class slots are held, before any locked lookup.
+            if builtin_tag == PY_TYPE_DICT and ptr_is_null(_builtin_namespace(2)) != 0:
+                return _special_error(cstr("canonical dict namespace is unavailable"))
             return 0
     if ptr_is_null(owner_source) == 0:
         return _special_copy(slots, tokens, class_index, owner_source, 1)
