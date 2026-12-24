@@ -109,6 +109,7 @@ define_global_ptr_null("pcc_compiled_import_waiters")
 # contrast, execute lazily and may overlap on unrelated threads. The two
 # extra words belong to this initializer, not to a replaceable sys.modules
 # entry. The release store follows publication of the finished namespace.
+_INIT_COMPONENT = 20
 _INIT_OWNER = 40
 _INIT_COMPLETE = 48
 _WAITER_ID = 0
@@ -229,6 +230,7 @@ def py_compiled_module_register_init(name, init_fn) -> int:
     store_ptr(node, 0, name_copy)
     store_ptr(node, 8, init_fn)
     store_i32(node, 16, 0)
+    store_i32(node, _INIT_COMPONENT, 0)
     store_i64(node, _INIT_OWNER, 0)
     store_i64(node, _INIT_COMPLETE, 0)
     store_ptr(node, 24, global_load_ptr("pcc_compiled_module_inits"))
@@ -236,6 +238,20 @@ def py_compiled_module_register_init(name, init_fn) -> int:
     bucket_slot = ptr_add(index, _cstr_hash_bucket(name_copy) * 8)
     store_ptr(node, 32, load_ptr(bucket_slot, 0))
     store_ptr(bucket_slot, 0, node)
+    return 0
+
+
+@c_abi_export("py_compiled_module_register_component")
+def py_compiled_module_register_component(name, init_fn) -> int:
+    """Register a module of the pcc package that belongs to the library.
+
+    sys and os import such modules. The packages around them are a program's
+    only when the program contains the compiler, whose own initializers import
+    sys and os again, so importing a component runs none of them.
+    """
+    if py_compiled_module_register_init(name, init_fn) != 0:
+        return -1
+    store_i32(_lookup_init_node(name), _INIT_COMPONENT, 1)
     return 0
 
 
@@ -541,7 +557,7 @@ def _compiled_module_import_into(name, slots) -> None:
             "compiled module reinitialization requires per-instance globals after sys.modules deletion"
         )))
         return
-    if py_compiled_module_ensure_parent_packages(name) != 0:
+    if load_i32(init_node, _INIT_COMPONENT) == 0 and py_compiled_module_ensure_parent_packages(name) != 0:
         return
 
     # A package initializer can import this child itself. Reuse that exact

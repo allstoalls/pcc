@@ -1527,6 +1527,10 @@ int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,
                                            void *init_fn);
+/* The same for a module of the pcc package that belongs to the library:
+ * importing it runs no initializer of the packages around it. */
+int64_t   py_compiled_module_register_component(const char *module_name,
+                                                void *init_fn);
 /* Make the program's module, whose namespace is named storage,
  * sys.modules["__main__"]. Returns 0, or -1 with an exception. */
 int64_t   py_main_module_publish(const char *storage);

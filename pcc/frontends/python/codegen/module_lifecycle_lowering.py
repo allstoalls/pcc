@@ -10,6 +10,7 @@ from pcc.backend.precise_stackmap import (
     precise_stackmap_tables_enabled,
     precise_stackmap_target_publishes_tables,
 )
+from pcc.frontends.python.pipeline_import_policy import is_component_without_package
 from pcc.frontends.python.pipeline_dependency_closure import (
     _native_stdlib_root_for_path,
 )
@@ -601,10 +602,10 @@ class ModuleLifecycleLoweringMixin:
                     _CSTR,
                     name=self._fresh("compiled.init.fn"),
                 )
-            self.builder.call(
-                self.runtime["py_compiled_module_register_init"],
-                [mod_name_ptr, init_ptr],
-            )
+            # A library module is registered without the packages around it.
+            register = ("py_compiled_module_register_component" if is_component_without_package(sibling_mod)
+                        else "py_compiled_module_register_init")
+            self.builder.call(self.runtime[register], [mod_name_ptr, init_ptr])
 
         # Sibling top-level code runs when an import statement reaches it.
         # Eager dependency-first execution cannot preserve a package's partial

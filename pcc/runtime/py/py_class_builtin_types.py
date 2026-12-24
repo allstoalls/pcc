@@ -1114,8 +1114,10 @@ def _member_capture_int(captures, index: int) -> int:
 @c_abi_export("py_native_member_is_static")
 def py_native_member_is_static(fn: c_ptr) -> int:
     """Whether the native member ``fn`` (py_native_member_owner) is the
-    function of a staticmethod, bytes.maketrans or bytearray.maketrans."""
-    if ptr_eq(load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_bytes_member_entry")) == 0:
+    function of a staticmethod, the maketrans of str, bytes or bytearray."""
+    entry = load_ptr(fn, _TUPLE_METHOD_ENTRY_OFFSET)
+    text: int = ptr_eq(entry, function_addr("pcc_str_member_entry"))
+    if text == 0 and ptr_eq(entry, function_addr("pcc_bytes_member_entry")) == 0:
         return 0
     operation: int = 0
     pcc_py_gc_minor_graph_lock()
@@ -1124,6 +1126,8 @@ def py_native_member_is_static(fn: c_ptr) -> int:
         inner = pcc_gc_resolve_root_slot_unlocked(ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET), 0)
         operation = _member_capture_int(inner, 0)
     pcc_py_gc_minor_graph_unlock()
+    if text != 0:
+        return 1 if operation == _STR_MEMBER_MAKETRANS else 0
     return 1 if operation > 0 and py_bytes_member_binding(operation) == 2 else 0
 
 

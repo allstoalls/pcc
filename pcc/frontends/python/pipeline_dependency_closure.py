@@ -71,9 +71,6 @@ _REQUIRED_COMPILED_STDLIB_PROVIDERS = (
     _pipeline_import_policy.REQUIRED_COMPILED_STDLIB_PROVIDERS
 )
 _SCAFFOLD_IMPORT_MODULES = _pipeline_import_policy.SCAFFOLD_IMPORT_MODULES
-_PCC_OWNED_COMPONENT_IMPORT_PREFIXES = (
-    _pipeline_import_policy.PCC_OWNED_COMPONENT_IMPORT_PREFIXES
-)
 
 _closed_world_is_node = _pipeline_exports._closed_world_is_node
 _py_ast_field_value = _pipeline_libpython.ast_field_value
@@ -286,7 +283,7 @@ def _top_level_import_targets(
         # package around it, whose initializer would run the compiler's own.
         # Match recursive stdlib discovery without changing local shadow packages.
         if importer_src is not None and module_name.startswith("pcc."):
-            is_component = _is_pcc_owned_component_module(module_name)
+            is_component = _pipeline_import_policy.is_pcc_owned_component(module_name)
             library_root = _pcc_dir_of_library_importer(importer_src, is_component)
             if library_root is not None:
                 owned = _resolve_module_src(library_root, module_name[4:])
@@ -294,7 +291,7 @@ def _top_level_import_targets(
                     seen.add(module_name)
                     if is_component:
                         parent_name = module_name.rpartition(".")[0]
-                        if _is_pcc_owned_component_module(parent_name):
+                        if _pipeline_import_policy.is_pcc_owned_component(parent_name):
                             add_candidate(parent_name)
                         targets.append((src, module_name))
                     return
@@ -1344,13 +1341,6 @@ def _pcc_package_dir_candidates_from_key(key: list[str]) -> list[str]:
     return out
 
 
-def _is_pcc_owned_component_module(mod_name: str) -> bool:
-    for prefix in _PCC_OWNED_COMPONENT_IMPORT_PREFIXES:
-        if mod_name == prefix or mod_name.startswith(prefix + "."):
-            return True
-    return mod_name in _pipeline_import_policy.PCC_OWNED_PARSER_MODULES
-
-
 def _pcc_dir_of_library_importer(importer_src: str, imports_component: bool) -> Optional[str]:
     """The ``pcc`` directory whose library ``importer_src`` belongs to: that of
     a stdlib port, and for the import of an owned component also that of
@@ -1367,7 +1357,7 @@ def _pcc_dir_of_library_importer(importer_src: str, imports_component: bool) -> 
             parts = normalized[len(prefix):-3].split(os.sep)
             if parts[-1] == "__init__":
                 parts.pop()
-            if _is_pcc_owned_component_module("pcc." + ".".join(parts)):
+            if _pipeline_import_policy.is_pcc_owned_component("pcc." + ".".join(parts)):
                 return pcc_package_dir
     return None
 
@@ -1380,7 +1370,7 @@ def _locate_pcc_owned_component_source(mod_name: str) -> Optional[str]:
     the Python parser that eval and exec use;
     arbitrary pcc compiler internals are never admitted through this route.
     """
-    if not _is_pcc_owned_component_module(mod_name):
+    if not _pipeline_import_policy.is_pcc_owned_component(mod_name):
         return None
     relative_parts = mod_name.split(".")[1:]
     if not relative_parts:
@@ -2578,7 +2568,7 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
         if not paths or source_path != paths[0]:
             return False
         for index in range(1, len(paths)):
-            if (not _is_pcc_owned_component_module(modules[index])
+            if (not _pipeline_import_policy.is_pcc_owned_component(modules[index])
                     and _native_stdlib_root_for_path(paths[index]) is None):
                 return False
     return _pipeline_import_policy.native_projections_only(
@@ -2716,7 +2706,7 @@ def _expand_recursive_stdlib(
             if (lazy_name == "sys" and lazy_name not in seen and lazy_name not in import_names
                     and not _pipeline_import_scan.sys_import_needs_module(source)):
                 continue
-            if _is_pcc_owned_component_module(lazy_name) and _is_pcc_owned_component_module(cur_mod):
+            if _pipeline_import_policy.is_pcc_owned_component(lazy_name) and _pipeline_import_policy.is_pcc_owned_component(cur_mod):
                 import_names.append(lazy_name)  # the parser's own except*
                 continue
             lazy_provider = _locate_native_stdlib_module_source(lazy_name)
@@ -2738,7 +2728,7 @@ def _expand_recursive_stdlib(
             if (import_name == "threading" and import_name not in seen
                     and _pipeline_import_policy.uses_only_native_threading(source)):
                 continue
-            if top == "pcc" and _is_pcc_owned_component_module(import_name):
+            if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
                 if component_source is not None:
                     admit_provider(import_name, component_source)
