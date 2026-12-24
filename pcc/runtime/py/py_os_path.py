@@ -41,6 +41,7 @@ from pcc.unsafe import (
     store_i8,
     store_i64,
     rename_file,
+    rename_new_file,
     sync_file,
     unlinkat,
     stat_size,
@@ -527,6 +528,16 @@ def py_os_rmdir(path):
 
 @c_abi_export("py_os_replace")
 def py_os_replace(source, destination):
+    return _os_rename(source, destination, 0)
+
+
+@c_abi_export("py_os_rename")
+def py_os_rename(source, destination):
+    """``os.rename``: on Windows an existing destination is an error."""
+    return _os_rename(source, destination, 1 if load_i8(target_sys_platform(), 0) == 119 else 0)
+
+
+def _os_rename(source, destination, new_name: int):
     source_item, source_owned = _coerce_path_str(source)
     destination_item, destination_owned = _coerce_path_str(destination)
     if ptr_is_null(source_item) != 0 or ptr_is_null(destination_item) != 0:
@@ -534,9 +545,11 @@ def py_os_replace(source, destination):
         py_decref(destination_owned)
         py_raise_owned(py_exc_new(3, cstr("paths must be string-like")))
         return null()
-    result: int = rename_file(
-        py_str_utf8(source_item), py_str_utf8(destination_item)
-    )
+    result: int = 0
+    if new_name != 0:
+        result = rename_new_file(py_str_utf8(source_item), py_str_utf8(destination_item))
+    else:
+        result = rename_file(py_str_utf8(source_item), py_str_utf8(destination_item))
     number: int = 0 if result == 0 else _os_failure_errno(result)
     py_decref(source_owned)
     py_decref(destination_owned)

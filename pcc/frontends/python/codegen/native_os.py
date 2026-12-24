@@ -41,9 +41,21 @@ NATIVE_OS_DESCRIPTOR_CONSTANTS = (
     "O_RDONLY", "O_WRONLY", "O_RDWR", "O_ACCMODE", "O_CREAT", "O_EXCL",
     "O_TRUNC", "O_APPEND", "O_NONBLOCK", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC",
 )
+_WINDOWS_OPEN_FLAGS = {
+    "O_RDONLY": 0, "O_WRONLY": 1, "O_RDWR": 2, "O_APPEND": 8, "O_RANDOM": 16,
+    "O_SEQUENTIAL": 32, "O_TEMPORARY": 64, "O_NOINHERIT": 128, "O_CREAT": 256,
+    "O_TRUNC": 512, "O_EXCL": 1024, "O_SHORT_LIVED": 4096, "O_TEXT": 16384,
+    "O_BINARY": 32768,
+}
+
+
+def native_os_descriptor_constant_names(platform: str):
+    return tuple(_WINDOWS_OPEN_FLAGS) if platform == "win32" else NATIVE_OS_DESCRIPTOR_CONSTANTS
 
 
 def native_os_descriptor_constant(name: str, platform: str, machine: str):
+    if platform == "win32":
+        return _WINDOWS_OPEN_FLAGS.get(name)
     common = {"O_RDONLY": 0, "O_WRONLY": 1, "O_RDWR": 2, "O_ACCMODE": 3}
     if name in common:
         return common[name]
@@ -610,7 +622,7 @@ class NativeOsLoweringMixin:
             return result
         if name in ("replace", "rename") and len(expr.args) == 2:
             result = self.builder.call(
-                self.runtime["py_os_replace"],
+                self.runtime["py_os_" + name],
                 [
                     self._emit_os_path_arg_object(expr.args[0]),
                     self._emit_os_path_arg_object(expr.args[1]),

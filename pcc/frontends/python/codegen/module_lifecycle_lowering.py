@@ -21,8 +21,8 @@ from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_y
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.native_os import (
     NATIVE_OS_OWNED_CALLABLES,
-    NATIVE_OS_DESCRIPTOR_CONSTANTS,
     native_os_descriptor_constant,
+    native_os_descriptor_constant_names,
 )
 
 _I8 = ir.IntType(8)
@@ -120,7 +120,7 @@ class ModuleLifecycleLoweringMixin:
             return
         module_name = self._pooled_cstr_ptr("os", ".owned.module.os")
         members = [(name, producer, None) for name, producer in NATIVE_OS_OWNED_CALLABLES]
-        for name in NATIVE_OS_DESCRIPTOR_CONSTANTS:
+        for name in native_os_descriptor_constant_names(self._target_sys_platform_text()):
             value = native_os_descriptor_constant(name, self._target_sys_platform_text(), self._target_machine_text())
             if value is not None:
                 members.append((name, "py_int_from_i64", value))

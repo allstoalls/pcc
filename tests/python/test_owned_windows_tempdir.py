@@ -562,6 +562,64 @@ def test_windows_depth_limit_closes_children_and_keeps_owner_retryable(windows):
     windows.error = None
 
 
+@pytest.mark.parametrize('function,replace', (('rename_file', 1), ('rename_new_file', 0)))
+@pytest.mark.parametrize('source,destination,name', (
+    (r'C:\base\owned\program.exe.tmp', r'C:\base\owned\program.exe', 'program.exe'),
+    (r'C:\base\owned\old', r'C:\base\owned\x', 'x'),
+    # Another directory, or a leaf that Win32 and NT read differently.
+    (r'C:\base\other\old', r'C:\base\owned\new', None),
+    (r'C:\base\owned\nested\old', r'C:\base\owned\new', None),
+    (r'C:\base\owned\old', r'C:\base\owned\new.', None),
+    (r'C:\base\owned\old', 'C:\\base\\owned\\', None),
+))
+def test_windows_rename_within_an_owned_directory_gives_the_new_name_alone(
+        windows, source, destination, name, function, replace):
+    calls = []
+
+    def move(first, second, flags):
+        calls.append(('move', windows.wide_text(first), windows.wide_text(second), flags))
+        windows.last_error = 32  # The owner's handle refuses the whole path.
+        return 0
+
+    def open_source(path, access, share, security, disposition, flags, template):
+        assert (access, share, disposition, flags) == (65536 | 1048576, 7, 3, 35651584)
+        calls.append(('open', windows.wide_text(path)))
+        return 7
+
+    def set_information(handle, io_status, information, size, kind):
+        length = windows.read(information, 16)
+        assert (handle, kind, windows.byte(information, 0)) == (7, 10, replace)
+        assert size == 24 + length and windows.read(information, 8) in (0, None)
+        name = Ptr(information.memory, information.offset + 20)
+        calls.append(('rename', windows.wide_text(name, length)))
+        return 0
+
+    def zeroed(count, size):
+        pointer = windows.alloc(count * size)
+        windows.memset(pointer, 0, count * size)
+        return pointer
+
+    windows.ns.update({
+        'MoveFileExW': move, 'CreateFileW': open_source, 'calloc': zeroed,
+        'NtSetInformationFile': set_information, 'CloseHandle': lambda handle: calls.append(('close',)) or 1,
+        'component_valid': windows.ns['tempdir_component_valid'],
+        'dos_leaf_valid': windows.ns['tempdir_dos_leaf_valid'],
+    })
+    tree = ast.parse((ROOT / 'pcc/runtime/py/freestanding_windows.py').read_text())
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 and node.name in ('rename_file', 'rename_new_file', 'rename_path', 'rename_within_directory')]
+    for node in functions:
+        node.decorator_list = []
+    exec(compile(ast.Module(functions, type_ignores=[]), 'windows-rename', 'exec'), windows.ns)
+    status = windows.ns[function](windows.cstr(source), windows.cstr(destination))
+    moved = [('move', source, destination, replace)]
+    if name is None:
+        assert status == -13 and calls == moved
+    else:
+        assert status == 0
+        assert calls == [*moved, ('open', source), ('rename', name), ('close',)]
+
+
 def test_windows_named_system_imports_are_exact():
     from pcc.backend.pe_x86_64 import system_dll
     assert system_dll('NtCreateFile') == 'NTDLL.dll'

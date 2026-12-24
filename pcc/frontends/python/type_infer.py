@@ -785,6 +785,7 @@ _UNSAFE_INTRINSIC_RETURN_TYPES: dict[str, Type] = {
     "open_file_flags": TYPE_INT,
     "mkdir_at": TYPE_INT,
     "rename_file": TYPE_INT,
+    "rename_new_file": TYPE_INT,
     "chmod_file": TYPE_INT,
     "utime_file": TYPE_INT,
     "symlink_file": TYPE_INT,

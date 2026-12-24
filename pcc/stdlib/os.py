@@ -100,6 +100,7 @@ else:
     _have_functions = ["MS_WINDOWS"]
     # The compiler's own functions, bound before the module's body runs.
     __all__.extend(("open", "close", "mkdir", "pwrite", "ftruncate"))
+    __all__.extend([_flag for _flag in globals() if _flag[:2] == "O_"])
 
 sys.modules['os.path'] = path
 from os.path import (curdir, pardir, sep, pathsep, defpath, extsep, altsep,

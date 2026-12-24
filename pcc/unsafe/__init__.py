@@ -614,6 +614,14 @@ def rename_file(source: Any, destination: Any) -> int:
     _trap("rename_file")
 
 
+def rename_new_file(source: Any, destination: Any) -> int:
+    """Rename a path on Windows unless the destination exists.
+
+    Returns zero or a negative errno; -38 on the other systems.
+    """
+    _trap("rename_new_file")
+
+
 def chmod_file(path: Any, mode: int) -> int:
     """Set POSIX permission bits on a path."""
     _trap("chmod_file")
@@ -1789,6 +1797,7 @@ __all__ = [
     "open_file_flags",
     "mkdir_at",
     "rename_file",
+    "rename_new_file",
     "chmod_file",
     "utime_file",
     "symlink_file",

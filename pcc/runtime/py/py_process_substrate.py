@@ -1161,7 +1161,6 @@ def _listdir_read(slots) -> int:
     if ptr_is_null(stream) != 0:
         number: int = pcc_errno_get()
         if number <= 0:
-            # The Windows provider reports no error number.
             return _listdir_error(14, cstr("could not open directory"))
         py_os_raise_path_errno(number, load_ptr(path, 0))
         return -1

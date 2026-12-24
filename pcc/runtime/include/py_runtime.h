@@ -2187,6 +2187,7 @@ PyObject   *py_os_makedirs(PyObject *path, int64_t mode, int32_t exist_ok);
 PyObject   *py_os_unlink(PyObject *path);
 PyObject   *py_os_rmdir(PyObject *path);
 PyObject   *py_os_replace(PyObject *source, PyObject *destination);
+PyObject   *py_os_rename(PyObject *source, PyObject *destination);
 PyObject   *py_os_chmod(PyObject *path, int64_t mode);
 PyObject   *py_os_fsync(int64_t fd);
 /* `os.access(path, mode)` — returns 1 (accessible) / 0 (not). */
