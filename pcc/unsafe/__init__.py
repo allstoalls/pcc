@@ -749,6 +749,39 @@ def socket_recv(fd: int, buffer: Any, size: int, flags: int) -> int:
     _trap("socket_recv")
 
 
+def socket_sendto(
+    fd: int, buffer: Any, size: int, flags: int, address: Any, address_len: int
+) -> int:
+    """Send one datagram to ADDRESS, returning its size or a negative errno."""
+    _trap("socket_sendto")
+
+
+def socket_recvfrom(
+    fd: int, buffer: Any, size: int, flags: int, address: Any, address_len: Any
+) -> int:
+    """Receive one datagram and its sender's address.
+
+    ADDRESS_LEN points to an i32 with the room at ADDRESS; the length of the
+    address replaces it. Returns the datagram's size or a negative errno.
+    """
+    _trap("socket_recvfrom")
+
+
+def write_no_sigpipe(fd: int, buffer: Any, size: int) -> int:
+    """write(2) that reports a pipe without readers only as an error.
+
+    On Linux the SIGPIPE of this write is discarded. On Darwin the caller sets
+    F_SETNOSIGPIPE on the descriptor. Returns a count or a negative errno.
+    """
+    _trap("write_no_sigpipe")
+
+
+def pidfd_open(pid: int, flags: int) -> int:
+    """Return a Linux descriptor that is readable once process PID has ended,
+    or a negative errno. Other targets return ``-ENOSYS``."""
+    _trap("pidfd_open")
+
+
 def socket_accept(fd: int) -> int:
     """Accept one connection, returning its fd or a negative errno."""
     _trap("socket_accept")
@@ -885,6 +918,8 @@ def spawn_process_redirect(
     stdin_fd: int,
     stdout_fd: int,
     stderr_fd: int,
+    flags: int,
+    error_fd: int,
 ) -> int:
     """Spawn with the child's standard streams on the given descriptors.
 
@@ -892,7 +927,13 @@ def spawn_process_redirect(
     than inherited ones must be above 2. ``cwd`` (a C string, or NULL for
     the parent's directory) is the child's working directory. The child
     stays in the parent's process group, and the parent keeps its
-    descriptors. Returns the child pid or a negative platform error.
+    descriptors. Bit 0 of ``flags`` starts a new session. With bit 1 the
+    child gets no descriptor besides its standard streams. Returns the child
+    pid or a negative platform error.
+
+    A Linux child whose program cannot start writes the negative errno to
+    ``error_fd``, unless that is negative, as eight bytes and exits with 127.
+    A close-on-exec descriptor there tells the parent of success, too.
     """
     _trap("spawn_process_redirect")
 
@@ -1753,6 +1794,10 @@ __all__ = [
     "eventfd_create",
     "socket_send",
     "socket_recv",
+    "socket_sendto",
+    "socket_recvfrom",
+    "write_no_sigpipe",
+    "pidfd_open",
     "socket_accept",
     "socket_shutdown",
     "socket_sockname",
