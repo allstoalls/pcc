@@ -1388,51 +1388,36 @@ def emit_compute_instruction_by_id(
                 if value_type_header.second == 64:
                     fusion = aarch64_madd_fusion_for_result(func, dest)
                 if fusion is not None:
-                    lines = materialize_scalar_value_indexed(
-                        func,
-                        indexed_kernel,
-                        fusion.mul_lhs,
-                        value_type_id,
-                        9,
-                        module_symbols,
-                        value_id=indexed_kernel.value_id(fusion.mul_lhs),
-                    )
-                    lines.extend(
-                        materialize_scalar_value_indexed(
-                            func,
-                            indexed_kernel,
-                            fusion.mul_rhs,
-                            value_type_id,
-                            10,
-                            module_symbols,
-                            value_id=indexed_kernel.value_id(fusion.mul_rhs),
-                        )
-                    )
-                    lines.extend(
-                        materialize_scalar_value_indexed(
-                            func,
-                            indexed_kernel,
-                            fusion.accumulator,
-                            value_type_id,
-                            12,
-                            module_symbols,
-                            value_id=indexed_kernel.value_id(
-                                fusion.accumulator
-                            ),
-                        )
-                    )
-                    lines.append(
-                        emitted_scalar_register_line(fusion.mnemonic, 'x11', 'x9', 'x10', 'x12')
-                    )
-                    lines.extend(
-                        _commit_or_spill_scalar_result_indexed(
-                            func,
-                            indexed_kernel,
-                            indexed_dest_id,
-                            value_type_id,
-                            "x11",
-                        )
-                    )
+                    # An operand in its allocated register is read there, and the
+                    # result is written straight into its own.
+                    lines = []
+                    names = []
+                    for operand, scratch in (
+                        (fusion.mul_lhs, 9), (fusion.mul_rhs, 10), (fusion.accumulator, 12),
+                    ):
+                        operand_id = indexed_kernel.value_id(operand)
+                        register = scratch
+                        if operand_id >= 0 and callee_saved_registers_enabled():
+                            selected = allocated_scalar_register_indexed(indexed_kernel, operand_id, value_type_id)
+                            if selected >= 0:
+                                register = selected
+                        lines.extend(materialize_scalar_value_indexed(
+                            func, indexed_kernel, operand, value_type_id, register, module_symbols,
+                            value_id=operand_id,
+                        ))
+                        names.append("x" + str(register))
+                    result_register = 11
+                    if callee_saved_registers_enabled():
+                        selected = allocated_scalar_register_indexed(indexed_kernel, indexed_dest_id, value_type_id)
+                        if selected >= 0:
+                            result_register = selected
+                    result_name = "x" + str(result_register)
+                    lines.append(emitted_scalar_register_line(
+                        fusion.mnemonic, result_name, names[0], names[1], names[2],
+                    ))
+                    lines.extend(_commit_or_spill_scalar_result_indexed(
+                        func, indexed_kernel, indexed_dest_id, value_type_id, result_name,
+                    ))
                     return lines
                 if op in ("add", "sub", "and", "or", "xor"):
                     folded: CompilerInt4 = adjacent_shift_operand(
@@ -1822,8 +1807,8 @@ def emit_compute_instruction_by_id(
                     indexed_dest_id in func.aarch64_fused_branch_values
                     or indexed_dest_id in func.aarch64_fused_select_values
                 ):
-                    # The block's br_cond, or the select right after this
-                    # compare, reads these flags directly.
+                    # The block's br_cond, or the select or zext right after
+                    # this compare, reads these flags directly.
                     return lines
                 result_type_id = indexed_kernel.value_type_id(indexed_dest_id)
                 boolean_registers = boolean_register_lowering_enabled()
@@ -1937,6 +1922,18 @@ def emit_compute_instruction_by_id(
                         )
                         if selected >= 0:
                             dst_index = selected
+                if cast_record.third in func.aarch64_fused_select_values:
+                    # The compare just before this zext set the flags. The
+                    # 32-bit form clears the upper half.
+                    lines = [emitted_cset_line(
+                        "w" + str(dst_index),
+                        aarch64_cc(func.aarch64_fused_select_values[cast_record.third]),
+                    )]
+                    lines.extend(_commit_or_spill_scalar_result_indexed(
+                        func, indexed_kernel, indexed_dest_id, dst_type_id,
+                        reg_name_indexed(indexed_kernel, dst_type_id, dst_index),
+                    ))
+                    return lines
                 lines = materialize_scalar_value_indexed(
                     func,
                     indexed_kernel,

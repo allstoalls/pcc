@@ -502,7 +502,40 @@ class _WideModule:
             out.extend(function.rewrite_line(line))
             index += 1
         out.append(lines[last])
-        return out
+        return _forward_copies(out, function.copied) if function.copied else out
+
+
+def _forward_copies(lines: list[str], copied: dict[str, str]) -> list[str]:
+    """Drop the copies that ``_WideFunction.copy`` made, and name their sources instead."""
+    out: list[str] = []
+    for line in lines:
+        pieces: list[str] = []
+        done = 0
+        index = line.find("%")
+        quote = line.find('"')
+        dropped = False
+        while index >= 0:
+            if 0 <= quote < index:
+                # The text of inline assembly.
+                end = _quoted_end(line, quote)
+            else:
+                end = _symbol_end(line, index)
+                source = copied.get(line[index:end], "")
+                if source:
+                    if not line[:index].strip() and line.startswith(" = ", end):
+                        dropped = True
+                        break
+                    while source in copied:
+                        source = copied[source]
+                    pieces.append(line[done:index])
+                    pieces.append(source)
+                    done = end
+            index = line.find("%", end)
+            quote = line.find('"', end)
+        if not dropped:
+            pieces.append(line[done:])
+            out.append("".join(pieces))
+    return out
 
 
 class _WideFunction:
@@ -511,6 +544,8 @@ class _WideFunction:
         self.marker = marker
         self.counter = 0
         self.out: list[str] = []
+        # The value of each half that is only a copy: another half, a word or a literal.
+        self.copied: dict[str, str] = {}
 
     # -- operands ---------------------------------------------------------
 
@@ -529,7 +564,9 @@ class _WideFunction:
         if text.startswith("%"):
             if _symbol_end(text, 0) != len(text):
                 raise _unavailable("operand", text)
-            return self.low(text), self.high(text)
+            low = self.low(text)
+            high = self.high(text)
+            return self.copied.get(low, low), self.copied.get(high, high)
         if text == "undef" or text == "poison" or text == "zeroinitializer":
             return "0", "0"
         if _is_int_literal(text):
@@ -545,6 +582,7 @@ class _WideFunction:
         return name
 
     def copy(self, destination: str, source: str) -> None:
+        self.copied[destination] = self.copied.get(source, source)
         self.emit(destination + " = or i64 " + source + ", 0")
 
     def define_pair(self, result: str, low: str, high: str) -> None:
@@ -643,13 +681,18 @@ class _WideFunction:
             self.emit(r_low + " = add i64 " + a_low + ", " + b_low)
             carry = self.emit_temp("icmp ult i64 " + r_low + ", " + a_low)
             carry64 = self.emit_temp("zext i1 " + carry + " to i64")
-            partial = self.emit_temp("add i64 " + a_high + ", " + b_high)
+            if a_high == "0" or b_high == "0":
+                partial = b_high if a_high == "0" else a_high
+            else:
+                partial = self.emit_temp("add i64 " + a_high + ", " + b_high)
             self.emit(r_high + " = add i64 " + partial + ", " + carry64)
         elif opcode == "sub":
             self.emit(r_low + " = sub i64 " + a_low + ", " + b_low)
             borrow = self.emit_temp("icmp ult i64 " + a_low + ", " + b_low)
             borrow64 = self.emit_temp("zext i1 " + borrow + " to i64")
-            partial = self.emit_temp("sub i64 " + a_high + ", " + b_high)
+            partial = a_high
+            if b_high != "0":
+                partial = self.emit_temp("sub i64 " + a_high + ", " + b_high)
             self.emit(r_high + " = sub i64 " + partial + ", " + borrow64)
         elif opcode == "mul":
             self.multiply(r_low, r_high, a_low, a_high, b_low, b_high)
@@ -665,40 +708,24 @@ class _WideFunction:
 
     def multiply(self, r_low: str, r_high: str, a_low: str, a_high: str,
                  b_low: str, b_high: str) -> None:
-        # The high word of a_low * b_low, from four 32x32->64 products; the
-        # cross terms only contribute to the high word modulo 2**64.
-        a0 = self.emit_temp("and i64 " + a_low + ", 4294967295")
-        a1 = self.emit_temp("lshr i64 " + a_low + ", 32")
-        b0 = self.emit_temp("and i64 " + b_low + ", 4294967295")
-        b1 = self.emit_temp("lshr i64 " + b_low + ", 32")
-        p00 = self.emit_temp("mul i64 " + a0 + ", " + b0)
-        p01 = self.emit_temp("mul i64 " + a0 + ", " + b1)
-        p10 = self.emit_temp("mul i64 " + a1 + ", " + b0)
-        p11 = self.emit_temp("mul i64 " + a1 + ", " + b1)
-        p00_high = self.emit_temp("lshr i64 " + p00 + ", 32")
-        p01_low = self.emit_temp("and i64 " + p01 + ", 4294967295")
-        p10_low = self.emit_temp("and i64 " + p10 + ", 4294967295")
-        middle0 = self.emit_temp("add i64 " + p00_high + ", " + p01_low)
-        middle = self.emit_temp("add i64 " + middle0 + ", " + p10_low)
-        p01_high = self.emit_temp("lshr i64 " + p01 + ", 32")
-        p10_high = self.emit_temp("lshr i64 " + p10 + ", 32")
-        middle_high = self.emit_temp("lshr i64 " + middle + ", 32")
-        upper0 = self.emit_temp("add i64 " + p11 + ", " + p01_high)
-        upper1 = self.emit_temp("add i64 " + upper0 + ", " + p10_high)
-        upper = self.emit_temp("add i64 " + upper1 + ", " + middle_high)
+        # Only text behind this pass has `umulh`, the high word of a product of two unsigned words.
         self.emit(r_low + " = mul i64 " + a_low + ", " + b_low)
-        cross0 = self.emit_temp("mul i64 " + a_low + ", " + b_high)
-        cross1 = self.emit_temp("mul i64 " + a_high + ", " + b_low)
-        high0 = self.emit_temp("add i64 " + upper + ", " + cross0)
-        self.emit(r_high + " = add i64 " + high0 + ", " + cross1)
+        high = "umulh i64 " + a_low + ", " + b_low
+        if b_high != "0":
+            product = self.emit_temp(high)
+            high = "add i64 " + product + ", " + self.emit_temp("mul i64 " + a_low + ", " + b_high)
+        if a_high != "0":
+            product = self.emit_temp(high)
+            high = "add i64 " + product + ", " + self.emit_temp("mul i64 " + a_high + ", " + b_low)
+        self.emit(r_high + " = " + high)
 
     def shift(self, result: str, opcode: str, a_low: str, a_high: str, amount: str) -> None:
         r_low = self.low(result)
         r_high = self.high(result)
-        if _is_int_literal(amount):
-            self.constant_shift(r_low, r_high, opcode, a_low, a_high, _shift_count(amount))
-            return
         amount_low, _ = self.pair(amount)
+        if _is_int_literal(amount_low):
+            self.constant_shift(r_low, r_high, opcode, a_low, a_high, _shift_count(amount_low))
+            return
         # Branch-free: count = amount & 127; `big` selects the cross-word case.
         # (x >> 1) >> (63 - s) is x >> (64 - s) without ever shifting by 64.
         count = self.emit_temp("and i64 " + amount_low + ", 127")
@@ -731,6 +758,10 @@ class _WideFunction:
         if count == 0:
             self.copy(r_low, a_low)
             self.copy(r_high, a_high)
+            return
+        if count == 64 and opcode != "ashr":
+            self.copy(r_low, "0" if opcode == "shl" else a_high)
+            self.copy(r_high, a_low if opcode == "shl" else "0")
             return
         if opcode == "shl":
             if count >= 64:

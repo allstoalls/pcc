@@ -6143,6 +6143,19 @@ def _builtin_text(owner, name, part: int):
     return text
 
 
+def _module_function_text(o, name, part: int):
+    """_builtin_text of a function of builtins; NULL without an exception for
+    a function of another module, which brings its own docstring."""
+    module = py_obj_getattr_maybe(o, cstr("__module__"))
+    if ptr_is_null(module) != 0:
+        return null()
+    own: int = 1
+    if is_tagged_int(module) == 0 and _type_of(module) == PY_TYPE_STR:
+        own = strcmp(py_str_utf8(module), cstr("builtins"))
+    py_decref(module)
+    return _builtin_text(cstr(""), name, part) if own == 0 else null()
+
+
 def _native_function_attribute(o, tag: int, name):
     """NEW ``__qualname__``, ``__objclass__``, docstring or signature of a
     builtin function or method, or the ``__module__`` None of a builtin type's
@@ -6188,7 +6201,7 @@ def _native_function_attribute(o, tag: int, name):
         receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
         if ptr_is_null(receiver) != 0:
             if part != 0 and ptr_is_null(text) == 0:
-                return _builtin_text(cstr(""), text, part)
+                return _module_function_text(o, text, part)
             return null()
         if is_tagged_int(receiver) == 0 and _type_of(receiver) == PY_TYPE_CLASS:
             owner = receiver

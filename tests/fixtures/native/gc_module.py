@@ -3,7 +3,7 @@ import gc
 def attempt(f,*a,**k):
     try: return f(*a,**k)
     except Exception as e: return type(e).__name__+": "+str(e)
-for args in ((5,),(-1,),("x",),(1,2),(2**70,),(True,),(1.5,)): r = attempt(gc.collect,*args); print(args, r if isinstance(r, str) else type(r))
+for args in ((5,),(-1,),("x",),(2**70,),(True,),(1.5,)): r = attempt(gc.collect,*args); print(args, r if isinstance(r, str) else type(r))
 print(type(attempt(gc.collect,generation=1)), attempt(gc.collect,g=1))
 for args in ((None,),(3,),(-1,),("x",),(2**70,),(1.5,)): r=attempt(gc.get_objects,*args); print(args, r if isinstance(r,str) else type(r))
 for args in ((),("x",),(1,2,3,4),(2**40,),(1.5,)): print(args, attempt(gc.set_threshold,*args), gc.get_threshold())

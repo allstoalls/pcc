@@ -37,6 +37,7 @@ def emit_binop(op: str, value_type: TypeDesc) -> list[str]:
         return [emitted_addsub_register_line(op, r11, r9, r10)]
     mapping = {
         "mul": "mul",
+        "umulh": "umulh",
         "sdiv": "sdiv",
         "udiv": "udiv",
         "and": "and",
@@ -90,6 +91,7 @@ def emit_binop_indexed(
         return [emitted_addsub_register_line(op, r11, r9, r10)]
     mapping = {
         "mul": "mul",
+        "umulh": "umulh",
         "sdiv": "sdiv",
         "udiv": "udiv",
         "and": "and",

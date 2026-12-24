@@ -91,7 +91,7 @@ def _only_consumed_unsafe_imports(module) -> bool:
     for index, statement in enumerate(module.body):
         if type(statement).__name__ != "_ImportFrom":
             continue
-        if statement.module != "pcc.unsafe" or statement.level != 0:
+        if statement.module != "pcc.unsafe" or statement.level != 0 or statement.is_lazy:
             return False
         if not statement.names:
             return False
