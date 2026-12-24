@@ -5,25 +5,26 @@ The compiler turns an ``async def`` that yields into a function returning an
 through to the caller, and what it yields arrives as a ``Yielded``.
 """
 
-from _thread import get_ident
-
-from pcc.extern import c_obj, c_ptr, extern
+from pcc.extern import c_int64, c_obj, c_ptr, extern
 
 # (coroutine, None, the exception to raise where it is suspended)
 _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
 
 
-# Thread identifier -> (firstiter, finalizer), which the thread's running
-# event loop sets, as CPython's does with sys.set_asyncgen_hooks().
+# Identifies the calling thread, or the calling virtual thread.
+_thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
+
+# Thread key -> (firstiter, finalizer), which the thread's running event loop
+# sets, as CPython's does with sys.set_asyncgen_hooks().
 _hooks = {}
 
 
 def set_hooks(hooks):
     """Set the calling thread's hooks, or None; return the previous ones."""
-    ident = get_ident()
-    previous = _hooks.pop(ident, None)
+    key = _thread_key()
+    previous = _hooks.pop(key, None)
     if hooks is not None:
-        _hooks[ident] = hooks
+        _hooks[key] = hooks
     return previous
 
 
@@ -94,7 +95,7 @@ class async_generator:
 
     def _run_hooks(self):
         self._hooked = True
-        hooks = _hooks.get(get_ident())
+        hooks = _hooks.get(_thread_key())
         if hooks is not None:
             firstiter, self._finalizer = hooks
             firstiter(self)

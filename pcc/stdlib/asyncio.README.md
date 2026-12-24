@@ -24,6 +24,10 @@ unchanged. Differences in the others:
   socket itself. `sslproto.TLSTransport` does what `SSLProtocol` and its
   transport do together, for clients. `sslproto.SSLProtocol` raises
   `NotImplementedError`: there is no TLS over other transports.
+- `../_pcc_vthread_loop.py` has the loop that runs in a virtual thread, an
+  extension of pcc; see `docs/virtual-threads.md`. `events.py`, `runners.py`
+  and `tasks.py` keep the running loop, the current task and the current
+  context per virtual thread for it.
 - A signal's Python handler runs on the main thread and wakes the loop, so
   there is no wakeup file descriptor.
 - `_reports.py` is the `asyncio` logger. A program that has not imported

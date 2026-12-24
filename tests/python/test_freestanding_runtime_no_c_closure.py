@@ -1361,6 +1361,7 @@ def test_asyncio_socket_runtime_is_owned_by_pcc_python(
         "py_asyncio_fd_set_nonblocking",
         "py_asyncio_fd_writable",
         "py_asyncio_fd_send_some",
+        "py_asyncio_io_descriptor",
         "py_asyncio_io_open",
         "py_asyncio_io_close",
         "py_asyncio_io_wake",

@@ -4,7 +4,8 @@ A thread's current context is the one of the innermost ``Context.run()``. A
 thread outside every ``run()`` gets a context of its own the first time that
 it sets or copies something.
 """
-from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new, get_ident
+from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new
+from pcc.extern import c_int64, c_obj, extern
 
 __all__ = ('Context', 'ContextVar', 'Token', 'copy_context')
 
@@ -16,21 +17,39 @@ class _Missing:
 
 _MISSING = _Missing()
 
-# Thread identifier -> its current context. A thread's entry goes when the
-# thread ends, as the attributes of threading.local() do.
+# Identifies the calling thread, or the calling virtual thread, whose key is
+# below zero.
+_thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
+_virtual_thread: "extern" = extern("py_virtual_thread_current", (), c_obj)
+
+# Thread key -> its current context. A thread's entry goes when the thread
+# ends, as the attributes of threading.local() do.
 _state = _LocalState((), {}, False)
 _current = _state.dicts
+# A virtual thread's key -> the weak reference that removes its entry.
+_endings = {}
+
+
+def _forget_with_virtual_thread(key):
+    def forget(_):
+        _current.pop(key, None)
+        _endings.pop(key, None)
+
+    _endings[key] = _weakref_new(_virtual_thread(), forget)
 
 
 def _current_context():
-    ident = get_ident()
-    context = _current.get(ident)
+    key = _thread_key()
+    context = _current.get(key)
     if context is None:
         context = Context()
-        _current[ident] = context
-        states = _thread_states.get(ident)
-        if states is not None:
-            states.append(_weakref_new(_state, _forget_nothing))
+        _current[key] = context
+        if key < 0:
+            _forget_with_virtual_thread(key)
+        else:
+            states = _thread_states.get(key)
+            if states is not None:
+                states.append(_weakref_new(_state, _forget_nothing))
     return context
 
 
@@ -76,7 +95,7 @@ class ContextVar:
         return self._name
 
     def get(self, default=_MISSING, /):
-        context = _current.get(get_ident())
+        context = _current.get(_thread_key())
         if context is not None:
             value = context._data.get(self, _MISSING)
             if value is not _MISSING:
@@ -100,7 +119,7 @@ class ContextVar:
             raise RuntimeError(f"{token!r} has already been used once")
         if token._var is not self:
             raise ValueError(f"{token!r} was created by a different ContextVar")
-        context = _current.get(get_ident())
+        context = _current.get(_thread_key())
         if token._context is not context:
             raise ValueError(f"{token!r} was created in a different Context")
         token._used = True
@@ -120,20 +139,28 @@ class Context:
         self._entered = False
 
     def run(self, callable, /, *args, **kwargs):
-        if self._entered:
-            raise RuntimeError(f"cannot enter context: {self!r} is already entered")
-        ident = get_ident()
-        previous = _current.get(ident)
-        self._entered = True
-        _current[ident] = self
+        previous = self._enter()
         try:
             return callable(*args, **kwargs)
         finally:
-            self._entered = False
-            if previous is None:
-                _current.pop(ident, None)
-            else:
-                _current[ident] = previous
+            self._leave(previous)
+
+    def _enter(self):
+        """Make this the thread's context; return the one before it, if any."""
+        if self._entered:
+            raise RuntimeError(f"cannot enter context: {self!r} is already entered")
+        key = _thread_key()
+        previous = _current.get(key)
+        self._entered = True
+        _current[key] = self
+        return previous
+
+    def _leave(self, previous):
+        self._entered = False
+        if previous is None:
+            _current.pop(_thread_key(), None)
+        else:
+            _current[_thread_key()] = previous
 
     def copy(self):
         context = Context()

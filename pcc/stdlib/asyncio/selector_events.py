@@ -168,6 +168,9 @@ class BaseSelectorEventLoop(base_events.BaseEventLoop):
                     # A wait counts whole milliseconds; sleep the rest.
                     _idle_wait(int(timeout * 1000000000))
                     return
+        self._take_events(wait_ms)
+
+    def _take_events(self, wait_ms):
         for index in range(_io_wait(self._notifier, wait_ms)):
             fd = _io_ready_fd(self._notifier, index)
             self._armed.pop(fd, None)

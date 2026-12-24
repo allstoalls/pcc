@@ -53,6 +53,7 @@ _CSTR = _I8.as_pointer()
 _VTHREAD_EXPORTS = (
     "spawn",
     "scope",
+    "event_loop",
     "continuation",
     "completed",
     "continuation_factory",
@@ -100,6 +101,7 @@ def _is_vthread_export(name: str) -> bool:
     return (
         name == "spawn"
         or name == "scope"
+        or name == "event_loop"
         or name == "continuation"
         or name == "completed"
         or name == "continuation_factory"
@@ -2313,6 +2315,12 @@ class NativeVirtualThreadLoweringMixin:
             raise L1CodegenError(
                 "pcc.virtual_thread.scope() must be the context expression of a with "
                 "statement ('with vt.scope() as s:'), called through a name that only "
+                "its import of pcc.virtual_thread binds"
+            )
+        if kind == "pcc.virtual_thread.event_loop":
+            # vthread_loop_lowering replaced every supported use.
+            raise L1CodegenError(
+                "pcc.virtual_thread.event_loop must be named through a name that only "
                 "its import of pcc.virtual_thread binds"
             )
         if kind in ("pcc.virtual_thread.continuation", "pcc.virtual_thread.completed"):

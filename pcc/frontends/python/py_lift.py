@@ -51,6 +51,7 @@ from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
 from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
+from pcc.frontends.python.vthread_loop_lowering import lower_vthread_loops
 from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
 from pcc.frontends.python.class_body_statements import (
     lower_class_body_statements,
@@ -2091,7 +2092,8 @@ def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
 def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     """The module-level rewrites every lifted module receives.
 
-    ``with vt.scope()`` waits through a method call that can park, a
+    ``with vt.scope()`` waits through a method call that can park, and so does
+    ``asyncio.run(..., loop_factory=vt.event_loop)``, a
     TypedDict class statement makes its class, a name of typing used as a
     value reads the run-time object, an enum class statement
     reports its members, a definition whose name an import also binds gets a
@@ -2101,6 +2103,7 @@ def finish_lifted_module(lifted: pa.Module) -> pa.Module:
     that lifts a module for compilation must finish it here.
     """
     lifted = lower_vthread_scopes(lifted)
+    lifted = lower_vthread_loops(lifted)
     lifted = lower_typeddict_classes(lifted)
     lifted = lower_typing_values(lifted)
     lifted = lower_namedtuple_classes(lifted)

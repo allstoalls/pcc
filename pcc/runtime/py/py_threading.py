@@ -1078,6 +1078,17 @@ def _owner_identity() -> int:
     return pcc_current_thread_id()
 
 
+@c_abi_export("py_threading_state_key")
+def py_threading_state_key() -> int:
+    """What a module that keeps state per thread finds it by.
+
+    A virtual thread has a key of its own, which no thread before it had, and
+    keeps it when it resumes on another carrier. An ordinary thread's key is
+    its identifier.
+    """
+    return _owner_identity()
+
+
 @c_abi_export("py_threading_rlock_new")
 def py_threading_rlock_new():
     lock = _alloc_obj(PY_TYPE_THREAD_RLOCK, 64)

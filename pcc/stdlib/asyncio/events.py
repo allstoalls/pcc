@@ -23,7 +23,8 @@ import contextvars
 import sys
 import threading
 import warnings
-from _thread import get_ident
+
+from pcc.extern import c_int64, extern
 
 from .constants import AF_UNSPEC, AI_PASSIVE, PIPE
 
@@ -744,8 +745,11 @@ _event_loop_policy = None
 _lock = threading.Lock()
 
 
-# The loop that runs in a thread, by the thread's identifier. A thread has an
-# entry only while its loop runs.
+# Identifies the calling thread, or the calling virtual thread.
+_thread_key: 'extern' = extern('py_threading_state_key', (), c_int64)
+
+# The loop that runs in a thread, by the thread's key. A thread has an entry
+# only while its loop runs.
 _running_loops = {}
 
 
@@ -754,7 +758,7 @@ def get_running_loop():
 
     This function is thread-specific.
     """
-    loop = _running_loops.get(get_ident())
+    loop = _running_loops.get(_thread_key())
     if loop is None:
         raise RuntimeError('no running event loop')
     return loop
@@ -766,7 +770,7 @@ def _get_running_loop():
     This is a low-level function intended to be used by event loops.
     This function is thread-specific.
     """
-    return _running_loops.get(get_ident())
+    return _running_loops.get(_thread_key())
 
 
 def _set_running_loop(loop):
@@ -776,9 +780,9 @@ def _set_running_loop(loop):
     This function is thread-specific.
     """
     if loop is None:
-        _running_loops.pop(get_ident(), None)
+        _running_loops.pop(_thread_key(), None)
     else:
-        _running_loops[get_ident()] = loop
+        _running_loops[_thread_key()] = loop
 
 
 def _init_event_loop_policy():

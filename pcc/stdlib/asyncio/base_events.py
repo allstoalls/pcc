@@ -27,7 +27,7 @@ import warnings
 import weakref
 
 import _pcc_async
-from _thread import get_ident
+from pcc.extern import c_int64, extern
 
 from . import _sockets
 from . import coroutines
@@ -42,6 +42,9 @@ from ._reports import logger
 
 
 __all__ = 'BaseEventLoop','Server',
+
+# Identifies the calling thread, or the calling virtual thread.
+_thread_key: 'extern' = extern('py_threading_state_key', (), c_int64)
 
 
 # Minimum number of _scheduled timer handles before cleanup of
@@ -281,8 +284,8 @@ class BaseEventLoop(events.AbstractEventLoop):
         self._timer_number = 0
         self._default_executor = None
         self._internal_fds = 0
-        # Identifier of the thread running the event loop, or None if the
-        # event loop is not running
+        # Key of the thread running the event loop, or None if the event loop
+        # is not running
         self._thread_id = None
         self._exception_handler = None
         self.set_debug(coroutines._is_debug_mode())
@@ -461,7 +464,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         """
         self._check_closed()
         self._check_running()
-        self._thread_id = get_ident()
+        self._thread_id = _thread_key()
         self._old_agen_hooks = _pcc_async.set_hooks(
             (self._asyncgen_firstiter_hook, self._asyncgen_finalizer_hook))
 
@@ -679,7 +682,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         """
         if self._thread_id is None:
             return
-        if get_ident() != self._thread_id:
+        if _thread_key() != self._thread_id:
             raise RuntimeError(
                 "Non-thread-safe operation invoked on an event loop other "
                 "than the current one")
@@ -698,7 +701,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         return handle
 
     def _add_threadsafe(self, handle):
-        if get_ident() == self._thread_id:
+        if _thread_key() == self._thread_id:
             self._ready.append(handle)
             return
         with self._incoming_lock:
@@ -714,12 +717,13 @@ class BaseEventLoop(events.AbstractEventLoop):
             # Only check when the default executor is being used
             self._check_default_executor()
             if executor is None:
-                executor = concurrent.futures.ThreadPoolExecutor(
-                    thread_name_prefix='asyncio'
-                )
+                executor = self._new_default_executor()
                 self._default_executor = executor
         return futures.wrap_future(
             executor.submit(func, *args), loop=self)
+
+    def _new_default_executor(self):
+        return concurrent.futures.ThreadPoolExecutor(thread_name_prefix='asyncio')
 
     def set_default_executor(self, executor):
         if not isinstance(executor, concurrent.futures.ThreadPoolExecutor):
@@ -1368,7 +1372,11 @@ class BaseEventLoop(events.AbstractEventLoop):
         schedules the resulting callbacks, and finally schedules
         'call_later' callbacks.
         """
+        self._wait_for_events(self._next_timeout())
+        self._run_ready()
 
+    def _next_timeout(self):
+        """How long the loop may wait: seconds, or None for no limit."""
         sched_count = len(self._scheduled)
         if (sched_count > _MIN_SCHEDULED_TIMER_HANDLES and
             self._timer_cancelled_count / sched_count >
@@ -1393,15 +1401,15 @@ class BaseEventLoop(events.AbstractEventLoop):
                 entry[2]._scheduled = False
         entry = None
 
-        timeout = None
         if self._ready or self._incoming or self._stopping:
-            timeout = 0
-        elif self._scheduled:
+            return 0
+        if self._scheduled:
             # Compute the desired timeout.
-            timeout = max(0, self._scheduled[0][0] - self.time())
+            return max(0, self._scheduled[0][0] - self.time())
+        return None
 
-        self._wait_for_events(timeout)
-
+    def _run_ready(self):
+        """Run the callbacks that are ready."""
         if self._incoming:
             with self._incoming_lock:
                 self._ready.extend(self._incoming)

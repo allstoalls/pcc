@@ -14,8 +14,8 @@ import collections.abc
 import concurrent.futures
 import contextvars
 import functools
-import itertools
 import math
+import threading
 import weakref
 from types import GenericAlias
 
@@ -42,10 +42,16 @@ def _resume(coro, exc):
     return coro.throw(exc)
 
 
-# Helper to generate new task names
-# This uses itertools.count() instead of a "+= 1" operation because the latter
-# is not thread safe. See bpo-11866 for a longer explanation.
-_task_name_counter = itertools.count(1).__next__
+# Helper to generate new task names, from loops in several threads.
+_task_name_lock = threading.Lock()
+_task_name_number = 0
+
+
+def _task_name_counter():
+    global _task_name_number
+    with _task_name_lock:
+        _task_name_number += 1
+        return _task_name_number
 
 
 def current_task(loop=None):

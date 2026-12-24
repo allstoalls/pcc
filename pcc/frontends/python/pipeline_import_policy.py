@@ -543,6 +543,7 @@ NATIVE_IMPORT_FROMS = {
             "SELECT_RIGHT",
             "spawn",
             "scope",
+            "event_loop",
             "continuation",
             "completed",
             "continuation_factory",

@@ -5,6 +5,7 @@ import importlib
 import contextvars
 import gc
 import sys
+import threading
 import time
 
 import pytest
@@ -21,6 +22,8 @@ def model(monkeypatch):
         return coroutine.throw(error) if error is not None else coroutine.send(value)
 
     monkeypatch.setattr(module.tasks, "_resume_native", resume)
+    for user in (module.events, module.base_events, sys.modules["_pcc_async"]):
+        monkeypatch.setattr(user, "_thread_key", threading.get_ident)
     # Without a notifier the loop polls its files.
     monkeypatch.setattr(selector_events, "_io_open", lambda: 0)
     monkeypatch.setattr(selector_events, "_idle_wait", lambda delay_ns: time.sleep(delay_ns / 1000000000))

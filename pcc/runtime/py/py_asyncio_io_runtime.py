@@ -154,6 +154,7 @@ define_global_i64("pcc_asyncio_relay_step_last_progress", 0)
 # An event loop's readiness notifier: a PccIoWaitSet (88 bytes, laid out as in
 # py_io_waitset.h) and the PccIoWaitResult of its last wait (ready, ready_len,
 # timed_out, timeout_len). Every loop has its own, so loops run in threads.
+_NOTIFIER_DESCRIPTOR = 72
 _NOTIFIER_RESULT = 88
 _NOTIFIER_SIZE = 120
 _WAIT_BATCH_SIZE = 64
@@ -816,6 +817,13 @@ def py_asyncio_io_close(notifier: int) -> int:
 def py_asyncio_io_wake(notifier: int) -> int:
     """End the wait of the loop's thread, or its next one, from any thread."""
     return pcc_io_waitset_interrupt(int_to_ptr(notifier))
+
+
+@c_abi_export("py_asyncio_io_descriptor")
+def py_asyncio_io_descriptor(notifier: int) -> int:
+    """The kqueue or epoll descriptor of the notifier, which is itself readable
+    while an event waits in it; -1 for WSAPoll, which has none."""
+    return load_i32(int_to_ptr(notifier), _NOTIFIER_DESCRIPTOR)
 
 
 @c_abi_export("py_asyncio_io_arm")

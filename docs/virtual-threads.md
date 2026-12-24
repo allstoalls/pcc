@@ -79,6 +79,62 @@ a function that has no scope of its own; write `vt.call(task.result)` there.
 A generator cannot wait in a virtual thread. `time.sleep` blocks its OS thread;
 use `vt.sleep_current(milliseconds)`.
 
+## asyncio on virtual threads
+
+`vt.event_loop` is a pcc extension, too. It makes an asyncio event loop that
+runs in a virtual thread:
+
+```python
+import asyncio
+import pcc.virtual_thread as vt
+
+
+def lookup(name: str) -> str:
+    vt.sleep_current(20)
+    return name.upper()
+
+
+async def main() -> None:
+    async with asyncio.timeout(5):
+        print(await asyncio.gather(asyncio.to_thread(lookup, "first"),
+                                   asyncio.to_thread(lookup, "second")))
+
+
+asyncio.run(main(), loop_factory=vt.event_loop)
+```
+
+`asyncio.Runner(loop_factory=vt.event_loop)` takes it as well. A program that
+does not name `vt.event_loop` gets asyncio's ordinary loop, which blocks its OS
+thread while it waits.
+
+- One virtual thread runs the loop, so its callbacks still never run at the same
+  time. While the loop waits for sockets or timers, the OS thread runs other
+  virtual threads. Any number of loops and virtual threads share the OS threads.
+- `asyncio.run` in an ordinary thread waits for the loop's end. In a virtual
+  thread the loop runs there, and only that virtual thread waits.
+- `asyncio.to_thread(function)` and `loop.run_in_executor(None, function)` start
+  a virtual thread for each function. It may wait with `vt.sleep_current`,
+  `vt.tcp_recv` or `vt.join`. A function that blocks its OS thread, such as
+  `time.sleep`, takes that thread away from the others.
+- In a virtual thread, `asyncio.run_coroutine_threadsafe(coroutine, loop)`
+  returns a future whose `result()` makes only that virtual thread wait.
+- The running loop, the current task and the current `contextvars` context belong
+  to the virtual thread, whichever OS thread it runs on.
+- Cancelling a virtual thread that runs a loop ends the loop with
+  `GeneratorExit`. `asyncio.run` then cancels the loop's tasks and waits for
+  them. Control-C and `loop.add_signal_handler` work when the main thread called
+  `asyncio.run`.
+
+Name the function where you use it. The compiler recognizes `asyncio.run(...,
+loop_factory=vt.event_loop)`, `with asyncio.Runner(loop_factory=vt.event_loop)`
+and `result()` in a function that calls `asyncio.run_coroutine_threadsafe`.
+Everywhere else a virtual thread runs a loop with
+`vt.call(loop.run_until_complete, main())`, where `loop` is `vt.event_loop()`.
+
+On Windows the loop cannot wait for its sockets in a way that frees the OS
+thread. It looks after them every 1 to 8 milliseconds instead, so a message can
+be noticed that much later.
+
 ## Lower-level functions
 
 Scopes use the same scheduler as these functions, and a program can mix both.

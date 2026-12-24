@@ -74,11 +74,14 @@ class Runner:
             loop.run_until_complete(
                 loop.shutdown_default_executor(constants.THREAD_JOIN_TIMEOUT))
         finally:
-            if self._set_event_loop:
-                events.set_event_loop(None)
-            loop.close()
-            self._loop = None
-            self._state = _State.CLOSED
+            self._close_loop()
+
+    def _close_loop(self):
+        if self._set_event_loop:
+            events.set_event_loop(None)
+        self._loop.close()
+        self._loop = None
+        self._state = _State.CLOSED
 
     def get_loop(self):
         """Return embedded event loop."""
@@ -94,20 +97,7 @@ class Runner:
 
         self._lazy_init()
 
-        if not coroutines.iscoroutine(coro):
-            if isinstance(coro, collections.abc.Awaitable):
-                async def _wrap_awaitable(awaitable):
-                    return await awaitable
-
-                coro = _wrap_awaitable(coro)
-            else:
-                raise TypeError('An asyncio.Future, a coroutine or an '
-                                'awaitable is required')
-
-        if context is None:
-            context = self._context
-
-        task = self._loop.create_task(coro, context=context)
+        task = self._create_task(coro, context)
 
         if (threading.current_thread() is threading.main_thread()
             and signal.getsignal(signal.SIGINT) is signal.default_int_handler
@@ -138,6 +128,22 @@ class Runner:
             ):
                 signal.signal(signal.SIGINT, signal.default_int_handler)
 
+    def _create_task(self, coro, context):
+        if not coroutines.iscoroutine(coro):
+            if isinstance(coro, collections.abc.Awaitable):
+                async def _wrap_awaitable(awaitable):
+                    return await awaitable
+
+                coro = _wrap_awaitable(coro)
+            else:
+                raise TypeError('An asyncio.Future, a coroutine or an '
+                                'awaitable is required')
+
+        if context is None:
+            context = self._context
+
+        return self._loop.create_task(coro, context=context)
+
     def _lazy_init(self):
         if self._state is _State.CLOSED:
             raise RuntimeError("Runner is closed")
@@ -160,6 +166,10 @@ class Runner:
     def _on_sigint(self, signum, frame, main_task):
         self._interrupt_count += 1
         if self._interrupt_count == 1 and not main_task.done():
+            if hasattr(self._loop, '_cancel_from_signal'):
+                # The loop runs in a virtual thread, not in this thread.
+                self._loop._cancel_from_signal(main_task)
+                return
             main_task.cancel()
             # wakeup loop if it is blocked by select() with long timeout
             self._loop.call_soon_threadsafe(lambda: None)
@@ -206,15 +216,23 @@ def run(main, *, debug=None, loop_factory=None):
 
 
 def _cancel_all_tasks(loop):
-    to_cancel = tasks.all_tasks(loop)
+    to_cancel = _cancel_tasks(loop)
     if not to_cancel:
         return
 
-    for task in to_cancel:
-        task.cancel()
-
     loop.run_until_complete(tasks.gather(*to_cancel, return_exceptions=True))
 
+    _report_cancelled(loop, to_cancel)
+
+
+def _cancel_tasks(loop):
+    to_cancel = tasks.all_tasks(loop)
+    for task in to_cancel:
+        task.cancel()
+    return to_cancel
+
+
+def _report_cancelled(loop, to_cancel):
     for task in to_cancel:
         if task.cancelled():
             continue

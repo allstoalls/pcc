@@ -59,7 +59,7 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
         previous = self._signal_handlers.get(sig)
         self._signal_handlers[sig] = events.Handle(callback, args, self, None)
         try:
-            signal.signal(sig, self._handle_signal)
+            self._set_signal(sig, self._handle_signal)
         except ValueError:
             self._restore_handle(sig, previous)
             raise RuntimeError('set_wakeup_fd only works in main thread of the main interpreter')
@@ -100,8 +100,11 @@ class _UnixSelectorEventLoop(selector_events.BaseSelectorEventLoop):
             handler = signal.default_int_handler
         else:
             handler = signal.SIG_DFL
-        signal.signal(sig, handler)
+        self._set_signal(sig, handler)
         return True
+
+    def _set_signal(self, sig, handler):
+        signal.signal(sig, handler)
 
     def _check_signal(self, sig):
         """Internal helper to validate a signal.

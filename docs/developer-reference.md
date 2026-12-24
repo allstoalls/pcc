@@ -1054,6 +1054,9 @@ and single-threaded and `PCC_WITH_THREADS=1` results, separately labeled.
 [Virtual threads](virtual-threads.md) describes the API. `vthread_scope_lowering.py`
 turns `with vt.scope()` into calls of `pcc/stdlib/_pcc_vthread_scope.py`, which
 starts, cancels and awaits the tasks with the same primitives a program can use.
+`vthread_loop_lowering.py` does the same for `vt.event_loop` and
+`pcc/stdlib/_pcc_vthread_loop.py`, an asyncio event loop that waits for its
+kqueue or epoll descriptor as a virtual thread waits for a socket.
 
 An active track to make suspended continuations, scheduler queues, timer/IO
 waitsets, and GC roots explicit enough that every park/resume path can be checked
