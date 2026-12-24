@@ -7,7 +7,7 @@ import sys
 
 from . import protocols
 from . import transports
-from ._reports import logger
+from .log import logger
 
 
 class BaseSubprocessTransport(transports.SubprocessTransport):

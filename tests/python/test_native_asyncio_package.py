@@ -26,7 +26,7 @@ def _compare(name, tmp_path, runtime_archive, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.parametrize("name", [
     "asyncio_sync_program.py", "asyncio_tasks_program.py", "asyncio_loop_program.py", "asyncio_streams_program.py",
-    "asyncio_datagram_program.py",
+    "asyncio_datagram_program.py", "asyncio_call_graph_program.py",
     # No child processes in the Windows event loop yet.
     pytest.param("asyncio_subprocess_program.py", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
 ])
