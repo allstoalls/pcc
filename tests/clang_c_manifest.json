@@ -25,12 +25,12 @@
     "mips-clobber-reg.c",
     "modules-minimize-extension.c",
     "multi_file.c",
-    "nonnull.c",
     "nullability.c",
     "pch-config-macros.c",
     "pr9812.c",
     "pragma-fenv_access.c",
     "single_file.c",
+    "variadic-incomplete-arg-type.c",
     "warn-deprecated-non-prototype.c",
     "warn-thread-safety-analysis.c"
   ],
@@ -46,11 +46,11 @@
     "format-bool.c",
     "invalid-ptr-checker.c",
     "invalid.c",
+    "nonnull.c",
     "putenv-stack-array.c",
     "sarif-diagnostics-taint-test.c",
     "sarif-multi-diagnostic-test.c",
     "ucn-cstring.c",
-    "variadic-incomplete-arg-type.c",
     "warn-extern-main.c"
   ],
   "compile_only_native_pass_pcc_fail": [
