@@ -8,10 +8,11 @@ interpreter to start in another process.
 from __future__ import annotations
 
 import collections
-import logging
 import os
+import sys
 import threading
 import time
+import traceback
 import weakref
 
 __all__ = [
@@ -31,7 +32,6 @@ _CANCELLED = "CANCELLED"
 _CANCELLED_AND_NOTIFIED = "CANCELLED_AND_NOTIFIED"
 _FINISHED = "FINISHED"
 
-_LOGGER = logging.getLogger("concurrent.futures")
 TimeoutError = TimeoutError
 
 
@@ -53,6 +53,22 @@ class BrokenExecutor(RuntimeError):
 
 class BrokenThreadPool(BrokenExecutor):
     """Raised when a worker of a ThreadPoolExecutor failed initializing."""
+
+
+def _report(level, message, *args, error=None):
+    """Log to "concurrent.futures".
+
+    A program that has not imported logging gets what its handler of last
+    resort would write for one that has.
+    """
+    logging = sys.modules.get("logging")
+    if logging is not None:
+        getattr(logging.getLogger("concurrent.futures"), level)(message, *args, exc_info=error)
+    elif sys.stderr is not None:
+        text = message % args if args else message
+        if error is not None:
+            text += "\n" + "".join(traceback.format_exception(error)).rstrip("\n")
+        sys.stderr.write(text + "\n")
 
 
 class _Waiter:
@@ -143,8 +159,8 @@ class Future:
     def _call_one(self, callback):
         try:
             callback(self)
-        except Exception:
-            _LOGGER.exception("exception calling callback for %r", self)
+        except Exception as error:
+            _report("error", "exception calling callback for %r", self, error=error)
 
     def add_done_callback(self, fn):
         """Call ``fn(self)`` when the future is done, at once if it is."""
@@ -188,7 +204,7 @@ class Future:
                 self._state = _RUNNING
                 return True
             if self._state != _CANCELLED:
-                _LOGGER.critical("Future %s in unexpected state: %s", id(self), self._state)
+                _report("critical", "Future %s in unexpected state: %s", id(self), self._state)
                 raise RuntimeError("Future in unexpected state")
             self._state = _CANCELLED_AND_NOTIFIED
             waiters = self._waiters
@@ -374,8 +390,8 @@ def _run_calls(calls, initializer, initargs):
     if initializer is not None:
         try:
             initializer(*initargs)
-        except BaseException:
-            _LOGGER.critical("Exception in initializer:", exc_info=True)
+        except BaseException as error:
+            _report("critical", "Exception in initializer:", error=error)
             calls.broken = "A thread initializer failed, the thread pool is not usable anymore"
             for future, _, _, _ in calls.take_all():
                 future.set_exception(BrokenThreadPool(calls.broken))
