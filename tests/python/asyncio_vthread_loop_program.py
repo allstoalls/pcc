@@ -358,6 +358,8 @@ async def handles_signal():
 
 def signals():
     asyncio.run(handles_signal(), loop_factory=vt.event_loop)
+    # A program that a shell starts in the background inherits an ignored SIGINT.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         asyncio.run(interrupted(), loop_factory=vt.event_loop)
     except KeyboardInterrupt:
