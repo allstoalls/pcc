@@ -215,7 +215,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "zipapp_module", "collections_module", "contextlib_module", "copy_module", "enum_module",
               "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
               "builtin_docs", "complex_math", "errno_names", "float_classification", "float_signed_zeros",
-              "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings",
+              "gc_module", "opcode_module", "string_module", "struct_complex_formats", "sys_tools", "template_strings",
               "tracemalloc_module", "types_module",
               "definition_objects", "annotationlib_module", "typing_hints_module", "inspect_module",
               "warnings_module"):
