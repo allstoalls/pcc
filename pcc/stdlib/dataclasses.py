@@ -220,10 +220,53 @@ def _declared_of(cls):
                     name, _colon, flags = item.partition(":")
                     found[name] = _compiled_field(owner, name, flags)
                 _DECLARED[owner] = found
+                _mark_generated_repr(owner)
             break
     if found is not None:
         _DECLARED[cls] = found
     return found
+
+
+# The _DataclassParams of the dataclasses that the compiler made.
+_PARAMS = {}
+
+
+def _params_of(cls):
+    """The parameters of ``@dataclass`` for the class; None for another class."""
+    for owner in cls.__mro__:
+        found = owner.__dict__.get("__dataclass_params__")
+        if found is None and _HAS_RUNTIME and _own_member(owner, "__pcc_dataclass_fields__"):
+            found = _PARAMS.get(owner)
+            if found is None:
+                found = _DataclassParams(*[name in _chosen_params(owner) for name in _DataclassParams.__slots__])
+                _PARAMS[owner] = found
+        if found is not None:
+            return found
+    return None
+
+
+def _chosen_params(owner):
+    # The compiler writes the text only when it is not the default.
+    if _own_member(owner, "__pcc_dataclass_params__"):
+        return owner.__pcc_dataclass_params__.split(",")
+    return ("init", "repr", "eq", "match_args")
+
+
+def _mark_generated_repr(owner):
+    """Give a generated ``__repr__`` the ``__wrapped__`` that reprlib's
+    recursive_repr sets in CPython; pprint knows a generated one by it."""
+    chosen = _chosen_params(owner)
+    if "repr" in chosen and "own_repr" not in chosen:
+        _set_wrapped(owner.__dict__["__repr__"])
+
+
+def _set_wrapped(function):
+    def generated(self):
+        return function(self)
+
+    generated.__name__ = "__repr__"
+    generated.__qualname__ = "__create_fn__.<locals>.__repr__"
+    function.__wrapped__ = generated
 
 
 def _is_kind(annotation, name, kind):
@@ -416,6 +459,7 @@ def _repr_function(items):
             running.discard(key)
         return self.__class__.__qualname__ + "(" + ", ".join(parts) + ")"
 
+    _set_wrapped(__repr__)
     return __repr__
 
 

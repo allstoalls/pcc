@@ -52,7 +52,9 @@ from __future__ import annotations
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.private_names import mangle_private_name as _mangle_private_name
-from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
+from pcc.frontends.python.codegen.code_descriptors import (
+    code_descriptor_pointer, function_captures, public_module_name,
+)
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python import pipeline_memory
 
@@ -4415,6 +4417,12 @@ class ClassLowering:
             span, (Name(span, dynamic, "__pcc_dataclass_fields__"),),
             StrLit(span, StrType(name="str"), spec), None,
         ))
+        chosen = _dataclass_params_text(cd, remaining_body)
+        if chosen != _DATACLASS_DEFAULT_PARAMS:
+            new_body.append(Assign(
+                span, (Name(span, dynamic, "__pcc_dataclass_params__"),),
+                StrLit(span, StrType(name="str"), chosen), None,
+            ))
         if types_statement is not None:
             new_body.append(self._dataclass_types(types_statement, user_has_init))
         if not user_has_init:
@@ -7206,15 +7214,13 @@ class ClassLowering:
         # read them.  The entry module is ``__main__`` as for ``__name__``.
         # The class keeps a qualified name that differs from its name.
         if "__module__" not in info.class_attr_values:
-            module_name = "__main__"
-            if self.parent._skip_program_main and self.parent.ast_module.name:
-                module_name = self.parent.ast_module.name
             builder.call(
                 runtime["py_class_setattr_raw"],
                 [
                     cls_ptr,
                     self._cname_ptr("__module__"),
-                    self.parent._emit_str_literal(module_name),
+                    self.parent._emit_str_literal(public_module_name(
+                        self.parent, int(cd.span.line) if cd.span is not None else 0)),
                 ],
             )
         if ("__qualname__" not in info.class_attr_values
@@ -10059,6 +10065,34 @@ def _class_has_valueclass_decorator(cd: ClassDef) -> bool:
             if _is_valueclass_decorator_name(inner):
                 return True
     return False
+
+
+# The parameters of @dataclass that are true when it is called without any.
+# The dataclasses module's _params_of has the same text.
+_DATACLASS_DEFAULT_PARAMS = "init,repr,eq,match_args"
+
+
+def _dataclass_params_text(cd: ClassDef, body) -> str:
+    """The parameters of ``@dataclass`` that are true for ``cd``, for its
+    ``__dataclass_params__``, and ``own_repr`` when ``body`` has a ``__repr__``."""
+    chosen = {}
+    for name in _DATACLASS_DEFAULT_PARAMS.split(","):
+        chosen[name] = True
+    if _class_has_valueclass_decorator(cd):
+        chosen["frozen"] = True
+    for dec in cd.decorators:
+        if _is_call_node(dec) and _is_dataclass_decorator_name(_simple_decorator_name(dec.func)):
+            for name, value in dec.kwargs:
+                if _is_ast_node(value, BoolLit):
+                    chosen[name] = bool(value.value)
+    names = []
+    for name in ("init", "repr", "eq", "order", "unsafe_hash", "frozen", "match_args", "kw_only", "slots", "weakref_slot"):
+        if chosen.get(name, False):
+            names.append(name)
+    for statement in body:
+        if _is_ast_node(statement, FuncDef) and statement.name == "__repr__":
+            names.append("own_repr")
+    return ",".join(names)
 
 
 def _dataclass_options(cd: ClassDef) -> dict:
