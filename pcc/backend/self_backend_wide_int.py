@@ -293,6 +293,22 @@ def _split_wide_constant(text: str) -> tuple[str, str]:
     return _i64_text(low), _i64_text(high)
 
 
+def _narrow_pointer_constants(line: str) -> str:
+    """Give each ``inttoptr (i128 N to ptr)`` the 64 bits that the address keeps."""
+    marker = "inttoptr (i128 "
+    closing = " to ptr)"
+    start = line.find(marker)
+    while start >= 0:
+        value_start = start + len(marker)
+        end = line.find(closing, value_start)
+        if end < 0 or not _is_int_literal(line[value_start:end]):
+            return line
+        low, _high = _split_wide_constant(line[value_start:end])
+        line = line[:start] + "inttoptr (i64 " + low + closing + line[end + len(closing):]
+        start = line.find(marker, value_start)
+    return line
+
+
 def _int_constant_value(text: str, width: int, signed: bool) -> str:
     """Decimal value of an iN constant extended to 128 bits."""
     number: object = 0
@@ -538,6 +554,7 @@ class _WideFunction:
     # -- dispatch ---------------------------------------------------------
 
     def rewrite_line(self, line: str) -> list[str]:
+        line = _narrow_pointer_constants(line)
         stripped = line.strip()
         if not stripped or stripped.startswith(";"):
             return [line]

@@ -574,10 +574,6 @@ def _stack_arg_reg(type_desc: TypeDesc, index: int) -> str:
     return _ARG_REGS[index]
 
 
-def _is_memory_aggregate_arg(type_desc: TypeDesc) -> bool:
-    return (type_desc.is_array or type_desc.is_struct) and type_desc.slot_size > 16
-
-
 def _aggregate_returned_indirect(ty: TypeDesc) -> bool:
     if _WINDOWS_ABI:
         from .self_backend_win64_abi import indirect
@@ -692,12 +688,6 @@ def _int_type_for_size(size: int) -> TypeDesc:
     return TypeDesc("int", size * 8)
 
 
-def _stack_arg_storage_size(type_desc: TypeDesc) -> int:
-    if _is_memory_aggregate_arg(type_desc):
-        return _align_to(type_desc.slot_size, 8)
-    return 8
-
-
 def _vararg_stack_storage_size(type_desc: TypeDesc) -> int:
     if type_desc.is_array or type_desc.is_struct:
         return _align_to(type_desc.slot_size, 8)
@@ -727,7 +717,8 @@ def _iter_arg_locations(
             else:
                 stack_offset = _align_to(stack_offset, max(8, min(16, arg_type.align)))
                 locations.append(("stack_byval", stack_offset))
-                stack_offset += _stack_arg_storage_size(arg_type)
+                # Whole, also when a small aggregate only ran out of registers.
+                stack_offset += _align_to(arg_type.slot_size, 8)
             continue
         if arg_type.is_fp:
             if fp_index < len(_FP_ARG_REGS):
@@ -735,14 +726,14 @@ def _iter_arg_locations(
                 fp_index += 1
                 continue
             locations.append(("stack_scalar", stack_offset))
-            stack_offset += _stack_arg_storage_size(arg_type)
+            stack_offset += 8
             continue
         if gp_index < len(_ARG_REGS):
             locations.append(("reg", _stack_arg_reg(arg_type, gp_index)))
             gp_index += 1
             continue
         locations.append(("stack_scalar", stack_offset))
-        stack_offset += _stack_arg_storage_size(arg_type)
+        stack_offset += 8
     return locations, stack_offset, fp_index
 
 
