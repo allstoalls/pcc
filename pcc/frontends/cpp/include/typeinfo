@@ -1,11 +1,45 @@
-// C++17 [bad.cast], [bad.typeid]. The exception objects have ordinary
-// lifetimes. RTTI expressions and the type_info definition remain unavailable.
+// C++17 [support.rtti]. A type_info object is the record that the compiler
+// makes for a type (type_information.py), so the members follow that record.
+// The class has no virtual destructor, which [type.info] asks for.
 #ifndef _PCC_CXX_TYPEINFO
 #define _PCC_CXX_TYPEINFO
 #include <exception>
+#include <stddef.h>
+#include <string.h>
 
 namespace std {
-class type_info;
+class type_info {
+    const char *__pcc_name;  // A name that starts with '*' belongs to one unit.
+    int __pcc_kind;
+    int __pcc_qualifiers;
+    const type_info *__pcc_pointee;
+    const void *__pcc_bases;
+
+    bool __pcc_shared() const noexcept { return __pcc_name[0] != '*'; }
+
+public:
+    type_info(const type_info &) = delete;
+    type_info &operator=(const type_info &) = delete;
+
+    const char *name() const noexcept { return __pcc_shared() ? __pcc_name : __pcc_name + 1; }
+    bool operator==(const type_info &other) const noexcept {
+        return this == &other
+            || __pcc_shared() && other.__pcc_shared() && ::strcmp(__pcc_name, other.__pcc_name) == 0;
+    }
+#if __cplusplus < 202002L
+    bool operator!=(const type_info &other) const noexcept { return !(*this == other); }
+#endif
+    bool before(const type_info &other) const noexcept {
+        if (__pcc_shared() && other.__pcc_shared()) return ::strcmp(__pcc_name, other.__pcc_name) < 0;
+        return __pcc_shared() != other.__pcc_shared() ? __pcc_shared() : this < &other;
+    }
+    size_t hash_code() const noexcept {
+        size_t result = 14695981039346656037ul;
+        for (const char *at = __pcc_name; *at; ++at)
+            result = (result ^ static_cast<unsigned char>(*at)) * 1099511628211ul;
+        return result;
+    }
+};
 
 #include "__pcc_fixed_exception.h"
 _PCC_FIXED_EXCEPTION(bad_cast, exception, "std::bad_cast")

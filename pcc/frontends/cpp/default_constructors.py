@@ -88,7 +88,7 @@ def _check_constexpr(definition, symbol):
     """
     from pcc.frontends.cpp.inheritance import base_chain
     classes = [definition, *(base.definition for base in base_chain(definition.dtype))]
-    if not any(item.members or item.polymorphic for item in classes):
+    if not any(item.members or item.dynamic for item in classes):
         return
     if any(getattr(member, 'default_initializer_tokens', None) is None for member in definition.members):
         if getattr(definition.dtype, 'instantiation', None) is None:

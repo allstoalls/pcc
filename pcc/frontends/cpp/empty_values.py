@@ -47,7 +47,7 @@ def empty_value(dtype):
         return False
     for step in [owner, *base_chain(owner)]:
         definition = step.definition
-        if (definition.members or definition.polymorphic or not _copied_trivially(definition)
+        if (definition.members or definition.dynamic or not _copied_trivially(definition)
                 or definition.destructor is not None):
             return False
     return True

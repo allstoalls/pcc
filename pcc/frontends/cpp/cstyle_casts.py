@@ -1,8 +1,8 @@
 """C-style casts that produce or consume pointers, N4659 [expr.cast].
 
 Such a cast means the first valid sequence of const_cast, static_cast and
-reinterpret_cast. Every result has the same representation here: pcc places a
-class and its single base at one address, so no sequence adjusts a pointer.
+reinterpret_cast. A cast between a class and its base is a static_cast, which
+adjusts the pointer; the others keep the representation.
 The cast neither reads storage nor proves that a later access is valid.
 
 The address of a static object or function keeps its static_address mark: the
@@ -37,7 +37,7 @@ def _cast_fact(expression, source, target, coord):
     return not_constant(target, "a pointer cast is not a C++17 core constant expression", coord)
 
 
-def convert(parser, target, expression, coord):
+def convert(parser, target, expression, coord, *, reinterpret=False):
     """The cast to or from a pointer, or None when neither type is one."""
     from pcc.frontends.cpp.conditional_expressions import _typed_pointer
     from pcc.frontends.cpp.function_pointers import linkage_conversion, names_function, select
@@ -66,6 +66,11 @@ def convert(parser, target, expression, coord):
         if not pointer_type(source) and not parser.types.integral(source) and not is_enum_type(source):
             raise CppDiagnostic("cpp.invalid-conversion",
                                 "only a pointer, integer or enumeration converts to a pointer", coord)
+        from pcc.frontends.cpp.inheritance import related_pointer
+        adjusted = None if reinterpret else related_pointer(parser, expression, target, coord)
+        if adjusted is not None:
+            return Expression(adjusted, target, static_address=address if isinstance(adjusted, c_ast.Cast) else None,
+                              constant_fact=not_constant(target, "a pointer to a base or derived class", coord))
         node = _typed_pointer(parser, expression.node, target, coord)
         if isinstance(node, c_ast.Cast):
             return Expression(node, target, static_address=address, constant_fact=_cast_fact(

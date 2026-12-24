@@ -122,12 +122,8 @@ INVALID = {
     "duplicate-base-initializer": ("struct B{B(int){}};struct D:B{D():B(1),B(2){}};", "cpp.duplicate-member-initializer"),
 }
 GAPS = {
-    "virtual-base": "struct B{};struct D:virtual B{};",
-    "multiple-bases": "struct A{};struct B{};struct D:A,B{};",
-    "polymorphic-derived": "struct B{int x;};struct D:B{virtual int f(){return 1;}};",
-    "value-initialized-constructorless-base": "struct B{int x;};struct D:B{D():B(){}};",
     "empty-base-at-member-address": "struct E{};struct D:E{E e;int y;};",
-    "qualified-member-access": "struct B{int x;};struct D:B{int x;};int f(){D d;return d.B::x;}",
+    "two-empty-bases-at-one-address": "struct A{};struct B:A{};struct C:A{};struct D:B,C{int x;};",
 }
 
 

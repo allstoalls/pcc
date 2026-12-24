@@ -52,24 +52,21 @@ def bind_definition(definition):
     if symbol is None or not getattr(symbol, 'destructor_defaulted', False):
         return
     from pcc.frontends.cpp.member_initialization import requires_destruction
-    base = getattr(definition, 'base', None)
-    symbol.destructor_trivial = not (getattr(symbol, "method_virtual", False)
-                                     or any(requires_destruction(member.dtype) for member in definition.members)
-                                     or base is not None and requires_destruction(base.dtype))
+    symbol.destructor_trivial = not (getattr(symbol, "method_virtual", False) or any(
+        requires_destruction(part.dtype) for part in (*definition.bases, *definition.members)))
     symbol.destructor_deleted = _member_deletion(definition)
 
 
 def _member_deletion(definition):
     """Deletion of implicit member D1s can be checked without defining them."""
     deleted = False
-    base = getattr(definition, 'base', None)
-    if base is not None:
+    for base in definition.bases:
         # [class.dtor]/5: an inaccessible or deleted base destructor deletes it.
         child = base.dtype.definition.destructor
         if child is None:
-            deleted = _member_deletion(base.dtype.definition)
+            deleted = _member_deletion(base.dtype.definition) or deleted
         else:
-            deleted = getattr(child, 'destructor_deleted', False)
+            deleted = getattr(child, 'destructor_deleted', False) or deleted
             try:
                 definition.scope.check_named_member_access(child, base.coord)
             except CppDiagnostic as error:

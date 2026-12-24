@@ -268,7 +268,7 @@ def initialize(parser, dtype, kind, arguments, pointer, coord):
             unsupported(coord, 'parenthesized aggregate initialization of a new object is not implemented')
         # A class whose implicit default constructor does something declares it
         # (implicit_members.py), so this one only has to become zero.
-        if definition.polymorphic:
+        if definition.dynamic:
             raise CppDiagnostic('cpp.unsupported.destructor-subobjects',
                                 'implicit non-trivial construction of a new object requires special-member synthesis',
                                 coord)
@@ -299,7 +299,9 @@ def free_after(parser, destructor, name, dtype, coord):
     def freed():
         return _deallocate(parser, name, size_type, sizeof_type(dtype, parser.types, coord), None, coord)
     this = _cast(parser, c_ast.ID(name, coord), PointerType(dtype), coord)
-    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([this], coord), coord)
+    from pcc.frontends.cpp.virtual_tables import complete_arguments
+    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord),
+                          c_ast.ExprList([this, *complete_arguments(dtype, coord)], coord), coord)
     if destructor.nonthrowing:
         return [call, freed()]
     # [expr.delete]/7: the storage is freed also when the destructor throws.

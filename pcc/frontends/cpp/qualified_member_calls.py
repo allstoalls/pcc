@@ -1,4 +1,4 @@
-"""Explicit class-qualified ordinary member calls, never qualified data access."""
+"""Members that an expression names with their class: `object.C::member`."""
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import unqualified
 
@@ -35,7 +35,7 @@ def call(parser, expression, operator, first, object_class):
     from pcc.frontends.cpp.declarators import parse_qualified_name
     from pcc.frontends.cpp.classes import is_class_type, require_complete
     from pcc.frontends.cpp.inheritance import (
-        is_proper_base, require_accessible_base, require_member_access, find_member, base_pointer,
+        is_proper_base, require_accessible_base, require_member_access, find_member, base_pointer, base_subobject,
     )
     from pcc.frontends.cpp.members import (
         select_member_overload, single_overload, call_member, call_static_member,
@@ -50,26 +50,42 @@ def call(parser, expression, operator, first, object_class):
     parser.cursor.position -= 1
     from pcc.frontends.cpp.operators import named_assignment, qualified_identifier
     start = parser.cursor.position
-    name = parse_qualified_name(parser.cursor, lambda: qualified_identifier(parser, start))
-    if len(name.tokens) < 2:
-        fail(coord, 'qualified member call requires a class qualifier')
-    symbol = ordinary_qualifier(parser, name, object_class, coord)
-    if symbol is None or symbol.kind != 'type' or not is_class_type(symbol.dtype):
-        fail(coord, 'qualified member call qualifier must name a known class')
-    naming = unqualified(symbol.dtype)
+    from pcc.frontends.cpp.member_pointers import naming_type, nested_name_end
+    end = nested_name_end(parser.cursor.tokens, start)
+    if end is not None and any([token.value == '<' for token in parser.cursor.tokens[start:end[0]]]):
+        naming = naming_type(parser, end[0])
+        parser.cursor.position = end[1]
+        identifier = qualified_identifier(parser, start)
+        if not is_class_type(naming):
+            raise CppDiagnostic('cpp.not-a-class', 'the qualifier of a member names no class', coord)
+    else:
+        name = parse_qualified_name(parser.cursor, lambda: qualified_identifier(parser, start))
+        if len(name.tokens) < 2:
+            fail(coord, 'qualified member call requires a class qualifier')
+        symbol = ordinary_qualifier(parser, name, object_class, coord)
+        if symbol is None or symbol.kind != 'type' or not is_class_type(symbol.dtype):
+            fail(coord, 'qualified member call qualifier must name a known class')
+        naming, identifier = unqualified(symbol.dtype), name.identifier
     require_complete(naming, coord)
     if naming is not object_class and not is_proper_base(naming, object_class):
         raise CppDiagnostic('cpp.invalid-member-access', 'qualifying class is not the object class or its base', coord)
     if naming is not object_class:
         require_accessible_base(parser.scope, object_class, naming, coord)
-    if name.identifier.value == 'operator=' and (operator == '->' or expression.lvalue):
+    if identifier.value == 'operator=' and (operator == '->' or expression.lvalue):
         return named_assignment(parser, naming, expression if operator == '.' else parser._unary_expression(
             '*', expression, coord), coord)
-    group, declaring = find_member(naming, name.identifier.value)
-    if group is None or group.kind != 'function':
-        fail(coord, 'qualified data/member-type access is not implemented')
-    if any(method.template_parameters for method in group.overloads):
-        fail(coord, 'qualified member templates require their own lookup owner')
+    group, declaring = find_member(naming, identifier.value)
+    if group is not None and (group.kind != 'function' or any(
+            [method.template_parameters for method in group.overloads])):
+        # Nothing here is a virtual call, so the qualifier only selects the subobject.
+        from pcc.frontends.cpp.classes import member_access
+        if naming is not object_class:
+            expression = (base_pointer(parser, expression, naming, coord) if operator == '->'
+                          else base_subobject(parser, expression, naming, coord))
+        return member_access(parser, expression, operator, identifier)
+    if group is None:
+        raise CppDiagnostic('cpp.no-member', "class '" + naming.name + "' has no member '" + identifier.value + "'",
+                            coord)
     if not parser._accept('('):
         fail(coord, 'qualified member function requires an immediate call')
     arguments = parser._call_arguments()
@@ -81,16 +97,11 @@ def call(parser, expression, operator, first, object_class):
         receiver = expression
     if declaring is not object_class:
         require_accessible_base(parser.scope, object_class, declaring, coord)
-        receiver = base_pointer(receiver, declaring, coord)
+        receiver = base_pointer(parser, receiver, declaring, coord)
     selected = select_member_overload(parser, group, receiver,
                                       [parser._decay_array(a) for a in arguments], coord)
     static = getattr(selected, 'method_static', False)
     require_member_access(parser.scope, selected, naming, None if static else object_class, coord)
-    if not selected.defined or parser.current_function is selected:
-        fail(coord, 'qualified calls require an already bound same-TU ordinary definition')
-    for pending in selected.class_owner.definition.inline_methods:
-        if pending.symbol is selected and pending.function is None:
-            fail(coord, 'qualified callee body has not yet been bound')
     one = single_overload(group, selected, coord)
     if static:
         if operator == '.':

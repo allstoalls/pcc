@@ -80,7 +80,7 @@ def _store(parser, target, dtype, value, coord, statements):
         return
     if is_class_type(dtype) and isinstance(value, c_ast.InitList):
         definition = unqualified(dtype).definition
-        if definition.base is not None:
+        if definition.bases:
             raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
                                 "dynamic initialization of a base class is not implemented", coord)
         for member, element in zip(definition.members, value.exprs):

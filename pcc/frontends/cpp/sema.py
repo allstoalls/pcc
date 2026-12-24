@@ -280,11 +280,11 @@ class Scope:
             return direct
         if self.kind == "class":
             # [class.qual]/1 with [class.member.lookup]: C::m also finds
-            # members of C's single base chain.
+            # members of the bases of C.
             definition = getattr(getattr(self, "class_type", None), "definition", None)
-            if getattr(definition, "base", None) is not None:
-                from pcc.frontends.cpp.inheritance import find_member
-                inherited = find_member(definition.base.dtype, name)[0]
+            if definition is not None and definition.bases:
+                from pcc.frontends.cpp.base_graph import find_member
+                inherited = find_member(definition, name)[0]
                 if self._accepted(inherited, kinds):
                     return [inherited]
         found = []
@@ -333,14 +333,12 @@ class Scope:
                 # derived class scope unless hidden there.
                 class_type = getattr(scope, "class_type", None)
                 definition = getattr(class_type, "definition", None)
-                if getattr(definition, "base", None) is not None:
-                    from pcc.frontends.cpp.inheritance import find_member, visible_base
-                    base = visible_base(definition, name)
-                    direct = None if base is None else find_member(base, name)[0]
-                pattern_base = getattr(class_type, "base", None) if getattr(class_type, "cpp_class_pattern", False) else None
-                if pattern_base is not None:
-                    from pcc.frontends.cpp.inheritance import find_member
-                    if find_member(pattern_base.dtype, name)[0] is not None:
+                if definition is not None and definition.bases:
+                    from pcc.frontends.cpp.inheritance import visible_member
+                    direct = visible_member(definition, name)
+                if getattr(class_type, "cpp_class_pattern", False) and class_type.bases:
+                    from pcc.frontends.cpp.base_graph import find_member
+                    if find_member(class_type.bases[0].dtype, name)[0] is not None:
                         # [temp.dep]/3 finds it in the nondependent base; the
                         # typed member Patterns have no base-subobject access yet.
                         raise CppDiagnostic("cpp.unsupported.class-templates",
@@ -774,7 +772,7 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
     """
     if ordinary is not None and (ordinary.kind != "function" or getattr(ordinary, "block_declared", False)):
         return ordinary
-    from pcc.frontends.cpp.inheritance import direct_base
+    from pcc.frontends.cpp.base_graph import direct_bases
     from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
     from pcc.frontends.cpp.types import FunctionType
     namespaces, classes = [], []
@@ -807,9 +805,7 @@ def argument_dependent_lookup(name, arguments, ordinary, coord):
                     dtype.complete_layout(coord)
                 classes.append(dtype)
                 if dtype.complete:
-                    base = direct_base(dtype)
-                    if base is not None:
-                        pending.append(base)
+                    pending.extend(direct_bases(dtype))
             pending.extend(argument for argument in getattr(dtype, "template_arguments", ())
                            if not isinstance(argument, VALUE_ARGUMENTS))
             enclosing = getattr(dtype, "enclosing_class", None)

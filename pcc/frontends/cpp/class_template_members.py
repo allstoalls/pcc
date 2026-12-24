@@ -28,7 +28,7 @@ class PatternDefinition:
     def __init__(self, owner):
         self.dtype, self.scope = owner.injected, owner.member_scope
         self.access = 'private' if owner.class_key == 'class' else 'public'
-        self.destructor = None
+        self.destructor, self.bases, self.using_declarations = None, (), []
 
 
 def unsupported(coord, message):
@@ -69,9 +69,8 @@ def parse_destructor_signature(parser, owner, virtual=None):
 
 
 def pattern_bases(owner):
-    from pcc.frontends.cpp.inheritance import base_chain
-    base = getattr(owner, 'base', None)
-    return [] if base is None else [base.dtype, *base_chain(base.dtype)]
+    from pcc.frontends.cpp.base_graph import base_chain
+    return base_chain(owner)
 
 
 def check_pattern_virtual(owner, symbol, coord):
@@ -304,9 +303,10 @@ def has_tu_local_type(types, *, unnamed_namespaces=True):
 
 def request_table_bodies(parser, definition):
     """Every non-null slot projected into the concrete table names a function."""
-    for entry in definition.virtual_entries:
-        if not entry.deleting and not entry.overrider.method_pure:
-            request_body(parser, entry.overrider, definition.dtype.coord, table_use=True)
+    for table in definition.virtual_tables:
+        for entry in table.entries:
+            if not entry.deleting and not entry.overrider.method_pure:
+                request_body(parser, entry.overrider, definition.dtype.coord, table_use=True)
 
 
 def request_body(parser, symbol, coord, *, table_use=False):
@@ -361,9 +361,9 @@ def pattern_member_access(parser, expression, operator, token):
     if owner is not current.injected:
         unsupported(token.coord, 'dependent/foreign-class member lookup is not implemented in member Patterns')
     symbol = current.member_scope.names.get(token.value)
-    if symbol is None and getattr(current, 'base', None) is not None:
-        from pcc.frontends.cpp.inheritance import find_member
-        if find_member(current.base.dtype, token.value)[0] is not None:
+    if symbol is None and current.bases:
+        from pcc.frontends.cpp.base_graph import find_member
+        if find_member(current.bases[0].dtype, token.value)[0] is not None:
             raise CppDiagnostic('cpp.unsupported.class-templates',
                                 'base members named in class template members are not implemented', token.coord)
     if symbol is None:

@@ -35,17 +35,18 @@ def parse(parser, definition):
     The caller may retain typed Pattern expressions. The order and the
     conversions of the initialization belong to `lower_member_initializers`.
     """
-    owner, base, initializers = definition.dtype, getattr(definition, "base", None), {}
+    owner, initializers = definition.dtype, {}
     if not parser._accept(":"):
         return initializers
     while True:
         name = parser._identifier()
         target = _named(parser, definition, name)
         dtype = unqualified(target.dtype) if target is not None and target.kind == "type" else None
+        named = _base(definition, dtype, name.coord) if dtype is not None and dtype is not owner else None
         if dtype is not None and dtype is owner:
             key = owner
-        elif dtype is not None and base is not None and dtype is base.dtype:
-            key = base
+        elif named is not None:
+            key = named
         elif target is None or target.kind != "member" or target.class_owner is not owner:
             raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name a direct non-static data member",
                                 name.coord)
@@ -53,9 +54,9 @@ def parse(parser, definition):
             key = target
         if key in initializers:
             raise CppDiagnostic("cpp.duplicate-member-initializer",
-                                "base class initialized more than once" if key is base else
+                                "base class initialized more than once" if named is not None else
                                 "data member initialized more than once", name.coord)
-        if key is owner or key is base:
+        if key is owner or named is not None:
             _require_concrete(parser, "base construction patterns require dependent lifetime semantics", name.coord)
             initializers[key] = _class_arguments(parser, dtype, name.coord)
         else:
@@ -94,10 +95,20 @@ def _named(parser, definition, name):
         complete = parser._peek().kind == "EOF"
     finally:
         parser.cursor = enclosing
-    base = getattr(definition, "base", None)
-    if not complete or dtype is not definition.dtype and (base is None or dtype is not base.dtype):
-        raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name the direct base class", name.coord)
+    if not complete or dtype is not definition.dtype and _base(definition, dtype, name.coord) is None:
+        raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name a direct or virtual base class",
+                            name.coord)
     return Symbol(dtype.name, "type", name.coord, dtype=dtype)
+
+
+def _base(definition, dtype, coord):
+    """The base that a mem-initializer with this class initializes, as the key of its BaseSlot, or None."""
+    from pcc.frontends.cpp.base_graph import virtual_bases
+    direct = [specifier for specifier in definition.bases if specifier.dtype is dtype and not specifier.virtual]
+    shared = [base for base in virtual_bases(definition) if base is dtype]
+    if direct and shared:
+        raise CppDiagnostic("cpp.ambiguous-base", "the initializer names a direct and an inherited virtual base", coord)
+    return (direct or shared or [None])[0]
 
 
 def _names_constructor(tokens):
@@ -200,10 +211,13 @@ def delegated(parser, owner, this, initializer):
     from pcc.frontends.cpp.destructors import request_body
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     from pcc.frontends.cpp.member_initialization import requires_destruction
+    from pcc.frontends.cpp.virtual_tables import same_arguments
     coord, arguments = this.coord, list(initializer.expressions)
+    tables = same_arguments(owner, coord)
     call = constructor_call(parser, owner, arguments, c_ast.ID(this.c_name, coord), coord,
                             direct_list=initializer.direct_list,
-                            initialization_kind="default" if arguments else "value", object_type=owner, temporaries=True)
+                            initialization_kind="default" if arguments else "value", object_type=owner, temporaries=True,
+                            tables=tables)
     _check_cycle(owner.definition, parser.member_function, _callee(call, this), coord)
     statements = [end_statement(parser, call, coord)]
     if requires_destruction(owner):
@@ -211,6 +225,6 @@ def delegated(parser, owner, this, initializer):
         request_body(parser, destructor, coord)
         declare_nonthrowing(parser, destructor)
         destroy = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord),
-                                 c_ast.ExprList([c_ast.ID(this.c_name, coord)], coord), coord)
+                                 c_ast.ExprList([c_ast.ID(this.c_name, coord), *tables], coord), coord)
         statements.append(c_ast.UnwindRegion(destroy, True, coord))
     return statements

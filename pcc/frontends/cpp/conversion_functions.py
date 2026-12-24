@@ -170,17 +170,17 @@ def parse_definition(parser, inline=False):
 
 def _declared(dtype):
     """The conversion functions of a class that no function of a nearer class hides."""
-    from pcc.frontends.cpp.inheritance import direct_base
-    found, hidden = [], []
-    current = unqualified(dtype)
-    while current is not None and current.definition is not None:
+    from pcc.frontends.cpp.base_graph import direct_bases
+    found, pending = [], [(unqualified(dtype), ())]
+    while pending:
+        current, hidden = pending.pop()
+        if current.definition is None:
+            continue
         functions = current.definition.conversion_functions
-        for function in functions:
-            if function.name not in hidden:
-                found.append(function)
-        for function in functions:
-            hidden.append(function.name)
-        current = direct_base(current)
+        found.extend([function for function in functions if function.name not in hidden
+                      and not any([function is known for known in found])])
+        hidden = (*hidden, *[function.name for function in functions])
+        pending.extend([(base, hidden) for base in direct_bases(current)[::-1]])
     return found
 
 

@@ -58,7 +58,7 @@ def _separator_at(tokens, index):
     return 2 if adjacent else 0
 
 
-def _nested_name_end(tokens, index):
+def nested_name_end(tokens, index):
     """The index of the last `::` and that after it, of the nested-name at `index`."""
     start = _separator_at(tokens, index)
     index += start
@@ -86,11 +86,11 @@ def _nested_name_end(tokens, index):
 def ahead(parser, index=None):
     """Whether `nested-name::*` starts at this token."""
     tokens = parser.cursor.tokens
-    end = _nested_name_end(tokens, parser.cursor.position if index is None else index)
+    end = nested_name_end(tokens, parser.cursor.position if index is None else index)
     return end is not None and tokens[end[1]].value == "*"
 
 
-def _naming_type(parser, end):
+def naming_type(parser, end):
     """The type before the last `::`, whose index is `end`; the cursor moves to it."""
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     cursor = parser.cursor
@@ -118,8 +118,8 @@ class OwnerReader:
     def take(self):
         parser = self.parser
         start = parser._peek()
-        end, after = _nested_name_end(parser.cursor.tokens, parser.cursor.position)
-        owner = _naming_type(parser, end)
+        end, after = nested_name_end(parser.cursor.tokens, parser.cursor.position)
+        owner = naming_type(parser, end)
         parser.cursor.position = after
         parser._expect("*")
         if not is_class_type(owner) and not (parser.partial_template_patterns and isinstance(owner, TypeParameter)):
@@ -160,7 +160,7 @@ def c_declaration(coord):
 def parse_address(parser, coord):
     """`&C::f` with the `&` consumed, if a non-static member function follows."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
-    end = _nested_name_end(tokens, start)
+    end = nested_name_end(tokens, start)
     if end is None or tokens[end[1]].kind != "ID" or tokens[end[1] + 1].value in (
             "(", "<", ".", "->", "[", "++", "--"):
         return None
@@ -168,7 +168,7 @@ def parse_address(parser, coord):
         return None
     try:
         with parser.cursor.tentative():
-            owner = _naming_type(parser, end[0])
+            owner = naming_type(parser, end[0])
     except CppDiagnostic:
         return None  # A namespace, or a name whose own parser explains the error.
     if not is_class_type(owner):

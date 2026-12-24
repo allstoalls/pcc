@@ -154,8 +154,9 @@ def trivial_special_members(dtype, derived=False):
     if definition is None:
         return False
     return (not definition.constructors.overloads and definition.destructor is None
-            and not definition.polymorphic
-            and (definition.base is None or derived and trivial_special_members(definition.base.dtype, True))
+            and not definition.dynamic
+            and (derived or not definition.bases)
+            and all([trivial_special_members(specifier.dtype, True) for specifier in definition.bases])
             and all(getattr(member, "default_initializer_tokens", None) is None
                     and trivial_special_members(member.dtype, derived) for member in definition.members))
 
@@ -210,9 +211,11 @@ class ClassDefinition:
         self.destructor = None
         # Virtual members in declaration order: the table entry order.
         self.virtual_functions = []
-        # The single direct non-virtual base specifier (inheritance.py), if any.
-        self.base = None
-        self.using_declarations = []
+        # The BaseSpecifiers of the direct bases (base_graph.py).
+        self.bases = ()
+        self.using_declarations = []  # (member, coord, class that declares it)
+        # The tables of a complete dynamic class (virtual_tables.py) and its layout (base_layout.py).
+        self.virtual_tables, self.record = [], None
         self.complete = False
         # The enclosing declaration provides the injected name for the current
         # ordinary non-template class boundary. A data member can hide it just
@@ -292,6 +295,9 @@ class ClassDefinition:
         from pcc.frontends.cpp.destructors import bind_exception_specification
         bind_exception_specification(self)
         self.complete = True
+        if self.bases:
+            from pcc.frontends.cpp.base_layout import check_empty_subobjects
+            check_empty_subobjects(self)
         from pcc.frontends.cpp.defaulted_copies import check_completed
         check_completed(self)
         return self
@@ -299,8 +305,14 @@ class ClassDefinition:
     @property
     def polymorphic(self):
         # [class.virtual]/1: declared or inherited virtual functions.
-        return bool(self.virtual_functions) or (
-            self.base is not None and self.base.dtype.definition.polymorphic)
+        return bool(self.virtual_functions) or any(
+            [specifier.dtype.definition.polymorphic for specifier in self.bases])
+
+    @property
+    def dynamic(self):
+        """Whether the objects have a table pointer, for virtual functions or for virtual bases."""
+        return bool(self.virtual_functions) or any(
+            [specifier.virtual or specifier.dtype.definition.dynamic for specifier in self.bases])
 
     @property
     def abstract(self):
@@ -317,14 +329,15 @@ class ClassDefinition:
         # [dcl.init.aggr]/1 admits public non-virtual bases in C++17, but their
         # leading base elements are not modeled; keep derived classes outside
         # aggregate initialization (an explicit boundary at its use).
-        return self.base is None and self.standard_aggregate
+        return not self.bases and self.standard_aggregate
 
     @property
     def standard_aggregate(self):
         """[dcl.init.aggr]/1, which admits a public base."""
         # The class of a lambda-expression is none ([expr.prim.lambda.closure]/1).
-        return (not self.polymorphic and self.dtype.closure is None and self.inherits_constructors is None and not (self.cpp20 and self.declares_constructor)
-                and (self.base is None or self.base.access == "public")
+        return (not self.dynamic and self.dtype.closure is None and self.inherits_constructors is None
+                and not (self.cpp20 and self.declares_constructor)
+                and all([specifier.access == "public" for specifier in self.bases])
                 and all(not getattr(constructor, "constructor_user_provided", True)
                         and not getattr(constructor, "constructor_explicit", False)
                         for constructor in self.constructors.overloads)
@@ -354,7 +367,7 @@ class ClassDefinition:
         # [dcl.init]/7: so does a class with a user-provided default constructor.
         if self.user_default_constructor:
             return True
-        if self.base is not None and not self.base.dtype.definition.const_default_constructible:
+        if not all([specifier.dtype.definition.const_default_constructible for specifier in self.bases]):
             return False
         return all(
             getattr(member, "default_initializer_tokens", None) is not None
@@ -372,7 +385,7 @@ class ClassDefinition:
             return False
         if declares_default_constructor(self):
             return True
-        if self.base is not None and self.base.dtype.definition.default_constructor_deleted:
+        if any([specifier.dtype.definition.default_constructor_deleted for specifier in self.bases]):
             return True
         for member in self.members:
             if getattr(member, "default_initializer_tokens", None) is not None:
@@ -393,7 +406,7 @@ class ClassDefinition:
     def copy_assignment_deleted(self):
         from pcc.frontends.cpp.arrays import const_array_elements
         from pcc.frontends.cpp.reference_members import reference
-        if self.base is not None and self.base.dtype.definition.copy_assignment_deleted:
+        if any([specifier.dtype.definition.copy_assignment_deleted for specifier in self.bases]):
             return True
         return any(
             const_array_elements(member.dtype) or reference(member.dtype)
@@ -419,11 +432,9 @@ class ClassDefinition:
             )
             for member in self.members
         ]
-        from pcc.frontends.cpp.base_layout import base_field
-        leading = base_field(self)
-        if leading is not None:
-            # Itanium 2.4: the primary non-virtual base subobject is at offset 0.
-            declarations.insert(0, leading)
+        if self.bases:
+            from pcc.frontends.cpp.base_layout import base_fields
+            declarations = [*base_fields(self, virtual=False), *declarations, *base_fields(self, virtual=True)]
         from pcc.frontends.cpp.virtual_functions import owns_vptr
         if owns_vptr(self):
             # A dynamic primary base already holds the shared table pointer.
@@ -531,9 +542,11 @@ def parse_elaborated_type(parser):
     keyword = parser.cursor.take()
     if parser.parsing_template:
         _unsupported(keyword, "class-key types in templates are not implemented")
+    tokens, position = parser.cursor.tokens, parser.cursor.position
     if (parser.scope.kind == "block" and parser.current_function is not None
-            and (parser._peek().value == "{" or parser._peek().kind == "ID"
-                 and parser.cursor.tokens[parser.cursor.position + 1].value == "{")):
+            and (parser._peek().value == "{" or parser._peek().kind == "ID" and (
+                tokens[position + 1].value in ("{", "final")
+                or tokens[position + 1].value == ":" and tokens[position + 2].value != ":"))):
         return _local_class(parser, keyword)
     if parser._peek().value == "{":
         _unsupported(keyword, "a class definition is not implemented in this declaration")
@@ -688,18 +701,18 @@ def _parse_class_definition(parser, keyword, dtype):
     if final is not None and parser._peek().value not in (":", "{"):
         raise CppDiagnostic("cpp.invalid-class-final",
                             "final requires a class definition and can appear only once", final.coord)
-    base = None
+    bases = ()
     if dtype.is_union and parser._peek().value == ":":
         raise CppDiagnostic("cpp.invalid-union-base", "a union cannot have base classes", parser._peek().coord)
     if parser._peek().value == ":":
         from pcc.frontends.cpp.inheritance import parse_base_clause
-        base = parse_base_clause(parser, keyword.value, dtype)
+        bases = parse_base_clause(parser, keyword.value, dtype)
     if parser._peek().value != "{":
         _unsupported(parser._peek(), "elaborated class declarations are not implemented here")
     parser._expect("{")
     definition = ClassDefinition(dtype, parser.scope, keyword.value)
     dtype.is_final = final is not None
-    definition.base = base
+    definition.bases = bases
     definition.layout_types = parser.types
     parent = parser.scope
     parser.scope = definition.scope
@@ -939,7 +952,7 @@ def _parse_class_definition(parser, keyword, dtype):
         bind_definition(definition)
         require_usable(destructor, destructor.coord)
     definition.finish()
-    if definition.polymorphic:
+    if definition.dynamic:
         # After every member prototype and before any published body.
         from pcc.frontends.cpp.virtual_functions import complete_class
         definition.method_declarations.extend(complete_class(parser, definition))
@@ -1110,7 +1123,7 @@ def _bind_completed_class_tree(parser, definition):
     instantiation = getattr(definition.dtype, "instantiation", None)
     if instantiation is not None:
         instantiation.defer(parser, definition)
-        if definition.polymorphic:
+        if definition.dynamic:
             from pcc.frontends.cpp.class_template_members import request_table_bodies
             request_table_bodies(parser, definition)
         return
@@ -1227,8 +1240,7 @@ def member_access(parser, expression, operator, member):
     # Qualified member lookup must not find an unrelated enclosing declaration.
     symbol = definition.scope.names.get(member.value)
     inherited = False
-    if symbol is None and definition.base is not None:
-        # [class.member.lookup]: a single base chain, nearest declaration first.
+    if symbol is None and definition.bases:
         from pcc.frontends.cpp.inheritance import base_pointer, base_subobject, find_member, require_member_access
         found, declaring = find_member(owner, member.value)
         if found is not None:
@@ -1236,14 +1248,20 @@ def member_access(parser, expression, operator, member):
                 require_member_access(parser.scope, found, owner, owner, member.coord)
             elif getattr(found, "access", "public") != "public":
                 require_member_access(parser.scope, found, owner, None, member.coord)
-            expression = (base_pointer(expression, declaring, member.coord) if operator == "->"
-                          else base_subobject(parser, expression, declaring, member.coord))
-            dtype = expression.dtype if operator == "." else unqualified(expression.dtype).pointee
+            if found.kind == "member" or found.kind == "function" and not all(
+                    [candidate.method_static for candidate in found.overloads]):
+                expression = (base_pointer(parser, expression, declaring, member.coord) if operator == "->"
+                              else base_subobject(parser, expression, declaring, member.coord))
+                dtype = expression.dtype if operator == "." else unqualified(expression.dtype).pointee
             owner, definition, symbol, inherited = declaring, declaring.definition, found, True
     if symbol is None:
         if member.value == 'operator=':
             raise CppDiagnostic('cpp.unsupported.class-assignment',
                                 'implicit assignment operator lookup and synthesis are not implemented', member.coord)
+        if cursor is not None and cursor.peek().value == "<":
+            # [basic.lookup.classref]/1: a name that is no member can start `object.C<T>::member`.
+            from pcc.frontends.cpp.qualified_member_calls import call
+            return call(parser, expression, operator, member, owner)
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member.value + "'", member.coord)
     if symbol.kind == "function":
         from pcc.frontends.cpp.members import call_member, call_static_member, is_static_group
@@ -1331,7 +1349,7 @@ def named_data_member(parser, symbol, naming, coord):
     current = unqualified(unqualified(this.dtype).pointee)
     require_member_access(parser.scope, symbol, naming, current, coord)
     if current is not symbol.class_owner:
-        this = base_pointer(this, symbol.class_owner, coord)
+        this = base_pointer(parser, this, symbol.class_owner, coord)
     return data_member(parser, this, "->", symbol, unqualified(this.dtype).pointee, coord)
 
 
@@ -1393,9 +1411,8 @@ def default_initialize(dtype, coord):
                                 "implicit subobject construction requires lifetime integration", coord)
         children = [element_class(member.dtype).definition for member in current.members
                     if element_class(member.dtype) is not None]
-        if current.base is not None:
-            # The base subobject is default-initialized like a member subobject.
-            children.append(current.base.dtype.definition)
+        # A base subobject is default-initialized like a member subobject.
+        children.extend([specifier.dtype.definition for specifier in current.bases])
         from pcc.frontends.cpp.default_member_initializers import has_initializers, unsupported
         if any(has_initializers(child) for child in children):
             unsupported(coord)

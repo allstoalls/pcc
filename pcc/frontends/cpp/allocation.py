@@ -468,6 +468,7 @@ def explicit_destructor(parser, expression, operator):
     saved = parser._fresh_projection_name('__pcc_cpp_destroy_')
     temporary = parser._decl(saved, PointerType(dtype), coord, address)
     pointer = _cast(parser, c_ast.ID(saved, coord), PointerType(owner), coord)
+    from pcc.frontends.cpp.virtual_tables import complete_arguments
     function = None if destructor is None else c_ast.ID(destructor.c_name, coord)
     if getattr(destructor, 'method_virtual', False):
         # [class.dtor]/14: an unqualified explicit call invokes the final overrider.
@@ -475,7 +476,8 @@ def explicit_destructor(parser, expression, operator):
         function = callee(destructor, c_ast.ID(saved, coord), coord)
         if parser.unevaluated_depth and destructor.nonthrowing:
             parser.nonthrowing_entries.append(function)
-    effect = (c_ast.FuncCall(function, c_ast.ExprList([pointer], coord), coord)
+    tables = [] if getattr(destructor, 'method_virtual', False) else complete_arguments(owner, coord)
+    effect = (c_ast.FuncCall(function, c_ast.ExprList([pointer, *tables], coord), coord)
               if destructor is not None else _cast(parser, c_ast.ID(saved, coord), 'void', coord))
     node = c_ast.StmtExpr(c_ast.Compound([temporary, effect], coord), coord)
     return Expression(node, 'void', constant_fact=not_constant('void', 'explicit destruction', coord))

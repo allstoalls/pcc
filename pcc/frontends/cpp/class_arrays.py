@@ -294,6 +294,7 @@ def destroy_elements(parser, element, pointer, count, coord):
     """Destroy the first `count` elements at `pointer`, the last one first."""
     from pcc.frontends.cpp.destructors import request_body
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
+    from pcc.frontends.cpp.virtual_tables import complete_arguments
     destructor = unqualified(element).definition.destructor
     if destructor is None:
         raise CppDiagnostic("cpp.unsupported.destructor-subobjects",
@@ -302,7 +303,8 @@ def destroy_elements(parser, element, pointer, count, coord):
     declare_nonthrowing(parser, destructor)
     left = parser._fresh_projection_name("__pcc_cpp_left_")
     place = c_ast.BinaryOp("+", c_ast.ID(pointer, coord), c_ast.ID(left, coord), coord)
-    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList([place], coord), coord)
+    call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList(
+        [place, *complete_arguments(element, coord)], coord), coord)
     return c_ast.Compound([
         parser._decl(left, c_size_type_name(parser.types.target_triple), coord, count),
         c_ast.While(c_ast.UnaryOp("p--", c_ast.ID(left, coord), coord), c_ast.Compound([call], coord), coord)], coord)

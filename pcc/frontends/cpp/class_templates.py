@@ -52,6 +52,7 @@ class InjectedClassPattern:
         self.name, self.qualified_name, self.coord = owner.name, owner.qualified_name, owner.coord
         self.internal_linkage = owner.scope.internal_linkage
         self.declaration_scope = owner.scope
+        self.bases = ()
 
 
 class ClassTemplatePattern:
@@ -80,7 +81,7 @@ class ClassTemplatePattern:
         self.enums = []
         self.constructors = Symbol(self.name, 'function', self.coord)
         self.method_definition = None
-        self.base = None
+        self.bases = ()
         self.nested_classes = []
         self.aliases = []
         self.static_constants = []
@@ -372,13 +373,12 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
 def _parse_members(parser, pattern, previous, keyword, name, partial):
     """Check the definition ahead with typed members, which are no part of a specialization."""
     start = parser.cursor.position
-    base = None
+    bases = ()
     if parser._peek().value == ':':
         # [temp.dep]/3: a nondependent base is bound at the definition.
         from pcc.frontends.cpp.inheritance import parse_base_clause
-        base = parse_base_clause(parser, keyword.value, pattern.injected)
-    pattern.base = base
-    pattern.injected.base = base
+        bases = parse_base_clause(parser, keyword.value, pattern.injected)
+    pattern.bases = pattern.injected.bases = bases
     parser._expect('{')
     parameter_scope = parser.scope
     scope = Scope(parameter_scope, kind='class', name=name.value)
@@ -388,7 +388,7 @@ def _parse_members(parser, pattern, previous, keyword, name, partial):
     pattern.member_scope = scope
     from pcc.frontends.cpp.class_template_members import PatternDefinition
     pattern.method_definition = PatternDefinition(pattern)
-    pattern.method_definition.base = base
+    pattern.method_definition.bases = bases
     members = []
     access = 'private' if keyword.value == 'class' else 'public'
     try:
@@ -530,13 +530,12 @@ def _parse_members(parser, pattern, previous, keyword, name, partial):
     if partial:
         # The existing empty-base owner proves offset zero and requires no
         # constructor/destructor actions. Admit just one completed, trivial
-        # concrete template-id base, or a dependent one that instantiate_base
-        # checks per specialization; other partial storage/lifetime shapes
+        # concrete template-id base; other partial storage/lifetime shapes
         # retain the original explicit capability diagnostic.
-        if pattern.base is not None:
+        if pattern.bases:
             from pcc.frontends.cpp.classes import trivial_special_members
             from pcc.frontends.cpp.inheritance import is_empty_class
-            base_type = pattern.base.dtype
+            base_type = pattern.bases[0].dtype
             if not getattr(base_type, 'cpp_template_id_pattern', False) and (
                     getattr(base_type, 'template_origin', None) is None
                     or not is_empty_class(base_type) or not trivial_special_members(base_type)):

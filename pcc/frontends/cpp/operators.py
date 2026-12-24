@@ -247,7 +247,7 @@ def call(parser, operator, operands, coord, candidates=None):
     if candidates is not None:
         group, functions = candidates
     else:
-        # Use the ordinary single-base lookup, including hiding. Keep the
+        # Use the ordinary member lookup, including hiding. Keep the
         # original receiver for overload ranking and access checks in call_member.
         group = None
         if is_class_type(owner) and owner.definition is not None:
@@ -393,7 +393,7 @@ def builtin_operands(parser, operator, operands):
     owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
     if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
             operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
-                                          or owner.definition is not None and owner.definition.base is not None
+                                          or owner.definition is not None and owner.definition.bases
                                           for owner in owners):
         return None
     builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]

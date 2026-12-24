@@ -57,7 +57,7 @@ def classify_result(parser, dtype, coord):
     if not (is_x86_64_linux_triple(parser.types.target_triple) or _result_register(parser)):
         _unsupported(coord, 'class result transport requires x86_64 Linux or AArch64')
     from pcc.frontends.cpp.member_initialization import requires_destruction
-    if plain.definition.polymorphic or requires_destruction(plain) or _copied_by_call(plain):
+    if plain.definition.dynamic or requires_destruction(plain) or _copied_by_call(plain):
         return 'indirect'
     _unsupported(coord, 'non-trivial-for-calls status is not structurally proven')
 
@@ -100,10 +100,8 @@ def _copied_by_call(plain):
 
 
 def class_parts(definition):
-    """The classes of the base and the members, whose copies the implicit copy uses."""
-    parts = [member.dtype for member in definition.members]
-    if definition.base is not None:
-        parts.append(definition.base.dtype)
+    """The classes of the bases and the members, whose copies the implicit copy uses."""
+    parts = [part.dtype for part in (*definition.members, *definition.bases)]
     found = []
     for dtype in parts:
         dtype = unqualified(dtype)

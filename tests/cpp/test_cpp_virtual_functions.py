@@ -144,8 +144,10 @@ def test_table_pointer_is_the_first_field_and_entries_follow_declaration_order()
     storage = next(item for item in ast.ext if isinstance(item, c_ast.Decl)
                    and item.name == '__pcc_cpp_vtable_object_' + owner.c_tag)
     assert storage.storage == ['static']
-    # Complete-object then deleting destructor, f, then the pure g.
-    values = [expr.name if isinstance(expr, c_ast.ID) else expr.value for expr in storage.init.exprs]
+    # The offset to the start of the object, its type and the entries: complete-object and deleting destructor, f, pure g.
+    offset, _dtype, entries = storage.init.exprs
+    assert offset.value == '0'
+    values = [expr.name if isinstance(expr, c_ast.ID) else expr.value for expr in entries.exprs]
     assert values == ['_ZN1AD1Ev', '__pcc_cpp_deleting_' + owner.c_tag, '_ZNK1A1fEv', '0']
 
 

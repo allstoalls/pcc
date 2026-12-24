@@ -130,7 +130,7 @@ def _default_class(parser, definition):
     from pcc.frontends.cpp.implicit_members import _parts
     if definition.default_constructor_deleted:
         return None
-    result = Operation(True, not definition.polymorphic)
+    result = Operation(True, not definition.dynamic)
     for part in _parts(definition):
         owner = element_class(part.dtype)
         if getattr(part, "default_initializer_tokens", None) is not None:
@@ -301,7 +301,7 @@ def trivially_copyable(parser, dtype, coord):
     from pcc.frontends.cpp.member_initialization import requires_destruction
     definition = _complete(dtype, coord)
     owner = unqualified(dtype)
-    if definition.polymorphic or requires_destruction(dtype) or getattr(
+    if definition.dynamic or requires_destruction(dtype) or getattr(
             definition.destructor, "destructor_deleted", False):
         return False
     group = definition.scope.names.get("operator=")

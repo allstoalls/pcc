@@ -29,7 +29,7 @@ class ClassResultPrvalue(PendingClassResult):
                                 'result destination must be a writable pointer to the exact class', coord)
         if not self.dtype.definition.constructors.overloads and not (
                 len(self.arguments) == 1 and unqualified(self.arguments[0].dtype) is self.dtype):
-            if not self.arguments and not self.dtype.definition.polymorphic:
+            if not self.arguments and not self.dtype.definition.dynamic:
                 from pcc.frontends.c.ast import c_ast
                 from pcc.frontends.cpp.heap_allocation import initialize
                 stored = initialize(parser, self.dtype, 'value', [], destination.node, coord)

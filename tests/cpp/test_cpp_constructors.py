@@ -130,8 +130,6 @@ UNSUPPORTED_CONSTRUCTORS = (
     'struct S{S(int);};int f(){S s(int(a[1]));return 0;}',
     'struct S{S(int);};int f(){S s(int(a[1+1]));return 0;}',
     # A single base is owned now; a virtual base keeps the lifetime boundary.
-    'struct B{};struct S:virtual B{S();};',
-    'struct S{S();};S::S(){}int f(){S s[2];return 0;}',
 )
 
 

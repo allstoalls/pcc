@@ -1741,6 +1741,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dynamic_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[casts-and-type-names]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dynamic_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[handlers-find-bases-at-any-address]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_empty_class_values.py::test_objects_link_with_the_reference_compiler_in_both_directions",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": ["clang++"]}
@@ -5207,6 +5221,48 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_mixed_static_overloads.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-member-function-context]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[construction-tables-delegation-and-copies]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[interfaces-mixins-and-repeated-bases]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[layout-of-the-reference-compiler]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[second-base-has-its-own-table]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[thunks-pass-arguments-and-results]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_multiple_inheritance.py::test_programs_run_natively_with_owned_compile_assemble_and_link[virtual-base-is-shared]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

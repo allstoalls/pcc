@@ -68,7 +68,7 @@ def convert(parser, dtype, expression, coord):
         if contains_array(target) or contains_array(source):
             raise CppDiagnostic('cpp.unsupported.syntax',
                                 'reinterpret_cast of pointer-to-array representations is not implemented', coord)
-        return convert_representation(parser, target, expression, coord)
+        return convert_representation(parser, target, expression, coord, reinterpret=True)
     if not pointer_type(target) or not pointer_type(source):
         raise CppDiagnostic('cpp.invalid-reinterpret-cast',
                             'reinterpret_cast converts only between pointers and integers of their size', coord)

@@ -1,4 +1,4 @@
-"""Constructors that a using-declaration takes from the direct base.
+"""Constructors that a using-declaration takes from a direct base.
 
 N4659 [namespace.udecl]/3,15, [class.inhctor.init], [over.match.funcs]/8. Each
 constructor of the base becomes a candidate for the construction of the derived
@@ -18,18 +18,18 @@ from pcc.frontends.cpp.types import ReferenceType, unqualified
 
 
 class Passed:
-    """The mem-initializer of the base: the constructor and the C arguments."""
+    """The mem-initializer of that base: the constructor and the C arguments."""
 
     def __init__(self, constructor, arguments):
         self.constructor, self.arguments = constructor, arguments
         self.expressions = ()
 
-    def call(self, parser, address, coord):
+    def call(self, parser, address, coord, tables):
         from pcc.frontends.cpp.class_template_members import request_body
         from pcc.frontends.cpp.default_constructors import request_definition
         request_body(parser, self.constructor, coord)
         node = c_ast.FuncCall(c_ast.ID(self.constructor.c_name, coord),
-                              c_ast.ExprList([address, *self.arguments], coord), coord)
+                              c_ast.ExprList([address, *tables, *self.arguments], coord), coord)
         request_definition(parser, self.constructor)
         return node
 
@@ -45,7 +45,8 @@ def declare(parser, definition):
     from pcc.frontends.cpp.default_constructors import defer_definition
     if definition.inherits_constructors is None:
         return []
-    owner, base, coord = definition.dtype, unqualified(definition.base.dtype), definition.inherits_constructors
+    specifier, coord = definition.inherits_constructors
+    owner, base = definition.dtype, unqualified(specifier.dtype)
     declarations = []
     declared = [constructor.parameters for constructor in definition.constructors.overloads]
     for original in base.definition.constructors.overloads:
@@ -78,6 +79,9 @@ def initializers(pending):
     original = getattr(pending.symbol, "constructor_inherited", None)
     if original is None:
         return {}
-    parameters = pending.declaration.type.args.params[1:]
-    return {pending.symbol.class_owner.definition.base: Passed(
+    from pcc.frontends.cpp.virtual_tables import hidden_parameters
+    owner = pending.symbol.class_owner
+    parameters = pending.declaration.type.args.params[1 + len(hidden_parameters(owner, pending.coord)):]
+    specifier, _coord = owner.definition.inherits_constructors
+    return {unqualified(specifier.dtype) if specifier.virtual else specifier: Passed(
         original, [c_ast.ID(parameter.name, pending.coord) for parameter in parameters])}

@@ -460,7 +460,7 @@ For [member arrow](../tests/cpp/test_cpp_retained_class_templates.py),
 the receiver is evaluated once. Each selected non-static member supplies
 the next receiver until a pointer is reached. A repeated receiver type
 and value category diagnoses a cycle. Operator lookup follows the same
-single-base chain as ordinary members and respects hiding and access.
+rules as ordinary members and respects hiding and access.
 Overloaded `&&`, `||`, `,` and unary `&` remain outside this subset.
 
 ### Deleted functions, calls and allocation
@@ -769,11 +769,26 @@ Assignment evaluates its operands and copies nothing. Functions return an empty 
 copied from one. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
 
-A class template may derive from a template-id of its own parameters when its
-body is empty and each base is empty (`inheritance.py`). `std::is_base_of` is
-written that way over `__is_base_of(Base, Derived)`.
+A class can have several base classes and virtual ones (`base_graph.py`,
+`inheritance.py`). Their layout is that of the Itanium C++ ABI (`base_layout.py`),
+except that a virtual base without data has a table pointer of its own. A
+conversion adds the offset of the base and keeps a null pointer null; the place
+of a virtual base comes from the table of the object. Each base with virtual
+functions at another address has its own table, whose entries adjust the object
+address (`virtual_tables.py`). While a base is constructed or destroyed, the object
+has the tables of that base. Only the constructor of the complete object constructs
+the virtual bases. Two subobjects of one empty class that would share an address,
+covariant results that refer to a base at another address and base pack expansions
+are diagnosed ([tests](../tests/cpp/test_cpp_multiple_inheritance.py)).
 
-`static_cast` converts pointers and lvalues along a chain of base classes in
+`dynamic_cast` and `typeid` use the type records that handlers use
+(`type_information.py`). `std::type_info` has no virtual destructor, and both are
+diagnosed on Windows ([tests](../tests/cpp/test_cpp_dynamic_types.py)).
+
+`object.C::member` and `object.C<T>::member` name data members, functions and templates
+of the class or of a base (`qualified_member_calls.py`).
+
+`static_cast` converts pointers and lvalues between a class and its bases in
 both directions, `void *` to an object pointer, and a class value to `void`
 (`static_casts.py`). `static_cast<T &&>` of an lvalue is an xvalue. References
 and parameters bind to its object, and `decltype` gives `T &&`
@@ -1162,7 +1177,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, template-template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
-| Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects, inline ODR, inheritance, virtual dispatch and RTTI |
+| Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
 | Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow, generic lambdas, structured bindings and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
@@ -1249,8 +1264,7 @@ with and without an intermediate relocatable link.
 
 The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
 ordinary construction, copying, assignment and virtual messages for
-`bad_cast` and `bad_typeid`. A reference or pointer may name `type_info`.
-Its layout and runtime type identification remain open.
+`bad_cast` and `bad_typeid`, and `type_info`, which refers to the record of a type.
 
 The [allocation exception tests](../tests/cpp/test_cpp_stdexcept.py) exercise
 `std::bad_alloc` and its derived class `std::bad_array_new_length` from
@@ -1704,7 +1718,7 @@ An exception after successful base construction destroys the base.
 
 ### Implicit and defaulted virtual destructors
 
-For an ordinary class with a single polymorphic base, an inherited virtual
+For a class with a polymorphic base, an inherited virtual
 destructor introduces a public implicit final overrider when the class
 declares none (N4659 [class.dtor], [class.virtual]). An explicitly defaulted
 virtual destructor retains its declared access. Both forms occupy the
@@ -1714,9 +1728,7 @@ overriders, exception specifications and subobject access before requesting
 the deferred body. It destroys members in reverse order, then the base.
 
 The [inheritance tests](../tests/cpp/test_cpp_polymorphic_inheritance.py)
-check table contents and compare cleanup order with C++17. Polymorphic
-delete and implicit virtual destruction of class template
-specializations remain separate capabilities.
+check table contents and compare cleanup order with C++17.
 
 ### User-provided constructor exception specifications
 

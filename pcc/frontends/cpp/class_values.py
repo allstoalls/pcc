@@ -34,7 +34,7 @@ def trivially_copied(dtype):
     if not isinstance(owner, ClassType) or not owner.complete:
         return False
     definition = owner.definition
-    if (not definition.members or definition.base is not None or definition.polymorphic
+    if (not definition.members or definition.bases or definition.dynamic
             or definition.destructor is not None
             or getattr(owner, "template_origin", None) is not None
             and getattr(owner, "instantiation", None) is None):

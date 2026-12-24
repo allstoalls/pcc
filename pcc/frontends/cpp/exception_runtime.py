@@ -91,11 +91,19 @@ static unsigned long entry_point(unsigned long address) {
 """
 
 RECORDS = """
+struct __pcc_cxx_base;
 struct __pcc_cxx_type {
     const char *name;  // A name that starts with '*' belongs to one unit.
     int kind;          // 0 other, 1 class, 2 pointer, 3 void, 4 std::nullptr_t, 5 function.
     int qualifiers;    // Of the type that a pointer points to: 1 const, 2 volatile.
-    const struct __pcc_cxx_type *base;  // The public base, or the type that a pointer points to.
+    const struct __pcc_cxx_type *pointee;
+    const struct __pcc_cxx_base *bases;  // The direct bases of a class; the last one has no type.
+};
+struct __pcc_cxx_base {
+    const struct __pcc_cxx_type *type;
+    long place;        // The offset, or the number of the word before the table that has the offset.
+    int shared;        // Whether the base is a virtual one.
+    int open;          // Whether it is public.
 };
 """
 
@@ -105,6 +113,8 @@ struct exception {
     long handlers;
     const struct __pcc_cxx_type *type;
     void (*destroy)(void *);
+    void *adjusted;    // A pointer to a base class subobject for a handler.
+    void *unused;
 };
 struct reserved { long used; long align; struct exception header; char object[128]; };
 static struct reserved reserve[8];
@@ -189,41 +199,127 @@ static int same(const struct __pcc_cxx_type *a, const struct __pcc_cxx_type *b) 
     return a == b || a->name[0] != '*' && b->name[0] != '*' && strcmp(a->name, b->name) == 0;
 }
 
-static int derived(const struct __pcc_cxx_type *type, const struct __pcc_cxx_type *base) {
-    for (; type; type = type->kind == 1 ? type->base : 0)
-        if (same(type, base)) return 1;
-    return 0;
+/* The subobjects of one type in an object, the object itself included. */
+struct search {
+    const struct __pcc_cxx_type *type;
+    const char *only;  // If not null, only the one at this address counts.
+    char *found;       // The first one.
+    int many;          // Whether there is another one.
+    int open;          // Whether some way to the first one has only public bases.
+};
+
+static void add(struct search *s, char *object, int open) {
+    if (!s->found) {
+        s->found = object;
+        s->open = open;
+    } else if (s->found == object)
+        s->open |= open;
+    else
+        s->many = 1;
+}
+
+/* The place of a base in an object. Without an object a virtual base only needs an address of its own. */
+static char *place(const struct __pcc_cxx_base *base, char *object, int none) {
+    if (!base->shared) return object + base->place;
+    return none ? (char *)base->type : object + (*(long **)object)[-3 - base->place];
+}
+
+static void visit(const struct __pcc_cxx_type *type, char *object, int none, int open, struct search *s) {
+    const struct __pcc_cxx_base *base;
+    if (same(type, s->type)) {
+        if (!s->only || s->only == object) add(s, object, open);
+    } else if (type->kind == 1)
+        for (base = type->bases; base && base->type; ++base)
+            visit(base->type, place(base, object, none), none, open & base->open, s);
+}
+
+/* The objects of the type s->type that contain `part`, a subobject of the type `held`. */
+static void enclosing(const struct __pcc_cxx_type *type, char *object, const char *part,
+                      const struct __pcc_cxx_type *held, struct search *s) {
+    const struct __pcc_cxx_base *base;
+    if (same(type, s->type)) {
+        struct search inner = {held, part, 0, 0, 0};
+        visit(type, object, 0, 1, &inner);
+        if (inner.found) add(s, object, inner.open);
+    } else
+        for (base = type->bases; base && base->type; ++base)
+            enclosing(base->type, place(base, object, 0), part, held, s);
+}
+
+/* [except.handle]/3: the unambiguous public base class subobject, or null. */
+static void *base_of(const struct __pcc_cxx_type *type, char *object, int none, const struct __pcc_cxx_type *base) {
+    struct search s = {base, 0, 0, 0, 0};
+    visit(type, object, none, 1, &s);
+    return s.found && !s.many && s.open ? s.found : 0;
 }
 
 /* [except.handle]/3 for pointers: [conv.qual], then [conv.ptr] at the first level. */
-static int converts(const struct __pcc_cxx_type *from, const struct __pcc_cxx_type *to) {
+static int converts(const struct __pcc_cxx_type *from, const struct __pcc_cxx_type *to, void **pointer) {
     int outer_const = 1;
     for (int level = 0;; ++level) {
         if (from->qualifiers & ~to->qualifiers) return 0;
         if (from->qualifiers != to->qualifiers && !outer_const) return 0;
         outer_const &= to->qualifiers & 1;
-        from = from->base;
-        to = to->base;
-        if (level == 0 && (to->kind == 3 && from->kind != 5 || derived(from, to))) return 1;
+        from = from->pointee;
+        to = to->pointee;
         if (same(from, to)) return 1;
+        if (level == 0 && to->kind == 3 && from->kind != 5) return 1;
+        if (level == 0 && from->kind == 1 && to->kind == 1) {
+            // Any address that is not null stands for the object of a null pointer.
+            void *base = base_of(from, *pointer ? *pointer : (void *)from, !*pointer, to);
+            if (*pointer) *pointer = base;
+            return base != 0;
+        }
         if (from->kind != 2 || to->kind != 2) return 0;
     }
 }
 
-/* The object for a handler of this type, or null. A base subobject is at offset 0. */
+/* The object for a handler of this type, or null. */
 void *__pcc_cxx_match(void *exception, const struct __pcc_cxx_type *type) {
     struct exception *e = exception;
-    if (derived(e->type, type)
-        || type->kind == 2 && (e->type->kind == 4 || e->type->kind == 2 && converts(e->type, type)))
-        return e + 1;
-    return 0;
+    void *pointer;
+    if (same(e->type, type)) return e + 1;
+    if (e->type->kind == 1 && type->kind == 1) return base_of(e->type, (char *)(e + 1), 0, type);
+    if (type->kind != 2) return 0;
+    if (e->type->kind == 4) return e + 1;
+    if (e->type->kind != 2) return 0;
+    pointer = *(void **)(e + 1);
+    if (!converts(e->type, type, &pointer)) return 0;
+    if (pointer == *(void **)(e + 1)) return e + 1;
+    e->adjusted = pointer;
+    return &e->adjusted;
+}
+
+/* [expr.dynamic.cast]/8. The words before the table of an object are its type and the offset to the whole object,
+   which is the result if no type is wanted. */
+void *__pcc_cxx_dynamic_cast(const void *object, const void *held, const void *wanted) {
+    if (!object) return 0;
+    const struct __pcc_cxx_type *type = (*(const struct __pcc_cxx_type ***)object)[-1], *from = held, *to = wanted;
+    char *whole = (char *)object + (*(long **)object)[-2];
+    if (!to) return whole;
+    struct search down = {to, 0, 0, 0, 0}, self = {from, object, 0, 0, 0};
+    enclosing(type, whole, object, from, &down);
+    if (down.found && !down.many && down.open) return down.found;
+    visit(type, whole, 0, 1, &self);
+    return self.open ? base_of(type, whole, 0, to) : 0;
 }
 """
 
 _FAILURE = """
 #include <new>
+#include <typeinfo>
 void __pcc_cxx_allocation_failed_throw() { throw std::bad_alloc(); }
 extern "C" void __pcc_cxx_allocation_failed() { __pcc_cxx_allocation_failed_throw(); }
+extern "C" void *__pcc_cxx_dynamic_cast(const void *, const void *, const void *);
+extern "C" void *__pcc_cxx_dynamic_cast_reference(const void *object, const void *from, const void *to) {
+    void *found = __pcc_cxx_dynamic_cast(object, from, to);
+    if (!found) throw std::bad_cast();
+    return found;
+}
+extern "C" const void *__pcc_cxx_typeid(const void *object) {
+    if (!object) throw std::bad_typeid();
+    return (*static_cast<const void *const *const *>(object))[-1];
+}
 """
 
 

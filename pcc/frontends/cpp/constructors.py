@@ -58,7 +58,8 @@ def _declaration(parser, symbol, params, parameter_symbols, defining):
     from pcc.frontends.cpp.empty_values import split_parameters
     arguments, symbol.parameter_objects = split_parameters(
         parser, arguments, parameter_symbols, [dtype for _, dtype in params])
-    arguments.insert(0, parser._decl(this.c_name, this.dtype, coord))
+    from pcc.frontends.cpp.virtual_tables import hidden_parameters
+    arguments[:0] = [parser._decl(this.c_name, this.dtype, coord), *hidden_parameters(symbol.class_owner, coord)]
     declaration = parser._decl(symbol.c_name, "void", coord)
     declaration.type = c_ast.FuncDecl(c_ast.ParamList(arguments, coord), declaration.type, coord)
     if symbol.internal_linkage:
@@ -236,18 +237,21 @@ def lower_member_initializers(parser, definition, this, initializers):
     from pcc.frontends.cpp.mem_initializers import ArrayList, delegated
     if definition.dtype in initializers:
         return delegated(parser, definition.dtype, this, initializers[definition.dtype])
-    stores = []
-    base = getattr(definition, "base", None)
-    if base is not None:
-        # [class.base.init]/13: the direct base is initialized before members.
-        from pcc.frontends.cpp.inheritance import base_slot
-        stores.extend(lower_base_initializer(parser, definition, this, initializers.get(base)))
-        stores.extend(subobject_region(parser, base_slot(definition), this))
-    if definition.polymorphic:
-        # [class.cdtor]/4: after the base subobject, before any member, the
-        # class's own table (the base constructor stored the base's).
-        from pcc.frontends.cpp.virtual_functions import vptr_store
-        stores.append(vptr_store(definition, this, this.coord))
+    from pcc.frontends.cpp.inheritance import base_slots
+    from pcc.frontends.cpp.virtual_tables import if_complete, stores as table_stores
+    stores, slots = [], base_slots(definition)
+    if any([slot.virtual for slot in slots]):
+        # [class.cdtor]/2: the initializer of a base can use a virtual base of the object.
+        stores.extend(table_stores(parser, definition, this, this.coord))
+    for slot in slots:
+        # [class.base.init]/13: the bases are initialized before the members, first the virtual ones.
+        initialized = lower_base_initializer(parser, definition, this, slot, initializers.get(slot.key))
+        stores.extend([if_complete(initialized, slot.coord)] if slot.virtual and initialized else initialized)
+        stores.extend(subobject_region(parser, slot, this))
+    if definition.dynamic:
+        # [class.cdtor]/4: after the base subobjects, before any member, the
+        # tables of this class (the base constructors stored theirs).
+        stores.extend(table_stores(parser, definition, this, this.coord))
     from pcc.frontends.cpp.anonymous_unions import field as member_field, initialized_member
     from pcc.frontends.cpp.class_arrays import constructed as constructed_array, member as array_member
     from pcc.frontends.cpp.class_temporaries import end_statement
@@ -315,14 +319,13 @@ def lower_member_initializers(parser, definition, this, initializers):
     return stores
 
 
-def lower_base_initializer(parser, definition, this, initializer):
+def lower_base_initializer(parser, definition, this, slot, initializer):
     """Construct the base subobject at its address; never copy or zero it."""
-    from pcc.frontends.cpp.inheritance import base_slot
     from pcc.frontends.cpp.inherited_constructors import Passed
-    slot = base_slot(definition)
     base = slot.dtype
     if isinstance(initializer, Passed):
-        return [initializer.call(parser, slot.subobject_address(this, slot.coord), slot.coord)]
+        return [initializer.call(parser, slot.subobject_address(this, slot.coord), slot.coord,
+                                 slot.arguments(slot.coord))]
     copied = initializer is not None and len(initializer.expressions) == 1 and (
         unqualified(initializer.expressions[0].dtype) is base)
     if not base.definition.constructors.overloads and not copied:
@@ -349,7 +352,8 @@ def lower_base_initializer(parser, definition, this, initializer):
     call = constructor_call(parser, base, arguments, slot.subobject_address(this, slot.coord), slot.coord,
                             direct_list=initializer is not None and initializer.direct_list,
                             initialization_kind="value" if initializer is not None and not arguments else "default",
-                            object_type=base, access_object=definition.dtype, temporaries=True)
+                            object_type=base, access_object=definition.dtype, temporaries=True,
+                            tables=slot.arguments(slot.coord))
     return [end_statement(parser, call, slot.coord)]
 
 
@@ -365,7 +369,8 @@ def literal_type(dtype):
         return False
     return ((definition.standard_aggregate or any(constructor.constexpr and not is_copy_constructor(constructor, dtype)
                                                   for constructor in definition.constructors.overloads))
-            and (definition.base is None or literal_type(definition.base.dtype))
+            and not any([specifier.virtual for specifier in definition.bases])
+            and all(literal_type(specifier.dtype) for specifier in definition.bases)
             and all(literal_type(member.dtype) for member in definition.members))
 
 
@@ -384,7 +389,7 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
     passed = passed_parameters(parser, symbol.parameters, symbol.coord)
     members = [initialized_member(member, initializers) for member in definition.members]
     message = "constexpr constructor requires complete integral initialization and an empty body"
-    if (getattr(definition, "base", None) is not None or definition.polymorphic
+    if (definition.bases or definition.dynamic
             or definition.destructor is not None or definition.dtype.is_union or definition.dtype in initializers
             or body.block_items or len(stores) != len(definition.members)
             or any(not literal_type(symbol.parameters[index]) for index in passed)
@@ -624,7 +629,7 @@ def parse_constructor_argument(parser):
 def constructor_call(parser, dtype, arguments, address, coord, *,
                      direct_list=False, copy_initialization=False,
                      initialization_kind="default", object_type=None, access_object=None,
-                     temporaries=False, prvalue=False):
+                     temporaries=False, prvalue=False, tables=None):
     """Select the existing C1 at an already-evaluated complete-object address.
 
     With `temporaries` the call is a whole full-expression, so that a
@@ -715,7 +720,10 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
     from pcc.frontends.cpp.default_constructors import value_initialization_prefix
     zeroing, address = value_initialization_prefix(parser, selected, address, coord, initialization_kind)
     preparation.extend(zeroing)
-    call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList([address] + converted, coord), coord)
+    if tables is None:
+        from pcc.frontends.cpp.virtual_tables import complete_arguments
+        tables = complete_arguments(dtype, coord)
+    call = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList([address, *tables, *converted], coord), coord)
     invocation = (c_ast.StmtExpr(c_ast.Compound(preparation + [call], coord), coord)
                   if preparation else call)
     from pcc.frontends.cpp.default_constructors import request_definition

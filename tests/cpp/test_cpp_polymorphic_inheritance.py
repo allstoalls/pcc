@@ -118,10 +118,6 @@ INVALID = {
     "object-of-abstract-derived":
         ("struct B{virtual int f()=0;};struct D:B{D(){}};int g(){D d;return 0;}", "cpp.abstract-class"),
 }
-GAPS = {
-    "nonempty-non-dynamic-base":
-        ("struct B{int x;};struct D:B{D(){} virtual int f(){return 1;}};", "cpp.unsupported.base-classes"),
-}
 
 
 def lower(source):
@@ -143,7 +139,8 @@ TABLES = ("struct B{B(){} virtual int f(){return 1;} virtual int g(){return 2;} 
 def table_object(ir, tag):
     line, = [line for line in ir.splitlines() if line.startswith("@") and "vtable_object" in line
              and line.split(" =")[0].endswith("_" + tag)]
-    entries = re.findall(r"ptr (@\w+|null)", line.split(" global ", 1)[1])
+    # The first pointer is the type of the object, before the entries.
+    entries = re.findall(r"ptr (@\w+|null)", line.split(" global ", 1)[1])[1:]
     return ["deleting " + tag if entry.endswith("deleting___pcc_cpp_class_" + tag) else entry for entry in entries]
 
 
@@ -172,12 +169,12 @@ def test_derived_table_extends_the_primary_base_table_in_place():
 
 def test_construction_and_destruction_store_the_class_table():
     ir = lower(TABLES + "void use(){D d;}")
-    base_table = "@__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1B"
-    derived_table = "@__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1D"
+    base_table = "ptr @__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1B"
+    derived_table = "ptr @__pcc_internal_original_cpp___pcc_cpp_vtable_object___pcc_cpp_class_1D"
     constructor = function_body(ir, "_ZN1DC1Ev")
-    assert constructor.index("@_ZN1BC1Ev") < constructor.index("store ptr " + derived_table)
-    assert "store ptr " + base_table in function_body(ir, "_ZN1BD1Ev")
-    assert "store ptr " + derived_table in function_body(ir, "_ZN1DD1Ev")
+    assert constructor.index("@_ZN1BC1Ev") < constructor.index(derived_table)
+    assert base_table in function_body(ir, "_ZN1BD1Ev")
+    assert derived_table in function_body(ir, "_ZN1DD1Ev")
 
 
 def test_unqualified_calls_and_explicit_destruction_load_the_final_overrider():
@@ -192,14 +189,6 @@ def test_unqualified_calls_and_explicit_destruction_load_the_final_overrider():
 @pytest.mark.parametrize("name", INVALID)
 def test_invalid_overriding_originals_are_ordinary_errors(name):
     source, code = INVALID[name]
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(source)
-    assert caught.value.code == code
-
-
-@pytest.mark.parametrize("name", GAPS)
-def test_unmodeled_polymorphic_shapes_keep_an_explicit_capability_code(name):
-    source, code = GAPS[name]
     with pytest.raises(CppDiagnostic) as caught:
         lower(source)
     assert caught.value.code == code
@@ -234,9 +223,9 @@ def test_polymorphic_originals_execute_against_explicit_cpp17_reference(name, tm
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS])
+@pytest.mark.parametrize("name", INVALID)
 def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = INVALID[name][0] if name in INVALID else GAPS[name][0]
+    source = INVALID[name][0]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],

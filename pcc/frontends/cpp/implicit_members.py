@@ -32,11 +32,12 @@ _DELETING = (
 )
 
 
-def _parts(definition):
-    """The base and the members, in the order of initialization."""
-    from pcc.frontends.cpp.inheritance import base_slot
-    slot = base_slot(definition)
-    return ([] if slot is None else [slot]) + list(definition.members)
+def _parts(definition, assignment=False):
+    """The bases and the members, in the order of initialization. An assignment leaves indirect bases out."""
+    from pcc.frontends.cpp.inheritance import base_slots
+    direct = [specifier.dtype for specifier in definition.bases]
+    return [slot for slot in base_slots(definition)
+            if not assignment or any([slot.dtype is base for base in direct])] + list(definition.members)
 
 
 def _declared(definition):
@@ -70,12 +71,12 @@ def copies_memory(definition, assignment):
 
 
 def _copies_memory(definition, assignment):
-    if definition.polymorphic:
+    if definition.dynamic:
         return False
     if (definition.scope.names.get("operator=") is not None if assignment
             else any(name.endswith("constructor") for name in _declared(definition) - set(definition.defaulted_copies))):
         return False
-    for part in _parts(definition):
+    for part in _parts(definition, assignment):
         owner = element_class(part.dtype)
         if owner is not None and not copies_memory(owner.definition, assignment):
             return False
@@ -190,7 +191,7 @@ def _plan(parser, definition, move, const, assignment):
     selected = []
     if not assignment:
         require_implicit_usable(definition, definition.dtype.coord)
-    for part in _parts(definition):
+    for part in _parts(definition, assignment):
         owner = element_class(part.dtype)
         if assignment and _const_part(part.dtype):
             raise CppDiagnostic("cpp.const-assignment", "a const or reference member cannot be assigned", definition.dtype.coord)
@@ -336,7 +337,7 @@ class CopyMember(DeferredMember):
                 initializers[part] = CopiedStorage(source.node, isinstance(self.other.dtype.referent, ConstType)
                                                    and not getattr(part, "mutable", False), self.move)
             elif is_class_type(part.dtype):
-                key = self.definition.base if isinstance(part, BaseSlot) else part
+                key = part.key if isinstance(part, BaseSlot) else part
                 initializers[key] = MemberArguments([source])
             else:
                 initializers[part] = source
@@ -345,15 +346,17 @@ class CopyMember(DeferredMember):
     def _assign(self, parser):
         from pcc.frontends.cpp.anonymous_unions import field
         from pcc.frontends.cpp.base_layout import overlaps, store
-        from pcc.frontends.cpp.inheritance import BaseSlot
+        from pcc.frontends.cpp.inheritance import BaseSlot, base_subobject
         from pcc.frontends.cpp.parser import Expression
         coord, statements = self.coord, []
-        for part in _parts(self.definition):
+        for part in _parts(self.definition, True):
             source = self._source(parser, part)
             if isinstance(part, BaseSlot):
                 if part.empty and assignment_candidates(parser, part.dtype) is None:
                     continue  # It can share its byte with a member.
-                target = c_ast.UnaryOp("*", part.subobject_address(self.this, coord), coord)
+                assigned = c_ast.UnaryOp("*", c_ast.ID(self.this.c_name, coord), coord)
+                target = base_subobject(parser, Expression(assigned, self.definition.dtype, True, discarded_known=True),
+                                        part.dtype, coord).node
             else:
                 target = field(c_ast.ID(self.this.c_name, coord), "->", part, coord)
             if array_type(part.dtype):
@@ -508,7 +511,7 @@ def declare(parser, definition):
     definable = not owner.internal_linkage or static_definitions(owner)
     declarations = []
     if definition.destructor is None:
-        virtual = definition.base is not None and definition.polymorphic and base_without_destructor(definition)
+        virtual = definition.dynamic and base_without_destructor(definition)
         if virtual or definable and any(requires_destruction(part.dtype) for part in _parts(definition)):
             declarations.append(declare_implicit_destructor(parser, definition, virtual=virtual))
     if definable and _needs_default_constructor(definition):
@@ -519,9 +522,9 @@ def declare(parser, definition):
 def _needs_default_constructor(definition):
     """Whether the implicit default constructor has a default member initializer or calls another constructor.
 
-    The one of a polymorphic class also stores the table pointer; virtual_functions declares it.
+    The one of a dynamic class also stores the table pointers; virtual_functions declares it.
     """
-    if (definition.constructors.overloads or definition.polymorphic or definition.dtype.is_union
+    if (definition.constructors.overloads or definition.dynamic or definition.dtype.is_union
             or names.COPY_CONSTRUCTOR in definition.defaulted_copies
             or names.MOVE_CONSTRUCTOR in definition.defaulted_copies):
         return False
@@ -547,7 +550,7 @@ def plan_default(parser, definition, symbol):
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     from pcc.frontends.cpp.inheritance import BaseSlot, require_member_access
     coord = definition.dtype.coord
-    symbol.constructor_trivial, symbol.nonthrowing = not definition.polymorphic, True
+    symbol.constructor_trivial, symbol.nonthrowing = not definition.dynamic, True
     symbol.constructor_deleted = definition.default_constructor_deleted
     try:
         if not symbol.constructor_deleted:

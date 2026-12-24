@@ -1324,11 +1324,12 @@ class CppParser:
         if (self.types.conversion_rank(expression.dtype, dtype, expression.null_pointer) is None
                 and not nullptr_bool and not enum_explicit):
             raise CppDiagnostic("cpp.invalid-conversion", "unsupported conversion", coord)
-        from pcc.frontends.cpp.inheritance import derived_to_base_pointer, require_accessible_base
+        from pcc.frontends.cpp.inheritance import derived_to_base_pointer, related_pointer, require_accessible_base
         if derived_to_base_pointer(expression.dtype, dtype):
-            # [conv.ptr]/3: the base must be accessible here; offset 0, a C cast.
+            # [conv.ptr]/3: the base must be accessible here.
             require_accessible_base(self.scope, unqualified(unqualified(expression.dtype).pointee),
                                     unqualified(dtype.pointee), coord)
+            return related_pointer(self, expression, unqualified(dtype), coord)
         if expression.dtype == dtype and not force:
             return expression.node
         typename = c_ast.Typename(None, [], self._scalar_type(None, dtype, coord), coord)
@@ -4595,6 +4596,12 @@ class CppParser:
         if token.value == "static_cast":
             from pcc.frontends.cpp.static_casts import parse
             return parse(self, token)
+        if token.value == "dynamic_cast":
+            from pcc.frontends.cpp.type_information import parse_dynamic_cast
+            return parse_dynamic_cast(self, token)
+        if token.value == "typeid":
+            from pcc.frontends.cpp.type_information import parse_typeid
+            return parse_typeid(self, token)
         if token.value == "reinterpret_cast":
             from pcc.frontends.cpp.reinterpret_casts import parse
             return parse(self, token)
@@ -4860,10 +4867,9 @@ class CppParser:
                 # implicit this in unevaluated contexts. Reuse the same cv and
                 # mutable-member checks; sizeof must not admit writes to const.
                 this = self._implicit_object(symbol.class_owner, token.coord)
-                from pcc.frontends.cpp.inheritance import find_member
                 if ((name.global_scope or len(name.parts) > 1)
-                        and find_member(unqualified(unqualified(this.dtype).pointee), token.value)[0] is not symbol):
-                    # A derived class can hide the member that `B::name` names.
+                        and unqualified(unqualified(this.dtype).pointee) is not symbol.class_owner):
+                    # A derived class can hide the member that `B::name` names, and another base can have the name.
                     from pcc.frontends.cpp.classes import named_data_member
                     result = named_data_member(self, symbol, symbol.class_owner, token.coord)
                 else:

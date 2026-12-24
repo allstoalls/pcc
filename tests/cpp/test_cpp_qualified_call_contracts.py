@@ -14,12 +14,10 @@ POSITIVE = (
     'struct B{static int f(int n){return n;}};struct D:B{};D*get();int g(){return get()->B::f(42);}',
 )
 NEGATIVE = (
-    ('struct B{int x;};struct D:B{};int g(D*d){return d->B::x;}', 'cpp.unsupported.base-classes'),
     ('struct B{int f(){return 1;}};struct D{};int g(D*p){return p->B::f();}', 'cpp.invalid-member-access'),
     ('class B{int f(){return 1;}};struct D:B{};int g(D*p){return p->B::f();}', 'cpp.member-access'),
     ('struct B{protected:int f(){return 1;}};struct D:B{};int g(D*p){return p->B::f();}', 'cpp.member-access'),
     ('struct B{int f(){return 1;}};class D:private B{};int g(D*p){return p->B::f();}', 'cpp.inaccessible-base'),
-    ('struct B{int f();};int g(B*p){return p->B::f();}', 'cpp.unsupported.base-classes'),
 )
 
 

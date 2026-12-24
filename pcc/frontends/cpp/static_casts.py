@@ -133,9 +133,9 @@ def _convert_reference(parser, dtype, expression, coord):
                             'static_cast of this expression to a reference requires a temporary object', coord)
     target = ReferenceType(referent)
     if _to_derived(parser, PointerType(source.dtype), PointerType(referent), coord):
-        address = parser._unary_expression('&', source, coord).node
-        typename = c_ast.Typename(None, [], parser._scalar_type(None, PointerType(referent), coord), coord)
-        node = c_ast.UnaryOp('*', c_ast.Cast(typename, address, coord), coord)
+        from pcc.frontends.cpp.inheritance import derived_pointer
+        address = parser._unary_expression('&', source, coord)
+        node = c_ast.UnaryOp('*', derived_pointer(parser, address, PointerType(referent), coord, nullable=False), coord)
     elif direct_binding(source, target):
         node = (source.node if unqualified(source.dtype) == unqualified(referent)
                 else c_ast.UnaryOp('*', bind(parser, source, target, coord, allow_class=True), coord))
