@@ -44,6 +44,7 @@ from pcc.unsafe import (
     unsigned_div_i64,
     unsigned_greater_i64,
     unsigned_rem_i64,
+    volatile_store_i64,
     wrapping_mul_i64,
 )
 
@@ -1676,8 +1677,9 @@ def _td_scale(a, exponent: i64, subnormal_errno: bool, negative: i64) -> float:
     result: float = pcc_copysign(_scale_binary64(grid - sign, -1022, False), sign)
     if (load_f64(shifted, 0) - grid) + load_f64(shifted, 8) + load_f64(shifted, 16) != 0.0:
         # The scaling back is exact, so the inexact subnormal needs its
-        # underflow raised.
-        _math_underflow_value(negative)
+        # underflow raised. Make the arithmetic result observable: otherwise
+        # ordinary dead-code elimination can discard the floating exception.
+        volatile_store_i64(stack_alloc(8), 0, f64_bits(_math_underflow_value(negative)))
     if result == 0.0 or (subnormal_errno and _absolute(result) < 2.2250738585072014e-308):
         pcc_errno_set(34)
     return result
