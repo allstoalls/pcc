@@ -5,6 +5,8 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
+from pcc.frontends.python.private_names import source_name
 from pcc.frontends.python.py_ast import Attr, Call, Expr, FuncDef, Name
 
 
@@ -59,10 +61,10 @@ class NativeAsyncioLoweringMixin:
         display_name: str,
         adapter: ir.Function,
         args_tuple: ir.Value,
-        captures_tuple: Optional[ir.Value] = None,
+        code: ir.Value,
     ) -> ir.Value:
-        if captures_tuple is None:
-            captures_tuple = self._emit_empty_tuple("coroutine.captures")
+        """A coroutine that runs ``adapter``; ``code`` describes its function."""
+        captures_tuple = self._emit_empty_tuple("coroutine.captures")
         runner = self.builder.bitcast(
             adapter,
             _CSTR,
@@ -70,7 +72,7 @@ class NativeAsyncioLoweringMixin:
         )
         coro = self.builder.call(
             self.runtime["py_coroutine_new_resumable"],
-            [self._attr_name_ptr(display_name), runner, captures_tuple, args_tuple],
+            [code, runner, captures_tuple, args_tuple],
             name=self._fresh(f"{display_name}.coroutine"),
         )
         self._gc_release(captures_tuple)
@@ -100,7 +102,9 @@ class NativeAsyncioLoweringMixin:
             ast_func_def.return_ty,
         )
         args_tuple = self._emit_call_args_tuple(resolved_args)
-        return self._emit_coroutine_from_adapter(name, adapter, args_tuple)
+        qualname = self._hoisted_qualnames.get(ast_func_def.name) or source_name(ast_func_def)
+        code = code_descriptor_pointer(self, ast_func_def, qualname, function_captures(self, ast_func_def))
+        return self._emit_coroutine_from_adapter(name, adapter, args_tuple, code)
 
     def _emit_await_expr(self, expr: Call) -> ir.Value:
         if len(expr.args) != 1 or expr.kwargs:

@@ -29,6 +29,7 @@ from pcc.frontends.python.py_ast import (
     TupleType,
     Type,
 )
+from pcc.frontends.python.codegen.code_descriptors import lambda_captures
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_body_scope import (
@@ -817,10 +818,11 @@ class LambdaHelperLoweringMixin:
             span=expr.span, name="<lambda>", args=formals,
             return_ty=DynType(name="dyn"), body=(),
         )
+        captured = lambda_captures(expr.body, free_var_names)
         if not self._strict_stub_function_with_cpy_fallback(adapter, "<lambda>"):
             # sys._getframe and warnings see the lambda's own frame.
             self.current_func_def = fd
-            self._instrument_python_activation(adapter, qualname)
+            self._instrument_python_activation(adapter, qualname, captured=captured)
 
         self.builder = saved_builder
         self.env = saved_env
@@ -851,7 +853,7 @@ class LambdaHelperLoweringMixin:
         )
         display_name = self._pooled_cstr_ptr("<lambda>", ".pyfunc.name")
         fn_obj = self._emit_rooted_native_callable(
-            adapter, formals, capture_exprs, display_name, qualname, fd, "lambda.native",
+            adapter, formals, capture_exprs, display_name, qualname, captured, fd, "lambda.native",
             nested_scope=True,
             bridge_capture=self._bridge_lambda_capture if legacy_adapter else None,
         )

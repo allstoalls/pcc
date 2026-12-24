@@ -66,8 +66,20 @@ class async_generator:
         self._hooked = False
         self._finalizer = None
         self.ag_running = False
+        self.ag_code = function.__code__
         self.__name__ = name
-        self.__qualname__ = name
+        self.__qualname__ = function.__qualname__
+
+    @property
+    def ag_frame(self):
+        if self._finished or self._closed:
+            return None
+        if self._body is not None:
+            return self._body.cr_frame
+        body = self._function(*self._arguments)
+        frame = body.cr_frame
+        body.close()
+        return frame
 
     @property
     def ag_suspended(self):

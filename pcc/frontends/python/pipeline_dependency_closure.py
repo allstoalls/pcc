@@ -2595,6 +2595,9 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 _UNLINKED_PROVIDER_EDGES = {
     # It has no async generator, only a coroutine and, elsewhere, loops.
     "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
+    "_typing": ("_pcc_eval", "annotationlib", "builtins"),  # ForwardRef.evaluate
+    "_typing_forms": ("_pcc_eval", "annotationlib", "builtins"),
+    "annotationlib": ("_pcc_eval", "annotationlib", "builtins"),  # a text evaluated
     "base64": ("getopt", "io", "sys"),  # its command line
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
@@ -2617,7 +2620,15 @@ _UNLINKED_PROVIDER_EDGES = {
 # imported): these edges of the table above come back when it does. A name
 # with a dot must be read from the module or imported from it; another counts
 # wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
-_NAMED_PROVIDER_EDGES = (
+_NAMED_PROVIDER_EDGES = tuple([
+    (provider, name, target)
+    for provider, name in (
+        ("annotationlib", "evaluate"), ("annotationlib", "call_evaluate_function"),
+        ("annotationlib", "FORWARDREF"), ("annotationlib", "eval_str"), ("inspect", "eval_str"),
+        ("typing", "evaluate"), ("typing", "evaluate_forward_ref"), ("typing", "get_type_hints"),
+    )
+    for target in ("annotationlib", "_pcc_eval", "builtins")
+]) + (
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
     ("datetime", "strptime", "_strptime"),

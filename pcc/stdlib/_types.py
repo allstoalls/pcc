@@ -1,8 +1,9 @@
 """The types that types.py names and CPython makes in C (_typesmodule.c).
 
-Most are the runtime's own classes. SimpleNamespace and cell are written here,
-as are the constructors of module and code objects. pcc has no object of the
-last classes of the file: their names only answer isinstance() and repr().
+Most are the runtime's own classes. SimpleNamespace is written here, as are
+the constructors of module, code, function and cell objects. pcc has no object
+of the last classes of the file: their names only answer isinstance() and
+repr().
 """
 from __future__ import annotations
 
@@ -18,6 +19,9 @@ _add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
 _builtin_type = extern("py_builtin_type_for_tag", (c_int64,), c_obj)
 _traceback_type = extern("py_traceback_object_type", (c_int64,), c_obj)
 _mappingproxy_type = extern("py_mappingproxy_type", (), c_obj)
+_cell_type = extern("py_cell_class", (), c_obj)
+_new_cell = extern("py_cell_new", (c_obj,), c_obj)
+_function_from_code = extern("py_func_from_code", (c_obj, c_obj, c_obj, c_obj), c_obj)
 _thread_ident = extern("py_threading_get_ident", (), c_int64)
 
 # py_builtin_type_for_tag names the function types by numbers below zero.
@@ -120,6 +124,8 @@ def _code_replace(self, /, **changes):
             setattr(code, field, changes[field])
         elif hasattr(self, field):
             setattr(code, field, getattr(self, field))
+    if "co_code" not in changes and hasattr(self, "_definition"):
+        code._definition = self._definition  # the compiled body (py_code_object)
     return code
 
 
@@ -129,6 +135,33 @@ _set_class_attribute(CodeType, "replace", _code_replace)
 _add_class_method(CodeType, "replace", _code_replace)
 _set_class_attribute(CodeType, "__replace__", _code_replace)
 _add_class_method(CodeType, "__replace__", _code_replace)
+
+# --- function -----------------------------------------------------------------
+
+
+def _function_new(cls, code, globals, name=None, argdefs=None, closure=None, kwdefaults=None):
+    """Create a function object. ``code`` must be the code of a compiled
+    function, whose names stay those of its own module."""
+    if not isinstance(code, CodeType):
+        raise TypeError("function() argument 'code' must be code, not " + type(code).__name__)
+    if not isinstance(globals, dict):
+        raise TypeError("function() argument 'globals' must be dict, not " + type(globals).__name__)
+    if name is not None and not isinstance(name, str):
+        raise TypeError("arg 3 (name) must be None or string")
+    if argdefs is not None and not isinstance(argdefs, tuple):
+        raise TypeError("arg 4 (defaults) must be None or tuple")
+    if kwdefaults is not None and not isinstance(kwdefaults, dict):
+        raise TypeError("arg 6 (kwdefaults) must be None or dict")
+    function = _function_from_code(code, argdefs, closure, kwdefaults)
+    if globals is not function.__globals__:
+        raise NotImplementedError("a compiled function reads the names of its own module, not those of 'globals'")
+    if name is not None:
+        function.__name__ = name
+    return function
+
+
+_set_class_attribute(FunctionType, "__new__", staticmethod(_function_new))
+_add_class_method(FunctionType, "__new__", _function_new)
 
 # --- SimpleNamespace ----------------------------------------------------------
 
@@ -182,63 +215,21 @@ class SimpleNamespace:
 # --- cell ---------------------------------------------------------------------
 
 
-class _Cell:
-    """A variable that a nested function shares, or an empty one."""
-
-    __module__ = "builtins"
-    __qualname__ = "cell"
-    __slots__ = ("_held",)
-    __hash__ = None
-
-    def __init__(self, *contents):
-        if len(contents) > 1:
-            raise TypeError(f"cell expected at most 1 argument, got {len(contents)}")
-        if contents:
-            self._held = contents[0]
-
-    @property
-    def cell_contents(self):
-        if not hasattr(self, "_held"):
-            raise ValueError("Cell is empty")
-        return self._held
-
-    @cell_contents.setter
-    def cell_contents(self, value):
-        self._held = value
-
-    @cell_contents.deleter
-    def cell_contents(self):
-        if hasattr(self, "_held"):
-            del self._held
-
-    def _items(self):
-        # An empty cell is less than any other.
-        return (self._held,) if hasattr(self, "_held") else ()
-
-    def __eq__(self, other):
-        return self._items() == other._items() if isinstance(other, _Cell) else NotImplemented
-
-    def __lt__(self, other):
-        return self._items() < other._items() if isinstance(other, _Cell) else NotImplemented
-
-    def __le__(self, other):
-        return self._items() <= other._items() if isinstance(other, _Cell) else NotImplemented
-
-    def __gt__(self, other):
-        return self._items() > other._items() if isinstance(other, _Cell) else NotImplemented
-
-    def __ge__(self, other):
-        return self._items() >= other._items() if isinstance(other, _Cell) else NotImplemented
-
-    def __repr__(self):
-        held = "empty"
-        if hasattr(self, "_held"):
-            held = f"{type(self._held).__name__} object at {id(self._held):#x}"
-        return f"<cell at {id(self):#x}: {held}>"
+CellType = _cell_type()
+_no_contents = object()
 
 
-CellType = _Cell
-CellType.__name__ = "cell"
+def _cell_new(cls, contents=_no_contents, /):
+    """A variable that nested functions share, or an empty one."""
+    if contents is _no_contents:
+        cell = _new_cell(None)
+        del cell.cell_contents
+        return cell
+    return _new_cell(contents)
+
+
+_set_class_attribute(CellType, "__new__", staticmethod(_cell_new))
+_add_class_method(CellType, "__new__", _cell_new)
 
 # --- the names alone ----------------------------------------------------------
 
@@ -258,7 +249,7 @@ def _name_type(name):
     return type(name, (), {"__module__": "builtins", "__slots__": (), "__new__": _refuse})
 
 
-GetSetDescriptorType = _name_type("getset_descriptor")
+GetSetDescriptorType = type(FunctionType.__dict__["__code__"])
 ClassMethodDescriptorType = _name_type("classmethod_descriptor")
 CapsuleType = _name_type("PyCapsule")
 FrameLocalsProxyType = _name_type("FrameLocalsProxy")

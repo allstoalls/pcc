@@ -144,6 +144,7 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
 py_range_class_new = extern("py_range_class_new", (), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -1291,6 +1292,9 @@ def _adapter_class(kind: int):
         made = py_range_class_new()
     else:
         made = py_class_new_builtin(_adapter_name(kind), null(), 0, null(), 0)
+        if (kind >= _ADAPTER_REVERSED and ptr_is_null(made) == 0
+                and py_iter_class_add_hint(made) != 0):
+            return null()
     if ptr_is_null(made) != 0:
         return null()
     # The first class published is every caller's; a builtin class is

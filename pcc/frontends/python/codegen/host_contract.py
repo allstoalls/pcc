@@ -147,6 +147,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_vthread_may_park_method_keys",
     "_vthread_rejected_park_boundaries",
     "_hoist_wrap_caps",
+    "_hoisted_capture_cells",
     "_hoisted_capture_params",
     "_hoisted_class_capture_params",
     "_hoisted_method_capture_params",
