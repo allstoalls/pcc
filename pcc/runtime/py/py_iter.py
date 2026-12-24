@@ -740,8 +740,14 @@ def _obj_iter_body(o, unpacking: int):
     handled = stack_alloc(8)
     store_i64(handled, 0, 0)
     dunder = py_user_special_dispatch(o, cstr("__iter__"), null(), null(), 0, 0, null(), handled)
-    if not ptr_is_null(dunder) or py_err_occurred() != 0:
+    if not ptr_is_null(dunder):
         return dunder
+    if py_err_occurred() != 0:
+        if py_obj_special_state(o, cstr("__iter__")) == 2:
+            # __iter__ = None says that the type is not iterable.
+            py_clear_exception()
+            py_obj_raise_not_iterable(o)
+        return null()
     if load_i64(handled, 0) == 0 and _iter_type_has_getitem(o) != 0:
         # CPython's sequence protocol: a type with __getitem__ and no
         # __iter__ iterates o[0], o[1], ... until IndexError/StopIteration.
