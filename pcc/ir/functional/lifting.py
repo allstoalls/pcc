@@ -7,17 +7,18 @@ built from the captured values where it is needed, so mutually recursive
 functions never refer to each other in the heap.
 
 Arguments beyond the registers would need the caller's frame, which a tail
-call has released. A function with too many captured values gets them in one
-object instead.
+call has released. So the captured values, or the last arguments, travel in one
+object when there are too many. A curried function that is used as a value
+instead takes its parameters in several steps.
 """
 from dataclasses import dataclass
 
 from .terms import (
-    Call, Closure, Delay, Direct, Field, Force, FreeNames, Global, If, Join, Jump, Lambda, Let, LetRec, Make,
-    Primitive, Switch, Var,
+    Call, Closure, Delay, Direct, Field, Force, FreeNames, Global, Hole, If, Join, Jump, Lambda, Let, LetRec, Make,
+    Primitive, Raise, Switch, Try, Var, reachable,
 )
 
-PACKED = 0  # The tag of an object of captured values. No language sees it.
+PACKED = 0  # The tag of an object of captured values or arguments. No language sees it.
 
 
 @dataclass(frozen=True)
@@ -37,12 +38,7 @@ class Known:
     parameters: int
     captures: tuple  # Unique names, passed before the parameters.
     packed: bool
-
-
-class TooManyParameters(ValueError):
-    def __init__(self, name, limit):
-        super().__init__(f"{name} has more than {limit} parameters")
-        self.name, self.limit = name, limit
+    single: int  # How many parameters have a register of their own.
 
 
 class Lifting:
@@ -61,18 +57,17 @@ class Lifting:
 
     def run(self):
         """(functions, ((name or None, term), ...)) with only top-level functions."""
-        lambdas = []
-        for name, term in self.program.definitions:
+        lambdas, definitions = [], reachable(self.program)
+        for name, term in definitions:
             if isinstance(term, Lambda):
-                term = self.fit(term)
-                known = Known(self.fresh(name), len(term.parameters), (), False)
+                known = self.define(name, term, ())
                 lambdas.append((known, term))
                 self.globals[name] = known
             elif name is not None:
                 self.globals[name] = None
         for known, term in lambdas:
             self.worker(known, term, {})
-        values = [(name, self.lift(term, {})) for name, term in self.program.definitions
+        values = [(name, self.lift(term, {})) for name, term in definitions
                   if not isinstance(term, Lambda)]
         return self.functions, values
 
@@ -81,10 +76,22 @@ class Lifting:
         limit = self.registers - 1
         if len(term.parameters) <= limit:
             return term
-        if not self.program.curried:
-            raise TooManyParameters(term.name, limit)
-        inner = self.fit(Lambda(term.parameters[limit:], term.body, term.name))
-        return Lambda(term.parameters[:limit], inner, term.name)
+        if self.program.curried:
+            inner = self.fit(Lambda(term.parameters[limit:], term.body, term.name))
+            return Lambda(term.parameters[:limit], inner, term.name)
+        return self.unpacking(term, limit - 1)
+
+    def unpacking(self, term, single):
+        """The function with its parameters after the first `single` ones in one object."""
+        rest, body = self.fresh("arguments"), term.body
+        # A later parameter of the same name wins, as it does among separate ones.
+        for index, name in enumerate(term.parameters[single:]):
+            body = Let(name, Field(Var(rest), index), body)
+        return Lambda((*term.parameters[:single], rest), body, term.name)
+
+    @staticmethod
+    def packing(arguments, single):
+        return (*arguments[:single], Make(PACKED, tuple(arguments[single:])))
 
     def captured(self, names, scope):
         """Unique names of the values that a function with these free names needs."""
@@ -100,6 +107,8 @@ class Lifting:
         return unique, {**scope, **dict(zip(names, unique))}
 
     def worker(self, known, term, scope):
+        if known.single < known.parameters:
+            term = self.unpacking(term, known.single)
         parameters, inner = self.bind(term.parameters, scope)
         body = self.lift(term.body, inner)
         if known.packed:
@@ -118,6 +127,10 @@ class Lifting:
 
     def value_of(self, known):
         """A closure of a known function."""
+        if known.parameters >= self.registers:
+            names = tuple(self.fresh("argument") for _ in range(known.parameters))
+            term = Lambda(names, Call(Var("known"), tuple(Var(name) for name in names)), known.symbol)
+            return self.closure(term, {"known": known, **{name: name for name in known.captures}})
         symbol = self.wrappers.get(known.symbol)
         if symbol is None:
             symbol = self.wrappers[known.symbol] = known.symbol + ".value"
@@ -127,12 +140,14 @@ class Lifting:
         return Closure(symbol, known.captures)
 
     def closure(self, term, scope):
+        arity = len(term.parameters)
         term = self.fit(term)
+        if self.program.curried:
+            arity = len(term.parameters)
         captures = self.captured(self.free.of(term), scope)
         parameters, inner = self.bind(term.parameters, scope)
         symbol = self.fresh(term.name)
-        self.functions.append(Function(symbol, parameters, captures, self.lift(term.body, inner), True,
-                                       len(parameters)))
+        self.functions.append(Function(symbol, parameters, captures, self.lift(term.body, inner), True, arity))
         return Closure(symbol, captures)
 
     def delay(self, term, scope):
@@ -142,15 +157,17 @@ class Lifting:
         return Closure(symbol, captures, True)
 
     def define(self, name, term, captures):
-        packed = len(captures) + len(term.parameters) > self.registers
-        return Known(self.fresh(name), len(term.parameters), captures, packed)
+        count = len(term.parameters)
+        packed = len(captures) + count > self.registers and bool(captures)
+        room = self.registers - packed
+        return Known(self.fresh(name), count, captures, packed, count if count <= room else room - 1)
 
     def lift(self, term, scope):
         chain = []
         while True:
             if isinstance(term, Let):
                 if isinstance(term.value, Lambda):
-                    value = self.fit(term.value)
+                    value = term.value
                     known = self.define(term.name, value, self.captured(self.free.of(value), scope))
                     self.worker(known, value, scope)
                     scope = {**scope, term.name: known}
@@ -174,7 +191,7 @@ class Lifting:
 
     def recursive(self, term, scope):
         delayed = [name for name, value in term.bindings if isinstance(value, Delay)]
-        functions = [(name, self.fit(value)) for name, value in term.bindings if not isinstance(value, Delay)]
+        functions = [(name, value) for name, value in term.bindings if not isinstance(value, Delay)]
         # A delayed value is a value: the functions of its group capture it.
         unique, scope = self.bind(delayed, scope)
         if functions:
@@ -190,6 +207,8 @@ class Lifting:
         return scope, group
 
     def lift_simple(self, term, scope):
+        if isinstance(term, Hole):
+            return self.lift(term.term, scope)
         if isinstance(term, Var):
             target = scope[term.name]
             return self.value_of(target) if isinstance(target, Known) else Var(target)
@@ -224,7 +243,21 @@ class Lifting:
             default = None if term.default is None else lift(term.default, scope)
             return Switch(lift(term.subject, scope), tuple((key, lift(body, scope)) for key, body in term.cases),
                           default)
+        if isinstance(term, Raise):
+            return Raise(lift(term.value, scope))
+        if isinstance(term, Try):
+            return self.protect(term, scope)
         return term  # A constant or Stop.
+
+    def protect(self, term, scope):
+        """The body becomes a function of its own, so a raised value leaves it by returning."""
+        body = Lambda((), term.body)
+        known = self.define("try", body, self.captured(self.free.of(body), scope))
+        self.worker(known, body, scope)
+        error, value = self.fresh(term.error), self.fresh(term.value)
+        success = None if term.success is None else self.lift(term.success, {**scope, term.value: value})
+        return Try(Direct(known.symbol, self.passed(known)), error,
+                   self.lift(term.handler, {**scope, term.error: error}), value, success)
 
     def call(self, term, scope):
         target = None
@@ -236,7 +269,10 @@ class Lifting:
         if isinstance(target, Known):
             count = target.parameters
             if len(arguments) == count or (self.program.curried and len(arguments) > count):
-                direct = Direct(target.symbol, (*self.passed(target), *arguments[:count]))
+                taken = arguments[:count]
+                if target.single < count:
+                    taken = self.packing(taken, target.single)
+                direct = Direct(target.symbol, (*self.passed(target), *taken))
                 return direct if len(arguments) == count else self.apply(direct, arguments[count:])
         return self.apply(self.lift(term.function, scope), arguments)
 
@@ -244,7 +280,7 @@ class Lifting:
         """A call of an unknown function, with the arguments that fit in registers."""
         limit = self.registers - 1
         if len(arguments) > limit and not self.program.curried:
-            raise TooManyParameters("a call", limit)
+            return Call(function, self.packing(arguments, limit - 1), len(arguments))
         while len(arguments) > limit:
             function, arguments = Call(function, arguments[:limit]), arguments[limit:]
         return Call(function, arguments)

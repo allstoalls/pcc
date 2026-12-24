@@ -3,9 +3,8 @@ import pytest
 
 from pcc.ir.functional import (
     Call, Delay, Field, Float, Force, Global, If, Int, Join, Jump, Lambda, Let, LetRec, Make, Primitive, Program,
-    Special, Stop, Switch, Text, Var, compile_program,
+    Raise, Special, Stop, Switch, Text, Try, Var, compile_program,
 )
-from pcc.ir.functional.lifting import TooManyParameters
 
 from .execution import HOST, UNAVAILABLE, execute
 
@@ -94,8 +93,6 @@ def test_wrong_calls_stop_a_language_without_currying(tmp_path):
     assert (outcome.status, outcome.errors) == (2, "arity\n")
     outcome = run(tmp_path, (None, Let("f", I(3), Call(V("f"), (I(1),)))), call_message=b"call\n")
     assert (outcome.status, outcome.errors) == (2, "call\n")
-    with pytest.raises(TooManyParameters):
-        compile_program(Program((("f", L(tuple("abcdefgh"), V("a"))),)), HOST)
 
 
 def test_a_delayed_value_runs_once_and_only_on_demand(tmp_path):
@@ -178,3 +175,88 @@ def test_every_target_with_owned_output_accepts_the_layer(target):
     program = Program((UPTO, SUM, MAP, (None, show(Call(Global("sum"), (Call(Global("map"), (
         L(("x",), V("x")), Call(Global("upto"), (I(10),)))),))))), curried=True)
     assert emit_owned_object(str(compile_program(program, target)), target)
+
+
+CAUGHT = Try(Call(Global("find"), (V("l"),)), "e", p("add", Field(V("e"), 0), I(100)))
+FIND = ("find", L(("l",), Switch(V("l"), (
+    (("int", 0), Raise(Make(7, (I(5), Text(b"lost"))))),
+    (("tag", 1), If(p("equal", Field(V("l"), 0), I(3)), I(3),
+                    p("add", Call(Global("find"), (Field(V("l"), 1),)), I(0))))))))
+REPORT = ("report", L(("e",), Let("_", p("write_error", Field(V("e"), 1)), I(0))))
+
+
+def test_a_raised_value_reaches_the_nearest_handler_and_drops_every_frame(tmp_path):
+    main = Let("l", Call(Global("upto"), (V("n"),)), Let("kept", Text(b"kept\n"), Let(
+        "r", CAUGHT, Let("_", p("write", V("kept")), Let("_", show(V("r")), show(Field(V("l"), 0)))))))
+    check(tmp_path, "kept\n3\n1\nkept\n105\n1\n", UPTO, FIND, REPORT, ("main", L(("n",), main)),
+          (None, Call(Global("main"), (I(5),))), (None, Call(Global("main"), (I(2),))), uncaught="report")
+
+
+def test_operands_that_are_ready_are_dropped_when_a_later_one_raises(tmp_path):
+    fails = Call(Global("find"), (I(0),))
+    terms = (Make(1, (Text(b"a"), Make(2, (Text(b"b"), fails)))), Call(V("f"), (Text(b"c"), fails)),
+             p("equal", p("length", Text(b"d")), fails), p("field_at", Make(3, (I(1),)), fails))
+    body = I(0)
+    for term in terms:
+        body = Let("_", Try(Let("_", term, I(1)), "e", show(Field(V("e"), 0))), body)
+    check(tmp_path, "5\n" * 4, FIND, (None, Let("f", Call(L(("x",), L(("a", "b"), V("x"))), (I(1),)), body)))
+
+
+def test_the_success_branch_and_the_handler_are_outside_the_protection(tmp_path):
+    def attempt(argument, success):
+        inner = Try(argument, "e", Raise(Make(7, (p("add", Field(V("e"), 0), I(1)), I(0)))), "v", success)
+        return show(Try(inner, "e", Field(V("e"), 0)))
+    again = Raise(Make(7, (V("v"), I(0))))
+    check(tmp_path, "6\n9\n9\n", FIND, (None, attempt(Call(Global("find"), (I(0),)), V("v"))),
+          (None, attempt(I(9), again)), (None, attempt(I(9), None)))
+
+
+def test_a_delayed_value_that_raised_raises_the_same_value_again(tmp_path):
+    body = Delay(Let("_", p("write", Text(b"once\n")), Call(Global("find"), (I(0),))))
+    twice = Try(Force(V("d")), "e", Field(V("e"), 0))
+    check(tmp_path, "once\n5\n5\n", FIND, (None, Let("d", body, Let("_", show(twice), show(twice)))))
+
+
+def test_arguments_beyond_a_function_that_raises_are_dropped(tmp_path):
+    call = Call(V("f"), (I(1), Text(b"extra"), Text(b"more")))
+    check(tmp_path, "5\n", FIND, (None, Let("f", L(("x",), Call(Global("find"), (I(0),))), Let(
+        "g", Make(1, (V("f"),)), show(Try(Call(Field(V("g"), 0), call.arguments), "e", Field(V("e"), 0)))))),
+          curried=True)
+
+
+def test_an_uncaught_value_is_reported_and_ends_the_program(tmp_path):
+    outcome = run(tmp_path, FIND, REPORT, (None, Call(Global("find"), (I(0),))), uncaught="report", failure_status=3)
+    assert (outcome.status, outcome.output, outcome.errors) == (3, "", "lost")
+
+
+def test_a_program_that_never_raises_has_no_tests_for_it():
+    assert "raised" not in str(compile_program(Program((UPTO, (None, Call(Global("upto"), (I(3),))))), HOST))
+
+
+@pytest.mark.parametrize("curried", [True, False])
+def test_more_parameters_than_registers(tmp_path, curried):
+    names = tuple("abcdefghijkl")
+    digits = V("a")
+    for name in names[1:]:
+        digits = p("add", p("multiply", digits, I(3)), V(name))
+    many = ("many", L(names, If(p("equal", V("a"), I(0)), digits, Call(
+        Global("many"), (p("subtract", V("a"), I(1)), *(V(name) for name in names[1:]))))))
+    arguments = tuple(I(index) for index in range(1, 13))
+    expected = sum(value * 3 ** (12 - value) for value in range(2, 13))
+    local = Let("x", I(0), Let("f", L(names, p("add", V("x"), Call(Global("many"), tuple(V(n) for n in names)))),
+                               Let("g", Make(1, (V("f"),)), Call(Field(V("g"), 0), arguments))))
+    check(tmp_path, f"{expected}\n" * 3, many, (None, show(Call(Global("many"), arguments))),
+          (None, show(Let("f", Global("many"), Call(V("f"), arguments)))), (None, show(local)), curried=curried)
+
+
+def test_a_function_without_captured_values_is_one_object(tmp_path):
+    same = p("identical", Global("one"), Call(Global("one"), (Global("one"),)))
+    check(tmp_path, "1\n", ("one", L(("x",), V("x"))), (None, show(same)))
+
+
+def test_nothing_follows_an_operand_that_never_ends(tmp_path):
+    fails = Raise(Make(7, (I(1),)))
+    calls = Call(Global("last"), (Text(b"a"), Let("_", show(I(4)), fails)))
+    main = Try(Let("k", Text(b"k"), Join("j", ("x",), show(V("x")), Let("r", calls, Jump("j", (V("k"),))))), "e",
+               Field(V("e"), 0))
+    check(tmp_path, "4\n1\n", ("last", L(("x", "y"), V("x"))), (None, show(main)))

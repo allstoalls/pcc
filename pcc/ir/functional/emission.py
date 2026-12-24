@@ -5,6 +5,11 @@ the variables that the term needs and those that are needed after it (`keep`).
 A use that is not the last one clones; the last use moves. A branch first
 drops what only the other branch needs. So nothing is left to drop at a tail
 call, and the callee owns its arguments.
+
+A function that raises stores the value and returns the word zero, which is
+no value. Each call that can raise is followed by a test for it, which drops
+what the function owns there and returns zero again. So raising needs no
+unwinder, works on every target and costs nothing in a program without it.
 """
 from pcc.ir.compat import ir
 from pcc.ir.managed import I64, word
@@ -14,10 +19,11 @@ from .primitives import CONDITIONS, OPERATIONS
 from .runtime import FunctionalRuntime, integer_word, special_word
 from .terms import (
     Call, Closure, Direct, Field, Float, Force, FreeNames, Global, If, Int, Join, Jump, Let, LetRec, Make,
-    Primitive, Special, Stop, Switch, Text, Var,
+    Primitive, Raise, Special, Stop, Switch, Text, Try, Var, parts,
 )
 
 NOTHING = frozenset()
+RAISED = word(0)
 
 
 def register_arguments(triple):
@@ -27,14 +33,44 @@ def register_arguments(triple):
     return 4 if "windows" in triple else 6
 
 
+def raising(functions, values):
+    """(symbols of the functions that can raise, whether an unknown function can)."""
+    contents = {}
+    for symbol, body in [(item.symbol, item.body) for item in functions] + [(None, term) for _, term in values]:
+        kinds, pending = contents.setdefault(symbol, set()), [body]
+        while pending:
+            term = pending.pop()
+            if isinstance(term, Try):
+                # Only the handler and what follows can raise again.
+                pending.extend(parts(term)[1:])
+                continue
+            if isinstance(term, (Raise, Call, Force)):
+                kinds.add(type(term))
+            elif isinstance(term, Direct):
+                kinds.add(term.symbol)
+            pending.extend(parts(term))
+    if not any(Raise in kinds for kinds in contents.values()):
+        return frozenset(), False
+    found, grown = {symbol for symbol, kinds in contents.items() if kinds & {Raise, Call, Force}}, True
+    while grown:
+        more = {symbol for symbol, kinds in contents.items() if symbol not in found and kinds & found}
+        found |= more
+        grown = bool(more)
+    return frozenset(found), True
+
+
 def compile_program(program, triple, *, name="program", prefix="__pcc_ml_", entry="run"):
     """A text module with `void entry(i32)`, which runs the definitions in order."""
     module = ir.Module(name=name)
     module.triple = triple
     registers = register_arguments(triple)
-    functions, values = Lifting(program, registers).run()
-    runtime = FunctionalRuntime(module, prefix, program, registers)
-    emitter = Emitter(runtime, prefix)
+    lifting = Lifting(program, registers)
+    functions, values = lifting.run()
+    symbols, unknown = raising(functions, values)
+    runtime = FunctionalRuntime(module, prefix, program, registers, unknown)
+    emitter = Emitter(runtime, prefix, symbols)
+    if unknown and program.uncaught is not None:
+        emitter.uncaught = lifting.globals[program.uncaught].symbol
     for function in functions:
         emitter.declare(function)
     steps = [emitter.define_value(name, term) for name, term in values]
@@ -52,6 +88,10 @@ def compile_program(program, triple, *, name="program", prefix="__pcc_ml_", entr
     return module
 
 
+class Diverged(Exception):
+    """The value under evaluation never exists, so the rest of the path is not emitted."""
+
+
 class Merge:
     """Where the results of the branches of a term that is not last come together."""
 
@@ -60,8 +100,12 @@ class Merge:
 
 
 class Emitter:
-    def __init__(self, runtime, prefix):
+    def __init__(self, runtime, prefix, raising=frozenset()):
         self.runtime, self.module, self.prefix = runtime, runtime.module, prefix
+        self.raising = raising  # Symbols of functions.
+        self.uncaught = None  # The symbol of the function that reports a raised value.
+        self.held = []  # Owned words that no variable names.
+        self.start = False  # Whether this function evaluates a definition.
         self.free = FreeNames()
         self.symbols = {}
         self.arities = {}
@@ -75,8 +119,10 @@ class Emitter:
 
     def declare(self, function):
         count = len(function.parameters) + function.closure
-        code = ir.Function(self.module, ir.FunctionType(I64, [I64] * count),
-                           self.prefix + "f_" + function.symbol)
+        # The serial number at its end keeps a symbol unique without the other characters.
+        symbol = "".join(item if item.isascii() and (item.isalnum() or item == ".") else "_"
+                         for item in function.symbol)
+        code = ir.Function(self.module, ir.FunctionType(I64, [I64] * count), self.prefix + "f_" + symbol)
         code.linkage = "internal"
         self.symbols[function.symbol] = code
         self.arities[function.symbol] = function.arity
@@ -84,7 +130,7 @@ class Emitter:
     def begin(self, code):
         self.function = code
         self.builder = ir.IRBuilder(code.append_basic_block("entry"))
-        self.values, self.integers, self.joins = {}, set(), {}
+        self.values, self.integers, self.joins, self.held = {}, set(), {}, []
 
     def define(self, function):
         self.begin(self.symbols[function.symbol])
@@ -108,7 +154,13 @@ class Emitter:
                            self.prefix + "start_" + str(len(self.globals)) + "_" + str(len(self.module.globals)))
         code.linkage = "internal"
         self.begin(code)
-        value = self.evaluate(term, NOTHING)
+        self.start = True
+        try:
+            value = self.evaluate(term, NOTHING)
+        except Diverged:
+            return code
+        finally:
+            self.start = False
         if name is None:
             self.release(term, value)
         else:
@@ -162,14 +214,20 @@ class Emitter:
         later = [NOTHING] * len(terms)
         for index in range(len(terms) - 2, -1, -1):
             later[index] = later[index + 1] | self.needs(terms[index + 1])
-        return [self.evaluate(term, keep | later[index]) for index, term in enumerate(terms)]
+        held, values = len(self.held), []
+        for index, term in enumerate(terms):
+            values.append(self.evaluate(term, keep | later[index]))
+            if not self.is_constant(term):
+                self.held.append(values[-1])
+        del self.held[held:]
+        return values
 
     def mixed_operands(self, terms, kinds, keep):
         """Values of operands, and what to drop after the operation has read them."""
         later = [NOTHING] * len(terms)
         for index in range(len(terms) - 2, -1, -1):
             later[index] = later[index + 1] | self.needs(terms[index + 1])
-        values, after, borrowed = [], [], set()
+        values, after, borrowed, held = [], [], set(), len(self.held)
         for index, (term, kind) in enumerate(zip(terms, kinds)):
             if kind != "v" and isinstance(term, Var):
                 values.append(self.values[term.name])
@@ -178,10 +236,83 @@ class Emitter:
                 continue
             value = self.evaluate(term, keep | later[index] | borrowed)
             values.append(value)
-            if kind == "b" and not self.is_constant(term):
-                after.append(value)
+            if kind != "i" and not self.is_constant(term):
+                self.held.append(value)
+                if kind == "b":
+                    after.append(value)
+        del self.held[held:]
         after.extend(self.values[name] for name in sorted(borrowed) if name not in keep)
         return values, after
+
+    # Raising -------------------------------------------------------------
+
+    def checked(self, result, keep, raises=True):
+        """The result of a call that is not last, in a block that a raised value does not reach."""
+        if not raises:
+            return result
+        raised, returned = self.block("raised"), self.block("returned")
+        self.builder.cbranch(self.builder.icmp_unsigned("==", result, RAISED), raised, returned)
+        self.builder.position_at_end(raised)
+        self.leave(keep)
+        self.builder.position_at_end(returned)
+        return result
+
+    def leave(self, keep):
+        """Return to the caller with a raised value; drop everything that this function owns."""
+        self.release_names(keep)
+        for value in self.held:
+            self.runtime.release(self.builder, value)
+        if not self.start:
+            self.builder.ret(RAISED)
+            return
+        if self.uncaught is not None:
+            self.builder.call(self.symbols[self.uncaught], [self.runtime.take_raised(self.builder)])
+        self.runtime.leave(self.builder, self.runtime.program.failure_status)
+
+    def protected(self, term, keep, merge):
+        """A `Try`, whose body is a call by now."""
+        handler = self.needs(term.handler) - {term.error}
+        success = NOTHING if term.success is None else self.needs(term.success) - {term.value}
+        values = self.operands(term.body.arguments, keep | handler | success)
+        result = self.builder.call(self.symbols[term.body.symbol], values)
+        known = set(self.integers)
+        if term.body.symbol in self.raising:
+            raised, returned = self.block("caught"), self.block("returned")
+            self.builder.cbranch(self.builder.icmp_unsigned("==", result, RAISED), raised, returned)
+            self.builder.position_at_end(raised)
+            self.release_names(success - handler - keep)
+            self.values[term.error] = self.runtime.take_raised(self.builder)
+            if term.error not in self.needs(term.handler):
+                self.runtime.release(self.builder, self.values[term.error])
+            self.emit(term.handler, keep, merge)
+            self.builder.position_at_end(returned)
+            self.integers = set(known)
+        self.release_names(handler - success - keep)
+        if term.success is not None:
+            self.values[term.value] = result
+            if term.value not in self.needs(term.success):
+                self.runtime.release(self.builder, result)
+            self.emit(term.success, keep, merge)
+        elif merge is not None:
+            merge.incoming.append((result, self.builder.block))
+            self.builder.branch(merge.block)
+        else:
+            self.builder.ret(result)
+        self.integers = known
+
+    def shared_closure(self, symbol):
+        """A function without captured values is one object, made at its first use."""
+        def emit(function, b):
+            storage = self.storage(("closure", symbol))
+            known = b.load(storage)
+            missing = self.runtime.when(function, b, b.icmp_unsigned("!=", known, word(1)))
+            b.ret(self.runtime.copy(b, known))
+            b.position_at_end(missing)
+            made = self.runtime.closure(b, self.symbols[symbol], self.arities[symbol], [], False)
+            b.store(self.runtime.copy(b, made), storage)
+            b.ret(made)
+        name = "closure_" + self.symbols[symbol].name[len(self.prefix):]
+        return self.builder.call(self.runtime.helper(name, I64, [], emit), [])
 
     # Terms ---------------------------------------------------------------
 
@@ -190,14 +321,13 @@ class Emitter:
 
     def evaluate(self, term, keep):
         """The value of a term that is not last."""
-        if isinstance(term, (Let, LetRec, If, Switch, Join, Jump, Stop)):
+        if isinstance(term, (Let, LetRec, If, Switch, Join, Jump, Stop, Raise, Try)):
             merge = Merge(self.block("result"))
             self.emit(term, keep, merge)
             self.builder.position_at_end(merge.block)
             if not merge.incoming:
-                self.builder.unreachable()  # Every branch stops the program.
-                self.builder.position_at_end(self.block("unreached"))
-                return word(1)
+                self.builder.unreachable()  # Every branch stops the program or raises.
+                raise Diverged
             if len(merge.incoming) == 1:
                 return merge.incoming[0][0]
             result = self.builder.phi(I64)
@@ -208,6 +338,13 @@ class Emitter:
 
     def emit(self, term, keep, merge):
         """Evaluate a term and return its value, or pass it to `merge`."""
+        held = len(self.held)
+        try:
+            self.path(term, keep, merge)
+        except Diverged:
+            del self.held[held:]
+
+    def path(self, term, keep, merge):
         while isinstance(term, (Let, LetRec)):
             if isinstance(term, Let):
                 self.bind(term, keep)
@@ -227,6 +364,11 @@ class Emitter:
             self.builder.branch(target.block)
         elif isinstance(term, Stop):
             self.runtime.stop(self.builder, term.message, term.status)
+        elif isinstance(term, Raise):
+            self.runtime.store_raised(self.builder, self.evaluate(term.value, keep))
+            self.leave(keep)
+        elif isinstance(term, Try):
+            self.protected(term, keep, merge)
         elif merge is not None:
             merge.incoming.append((self.simple(term, keep), self.builder.block))
             self.builder.branch(merge.block)
@@ -240,7 +382,7 @@ class Emitter:
             self.builder.ret_tail_call(self.symbols[term.symbol], values)
         elif isinstance(term, Call):
             values = self.operands((term.function, *term.arguments), NOTHING)
-            self.builder.ret_tail_call(self.runtime.apply(len(term.arguments)), values)
+            self.builder.ret_tail_call(self.runtime.apply(len(term.arguments), term.count), values)
         elif isinstance(term, Force):
             value = self.evaluate(term.value, NOTHING)
             self.builder.ret_tail_call(self.runtime.force_function(), [value])
@@ -383,6 +525,9 @@ class Emitter:
         self.emit(term.body, keep, merge)
         self.integers = known
         self.builder.position_at_end(target.block)
+        if not target.incoming:
+            self.builder.unreachable()
+            return
         needed = self.needs(term.handler)
         parameters = [self.builder.phi(I64) for _ in term.parameters]
         for values, block in target.incoming:
@@ -411,18 +556,21 @@ class Emitter:
         if isinstance(term, Make):
             return runtime.make(builder, term.tag, self.operands(term.fields, keep))
         if isinstance(term, Closure):
+            if not term.captures and not term.delayed:
+                return self.shared_closure(term.symbol)
             captures = self.operands([Var(name) for name in term.captures], keep)
             if term.delayed and not captures:
                 captures = [word(1)]  # The first field takes the result.
             return runtime.closure(builder, self.symbols[term.symbol], self.arities[term.symbol], captures,
                                    term.delayed)
         if isinstance(term, Direct):
-            return builder.call(self.symbols[term.symbol], self.operands(term.arguments, keep))
+            values = self.operands(term.arguments, keep)
+            return self.checked(builder.call(self.symbols[term.symbol], values), keep, term.symbol in self.raising)
         if isinstance(term, Call):
             values = self.operands((term.function, *term.arguments), keep)
-            return builder.call(runtime.apply(len(term.arguments)), values)
+            return self.checked(builder.call(runtime.apply(len(term.arguments), term.count), values), keep, runtime.raises)
         if isinstance(term, Force):
-            return runtime.force(builder, self.evaluate(term.value, keep))
+            return self.checked(runtime.force(builder, self.evaluate(term.value, keep)), keep, runtime.raises)
         if isinstance(term, Field):
             values, after = self.mixed_operands((term.value,), "b", keep)
             result = runtime.field(builder, values[0], term.index)

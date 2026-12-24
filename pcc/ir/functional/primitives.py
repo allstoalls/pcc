@@ -273,6 +273,16 @@ def _write_error(runtime, builder, value):
     return word(1)
 
 
+@operation("exit", "i", "i")
+def _exit(runtime, builder, status):
+    """Never returns. Its result only gives the term a value."""
+    def emit(function, b):
+        status, = function.args
+        runtime.output._exit(b, b.trunc(status, I32))
+    builder.call(runtime.helper("exit_with", ir.VoidType(), [I64], emit), [runtime.native(builder, status)])
+    return word(1)
+
+
 @operation("write_integer", "i", "i")
 def _write_integer(runtime, builder, value):
     builder.call(runtime.output.integer_helper(),

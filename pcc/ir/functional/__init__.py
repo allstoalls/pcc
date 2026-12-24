@@ -12,6 +12,6 @@ before a term exists.
 """
 from .emission import compile_program
 from .terms import (
-    Call, Closure, Delay, Direct, Field, Float, Force, Global, If, Int, Join, Jump, Lambda, Let, LetRec, Make,
-    Primitive, Program, Special, Stop, Switch, Text, Var,
+    Call, Closure, Delay, Direct, Field, Float, Force, Global, Hole, If, Int, Join, Jump, Lambda, Let, LetRec, Make,
+    Primitive, Program, Raise, Special, Stop, Switch, Text, Try, Var,
 )

@@ -21,7 +21,7 @@ FUNCTION, TEXT, FLOAT, ARRAY, DELAYED, PARTIAL = -1, -2, -3, -4, -5, -6
 TAG_WORD, FIELDS_WORD, RAW_WORD = HEADER_BYTES, HEADER_BYTES + 8, HEADER_BYTES + 16
 FAILURES = {"allocation": b"pcc: out of memory\n\0"}
 # States of a delayed value, in its second raw word.
-WAITING, RUNNING, READY = 0, 1, 2
+WAITING, RUNNING, READY, FAILED = 0, 1, 2, 3
 
 
 def integer_word(value):
@@ -33,8 +33,10 @@ def special_word(kind, payload):
 
 
 class FunctionalRuntime(ManagedRuntime):
-    def __init__(self, module, prefix, program, registers):
+    def __init__(self, module, prefix, program, registers, raises=False):
         super().__init__(module, prefix, FAILURES)
+        self.raises = raises  # Whether a function of the program can return a raised value.
+        self.raised = None
         self.program = program
         self.registers = registers
         self.descriptors = {}
@@ -238,6 +240,32 @@ class FunctionalRuntime(ManagedRuntime):
         builder.call(self.output.write_helper(), [ir.Constant(I32, 2), self.bytes_data(message), word(len(message))])
         self.leave(builder, status)
 
+    # Raised values -------------------------------------------------------
+
+    def raised_storage(self):
+        """The value on its way to a handler. Only one thread runs a program of this layer."""
+        if self.raised is None:
+            self.raised = self.constant(self.prefix + "raised", I64, word(1), writable=True)
+        return self.raised
+
+    def store_raised(self, builder, value):
+        builder.store(value, self.raised_storage())
+
+    def take_raised(self, builder):
+        value = builder.load(self.raised_storage())
+        builder.store(word(1), self.raised_storage())
+        return value
+
+    def pass_raised(self, function, builder, result, *owned):
+        """Return at once when `result` is a raised value, after dropping what is owned."""
+        if self.raises:
+            outside = self.when(function, builder, builder.icmp_unsigned("==", result, word(0)))
+            for value in owned:
+                self.release(builder, value)
+            builder.ret(word(0))
+            builder.position_at_end(outside)
+        return result
+
     # Functions -----------------------------------------------------------
 
     def code_type(self, count):
@@ -253,8 +281,13 @@ class FunctionalRuntime(ManagedRuntime):
         code = builder.inttoptr(self.raw_word(builder, closure, 0), self.code_type(len(arguments)).as_pointer())
         builder.ret_tail_call(code, [closure, *arguments])
 
-    def apply(self, count):
-        """Call an unknown function with `count` arguments; everything is consumed."""
+    def apply(self, count, arity=0):
+        """Call an unknown function with `count` arguments; everything is consumed.
+
+        With `arity` the last argument holds the rest of that many.
+        """
+        arity_of_call = arity or count
+
         def emit(function, b):
             closure, *arguments = function.args
             wrong = function.append_basic_block("not_callable")
@@ -267,7 +300,7 @@ class FunctionalRuntime(ManagedRuntime):
             b.position_at_end(known)
             arity = self.raw_word(b, closure, 1)
             exact, differs = function.append_basic_block("exact"), function.append_basic_block("differs")
-            b.cbranch(b.icmp_signed("==", arity, word(count)), exact, differs)
+            b.cbranch(b.icmp_signed("==", arity, word(arity_of_call)), exact, differs)
             b.position_at_end(exact)
             self.enter(b, closure, arguments)
             b.position_at_end(differs)
@@ -285,7 +318,7 @@ class FunctionalRuntime(ManagedRuntime):
                 b.branch(wrong)
             b.position_at_end(wrong)
             self.stop(b, self.program.call_message, self.program.failure_status)
-        return self.helper("apply_" + str(count), I64, [I64] * (count + 1), emit)
+        return self.helper("apply_" + str(arity_of_call), I64, [I64] * (count + 1), emit)
 
     def apply_differently(self, function, builder, closure, arguments, arity):
         """More arguments than parameters: apply the result. Fewer: keep them."""
@@ -297,7 +330,8 @@ class FunctionalRuntime(ManagedRuntime):
             choice.add_case(word(taken), block)
             builder.position_at_end(block)
             code = builder.inttoptr(self.raw_word(builder, closure, 0), self.code_type(taken).as_pointer())
-            result = builder.call(code, [closure, *arguments[:taken]])
+            result = self.pass_raised(function, builder, builder.call(code, [closure, *arguments[:taken]]),
+                                      *arguments[taken:])
             builder.ret_tail_call(self.apply(count - taken), [result, *arguments[taken:]])
         builder.position_at_end(fewer)
         missing = builder.sub(arity, word(count))
@@ -327,6 +361,7 @@ class FunctionalRuntime(ManagedRuntime):
                 builder.ret_tail_call(self.apply(size + count), [*values, *arguments])
                 continue
             result = builder.call(self.apply(size + room), [*values, *arguments[:room]])
+            self.pass_raised(function, builder, result, *arguments[room:])
             builder.ret_tail_call(self.apply(count - room), [result, *arguments[room:]])
         builder.position_at_end(impossible)
         builder.unreachable()
@@ -358,8 +393,31 @@ class FunctionalRuntime(ManagedRuntime):
             state_at = b.gep(self.words(b, handle), [word(1)])
             b.store(word(RUNNING), state_at)
             code = b.inttoptr(self.raw_word(b, value, 0), self.code_type(0).as_pointer())
-            result = b.call(function, [b.call(code, [self.copy(b, value)])])
-            self.settle(b, handle, result)
+            result = b.call(code, [self.copy(b, value)])
+            if self.raises:
+                failed = function.append_basic_block("failed")
+                evaluated = self.when(function, b, b.icmp_unsigned("!=", result, word(0)))
+                result = b.call(function, [result])
+                fine = self.when(function, b, b.icmp_unsigned("==", result, word(0)))
+                b.branch(failed)
+                b.position_at_end(evaluated)
+                b.branch(failed)
+                b.position_at_end(failed)
+                error = self.take_raised(b)
+                self.settle(b, handle, error, FAILED)
+                self.release(b, value)
+                self.store_raised(b, error)
+                b.ret(word(0))
+                again = function.append_basic_block("again")
+                choice.add_case(word(FAILED), again)
+                b.position_at_end(again)
+                self.store_raised(b, self.field(b, value, 0, 2))
+                self.release(b, value)
+                b.ret(word(0))
+                b.position_at_end(fine)
+            else:
+                result = b.call(function, [result])
+            self.settle(b, handle, result, READY)
             self.release(b, value)
             b.ret(result)
             for block in (settled, finished):
@@ -367,10 +425,10 @@ class FunctionalRuntime(ManagedRuntime):
                 b.ret(value)
         return self.helper("force", I64, [I64], emit)
 
-    def settle(self, builder, handle, result):
+    def settle(self, builder, handle, result, state):
         """Keep the result in the first field and give the other fields back."""
         def emit(function, b):
-            handle, result = function.args
+            handle, result, state = function.args
             count = self.descriptor_word(b, handle, FIELDS_WORD)
             check, body, done = (function.append_basic_block(name) for name in ("check", "clear", "done"))
             entry = b.block
@@ -384,7 +442,7 @@ class FunctionalRuntime(ManagedRuntime):
             index.add_incoming(b.add(index, word(1)), b.block)
             b.branch(check)
             b.position_at_end(done)
-            b.store(word(READY), b.gep(self.words(b, handle), [word(1)]))
+            b.store(state, b.gep(self.words(b, handle), [word(1)]))
             self.assign(b, handle, word(2), word(0), self.copy(b, result))
             b.ret_void()
-        builder.call(self.helper("settle", ir.VoidType(), [POINTER, I64], emit), [handle, result])
+        builder.call(self.helper("settle", ir.VoidType(), [POINTER, I64, I64], emit), [handle, result, word(state)])

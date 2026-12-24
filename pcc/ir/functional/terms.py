@@ -64,6 +64,7 @@ class LetRec(Term):
 class Call(Term):
     function: Term
     arguments: tuple
+    count: int = 0  # Set by lifting when the last argument holds several.
 
 
 @dataclass(frozen=True, eq=False)
@@ -139,6 +140,26 @@ class Stop(Term):
 
 
 @dataclass(frozen=True, eq=False)
+class Raise(Term):
+    """Leave every function up to the nearest `Try`, which receives the value."""
+    value: Term
+
+
+@dataclass(frozen=True, eq=False)
+class Try(Term):
+    """Evaluate `body`. A raised value runs `handler` as `error`.
+
+    `success`, when given, runs with the result as `value`, outside the
+    protection. Handler and success are in tail position, the body is not.
+    """
+    body: Term
+    error: str
+    handler: Term
+    value: str = "value"
+    success: Term | None = None
+
+
+@dataclass(frozen=True, eq=False)
 class Global(Term):
     """A top-level value or function of the program."""
     name: str
@@ -159,6 +180,18 @@ class Closure(Term):
     delayed: bool = False
 
 
+class Hole(Term):
+    """A place that inference fills before the program is lowered.
+
+    The best operation can depend on a type that is known only later, such as
+    the comparison of two values that turn out to be integers.
+    """
+    __slots__ = ("term",)
+
+    def __init__(self, term=None):
+        self.term = term
+
+
 @dataclass(frozen=True)
 class Program:
     """Top-level definitions, evaluated in order.
@@ -170,6 +203,9 @@ class Program:
     With `curried`, a call with fewer arguments than parameters gives a function
     of the rest, and one with more applies the result. Otherwise a wrong count
     stops the program with `arity_message`.
+
+    `uncaught` names the definition that gets a value which nothing caught. It
+    reports the value; the program then ends with `failure_status`.
     """
     definitions: tuple
     curried: bool = False
@@ -177,12 +213,13 @@ class Program:
     call_message: bytes = b"the called value is not a function\n"
     loop_message: bytes = b"a value depends on itself\n"
     failure_status: int = 2
+    uncaught: str | None = None
 
 
 _FIXED = {
     Field: ("value",), If: ("test", "yes", "no"), Force: ("value",), Delay: ("body",),
     Call: ("function", "arguments"), Make: ("fields",), Jump: ("arguments",), Primitive: ("arguments",),
-    Direct: ("arguments",),
+    Direct: ("arguments",), Raise: ("value",),
 }
 
 
@@ -201,6 +238,45 @@ def subterms(term):
         if term.default is not None:
             result.append(term.default)
     return result
+
+
+def parts(term):
+    """Every direct subterm, also of a term that binds names."""
+    if isinstance(term, Hole):
+        return [term.term]
+    if isinstance(term, Let):
+        return [term.value, term.body]
+    if isinstance(term, LetRec):
+        return [value for _, value in term.bindings] + [term.body]
+    if isinstance(term, Lambda):
+        return [term.body]
+    if isinstance(term, Join):
+        return [term.handler, term.body]
+    if isinstance(term, Try):
+        return [term.body, term.handler] + ([] if term.success is None else [term.success])
+    return subterms(term)
+
+
+def inert(term):
+    """Whether evaluating the term has no effect but its value."""
+    return isinstance(term, (Lambda, Text, Float, Int, Special, Delay)) or (
+        isinstance(term, Make) and all(inert(item) for item in term.fields))
+
+
+def reachable(program):
+    """The definitions that can matter. A function or constant that nothing mentions is left out."""
+    unforced = {name: term for name, term in program.definitions if name is not None and inert(term)}
+    pending = [term for name, term in program.definitions if name not in unforced]
+    if program.uncaught is not None:
+        pending.append(Global(program.uncaught))
+    used = set()
+    while pending:
+        term = pending.pop()
+        if isinstance(term, Global) and term.name in unforced and term.name not in used:
+            used.add(term.name)
+            pending.append(unforced[term.name])
+        pending.extend(parts(term))
+    return tuple(item for item in program.definitions if item[0] not in unforced or item[0] in used)
 
 
 class FreeNames:
@@ -242,6 +318,8 @@ class FreeNames:
     def _compute(self, term):
         if isinstance(term, Var):
             return frozenset((term.name,))
+        if isinstance(term, Hole):
+            return self.of(term.term)
         if isinstance(term, Closure):
             return frozenset(term.captures)
         if isinstance(term, Lambda):
@@ -249,6 +327,9 @@ class FreeNames:
         if isinstance(term, Join):
             handler = self.of(term.handler) - frozenset(term.parameters)
             return handler | (self.of(term.body) - {("join", term.name)})
+        if isinstance(term, Try):
+            names = self.of(term.body) | (self.of(term.handler) - {term.error})
+            return names if term.success is None else names | (self.of(term.success) - {term.value})
         names = frozenset()
         for item in subterms(term):
             names = names | self.of(item)
