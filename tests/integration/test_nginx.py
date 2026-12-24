@@ -286,6 +286,8 @@ else:
 
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(NGINX_DIR) else "nginx-1.28.3 not found")
+# nginx's build needs POSIX configure, make and file locks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_nginx_make_goal_collects_source_files():
     """Verify make goal discovers nginx source files (not pcre/zlib)."""
     units, base_dir = _nginx_units()
@@ -319,6 +321,8 @@ def test_nginx_source_compile(fname):
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(NGINX_DIR) else "nginx-1.28.3 not found")
 @pytest.mark.integration
+# nginx's build needs POSIX configure, make and file locks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_nginx_native_build():
     """Build nginx with native compiler as a baseline."""
     _ensure_nginx_built_natively()
@@ -334,6 +338,8 @@ def test_nginx_native_build():
 
 @pytest.mark.pcc_gate(unavailable=None if os.path.isdir(NGINX_DIR) else "nginx-1.28.3 not found")
 @pytest.mark.integration
+# nginx's build needs POSIX configure, make and file locks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_nginx_full_system_link():
     """Compile all nginx sources with pcc, link with system cc, verify binary."""
     _ensure_nginx_built_natively()

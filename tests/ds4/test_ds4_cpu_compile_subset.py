@@ -113,6 +113,8 @@ def test_subset_manifest_is_pinned_and_claim_bounded(manifest: dict, ds4_root: P
             assert _sha256(ds4_root / unit["header"]) == unit["header_sha256"]
 
 
+# ds4 is a program for POSIX systems.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_generic_mmap_dirent_clock_fake_libc_surfaces_match_native(
     tmp_path: Path, pcc_bin: Path, cc_bin: str
 ):
@@ -158,6 +160,8 @@ int main(int argc, char **argv) {
     )
 
 
+# ds4 is a program for POSIX systems.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_ssd_posix_unit_matches_native_behavior(
     tmp_path: Path,
     manifest: dict,
@@ -207,6 +211,8 @@ int main(void) {
     assert pcc_run.stdout == native_run.stdout == unit["oracle_stdout"]
 
 
+# ds4 is a program for POSIX systems.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_q4k_quant_numeric_unit_matches_native_behavior(
     tmp_path: Path,
     manifest: dict,
@@ -229,6 +235,8 @@ def test_q4k_quant_numeric_unit_matches_native_behavior(
     assert unit["oracle_summary"] in pcc_run.stdout
 
 
+# ds4 is a program for POSIX systems.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_kvstore_complete_translation_unit_compiles_but_runtime_stays_unclaimed(
     tmp_path: Path,
     manifest: dict,

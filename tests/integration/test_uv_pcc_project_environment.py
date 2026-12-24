@@ -13,6 +13,8 @@ import zipfile
 
 import pytest
 
+from tests.python.pcc1_gate import find_current_pcc1
+
 pytestmark = pytest.mark.integration
 
 REPO = Path.cwd()
@@ -65,8 +67,8 @@ def _json_stdout(process: subprocess.CompletedProcess[str]) -> dict[str, object]
 
 
 def _build_wheel(tmp_path: Path, env: dict[str, str]) -> Path:
-    pcc1 = REPO / "build" / "bootstrap" / "pcc1"
-    assert pcc1.is_file(), f"current pcc1 required: {pcc1}"
+    pcc1 = find_current_pcc1(REPO)
+    assert pcc1 is not None, "current-source pcc1 is required for the wheel"
     dist = tmp_path / "dist"
     build_env = env.copy()
     build_env["PCC_BUILD_PCC1"] = str(pcc1)
@@ -79,7 +81,7 @@ def _build_wheel(tmp_path: Path, env: dict[str, str]) -> Path:
         from scripts.bootstrap_platform import source_identity
         from scripts.ci_stage1_compiler import stage1_compiler
         receipt_path = REPO / "build" / "worker-prior-gate" / "stage1.json"
-        assert stage1_compiler(receipt_path, source_identity()) == pcc1.resolve()
+        assert stage1_compiler(receipt_path, source_identity()) == Path(pcc1).resolve()
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         runtime = receipt["runtime"]
         admitted = Path(explicit_archive)
@@ -90,6 +92,10 @@ def _build_wheel(tmp_path: Path, env: dict[str, str]) -> Path:
         for suffix, expected in expected_hashes.items():
             with Path(str(admitted) + suffix).open("rb") as stream:
                 assert hashlib.file_digest(stream, "sha256").hexdigest() == expected
+    elif build_env.get("PCC_RUNTIME_ARCHIVE"):
+        # Bundle the runtime admitted for this run. Without one, the build
+        # hook provisions its own.
+        build_env["PCC_BUILD_RUNTIME_ARCHIVE"] = os.path.abspath(build_env["PCC_RUNTIME_ARCHIVE"])
     try:
         process = _run(
             ["uv", "build", "--wheel", "--out-dir", str(dist), str(REPO)],
