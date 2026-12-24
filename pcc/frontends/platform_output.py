@@ -31,11 +31,15 @@ class PlatformOutput:
         machine = module.triple.split('-', 1)[0]
         arm = machine in ('aarch64', 'arm64')
         self.write_number = 64 if arm else 1
+        self.read_number = 63 if arm else 0
+        self.open_number = 56 if arm else 257
+        self.close_number = 57 if arm else 3
         self.exit_number = 94 if arm else 231
         self._write = None
         self._integer = None
 
-    def _external(self, name, result, parameters):
+    def external(self, name, result, parameters):
+        """The declaration of a function that the platform's libraries define."""
         existing = self.module.globals.get(name)
         if existing is not None:
             return existing
@@ -43,10 +47,38 @@ class PlatformOutput:
 
     def _exit(self, builder, status):
         if self.darwin:
-            builder.call(self._external('_exit', ir.VoidType(), [I32]), [ir.Constant(I32, status)])
+            builder.call(self.external('_exit', ir.VoidType(), [I32]), [ir.Constant(I32, status)])
         else:
             builder.syscall6(_number(self.exit_number), _number(status), *[_number(0) for _ in range(5)])
         builder.unreachable()
+
+    def read(self, builder, descriptor, address, count):
+        """The number of bytes read, 0 at the end, negative after an error. The descriptor has 32 bits."""
+        if self.darwin:
+            read = self.external('read', I64, [I32, I8.as_pointer(), I64])
+            return builder.call(read, [descriptor, address, count])
+        return builder.syscall6(_number(self.read_number), builder.sext(descriptor, I64), builder.ptrtoint(address, I64),
+                                count, _number(0), _number(0), _number(0))
+
+    def open(self, builder, path, purpose):
+        """Open the file of a path that ends with a zero byte, for `input`, `output` or `append`.
+
+        Returns a descriptor of 32 bits, negative after an error. Darwin's `append` does not create a file.
+        """
+        if self.darwin:
+            if purpose == 'output':
+                return builder.call(self.external('creat', I32, [I8.as_pointer(), I32]), [path, ir.Constant(I32, 0o666)])
+            flags = ir.Constant(I32, 0 if purpose == 'input' else 9)
+            return builder.call(self.external('open', I32, [I8.as_pointer(), I32]), [path, flags])
+        flags = {'input': 0, 'output': 577, 'append': 1089}[purpose]
+        return builder.trunc(builder.syscall6(
+            _number(self.open_number), _number(-100), builder.ptrtoint(path, I64), _number(flags), _number(0o666),
+            _number(0), _number(0)), I32)
+
+    def close(self, builder, descriptor):
+        if self.darwin:
+            return builder.call(self.external('close', I32, [I32]), [descriptor])
+        return builder.syscall6(_number(self.close_number), builder.sext(descriptor, I64), *[_number(0)] * 5)
 
     def write_helper(self):
         """void __pcc_rust_std_write_all(i32 fd, i8* bytes, i64 length)."""
@@ -69,7 +101,7 @@ class PlatformOutput:
         b.position_at_end(body)
         address = b.load(pointer)
         if self.darwin:
-            written = b.call(self._external('write', I64, [I32, I8.as_pointer(), I64]), [f.args[0], address, count])
+            written = b.call(self.external('write', I64, [I32, I8.as_pointer(), I64]), [f.args[0], address, count])
         else:
             written = b.syscall6(_number(self.write_number), b.sext(f.args[0], I64), b.ptrtoint(address, I64),
                                  count, _number(0), _number(0), _number(0))
@@ -80,7 +112,7 @@ class PlatformOutput:
         b.branch(test)
         b.position_at_end(failed)
         if self.darwin:
-            code = b.load(b.call(self._external('__error', I32.as_pointer(), []), []))
+            code = b.load(b.call(self.external('__error', I32.as_pointer(), []), []))
             interrupted = b.and_(b.icmp_signed('<', written, _number(0)), b.icmp_signed('==', code, ir.Constant(I32, EINTR)))
         else:
             interrupted = b.icmp_signed('==', written, _number(-EINTR))

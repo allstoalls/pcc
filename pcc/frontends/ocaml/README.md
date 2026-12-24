@@ -1,9 +1,12 @@
-# OCaml syntax
+# OCaml
 
 `parse_source(text, filename)` reads an OCaml source file and returns a tree of
 `Node`s. A name that ends in `.mli` is read as an interface, any other name as
-an implementation. There is no typing, name resolution or code generation. The
-grammar is that of OCaml 5.5.
+an implementation. The grammar is that of OCaml 5.5.
+
+`structures.elaborate(text, filename)` checks one implementation file and gives a
+program of the shared functional layer (`pcc/ir/functional`), which compiles it to
+machine code. No command of pcc reaches it yet; the tests do.
 
 - `lexer.py`: characters to tokens.
 - `cursor.py`: the token cursor, names and paths, attributes and extension nodes.
@@ -38,3 +41,32 @@ loops. Nested brackets, `fun` bodies and modules use Python's stack.
 - The input is text, so invalid UTF-8 in a file is not diagnosed here.
 - Whether a number fits its type is not checked. `1z` is a literal here, as in
   OCaml's own parser; the type checker rejects it.
+
+## From syntax to terms
+
+- `types.py`: types, constructors, labels, scopes and type declarations.
+- `evaluation.py`, `matches.py`: inference and lowering of expressions and
+  patterns in one pass. Operands run from right to left, as OCaml's compilers do.
+- `formats.py`: format strings, whose type depends on their text.
+- `structures.py`: modules, signatures, functors and the whole program. Modules
+  exist only here: each functor application elaborates the body again.
+- `externals.py`: the primitives behind `external`.
+- `library.py`: the usable part of the standard library, written in OCaml.
+
+Unification and generalization are in `pcc/frontends/inference.py`, the
+compilation of patterns in `pcc/ir/functional/matching.py`. Other languages can
+use both.
+
+An exception is an ordinary value that a function returns through a separate path.
+`match ... with exception`, guards, local exceptions, lazy values, recursive data
+and mutable fields work. Integers have 63 bits.
+
+What is missing raises `ocaml.unsupported.*` with its position: objects and
+classes, polymorphic variants, first-class and recursive modules, GADTs, optional
+arguments, effects, boxed integers, and the text of a float. Also:
+
+- A signature hides names and restricts types, but an abstract type still equals
+  what it stands for. A program that breaks an abstraction is accepted.
+- A value that may be mutable is never generalized. OCaml relaxes this where a
+  type variable is only produced.
+- A stack overflow ends the process. It does not raise `Stack_overflow`.

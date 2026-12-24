@@ -1,0 +1,14 @@
+[Circle 2,Rectangle {width = 3, height = 4},Empty]
+Rectangle {width = -1, height = 2}
+pair of area 12 and area 12
+area 0
+[Red,Green,Blue]
+(Green,2,[Red,Green,Blue],LT,Green)
+(True,[Circle 1,Circle 3,Rectangle {width = 1, height = 2},Empty])
+(28,2160,6,9,True,[2,4,6,10,16,18])
+Just (4,"rest")
+DONE
+(1,'a',True)
+(2,'b',False)
+(3,'c',True)
+--- status 0

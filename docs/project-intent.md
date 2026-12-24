@@ -46,11 +46,16 @@ The maintainer fixed this list on 2026-12-24. No language is added to it.
 | Go | the `math/bits` package of Go | yes |
 | Java | Apache Spark (`projects/spark-4.3.0`) | yes |
 | Scala | Apache Spark (`projects/spark-4.3.0`) | no |
-| TypeScript | the TypeScript runtime sources of pcc-node | parser only |
-| Scheme | Chez Scheme (`projects/ChezScheme-10.4.1`) | parser only |
-| OCaml | OCaml (`projects/ocaml-5.5.2`) | parser only |
-| Prolog | Scryer Prolog (`projects/scryer-prolog-0.10.0`), whose engine is Rust | parser only |
-| Haskell | GHC (`projects/ghc-9.14.2`) | parser only |
+| TypeScript | the TypeScript runtime sources of pcc-node | library only |
+| Scheme | Chez Scheme (`projects/ChezScheme-10.4.1`) | library only |
+| OCaml | OCaml (`projects/ocaml-5.5.2`) | library only |
+| Prolog | Scryer Prolog (`projects/scryer-prolog-0.10.0`), whose engine is Rust | library only |
+| Haskell | GHC (`projects/ghc-9.14.2`) | library only |
+
+`library only` means that the frontend compiles programs of its language, and that
+only tests reach it. No command of pcc does, and the target project does not
+compile. The [shared layer](design/functional-layer.md) under these frontends
+lists what is missing.
 
 - **Purpose.** The other languages exist to raise pcc's own ability. A project's
   first blocker names the next missing ability. It is added as a general
@@ -64,7 +69,7 @@ The maintainer fixed this list on 2026-12-24. No language is added to it.
 - **Shared parts.** A frontend owns the syntax, types and semantics of its
   language. Type constraints, SSA, effects and ownership, passes, reference
   execution and the backends are shared wherever the semantics permit it. The
-  [shared layer](design/pcc-ir-optimization.md) records what exists.
+  [architecture inventory](design/pcc-ir-optimization.md) records what exists.
 - **TypeScript.** The language frontend belongs in pcc. The Node interfaces stay
   in pcc-node.
 

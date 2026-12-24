@@ -1,0 +1,162 @@
+"""What of the standard library a program can use, and the routine for each function."""
+from .blocks import PACKED
+
+INFINITY = float("inf")
+
+# Global constants and those of the library objects.
+VALUES = {
+    "NaN": float("nan"), "Infinity": INFINITY,
+    "Number.MAX_SAFE_INTEGER": 9007199254740991.0, "Number.MIN_SAFE_INTEGER": -9007199254740991.0,
+    "Number.MAX_VALUE": 1.7976931348623157e308, "Number.MIN_VALUE": 5e-324, "Number.EPSILON": 2.0 ** -52,
+    "Number.POSITIVE_INFINITY": INFINITY, "Number.NEGATIVE_INFINITY": -INFINITY, "Number.NaN": float("nan"),
+    "Math.PI": 3.141592653589793, "Math.E": 2.718281828459045, "Math.LN2": 0.6931471805599453,
+    "Math.LN10": 2.302585092994046, "Math.LOG2E": 1.4426950408889634, "Math.LOG10E": 0.4342944819032518,
+    "Math.SQRT2": 1.4142135623730951, "Math.SQRT1_2": 0.7071067811865476,
+}
+
+SYMBOLS = {"Symbol.iterator": 0}  # path -> number of the constant
+# What each kind of value has under `Symbol.iterator`.
+ITERATION = {"array": "Array.prototype.values", "text": "String.prototype.[Symbol.iterator]",
+             "map": "Map.prototype.entries", "set": "Set.prototype.values",
+             "iterator": "Iterator.prototype.[Symbol.iterator]"}
+
+# path -> (routine, how it takes its arguments, kind of the result)
+FUNCTIONS = {
+    "String": ("global_string", PACKED, "string"), "Number": ("global_number", PACKED, "number"),
+    "Boolean": ("global_boolean", 1, "boolean"), "parseInt": ("global_parse_int", 2, "number"),
+    "parseFloat": ("global_parse_float", 1, "number"), "isNaN": ("global_is_nan", 1, "boolean"),
+    "isFinite": ("global_is_finite", 1, "boolean"),
+    "Number.parseInt": ("global_parse_int", 2, "number"), "Number.parseFloat": ("global_parse_float", 1, "number"),
+    "Number.isNaN": ("number_is_nan", 1, "boolean"), "Number.isFinite": ("number_is_finite", 1, "boolean"),
+    "Number.isInteger": ("number_is_integer", 1, "boolean"),
+    "Number.isSafeInteger": ("number_is_safe_integer", 1, "boolean"),
+    "String.fromCharCode": ("text_from_char_codes", PACKED, "string"),
+    "String.fromCodePoint": ("text_from_code_points", PACKED, "string"),
+    "Array.isArray": ("array_is_array", 1, "boolean"), "Array.from": ("array_from", 3, None),
+    "Array.of": ("array_from_values", PACKED, None),
+    "Math.floor": ("math_floor", 1, "number"), "Math.ceil": ("math_ceil", 1, "number"),
+    "Math.trunc": ("math_trunc", 1, "number"), "Math.round": ("math_round", 1, "number"),
+    "Math.abs": ("math_abs", 1, "number"), "Math.sign": ("math_sign", 1, "number"),
+    "Math.max": ("math_max", PACKED, "number"), "Math.min": ("math_min", PACKED, "number"),
+    "Math.pow": ("math_pow", 2, "number"), "Math.sqrt": ("math_sqrt", 1, "number"),
+    "Math.imul": ("math_imul", 2, "integer"), "Math.atan2": ("math_atan2", 2, "number"),
+    **{"Math." + name: ("math_" + name, 1, "number") for name in (
+        "fround", "exp", "expm1", "log", "log1p", "log2", "log10", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan",
+        "sinh", "cosh", "tanh", "asinh", "acosh", "atanh")},
+    "Math.clz32": ("math_clz32", 1, "integer"),
+    "Object.keys": ("object_keys", 1, None), "Object.values": ("object_values", 1, None),
+    "Object.entries": ("object_entries", 1, None), "Object.getOwnPropertyNames": ("object_names", 1, None),
+    "Object.assign": ("object_assign", PACKED, None), "Object.fromEntries": ("object_from_entries", 1, None),
+    "Object.freeze": ("object_freeze", 1, None), "Object.isFrozen": ("object_is_frozen", 1, "boolean"),
+    "Object.preventExtensions": ("object_prevent_extensions", 1, None),
+    "Object.isExtensible": ("object_is_extensible", 1, "boolean"), "Object.create": ("object_create", 2, None),
+    "Object.getPrototypeOf": ("object_get_prototype_of", 1, None), "Object.is": ("object_is", 2, "boolean"),
+    "Object.hasOwn": ("object_has_own", 2, "boolean"), "Object.defineProperty": ("object_define_property", 3, None),
+    "JSON.stringify": ("json_stringify", 3, None), "JSON.parse": ("json_parse", 2, None),
+    "console.log": ("console_log", PACKED, "undefined"), "console.info": ("console_log", PACKED, "undefined"),
+    "console.debug": ("console_log", PACKED, "undefined"), "console.error": ("console_error", PACKED, "undefined"),
+    "console.warn": ("console_error", PACKED, "undefined"),
+}
+
+ARRAY_METHODS = {
+    "push": ("array_push", PACKED, 1), "pop": ("array_pop", 0, 0), "shift": ("array_shift", 0, 0),
+    "unshift": ("array_unshift", PACKED, 1), "slice": ("array_slice", 2, 2), "splice": ("array_splice", PACKED, 2),
+    "concat": ("array_concat", PACKED, 1), "join": ("array_join", 1, 1), "toString": ("array_to_text", 0, 0),
+    "reverse": ("array_reverse", 0, 0), "indexOf": ("array_index_of", 2, 1),
+    "lastIndexOf": ("array_last_index_of", PACKED, 1), "includes": ("array_includes", 2, 1),
+    "forEach": ("array_for_each", 2, 1), "map": ("array_map", 2, 1), "filter": ("array_filter", 2, 1),
+    "some": ("array_some", 2, 1), "every": ("array_every", 2, 1), "find": ("array_find", 2, 1),
+    "findIndex": ("find_first", 2, 1), "findLast": ("array_find_last", 2, 1), "findLastIndex": ("find_last", 2, 1),
+    "reduce": ("array_reduce", PACKED, 1), "reduceRight": ("array_reduce_right", PACKED, 1),
+    "fill": ("array_fill", 3, 1), "at": ("array_at", 1, 1), "flat": ("array_flat", 1, 0),
+    "flatMap": ("array_flat_map", 2, 1), "values": ("array_values", 0, 0), "keys": ("array_keys", 0, 0),
+    "entries": ("array_entries", 0, 0), "sort": ("array_sort", 1, 1), "toSorted": ("array_to_sorted", 1, 1),
+    "toReversed": ("array_to_reversed", 0, 0), "with": ("array_with", 2, 2),
+}
+TEXT_METHODS = {
+    "charAt": ("text_char_at", 1, 1), "charCodeAt": ("text_char_code_at", 1, 1),
+    "codePointAt": ("text_code_point_at", 1, 1), "at": ("text_at", 1, 1), "indexOf": ("text_index_of", 2, 1),
+    "lastIndexOf": ("text_last_index_of", 2, 1), "includes": ("text_includes", 2, 1),
+    "startsWith": ("text_starts_with", 2, 1), "endsWith": ("text_ends_with", 2, 1), "slice": ("text_slice", 2, 2),
+    "substring": ("text_substring", 2, 2), "substr": ("text_substr", 2, 2), "toUpperCase": ("text_to_upper", 0, 0),
+    "toLowerCase": ("text_to_lower", 0, 0), "trim": ("text_trim", 0, 0), "trimStart": ("text_trim_start", 0, 0),
+    "trimEnd": ("text_trim_end", 0, 0), "split": ("text_split", 2, 2), "concat": ("text_concat", PACKED, 1),
+    "repeat": ("text_repeat", 1, 1), "padStart": ("text_pad_start", 2, 1), "padEnd": ("text_pad_end", 2, 1),
+    "replace": ("text_replace", 2, 2), "replaceAll": ("text_replace_all", 2, 2),
+    "toString": ("text_value_of", 0, 0), "valueOf": ("text_value_of", 0, 0),
+}
+OBJECT_METHODS = {
+    "hasOwnProperty": ("object_has_own_property", 1, 1), "toString": ("object_to_text", 0, 0),
+    "valueOf": ("object_value_of", 0, 0), "isPrototypeOf": ("object_is_prototype_of", 1, 1),
+    "propertyIsEnumerable": ("object_property_is_enumerable", 1, 1),
+}
+MAP_METHODS = {
+    "get": ("map_get", 1, 1), "set": ("map_set", 2, 2), "has": ("map_has", 1, 1), "delete": ("map_delete", 1, 1),
+    "clear": ("map_clear", 0, 0), "forEach": ("map_for_each", 2, 1), "keys": ("map_keys", 0, 0),
+    "values": ("map_values", 0, 0), "entries": ("map_entries", 0, 0),
+}
+SET_METHODS = {name: item for name, item in MAP_METHODS.items() if name not in ("get", "set")}
+SET_METHODS["add"] = ("set_add", 1, 1)
+
+PROTOTYPES = {"array": "Array", "text": "String", "number": "Number", "boolean": "Boolean", "object": "Object",
+              "function": "Function", "map": "Map", "set": "Set", "iterator": "Iterator"}
+MEMBERS = {
+    "array": {**OBJECT_METHODS, **ARRAY_METHODS}, "text": {**OBJECT_METHODS, **TEXT_METHODS},
+    "number": {**OBJECT_METHODS, "toString": ("number_to_text", 1, 1), "valueOf": ("number_value_of", 0, 0),
+               "toFixed": ("number_to_fixed", 1, 1)},
+    "boolean": {**OBJECT_METHODS, "toString": ("boolean_to_text", 0, 0), "valueOf": ("boolean_value_of", 0, 0)},
+    "object": OBJECT_METHODS,
+    "function": {**OBJECT_METHODS, "call": ("function_call", PACKED, 1), "apply": ("function_apply", 2, 2),
+                 "bind": ("function_bind", PACKED, 1), "toString": ("function_to_text", 0, 0)},
+    "map": {**OBJECT_METHODS, **MAP_METHODS}, "set": {**OBJECT_METHODS, **SET_METHODS},
+    "iterator": {**OBJECT_METHODS, "next": ("iterator_next", 0, 0)},
+}
+
+# The names that JavaScript defines on each prototype, with those that only V8 or old programs use.
+OBJECT_NAMES = """constructor __defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__
+isPrototypeOf propertyIsEnumerable toString valueOf __proto__ toLocaleString""".split()
+STANDARD_MEMBERS = {
+    "array": OBJECT_NAMES + """at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push
+reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every
+some reduce reduceRight toReversed toSorted toSpliced with""".split(),
+    "text": OBJECT_NAMES + """anchor at big blink bold charAt charCodeAt codePointAt concat endsWith fontcolor fontsize
+fixed includes indexOf italics lastIndexOf link localeCompare match matchAll normalize padEnd padStart repeat replace
+replaceAll search slice small split strike sub substr substring sup startsWith trim trimStart trimLeft trimEnd trimRight
+toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase isWellFormed toWellFormed""".split(),
+    "number": OBJECT_NAMES + "toExponential toFixed toPrecision".split(),
+    "boolean": OBJECT_NAMES,
+    "object": OBJECT_NAMES,
+    "function": OBJECT_NAMES + "apply bind call arguments caller prototype".split(),
+    "map": OBJECT_NAMES + "get set has delete clear entries forEach keys size values".split(),
+    "set": OBJECT_NAMES + """has add delete clear entries forEach size values keys union intersection difference
+symmetricDifference isSubsetOf isSupersetOf isDisjointFrom""".split(),
+    "iterator": OBJECT_NAMES + """next map filter take drop flatMap reduce toArray forEach some every
+find return""".split(),
+}
+
+# Methods that no object of the runtime has. A program that uses one must define it itself.
+MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for name in names) - frozenset(
+    name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return"}
+
+CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError")
+CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set"}
+INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "is_object",
+             "Function": "is_function_object"}
+NAMESPACES = ("Math", "Object", "Number", "String", "Array", "console", "JSON", "Reflect", "Symbol", "Promise",
+              "Map", "Set", "Date", "Boolean", "Function", "globalThis", "process")
+KNOWN = NAMESPACES + CLASSES + ("parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity")
+
+
+def function(path):
+    """(routine, how it takes its arguments, `length`) of a function, or of a method as Array.prototype.map, or None."""
+    if path in ITERATION.values() and path.endswith("]"):
+        return "text_iterator" if path.startswith("String") else "iterator_self", 0, 0
+    names = path.split(".")
+    if len(names) == 3 and names[1] == "prototype":
+        for kind, prototype in PROTOTYPES.items():
+            if prototype == names[0]:
+                return MEMBERS[kind].get(names[2])
+    if path not in FUNCTIONS:
+        return None
+    routine, kind, _ = FUNCTIONS[path]
+    return routine, kind, 1 if kind == PACKED else kind

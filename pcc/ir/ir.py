@@ -3246,6 +3246,22 @@ class IRBuilder:
     ) -> Value:
         return _irbuilder_call_from_args_list(self, fn, list(args), name, tail)
 
+    def ret_tail_call(self, fn: Function | Value, args: Iterable[Value]) -> None:
+        """Return the result of a call that must reuse this frame.
+
+        The backend refuses the function instead of keeping the frame. Only
+        text modules carry the requirement, at the end of a block.
+        """
+        if self._direct_builder_plane() is not None:
+            raise ValueError("a required tail call needs a text module")
+        result = self.call(fn, args, "", True)
+        record = self._block._instrs[-1]
+        self._block._replace_record_text(record, record.text.replace("tail call ", "musttail call ", 1))
+        if _looks_like_void_type(result.type):
+            self.ret_void()
+        else:
+            self.ret(result)
+
     def call4_i32(
         self,
         fn: Function | Value,

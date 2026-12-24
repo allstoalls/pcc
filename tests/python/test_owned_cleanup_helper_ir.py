@@ -276,7 +276,8 @@ def test_real_caller_cleanup_root_provenance_and_stackmaps(source):
 @pytest.mark.parametrize('count', [3, 4, 5])
 def test_actual_multi_root_call_helper_signature_and_retirement(count):
     args = ['arg' + str(i) for i in range(count - 1)]
-    source = 'def probe(f, ' + ', '.join(args) + '):\n    return f(' + ', '.join(args) + ')\n'
+    # A call borrows plain names. Attributes are new owners, each in a root of its own.
+    source = 'def probe(f, ' + ', '.join(args) + '):\n    return f(' + ', '.join(a + '.x' for a in args) + ')\n'
     _, text = _emit(source)
     verify_stackmaps(text)
     helper = list(ROOT_HELPERS)[count - 1]

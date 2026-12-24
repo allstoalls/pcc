@@ -1,0 +1,20 @@
+(caught boom)
+(str s)
+outer
+11
+bad thing
+Exception in f: bad "x" and y
+Exception in car: 5 is not a pair
+Exception in vector-ref: 9 is not a valid index for #(1 2)
+in body out
+in out after x
+52#t#f
+121
+6none2
+57100
+(1 2 3)x "x"
+
+abc "q"
+(#\a #\space sym "str" 1 #t #(1 "a"))
+--- status 255
+Exception: variable undefined-function is not bound

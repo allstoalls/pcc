@@ -1,0 +1,314 @@
+"""Modules about numbers: Data.Complex, Numeric, Numeric.Natural, Text.Printf and the integers of a fixed size."""
+COMPLEX = r'''
+module Data.Complex where
+import Prelude
+infix 6 :+
+data Complex a = !a :+ !a deriving (Eq, Show, Read, Functor, Foldable, Traversable)
+realPart, imagPart :: Complex a -> a
+realPart (x :+ _) = x
+imagPart (_ :+ y) = y
+conjugate :: Num a => Complex a -> Complex a
+conjugate (x :+ y) = x :+ negate y
+mkPolar :: Floating a => a -> a -> Complex a
+mkPolar r theta = (r * cos theta) :+ (r * sin theta)
+cis :: Floating a => a -> Complex a
+cis theta = cos theta :+ sin theta
+polar :: RealFloat a => Complex a -> (a, a)
+polar z = (magnitude z, phase z)
+magnitude, phase :: RealFloat a => Complex a -> a
+magnitude (x :+ y) = scaleFloat k (sqrt (sqr (scaleFloat mk x) + sqr (scaleFloat mk y))) where
+  k = max (exponent x) (exponent y)
+  mk = negate k
+  sqr z = z * z
+phase (x :+ y) = if x == 0 && y == 0 then 0 else atan2 y x
+instance RealFloat a => Num (Complex a) where
+  (x :+ y) + (x' :+ y') = (x + x') :+ (y + y')
+  (x :+ y) - (x' :+ y') = (x - x') :+ (y - y')
+  (x :+ y) * (x' :+ y') = (x * x' - y * y') :+ (x * y' + y * x')
+  negate (x :+ y) = negate x :+ negate y
+  abs z = magnitude z :+ 0
+  signum z@(x :+ y) = if x == 0 && y == 0 then 0 else let r = magnitude z in (x / r) :+ (y / r)
+  fromInteger n = fromInteger n :+ 0
+instance RealFloat a => Fractional (Complex a) where
+  (x :+ y) / (x' :+ y') = ((x * x'' + y * y'') / d) :+ ((y * x'' - x * y'') / d) where
+    x'' = scaleFloat k x'
+    y'' = scaleFloat k y'
+    k = negate (max (exponent x') (exponent y'))
+    d = x' * x'' + y' * y''
+  fromRational a = fromRational a :+ 0
+instance RealFloat a => Floating (Complex a) where
+  pi = pi :+ 0
+  exp (x :+ y) = let expx = exp x in (expx * cos y) :+ (expx * sin y)
+  log z = log (magnitude z) :+ phase z
+  sqrt z@(x :+ y) | x == 0 && y == 0 = 0
+                  | otherwise = u :+ (if y < 0 then negate v else v) where
+    (u, v) = if x < 0 then (v', u') else (u', v')
+    v' = abs y / (u' * 2)
+    u' = sqrt ((magnitude z + abs x) / 2)
+  sin (x :+ y) = (sin x * cosh y) :+ (cos x * sinh y)
+  cos (x :+ y) = (cos x * cosh y) :+ negate (sin x * sinh y)
+  tan z = sin z / cos z
+  sinh (x :+ y) = (cos y * sinh x) :+ (sin y * cosh x)
+  cosh (x :+ y) = (cos y * cosh x) :+ (sin y * sinh x)
+  tanh z = sinh z / cosh z
+  asin z@(x :+ y) = y' :+ negate x' where (x' :+ y') = log ((negate y :+ x) + sqrt (1 - z * z))
+  acos z = y'' :+ negate x'' where
+    (x'' :+ y'') = log (z + (negate y' :+ x'))
+    (x' :+ y') = sqrt (1 - z * z)
+  atan z@(x :+ y) = y' :+ negate x' where (x' :+ y') = log (((1 - y) :+ x) / sqrt (1 + z * z))
+  asinh z = log (z + sqrt (z * z + 1))
+  acosh z = log (z + sqrt (z + 1) * sqrt (z - 1))
+  atanh z = 0.5 * log ((1.0 + z) / (1.0 - z))
+'''
+
+NUMERIC = r'''
+module Numeric where
+import Pcc.Base
+showHex, showOct, showBin :: Integral a => a -> ShowS
+showHex = showIntAtBase 16 intToDigit
+showOct = showIntAtBase 8 intToDigit
+showBin = showIntAtBase 2 intToDigit
+showIntAtBase :: Integral a => a -> (Int -> Char) -> a -> ShowS
+showIntAtBase base digit n r | n < 0 = error "Numeric.showIntAtBase: applied to negative number"
+                             | otherwise = go (quotRem n base) r where
+  go (q, d) s = let s' = digit (fromIntegral d) : s in if q == 0 then s' else go (quotRem q base) s'
+showInt :: Integral a => a -> ShowS
+showInt n = shows (toInteger n)
+showSigned :: Real a => (a -> ShowS) -> Int -> a -> ShowS
+showSigned pos p x = if x < 0 then showParen (p > 6) (showChar '-' . pos (negate x)) else pos x
+showFloat :: RealFloat a => a -> ShowS
+showFloat x = showString (showFloating x)
+showFFloat, showEFloat, showGFloat :: RealFloat a => Maybe Int -> a -> ShowS
+showFFloat d x = showString (signed (fixed d) x)
+showEFloat d x = showString (signed (scientific d) x)
+showGFloat d x = if x /= 0 && (abs x < 0.1 || abs x >= 10000000) then showEFloat d x else showFFloat d x
+signed :: RealFloat a => (a -> String) -> a -> String
+signed f x | isNaN x = "NaN"
+           | isInfinite x = if x < 0 then "-Infinity" else "Infinity"
+           | x < 0 || isNegativeZero x = '-' : f (negate x)
+           | otherwise = f x
+digitsAt :: RealFloat a => a -> ([Int], Int)
+digitsAt x = if x == 0 then ([0], 0) else floatToDigits x
+fixed, scientific :: RealFloat a => Maybe Int -> a -> String
+fixed Nothing x = case digitsAt x of
+  (ds, e) | e <= 0 -> "0." ++ replicate (negate e) '0' ++ map intToDigit ds
+          | otherwise -> let (a, b) = splitAt e (map intToDigit ds ++ replicate (e - length ds) '0') in a ++ "." ++ (if null b then "0" else b)
+fixed (Just d) x = let n = max d 0 in case digitsAt x of
+  (ds, e) | e >= 0 -> let (c, is) = roundTo (n + e) ds
+                          (a, b) = splitAt (e + c) (map intToDigit is)
+                      in (if null a then "0" else a) ++ (if null b then "" else '.' : b)
+          | otherwise -> let (c, is) = roundTo n (replicate (negate e) 0 ++ ds)
+                             (a : b) = map intToDigit (if c > 0 then is else 0 : is)
+                         in a : (if null b then "" else '.' : b)
+scientific Nothing x = case digitsAt x of
+  ([0], _) -> "0.0e0"
+  ([a], e) -> intToDigit a : ".0e" ++ show (e - 1)
+  (a : r, e) -> intToDigit a : '.' : map intToDigit r ++ "e" ++ show (e - 1)
+scientific (Just d) x | d <= 0 = case digitsAt x of
+  ([0], _) -> "0e0"
+  (ds, e) -> let (c, is) = roundTo 1 ds in intToDigit (head is) : 'e' : show (e - 1 + c)
+scientific (Just d) x = case digitsAt x of
+  ([0], _) -> '0' : '.' : replicate d '0' ++ "e0"
+  (ds, e) -> let (c, is) = roundTo (d + 1) ds
+                 (a : r) = map intToDigit (if c > 0 then init is else is)
+             in a : '.' : r ++ 'e' : show (e - 1 + c)
+roundTo :: Int -> [Int] -> (Int, [Int])
+roundTo d is = case go d True is of { (0, x) -> (0, x); (_, x) -> (1, 1 : x) } where
+  go n _ [] = (0, replicate n 0)
+  go 0 e (x:xs) = (if x == 5 && e && all (== 0) xs then 0 else if x >= 5 then 1 else 0, [])
+  go n _ (i:xs) = let (c, ds) = go (n - 1) (even i) xs
+                      i' = c + i
+                  in if i' == 10 then (1, 0 : ds) else (0, i' : ds)
+readHex, readOct, readDec, readBin :: (Eq a, Num a) => ReadS a
+readHex = readInt 16 isHexDigit digitToInt
+readOct = readInt 8 isOctDigit digitToInt
+readDec = readInt 10 isDigit digitToInt
+readBin = readInt 2 (`elem` "01") digitToInt
+readInt :: Num a => a -> (Char -> Bool) -> (Char -> Int) -> ReadS a
+readInt b ok value r = case span ok r of
+  ([], _) -> []
+  (ds, t) -> [(foldl (\n d -> n * b + fromInteger (toInteger (value d))) 0 ds, t)]
+readSigned :: Real a => ReadS a -> ReadS a
+readSigned pos = readParen False (\r -> pos r ++ [(negate x, t) | ("-", s) <- lex r, (x, t) <- pos s])
+readFloat :: RealFrac a => ReadS a
+readFloat r = [(x, t) | (s, t) <- lex r, x <- realNumber s]
+lexDigits :: ReadS String
+lexDigits s = case span isDigit s of { ([], _) -> []; p -> [p] }
+'''
+
+NATURAL = r'''
+{-# LANGUAGE MagicHash #-}
+module Numeric.Natural (Natural, minusNaturalMaybe) where
+import Pcc.Base
+newtype Natural = Natural# Integer
+checked# :: Integer -> Natural
+checked# n = if n < 0 then throw Underflow else Natural# n
+minusNaturalMaybe :: Natural -> Natural -> Maybe Natural
+minusNaturalMaybe (Natural# a) (Natural# b) = if a < b then Nothing else Just (Natural# (a - b))
+instance Eq Natural where Natural# a == Natural# b = a == b
+instance Ord Natural where compare (Natural# a) (Natural# b) = compare a b
+instance Show Natural where showsPrec d (Natural# n) = showsPrec d n
+instance Read Natural where readsPrec d s = [(Natural# n, t) | (n, t) <- readsPrec d s, n >= 0]
+instance Num Natural where
+  Natural# a + Natural# b = Natural# (a + b)
+  Natural# a - Natural# b = checked# (a - b)
+  Natural# a * Natural# b = Natural# (a * b)
+  negate (Natural# a) = checked# (negate a)
+  abs n = n
+  signum (Natural# a) = Natural# (signum a)
+  fromInteger = checked#
+instance Real Natural where toRational (Natural# n) = n :% 1
+instance Enum Natural where
+  succ n = n + 1
+  pred n = if n == 0 then errorWithoutStackTrace "Enum.pred{Natural}: tried to take `pred' of 0" else n - 1
+  toEnum = fromIntegral
+  fromEnum (Natural# n) = fromEnum n
+  enumFrom (Natural# a) = map Natural# (enumFrom a)
+  enumFromTo (Natural# a) (Natural# b) = map Natural# (enumFromTo a b)
+  enumFromThen (Natural# a) (Natural# b) = map Natural# (if b >= a then enumFromThen a b else enumFromThenTo a b 0)
+  enumFromThenTo (Natural# a) (Natural# b) (Natural# c) = map Natural# (enumFromThenTo a b c)
+instance Integral Natural where
+  quotRem (Natural# a) (Natural# b) = case quotRem a b of (q, r) -> (Natural# q, Natural# r)
+  divMod = quotRem
+  toInteger (Natural# n) = n
+'''
+
+PRINTF = r'''
+{-# LANGUAGE FlexibleInstances #-}
+module Text.Printf (printf, hPrintf, PrintfType, PrintfArg(..), HPrintfType) where
+import Pcc.Base
+import Numeric (showEFloat, showFFloat, showGFloat, showHex, showOct)
+data Argument = Whole Integer | Real Double | Text String | Letter Char
+class PrintfArg a where argument :: a -> Argument
+instance PrintfArg Int where argument = Whole . toInteger
+instance PrintfArg Integer where argument = Whole
+instance PrintfArg Double where argument = Real
+instance PrintfArg Float where argument = Real . realToFrac
+instance PrintfArg Char where argument = Letter
+instance PrintfArg [Char] where argument = Text
+class PrintfType r where collect :: String -> [Argument] -> r
+instance PrintfType [Char] where collect f as = format f (reverse as)
+instance a ~ () => PrintfType (IO a) where collect f as = putStr (format f (reverse as))
+instance (PrintfArg a, PrintfType r) => PrintfType (a -> r) where collect f as = \a -> collect f (argument a : as)
+class HPrintfType r where collectTo :: Handle -> String -> [Argument] -> r
+instance a ~ () => HPrintfType (IO a) where collectTo h f as = hPutStr h (format f (reverse as))
+instance (PrintfArg a, HPrintfType r) => HPrintfType (a -> r) where collectTo h f as = \a -> collectTo h f (argument a : as)
+printf :: PrintfType r => String -> r
+printf f = collect f []
+hPrintf :: HPrintfType r => Handle -> String -> r
+hPrintf h f = collectTo h f []
+format :: String -> [Argument] -> String
+format "" [] = ""
+format "" _ = error "printf: formatting string ended prematurely"
+format ('%':'%':r) as = '%' : format r as
+format ('%':r) as = let (flags, r1) = span (`elem` "-+ 0#") r
+                        (width, r2, as1) = number r1 as
+                        (precision, r3, as2) = case r2 of { '.':t -> let (p, u, bs) = number t as1 in (Just (maybe 0 id p), u, bs); _ -> (Nothing, r2, as1) }
+                    in case (dropWhile (`elem` "hlLqjzt") r3, as2) of
+                         (c:r4, a:as3) -> pad flags width (one flags precision c a) ++ format r4 as3
+                         (_, []) -> error "printf: argument list ended prematurely"
+                         _ -> error "printf: argument list ended prematurely"
+format (c:r) as = c : format r as
+number :: String -> [Argument] -> (Maybe Int, String, [Argument])
+number ('*':r) (Whole n : as) = (Just (fromInteger n), r, as)
+number r as = case span isDigit r of { ("", _) -> (Nothing, r, as); (ds, t) -> (Just (read ds), t, as) }
+pad :: String -> Maybe Int -> (String, String) -> String
+pad flags width (sign, body) = case width of
+  Just w | n < abs w -> let fill = abs w - n in
+    if '-' `elem` flags || w < 0 then sign ++ body ++ replicate fill ' '
+    else if '0' `elem` flags then sign ++ replicate fill '0' ++ body else replicate fill ' ' ++ sign ++ body
+  _ -> sign ++ body
+  where n = length sign + length body
+one :: String -> Maybe Int -> Char -> Argument -> (String, String)
+one flags precision c a = case (c, a) of
+  ('v', Whole _) -> one flags precision 'd' a
+  ('v', Real _) -> one flags precision 'g' a
+  ('v', Text _) -> one flags precision 's' a
+  ('v', Letter _) -> one flags precision 'c' a
+  ('c', Letter x) -> ("", [x])
+  ('s', Text s) -> ("", maybe s (`take` s) precision)
+  ('s', Letter x) -> ("", [x])
+  (_, Whole n) | c `elem` "di" -> signed n (atLeast (show (abs n)))
+               | c == 'u' -> ("", show n)
+               | c == 'x' -> (if '#' `elem` flags then "0x" else "", atLeast (showHex n ""))
+               | c == 'X' -> (if '#' `elem` flags then "0X" else "", atLeast (map toUpper (showHex n "")))
+               | c == 'o' -> ("", atLeast (showOct n ""))
+               | c == 'c' -> ("", [toEnum (fromInteger n)])
+  (_, Real x) | c `elem` "fF" -> real x (showFFloat (Just (maybe 6 id precision)))
+              | c `elem` "eE" -> real x (showEFloat precision)
+              | c `elem` "gG" -> real x (general precision)
+  (_, Letter x) | c `elem` "dxXou" -> one flags precision c (Whole (toInteger (fromEnum x)))
+  _ -> error ("printf: bad formatting char " ++ show c)
+  where
+    signed n s = (if n < 0 then "-" else plus, s)
+    plus = if '+' `elem` flags then "+" else if ' ' `elem` flags then " " else ""
+    atLeast s = maybe s (\p -> replicate (p - length s) '0' ++ s) precision
+    real x f = (if x < 0 || isNegativeZero x then "-" else plus, f (abs x) "")
+    general p x = if x /= 0 && (abs x < 0.1 || abs x >= 10000000) then showEFloat p x else showFFloat p x
+'''
+
+
+def _whole(name, signed, bits):
+    """A type of whole numbers of a fixed size, kept as an Int or, when that is too small, as an Integer."""
+    base, size = ("Int" if bits < 64 else "Integer"), 1 << bits
+    low, high = (-(size >> 1), (size >> 1) - 1) if signed else (0, size - 1)
+    if base == "Int":
+        narrow = f"n .&. {size - 1}"
+        if signed:
+            narrow = f"case {narrow} of !m -> if m > {high} then m - {size} else m"
+    else:
+        narrow = f"if n >= ({low}) && n <= {high} then n else n `mod` {size}"
+        if signed:
+            narrow = f"if n >= ({low}) && n <= {high} then n else case n `mod` {size} of !m -> if m > {high} then m - {size} else m"
+    each = lambda text, names: "".join("  " + text.replace("@", item) + "\n" for item in names.split())
+    return f'''
+newtype {name} = {name}# {base}
+narrow{name}# :: {base} -> {name}
+narrow{name}# n = {name}# ({narrow})
+instance Eq {name} where {{ {name}# a == {name}# b = a == b; {name}# a /= {name}# b = a /= b }}
+instance Ord {name} where
+  compare ({name}# a) ({name}# b) = compare a b
+{each(f"{name}# a @ {name}# b = a @ b", "< <= > >=")}instance Bounded {name} where {{ minBound = {name}# ({low}); maxBound = {name}# {high} }}
+instance Show {name} where showsPrec d ({name}# n) = showsPrec d n
+instance Read {name} where readsPrec d s = [(fromInteger n, t) | (n, t) <- readsPrec d s]
+instance Num {name} where
+{each(f"{name}# a @ {name}# b = narrow{name}# (a @ b)", "+ - *")}  negate ({name}# a) = narrow{name}# (negate a)
+  abs ({name}# a) = narrow{name}# (abs a)
+  signum ({name}# a) = {name}# (signum a)
+  fromInteger n = narrow{name}# (fromInteger (n {f"`mod` {size}" if base == "Int" else ""}))
+instance Real {name} where toRational ({name}# n) = toInteger n :% 1
+instance Enum {name} where
+  succ n = if n == maxBound then badSucc else n + 1
+  pred n = if n == minBound then badPred else n - 1
+  toEnum n = narrow{name}# (fromIntegral n)
+  fromEnum ({name}# n) = fromIntegral n
+  enumFrom a = enumFromTo a maxBound
+  enumFromTo ({name}# a) ({name}# b) = map {name}# (enumFromTo a b)
+  enumFromThen a b = enumFromThenTo a b (if b >= a then maxBound else minBound)
+  enumFromThenTo ({name}# a) ({name}# b) ({name}# c) = map {name}# (enumFromThenTo a b c)
+instance Integral {name} where
+{each(f"@ ({name}# a) ({name}# b) = narrow{name}# (@ a b)", "quot rem div mod")}  quotRem a b = (quot a b, rem a b)
+  divMod a b = (div a b, mod a b)
+  toInteger ({name}# n) = toInteger n
+instance Bits {name} where
+  {name}# a .&. {name}# b = {"" if signed or bits < 64 else ""}{name}# (a .&. b)
+  {name}# a .|. {name}# b = {name}# (a .|. b)
+  xor ({name}# a) ({name}# b) = {name}# (xor a b)
+  complement ({name}# a) = narrow{name}# (complement a)
+  shiftL ({name}# a) k = if k >= {bits} then {name}# 0 else narrow{name}# (shiftL a k)
+  shiftR ({name}# a) k = {name}# (shiftR a k)
+  testBit ({name}# a) k = k < {bits} && testBit a k
+  bit k = shiftL ({name}# 1) k
+  popCount n = length [k | k <- [0 .. {bits - 1}], testBit n k]
+  zeroBits = {name}# 0
+instance FiniteBits {name} where finiteBitSize _ = {bits}
+instance Ix {name} where
+  range (a, b) = [a .. b]
+  index (a, b) c = if a <= c && c <= b then fromIntegral (toInteger c - toInteger a) else error "Ix.index: out of range"
+  inRange (a, b) c = a <= c && c <= b
+'''
+
+
+def wholes(module, signed, names):
+    return ("{-# LANGUAGE MagicHash, BangPatterns #-}\nmodule " + module + " where\nimport Pcc.Base\n"
+            + "".join(_whole(name, signed, bits) for name, bits in names))

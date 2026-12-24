@@ -220,13 +220,19 @@ entry:
         assert "  bl _" + name in emit_aarch64_darwin_asm(source, optimize=True)
 
 
-def test_indirect_float_and_aggregate_final_calls_keep_call_abi():
-    sources = [
-        ("""define i64 @wrapper(ptr %fn, i64 %x) {
+def test_an_indirect_final_call_jumps_through_x16():
+    """The frame restore does not write x16, and branch protection accepts `br x16` at a function entry."""
+    source = """define i64 @wrapper(ptr %fn, i64 %x) {
 entry:
   %result = call i64 %fn(i64 %x)
   ret i64 %result
-}""", "  blr "),
+}"""
+    assembly = emit_aarch64_darwin_asm(_TRIPLE + source + "\n", optimize=True)
+    assert "  br x16" in assembly and "  blr " not in assembly
+
+
+def test_float_aggregate_and_variadic_final_calls_keep_call_abi():
+    sources = [
         ("""declare i64 @callee(double)
 define i64 @wrapper(double %x) {
 entry:

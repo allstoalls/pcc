@@ -1,0 +1,13 @@
+(112,12)
+Right ([7,8,9],["saw 3","saw 2","saw 1"])
+Left "too large: 9"
+(8,[6,3,10,5,16,8,4,2,1])
+1
+Nothing
+500500
+[1,2,4,8,16]
+[1,2,3,4,5]
+(Compose [Just 1,Nothing],Compose [Just 2,Nothing])
+(1180591620717411303424,-1,-36893488147419103235,2)
+("alpha",False,["beta","gamma"])
+--- status 0

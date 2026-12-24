@@ -25,6 +25,8 @@ from pcc.backend.self_backend_aarch64_darwin import (
 from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.self_backend_precise_stackmaps import FunctionStackMapPlan
 
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
 
 def _managed_reload_ir(frame_padding: int, derived_offset: int) -> str:
     padding = (

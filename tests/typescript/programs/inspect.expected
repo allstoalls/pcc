@@ -1,0 +1,84 @@
+{ a: 1, b: 'x', c: true, d: null, e: undefined, f: -0, g: 1.5 } [] {} [ [] ] [ {} ]
+{ '1': 'one', '2': 'two', 'a-b': 1, '$x': 1, _y: 2, '': 3 } { a: { b: { c: [Object] } } } [ [ [ [Array] ] ] ]
+[ "it's", `a"b'c`, '`\'"', '\t\n\x01\\\ud800' ] it's
+Point { x: 1 } Child { x: 1, y: Point { x: 1 } } {} [class Point] [class Child extends Point] [class (anonymous)] [class Renamed] { name: 'Renamed', count: 1 } Renamed {}
+[Function: plain] [Function: arrow] [Function (anonymous)] {
+  plain: [Function: plain],
+  method: [Function: method],
+  inner: [Function: inner]
+} [Function: bound plain] [Function: max]
+{ a: [Getter/Setter], b: [Getter], c: [Setter] }
+[ 1, <1 empty item>, 3 ] [ <2 empty items> ] [ 1, 2, key: 'z' ] [Object: null prototype] {} Point {}
+Map(2) { 'a' => 1, 'b' => { x: 1 } } Set(3) { 1, 'a', [ 1 ] } Map(0) {} Set(0) {}
+[
+     0,    1,    4,    9,   16,   25,   36,   49,   64,   81,
+   100,  121,  144,  169,  196,  225,  256,  289,  324,  361,
+   400,  441,  484,  529,  576,  625,  676,  729,  784,  841,
+   900,  961, 1024, 1089, 1156, 1225, 1296, 1369, 1444, 1521,
+  1600, 1681, 1764, 1849, 1936, 2025, 2116, 2209, 2304, 2401,
+  2500, 2601, 2704, 2809, 2916, 3025, 3136, 3249, 3364, 3481,
+  3600, 3721, 3844, 3969, 4096, 4225, 4356, 4489, 4624, 4761,
+  4900, 5041, 5184, 5329, 5476, 5625, 5776, 5929, 6084, 6241,
+  6400, 6561, 6724, 6889, 7056, 7225, 7396, 7569, 7744, 7921,
+  8100, 8281, 8464, 8649, 8836, 9025, 9216, 9409, 9604, 9801,
+  ... 1 more item
+] [
+  'a',    'bb',
+  'ccc',  'd',
+  'e',    'f',
+  '中文'
+]
+{
+  long: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  lines: [
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' +
+      'cccccccccccccccccccc'
+  ]
+}
+[
+  { id: 1, name: 'first' },
+  { id: 2, name: 'second' },
+  { id: 3, name: 'third' }
+]
+<ref *1> {
+  name: 'ring',
+  self: [Circular *1],
+  list: [ [Circular *1], { ring: [Circular *1] } ]
+}
+Bob is 42.5 and 42, 1.5% {"a":[1]} { b: { c: {} } } rest { z: 1 }
+100% 1 %s Point { x: 1 } %x
+{"c":[null,null,null],"d":"date d","e":" \u0001\"\ud800"}
+{
+  "a": [
+    1,
+    {
+      "b": 2
+    }
+  ],
+  "c": {},
+  "d": []
+} [
+--1,
+--[
+----2
+--]
+]
+{ '1': {}, b: [ 1, -2500, true, null ], a: 'last' }
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Unexpected token ']', "[1,]" is not valid JSON
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+SyntaxError: Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)
+SyntaxError: Unterminated string in JSON at position 2 (line 1 column 3)
+SyntaxError: Unexpected number in JSON at position 1 (line 1 column 2)
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Unexpected token 'o', "nope" is not valid JSON
+SyntaxError: Unexpected non-whitespace character after JSON at position 9 (line 2 column 2)
+SyntaxError: Unexpected token 'x', ..."[1, 2, 3, x, 4, 5, 6"... is not valid JSON
+[ 1, 2, 3, 4 ] 8 [ 0, 1 ]
+5 [ 7, 8, 9 ] { value: 1, done: false } [ 2, 3 ] [ 'a', '😀' ] true
+{
+  made1: [Function: made1],
+  made1x: [Function: made1x],
+  made1c: [class made1c],
+  [Symbol(Symbol.iterator)]: [Function: [Symbol.iterator]]
+} made1 1.4142135623730951 4
