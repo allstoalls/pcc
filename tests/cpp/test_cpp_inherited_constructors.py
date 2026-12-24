@@ -71,7 +71,6 @@ INVALID = (
     'struct A { A(int); }; struct B : A { using A::A; }; void f(const A &a) { B b(a); }',
 )
 GAPS = (
-    ('struct A { template<class T> A(T *) {} }; struct B : A { using A::A; }; void f() { B b(nullptr); }', 'cpp.unsupported.base-classes'),
     ('struct A { int n; constexpr A(int k) : n(k) {} }; struct B : A { using A::A; }; constexpr B b(1);', 'cpp.unsupported.inline-variables'),
 )
 

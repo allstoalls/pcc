@@ -4492,6 +4492,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_inherited_constructor_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[views-and-packs]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_inherited_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constructors-of-the-base]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

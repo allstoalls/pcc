@@ -690,18 +690,18 @@ lookup. A prvalue that needs an object gets a temporary. If the result could
 still refer to it, as in `make().begin()`, the temporary lives in the enclosing
 block.
 
-A conditional expression selects between objects, xvalues and class values of
-any kind. An operand of another type is converted to the class of the other one,
-and only the selected arm constructs the result object
-([tests](../tests/cpp/test_cpp_conditional_class_values.py)).
-
-A class with a destructor or copy constructor is returned in storage that the
 A derived class whose copies are trivial is passed and returned as a C aggregate when each base
 that has data is a field of its own type in the C record (`class_values.py`). A class with a
 virtual base, or with a member in the tail padding of a base, uses the caller's storage or is
 diagnosed, as is the conversion of a derived class with constructors to a base by value
 ([tests](../tests/cpp/test_cpp_derived_class_values.py)).
 
+A conditional expression selects between objects, xvalues and class values of
+any kind. An operand of another type is converted to the class of the other one,
+and only the selected arm constructs the result object
+([tests](../tests/cpp/test_cpp_conditional_class_values.py)).
+
+A class with a destructor or copy constructor is returned in storage that the
 caller provides (`class_result_objects.py`). A local object that every `return`
 names is built there, so nothing is copied or moved. The caller passes the address
 as the hidden first argument on x86-64 and in `x8` on AArch64.
@@ -1018,9 +1018,10 @@ standard asks. Reaching that end is undefined, and the program stops there
 ([tests](../tests/cpp/test_cpp_result_paths.py)).
 
 `using Base::Base;` makes the constructors of the direct base candidates for the derived
-class. The base gets the caller's arguments without another copy. Constructor templates
-are not inherited yet, and such a constructor has no constant evaluation
-([tests](../tests/cpp/test_cpp_inherited_constructors.py)).
+class. The base gets the caller's arguments without another copy. Such a constructor has no
+constant evaluation ([tests](../tests/cpp/test_cpp_inherited_constructors.py)). A constructor
+template is inherited too: the call deduces its arguments, and each specialization forwards to
+that of the base ([tests](../tests/cpp/test_cpp_inherited_constructor_templates.py)).
 
 `delete` through a base with a virtual destructor calls the deleting destructor of the
 object, which frees the storage with its real size. A destructor can be pure. A program

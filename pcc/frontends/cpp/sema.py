@@ -854,6 +854,8 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     if specialization is not None:
         return specialization
     if getattr(origin, "constructor", False):
+        if getattr(origin, "specialize_inherited", None) is not None:
+            return origin.specialize_inherited(bindings)
         from pcc.frontends.cpp.constructor_templates import specialize
         return specialize(origin, bindings)
     bind = origin.bind_signature_type or substitute
