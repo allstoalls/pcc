@@ -2316,6 +2316,7 @@ def _populate_owned_optimizer_exports(out):
         ("pcc.ir.optimization.instcombine", "instcombine_text", 'Apply local InstCombine-style peepholes; return (new_ir, changed).'),
         ("pcc.ir.optimization.jump_thread", "jump_thread_text", 'Thread constant-decided branches and merge straight-line blocks.'),
         ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", 'Outline frame-forcing slow paths of every eligible definition.'),
+        ("pcc.ir.optimization.share_tls_address", "share_tls_address_text", 'Drop thread-local lookups that an equal lookup dominates.'),
     ):
         out[owner] = {
             name: _native_function_object_export(

@@ -219,7 +219,7 @@ def link_time_ir(ir_text: str, name: str, imports_definitions: bool, deferred: b
         if copies:
             return optimize_ir(imported, IMPORT_PASSES if deferred else _without_pass(IMPORT_PASSES, OUTLINE_PASS))
     if deferred:
-        return optimize_ir(ir_text, OUTLINE_PASS + ",dce")
+        return optimize_ir(ir_text, OUTLINE_PASS + ",share-tls-address,dce")
     return ir_text
 
 

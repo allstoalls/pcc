@@ -48,7 +48,9 @@ PCC_IR_TO_OBJ ?= $(PYTHON) -m pcc.tools.ir_to_obj
 # outline-slow-paths: a helper's null, tagged and immortal exits run with no
 # frame once the paths that call or need stack memory are outlined behind
 # tail calls (LLVM shrink-wraps the same exits).
-PCC_RUNTIME_IR_PASSES ?= mem2reg,sroa,instsimplify,inline-defined-wide,instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,outline-slow-paths,dce
+# share-tls-address: Darwin finds a thread-local address with a call; inlined
+# helpers repeated it for one variable (pcc_gc_store_field_ptr: 11 lookups).
+PCC_RUNTIME_IR_PASSES ?= mem2reg,sroa,instsimplify,inline-defined-wide,instsimplify,inline-defined-wide,jump-thread,instsimplify,instcombine,outline-slow-paths,share-tls-address,dce
 PCC_REPO_ROOT ?= $(abspath ../..)
 
 CFLAGS   ?= -O2 -fPIC -Wall -Wextra -std=c11
