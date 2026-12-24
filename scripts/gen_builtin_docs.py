@@ -68,7 +68,7 @@ def _find(table, name, part: int):
 
 
 @c_abi_export("pcc_builtin_doc")
-def pcc_builtin_doc(owner: c_ptr, name: c_ptr, part: c_int64) -> c_ptr:
+def pcc_builtin_doc(owner: c_ptr, name: c_ptr, part: int) -> c_ptr:
     """NEW str, the signature (``part`` 1) or docstring (2) that CPython gives
     ``name`` of the built-in class ``owner``; the empty owner has the builtins'
     functions and classes. NULL without an exception when there is none."""
