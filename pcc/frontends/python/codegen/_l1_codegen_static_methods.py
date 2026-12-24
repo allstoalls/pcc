@@ -592,7 +592,7 @@ def _part_49(out):
     _append_method(out, '_emit_cancel_pending_return_roots', (('self', 'pos', False), ('loop_exit', 'pos', True), ('root_base', 'pos', True), ('only_slot', 'pos', True)))
     _append_method(out, '_emit_owned_return_through_finally', (('self', 'pos', False), ('value', 'pos', False), ('stmt', 'pos', False), ('source_slot', 'pos', True)))
     _append_method(out, '_emit_generator_yield_expr', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_builtin_exception_and_branch', (('self', 'pos', False), ('exc_name', 'pos', False), ('message', 'pos', False), ('span', 'pos', False), ('', 'kw_only', False), ('open_dead_continuation', 'kw_only', True), ('module_name', 'kw_only', True)))
+    _append_method(out, '_emit_builtin_exception_and_branch', (('self', 'pos', False), ('exc_name', 'pos', False), ('message', 'pos', False), ('span', 'pos', False), ('', 'kw_only', False), ('open_dead_continuation', 'kw_only', True), ('about', 'kw_only', True)))
 
 
 def _part_50(out):

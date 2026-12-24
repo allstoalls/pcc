@@ -727,7 +727,8 @@ def py_raise_module_not_found(name, parent) -> None:
 
 @c_abi_export("py_import_error_name")
 def py_import_error_name(name) -> None:
-    """Give the pending ImportError the ``name`` of the module it is about."""
+    """Give the pending ImportError the ``name`` of the module it is about,
+    or the pending NameError the ``name`` that has no value."""
     if py_err_occurred() == 0:
         return
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)

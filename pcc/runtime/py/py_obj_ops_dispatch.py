@@ -467,6 +467,7 @@ py_exc_is_traceback = extern("py_exc_is_traceback", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_builtin_callable = extern("py_builtin_callable", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
@@ -495,6 +496,8 @@ py_annotations_name = extern("py_annotations_name", (c_ptr,), c_int64)
 py_annotations_store = extern("py_annotations_store", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)
 py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
 py_iter_adapter_type = extern("py_iter_adapter_type", (c_int64,), c_ptr)
+pcc_class_member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
+pcc_descriptor_subclass_new = extern("pcc_descriptor_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_class_owns_function = extern("pcc_class_owns_function", (c_ptr, c_ptr), c_int64)
 py_value_is_abstract = extern("py_value_is_abstract", (c_ptr,), c_int64)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
@@ -3195,9 +3198,9 @@ def _slice_call(args, kwargs):
     return made
 
 
-def _no_dict_setattr_error(type_name, name) -> int:
-    """CPython's AttributeError for setting or deleting ``name`` on an
-    object whose type has no __dict__ for it."""
+def _no_dict_setattr_error(o, type_name, name) -> int:
+    """CPython's AttributeError for setting or deleting ``name`` on ``o``,
+    whose type has no __dict__ for it."""
     message = stack_alloc(200)
     at: int = _cstr_append(message, 0, cstr("'"))
     at = _cstr_append(message, at, type_name)
@@ -3207,6 +3210,7 @@ def _no_dict_setattr_error(type_name, name) -> int:
     at = _cstr_append(message, at, cstr("' and no __dict__ for setting new attributes"))
     store_i8(message, at, 0)
     py_raise_owned(py_exc_new(6, message))
+    _attribute_error_context(o, name)
     return -1
 
 
@@ -3220,7 +3224,7 @@ def _builtin_attribute_store_error(o, name) -> int:
     existing = py_obj_getattr(o, name)
     if ptr_is_null(existing) != 0:
         py_clear_exception()
-        return _no_dict_setattr_error(type_name, name)
+        return _no_dict_setattr_error(o, type_name, name)
     callable_flag = py_builtin_callable(existing)
     py_decref(existing)
     if (_type_of(o) == PY_TYPE_COMPLEX or strcmp(type_name, cstr("range")) == 0) and ptr_eq(
@@ -3253,14 +3257,14 @@ def _builtin_attribute_store_error(o, name) -> int:
     return -1
 
 
-def _slice_setattr_error(name) -> int:
+def _slice_setattr_error(o, name) -> int:
     """A slice's start, stop and step are read-only members and it has no
     __dict__: CPython's AttributeError for setting or deleting ``name``."""
     if (strcmp(name, cstr("start")) == 0 or strcmp(name, cstr("stop")) == 0
             or strcmp(name, cstr("step")) == 0):
         py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
         return -1
-    return _no_dict_setattr_error(cstr("slice"), name)
+    return _no_dict_setattr_error(o, cstr("slice"), name)
 
 
 # py_iter's class slot of range (_RANGE_CLASS there).
@@ -3272,7 +3276,7 @@ def _builtin_instance_setattr_error(o, cls, name) -> int:
     has no __dict__ (a slice, a range or a lazy builtin iterator): its
     AttributeError, or 1 when ``o`` is not such an instance."""
     if ptr_eq(cls, global_load_ptr("pcc_slice_cls")) != 0:
-        return _slice_setattr_error(name)
+        return _slice_setattr_error(o, name)
     kind: int = py_iter_adapter_class_kind(cls)
     if kind == _RANGE_CLASS_KIND:
         # range's start, stop and step are read-only, as slice's are.
@@ -3281,7 +3285,7 @@ def _builtin_instance_setattr_error(o, cls, name) -> int:
             py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
             return -1
     if kind >= 0:
-        return _no_dict_setattr_error(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
+        return _no_dict_setattr_error(o, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
     if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0 and py_dict_view_kind(o) >= 0:
         return _builtin_attribute_store_error(o, name)
     return 1
@@ -3298,7 +3302,7 @@ def _instance_store_status(o, name) -> int:
     if ((load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0
             and ptr_is_null(py_class_lookup(cls, cstr("__setattr__"))) != 0
             and ptr_is_null(py_class_lookup(cls, cstr("__delattr__"))) != 0):
-        return _no_dict_setattr_error(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
+        return _no_dict_setattr_error(o, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
     return _raise_attribute_status(o, name)
 
 
@@ -3891,7 +3895,69 @@ def _raise_module_attribute_error(module, attr):
     return null()
 
 
+# The pending AttributeError; the object and the looked up name's str.
+define_global_i32("pcc_attribute_context_owned_map", 1)
+define_global_i32("pcc_attribute_context_borrowed_map", -2)
+
+
+@c_abi_export("pcc_attribute_error_context")
+def _attribute_error_context(o, name) -> None:
+    """Give a pending AttributeError of the failed lookup ``o.name`` its
+    ``name`` and ``obj``, unless something set one of them: CPython's
+    _PyObject_SetAttributeErrorContext."""
+    error = py_current_exception()
+    if ptr_is_null(error) != 0 or ptr_is_null(o) != 0 or ptr_is_null(name) != 0:
+        return
+    kind = py_exc_builtin_class(6)  # PY_EXC_ATTRIBUTEERROR
+    if ptr_is_null(kind) != 0 or py_exc_matches(error, kind) == 0:
+        return
+    state = py_exc_state(error)
+    if ptr_is_null(state) == 0:
+        members = py_exc_members(state, 0)
+        if ptr_is_null(members) == 0:
+            count: int = py_dict_len(members)
+            py_decref(members)
+            if count != 0:
+                return
+    borrowed = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(borrowed, 0, o)
+    store_ptr(borrowed, C_POINTER_SIZE, null())
+    pcc_gc_frame_enter(global_addr("pcc_attribute_context_borrowed_map"), borrowed)
+    pending = stack_alloc(C_POINTER_SIZE)
+    store_ptr(pending, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_attribute_context_owned_map"), pending)
+    # Storing a member asks for a pending exception, which it must not see.
+    py_tls_exc_swap_slot(pending)
+    owned: int = 0
+    text = pcc_cached_name_key(name)
+    if ptr_is_null(text) != 0:
+        text = py_str_new(name, strlen(name))
+        owned = 1
+    store_ptr(borrowed, C_POINTER_SIZE, text)
+    status: int = -1
+    if ptr_is_null(text) == 0:
+        status = py_exc_state_setattr(load_ptr(pending, 0), cstr("name"), text)
+        if status == 0:
+            status = py_exc_state_setattr(load_ptr(pending, 0), cstr("obj"), load_ptr(borrowed, 0))
+        if owned != 0:
+            py_decref(load_ptr(borrowed, C_POINTER_SIZE))
+    if status != 0:
+        py_clear_exception()
+    py_tls_exc_swap_slot(pending)
+    pcc_gc_frame_leave(pending)
+    pcc_gc_frame_leave(borrowed)
+
+
 def _raise_attribute_error(o, name):
+    """Raise the AttributeError of a lookup that found nothing, unless an
+    exception is pending; NULL."""
+    if py_err_occurred() == 0:
+        _raise_attribute_text(o, name)
+        _attribute_error_context(o, name)
+    return null()
+
+
+def _raise_attribute_text(o, name):
     """Raise CPython's ``'<type>' object has no attribute '<name>'``.
 
     The message used to be the bare attribute name. That is a real diagnostic
@@ -3905,8 +3971,6 @@ def _raise_attribute_error(o, name):
     ``py_exc_alloc`` copies the cstr into a str object, so the scratch buffer
     is released immediately after.
     """
-    if py_err_occurred() != 0:
-        return null()
     attr = name
     if ptr_is_null(attr) != 0:
         attr = cstr("?")
@@ -4908,12 +4972,6 @@ _BOUND_METHOD_ERROR = 7
 _BOUND_METHOD_SLOT_COUNT = 8
 _BOUND_METHOD_INPUT_COUNT = 2
 _BOUND_METHOD_FUNCTION_GET = 39
-# The operations of a property object's methods, which only its type binds.
-_PROPERTY_SET = 60
-_PROPERTY_DELETE = 61
-_PROPERTY_GETTER = 62
-_PROPERTY_SETTER = 63
-_PROPERTY_DELETER = 64
 
 define_global_i32("pcc_bound_method_borrowed_map", -2)
 define_global_i32("pcc_bound_method_owned_map", 8)
@@ -5098,16 +5156,6 @@ def _bound_method_operation(tag: int, name) -> int:
 def _bound_method_name(operation: int):
     if operation == _BOUND_METHOD_FUNCTION_GET:
         return cstr("__get__")
-    if operation == _PROPERTY_SET:
-        return cstr("__set__")
-    if operation == _PROPERTY_DELETE:
-        return cstr("__delete__")
-    if operation == _PROPERTY_GETTER:
-        return cstr("getter")
-    if operation == _PROPERTY_SETTER:
-        return cstr("setter")
-    if operation == _PROPERTY_DELETER:
-        return cstr("deleter")
     if operation == 1:
         return cstr("get")
     if operation == 2:
@@ -5666,12 +5714,6 @@ def _unbound_type_name(tag: int):
         return cstr("function")
     if tag == -5:
         return cstr("method")
-    if tag == PY_TYPE_PROPERTY:
-        return cstr("property")
-    if tag == PY_TYPE_STATICMETHOD:
-        return cstr("staticmethod")
-    if tag == PY_TYPE_CLASSMETHOD:
-        return cstr("classmethod")
     if tag == -7:
         return cstr("wrapper_descriptor")
     if tag == -9:
@@ -5682,13 +5724,11 @@ def _unbound_type_name(tag: int):
 def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
     """CPython's method-descriptor TypeErrors: no receiver, or a receiver of
     another type ("descriptor 'intersection' for 'set' objects doesn't apply
-    to a 'list' object"). A descriptor type's ``__get__``, ``__set__`` and
-    ``__delete__`` are slot wrappers, whose texts differ."""
+    to a 'list' object"). ``__get__`` is a slot wrapper, whose texts
+    differ."""
     type_name = _unbound_type_name(tag)
     method_name = _bound_method_name(operation)
-    slot: int = 0
-    if operation == _BOUND_METHOD_FUNCTION_GET or operation == _PROPERTY_SET or operation == _PROPERTY_DELETE:
-        slot = 1
+    slot: int = 1 if operation == _BOUND_METHOD_FUNCTION_GET else 0
     other = cstr("")
     if ptr_is_null(receiver) == 0:
         other = _obj_type_name_cstr(receiver)
@@ -5760,7 +5800,7 @@ def _py_unbound_method_entry(captures, args):
         _raise_unbound_method_error(tag, operation, receiver)
         py_decref(receiver)
         return null()
-    if operation == _BOUND_METHOD_FUNCTION_GET or operation >= _PROPERTY_SET:
+    if operation == _BOUND_METHOD_FUNCTION_GET:
         bound = py_obj_getattr(receiver, _bound_method_name(operation))
     else:
         bound = _py_bound_method(receiver, operation)
@@ -5783,25 +5823,12 @@ def _py_unbound_method_entry(captures, args):
     return result
 
 
-def _descriptor_type_operation(tag: int, name) -> int:
-    """The operation behind ``name`` of a builtin descriptor type: function,
-    method, property, staticmethod or classmethod."""
-    if strcmp(name, cstr("__get__")) == 0:
-        return _BOUND_METHOD_FUNCTION_GET
-    if tag == PY_TYPE_PROPERTY:
-        operation: int = _PROPERTY_SET
-        while operation <= _PROPERTY_DELETER:
-            if strcmp(name, _bound_method_name(operation)) == 0:
-                return operation
-            operation = operation + 1
-    return 0
-
-
 def _builtin_type_unbound_method(cls, name):
     """A builtin container type's method is its unbound descriptor
     (``set.intersection``), for the methods its instances bind; NULL
     without an error otherwise."""
-    # dict serves its methods from its own native namespace (py_class_getattr).
+    # dict and the descriptor types serve their methods from their own native
+    # namespaces (py_class_getattr).
     builtin_tag: int = py_builtin_type_class_tag(cls)
     descriptor_tag: int = builtin_tag
     if builtin_tag == -6:
@@ -5815,9 +5842,9 @@ def _builtin_type_unbound_method(cls, name):
             or builtin_tag == -7 or builtin_tag == -8 or builtin_tag == -9)
             and strcmp(name, cstr("__call__")) == 0):
         return py_function_call_member()
-    if (builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -7 or builtin_tag == -9
-            or builtin_tag == PY_TYPE_PROPERTY or builtin_tag == PY_TYPE_STATICMETHOD or builtin_tag == PY_TYPE_CLASSMETHOD):
-        operation = _descriptor_type_operation(builtin_tag, name)
+    if builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -7 or builtin_tag == -9:
+        if strcmp(name, cstr("__get__")) == 0:
+            operation = _BOUND_METHOD_FUNCTION_GET
     elif builtin_tag == PY_TYPE_LIST or builtin_tag == PY_TYPE_SET:
         # bytes and bytearray, too, keep every method in their namespaces.
         operation = _bound_method_operation(builtin_tag, name)
@@ -6004,8 +6031,11 @@ def py_obj_getattr_for_call(o, name, out_self):
         if atomic_load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, "relaxed") != 0:
             pcc_diagnostics_runtime_log_event_code(7, 5, tag, 0, o)
         result = py_instance_getattr_for_call(o, name, out_self)
-        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+        if ptr_is_null(result) == 0:
             return result
+        if py_err_occurred() != 0:
+            _attribute_error_context(o, name)
+            return null()
         return _raise_attribute_error(o, name)
     if (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL or tag == PY_TYPE_FLOAT
             or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW):
@@ -6313,7 +6343,11 @@ def _getattr_missing(o, name, fallback):
 
 @c_abi_export("py_obj_getattr")
 def py_obj_getattr(o, name):
-    return _py_obj_getattr_impl(o, name, null())
+    result = _py_obj_getattr_impl(o, name, null())
+    if ptr_is_null(result) != 0:
+        # The error can come from a __getattr__ or a property.
+        _attribute_error_context(o, name)
+    return result
 
 
 @c_abi_export("py_obj_getattr_with_default")
@@ -8348,10 +8382,19 @@ def _descriptor_call_body(slots, tokens, tag: int) -> int:
             return -1
     elif tag != PY_TYPE_PROPERTY:
         if nkwargs != 0:
-            py_raise_owned(py_exc_new(3, cstr("descriptor constructor takes no keyword arguments")))
+            py_raise_owned(py_exc_new(3, cstr("staticmethod() takes no keyword arguments")
+                                      if tag == PY_TYPE_STATICMETHOD
+                                      else cstr("classmethod() takes no keyword arguments")))
             return -1
         if nargs != 1:
-            py_raise_owned(py_exc_new(3, cstr("descriptor constructor expected exactly one argument")))
+            message = stack_alloc(80)
+            at: int = _cstr_append(message, 0, cstr("staticmethod")
+                                   if tag == PY_TYPE_STATICMETHOD else cstr("classmethod"))
+            at = _cstr_append(message, at, cstr(" expected 1 argument, got "))
+            decimal = stack_alloc(24)
+            at = _cstr_append(message, at, pcc_class_member_decimal(decimal, nargs))
+            store_i8(message, at, 0)
+            py_raise_owned(py_exc_new(3, message))
             return -1
     elif nargs + nkwargs > _PROPERTY_PARAMETER_COUNT:
         return _constructor_clinic_arity_error(
@@ -8475,17 +8518,19 @@ def _exception_base_init(inst, cls, args, kwargs):
     ``cls`` that comes to no other first. Returns the instance, which this can
     move, or NULL with its reference released."""
     family: int = py_exc_member_family(cls)
+    own_new: int = 0
     if family == 0 or family == 14:
-        # __new__ has kept the arguments. OSError's checks the keywords too,
-        # unless the program's __new__ was called with them.
-        if family == 0 or py_class_exception_override(cls, cstr("__new__")) == 0:
-            if _exc_check_keywords(family, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), kwargs) != 0:
-                py_decref(inst)
-                return null()
-        return inst
+        own_new = py_class_exception_override(cls, cstr("__new__"))
+        if family == 14 and own_new != 0:
+            # OSError's __init__ leaves all to its __new__, which the
+            # program's __new__ has called.
+            return inst
     if _exc_check_keywords(family, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), kwargs) != 0:
         py_decref(inst)
         return null()
+    if family == 14 or family == 0 and own_new == 0:
+        # __new__ has kept the arguments.
+        return inst
     slots = stack_alloc(_EXC_INIT_SLOT_COUNT * C_POINTER_SIZE)
     store_ptr(slots, _EXC_INIT_RECEIVER * C_POINTER_SIZE, inst)
     store_ptr(slots, _EXC_INIT_ARGS * C_POINTER_SIZE, null())
@@ -8644,12 +8689,22 @@ def _class_call_new(callable_obj, args, kwargs):
         frozen = py_frozenset_subclass_new(callable_obj, args, kwargs)
         if ptr_is_null(frozen) == 0 or py_err_occurred() != 0:
             return frozen
+        wrapped = pcc_descriptor_subclass_new(callable_obj, args, kwargs)
+        if ptr_is_null(wrapped) == 0 or py_err_occurred() != 0:
+            return wrapped
     if ptr_is_null(new_method) != 0 or is_tagged_int(new_method) != 0:
-        return _require_call_result(
+        created = _require_call_result(
             py_instance_new(callable_obj),
             cstr("py_instance_new"),
             cstr("py_instance_new returned NULL without setting an exception"),
         )
+        # py_class_mark_exception_subclass set this bit when the class was
+        # created. A __new__ of the program passes its own choice of arguments
+        # to the builtin class's.
+        if (ptr_is_null(created) == 0
+                and (load_i32(callable_obj, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0):
+            return py_exception_new_args(created, args)
+        return created
     if load_i32(new_method, 8) != PY_TYPE_FUNC:
         return _require_call_result(
             py_instance_new(callable_obj),
@@ -8904,14 +8959,6 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             # ``__new__`` returned something else; CPython skips ``__init__``
             # and hands that object back untouched.
             return inst
-        # py_class_mark_exception_subclass set this bit when the class was
-        # created. A per-call MRO walk here (read barriers on every class
-        # call) left test_classmethod_constructor_consumes_temporary_tuples
-        # with undestroyed objects under GC4.
-        if (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
-            inst = py_exception_new_args(inst, args)
-            if ptr_is_null(inst) != 0:
-                return null()
         init_method = py_class_lookup(callable, cstr("__init__"))
         if (ptr_is_null(init_method) != 0
                 and (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):

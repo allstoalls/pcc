@@ -1182,6 +1182,10 @@ int64_t py_class_attrs_retarget(PyClassObject *from, PyClassObject *to);
  * __init__ separately. */
 PyObject *py_instance_new(PyClassObject *cls);
 
+/* ``object.__new__(cls)``: py_instance_new, or TypeError for a class whose
+ * instances a builtin's own __new__ makes. */
+PyObject *py_object_new(PyClassObject *cls);
+
 /* Direct field accessors by slot index. No bounds check at runtime in the
  * fast path — codegen is expected to emit a valid index. A defensive
  * check is kept (returns NULL / is a no-op on out-of-range) so malformed

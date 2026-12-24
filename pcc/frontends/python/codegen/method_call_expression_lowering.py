@@ -1424,7 +1424,7 @@ class MethodCallExpressionLoweringMixin:
         ):
             # The new instance can immediately become a method receiver.
             # Publish it before checking errors or retiring the class operand.
-            return self._emit_owned_operand_runtime_call(expr, "py_instance_new", 1)
+            return self._emit_owned_operand_runtime_call(expr, "py_object_new", 1)
         if (
             attr.name == "__new__"
             and _method_is_name(attr.obj)
@@ -1487,6 +1487,11 @@ class MethodCallExpressionLoweringMixin:
             binding_fd = self._native_class_method_def(binding_owner, attr.name)
             if binding_owner is not None and not binding_owner.valueclass:
                 kind = binding_owner.method_kinds.get(attr.name, "instance")
+                if kind == "property_getter":
+                    # The call applies to what the getter returns.
+                    return self._emit_callable_attribute_call(
+                        attr.obj, attr.name, expr.args, expr.kwargs, expr.span, call_expr=expr,
+                    )
                 bound_receiver = kind == "classmethod" or kind != "static" and class_object is None
                 # An instance's __getattribute__ runs before argument
                 # evaluation, even when its target method has a proven direct
@@ -2067,6 +2072,9 @@ class MethodCallExpressionLoweringMixin:
                 if from_class is not None
                 else None
             )
+            if parent_info is not None and parent_info.method_kinds.get(attr.name) == "property_getter":
+                # The call applies to what the inherited getter returns.
+                return self._emit_dynamic_super_call(expr, attr.name, from_class, super_args)
             if parent_info is not None:
                 current_method_kind = (
                     getattr(self, "current_method_kind", None) or "instance"
