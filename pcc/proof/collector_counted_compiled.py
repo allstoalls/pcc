@@ -175,7 +175,7 @@ def pool_quiet(
                 head, space, kept, trans(quiet(pools)(i * 16)(and_false_right(i * 16 == 0, a.live(pools), no_pool)), top),
                 trans(quiet(pools)(i * 16 + 8)(and_false_right(i * 16 + 8 == 0, a.live(pools), no_pool)), left), shelf_moves(
                     m, k, a.live, all_dropped(a, v, items).live, open, with_one(open, v), home, placed(home, v, 17), empty, i, head, kept,
-                    lambda p: lambda _: lambda aside: lambda _: stays_quiet(a, m, k, open, home, v, items, quiet, filled, p, aside), shelf,
+                    lambda p: lambda _: lambda _: lambda aside: lambda _: stays_quiet(a, m, k, open, home, v, items, quiet, filled, p, aside), shelf,
                 ), line_through(a, v, items, kept, good, slots, line), lambda p: lambda t: trans(all_dropped_named(a, v, items, p, turned(p, v, by_value(
                     open, p, v, on_open_shelf(m, a.live, open, home, empty, i, head, kept, shelf, p, t), filled
                 ))), closed(p)(t)),
@@ -249,7 +249,7 @@ def same_heap_pool(
                 head, space, kept, trans(quiet(pools)(i * 16)(and_false_right(i * 16 == 0, a.live(pools), no_pool)), top),
                 trans(quiet(pools)(i * 16 + 8)(and_false_right(i * 16 + 8 == 0, a.live(pools), no_pool)), left), shelf_moves(
                     m, k, a.live, a.live, open, open, home, home, empty, i, head, kept,
-                    lambda p: lambda _: lambda _: lambda _: StaysHere(quiet_block(a.live, m, k, quiet, p), Refl(), Refl(), Refl()), shelf,
+                    lambda p: lambda _: lambda _: lambda _: lambda _: StaysHere(quiet_block(a.live, m, k, quiet, p), Refl(), Refl(), Refl()), shelf,
                 ), line, closed,
             )
 

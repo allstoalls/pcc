@@ -247,7 +247,10 @@ class Formed[m: Memory, live: Fn[Nat, Bool], edges: List[Edge], pools: Nat, b: N
 
 @dataclass(frozen=True)
 class Form[m: Memory, live: Fn[Nat, Bool], edges: List[Edge], pools: Nat, b: Nat](Formed[m, live, edges, pools, b]):
-    """``d`` is the block of the descriptor. The object has ``words`` fixed words and then elements of ``stride`` bytes."""
+    """``d`` is the block of the descriptor. The object has ``words`` fixed words and then elements of ``stride`` bytes.
+
+    The word of its size is a number if there are slots in its elements. An object that was in a pool has the link in it still.
+    """
     d: Nat
     words: Nat
     stride: Nat
@@ -264,7 +267,8 @@ class Form[m: Memory, live: Fn[Nat, Bool], edges: List[Edge], pools: Nat, b: Nat
     first: Eq[m.heap(d)(24), Count(nonneg(start))]
     many: Eq[m.heap(d)(32), Count(nonneg(fixed))]
     element: Eq[m.heap(d)(40), Count(nonneg(once(each)))]
-    size: Eq[m.heap(b)(24), Count(nonneg(elements))]
+    size: Fn[Eq[each, True], Eq[m.heap(b)(24), Count(nonneg(elements))]]
+    sized: Eq[takes_word(m.heap(b)(24)), True]
     flags: Eq[flagged(m.heap(b)(12)), True]
     room: Room(m, b, words)
     high: Eq[32 <= start, True]
@@ -311,14 +315,15 @@ def form_moves(
     """An object stays what it is when its block, its descriptor and what it names do."""
     match form:
         case Form(
-            d, words, stride, start, fixed, each, elements, items, typed, static, apart, prefix, width, first, many, element, size, flags, room, high,
+            d, words, stride, start, fixed, each, elements, items, typed, static, apart, prefix, width, first, many, element, size, sized, flags, room, high,
             row, kids,
         ):
             return Form(
                 d, words, stride, start, fixed, each, elements, items, trans(same(16)(Refl()), typed), dead(d)(static), apart,
                 trans(tables(d)(static)(apart)(8)(Refl()), prefix), trans(tables(d)(static)(apart)(16)(Refl()), width),
                 trans(tables(d)(static)(apart)(24)(Refl()), first), trans(tables(d)(static)(apart)(32)(Refl()), many),
-                trans(tables(d)(static)(apart)(40)(Refl()), element), trans(same(24)(Refl()), size),
+                trans(tables(d)(static)(apart)(40)(Refl()), element), lambda has: trans(same(24)(Refl()), size(has)),
+                trans(cong(lambda c: takes_word(c), same(24)(Refl())), sized),
                 trans(cong(lambda c: flagged(c), same(12)(Refl())), flags), room_moves(m, k, b, words, same, room), high,
                 row_moves(m, k, b, start, slot_count(each, fixed, elements), items, same, high, row), kids_named(edges, after, b, items, names, kids),
             )
@@ -373,20 +378,24 @@ class StaysHere[
 def shelf_moves(
     m: Memory, k: Memory, live: Fn[Nat, Bool], then: Fn[Nat, Bool], open: Fn[Nat, Bool], opened: Fn[Nat, Bool], home: Fn[Nat, Nat],
     moved: Fn[Nat, Nat], empty: Nat, i: Nat, head: Word, items: List[Nat],
-    stays: Pi[Nat, lambda p: Fn[Eq[live(p), True], Eq[open(p), True], Eq[home(p), i], Stays[m, k, live, then, open, opened, home, moved, p]]],
+    stays: Pi[Nat, lambda p: Fn[
+        Member[p, items], Eq[live(p), True], Eq[open(p), True], Eq[home(p), i], Stays[m, k, live, then, open, opened, home, moved, p],
+    ]],
     shelf: Shelf[m, live, open, home, empty, i, head, items],
 ) -> Shelf[k, then, opened, moved, empty, i, head, items]:
     match items, shelf:
         case (Nil(), NoneKept()):
             return NoneKept()
         case (Cons(p, rest), Keeps(alive, aside, place, typed, flags, room, next, word, more)):
-            match stays(p)(alive)(aside)(place):
+            match stays(p)(First())(alive)(aside)(place):
                 case StaysHere(block, still, away, there):
                     return Keeps(
                         trans(still, alive), trans(away, aside), trans(there, place), trans(block(16)(Refl()), typed),
                         trans(cong(lambda c: flagged(c), block(12)(Refl())), flags), room_moves(m, k, p, i, block, room), next,
                         trans(block(24)(Refl()), word),
-                        shelf_moves(m, k, live, then, open, opened, home, moved, empty, i, next, rest, stays, more),
+                        shelf_moves(
+                            m, k, live, then, open, opened, home, moved, empty, i, next, rest, lambda q: lambda t: stays(q)(Later(t)), more
+                        ),
                     )
 
 

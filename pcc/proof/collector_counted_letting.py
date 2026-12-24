@@ -79,7 +79,7 @@ def other_pool(
         case OnePool(head, space, items, top, left, shelf, line, closed):
             return OnePool(head, space, items, trans(tops, top), trans(spaces, left), shelf_moves(
                 m, k, a.live, a.live, open, open, home, placed(home, v, words), empty, i, head, items,
-                lambda p: lambda alive: lambda _: lambda place: stays_beside(m, k, a, open, home, pools, v, words, i, small, away, no_pool, same, p, alive, place),
+                lambda p: lambda _: lambda alive: lambda _: lambda place: stays_beside(m, k, a, open, home, pools, v, words, i, small, away, no_pool, same, p, alive, place),
                 shelf,
             ), line, closed)
 
@@ -109,7 +109,7 @@ def new_pool(
         Address(At(v, 0)), monus(space, 1), Cons(v, items), tops, trans(spaces, cong(lambda n: Count(n), one_less(space, some))), Keeps(
             alive, aside, branch(nat_eq_refl(v), Refl()), typed, flags, room, head, word, shelf_moves(
                 m, k, a.live, a.live, open, open, home, placed(home, v, words), empty, words, head, items,
-                lambda p: lambda lives: lambda _: lambda place: stays_beside(
+                lambda p: lambda _: lambda lives: lambda _: lambda place: stays_beside(
                     m, k, a, open, home, pools, v, words, words, small, away, no_pool, same, p, lives, place
                 ), shelf,
             )
@@ -261,7 +261,7 @@ def pool_without(
         case OnePool(head, space, items, top, left, shelf, line, closed):
             return OnePool(head, space, items, trans(first, top), trans(same(pools)(table)(i * 16 + 8)(Refl()), left), shelf_moves(
                 m, k, a.live, discarded(a, v, False).live, open, open, home, home, empty, i, head, items,
-                lambda p: lambda alive: lambda _: lambda place: stays_when_gone(m, k, a, open, home, v, i, small, away, same, p, place), shelf,
+                lambda p: lambda _: lambda alive: lambda _: lambda place: stays_when_gone(m, k, a, open, home, v, i, small, away, same, p, place), shelf,
             ), give_line(a, v, items, lambda t: lambda e: names_nothing(a.edges, v, nothing, t, e), lambda y: lambda t: turned(y, v, by_place(
                 home, y, v, i, on_shelf(m, a.live, open, home, empty, i, head, items, shelf, y, t), small, away
             )), line), lambda p: lambda t: trans(named_left(a.edges, v, p, turned(p, v, by_place(
@@ -392,9 +392,9 @@ def has_space(space: Nat, e: Eq[space == 0, False]) -> Eq[1 <= space, True]:
 
 def small_one(
     w: World, h: Host, a: Heap, m: Memory, open: Fn[Nat, Bool], home: Fn[Nat, Nat], empty: Nat, pools: Nat, v: Nat, hidden: List[Nat], rest: List[Nat],
-    words: Nat, count: Nat, elements: Nat, away: Eq[home(v), 17], alive: Eq[a.live(v), True], aside: Eq[open(v), True],
+    words: Nat, count: Nat, away: Eq[home(v), 17], alive: Eq[a.live(v), True], aside: Eq[open(v), True],
     nothing: Eq[named(a.edges, v), Nil()], counted: Eq[m.heap(v)(0), Count(nonneg(count))], flags: Eq[flagged(m.heap(v)(12)), True],
-    size: Eq[m.heap(v)(24), Count(nonneg(elements))], room: Room(m, v, words), small: Eq[words <= 16, True], no_pool: Eq[a.live(pools), False],
+    sized: Eq[takes_word(m.heap(v)(24)), True], room: Room(m, v, words), small: Eq[words <= 16, True], no_pool: Eq[a.live(pools), False],
     line: Line[a, Cons(v, rest)], shown: Showing[a, m, open, home, empty, pools, hidden], pool: Pool[a, m, open, home, empty, pools, words],
     out: Out[Unit], comes: Eq[out, looks(w, h, untyped(m, v, empty), v, words, pools)],
 ) -> LetGo[a, m, open, empty, pools, v, hidden, rest, out]:
@@ -415,11 +415,11 @@ def small_one(
                                 m, v, 0, 16, Link(At(empty, 0)), pools, words * 16 + 8, turned(v, pools, by_value(a.live, v, pools, alive, no_pool))
                             ), left), some),
                             keeps_it(
-                                untyped(m, v, empty), v, words, pools, space, head, elements, by_value(a.live, v, pools, alive, no_pool), trans(put_other(
+                                untyped(m, v, empty), v, words, pools, space, head, by_value(a.live, v, pools, alive, no_pool), trans(put_other(
                                     m, v, 0, 16, Link(At(empty, 0)), pools, words * 16 + 8, turned(v, pools, by_value(a.live, v, pools, alive, no_pool))
                                 ), left), trans(put_other(
                                     m, v, 0, 16, Link(At(empty, 0)), pools, words * 16, turned(v, pools, by_value(a.live, v, pools, alive, no_pool))
-                                ), top), size,
+                                ), top), sized,
                             ),
                         )), into_pool(
                             a, m, open, home, empty, pools, v, words, hidden, small, away, head, space, items, top, has_space(space, some), shelf, others,
@@ -438,16 +438,16 @@ def lets_go_of(
 ) -> LetGo[a, m, open, empty, pools, v, hidden, rest, discard(w, h, m, empty, pools, Address(At(v, 0)))]:
     """What the code does with a dead object is ``discarded``, and it decides itself whether it keeps the object."""
     match look(is_small(words, stride)), body, shown:
-        case (Inl(yes), Body(_, elements, count, _, _, _, size, counted, flags), Shown(_, _, _, _, _, _, no_pool, pooled)):
+        case (Inl(yes), Body(_, count, _, _, _, sized, counted, flags), Shown(_, _, _, _, _, _, no_pool, pooled)):
             return small_one(
-                w, h, a, m, open, home, empty, pools, v, hidden, rest, words, count, elements, away, alive, aside, nothing, counted, flags, size, room,
+                w, h, a, m, open, home, empty, pools, v, hidden, rest, words, count, away, alive, aside, nothing, counted, flags, sized, room,
                 pool_numbers(words, band_left(32 + words * 8 <= 160, stride == 0, yes)), no_pool, line, shown,
                 pooled(words)(pool_numbers(words, band_left(32 + words * 8 <= 160, stride == 0, yes))), discard(w, h, m, empty, pools, Address(At(v, 0))),
                 trans(starts(w, h, m, empty, pools, v, words, stride, body), cong(lambda c: looks(w, h, untyped(m, v, empty), v, words, pools) if c else (
                     gives_back(w, h, untyped(m, v, empty), v)
                 ), yes)),
             )
-        case (Inr(no), Body(_, _, count, _, _, _, _, counted, flags), _):
+        case (Inr(no), Body(_, count, _, _, _, _, counted, flags), _):
             return sent_back(
                 w, h, a, m, open, home, empty, pools, v, hidden, rest, count, away, alive, nothing, counted, flags, line, shown,
                 discard(w, h, m, empty, pools, Address(At(v, 0))), trans(starts(w, h, m, empty, pools, v, words, stride, body), cong(

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
 from pcc.proof.candidate_revalidation import counted
 from pcc.proof.collection import First, Later, Member, clash, into, look, tally
-from pcc.proof.collector_counted_code import end, end_object, fixed_2, obtain, release, retain
+from pcc.proof.collector_counted_code import fixed, obtain, release, retain
 from pcc.proof.collector_counted_compiled import on_open_shelf, quiet_block, same_heap
 from pcc.proof.collector_counted_discard import reads, stores_word
 from pcc.proof.collector_counted_ends import Ending, ItEnded, it_ends, line_apart, owner_lives
@@ -83,7 +83,7 @@ def pool_recounted(
                 head, space, items, trans(quiet(pools)(i * 16)(and_false_right(i * 16 == 0, a.live(pools), no_pool)), top),
                 trans(quiet(pools)(i * 16 + 8)(and_false_right(i * 16 + 8 == 0, a.live(pools), no_pool)), left), shelf_moves(
                     m, k, a.live, a.live, open, open, home, home, empty, i, head, items,
-                    lambda p: lambda _: lambda _: lambda _: StaysHere(quiet_block(a.live, m, k, quiet, p), Refl(), Refl(), Refl()), shelf,
+                    lambda p: lambda _: lambda _: lambda _: lambda _: StaysHere(quiet_block(a.live, m, k, quiet, p), Refl(), Refl(), Refl()), shelf,
                 ), line_recounted(a, owners, counts, v, items, same, own, lambda p: lambda t: turned(p, v, by_value(
                     open, p, v, on_open_shelf(m, a.live, open, home, empty, i, head, items, shelf, p, t), filled
                 )), line), closed,

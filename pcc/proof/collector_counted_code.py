@@ -4,8 +4,9 @@ Written by ``python -m pcc.proof.extract_compiled``. Do not edit: change
 ``pcc/ir/objects.py`` and write it again.
 
 ``empty`` is the block of the descriptor without slots, and ``pools`` that of the
-table of kept objects. ``fixed_2`` stands for the functions of every size up to
-the largest one that is kept.
+table of kept objects. The code has a function for each number ``k`` of fixed
+words from 0 to 16. They differ in the places of their pools, and ``fixed`` is
+all of them.
 """
 from __future__ import annotations
 
@@ -55,5 +56,5 @@ def obtain(fuel: Nat, w: World, h: Host, m: Memory, empty: Nat, pools: Nat, a0: 
     return bind(makes_word(a0, a1, lambda p: lambda n: pcc_rt_object_alloc(fuel, w, h, m, p, n)), lambda m: lambda x4: bind(is_number(m, x4, 0), lambda m: lambda x5: (Unfinished() if x5 else Done(m, x4))))
 
 
-def fixed_2(fuel: Nat, w: World, h: Host, m: Memory, empty: Nat, pools: Nat, a0: Word) -> Out[Word]:
-    return bind(load_at(m, Address(At(pools, 0)), 32), lambda m: lambda x4: bind(is_number(m, x4, 0), lambda m: lambda x5: (bind(load_at(m, x4, 24), lambda m: lambda x9: bind(store_at(m, Address(At(pools, 0)), 32, x9), lambda m: lambda _: bind(load_at(m, Address(At(pools, 0)), 40), lambda m: lambda x10: bind(plus(m, x10, Number(nonneg(1))), lambda m: lambda x11: bind(store_at(m, Address(At(pools, 0)), 40, x11), lambda m: lambda _: bind(store_at(m, x4, 16, a0), lambda m: lambda _: Done(m, x4))))))) if (not x5) else bind(obtain(fuel, w, h, m, empty, pools, a0, Number(nonneg(0))), lambda m: lambda x6: Done(m, x6)))))
+def fixed(fuel: Nat, w: World, h: Host, m: Memory, empty: Nat, pools: Nat, k: Nat, a0: Word) -> Out[Word]:
+    return bind(load_at(m, Address(At(pools, k * 16)), 0), lambda m: lambda x4: bind(is_number(m, x4, 0), lambda m: lambda x5: (bind(load_at(m, x4, 24), lambda m: lambda x9: bind(store_at(m, Address(At(pools, k * 16)), 0, x9), lambda m: lambda _: bind(load_at(m, Address(At(pools, k * 16 + 8)), 0), lambda m: lambda x10: bind(plus(m, x10, Number(nonneg(1))), lambda m: lambda x11: bind(store_at(m, Address(At(pools, k * 16 + 8)), 0, x11), lambda m: lambda _: bind(store_at(m, x4, 16, a0), lambda m: lambda _: Done(m, x4))))))) if (not x5) else bind(obtain(fuel, w, h, m, empty, pools, a0, Number(nonneg(0))), lambda m: lambda x6: Done(m, x6)))))

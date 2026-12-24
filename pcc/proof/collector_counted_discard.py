@@ -141,12 +141,11 @@ class Bodied[m: Memory, v: Nat, pools: Nat, words: Nat, stride: Nat](Data):
 @dataclass(frozen=True)
 class Body[m: Memory, v: Nat, pools: Nat, words: Nat, stride: Nat](Bodied[m, v, pools, words, stride]):
     d: Nat
-    elements: Nat
     counted: Nat
     typed: Eq[m.heap(v)(16), Link(At(d, 0))]
     prefix: Eq[m.heap(d)(8), Count(nonneg(32 + words * 8))]
     width: Eq[m.heap(d)(16), Count(nonneg(stride))]
-    size: Eq[m.heap(v)(24), Count(nonneg(elements))]
+    sized: Eq[takes_word(m.heap(v)(24)), True]
     count: Eq[m.heap(v)(0), Count(nonneg(counted))]
     flags: Eq[flagged(m.heap(v)(12)), True]
 
@@ -264,7 +263,7 @@ def starts(w: World, h: Host, m: Memory, empty: Nat, pools: Nat, v: Nat, words: 
 ]:
     """The object loses its slots, and its size decides where it goes."""
     match body:
-        case Body(d, _, _, typed, prefix, width, _, _, _):
+        case Body(d, _, typed, prefix, width, _, _, _):
             return step(reads(m, m.heap(v)(16), Link(At(d, 0)), Address(At(d, 0)), typed, Refl()), step(
                 reads(m, m.heap(d)(8), Count(nonneg(32 + words * 8)), Number(nonneg(32 + words * 8)), prefix, Refl()), step(
                     reads(m, m.heap(d)(16), Count(nonneg(stride)), Number(nonneg(stride)), width, Refl()), step(
@@ -310,9 +309,9 @@ def top_there(m: Memory, words: Nat, pools: Nat, space: Nat, top: Word, first: E
 
 
 def keeps_it(
-    m: Memory, v: Nat, words: Nat, pools: Nat, space: Nat, top: Word, elements: Nat, apart: Eq[v == pools, False],
+    m: Memory, v: Nat, words: Nat, pools: Nat, space: Nat, top: Word, apart: Eq[v == pools, False],
     left: Eq[m.heap(pools)(words * 16 + 8), Count(nonneg(space))], first: Eq[m.heap(pools)(words * 16), word_cell(top)],
-    size: Eq[m.heap(v)(24), Count(nonneg(elements))],
+    sized: Eq[takes_word(m.heap(v)(24)), True],
 ) -> Eq[keeps(m, v, words, pools, Number(nonneg(space))), Done(kept(m, v, words, pools, space, top), Tt())]:
     return step(takes_one(m, space), step(
         stores_word(m, pools, words * 16 + 8, 0, Number(nonneg(space) - nonneg(1)), Count(nonneg(space)), left, Refl()), step(
@@ -320,9 +319,9 @@ def keeps_it(
                 with_space(m, words, pools, space), with_space(m, words, pools, space).heap(pools)(words * 16), word_cell(top), top,
                 top_there(m, words, pools, space, top, first), reads_back(with_space(m, words, pools, space), top),
             ), step(
-                stores_word(with_space(m, words, pools, space), v, 0, 24, top, Count(nonneg(elements)), trans(
-                    put_other(m, pools, words * 16 + 8, 0, Count(nonneg(space) - nonneg(1)), v, 24, apart), size
-                ), Refl()), step(
+                stores_word(with_space(m, words, pools, space), v, 0, 24, top, m.heap(v)(24), put_other(
+                    m, pools, words * 16 + 8, 0, Count(nonneg(space) - nonneg(1)), v, 24, apart
+                ), sized), step(
                     stores_word(
                         put(with_space(m, words, pools, space), At(v, 0), 24, word_cell(top)), pools, words * 16, 0, Address(At(v, 0)), word_cell(top),
                         trans(

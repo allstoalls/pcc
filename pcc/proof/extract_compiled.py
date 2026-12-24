@@ -26,11 +26,11 @@ import sys
 
 from pcc.ir.compat import ir
 from pcc.ir.managed import I64
-from pcc.ir.objects import CountedObjects
+from pcc.ir.objects import POOLED, CountedObjects
 
 PREFIX = "x_"
-#: The functions that are translated, callees first. ``fixed_2`` has two fixed words.
-FUNCTIONS = ("retain", "discard", "end", "release", "obtain", "fixed_2")
+#: The functions that are translated, callees first. ``fixed`` has one for each number of fixed words.
+FUNCTIONS = ("retain", "discard", "end", "release", "obtain")
 TABLES = {"@x_type_0": "empty", "@x_pools": "pools"}  # Static data and the parameter that is its block.
 FATAL = "pcc_debug_fatal_py"
 
@@ -112,9 +112,10 @@ def generated():
     objects.discard(builder, value)
     objects.retain(builder, value)
     objects.release(builder, value)
-    objects.fixed(builder, 1, 0, 2)
+    for words in range(POOLED + 1):
+        objects.fixed(builder, 1, 0, words)
     builder.ret_void()
-    return {name: objects.helpers[name] for name in FUNCTIONS}
+    return {name: objects.helpers[name] for name in (*FUNCTIONS, *(f"fixed_{words}" for words in range(POOLED + 1)))}
 
 
 class Code:
@@ -245,7 +246,9 @@ class Code:
             base, index = item.args
             word, offset = self.pointer(base)
             if index.isdigit():
-                self.places[item.name] = word, offset + int(index) * (1 if item.detail == "i8" else 8)
+                offset += int(index) * (1 if item.detail == "i8" else 8)
+                table = re.fullmatch(r"Address\(At\((\w+), 0\)\)", word)
+                self.places[item.name] = (f"Address(At({table[1]}, {offset}))", 0) if table else (word, offset)
                 return then()
             if item.detail != "i64" or offset:
                 raise Unsupported(f"{self.name}: an index in {base}")
@@ -411,8 +414,9 @@ Written by ``python -m pcc.proof.extract_compiled``. Do not edit: change
 ``pcc/ir/objects.py`` and write it again.
 
 ``empty`` is the block of the descriptor without slots, and ``pools`` that of the
-table of kept objects. ``fixed_2`` stands for the functions of every size up to
-the largest one that is kept.
+table of kept objects. The code has a function for each number ``k`` of fixed
+words from 0 to 16. They differ in the places of their pools, and ``fixed`` is
+all of them.
 """
 from __future__ import annotations
 
@@ -429,13 +433,25 @@ from pcc.proof.runtime import Nat, nonneg
 '''
 
 
+def by_size(functions, calls):
+    """One definition for the functions of all sizes. Each of them must be what it says for its size."""
+    written = [Code("fixed", functions[f"fixed_{words}"], calls).write() for words in range(POOLED + 1)]
+    first, second = (f"Address(At(pools, {place}))" for place in ("k * 16", "k * 16 + 8"))
+    text, = written[2]
+    text = text.replace("Address(At(pools, 32))", first).replace("Address(At(pools, 40))", second)
+    for words, (found,) in enumerate(written):
+        if found != text.replace(first, f"Address(At(pools, {16 * words}))").replace(second, f"Address(At(pools, {16 * words + 8}))"):
+            raise Unsupported(f"fixed_{words} differs from the functions of other sizes")
+    return text.replace("pools: Nat, ", "pools: Nat, k: Nat, ", 1)
+
+
 def translate():
     functions, calls, lines = generated(), {}, []
     for name in FUNCTIONS:
         code = Code(name, functions[name], calls)
         lines.extend(code.write())
         calls[name] = code.fuel
-    return HEADER + "\n\n".join(lines)
+    return HEADER + "\n\n".join([*lines, by_size(functions, calls)])
 
 
 if __name__ == "__main__":

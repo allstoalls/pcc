@@ -29,7 +29,7 @@ from pcc.proof.collector_counted_shown import (
 from pcc.proof.collector_counted_slot_loop import (
     Apart, Chain, Counts, Gives, NobodyWaits, Quiet, Row, Waits, chain_same, put_elsewhere, put_here, quiet_put, slots_give,
 )
-from pcc.proof.collector_counted_words import is_number, load_at, plus, store_at, times_number, word_cell
+from pcc.proof.collector_counted_words import is_number, load_at, plus, store_at, takes_word, times_number, word_cell
 from pcc.proof.collector_refinement import branch, otherwise, step
 from pcc.proof.heap_safety import Good, Heap, Sound, with_one
 from pcc.proof.memory import At, Count, Done, Link, Memory, Out, Unfinished, World, bind, put
@@ -57,14 +57,16 @@ def from_place(fuel: Nat, w: World, h: Host, m: Memory, empty: Nat, pools: Nat, 
     )
 
 
-def counts_slots(m: Memory, v: Nat, fixed: Nat, each: Bool, elements: Nat, size: Eq[m.heap(v)(24), Count(nonneg(elements))]) -> Eq[
+def counts_slots(m: Memory, v: Nat, fixed: Nat, each: Bool, elements: Nat, size: Fn[
+    Eq[each, True], Eq[m.heap(v)(24), Count(nonneg(elements))]
+]) -> Eq[
     (Done(m, Number(nonneg(fixed))) if once(each) == 0 else bind(load_at(m, Address(At(v, 0)), 24), lambda m: lambda x20: bind(
         plus(m, Number(nonneg(fixed)), x20), lambda m: lambda x21: Done(m, x21)
     ))), Done(m, Number(nonneg(slot_count(each, fixed, elements))))
 ]:
     match each:
         case True:
-            return step(reads(m, m.heap(v)(24), Count(nonneg(elements)), Number(nonneg(elements)), size, Refl()), Refl())
+            return step(reads(m, m.heap(v)(24), Count(nonneg(elements)), Number(nonneg(elements)), size(Refl()), Refl()), Refl())
         case False:
             return Refl()
 
@@ -84,7 +86,7 @@ def eight_each(m: Memory, n: Nat) -> Eq[times_number(m, Number(nonneg(n)), 8), D
 def finds_slots(
     fuel: Nat, w: World, h: Host, m: Memory, empty: Nat, pools: Nat, v: Nat, head: Word, d: Nat, start: Nat, fixed: Nat, each: Bool, elements: Nat,
     typed: Eq[m.heap(v)(16), Link(At(d, 0))], first: Eq[m.heap(d)(24), Count(nonneg(start))], many: Eq[m.heap(d)(32), Count(nonneg(fixed))],
-    element: Eq[m.heap(d)(40), Count(nonneg(once(each)))], size: Eq[m.heap(v)(24), Count(nonneg(elements))],
+    element: Eq[m.heap(d)(40), Count(nonneg(once(each)))], size: Fn[Eq[each, True], Eq[m.heap(v)(24), Count(nonneg(elements))]],
 ) -> Eq[
     end_object(suc(fuel), w, h, m, empty, pools, Address(At(v, 0)), head),
     from_place(fuel, w, h, m, empty, pools, v, head, start, start + slot_count(each, fixed, elements) * 8),
@@ -166,13 +168,13 @@ class IsDone[
 
 
 def body_after(
-    live: Fn[Nat, Bool], m: Memory, k: Memory, v: Nat, pools: Nat, words: Nat, stride: Nat, d: Nat, elements: Nat, count: Nat, quiet: Quiet(live, m, k),
+    live: Fn[Nat, Bool], m: Memory, k: Memory, v: Nat, pools: Nat, words: Nat, stride: Nat, d: Nat, count: Nat, quiet: Quiet(live, m, k),
     typed: Eq[m.heap(v)(16), Link(At(d, 0))], prefix: Eq[m.heap(d)(8), Count(nonneg(32 + words * 8))], width: Eq[m.heap(d)(16), Count(nonneg(stride))],
-    size: Eq[m.heap(v)(24), Count(nonneg(elements))], counted: Eq[k.heap(v)(0), Count(nonneg(count))], flags: Eq[flagged(m.heap(v)(12)), True],
+    sized: Eq[takes_word(m.heap(v)(24)), True], counted: Eq[k.heap(v)(0), Count(nonneg(count))], flags: Eq[flagged(m.heap(v)(12)), True],
 ) -> Bodied[k, v, pools, words, stride]:
     return Body(
-        d, elements, count, trans(quiet(v)(16)(Refl()), typed), trans(quiet(d)(8)(Refl()), prefix), trans(quiet(d)(16)(Refl()), width),
-        trans(quiet(v)(24)(Refl()), size), counted, trans(cong(lambda c: flagged(c), quiet(v)(12)(Refl())), flags),
+        d, count, trans(quiet(v)(16)(Refl()), typed), trans(quiet(d)(8)(Refl()), prefix), trans(quiet(d)(16)(Refl()), width),
+        trans(cong(lambda c: takes_word(c), quiet(v)(24)(Refl())), sized), counted, trans(cong(lambda c: flagged(c), quiet(v)(12)(Refl())), flags),
     )
 
 
@@ -198,7 +200,7 @@ def one_object(
         case Shown(good, bare, counts, forms, settled, _, _, _):
             match forms(v)(owner_lives(a, v, good, line_single(a, v, waiting, line)))(ready):
                 case Form(
-                    d, words, stride, start, fixed, each, elements, items, typed, _, _, prefix, width, first, many_slots, element, size, flags, room, high,
+                    d, words, stride, start, fixed, each, elements, items, typed, _, _, prefix, width, first, many_slots, element, size, sized, flags, room, high,
                     row, kids,
                 ):
                     match empties(a, v, items, waiting, good, bare, kids, line), slots_give(
@@ -210,8 +212,8 @@ def one_object(
                                 w, h, all_dropped(a, v, items), k, with_one(open, v), placed(home, v, 17), empty, pools, v,
                                 all_waiting(a, v, items, waiting), all_waiting(a, v, items, waiting), words, stride,
                                 body_after(
-                                    a.live, m, k, v, pools, words, stride, d, elements, all_dropped(a, v, items).counts(v), quiet, typed, prefix, width,
-                                    size, counts1(v)(owner_lives(
+                                    a.live, m, k, v, pools, words, stride, d, all_dropped(a, v, items).counts(v), quiet, typed, prefix, width,
+                                    sized, counts1(v)(owner_lives(
                                         all_dropped(a, v, items), v, good1, line_single(all_dropped(a, v, items), v, all_waiting(a, v, items, waiting), line1)
                                     ))(line_apart(all_dropped(a, v, items), v, all_waiting(a, v, items, waiting), line1)), flags,
                                 ), room_moves(m, k, v, words, quiet_block(a.live, m, k, quiet, v), room), branch(nat_eq_refl(v), Refl()),
