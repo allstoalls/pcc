@@ -7627,10 +7627,14 @@ class ClassLowering:
                         "py_class_add_method", (class_root, function),
                         suffix_args=(lookup_name_ptr,), argument_order=(0, 2, 1), span=method_def.span,
                     )
-                parent._slot_call_runtime_call(
-                    "py_" + descriptor_kind + "_new", (function,), result_slot=output,
-                    span=method_def.span,
-                )
+                if mname == ANNOTATE_FUNCTION:
+                    # CPython's namespace holds the function itself.
+                    parent._slot_call_copy_source(output, function, span=method_def.span)
+                else:
+                    parent._slot_call_runtime_call(
+                        "py_" + descriptor_kind + "_new", (function,), result_slot=output,
+                        span=method_def.span,
+                    )
                 parent._guard_cpy_value_not_null(builder.load(output))
                 parent._release_slot_call_roots((function,))
                 parent._try_err_block = output_cleanup

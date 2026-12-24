@@ -353,7 +353,7 @@ def _coroutine_resume(coro, value, error, slots, scratch):
         return null()
     if state == _CORO_LEGACY_STATE or state == _CORO_FRESH_STATE:
         if ptr_is_null(error) and ptr_is_null(value) == 0 and ptr_eq(value, global_load_ptr("py_None")) == 0:
-            _raise_typeerror(cstr("cannot send non-None value to a just-started coroutine"))
+            _raise_typeerror(cstr("can't send non-None value to a just-started coroutine"))
             return null()
     if state == _CORO_LEGACY_STATE:
         if ptr_is_null(error) == 0:
@@ -374,7 +374,7 @@ def _coroutine_resume(coro, value, error, slots, scratch):
             py_raise(error)
             return null()
         if ptr_is_null(value) == 0 and ptr_eq(value, global_load_ptr("py_None")) == 0:
-            _raise_typeerror(cstr("cannot send non-None value to a just-started coroutine"))
+            _raise_typeerror(cstr("can't send non-None value to a just-started coroutine"))
             return null()
         entry = load_ptr(coro, _CORO_ENTRY_OFFSET)
         store_ptr(slots, _CORO_TEMP, call_ptr2(entry, pcc_gc_load_ptr(coro, ptr_add(coro, _CORO_CAPTURES_OFFSET)), pcc_gc_load_ptr(coro, ptr_add(coro, _CORO_ARGUMENTS_OFFSET))))
@@ -914,15 +914,20 @@ def py_await(awaitable):
     return pcc_class_object_typed_error(cstr("'"), awaitable, cstr("' object can't be awaited"))
 
 
-def _bad_await_result(awaitable, iterator) -> None:
+def _bad_await_result(awaitable, iterator, coroutine: int) -> None:
     """Raise ``Cls.__await__() must return an iterator, not X``."""
     head = py_obj_type_name(awaitable)
     text = cstr(".__await__() must return an iterator, not ")
+    if coroutine != 0:
+        text = cstr(".__await__() must return an iterator, not coroutine")
     tail = py_str_new(text, strlen(text))
     if ptr_is_null(head) == 0 and ptr_is_null(tail) == 0:
         joined = py_str_concat(head, tail)
         if ptr_is_null(joined) == 0:
-            pcc_class_object_typed_error(py_str_utf8(joined), iterator, cstr(""))
+            if coroutine != 0:
+                _raise_typeerror(py_str_utf8(joined))
+            else:
+                pcc_class_object_typed_error(py_str_utf8(joined), iterator, cstr(""))
             py_decref(joined)
     if ptr_is_null(head) == 0:
         py_decref(head)
@@ -958,8 +963,13 @@ def py_await_iterator(awaitable):
         return null()
     # __await__ returns an iterator, not another coroutine or arbitrary value.
     fits: int = 0
-    if is_tagged_int(iterator) == 0 and _type_of(iterator) != PY_TYPE_COROUTINE and (
-            _type_of(iterator) != PY_TYPE_GEN or _awaits_as_coroutine(iterator) == 0):
+    coroutine: int = 0
+    if is_tagged_int(iterator) == 0:
+        if _type_of(iterator) == PY_TYPE_COROUTINE:
+            coroutine = 1
+        elif _type_of(iterator) == PY_TYPE_GEN:
+            coroutine = _awaits_as_coroutine(iterator)
+    if coroutine == 0:
         checked = py_obj_iter(iterator)
         if ptr_is_null(checked):
             py_clear_exception()
@@ -967,7 +977,7 @@ def py_await_iterator(awaitable):
             fits = ptr_eq(checked, iterator)
             py_decref(checked)
     if fits == 0:
-        _bad_await_result(awaitable, iterator)
+        _bad_await_result(awaitable, iterator, coroutine)
         py_decref(iterator)
         return null()
     return iterator

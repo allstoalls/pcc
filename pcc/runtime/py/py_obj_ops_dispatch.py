@@ -6464,7 +6464,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             kind_class = _iter_type_class(o)
             hint = null()
             if ptr_is_null(kind_class) == 0:
-                hint = py_class_lookup(kind_class, name)
+                hint = py_obj_getattr_maybe(kind_class, name)
                 py_decref(kind_class)
             if ptr_is_null(hint) != 0:
                 return _getattr_missing(o, name, fallback)

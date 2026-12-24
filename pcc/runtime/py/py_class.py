@@ -4201,6 +4201,11 @@ def _class_getattr_found(cls, name):
                 value = _builtin_class_text(cls, part)
                 if ptr_is_null(value) == 0 or py_err_occurred() != 0:
                     return value
+                if part == 1:
+                    # Not the member of the class's instances.
+                    value = global_load_ptr("py_None")
+                    py_incref(value)
+                    return value
         value = _class_attr_lookup_in_mro(cls, name)
     if py_err_occurred() != 0:
         return null()

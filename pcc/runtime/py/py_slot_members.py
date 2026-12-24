@@ -72,6 +72,7 @@ py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+strncmp = extern("strncmp", (c_ptr, c_ptr, c_int64), c_int32)
 
 # The class of each kind of descriptor.
 define_global_null_ptr_array("pcc_member_descriptor_class", 2)
@@ -397,13 +398,40 @@ def _own_members_fill(cls) -> int:
     return 0
 
 
+def _type_attribute_names(kind: int):
+    if kind == _GETSET:
+        return cstr("__name__ __qualname__ __bases__ __mro__ __module__ __abstractmethods__ __dict__ __doc__ __text_signature__ __annotations__ __annotate__ __type_params__ ")
+    return cstr("__base__ __flags__ ")
+
+
+def _answered_by_metaclass(name) -> int:
+    """1 for an attribute that a class has as an instance of type or object,
+    whose data descriptors come before the class's own namespace."""
+    if strcmp(name, cstr("__class__")) == 0:
+        return 1
+    length: int = strlen(name)
+    kind: int = 0
+    while kind < 2:
+        names = _type_attribute_names(kind)
+        start: int = 0
+        end: int = 0
+        while load_i8(names, end) != 0:
+            if load_i8(names, end) == 32:
+                if end - start == length and strncmp(ptr_add(names, start), name, length) == 0:
+                    return 1
+                start = end + 1
+            end = end + 1
+        kind = kind + 1
+    return 0
+
+
 def _attribute_names(cls, kind: int):
     """The attributes of a builtin class that are descriptors of ``kind`` in
     CPython and that the runtime answers, each with a space after it."""
     name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
     getset: int = 1 if kind == _GETSET else 0
     if strcmp(name, cstr("type")) == 0:
-        return cstr("__name__ __qualname__ __bases__ __mro__ __module__ __abstractmethods__ __dict__ __doc__ __text_signature__ __annotations__ __annotate__ __type_params__ ") if getset != 0 else cstr("__base__ __flags__ ")
+        return _type_attribute_names(kind)
     if strcmp(name, cstr("function")) == 0:
         return cstr("__code__ __defaults__ __kwdefaults__ __annotations__ __annotate__ __dict__ __doc__ __module__ __name__ __qualname__ __type_params__ ") if getset != 0 else cstr("__closure__ __globals__ ")
     if strcmp(name, cstr("object")) == 0:
@@ -532,6 +560,7 @@ def pcc_class_slot_kept(cls, name) -> int:
 def pcc_class_slot_member(cls, name):
     """The NEW descriptor that ``cls`` or a base has for its slot or, if it is
     a builtin class, its attribute ``name``, or NULL."""
+    from_metaclass: int = _answered_by_metaclass(name)
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
@@ -543,7 +572,8 @@ def pcc_class_slot_member(cls, name):
             flags: int = load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET)
             namespace = null()
             if (flags & PY_FLAG_IMMORTAL) != 0:
-                namespace = pcc_builtin_attributes(owner)
+                if from_metaclass == 0:
+                    namespace = pcc_builtin_attributes(owner)
                 if py_err_occurred() != 0:
                     return null()
             elif (flags & _SLOT_MEMBERS_CLASS_FLAG) != 0:

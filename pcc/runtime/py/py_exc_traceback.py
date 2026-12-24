@@ -80,7 +80,6 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
-py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_get = extern("py_tls_exc_get", (), c_ptr)
@@ -98,7 +97,7 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr)
+py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
@@ -1053,15 +1052,10 @@ def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
 
     # A finalizer may reenter here and publish first. No cache mutex or graph
     # lock spans construction, and the losing candidate never escapes.
-    store_ptr(candidate, 0, py_class_new(name, null(), 0, null(), 0))
+    store_ptr(candidate, 0, py_class_new_builtin(name, null(), 0, null(), 0))
     _tb_adopt(candidate)
     if ptr_is_null(load_ptr(candidate, 0)):
         return _tb_error(cstr("class cache allocation failed"))
-    module = py_str_new(cstr("builtins"), 8)
-    if ptr_is_null(module) != 0 or py_class_setattr_raw(load_ptr(candidate, 0), cstr("__module__"), module) != 0:
-        py_decref(module)
-        return _tb_error(cstr("class cache allocation failed"))
-    py_decref(module)
     if pcc_mutex_lock(mutex) != 0:
         _tb_discard_class(candidate)
         return _tb_error(cstr("class cache publication lock failed"))

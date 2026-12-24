@@ -58,6 +58,7 @@ py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -108,6 +109,13 @@ def _joined(head, tail):
 
 def _text(value):
     return py_str_new(value, strlen(value))
+
+
+def _decimal(value: int):
+    number = py_int_from_i64(value)
+    text = py_obj_str(number)
+    py_decref(number)
+    return text
 
 
 def _put(target, name, value) -> int:
@@ -416,7 +424,12 @@ def _closure_captures(descriptor, closure):
     elif count != 0:
         return _type_error(cstr("arg 5 (closure) must be tuple"))
     if given != count:
-        py_raise_owned(py_exc_new(2, cstr("the closure has another length than the code's free variables")))
+        text = _joined(_text(load_ptr(descriptor, CODE_NAME)), _text(cstr(" requires closure of length ")))
+        text = _joined(text, _decimal(count))
+        text = _joined(_joined(text, _text(cstr(", not "))), _decimal(given))
+        if ptr_is_null(text) == 0:
+            py_raise_owned(py_exc_new(2, py_str_utf8(text)))
+            py_decref(text)
         return null()
     if count == 0:
         return py_tuple_new(0)

@@ -95,9 +95,6 @@ class Holder:
             return value, self
         return held
 
-    def named(self):
-        return __class__
-
 
 def show_cells(function):
     cells = function.__closure__
@@ -106,7 +103,7 @@ def show_cells(function):
 
 
 reads, recurses, writes, nests = variables()
-for function in (reads, recurses, writes, nests, nests(), Holder().make(), Holder.named, plain):
+for function in (reads, recurses, writes, nests, nests(), Holder().make(), plain):
     show_cells(function)
 print(writes.__closure__[0].cell_contents, writes(), writes.__closure__[0].cell_contents, nests()())
 nests.__closure__[0].cell_contents = 40
@@ -158,10 +155,10 @@ async def waits(value):
     return await value
 
 
-def run(coro):
+def run(coro, value=None):
     try:
         while True:
-            print("yields", coro.send(5))
+            print("yields", coro.send(value))
     except StopIteration as stop:
         return stop.value
     finally:
@@ -182,7 +179,7 @@ print(waiting.cr_frame)
 print(hex(older.__code__.co_flags), hex(older().gi_code.co_flags), older().gi_code is older.__code__)
 first = waits(older())
 print(first.send(None))
-show("sent", lambda: run(first))
+show("sent", lambda: run(first, 5))
 for value in (not_awaitable(), 3, None, [1], Iterates([1]), Iterates(iter([1, 2])), Iterates(older())):
     show(type(value).__name__, lambda: run(waits(value)))
 

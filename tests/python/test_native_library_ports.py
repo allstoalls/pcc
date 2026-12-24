@@ -199,7 +199,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
               "enum_module", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
-              "opcode_module", "types_module",
+              "opcode_module", "types_module", "definition_objects", "annotationlib_module",
               "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":

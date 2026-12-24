@@ -653,7 +653,8 @@ class _Body:
             self.cd, name, self.info.methods[name], definition, lowering._cname_ptr(name), wrapper or "method",
         )
         parent._publish_slot_call_owned(output, value, label="class method")
-        if wrapper:
+        # CPython's namespace holds the annotate function itself.
+        if wrapper and name != ANNOTATE_FUNCTION:
             wrapped = self.roots.hold(parent._new_slot_call_root("class.method.descriptor"))
             _runtime_call(parent, "py_" + wrapper + "_new", (output,), wrapped, definition.span)
             return wrapped
