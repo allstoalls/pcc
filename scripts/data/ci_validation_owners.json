@@ -1734,6 +1734,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dependent_value_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[ranges-constants-and-defaults]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_dollar_identifiers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[macros-labels-and-names]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -4976,6 +4983,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_max_alignment.py::test_alignment_with_owned_headers",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constexpr-constructors-at-run-time]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

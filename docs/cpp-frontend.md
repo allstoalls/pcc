@@ -361,6 +361,11 @@ then form the actual argument, and does not match if they form no type
 ([tests](../tests/cpp/test_cpp_nondeduced_specializations.py)). When two
 specializations match and one has such an argument, their order is diagnosed.
 
+The type of a constant parameter can depend on earlier parameters, as in
+`template<class T, std::enable_if_t<std::is_integral_v<T>, int> = 0>`
+([tests](../tests/cpp/test_cpp_dependent_value_parameters.py)). Class partial
+specializations that name such a parameter are diagnosed.
+
 A class template keeps its body tokens, and each specialization is parsed as an
 ordinary class (`retained_class_templates.py`). The definition itself is also
 checked once for errors that do not depend on the parameters, as far as
@@ -561,7 +566,7 @@ cover the following C++17 [dcl.constexpr] and [class.base.init] cases.
 
 | Construction | Status | Boundary |
 | --- | --- | --- |
-| In-class `constexpr` constructor called at run time | supported | A complete non-union class with integral fields, no base, virtual members or destructor, integral parameters, an empty body and a literal or by-value parameter for each field. Bound default member initializers participate. The constructor keeps its explicitness and inline linkage. |
+| In-class `constexpr` constructor called at run time | supported | Its parameters have literal types, it gives every member a value, and it calls no function that is not `constexpr`. The constructor keeps its explicitness and inline linkage. A constant object also needs a non-union class with integral fields, no base, virtual members or destructor, an empty body and a literal or by-value parameter for each field; any other one is diagnosed there. |
 | Internal `thread_local` objects | supported | A scalar, including a pointer or a floating value, with a constant initializer or none, or a `constinit` class object initialized with a same-class prvalue constructed from proven integral values. Each thread receives its own copy of the initializer data. |
 | General constant evaluation of constructed class objects | explicitly_unimplemented | Other constructor bodies and separate `constexpr` declarations remain diagnosed under `cpp.unsupported.classes`. |
 

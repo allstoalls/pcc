@@ -1489,11 +1489,12 @@ class CppParser:
                 self._expect(",")
             from pcc.frontends.cpp.retained_templates import definition_ahead
             from pcc.frontends.cpp.retained_class_templates import redeclare_constant
-            from pcc.frontends.cpp.function_arguments import lane_parameter
-            if any(lane_parameter(parameter) and not is_enum_type(parameter.dtype) for parameter in parameters) and (
-                    self._peek().value in ("class", "struct", "union", "using", "friend")):
+            from pcc.frontends.cpp.function_arguments import dependent_parameter, lane_parameter
+            if any(lane_parameter(parameter) and not is_enum_type(parameter.dtype) and not (
+                    self._peek().value in ("class", "struct") and dependent_parameter(parameter))
+                   for parameter in parameters) and self._peek().value in ("class", "struct", "union", "using", "friend"):
                 raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
-                                    "pointer and dependent value parameters are implemented for function templates only",
+                                    "this pointer or dependent value parameter is implemented for function templates only",
                                     keyword.coord)
             if member_definition is None and redeclare_constant(self, tuple(parameters), parent):
                 return
