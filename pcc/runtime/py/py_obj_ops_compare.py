@@ -1898,11 +1898,106 @@ _TIM_RUN_POWERS = 1072
 _TIM_STATE_BYTES = 1584
 
 
+# How the words of an order array compare (_tim_less's ``keyed``).
+_KEYED_LIST = 0
+_KEYED_CALLABLE = 1
+_KEYED_WORD = 2
+_KEYED_PREFIX = 3
+
+
+def _pack_int_keys(items, order, count: int, reverse: int) -> int:
+    """Replace the indices in ``order`` by (key rank, index) words.
+
+    When every key is a tagged int and the keys' range leaves room for the
+    index, one word holds both: key minus the lowest key above the index.
+    Comparing two words then reads no key, and the index settles a tie as a
+    stable sort does. A reverse sort ranks from the highest key down, which
+    keeps equal keys in their order too. Returns the index's width in bits,
+    or -1 with ``order`` unchanged.
+    """
+    low: int = 4611686018427387903
+    high: int = -4611686018427387904
+    index: int = 0
+    while index < count:
+        key = load_ptr(items, index * 8)
+        if is_tagged_int(key) == 0:
+            return -1
+        value: int = untag_int(key)
+        if value < low:
+            low = value
+        if value > high:
+            high = value
+        index = index + 1
+    bits: int = 0
+    while ((count - 1) >> bits) != 0:
+        bits = bits + 1
+    if ((high - low) >> (63 - bits)) != 0:
+        return -1
+    index = 0
+    while index < count:
+        value = untag_int(load_ptr(items, index * 8))
+        rank: int = value - low
+        if reverse != 0:
+            rank = high - value
+        store_i64(order, index * 8, logical_shift_left_i64(rank, bits) | index)
+        index = index + 1
+    return bits
+
+
+def _str_prefix_word(text) -> int:
+    """The first eight bytes of a str as a word that orders as they do.
+
+    A shorter str is padded with zeros, so equal words settle nothing. The
+    aligned load may pass the str's end but never its page.
+    """
+    size: int = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
+    word: int = load_i64(text, PYSTROBJECT_DATA_OFFSET)
+    if size < 8:
+        word = word & (logical_shift_left_i64(1, size * 8) - 1)
+    word = (logical_shift_left_i64(word & 71777214294589695, 8)
+            | (logical_shift_right_i64(word, 8) & 71777214294589695))
+    word = (logical_shift_left_i64(word & 281470681808895, 16)
+            | (logical_shift_right_i64(word, 16) & 281470681808895))
+    word = logical_shift_left_i64(word, 32) | logical_shift_right_i64(word, 32)
+    # Bytes order without a sign.
+    return word ^ (-9223372036854775807 - 1)
+
+
+def _str_key_prefixes(items, count: int):
+    """An array of _str_prefix_word by key index when every key is a str,
+    else NULL. The caller frees it."""
+    index: int = 0
+    while index < count:
+        key = load_ptr(items, index * 8)
+        if ptr_is_null(key) != 0 or _type_of(key) != PY_TYPE_STR:
+            return null()
+        index = index + 1
+    prefixes = malloc(count * 8)
+    if ptr_is_null(prefixes) != 0:
+        return prefixes
+    index = 0
+    while index < count:
+        store_i64(prefixes, index * 8, _str_prefix_word(load_ptr(items, index * 8)))
+        index = index + 1
+    return prefixes
+
+
 def _tim_less(slots, keyed: int, first: int, second: int) -> int:
-    # ``first`` < ``second`` by key index: 1/0, or -1 with an exception set.
-    # Without a compare callable (0), ``slots`` is the private list of keys,
-    # which owns both of them for the whole sort; with one (1), it is
-    # sorted()'s root frame.
+    # ``first`` < ``second``: 1/0, or -1 with an exception set. They are key
+    # indices. Without a compare callable (0), ``slots`` is the private list
+    # of keys, which owns both of them for the whole sort; with one (1), it
+    # is sorted()'s root frame. Packed words (2) carry their keys. With str
+    # keys (3) ``slots`` holds that list and its prefix words.
+    if keyed == _KEYED_WORD:
+        return 1 if first < second else 0
+    if keyed == _KEYED_PREFIX:
+        prefixes = load_ptr(slots, 8)
+        word_first: int = load_i64(prefixes, first * 8)
+        word_second: int = load_i64(prefixes, second * 8)
+        if word_first != word_second:
+            return 1 if word_first < word_second else 0
+        strings = load_ptr(load_ptr(slots, 0), PYLISTOBJECT_ITEMS_OFFSET)
+        return 1 if _str_threeway(load_ptr(strings, first * 8), load_ptr(strings, second * 8)) < 0 else 0
     if keyed == 0:
         items = load_ptr(slots, PYLISTOBJECT_ITEMS_OFFSET)
         left = load_ptr(items, first * 8)
@@ -2419,7 +2514,51 @@ def _tim_found_new_run(slots, keyed: int, order, scratch, state, n2: int) -> int
 
 
 def _sorted_merge_indices(slots, keyed: int, order, scratch, count: int, reverse: int) -> int:
-    # Leaves the permutation in order and in scratch (_sorted_reorder_values).
+    """Sort the indices in ``order`` by their keys; 0, or -1 with an
+    exception set. Leaves the permutation in ``order`` and in ``scratch``
+    (_sorted_reorder_values).
+    """
+    if keyed == _KEYED_LIST and count >= _SORT_WORDS_COUNT:
+        if _sort_by_words(slots, order, scratch, count, reverse) != 0:
+            return 0
+    return _tim_sort_indices(slots, keyed, order, scratch, count, reverse)
+
+
+def _sort_by_words(keys, order, scratch, count: int, reverse: int) -> int:
+    """_sorted_merge_indices for a private list of only int or only str keys.
+
+    They compare without a callback, and as a total order, so words made
+    from them beforehand may stand for them. Returns 0 with ``order``
+    unchanged when the keys are of other kinds.
+    """
+    items = load_ptr(keys, PYLISTOBJECT_ITEMS_OFFSET)
+    bits: int = _pack_int_keys(items, order, count, reverse)
+    if bits >= 0:
+        _tim_sort_indices(keys, _KEYED_WORD, order, scratch, count, 0)
+        mask: int = logical_shift_left_i64(1, bits) - 1
+        index: int = 0
+        while index < count:
+            position: int = load_i64(order, index * 8) & mask
+            store_i64(order, index * 8, position)
+            store_i64(scratch, index * 8, position)
+            index = index + 1
+        return 1
+    prefixes = _str_key_prefixes(items, count)
+    if ptr_is_null(prefixes) != 0:
+        return 0
+    pair = stack_alloc(16)
+    store_ptr(pair, 0, keys)
+    store_ptr(pair, 8, prefixes)
+    _tim_sort_indices(pair, _KEYED_PREFIX, order, scratch, count, reverse)
+    free(prefixes)
+    return 1
+
+
+# Fewer keys than this compare as they are.
+_SORT_WORDS_COUNT = 8
+
+
+def _tim_sort_indices(slots, keyed: int, order, scratch, count: int, reverse: int) -> int:
     if reverse != 0:
         # Stable reverse sort: sort the reversed list, then reverse it back.
         _tim_reverse(order, 0, count)
@@ -2653,6 +2792,36 @@ def _sorted_plain_reverse(items, count: int) -> None:
         high = high - 1
 
 
+def _sorted_plain_words(out, count: int, reverse: int) -> int:
+    """Sort a private list of only ints or only strs in place
+    (_sort_by_words). 0, with the list unchanged, for any other list."""
+    lead = load_ptr(load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET), 0)
+    if ptr_is_null(lead) != 0:
+        return 0
+    kind: int = _type_of(lead)
+    if kind != PY_TYPE_STR and kind != PY_TYPE_INT:
+        return 0
+    order = malloc(count * 8)
+    scratch = malloc(count * 8)
+    done: int = 0
+    if ptr_is_null(order) == 0 and ptr_is_null(scratch) == 0:
+        index: int = 0
+        while index < count:
+            store_i64(order, index * 8, index)
+            index = index + 1
+        done = _sort_by_words(out, order, scratch, count, reverse)
+    if done != 0:
+        items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
+        index = 0
+        while index < count:
+            store_ptr(scratch, index * 8, load_ptr(items, load_i64(order, index * 8) * 8))
+            index = index + 1
+        memmove(items, scratch, count * 8)
+    free(scratch)
+    free(order)
+    return done
+
+
 def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
     """GC0 sorted() of a list or tuple whose order needs no callback.
 
@@ -2725,10 +2894,15 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
         pcc_list_unlock(source)
     if status == 1 and count > 1:
         items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-        if reverse != 0:
+        by_words: int = 0
+        if count > 16:
+            by_words = _sorted_plain_words(out, count, reverse)
+        if reverse != 0 and by_words == 0:
             _sorted_plain_reverse(items, count)
         sorted_status: int = 0
-        if count <= 16:
+        if by_words != 0:
+            sorted_status = 0
+        elif count <= 16:
             sorted_status = _sorted_plain_insertion(items, count)
         else:
             scratch = malloc(count * C_POINTER_SIZE)
@@ -2739,7 +2913,7 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
                 free(scratch)
         if sorted_status != 0:
             status = 0
-        elif reverse != 0:
+        elif reverse != 0 and by_words == 0:
             _sorted_plain_reverse(items, count)
     if status == 1:
         store_ptr(result_slot, 0, out)
