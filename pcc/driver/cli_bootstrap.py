@@ -547,8 +547,6 @@ def _remove_bootstrap_run_tempdir(path: str) -> None:
     if os.path.islink(path):
         os.unlink(path)
     elif os.path.exists(path):
-        # shutil.rmtree is a compiler intrinsic backed by py_shutil_rmtree,
-        # not an import or subprocess of the host shutil implementation.
         shutil.rmtree(path)
 
 

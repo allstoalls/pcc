@@ -435,53 +435,6 @@ class NativeSystemLoweringMixin:
         self.builder.position_at_end(ok_bb)
         return True
 
-    def _emit_native_shutil_call(self, expr: Call) -> Optional[ir.Value]:
-        attr = expr.func
-        assert isinstance(attr, Attr)
-        if (
-            not isinstance(attr.obj, Name)
-            or self._native_builtin_module_for_name(attr.obj.ident) != "shutil"
-        ):
-            return None
-        if attr.name == "rmtree" and 1 <= len(expr.args) <= 2:
-            ignore_errors = ir.Constant(_I32, 0)
-            if len(expr.args) == 2:
-                if expr.kwargs:
-                    return None
-                raw = self._emit_expr(expr.args[1])
-                ignore_errors = self.builder.zext(
-                    self._truthy(raw, expr.args[1].ty),
-                    _I32,
-                    name=self._fresh("shutil.rmtree.ignore_errors"),
-                )
-            elif expr.kwargs:
-                if len(expr.kwargs) != 1 or expr.kwargs[0][0] != "ignore_errors":
-                    return None
-                value_expr = expr.kwargs[0][1]
-                raw = self._emit_expr(value_expr)
-                ignore_errors = self.builder.zext(
-                    self._truthy(raw, value_expr.ty),
-                    _I32,
-                    name=self._fresh("shutil.rmtree.ignore_errors"),
-                )
-            result = self.builder.call(
-                self.runtime["py_shutil_rmtree"],
-                [self._emit_as_object(expr.args[0]), ignore_errors],
-                name=self._fresh("shutil.rmtree"),
-            )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
-            self._note_never_gc_object(result)  # None
-            return result
-        if attr.name != "which" or len(expr.args) != 1:
-            return None
-        # which(cmd, mode=F_OK | X_OK, path=None): only ``path=`` is native;
-        # a missing path is None, which searches $PATH.
-        if any(key != "path" for key, _value in expr.kwargs):
-            return None
-        return self._emit_native_bound_runtime_call(
-            expr, "py_shutil_which_path", ("cmd", "path"), "shutil.which",
-        )
-
     def _emit_native_bound_runtime_call(self, expr: Call, runtime_name: str, params, label: str):
         """Call ``runtime_name`` on ``expr``'s arguments bound to ``params``,
         positional-or-keyword parameter names in order; one not passed is
@@ -911,69 +864,6 @@ class NativeSystemLoweringMixin:
         )
         self.builder.position_at_end(after)
         return self._emit_none_literal()
-
-    def _declare_strlen(self) -> ir.Function:
-        fn = self.module.globals.get("strlen")
-        if isinstance(fn, ir.Function):
-            return fn
-        fnty = ir.FunctionType(_I64, [_CSTR], var_arg=False)
-        fn = ir.Function(self.module, fnty, name="strlen")
-        fn.linkage = "external"
-        return fn
-
-    def _emit_program_argv_list(self) -> ir.Value:
-        return self._take_slot_call_root(self._emit_slot_call_program_argv(None, "argv"))
-
-    def _emit_slot_call_program_argv(self, span, label):
-        """Own the existing kernel argv projection throughout list population.
-
-        This only repairs publication. The existing projection creates a new
-        list; shared sys.argv identity and mutation need their own contract.
-        """
-        output = self._new_slot_call_root(label)
-        previous = self._current_try_err_block()
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        saved_cpy = self._cpy_operand_cleanup_block
-        roots = [output]
-        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-        self._cpy_operand_cleanup_block = self._try_err_block
-        try:
-            argc = self.builder.call(self.runtime["py_program_argc"], [], name=self._fresh("argv.argc"))
-            self._slot_call_runtime_call("py_list_new", (), result_slot=output,
-                                         suffix_args=(argc,), span=span)
-            item = self._new_slot_call_root(label + ".item")
-            roots.append(item)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            idx_slot = self._alloca_in_entry(_I64, name=self._fresh("argv.i"))
-            self.builder.store(ir.Constant(_I64, 0), idx_slot)
-            fn = self.current_function
-            cond_bb = fn.append_basic_block(name=self._fresh("argv.cond"))
-            body_bb = fn.append_basic_block(name=self._fresh("argv.body"))
-            end_bb = fn.append_basic_block(name=self._fresh("argv.end"))
-            self.builder.branch(cond_bb)
-            self.builder.position_at_end(cond_bb)
-            cur = self.builder.load(idx_slot, name=self._fresh("argv.cur"))
-            more = self.builder.icmp_signed("<", cur, argc, name=self._fresh("argv.more"))
-            self.builder.cbranch(more, body_bb, end_bb)
-            self.builder.position_at_end(body_bb)
-            raw = self.builder.call(self.runtime["py_program_argv"], [cur], name=self._fresh("argv.raw"))
-            n_bytes = self.builder.call(self._declare_strlen(), [raw], name=self._fresh("argv.len"))
-            # The kernel argv C string is unmanaged process-lifetime storage.
-            self._slot_call_runtime_call("py_str_new", (), result_slot=item,
-                                         suffix_args=(raw, n_bytes), span=span)
-            self._slot_call_runtime_call("py_list_append", (output, item), span=span)
-            self.builder.call(self.runtime["pcc_gc_store_root"],
-                              [self._as_gc_ptr(item), ir.Constant(_CSTR, None)])
-            nxt = self.builder.add(cur, ir.Constant(_I64, 1), name=self._fresh("argv.next"))
-            self.builder.store(nxt, idx_slot)
-            self.builder.branch(cond_bb)
-            self.builder.position_at_end(end_bb)
-            self._release_slot_call_roots((item,))
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = saved_cpy
-        return output
 
 
 __all__ = ["NativeSystemLoweringMixin"]

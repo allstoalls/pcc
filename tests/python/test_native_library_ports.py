@@ -1,9 +1,9 @@
 """Library modules taken from CPython, compiled.
 
-The modules are CPython 3.15's own files; ``_csv``, which CPython
-writes in C, is a Python port. Each program prints the same under CPython
-and compiled with pcc's self backend. The port is also compared with
-CPython's ``_csv`` directly, over random dialects, lines and rows.
+The modules are CPython 3.15's own files; what CPython writes in C, such as
+``_csv`` or ``_lzma``, is a Python port. Each program prints the same under
+CPython and compiled with pcc's self backend. ``_csv`` is also compared with
+CPython's directly, over random dialects, lines and rows.
 """
 from __future__ import annotations
 
@@ -20,16 +20,17 @@ _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "__hello__", "__phello__/__init__", "__phello__/spam", "_colorize", "_markupbase", "_opcode_metadata",
-    "_py_warnings", "_strptime", "_weakrefset", "antigravity", "argparse", "base64", "calendar", "cmd",
+    "_py_warnings", "_strptime", "_weakrefset", "antigravity", "argparse", "base64", "bz2", "calendar", "cmd",
     "codecs", "colorsys", "configparser", "difflib", "dis", "filecmp", "fileinput", "fnmatch", "getopt",
-    "getpass", "gettext", "glob", "graphlib", "heapq", "hmac", "html/__init__", "html/entities",
-    "html/parser", "io", "keyword", "locale", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
+    "getpass", "gettext", "glob", "graphlib", "gzip", "heapq", "hmac", "html/__init__", "html/entities",
+    "html/parser", "io", "keyword", "locale", "lzma", "mimetypes", "netrc", "nturl2path", "numbers", "opcode",
     "optparse", "pickletools", "pstats", "pty", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
-    "shlex", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "textwrap", "this",
-    "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "warnings", "wave", "weakref",
-    "webbrowser",
-) + tuple(sorted(path.relative_to(_STDLIB).as_posix()[:-3]
-                 for package in ("email", "encodings") for path in (_STDLIB / package).rglob("*.py")))
+    "shlex", "shutil", "stat", "string/__init__", "string/templatelib", "stringprep", "tabnanny", "tarfile",
+    "textwrap", "this", "timeit", "tokenize", "trace", "tty", "types", "urllib/parse", "warnings", "wave",
+    "weakref", "webbrowser", "zipapp",
+) + tuple(sorted(
+    path.relative_to(_STDLIB).with_suffix("").as_posix()
+    for folder in ("compression", "email", "encodings", "zipfile") for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
     "random": r'''
@@ -45,6 +46,9 @@ try: r.setstate((3, (1,), None))
 except ValueError as e: print(e)
 print(random.randrange(0, 10 ** 30), random.getrandbits(0))
 print(random.SystemRandom().random() < 1)
+r = random.Random(5)
+for bits in (33, 64, 65, 96, 97): print(r.getrandbits(bits))
+data = r.randbytes(5 << 20); print(len(data), data[:8], data[-8:], sum(data))
 ''',
     "marshal": r'''
 import marshal, io
@@ -201,10 +205,12 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
-              "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
-              "enum_module", "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module",
-              "opcode_module", "string_module", "sys_tools", "template_strings", "types_module",
-              "warnings_module"):
+              "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
+              "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
+              "zipapp_module", "collections_module", "contextlib_module", "copy_module", "enum_module",
+              "enum_conversions", "joined_classes", "functools_module", "operator_module", "time_module",
+              "builtin_docs", "gc_module", "opcode_module", "string_module", "sys_tools", "template_strings",
+              "types_module", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("file_control", "terminal_control", "posix_subprocess"):

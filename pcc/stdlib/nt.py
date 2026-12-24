@@ -798,3 +798,100 @@ def unsetenv(key, /):
     if _error_pending():
         raise
     return result
+
+
+_REPARSE_MOUNT_POINT = 0xA0000003
+
+
+class DirEntry:
+    """What scandir() gives for each name of a folder."""
+    __slots__ = ("name", "path", "_stat", "_lstat")
+
+    def __init__(self, *arguments):
+        raise TypeError("cannot create 'nt.DirEntry' instances")
+
+    def __repr__(self):
+        return "<DirEntry " + repr(self.name) + ">"
+
+    def __fspath__(self):
+        """Returns the path for the entry."""
+        return self.path
+
+    def inode(self):
+        """Return inode of the entry; cached per entry."""
+        return self.stat(follow_symlinks=False).st_ino
+
+    def stat(self, *, follow_symlinks=True):
+        """Return stat_result object for the entry; cached per entry."""
+        if self._lstat is None:
+            self._lstat = lstat(self.path)
+        if not follow_symlinks or not self.is_symlink():
+            return self._lstat
+        if self._stat is None:
+            self._stat = stat(self.path)
+        return self._stat
+
+    def _is(self, kind, follow):
+        try:
+            result = self.stat(follow_symlinks=follow)
+        except FileNotFoundError:
+            return False
+        return result.st_mode >> 12 & 15 == kind
+
+    def is_dir(self, *, follow_symlinks=True):
+        """Return True if the entry is a directory; cached per entry."""
+        return self._is(4, follow_symlinks)
+
+    def is_file(self, *, follow_symlinks=True):
+        """Return True if the entry is a file; cached per entry."""
+        return self._is(8, follow_symlinks)
+
+    def is_symlink(self):
+        """Return True if the entry is a symbolic link; cached per entry."""
+        return self._is(10, False)
+
+    def is_junction(self):
+        """Return True if the entry is a junction; cached per entry."""
+        try:
+            return self.stat(follow_symlinks=False).st_reparse_tag == _REPARSE_MOUNT_POINT
+        except FileNotFoundError:
+            return False
+
+
+class _ScandirIterator:
+    """The entries of a folder, read when the iterator is made."""
+    __slots__ = ("_names", "_prefix")
+
+    def __init__(self, path):
+        self._names = iter(listdir(path))
+        prefix = _native_file_path(path)
+        self._prefix = prefix if prefix.endswith(("/", "\\", ":")) else prefix + "\\"
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        name = next(self._names)
+        entry = object.__new__(DirEntry)
+        entry.name = name
+        entry.path = self._prefix + name
+        entry._stat = None
+        entry._lstat = None
+        return entry
+
+    def close(self):
+        self._names = iter(())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.close()
+
+
+_ScandirIterator.__name__ = _ScandirIterator.__qualname__ = "ScandirIterator"
+
+
+def scandir(path=None):
+    """Return an iterator of DirEntry objects for given path."""
+    return _ScandirIterator("." if path is None else path)

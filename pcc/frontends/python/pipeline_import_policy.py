@@ -385,7 +385,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "platform",
         "subprocess",
         "tempfile",
-        "shutil",
         "shlex",
         "math",
         "gc",
@@ -425,10 +424,6 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # Worker command construction needs those values in the native closure.
     # ``weakref``: builtin dispatch owns the call ``weakref.ref(...)``; every
     # value of the module, ``ref`` included, is CPython's own weakref.py's.
-    # ``shutil``: builtin dispatch owns rmtree and which, while the copy
-    # family (copyfileobj, copy2, copytree) and move are the provider's.
-    # Without it ``pcc.package`` install and uv.lock sync each lost whole
-    # functions to fail-closed no-libpython stubs.
     # ``inspect``: builtin dispatch folds signature, getsource, getmro and
     # the is* predicates where the target is known at compile time; module
     # lookup, source files and currentframe are the provider's. PLY's lex
@@ -450,7 +445,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # provider's.
     # gc: builtin dispatch owns the calls that need no argument check.
     {"builtins", "copy", "gc", "os", "platform", "subprocess", "contextvars", "contextlib", "functools", "string",
-     "math", "time", "shlex", "weakref", "shutil", "inspect", "sys", "threading"}
+     "math", "time", "shlex", "weakref", "inspect", "sys", "threading"}
 )
 
 
@@ -489,8 +484,6 @@ def owned_base(module_name: str, name: str) -> bool:
 # class ReferenceType, which the provider binds; both make the same objects.
 _WEAKREF_DISPATCH_OWNED = frozenset({"ref"})
 
-_SHUTIL_DISPATCH_OWNED = frozenset({"rmtree", "which"})
-
 # The runtime's own synchronization objects.
 THREADING_DISPATCH_OWNED = frozenset(
     {"Lock", "RLock", "Event", "Condition", "Semaphore", "BoundedSemaphore", "get_ident"}
@@ -499,14 +492,9 @@ THREADING_DISPATCH_OWNED = frozenset(
 
 def native_builtin_dispatch_owns(module_name: str, attribute: str) -> bool:
     """Whether builtin dispatch lowers ``module.attribute(...)`` although the
-    module also has a compiled provider binding.
-    shutil's runtime owns rmtree and which: the provider's own definitions
-    of them only route a first-class use back to that dispatch, so a call
-    reaching them would recurse."""
+    module also has a compiled provider binding."""
     if module_name == "weakref":
         return attribute in _WEAKREF_DISPATCH_OWNED
-    if module_name == "shutil":
-        return attribute in _SHUTIL_DISPATCH_OWNED
     if module_name == "gc":
         # gc.immortalize is pcc's own.
         return attribute == "immortalize" or attribute in NATIVE_IMPORT_FROMS["gc"]

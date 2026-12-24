@@ -75,6 +75,8 @@ def _is_import(source, position):
     """Whether the statement around ``position`` is an import on one line."""
     start = max(source.rfind("\n", 0, position), source.rfind(";", 0, position)) + 1
     text = source[start:position].lstrip()
+    if text.startswith(">>> "):  # an example in a docstring
+        text = text[4:]
     return text.startswith("import ") or text.startswith("from ")
 
 
@@ -134,9 +136,31 @@ def _tested_name(source, position, end):
     return name
 
 
+def _is_test(source, position, end):
+    """Whether a library module only binds the name, asks whether it holds
+    the module or compares ``os.name`` with it."""
+    return (source.startswith((" = ", " and hasattr("), end)
+            or source.endswith(("os.name == '", 'os.name == "'), 0, position))
+
+
+def _quoted_words(source):
+    """The words that are whole strings in the text."""
+    words = []
+    for quote in ("'", '"'):
+        position = source.find(quote)
+        while position >= 0:
+            word = _word_at(source, position + 1)
+            position += 1 + len(word)
+            if word and source.startswith(quote, position):
+                words.append(word)
+            position = source.find(quote, position)
+    return words
+
+
 def _names_of(source, library):
     """The names of os that a module uses, or None when it uses the module in
-    another way. A library module calls what it tests for."""
+    another way. A library module calls what it tests for, and a name that it
+    computes is one of its own strings."""
     used = []
     for alias in _aliases(source):
         size = len(alias)
@@ -154,6 +178,10 @@ def _names_of(source, library):
                 elif tested is not None:
                     if not library:
                         used.append(tested)
+                elif library and source.startswith(", ", end) and source.endswith("getattr(", 0, position):
+                    used.extend(_quoted_words(source))
+                elif library and _is_test(source, position, end):
+                    pass
                 elif end < len(source) and source[end] == ".":
                     used.append(_word_at(source, end + 1))
                 elif not (_is_import(source, position) or source.startswith(" as ", end)):

@@ -48,6 +48,7 @@ from pcc.unsafe import (
     load_i8,
     load_i32,
     load_i64,
+    memcpy,
     null,
     ptr_add,
     ptr_eq,
@@ -112,6 +113,7 @@ py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_join_items = extern("py_join_items", (c_ptr,), c_ptr)
+pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
@@ -1305,30 +1307,40 @@ def _replace_member(receiver, args):
     return out
 
 
-def _join_member(receiver, args):
-    items = py_join_items(_arg(args, 1))
-    if ptr_is_null(items) != 0:
-        return null()
+@c_abi_export("py_bytes_join_buffers")
+def py_bytes_join_buffers(receiver, items):
+    """``receiver.join(items)`` for a list or tuple of any bytes-like items."""
     tag: int = _tag(items)
     count: int = py_tuple_len(items) if tag == PY_TYPE_TUPLE else py_list_len(items)
+    # The items, with the bytes of those that export a buffer in their place.
+    members = py_list_new(0)
+    if ptr_is_null(members) != 0:
+        return null()
     separator_length: int = py_bytes_len(receiver)
     total: int = 0
     index: int = 0
     while index < count:
         item = py_tuple_get(items, index) if tag == PY_TYPE_TUPLE else py_list_get(items, index)
         if _bytes_like(item) == 0:
-            py_clear_exception()
-            message = stack_alloc(64)
-            position: int = _append_text(message, 0, cstr("sequence item "))
-            position = _append_decimal(message, position, index)
-            _append_text(message, position, cstr(": expected a bytes-like object, "))
-            py_raise_type_named_error(message, item, cstr(" found"))
+            exported = null()
+            if py_err_occurred() == 0:
+                exported = pcc_capi_exporter_bytes(item)
+            if ptr_is_null(exported) != 0:
+                py_clear_exception()
+                message = stack_alloc(64)
+                position: int = _append_text(message, 0, cstr("sequence item "))
+                position = _append_decimal(message, position, index)
+                _append_text(message, position, cstr(": expected a bytes-like object, "))
+                py_raise_type_named_error(message, item, cstr(" found"))
+                py_decref(item)
+                py_decref(members)
+                return null()
             py_decref(item)
-            py_decref(items)
-            return null()
+            item = exported
         total = total + py_bytes_len(item)
         if index > 0:
             total = total + separator_length
+        py_list_append(members, item)
         py_decref(item)
         index = index + 1
     out = py_bytes_family_new(receiver, null(), total)
@@ -1339,21 +1351,23 @@ def _join_member(receiver, args):
         index = 0
         while index < count:
             if index > 0:
-                copied: int = 0
-                while copied < separator_length:
-                    store_i8(target, written + copied, load_i8(separator, copied))
-                    copied = copied + 1
+                memcpy(ptr_add(target, written), separator, separator_length)
                 written = written + separator_length
-            item = py_tuple_get(items, index) if tag == PY_TYPE_TUPLE else py_list_get(items, index)
-            source = py_bytes_data_ptr(item)
+            item = py_list_get(members, index)
             size: int = py_bytes_len(item)
-            copied = 0
-            while copied < size:
-                store_i8(target, written + copied, load_i8(source, copied))
-                copied = copied + 1
+            memcpy(ptr_add(target, written), py_bytes_data_ptr(item), size)
             written = written + size
             py_decref(item)
             index = index + 1
+    py_decref(members)
+    return out
+
+
+def _join_member(receiver, args):
+    items = py_join_items(_arg(args, 1))
+    if ptr_is_null(items) != 0:
+        return null()
+    out = py_bytes_join_buffers(receiver, items)
     py_decref(items)
     return out
 

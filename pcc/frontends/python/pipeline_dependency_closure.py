@@ -2616,16 +2616,23 @@ _UNLINKED_PROVIDER_EDGES = {
     "enum": ("dataclasses",),  # a member whose value is a dataclass has the module
     "functools": ("collections",),
     "gettext": ("_pcc_eval", "builtins"),  # catalogs with plural forms, install()
+    "gzip": ("argparse",),  # its command line
+    "importlib": ("builtins",),  # import_module of a computed name
+    "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
     "operator": ("functools",),
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
     "sys": ("_sys_tools",),
+    "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
+    "zipapp": ("argparse",),  # its command line
+    "zipfile": ("argparse",),  # its command line
 }
 
 # What sys.__getattr__ takes from _sys_tools.
@@ -2654,17 +2661,31 @@ _NAMED_PROVIDER_EDGES = (
     ("gettext", "textdomain", "_pcc_eval"),
     ("gettext", "install", "builtins"),
     ("gettext", "translation", "_pcc_eval"),
+    ("gzip", ".main", "argparse"),
+    ("importlib", "import_module", "builtins"),
     ("operator", "methodcaller", "functools"),
+    ("shutil", "make_archive", "tarfile"),
+    ("shutil", "make_archive", "zipfile"),
+    ("shutil", "unpack_archive", "tarfile"),
+    ("shutil", "unpack_archive", "zipfile"),
+    ("shutil", "get_archive_formats", "tarfile"),
+    ("shutil", "get_unpack_formats", "tarfile"),
+    ("shutil", "register_unpack_format", "tarfile"),
+    ("shutil", "unregister_archive_format", "tarfile"),
+    ("shutil", "unregister_unpack_format", "tarfile"),
+    ("tarfile", ".main", "argparse"),
     ("time", "strptime", "_strptime"),
+    ("types", ".coroutine", "functools"),
+    ("types", ".coroutine", "_collections_abc"),
     ("warnings", "_setoption", "builtins"),
     ("warnings", "filterwarnings", "re"),
     ("warnings", ".deprecated", "functools"),
     ("warnings", ".deprecated", "inspect"),
     ("warnings", ".deprecated", "types"),
-    ("types", ".coroutine", "functools"),
-    ("types", ".coroutine", "_collections_abc"),
     ("weakref", "finalize", "atexit"),
     ("weakref", "__deepcopy__", "copy"),
+    ("zipapp", ".main", "argparse"),
+    ("zipfile", ".main", "argparse"),
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES])
 
 

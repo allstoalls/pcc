@@ -1715,9 +1715,6 @@ class MethodCallExpressionLoweringMixin:
         native_subprocess_call = self._emit_native_subprocess_call(expr)
         if native_subprocess_call is not None:
             return native_subprocess_call
-        native_shutil_call = self._emit_native_shutil_call(expr)
-        if native_shutil_call is not None:
-            return native_shutil_call
         native_tempfile_call = self._emit_native_tempfile_call(expr)
         if native_tempfile_call is not None:
             return native_tempfile_call

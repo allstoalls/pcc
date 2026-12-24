@@ -1176,9 +1176,6 @@ def _runtime_signatures_part_27():
     "py_sysconfig_get_config_var": (_PYOBJ, [_PYOBJ], False),
     "py_os_listdir": (_PYOBJ, [_PYOBJ], False),
     "py_shlex_split": (_PYOBJ, [_PYOBJ], False),
-    "py_shutil_which": (_PYOBJ, [_PYOBJ], False),
-    "py_shutil_which_path": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_shutil_rmtree": (_PYOBJ, [_PYOBJ, _I32], False),
     "py_tempdir_type": (_PYOBJ, [], False),
     "py_tempfile_mkdtemp_function": (_PYOBJ, [], False),
     # tempfile.mkstemp(suffix, prefix, dir, text) and gettempdir(): NEW
@@ -1268,6 +1265,8 @@ def _runtime_signatures_part_29():
     "py_os_cpu_count": (_PYOBJ, [], False),
     "py_os_uname": (_PYOBJ, [], False),
     "py_sys_platform_str": (_PYOBJ, [], False),
+    "py_sys_argv_list": (_PYOBJ, [], False),
+    "py_sys_argv_set": (_VOID, [_PYOBJ], False),
     "py_sys_path_list": (_PYOBJ, [], False),
     "py_sys_path_set": (_VOID, [_PYOBJ], False),
     "py_platform_machine_str": (_PYOBJ, [], False),

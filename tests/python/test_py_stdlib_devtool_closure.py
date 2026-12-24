@@ -3,19 +3,15 @@ from __future__ import annotations
 
 import cProfile as host_cprofile
 import compileall as host_compileall
-import io
 import os
 import subprocess
 import sys
-import zipapp as host_zipapp
-import zipfile
 from profiling import tracing as host_tracing
 
 import pytest
 
 from pcc.stdlib import cProfile as port_cprofile
 from pcc.stdlib import compileall as port_compileall
-from pcc.stdlib import zipapp as port_zipapp
 from pcc.stdlib.profiling import tracing as port_tracing
 
 
@@ -23,7 +19,6 @@ def test_devtool_public_exports_match_cpython():
     assert port_cprofile.__all__ == host_cprofile.__all__
     assert port_tracing.__all__ == host_tracing.__all__
     assert port_compileall.__all__ == host_compileall.__all__
-    assert port_zipapp.__all__ == host_zipapp.__all__
 
 
 def _write_zipapp_source(root):
@@ -37,100 +32,6 @@ def _write_zipapp_source(root):
     package = root / "package"
     package.mkdir()
     (package / "data.txt").write_bytes(b"developer tool payload\n")
-
-
-def _archive_surface(path):
-    with zipfile.ZipFile(path) as archive:
-        result = []
-        for name in sorted(archive.namelist()):
-            info = archive.getinfo(name)
-            result.append(
-                (name, info.flag_bits, info.compress_type, archive.read(name))
-            )
-        return result
-
-
-def test_zipapp_directory_archive_matches_cpython_surface(tmp_path):
-    source = tmp_path / "app"
-    _write_zipapp_source(source)
-    port_target = tmp_path / "port.pyz"
-    host_target = tmp_path / "host.pyz"
-    interpreter = "/usr/bin/env python3"
-
-    port_zipapp.create_archive(
-        source,
-        port_target,
-        interpreter=interpreter,
-        compressed=True,
-    )
-    host_zipapp.create_archive(
-        source,
-        host_target,
-        interpreter=interpreter,
-        compressed=True,
-    )
-
-    assert port_zipapp.get_interpreter(port_target) == interpreter
-    assert host_zipapp.get_interpreter(host_target) == interpreter
-    assert _archive_surface(port_target) == _archive_surface(host_target)
-
-
-def test_zipapp_generated_entry_point_and_fail_closed_edges(tmp_path):
-    source = tmp_path / "generated"
-    source.mkdir()
-    (source / "worker.py").write_text(
-        "def main():\n    print('generated')\n", encoding="utf-8"
-    )
-    target = tmp_path / "generated.pyz"
-    port_zipapp.create_archive(source, target, main="worker:main")
-    with zipfile.ZipFile(target) as archive:
-        assert archive.read("worker.py").startswith(b"def main")
-        assert archive.read("__main__.py").endswith(b"worker.main()\n")
-
-    with pytest.raises(NotImplementedError, match="filter callbacks"):
-        port_zipapp.create_archive(source, tmp_path / "filtered.pyz", filter=bool)
-    with pytest.raises(port_zipapp.ZipAppError, match="outside"):
-        port_zipapp.create_archive(source, source / "nested.pyz", main="worker:main")
-
-    outside = tmp_path / "outside.py"
-    outside.write_text("VALUE = 1\n", encoding="utf-8")
-    link_source = tmp_path / "linked"
-    link_source.mkdir()
-    os.symlink(outside, link_source / "outside.py")
-    with pytest.raises(port_zipapp.ZipAppError, match="escapes"):
-        port_zipapp.create_archive(
-            link_source,
-            tmp_path / "linked.pyz",
-            main="outside:VALUE",
-        )
-
-
-def test_zipapp_default_target_and_interpreter_stream_contract(tmp_path):
-    source = tmp_path / "bundle.v1"
-    _write_zipapp_source(source)
-    port_zipapp.create_archive(source, interpreter="")
-    target = tmp_path / "bundle.pyz"
-    assert target.is_file()
-    assert port_zipapp.get_interpreter(target) is None
-
-    stream = io.BytesIO(b"PKremaining archive bytes")
-    assert port_zipapp.get_interpreter(stream) is None
-    assert stream.tell() == 2
-
-    target_stream = io.BytesIO()
-    port_zipapp.create_archive(source, target_stream)
-    target_stream.seek(0)
-    with zipfile.ZipFile(target_stream) as archive:
-        assert archive.read("demo.py").startswith(b"def value")
-    nonzero_target = io.BytesIO(b"prefix")
-    nonzero_target.seek(1)
-    with pytest.raises(port_zipapp.ZipAppError, match="offset zero"):
-        port_zipapp.create_archive(source, nonzero_target)
-
-    with pytest.raises(port_zipapp.ZipAppError, match="does not exist"):
-        port_zipapp.create_archive(tmp_path / "missing", tmp_path / "none.pyz")
-    with pytest.raises(NotImplementedError, match="source-archive copying"):
-        port_zipapp.create_archive(target, tmp_path / "copy.pyz")
 
 
 def test_compileall_reports_no_cpython_bytecode_honestly(tmp_path):

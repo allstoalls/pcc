@@ -120,16 +120,18 @@ class Random:
             return 0
         if bits <= 32:
             return self._word() >> (32 - bits)
-        value = 0
-        shift: int = 0
-        while bits > 0:
+        size: int = (bits + 31) // 32 * 4
+        data = bytearray(size)
+        for start in range(0, size, 4):
             word: int = self._word()
             if bits < 32:
                 word >>= 32 - bits
-            value |= word << shift
-            shift += 32
             bits -= 32
-        return value
+            data[start] = word & 255
+            data[start + 1] = word >> 8 & 255
+            data[start + 2] = word >> 16 & 255
+            data[start + 3] = word >> 24
+        return int.from_bytes(data, "little")
 
     def getstate(self):
         """getstate() -> tuple containing the current state."""

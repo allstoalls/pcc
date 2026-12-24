@@ -3,10 +3,11 @@
 These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
-`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules. `hashlib`
-itself is pcc's, because CPython's writes functions with `exec`. A program
-holds the single-byte codecs as tables (`_codec_tables`, `_codec_fallback`),
-so their `encodings.<name>` modules are not here.
+`_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
+`_bz2`, `_lzma` and `_zstd`. `hashlib` itself is pcc's, because CPython's
+writes functions with `exec`. A program holds the single-byte codecs as
+tables (`_codec_tables`, `_codec_fallback`), so their `encodings.<name>`
+modules are not here.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -20,6 +21,7 @@ so their `encodings.<name>` modules are not here.
 | `Lib/antigravity.py` | 500 | `8a5ee63e1b79ba2733e7ff4290b6eefea60e7f3a1ccb6bb519535aaf92b44967` |
 | `Lib/argparse.py` | 114307 | `4857acfc44ee2339b2ae856df66fadda22cf7a437395d9c792db7bf66998e154` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
+| `Lib/bz2.py` | 11845 | `ecbba72ba4e8b36a8552d3fc972c8c504bb7fae3b8e4b5bce40ba6ebd718fa93` |
 | `Lib/calendar.py` | 32396 | `af59a85ff831a28bc9d37b0fabcd260b198e55b09db32fb170536f0e2f8daf1c` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
@@ -36,10 +38,12 @@ so their `encodings.<name>` modules are not here.
 | `Lib/glob.py` | 20083 | `0ab5c8629500211f0e09d2855afda42e6df5a02702e80afd7241427df2dc4360` |
 | `Lib/graphlib.py` | 12482 | `905c5e625e19dd472d4e960518f51e640b7ee44788cab81cad5bc4a9baaa011b` |
 | `Lib/heapq.py` | 23398 | `70210fab9de1fef44b4ec7fe5ece39ec0d0d243edd80ea973f2c56515633a050` |
+| `Lib/gzip.py` | 27745 | `6a9f2ca536b1db70a773427952aee435a35fe8a8f4703facabe256918750e1c8` |
 | `Lib/hmac.py` | 10399 | `534223e79f40ea3907652809850c7f8a4254d2e9816a10ff623a5abe75b0f397` |
 | `Lib/io.py` | 4736 | `1b75584d4efcc612dc0db2ae98619408276585a106f0544879edb5e25b55430a` |
 | `Lib/keyword.py` | 1085 | `c19283cfc26952b350c9dfb75c51bd7d2670c08587dd19b8c63f71179e836ea2` |
 | `Lib/locale.py` | 87460 | `95fcbdfe551ee96930369721788a07b3f707e8bf381a69345dd3c31fb925475e` |
+| `Lib/lzma.py` | 13463 | `4ac31098514566f93903177acfa39a4b3e7d895a13cbc19c4e81d6cd449fc0cd` |
 | `Lib/mimetypes.py` | 27655 | `0e4233cbc6001d55527adf7c7ab87e7d53a3905f839661fb5a108e7cc5b41c64` |
 | `Lib/netrc.py` | 7154 | `665f4535ebee3e8ddb90b1a149bfe78005c1eeab8c4c42c75324d9033f2e6e51` |
 | `Lib/nturl2path.py` | 2818 | `2d367c4edde6bdbb85c32a20afaec5a49b3979e8c423896fb41144f04e362f1b` |
@@ -55,9 +59,11 @@ so their `encodings.<name>` modules are not here.
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
 | `Lib/shlex.py` | 13756 | `aeda1c54188363d907654a19d338e5961416ebec2e2f506afab19be61ada8120` |
+| `Lib/shutil.py` | 61000 | `3a4cc738847635a2f8b11e0723103e8f843dbea7fd19c722e56c2b9a613575bc` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
+| `Lib/tarfile.py` | 123255 | `f5bcac71ef3ffff786a92fabe16dfd93b9ef9497a39d2843ebecb99179fdaa26` |
 | `Lib/textwrap.py` | 19382 | `7f05d89c983f5aa8cefcff707a9cc561ed60c51fc8a68e2e3ab61cc6dfa84544` |
 | `Lib/this.py` | 1003 | `481d0cb3de511eae0b5713dad18542b07eafd9c013bb7690f7497bad49923a71` |
 | `Lib/timeit.py` | 14642 | `70b6223460556d89eb9455f8c79d8c8d3de993189f31e3e586621d4f7e2465a3` |
@@ -91,6 +97,12 @@ so their `encodings.<name>` modules are not here.
 | `Lib/email/policy.py` | 10698 | `7d0ff920c898e682403d40e9131f07a390a0da0e9164b41c9987054f94166da2` |
 | `Lib/email/quoprimime.py` | 9866 | `d5cadc6903aa0e977d44b46d21608ed7dc4ba99ab6d910a052826402bbda8e14` |
 | `Lib/email/utils.py` | 16602 | `5d11b79625396853b83605ab88e5cea3cb2ede41b4c2b53228b13e38fbb557ea` |
+| `Lib/zipapp.py` | 8722 | `5509b095419623128ba2378ceb8bd823d395516be928198a070a240be9873715` |
+| `Lib/compression/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `Lib/compression/bz2.py` | 60 | `0179b1d941eb89941776a5a4a92108c2680cc3b9da614998ca5e621617ce8bf8` |
+| `Lib/compression/gzip.py` | 64 | `20c9914eeadab67976d460979f111c0679f6c515ad2430df605a592bac71f7e8` |
+| `Lib/compression/lzma.py` | 64 | `b9c1d0a5a84f0af8c022db06732a2a9331186cb1fc589123ab39d53525491352` |
+| `Lib/compression/zlib.py` | 64 | `421ce16560784b698eeda5052235308e80807889847393845eeec9ffc4f4f7d7` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |
 | `Lib/encodings/ascii.py` | 1248 | `578aa1173f7cc60dad2895071287fe6182bd14787b3fbf47a6c7983dfe3675e3` |
@@ -141,6 +153,10 @@ so their `encodings.<name>` modules are not here.
 | `Lib/encodings/utf_8_sig.py` | 4133 | `1ef3da8d8aa08149e7f274dc64dbfce2155da812e5258ca8e8f832428d3b5c2d` |
 | `Lib/encodings/uu_codec.py` | 2846 | `587d63e669a8f399ee7d5b12ec80a69472ca7e3ce96d851a5d8f76e6779b1963` |
 | `Lib/encodings/zlib_codec.py` | 2204 | `6ef01e8d3a5fe1cc52f7b5ae008df12f1dbce7304111bf8d4758f1bfc0115759` |
+| `Lib/compression/_common/__init__.py` | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `Lib/compression/_common/_streams.py` | 8902 | `c09f01c7bec582849c0c7b3b35d67bd68ee61938d5d70be25c33821da19c0f76` |
+| `Lib/compression/zstd/__init__.py` | 8597 | `ebba0072efbdc07a7c4a9ea31d3314824d463e494609b248f44c939ab9dd2180` |
+| `Lib/compression/zstd/_zstdfile.py` | 12325 | `84da3160987a2ee10f3b99813a68e70f16ec42a52612fef32581eb628aabc720` |
 | `Lib/html/__init__.py` | 4775 | `923d82d821e75e8d235392c10c145ab8587927b3faf9c952bbd48081eebd8522` |
 | `Lib/html/entities.py` | 75512 | `d9c65fb2828dbc1f3e399058a341d51e9375ec5bca95a8e92599c41bd5b78bde` |
 | `Lib/html/parser.py` | 23058 | `5c5ed245889135564e75dfed9a47aeb6b4d3e5a2e9614d918a986767e3747539` |
@@ -156,6 +172,11 @@ so their `encodings.<name>` modules are not here.
 | `Lib/email/mime/multipart.py` | 1614 | `5be186cfbf465c7d6d523ccb8628057b7f774e247c4cf526dc40659bb5bd9742` |
 | `Lib/email/mime/nonmultipart.py` | 684 | `e93a956cf8cc781fc8c36e1fd2d2c3105f2e258df5465292c2980abef2f3d3ed` |
 | `Lib/email/mime/text.py` | 1389 | `214c42aa6c1d74320177d8bdc75de5a8490362b1fdd869e0327eb5ce17b3dc8c` |
+| `Lib/zipfile/__init__.py` | 92928 | `210a63aaad3105c3c8d22cbe4abd6690407f3f9e220ab01eba232436a7394316` |
+| `Lib/zipfile/__main__.py` | 58 | `e418cdbb27adf0063e3cec28179ac6b7bdb6ac743bb49d157f450551fcf38be2` |
+| `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
+| `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
+| `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |
 
 The Python Software Foundation license and the upstream license notices are
 in [`tokenize.LICENSE.txt`](tokenize.LICENSE.txt).

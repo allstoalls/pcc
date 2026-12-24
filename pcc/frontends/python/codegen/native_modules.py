@@ -3446,8 +3446,6 @@ class NativeModuleAliasMixin:
                 owned = self._emit_native_builtin_module_call(expr)
                 if owned is None and builtin_module == "weakref":
                     owned = self._emit_native_weakref_call(expr)
-                if owned is None and builtin_module == "shutil":
-                    owned = self._emit_native_shutil_call(expr)
                 if owned is None and builtin_module == "gc":
                     owned = self._emit_native_gc_call(expr)
                 if owned is not None:
@@ -3738,13 +3736,13 @@ class NativeModuleAliasMixin:
     def _maybe_emit_own_builtin_provider_call(self, expr: Call) -> Optional[ir.Value]:
         """``alias.f(...)`` in a builtin's own provider, as its own ``f``.
 
-        Inside pcc/stdlib/shutil.py ``import shutil as _native_shutil`` binds
+        Inside pcc/stdlib/copy.py ``import copy as _native_copy`` binds
         the native builtin, not the provider's module object
         (_imports_own_native_builtin), and builtin dispatch lowers only the
         calls it owns. Under pcc the module that alias names is this provider,
         so a call no native lowering takes runs the provider's own top-level
         definition. Its hosted-CPython fallbacks
-        (``if _hosted(): return _native_shutil.copyfile(...)``) then compile to
+        (``if _hosted(): return _native_copy.copy(...)``) then compile to
         that never-taken native call rather than to a libpython bridge, which
         would turn the whole function into a no-libpython stub.
         """

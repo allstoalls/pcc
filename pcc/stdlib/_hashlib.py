@@ -3,7 +3,7 @@ the runtime's block compression. ``openssl_md_meth_names`` lists what exists.
 """
 
 from _hash_blocks import (
-    ALGORITHMS as _ALGORITHMS, Hash as _Hash, constructor_data as _constructor_data,
+    ALGORITHMS as _ALGORITHMS, Hash as _Hash, MISSING as _MISSING, constructor_data as _constructor_data,
     hmac_iterations as _hmac_iterations, octets as _octets, requested_length as _requested_length,
     scrypt_mix as _scrypt_mix, start as _start,
 )
@@ -70,7 +70,7 @@ def _unsupported(name):
         "[digital envelope routines] unsupported hash algorithm " + str(name))
 
 
-def new(name, data=None, *, usedforsecurity=True, string=None):
+def new(name, data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Return a new hash object using the named algorithm.
 
 An optional string argument may be provided and will be
@@ -90,7 +90,10 @@ The MD5 and SHA1 algorithms are always supported."""
 def _bytes_argument(value):
     if isinstance(value, str):
         raise TypeError("a bytes-like object is required, not 'str'")
-    return memoryview(value).tobytes()
+    try:
+        return memoryview(value).tobytes()
+    except TypeError as error:
+        raise TypeError(str(error).removeprefix("memoryview: ")) from None
 
 
 def _digest_name(digest):
@@ -288,62 +291,62 @@ types and lengths of a and b--but not their values."""
     return difference == 0
 
 
-def openssl_md5(data=None, *, usedforsecurity=True, string=None):
+def openssl_md5(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a md5 hash object; optionally initialized with a string"""
     return _start(HASH, "md5", data, string)
 
 
-def openssl_sha1(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha1(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha1 hash object; optionally initialized with a string"""
     return _start(HASH, "sha1", data, string)
 
 
-def openssl_sha224(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha224(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha224 hash object; optionally initialized with a string"""
     return _start(HASH, "sha224", data, string)
 
 
-def openssl_sha256(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha256(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha256 hash object; optionally initialized with a string"""
     return _start(HASH, "sha256", data, string)
 
 
-def openssl_sha384(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha384(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha384 hash object; optionally initialized with a string"""
     return _start(HASH, "sha384", data, string)
 
 
-def openssl_sha512(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha512(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha512 hash object; optionally initialized with a string"""
     return _start(HASH, "sha512", data, string)
 
 
-def openssl_sha3_224(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha3_224(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha3-224 hash object; optionally initialized with a string"""
     return _start(HASH, "sha3_224", data, string)
 
 
-def openssl_sha3_256(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha3_256(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha3-256 hash object; optionally initialized with a string"""
     return _start(HASH, "sha3_256", data, string)
 
 
-def openssl_sha3_384(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha3_384(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha3-384 hash object; optionally initialized with a string"""
     return _start(HASH, "sha3_384", data, string)
 
 
-def openssl_sha3_512(data=None, *, usedforsecurity=True, string=None):
+def openssl_sha3_512(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a sha3-512 hash object; optionally initialized with a string"""
     return _start(HASH, "sha3_512", data, string)
 
 
-def openssl_shake_128(data=None, *, usedforsecurity=True, string=None):
+def openssl_shake_128(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a shake-128 variable hash object; optionally initialized with a string"""
     return _start(HASHXOF, "shake_128", data, string)
 
 
-def openssl_shake_256(data=None, *, usedforsecurity=True, string=None):
+def openssl_shake_256(data=_MISSING, *, usedforsecurity=True, string=_MISSING):
     """Returns a shake-256 variable hash object; optionally initialized with a string"""
     return _start(HASHXOF, "shake_256", data, string)
 

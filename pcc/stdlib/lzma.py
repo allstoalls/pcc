@@ -1,729 +1,359 @@
-"""Native XZ/LZMA codec for pcc build-tool programs.
+"""Interface to the liblzma compression library.
 
-Compression and decompression each own a reusable ``lzma_stream`` and
-materialize output in fixed 64 KiB fragments.  Custom filters and
-FORMAT_ALONE/FORMAT_RAW encoding remain fail-closed instead of approximated.
+This module provides a class for reading and writing compressed files,
+classes for incremental (de)compression, and convenience functions for
+one-shot (de)compression.
+
+These classes and functions support both the XZ and legacy LZMA
+container formats, as well as raw compressed data streams.
 """
-from __future__ import annotations
 
+__all__ = [
+    "CHECK_NONE", "CHECK_CRC32", "CHECK_CRC64", "CHECK_SHA256",
+    "CHECK_ID_MAX", "CHECK_UNKNOWN",
+    "FILTER_LZMA1", "FILTER_LZMA2", "FILTER_DELTA", "FILTER_X86", "FILTER_IA64",
+    "FILTER_ARM", "FILTER_ARMTHUMB", "FILTER_POWERPC", "FILTER_SPARC",
+    "FORMAT_AUTO", "FORMAT_XZ", "FORMAT_ALONE", "FORMAT_RAW",
+    "MF_HC3", "MF_HC4", "MF_BT2", "MF_BT3", "MF_BT4",
+    "MODE_FAST", "MODE_NORMAL", "PRESET_DEFAULT", "PRESET_EXTREME",
+
+    "LZMACompressor", "LZMADecompressor", "LZMAFile", "LZMAError",
+    "open", "compress", "decompress", "is_check_supported",
+]
+
+import builtins
 import io
-
-try:
-    from pcc.stdlib._compression_stream import CompressionWriter, DecompressReader
-except ImportError:
-    # pcc publishes this provider as the top-level stdlib module ``lzma``.
-    from _compression_stream import CompressionWriter, DecompressReader
-
-from pcc.extern import c_int64, c_ptr, c_rawptr, extern, c_obj
-from pcc.unsafe import (
-    call_i32_ptr1,
-    call_i32_ptr_i32,
-    call_i32_ptr_i32_i32,
-    call_i64_ptr_i64_i64,
-    call_void_ptr1,
-    cstr,
-    dynamic_library_close,
-    dynamic_library_open,
-    dynamic_library_symbol,
-    free,
-    int_to_ptr,
-    load_i64,
-    malloc,
-    memset,
-    null,
-    ptr_add,
-    ptr_is_null,
-    ptr_to_int,
-    realloc,
-    store_i64,
-    store_ptr,
-)
+import os
+from compression._common import _streams
+from _lzma import *
+from _lzma import _encode_filter_properties, _decode_filter_properties  # noqa: F401
 
 
-# The data operand is a raw native buffer address, never an object.
-_py_bytes_new: "extern" = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
-_py_bytes_data: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
-
-FORMAT_AUTO = 0
-FORMAT_XZ = 1
-FORMAT_ALONE = 2
-FORMAT_RAW = 3
-
-CHECK_NONE = 0
-CHECK_CRC32 = 1
-CHECK_CRC64 = 4
-CHECK_SHA256 = 10
-CHECK_UNKNOWN = 16
-
-FILTER_LZMA1 = 0x4000000000000001
-FILTER_LZMA2 = 0x21
-PRESET_DEFAULT = 6
-PRESET_EXTREME = 1 << 31
-
-_LZMA_OK = 0
-_LZMA_STREAM_END = 1
-_LZMA_GET_CHECK = 4
-_LZMA_BUF_ERROR = 10
-_LZMA_RUN = 0
-_LZMA_FINISH = 3
-_LZMA_TELL_ANY_CHECK = 4
-_LZMA_STREAM_SIZE = 136
-_MEMORY_LIMIT = 256 * 1024 * 1024
-_STREAM_OUTPUT_CHUNK = 64 * 1024
-_INITIAL_OUTPUT = 16384
-_MAX_COMPRESSION_INPUT = 64 * 1024 * 1024
-_MAX_COMPRESSED_OUTPUT = 128 * 1024 * 1024
-_COMPRESSION_OUTPUT_SENTINEL_CAPACITY = _MAX_COMPRESSED_OUTPUT + 1
-
-
-class LZMAError(Exception):
-    pass
-
-
-def _validate_decoder_options(format, memlimit, filters):
-    if format != FORMAT_AUTO:
-        raise NotImplementedError(
-            "LZMADecompressor owns automatic XZ/LZMA detection only"
-        )
-    if filters is not None:
-        raise NotImplementedError("custom lzma filters are not runtime-owned")
-    if memlimit is not None and int(memlimit) != _MEMORY_LIMIT:
-        raise NotImplementedError(
-            "custom lzma decoder memory limits are not runtime-owned"
-        )
-
-
-def _open_liblzma() -> int:
-    handle = dynamic_library_open(
-        cstr("/usr/local/lib/liblzma.5.dylib"), "darwin"
-    )
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(
-            cstr("/opt/homebrew/lib/liblzma.5.dylib"), "darwin"
-        )
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(
-            cstr("/opt/homebrew/opt/xz/lib/liblzma.5.dylib"), "darwin"
-        )
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(
-            cstr("/usr/local/opt/xz/lib/liblzma.5.dylib"), "darwin"
-        )
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(cstr("liblzma.5.dylib"), "darwin")
-    if ptr_is_null(handle):
-        handle = dynamic_library_open(cstr("liblzma.so.5"), "linux")
-    return handle
-
-
-def _decoder_symbols(handle: int) -> tuple[int, int, int, int]:
-    init_fn = dynamic_library_symbol(handle, cstr("lzma_auto_decoder"))
-    code_fn = dynamic_library_symbol(handle, cstr("lzma_code"))
-    end_fn = dynamic_library_symbol(handle, cstr("lzma_end"))
-    check_fn = dynamic_library_symbol(handle, cstr("lzma_get_check"))
-    if (
-        ptr_is_null(init_fn)
-        or ptr_is_null(code_fn)
-        or ptr_is_null(end_fn)
-        or ptr_is_null(check_fn)
-    ):
-        raise LZMAError("system liblzma is missing the decoder ABI")
-    return init_fn, code_fn, end_fn, check_fn
-
-
-def _encoder_symbols(handle: int) -> tuple[int, int, int]:
-    init_fn = dynamic_library_symbol(handle, cstr("lzma_easy_encoder"))
-    code_fn = dynamic_library_symbol(handle, cstr("lzma_code"))
-    end_fn = dynamic_library_symbol(handle, cstr("lzma_end"))
-    if ptr_is_null(init_fn) or ptr_is_null(code_fn) or ptr_is_null(end_fn):
-        raise LZMAError("system liblzma is missing the encoder ABI")
-    return init_fn, code_fn, end_fn
-
-
-def _bytes_data(data) -> int:
-    return _py_bytes_data(data)
-
-
-class LZMADecompressor:
-    """One-member incremental decoder backed by an owned ``lzma_stream``."""
-
-    def __init__(self, format=FORMAT_AUTO, memlimit=None, filters=None):
-        _validate_decoder_options(format, memlimit, filters)
-
-        self._handle = 0
-        self._stream = 0
-        self._code_fn = 0
-        self._end_fn = 0
-        self._check_fn = 0
-        self._closed = False
-        self._pending = b""
-        self.eof = False
-        self.unused_data = b""
-        self.needs_input = True
-        self.check = CHECK_UNKNOWN
-
-        handle = _open_liblzma()
-        if ptr_is_null(handle):
-            raise LZMAError("system liblzma shared library is unavailable")
-        stream = malloc(_LZMA_STREAM_SIZE)
-        if ptr_is_null(stream):
-            dynamic_library_close(handle)
-            raise MemoryError("unable to allocate lzma decompression state")
-        try:
-            init_fn, code_fn, end_fn, check_fn = _decoder_symbols(handle)
-            memset(stream, 0, _LZMA_STREAM_SIZE)
-            status = call_i64_ptr_i64_i64(
-                init_fn, stream, _MEMORY_LIMIT, _LZMA_TELL_ANY_CHECK
-            )
-            if status != _LZMA_OK:
-                raise LZMAError(
-                    "lzma decoder initialization failed: " + str(status)
-                )
-        except Exception:
-            free(stream)
-            dynamic_library_close(handle)
-            raise
-        self._handle = ptr_to_int(handle)
-        self._stream = ptr_to_int(stream)
-        self._code_fn = ptr_to_int(code_fn)
-        self._end_fn = ptr_to_int(end_fn)
-        self._check_fn = ptr_to_int(check_fn)
-
-    def decompress(self, data, max_length=-1):
-        if self._closed:
-            raise LZMAError("lzma decompressor is closed")
-        if self.eof:
-            raise EOFError("Already at end of stream")
-        if not isinstance(data, (bytes, bytearray)):
-            raise TypeError("a bytes-like object is required")
-        if not isinstance(max_length, int):
-            raise TypeError("max_length must be an integer")
-        if max_length < -1:
-            raise ValueError("max_length must be non-negative")
-
-        payload = self._pending + bytes(data)
-        self._pending = b""
-        if max_length == 0:
-            self._pending = payload
-            self.needs_input = not bool(self._pending)
-            return b""
-
-        stream = int_to_ptr(self._stream)
-        code_fn = int_to_ptr(self._code_fn)
-        input_size = len(payload)
-        store_ptr(stream, 0, _bytes_data(payload) if input_size else null())
-        store_i64(stream, 8, input_size)
-        chunks = []
-        produced_total = 0
-        previous_remaining = input_size + 1
-        try:
-            while True:
-                capacity = _STREAM_OUTPUT_CHUNK
-                if max_length >= 0:
-                    remaining_limit = max_length - produced_total
-                    if remaining_limit <= 0:
-                        self.needs_input = False
-                        break
-                    if remaining_limit < capacity:
-                        capacity = remaining_limit
-                output = malloc(capacity)
-                if ptr_is_null(output):
-                    raise MemoryError("unable to allocate lzma output chunk")
-                try:
-                    store_ptr(stream, 24, output)
-                    store_i64(stream, 32, capacity)
-                    status = call_i32_ptr_i32(code_fn, stream, _LZMA_RUN)
-                    available = load_i64(stream, 32)
-                    remaining = load_i64(stream, 8)
-                    produced = capacity - available
-                    if status in (_LZMA_GET_CHECK, _LZMA_STREAM_END):
-                        self.check = call_i32_ptr1(
-                            int_to_ptr(self._check_fn), stream
-                        )
-                    if produced:
-                        chunk = _py_bytes_new(output, produced)
-                        if ptr_is_null(chunk):
-                            raise MemoryError(
-                                "unable to allocate decompressed lzma bytes"
-                            )
-                        chunks.append(chunk)
-                        produced_total += produced
-                finally:
-                    store_ptr(stream, 24, null())
-                    store_i64(stream, 32, 0)
-                    free(output)
-
-                if status == _LZMA_STREAM_END:
-                    self.eof = True
-                    self.needs_input = False
-                    if remaining:
-                        self.unused_data = bytes(
-                            payload[input_size - remaining :]
-                        )
-                    break
-                if status not in (
-                    _LZMA_OK,
-                    _LZMA_GET_CHECK,
-                    _LZMA_BUF_ERROR,
-                ):
-                    raise LZMAError(
-                        "lzma decompression failed: " + str(status)
-                    )
-                if max_length >= 0 and produced_total >= max_length:
-                    if remaining:
-                        self._pending = bytes(
-                            payload[input_size - remaining :]
-                        )
-                    self.needs_input = False
-                    break
-                if remaining == 0 and produced < capacity:
-                    self.needs_input = True
-                    break
-                if produced == 0 and remaining == previous_remaining:
-                    if remaining:
-                        raise LZMAError("lzma decompressor made no progress")
-                    self.needs_input = True
-                    break
-                previous_remaining = remaining
-
-            remaining = load_i64(stream, 8)
-            if not self.eof and remaining and not self._pending:
-                self._pending = bytes(payload[input_size - remaining :])
-                self.needs_input = False
-            return b"".join(chunks)
-        finally:
-            store_ptr(stream, 0, null())
-            store_i64(stream, 8, 0)
-
-    def close(self):
-        if self._closed:
-            return
-        if self._stream:
-            call_void_ptr1(
-                int_to_ptr(self._end_fn), int_to_ptr(self._stream)
-            )
-            free(int_to_ptr(self._stream))
-        if self._handle:
-            dynamic_library_close(int_to_ptr(self._handle))
-        self._stream = 0
-        self._handle = 0
-        self._pending = b""
-        self._closed = True
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+# Value 0 no longer used
+_MODE_READ     = 1
+# Value 2 no longer used
+_MODE_WRITE    = 3
 
 
 def _stream_magic(format):
-    # Only an .xz stream starts with fixed bytes; nothing tells a damaged
-    # .lzma stream from trailing data.
+    # Every stream of an .xz file starts with these bytes.  The other
+    # formats, including an .lzma stream read with FORMAT_AUTO, have
+    # nothing that tells a damaged stream from trailing data.
     return b"\xfd7zXZ\x00" if format in (FORMAT_AUTO, FORMAT_XZ) else b""
 
 
-def _new_lzma_decoder():
-    return LZMADecompressor()
+class LZMAFile(_streams.BaseStream):
 
+    """A file object providing transparent LZMA (de)compression.
 
-def decompress(data, format=FORMAT_AUTO, memlimit=None, filters=None):
-    if not isinstance(data, (bytes, bytearray)):
-        raise TypeError("a bytes-like object is required")
-    if len(data) == 0:
-        raise LZMAError("Compressed data ended before the end-of-stream marker")
-    _validate_decoder_options(format, memlimit, filters)
-    reader = DecompressReader(
-        io.BytesIO(bytes(data)),
-        _new_lzma_decoder,
-        trailing_error=LZMAError,
-        stream_magic=_stream_magic(format),
-    )
-    try:
-        return reader.read()
-    except EOFError as exc:
-        raise LZMAError(str(exc))
-    finally:
-        reader.close()
+    An LZMAFile can act as a wrapper for an existing file object, or
+    refer directly to a named file on disk.
 
+    Note that LZMAFile provides a *binary* file interface - data read
+    is returned as bytes, and data to be written must be given as bytes.
+    """
 
-def _encoder_options(format, check, preset, filters):
-    if format != FORMAT_XZ:
-        raise NotImplementedError(
-            "lzma compression currently owns FORMAT_XZ encoding only"
-        )
-    if filters is not None:
-        raise NotImplementedError("custom lzma filters are not runtime-owned")
-    if preset is None:
-        selected_preset = PRESET_DEFAULT
-    else:
-        if not isinstance(preset, int):
-            raise TypeError("preset must be an integer or None")
-        selected_preset = preset
-    base_preset = selected_preset & 0x7FFFFFFF
-    if (
-        selected_preset < 0
-        or base_preset > 9
-        or selected_preset
-        not in (base_preset, base_preset | PRESET_EXTREME)
-    ):
-        raise LZMAError("Invalid or unsupported options")
-    if not isinstance(check, int):
-        raise TypeError("check must be an integer")
-    selected_check = check
-    if selected_check == -1:
-        selected_check = CHECK_CRC64
-    if selected_check not in (
-        CHECK_NONE,
-        CHECK_CRC32,
-        CHECK_CRC64,
-        CHECK_SHA256,
-    ):
-        raise LZMAError("Invalid or unsupported integrity check")
-    return selected_preset, selected_check
+    def __init__(self, filename=None, mode="r", *,
+                 format=None, check=-1, preset=None, filters=None):
+        """Open an LZMA-compressed file in binary mode.
 
+        filename can be either an actual file name (given as a str,
+        bytes, or PathLike object), in which case the named file is
+        opened, or it can be an existing file object to read from or
+        write to.
 
-def compress(data, format=FORMAT_XZ, check=-1, preset=None, filters=None):
-    if not isinstance(data, (bytes, bytearray)):
-        raise TypeError("a bytes-like object is required")
-    selected_preset, selected_check = _encoder_options(
-        format, check, preset, filters
-    )
-    input_size = len(data)
-    if input_size > _MAX_COMPRESSION_INPUT:
-        raise LZMAError("lzma compression input exceeds the 64 MiB limit")
+        mode can be "r" for reading (default), "w" for (over)writing,
+        "x" for creating exclusively, or "a" for appending. These can
+        equivalently be given as "rb", "wb", "xb" and "ab" respectively.
 
-    handle = _open_liblzma()
-    if ptr_is_null(handle):
-        raise LZMAError("system liblzma shared library is unavailable")
-    stream = malloc(_LZMA_STREAM_SIZE)
-    output = malloc(_INITIAL_OUTPUT)
-    capacity = _INITIAL_OUTPUT
-    initialized = False
-    end_fn = null()
-    if ptr_is_null(stream) or ptr_is_null(output):
-        free(stream)
-        free(output)
-        dynamic_library_close(handle)
-        raise MemoryError("unable to allocate lzma compression state")
-    try:
-        init_fn, code_fn, end_fn = _encoder_symbols(handle)
-        memset(stream, 0, _LZMA_STREAM_SIZE)
-        status = call_i32_ptr_i32_i32(
-            init_fn, stream, selected_preset, selected_check
-        )
-        if status != _LZMA_OK:
-            raise LZMAError(
-                "lzma encoder initialization failed: " + str(status)
-            )
-        initialized = True
-        store_ptr(stream, 0, _bytes_data(data))
-        store_i64(stream, 8, input_size)
-        store_ptr(stream, 24, output)
-        store_i64(stream, 32, capacity)
-        previous_total = -1
-        previous_remaining = -1
+        format specifies the container format to use for the file.
+        If mode is "r", this defaults to FORMAT_AUTO. Otherwise, the
+        default is FORMAT_XZ.
 
-        while True:
-            status = call_i32_ptr_i32(code_fn, stream, _LZMA_FINISH)
-            total = load_i64(stream, 40)
-            if status == _LZMA_STREAM_END:
-                if total > _MAX_COMPRESSED_OUTPUT:
-                    raise LZMAError(
-                        "compressed data exceeds the 128 MiB output limit"
-                    )
-                result = _py_bytes_new(output, total)
-                if ptr_is_null(result):
-                    raise MemoryError("unable to allocate compressed lzma bytes")
-                return result
-            available = load_i64(stream, 32)
-            remaining = load_i64(stream, 8)
-            if status in (_LZMA_OK, _LZMA_BUF_ERROR) and available == 0:
-                new_capacity = capacity * 2
-                if new_capacity > _COMPRESSION_OUTPUT_SENTINEL_CAPACITY:
-                    new_capacity = _COMPRESSION_OUTPUT_SENTINEL_CAPACITY
-                if new_capacity <= capacity:
-                    raise LZMAError(
-                        "compressed data exceeds the 128 MiB output limit"
-                    )
-                grown = realloc(output, new_capacity)
-                if ptr_is_null(grown):
-                    raise MemoryError("unable to grow lzma output buffer")
-                output = grown
-                capacity = new_capacity
-                store_ptr(stream, 24, ptr_add(output, total))
-                store_i64(stream, 32, capacity - total)
-                previous_total = total
-                previous_remaining = remaining
-                continue
-            if status == _LZMA_OK:
-                if total == previous_total and remaining == previous_remaining:
-                    raise LZMAError("lzma compressor made no progress")
-                previous_total = total
-                previous_remaining = remaining
-                continue
-            raise LZMAError("lzma compression failed: " + str(status))
-    finally:
-        if initialized:
-            call_void_ptr1(end_fn, stream)
-        free(output)
-        free(stream)
-        dynamic_library_close(handle)
+        check specifies the integrity check to use. This argument can
+        only be used when opening a file for writing. For FORMAT_XZ,
+        the default is CHECK_CRC64. FORMAT_ALONE and FORMAT_RAW do not
+        support integrity checks - for these formats, check must be
+        omitted, or be CHECK_NONE.
 
+        When opening a file for reading, the *preset* argument is not
+        meaningful, and should be omitted. The *filters* argument should
+        also be omitted, except when format is FORMAT_RAW (in which case
+        it is required).
 
-class LZMACompressor:
-    def __init__(self, format=FORMAT_XZ, check=-1, preset=None, filters=None):
-        selected_preset, selected_check = _encoder_options(
-            format, check, preset, filters
-        )
-        self._handle = 0
-        self._stream = 0
-        self._code_fn = 0
-        self._end_fn = 0
-        self._closed = False
+        When opening a file for writing, the settings used by the
+        compressor can be specified either as a preset compression
+        level (with the *preset* argument), or in detail as a custom
+        filter chain (with the *filters* argument). For FORMAT_XZ and
+        FORMAT_ALONE, the default is to use the PRESET_DEFAULT preset
+        level. For FORMAT_RAW, the caller must always specify a filter
+        chain; the raw compressor does not support preset compression
+        levels.
 
-        handle = _open_liblzma()
-        if ptr_is_null(handle):
-            raise LZMAError("system liblzma shared library is unavailable")
-        stream = malloc(_LZMA_STREAM_SIZE)
-        if ptr_is_null(stream):
-            dynamic_library_close(handle)
-            raise MemoryError("unable to allocate lzma compression state")
-        try:
-            init_fn, code_fn, end_fn = _encoder_symbols(handle)
-            memset(stream, 0, _LZMA_STREAM_SIZE)
-            status = call_i32_ptr_i32_i32(
-                init_fn, stream, selected_preset, selected_check
-            )
-            if status != _LZMA_OK:
-                raise LZMAError(
-                    "lzma encoder initialization failed: " + str(status)
-                )
-        except Exception:
-            free(stream)
-            dynamic_library_close(handle)
-            raise
-        self._handle = ptr_to_int(handle)
-        self._stream = ptr_to_int(stream)
-        self._code_fn = ptr_to_int(code_fn)
-        self._end_fn = ptr_to_int(end_fn)
+        preset (if provided) should be an integer in the range 0-9,
+        optionally OR-ed with the constant PRESET_EXTREME.
 
-    def _release(self):
-        if self._closed:
-            return
-        stream = int_to_ptr(self._stream)
-        handle = int_to_ptr(self._handle)
-        end_fn = int_to_ptr(self._end_fn)
-        self._stream = 0
-        self._handle = 0
-        self._code_fn = 0
-        self._end_fn = 0
-        self._closed = True
-        if not ptr_is_null(stream):
-            if not ptr_is_null(end_fn):
-                call_void_ptr1(end_fn, stream)
-            free(stream)
-        if not ptr_is_null(handle):
-            dynamic_library_close(handle)
+        filters (if provided) should be a sequence of dicts. Each dict
+        should have an entry for "id" indicating ID of the filter, plus
+        additional entries for options to the filter.
+        """
+        self._fp = None
+        self._closefp = False
+        self._mode = None
 
-    def _run(self, data, action, finishing):
-        if self._closed:
-            raise ValueError("Compressor has been flushed")
-        if not isinstance(data, (bytes, bytearray)):
-            raise TypeError("a bytes-like object is required")
-        input_size = len(data)
-        if input_size == 0 and action == _LZMA_RUN:
-            return b""
-
-        stream = int_to_ptr(self._stream)
-        code_fn = int_to_ptr(self._code_fn)
-        store_ptr(stream, 0, _bytes_data(data) if input_size else null())
-        store_i64(stream, 8, input_size)
-        chunks = []
-        previous_remaining = input_size + 1
-        try:
-            while True:
-                output = malloc(_STREAM_OUTPUT_CHUNK)
-                if ptr_is_null(output):
-                    raise MemoryError("unable to allocate lzma output chunk")
-                try:
-                    store_ptr(stream, 24, output)
-                    store_i64(stream, 32, _STREAM_OUTPUT_CHUNK)
-                    status = call_i32_ptr_i32(code_fn, stream, action)
-                    available = load_i64(stream, 32)
-                    remaining = load_i64(stream, 8)
-                    produced = _STREAM_OUTPUT_CHUNK - available
-                    if produced:
-                        chunk = _py_bytes_new(output, produced)
-                        if ptr_is_null(chunk):
-                            raise MemoryError(
-                                "unable to allocate compressed lzma bytes"
-                            )
-                        chunks.append(chunk)
-                finally:
-                    store_ptr(stream, 24, null())
-                    store_i64(stream, 32, 0)
-                    free(output)
-
-                if finishing and status == _LZMA_STREAM_END:
-                    self._release()
-                    return b"".join(chunks)
-                if status != _LZMA_OK:
-                    raise LZMAError("lzma compression failed: " + str(status))
-                if not finishing and remaining == 0 and available > 0:
-                    return b"".join(chunks)
-                if produced == 0 and remaining == previous_remaining:
-                    raise LZMAError("lzma compressor made no progress")
-                previous_remaining = remaining
-        except Exception:
-            self._release()
-            raise
-        finally:
-            if self._stream:
-                active = int_to_ptr(self._stream)
-                store_ptr(active, 0, null())
-                store_i64(active, 8, 0)
-
-    def compress(self, data):
-        return self._run(data, _LZMA_RUN, False)
-
-    def flush(self):
-        return self._run(b"", _LZMA_FINISH, True)
-
-    def close(self):
-        self._release()
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
-
-
-def open(filename, mode="rb", *, format=None, check=-1, preset=None,
-         filters=None, encoding=None, errors=None, newline=None):
-    normalized = mode.replace("t", "").replace("b", "")
-    if (
-        "t" in mode
-        or encoding is not None
-        or errors is not None
-        or newline is not None
-    ):
-        raise NotImplementedError("lzma text mode is not yet runtime-owned")
-    if normalized == "r":
-        if format is not None and format != FORMAT_AUTO:
-            raise NotImplementedError("forced lzma stream formats are not runtime-owned")
-        if filters is not None:
-            raise NotImplementedError("custom lzma filters are not runtime-owned")
-        _validate_decoder_options(
-            FORMAT_AUTO if format is None else format,
-            None,
-            filters,
-        )
-        return DecompressReader(
-            filename,
-            _new_lzma_decoder,
-            trailing_error=LZMAError,
-        )
-    if normalized in ("w", "a", "x"):
-        return LZMAFile(
-            filename,
-            normalized + "b",
-            format=FORMAT_XZ if format is None else format,
-            check=check,
-            preset=preset,
-            filters=filters,
-        )
-    raise ValueError("Invalid mode: " + str(mode))
-
-
-class LZMAFile:
-    def __init__(self, filename=None, mode="r", *, format=None, check=-1,
-                 preset=None, filters=None):
-        normalized = mode.replace("b", "")
-        if normalized == "r":
-            selected_format = FORMAT_AUTO if format is None else format
-            _validate_decoder_options(selected_format, None, filters)
-            self._stream = DecompressReader(
-                filename,
-                _new_lzma_decoder,
-                trailing_error=LZMAError,
-                stream_magic=_stream_magic(selected_format),
-            )
-            self._writing = False
-        elif normalized in ("w", "a", "x"):
-            selected_format = FORMAT_XZ if format is None else format
-            self._stream = CompressionWriter(
-                filename,
-                LZMACompressor(
-                    selected_format,
-                    check,
-                    preset,
-                    filters,
-                ),
-                normalized + "b",
-            )
-            self._writing = True
+        if mode in ("r", "rb"):
+            if check != -1:
+                raise ValueError("Cannot specify an integrity check "
+                                 "when opening a file for reading")
+            if preset is not None:
+                raise ValueError("Cannot specify a preset compression "
+                                 "level when opening a file for reading")
+            if format is None:
+                format = FORMAT_AUTO
+            mode_code = _MODE_READ
+        elif mode in ("w", "wb", "a", "ab", "x", "xb"):
+            if format is None:
+                format = FORMAT_XZ
+            mode_code = _MODE_WRITE
+            self._compressor = LZMACompressor(format=format, check=check,
+                                              preset=preset, filters=filters)
+            self._pos = 0
         else:
-            raise ValueError("Invalid mode: " + str(mode))
+            raise ValueError("Invalid mode: {!r}".format(mode))
 
-    def read(self, size=-1):
-        if self._writing:
-            raise OSError("read() on write-only LZMAFile object")
-        return self._stream.read(size)
+        if isinstance(filename, (str, bytes, os.PathLike)):
+            if "b" not in mode:
+                mode += "b"
+            self._fp = builtins.open(filename, mode)
+            self._closefp = True
+            self._mode = mode_code
+        elif hasattr(filename, "read") or hasattr(filename, "write"):
+            self._fp = filename
+            self._mode = mode_code
+        else:
+            raise TypeError("filename must be a str, bytes, file or PathLike object")
 
-    def readline(self, size=-1):
-        if self._writing:
-            raise OSError("read() on write-only LZMAFile object")
-        return self._stream.readline(size)
-
-    def write(self, data):
-        if not self._writing:
-            raise OSError("write() on read-only LZMAFile object")
-        return self._stream.write(data)
-
-    def flush(self):
-        return self._stream.flush()
-
-    def seek(self, offset, whence=0):
-        return self._stream.seek(offset, whence)
-
-    def tell(self):
-        return self._stream.tell()
+        if self._mode == _MODE_READ:
+            raw = _streams.DecompressReader(self._fp, LZMADecompressor,
+                trailing_error=LZMAError, stream_magic=_stream_magic(format),
+                format=format, filters=filters)
+            self._buffer = io.BufferedReader(raw)
 
     def close(self):
-        return self._stream.close()
+        """Flush and close the file.
+
+        May be called more than once without error. Once the file is
+        closed, any other operation on it will raise a ValueError.
+        """
+        if self.closed:
+            return
+        try:
+            if self._mode == _MODE_READ:
+                self._buffer.close()
+                self._buffer = None
+            elif self._mode == _MODE_WRITE:
+                self._fp.write(self._compressor.flush())
+                self._compressor = None
+        finally:
+            try:
+                if self._closefp:
+                    self._fp.close()
+            finally:
+                self._fp = None
+                self._closefp = False
 
     @property
     def closed(self):
-        return self._stream.closed
+        """True if this file is closed."""
+        return self._fp is None
 
-    def __enter__(self):
-        return self
+    @property
+    def name(self):
+        self._check_not_closed()
+        return self._fp.name
 
-    def __exit__(self, exc_type, exc_value, traceback):
-        self.close()
+    @property
+    def mode(self):
+        return 'wb' if self._mode == _MODE_WRITE else 'rb'
+
+    def fileno(self):
+        """Return the file descriptor for the underlying file."""
+        self._check_not_closed()
+        return self._fp.fileno()
+
+    def seekable(self):
+        """Return whether the file supports seeking."""
+        return self.readable() and self._buffer.seekable()
+
+    def readable(self):
+        """Return whether the file was opened for reading."""
+        self._check_not_closed()
+        return self._mode == _MODE_READ
+
+    def writable(self):
+        """Return whether the file was opened for writing."""
+        self._check_not_closed()
+        return self._mode == _MODE_WRITE
+
+    def peek(self, size=-1):
+        """Return buffered data without advancing the file position.
+
+        Always returns at least one byte of data, unless at EOF.
+        The exact number of bytes returned is unspecified.
+        """
+        self._check_can_read()
+        # Relies on the undocumented fact that BufferedReader.peek() always
+        # returns at least one byte (except at EOF)
+        return self._buffer.peek(size)
+
+    def read(self, size=-1):
+        """Read up to size uncompressed bytes from the file.
+
+        If size is negative or omitted, read until EOF is reached.
+        Returns b"" if the file is already at EOF.
+        """
+        self._check_can_read()
+        return self._buffer.read(size)
+
+    def read1(self, size=-1):
+        """Read up to size uncompressed bytes, while trying to avoid
+        making multiple reads from the underlying stream. Reads up to a
+        buffer's worth of data if size is negative.
+
+        Returns b"" if the file is at EOF.
+        """
+        self._check_can_read()
+        if size < 0:
+            size = io.DEFAULT_BUFFER_SIZE
+        return self._buffer.read1(size)
+
+    def readline(self, size=-1):
+        """Read a line of uncompressed bytes from the file.
+
+        The terminating newline (if present) is retained. If size is
+        non-negative, no more than size bytes will be read (in which
+        case the line may be incomplete). Returns b'' if already at EOF.
+        """
+        self._check_can_read()
+        return self._buffer.readline(size)
+
+    def write(self, data):
+        """Write a bytes object to the file.
+
+        Returns the number of uncompressed bytes written, which is
+        always the length of data in bytes. Note that due to buffering,
+        the file on disk may not reflect the data written until close()
+        is called.
+        """
+        self._check_can_write()
+        if isinstance(data, (bytes, bytearray)):
+            length = len(data)
+        else:
+            # accept any data that supports the buffer protocol
+            data = memoryview(data)
+            length = data.nbytes
+
+        compressed = self._compressor.compress(data)
+        self._fp.write(compressed)
+        self._pos += length
+        return length
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        """Change the file position.
+
+        The new position is specified by offset, relative to the
+        position indicated by whence. Possible values for whence are:
+
+            0: start of stream (default): offset must not be negative
+            1: current stream position
+            2: end of stream; offset must not be positive
+
+        Returns the new file position.
+
+        Note that seeking is emulated, so depending on the parameters,
+        this operation may be extremely slow.
+        """
+        self._check_can_seek()
+        return self._buffer.seek(offset, whence)
+
+    def tell(self):
+        """Return the current file position."""
+        self._check_not_closed()
+        if self._mode == _MODE_READ:
+            return self._buffer.tell()
+        return self._pos
 
 
-__all__ = [
-    "LZMAError",
-    "LZMACompressor",
-    "LZMADecompressor",
-    "LZMAFile",
-    "open",
-    "compress",
-    "decompress",
-    "FORMAT_AUTO",
-    "FORMAT_XZ",
-    "FORMAT_ALONE",
-    "FORMAT_RAW",
-    "CHECK_NONE",
-    "CHECK_CRC32",
-    "CHECK_CRC64",
-    "CHECK_SHA256",
-    "CHECK_UNKNOWN",
-    "FILTER_LZMA1",
-    "FILTER_LZMA2",
-    "PRESET_DEFAULT",
-    "PRESET_EXTREME",
-]
+def open(filename, mode="rb", *,
+         format=None, check=-1, preset=None, filters=None,
+         encoding=None, errors=None, newline=None):
+    """Open an LZMA-compressed file in binary or text mode.
+
+    filename can be either an actual file name (given as a str, bytes,
+    or PathLike object), in which case the named file is opened, or it
+    can be an existing file object to read from or write to.
+
+    The mode argument can be "r", "rb" (default), "w", "wb", "x", "xb",
+    "a", or "ab" for binary mode, or "rt", "wt", "xt", or "at" for text
+    mode.
+
+    The format, check, preset and filters arguments specify the
+    compression settings, as for LZMACompressor, LZMADecompressor and
+    LZMAFile.
+
+    For binary mode, this function is equivalent to the LZMAFile
+    constructor: LZMAFile(filename, mode, ...). In this case, the
+    encoding, errors and newline arguments must not be provided.
+
+    For text mode, an LZMAFile object is created, and wrapped in an
+    io.TextIOWrapper instance with the specified encoding, error
+    handling behavior, and line ending(s).
+
+    """
+    if "t" in mode:
+        if "b" in mode:
+            raise ValueError("Invalid mode: %r" % (mode,))
+    else:
+        if encoding is not None:
+            raise ValueError("Argument 'encoding' not supported in binary mode")
+        if errors is not None:
+            raise ValueError("Argument 'errors' not supported in binary mode")
+        if newline is not None:
+            raise ValueError("Argument 'newline' not supported in binary mode")
+
+    lz_mode = mode.replace("t", "")
+    binary_file = LZMAFile(filename, lz_mode, format=format, check=check,
+                           preset=preset, filters=filters)
+
+    if "t" in mode:
+        encoding = io.text_encoding(encoding)
+        return io.TextIOWrapper(binary_file, encoding, errors, newline)
+    else:
+        return binary_file
+
+
+def compress(data, format=FORMAT_XZ, check=-1, preset=None, filters=None):
+    """Compress a block of data.
+
+    Refer to LZMACompressor's docstring for a description of the
+    optional arguments *format*, *check*, *preset* and *filters*.
+
+    For incremental compression, use an LZMACompressor instead.
+    """
+    comp = LZMACompressor(format, check, preset, filters)
+    return comp.compress(data) + comp.flush()
+
+
+def decompress(data, format=FORMAT_AUTO, memlimit=None, filters=None):
+    """Decompress a block of data.
+
+    Refer to LZMADecompressor's docstring for a description of the
+    optional arguments *format*, *check* and *filters*.
+
+    For incremental decompression, use an LZMADecompressor instead.
+    """
+    return _streams._decompress_all(data, LZMADecompressor, LZMAError,
+                                    stream_magic=_stream_magic(format),
+                                    truncated_error=LZMAError,
+                                    format=format, memlimit=memlimit,
+                                    filters=filters)

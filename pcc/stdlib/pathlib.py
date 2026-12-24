@@ -14,15 +14,33 @@ import sys
 from os import path as _op
 
 
+def _path_text(value) -> str:
+    """The text of one argument of a path's constructor."""
+    if isinstance(value, PurePath):
+        return value._raw
+    if type(value) is str:
+        return value
+    try:
+        value = os.fspath(value)
+    except TypeError:
+        pass
+    if not isinstance(value, str):
+        raise TypeError("argument should be a str or an os.PathLike object where __fspath__ returns a str, "
+                        "not " + repr(type(value).__name__))
+    return str(value)
+
+
 class PurePath(os.PathLike):
     def __init__(self, path="", *extra) -> None:
-        raw = str(path)
+        raw = _path_text(path)
         for part in extra:
-            raw = _op.join(raw, str(part))
+            raw = _op.join(raw, _path_text(part))
         self._raw = raw
+        # Most paths are in CPython's form as they are.
+        if os.sep != "/" or not raw or raw[0] == "." or raw[-1] == "/" or "//" in raw or "/." in raw:
+            self._raw = self._normalized()
 
     def __str__(self) -> str:
-
         return self._raw
 
     def __fspath__(self) -> str:
@@ -32,12 +50,7 @@ class PurePath(os.PathLike):
         return f"PurePath({self._raw!r})"
 
     def _normalized(self) -> str:
-        """CPython's string form: no empty or ``.`` parts, no trailing sep.
-
-        Construction keeps the raw join (``str`` and ``__fspath__`` still
-        return it); comparison, hashing, ``parts`` and ``as_posix`` use this,
-        as CPython's do.
-        """
+        """CPython's string form: no empty or ``.`` parts, no trailing sep."""
         sep = os.sep
         raw = self._raw
         drive = ""
@@ -139,7 +152,7 @@ class PurePath(os.PathLike):
             return False
         return True
 
-    def __truediv__(self, other) -> "PurePath":
+    def __truediv__(self, other):
         # ``self.__class__`` and not ``PurePath``: CPython preserves the subclass
         # through every combining operation, so ``Path(root) / "pcc"`` stays a
         # ``Path``.  Hard-coding the base class here dropped every filesystem
@@ -149,11 +162,15 @@ class PurePath(os.PathLike):
         # ``codegen_checksum``'s ``except Exception``, which answered
         # "unknown", which the fail-closed staleness rule read as a stale
         # archive -- so pcc1 rejected every runtime archive it was given.
-        return self.__class__(_op.join(self._raw, str(other)))
+        try:
+            other = _path_text(other)
+        except TypeError:
+            return NotImplemented
+        return self.__class__(_op.join(self._raw, other))
 
     @property
     def name(self) -> str:
-        return _op.basename(self._raw)
+        return "" if self._raw == "." else _op.basename(self._raw)
 
     @property
     def parent(self) -> "PurePath":
@@ -200,15 +217,20 @@ class PurePath(os.PathLike):
     def suffix(self) -> str:
         n = self.name
         i = n.rfind(".")
-        if i <= 0:
+        if i <= 0 or not n[:i].strip("."):
             return ""
         return n[i:]
+
+    @property
+    def suffixes(self) -> list:
+        """The suffixes of the last part, as ``.tar`` and ``.gz``."""
+        return ["." + part for part in self.name.lstrip(".").split(".")[1:]]
 
     @property
     def stem(self) -> str:
         n = self.name
         i = n.rfind(".")
-        if i <= 0:
+        if i <= 0 or not n[:i].strip("."):
             return n
         return n[:i]
 

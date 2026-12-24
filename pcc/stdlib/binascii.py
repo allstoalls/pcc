@@ -56,7 +56,10 @@ def _octets(data):
         return data
     if isinstance(data, str):
         raise TypeError("a bytes-like object is required, not 'str'")
-    return memoryview(data).tobytes()
+    try:
+        return memoryview(data).tobytes()
+    except TypeError as error:
+        raise TypeError(str(error).removeprefix("memoryview: ")) from None
 
 
 def _ascii(data):

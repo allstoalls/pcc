@@ -264,7 +264,7 @@ def build_closed_world_context(
         raw_mod = None
         _profile_end(profile, "build_closed_world_context_lift", lift_t, mod_name)
         parsed_modules.append(ast_mod)
-        module_definitions[mod_name] = defined_names(ast_mod)
+        module_definitions[mod_name] = defined_names(ast_mod, star_names)
         exports = {}
         module_annotated_globals = set()
         known_scalar_names = {}

@@ -6,7 +6,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolLit, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntLit, IntType, ListExpr, Name, Stmt, Try, Type, TupleExpr, UnaryOp, While, With
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_STREAMS
+from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_LISTS, SYS_ASSIGNABLE_STREAMS
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import (
     _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
@@ -130,7 +130,7 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
         # Optional attributes live on the shared module, never in a
         # per-importer override slot.
         return
-    if module_name == "sys" and (target.name in SYS_ASSIGNABLE_STREAMS or target.name == "path"):
+    if module_name == "sys" and target.name in SYS_ASSIGNABLE_STREAMS + SYS_ASSIGNABLE_LISTS:
         # The runtime keeps these for every module of the program.
         return
     if host._program_module_variable(module_name, target.name):
@@ -328,7 +328,6 @@ class ModuleGlobalLoweringMixin:
                         "subprocess",
                         "tempfile",
                         "fileinput",
-                        "shutil",
                         "shlex",
                         "math",
                         "codecs",
