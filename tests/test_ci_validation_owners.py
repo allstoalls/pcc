@@ -109,7 +109,15 @@ def cpp_darwin_feature_rows():
                          and node.name.startswith("test_")):
             marks = {ast.unparse(mark.func): mark for mark in function.decorator_list if isinstance(mark, ast.Call)}
             assert "pytest.mark.skipif" not in marks
-            gate = ast.unparse(marks["pytest.mark.pcc_gate"].keywords[0].value) if "pytest.mark.pcc_gate" in marks else ""
+            gate = ""
+            if "pytest.mark.pcc_gate" in marks:
+                declared = marks["pytest.mark.pcc_gate"].keywords
+                if [keyword.arg for keyword in declared] == ["platforms", "machines"]:
+                    # The default platform runs these programs, as it runs an ungated test.
+                    assert [ast.literal_eval(keyword.value) for keyword in declared] == [
+                        ("linux",), ("x86_64", "amd64")]
+                else:
+                    gate = ast.unparse(declared[0].value)
             assert gate in {"", "UNAVAILABLE", "REFERENCE_UNAVAILABLE", "UNAVAILABLE or REFERENCE_UNAVAILABLE"}
             owned = gate.startswith("UNAVAILABLE")
             assert ("pytest.mark.pcc_source_group" in marks) == owned

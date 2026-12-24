@@ -115,7 +115,7 @@ def read_shards(directories, platform, marker, commit, files):
         transferred.extend(canonical_node(node) for node in inventory.get("transferred", []))
         owned.extend(inventory["files"])
     count = SHARD_COUNTS[marker]
-    require(sorted(map(str, shards)) == [f"{index}/{count}" for index in range(1, count + 1)],
+    require(sorted(map(str, shards)) == sorted(f"{index}/{count}" for index in range(1, count + 1)),
             f"{platform}: pytest jobs are missing or repeated: {sorted(map(str, shards))}")
     require(sorted(owned) == files, f"{platform}: the jobs do not own every test file exactly once")
     owners = sorted(node for nodes in OWNERS.values() for node in nodes) if marker == "integration" else []

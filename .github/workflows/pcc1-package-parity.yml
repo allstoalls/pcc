@@ -1240,7 +1240,7 @@ jobs:
                      'linux-aarch64': 'ubuntu-24.04-arm', 'windows-x86_64': 'windows-2022'}
           # One job per shard, and one for the GC pressure tests, which build
           # a runtime archive of their own.
-          counts = {'not integration': 6, 'integration': 8}
+          counts = {'not integration': 16, 'integration': 12}
           jobs = []
           for platform, runner in runners.items():
               chosen = list(markers)
@@ -2282,6 +2282,13 @@ jobs:
       # tests/ds4 compiles units of this C program and compares its GPU API.
       - uses: actions/checkout@v5
         if: ${{ matrix.partition != 'pressure' }}
+        # The tests pin the sources by hash.
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: "core.autocrlf"
+          GIT_CONFIG_VALUE_0: "false"
+          GIT_CONFIG_KEY_1: "core.eol"
+          GIT_CONFIG_VALUE_1: "lf"
         with:
           repository: antirez/ds4
           ref: 80ebbc396aee40eedc1d829222f3362d10fa4c6c
@@ -2306,8 +2313,20 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-19 libclang1-19
           /usr/bin/clang++-19 --version
           echo "PCC_CPP_REFERENCE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
+          echo "PCC_CPP_ORACLE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
+          echo "PCC_CLANG_C_REFERENCE=/usr/bin/clang-19" >> "$GITHUB_ENV"
           test -f /usr/lib/llvm-19/lib/libclang-19.so.1
           echo "PCC_CPP_INVENTORY_LIBCLANG=/usr/lib/llvm-19/lib/libclang-19.so.1" >> "$GITHUB_ENV"
+
+      # Ubuntu refuses every unprivileged perf event. The kernel's own default
+      # lets a user sample the user-space code of that user's processes.
+      - name: Let the profiler tests sample their own processes on Linux
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo sysctl -w kernel.perf_event_paranoid=2
+
+      - name: Select the platform C++17 reference on macOS
+        if: ${{ runner.os == 'macOS' && matrix.partition != 'pressure' }}
+        run: echo "PCC_CPP_ORACLE=$(command -v clang++)" >> "$GITHUB_ENV"
 
       - name: Execute the complete marker selection with default six workers
         env:

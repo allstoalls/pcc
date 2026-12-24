@@ -389,7 +389,10 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert 'sparse-checkout: ' + gate.FROZEN_SOURCE in baseline_checkout
     assert 'sparse-checkout-cone-mode: false' in baseline_checkout
     assert 'persist-credentials: false' in baseline_checkout
-    assert 'GIT_CONFIG_COUNT:' not in workflow.replace(baseline_checkout, '')
+    # Only the C program whose sources tests/ds4 pins by hash also keeps its bytes.
+    before, other_checkout = workflow.replace(baseline_checkout, '').split('GIT_CONFIG_COUNT:')
+    assert before.rsplit('\n      - ', 1)[1].startswith('uses: actions/checkout@v5\n')
+    assert 'repository: antirez/ds4' in other_checkout.split('\n      - ', 1)[0]
     assert 'git config' not in guard
     assert checkout_env == {
         'GIT_CONFIG_COUNT': '2',
@@ -827,8 +830,8 @@ def test_manual_full_chain_keeps_shared_export_stage1_only(tmp_path, monkeypatch
                for chain in result['chains'])
 
 
-@pytest.mark.parametrize('inherited', [False, True])
-def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatch, inherited):
+@pytest.mark.parametrize('inherited,shard', [(False, None), (True, None), (False, '1/16')])
+def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatch, inherited, shard):
     """Exercise routing with inert artifacts, not native compiler qualification."""
     from types import SimpleNamespace
     from scripts import bootstrap_platform, ci_worker_size_prior_gate
@@ -852,21 +855,30 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
     def admit(*args):
         admitted.append(args)
         return manifest
-    monkeypatch.setattr(gate, 'admit_in_place', admit)
+    monkeypatch.setattr(gate, 'import_bundle' if shard else 'admit_in_place', admit)
     monkeypatch.setattr(gate, 'workflow_lease', lambda: {})
-    monkeypatch.setattr(ci_worker_size_prior_gate, 'environment', lambda: dict(os.environ))
+    settings = dict.fromkeys(gate.STAGE_GATE_SETTINGS, 'stage')
+    monkeypatch.setattr(ci_worker_size_prior_gate, 'environment', lambda: dict(os.environ, **settings))
+    research = tmp_path / 'research'
+    (research / gate.FROZEN_SOURCE).parent.mkdir(parents=True)
+    (research / gate.FROZEN_SOURCE).write_text('inert')
+    monkeypatch.setattr(gate, 'FROZEN_SHA256', gate.digest(research / gate.FROZEN_SOURCE))
     monkeypatch.setattr(runtime_fixture_provenance, '_verified_test_runtime_archive', lambda *a, **kw: None)
     monkeypatch.setattr(gate, 'prepare_shared_input', lambda *a: None)
     def guarded(directory, marker, env, platform, **options):
         assert env['PCC_PLATFORM_TEST_COMPILER'] == env['PCC_TEST_COMPILER'] == str(compiler)
         assert env['PCC_CURRENT_PCC1'] == str(compiler)
         assert env['PCC_TEST_NO_NATIVE_PROVISIONING'] == env['PCC_NO_AUTO_PCC1'] == '1'
+        # Tests check the default passes and caches; the Stage owner keeps its own.
+        for seen in (env, os.environ):
+            assert {name: seen[name] for name in settings if name in seen} == ({} if shard else settings)
         executions.append(env)
     monkeypatch.setattr(gate, 'run_guarded', guarded)
     monkeypatch.setattr(gate, 'summarize', lambda *a, **kw: {'status': 'PASS'})
-    args = SimpleNamespace(marker='integration', partition='bootstrap', in_place=True,
+    args = SimpleNamespace(marker='not integration' if shard else 'integration', shard=shard,
+                           partition='all' if shard else 'bootstrap', in_place=not shard,
                            platform='linux-x86_64', bundle=bundle, out=tmp_path / 'report',
-                           research_source=None)
+                           research_source=research if shard else None)
     if inherited:
         with pytest.raises(ValueError, match='inherited platform compiler override'):
             gate.run(args)

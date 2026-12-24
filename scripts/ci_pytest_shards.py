@@ -8,61 +8,21 @@ checkout, so every job computes the same one, and no file can belong to none.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 from pathlib import Path
 import re
 
-SHARD_COUNTS = {"not integration": 6, "integration": 8}
+SHARD_COUNTS = {"not integration": 16, "integration": 12}
 FILE_PATTERNS = ("test_*.py", "*_test.py")  # pytest's python_files default
 
-# Seconds of setup, call and teardown per file. They only balance the jobs. A
-# missing or stale number cannot drop a test.
-ORDINARY_SECONDS = {  # validation run 50995554003
-    "tests/c/test_errno_link_ownership.py": 147,
-    "tests/c/test_self_backend.py": 1726,
-    "tests/c/test_zlib.py": 2244,
-    "tests/integration/test_postgres.py": 159,
-    "tests/integration/test_readline.py": 611,
-    "tests/python/gc_production_contract/test_vthread_io_waitset_runtime.py": 1773,
-    "tests/python/test_boc_benchmarks.py": 120,
-    "tests/python/test_bound_find_protocol.py": 158,
-    "tests/python/test_dict_method_result_ownership.py": 93,
-    "tests/python/test_exact_int_container_bitsets.py": 103,
-    "tests/python/test_closure_contextual_codegen.py": 1200,  # estimate
-    "tests/python/test_closure_standalone_codegen.py": 1175,
-    "tests/python/test_fallback_baseline.py": 600,
-    "tests/python/test_find_runtime_slot_adapters.py": 83,
-    "tests/python/test_native_ordering_semantics.py": 78,
-    "tests/python/test_owned_windows_exit.py": 127,
-    "tests/python/test_runtime_abi_chunking.py": 65,
-    "tests/python/test_runtime_oracle_diff.py": 467,
-    "tests/python/test_self_host_oracle_diff.py": 300,  # estimate without its Stage2 build
-    "tests/python/test_slot_call_exception_cleanup.py": 248,
-    "tests/python/test_windows_direct_scalar_call_args.py": 90,
-    "tests/python/test_windows_tar_attributes.py": 372,
-    "tests/python/test_worker_size_prior_processes.py": 490,
-    "tests/test_ci_worker_size_prior_gate.py": 101,
-    "tests/test_xdist_cpu_budget.py": 100,
-}
-INTEGRATION_SECONDS = {  # validation run 51160011679; the two torture files are estimates
-    "tests/c/test_gcc_torture_execute.py": 1500,
-    "tests/c/test_gcc_torture_self.py": 1500,
-    "tests/integration/test_nginx.py": 68,
-    "tests/integration/test_sqlite.py": 98,
-    "tests/python/test_bound_find_protocol.py": 79,
-    "tests/python/test_boxed_int_return_owners.py": 2045,
-    "tests/python/test_ci_weakset_owners.py": 100,
-    "tests/python/test_dict_method_result_ownership.py": 79,
-    "tests/python/test_direct_boxed_int_accessor_owner_audit.py": 1009,
-    "tests/python/test_exact_int_container_bitsets.py": 74,
-    "tests/python/test_linux_aarch64_worker_transport.py": 79,
-    "tests/python/test_native_object_fastpath.py": 283,
-    "tests/python/test_runtime_abi_chunking.py": 52,
-    "tests/python/test_slot_call_exception_cleanup.py": 422,
-    "tests/python/test_threading_mixed_waiters.py": 1802,
-    "tests/python/test_worker_size_prior_processes.py": 448,
-}
-MEASURED = {"not integration": (ORDINARY_SECONDS, 3), "integration": (INTEGRATION_SECONDS, 15)}
+# Worker seconds of setup, call and teardown per file, averaged over the
+# platforms of validation run 51358018420, and the average of all shorter
+# files. They only balance the jobs. A missing or stale number cannot drop a
+# test. No file counts for more than one job's share.
+SECONDS = Path(__file__).resolve().parent / "data/ci_pytest_seconds.json"
+MEASURED = {marker: (row["files"], row["default"])
+            for marker, row in json.loads(SECONDS.read_text(encoding="utf-8")).items()}
 
 
 def require(condition, message):
@@ -71,7 +31,7 @@ def require(condition, message):
 
 
 def parse_shard(text, marker):
-    """``2/6`` is the second of six jobs."""
+    """``2/16`` is the second of sixteen jobs."""
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text or "")
     require(match is not None and int(match[2]) == SHARD_COUNTS[marker]
             and int(match[1]) <= SHARD_COUNTS[marker], "invalid pytest shard")

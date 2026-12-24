@@ -149,8 +149,10 @@ def test_host_compiled_module_alias_checks_execute(tmp_path, monkeypatch, explic
     (tmp_path / "identities.json").write_text(json.dumps(dict(before, **{str(output): _sha(output)}), indent=2) + "\n")
 
 
-def _c_probe(tmp_path, monkeypatch, compiler, *, native):
-    environment = _environment(monkeypatch, tmp_path)
+def _c_probe(tmp_path, monkeypatch, compiler, runtime, *, native):
+    # A freestanding C executable links the runtime's libc. Without a selected
+    # archive the compiler would build the whole runtime first.
+    environment = _environment(monkeypatch, tmp_path, runtime=runtime)
     source = tmp_path / "enum.c"
     source.write_text(_C_ENUM)
     ir = tmp_path / "enum.ll"
@@ -176,16 +178,16 @@ def _c_probe(tmp_path, monkeypatch, compiler, *, native):
 
 
 @pytest.mark.integration
-def test_host_owned_minimal_c_enum_ir_and_execution(tmp_path, monkeypatch):
-    _c_probe(tmp_path, monkeypatch, sys.executable, native=False)
+def test_host_owned_minimal_c_enum_ir_and_execution(tmp_path, monkeypatch, explicit_runtime):
+    _c_probe(tmp_path, monkeypatch, sys.executable, explicit_runtime, native=False)
 
 
 @pytest.mark.integration
-def test_new_native_compiler_minimal_c_enum_ir_and_execution(tmp_path, monkeypatch):
+def test_new_native_compiler_minimal_c_enum_ir_and_execution(tmp_path, monkeypatch, explicit_runtime):
     requested = os.environ.get("PCC_CURRENT_PCC1", "")
     assert requested, "set PCC_CURRENT_PCC1 to rebuilt native pcc1; no host substitution"
     compiler = Path(requested).resolve(strict=True)
     with compiler.open("rb") as stream:
         magic = stream.read(4)
     assert magic in (b"\xcf\xfa\xed\xfe", b"\x7fELF") or magic[:2] == b"MZ"
-    _c_probe(tmp_path, monkeypatch, compiler, native=True)
+    _c_probe(tmp_path, monkeypatch, compiler, explicit_runtime, native=True)

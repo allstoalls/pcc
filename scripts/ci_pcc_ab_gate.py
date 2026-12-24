@@ -32,7 +32,7 @@ SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # This controller runs without the scripts package; a test keeps these equal to
 # ci_bootstrap_partition.INTEGRATION_SECONDS and ci_pytest_shards.SHARD_COUNTS.
 INTEGRATION_SECONDS = 3600
-SHARD_COUNTS = {"not integration": 6, "integration": 8}
+SHARD_COUNTS = {"not integration": 16, "integration": 12}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
 DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH
