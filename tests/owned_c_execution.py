@@ -195,6 +195,17 @@ def run_assembler(command, **options):
             encode = encode_assembly_object if source.endswith(".s") else emit_owned_object
             Path(command[command.index("-o") + 1]).write_bytes(encode(text, host_target_triple()))
             return subprocess.CompletedProcess(command, 0, "", "")
+    if sys.platform == "linux" and platform.machine() not in ("aarch64", "arm64"):
+        for index, part in enumerate(command):
+            if part.endswith(".ll"):
+                # The names clang 18 knows. Later versions still read them.
+                text = Path(part).read_text(encoding="utf-8")
+                renamed = text.replace("@llvm.va_start.p0(", "@llvm.va_start(").replace(
+                    "@llvm.va_end.p0(", "@llvm.va_end(")
+                if renamed != text:
+                    copy = Path(part).with_suffix(".renamed.ll")
+                    copy.write_text(renamed, encoding="utf-8")
+                    command = [*command[:index], str(copy), *command[index + 1:]]
     if sys.platform != "linux" or platform.machine() not in ("aarch64", "arm64"):
         return subprocess.run(command, **options)
     source = next(part for part in command if part.endswith((".s", ".ll", ".c")))
