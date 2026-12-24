@@ -659,6 +659,14 @@ def fgets(output, count: i64, stream) -> c_ptr:
     return output
 
 
+@c_abi_export("pcc_stdio_seek_error")
+def _seek_error(position: i64) -> None:
+    # Darwin's -1 comes with errno set; Linux returns -errno, and its lseek
+    # has no EPERM (1).
+    if position != -1:
+        pcc_errno_set(0 - position)
+
+
 @c_abi_typed_export("fseek", "i32", ("ptr", "i64", "i32"))
 def fseek(stream, offset: i64, whence: i64) -> i64:
     if ptr_is_null(stream) or load_i64(
@@ -667,6 +675,7 @@ def fseek(stream, offset: i64, whence: i64) -> i64:
         return -1
     flags = load_i64(stream, abi_constant("stdio.file.flags_offset"))
     if whence < 0 or whence > 2:
+        pcc_errno_set(22)
         store_i64(
             stream,
             abi_constant("stdio.file.flags_offset"),
@@ -693,6 +702,7 @@ def fseek(stream, offset: i64, whence: i64) -> i64:
                 1,
             )
         if append_seek_position < 0:
+            _seek_error(append_seek_position)
             store_i64(
                 stream,
                 abi_constant("stdio.file.flags_offset"),
@@ -720,6 +730,7 @@ def fseek(stream, offset: i64, whence: i64) -> i64:
             whence,
         )
     if position < 0:
+        _seek_error(position)
         store_i64(
             stream,
             abi_constant("stdio.file.flags_offset"),
@@ -771,6 +782,7 @@ def ftell(stream) -> i64:
         load_i64(stream, abi_constant("stdio.file.fd_offset")), 0, 1
     )
     if position < 0:
+        _seek_error(position)
         store_i64(
             stream,
             abi_constant("stdio.file.flags_offset"),
