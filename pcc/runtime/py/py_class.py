@@ -3908,9 +3908,13 @@ def py_class_new_override(cls):
     or a base after the class body ran (``C.__new__ = staticmethod(f)``), or
     NULL: py_class_lookup answers with the function of the class body."""
     name = cstr("__new__")
-    key = py_str_new(name, 7)
+    owned: int = 0
+    key = pcc_cached_name_key(name)
     if ptr_is_null(key) != 0:
-        return null()
+        key = py_str_new(name, 7)
+        if ptr_is_null(key) != 0:
+            return null()
+        owned = 1
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     found = null()
@@ -3927,7 +3931,8 @@ def py_class_new_override(cls):
         method = _own_method(owner, name)
         if ptr_is_null(found) == 0 or ptr_is_null(method) == 0:
             break
-    py_decref(key)
+    if owned != 0:
+        py_decref(key)
     if _member_tag(found) == PY_TYPE_STATICMETHOD:
         function = pcc_gc_load_ptr(found, ptr_add(found, PYSTATICMETHODOBJECT_FUNC_OFFSET))
         py_incref(function)

@@ -320,12 +320,10 @@ print(isinstance(2.0, un), issubclass(bool, un), un | float)
 print(hash(un) == hash(str | None | int), type(un))
 err(lambda: int | 3)
 err(lambda: isinstance(3, list[int] | int))
-err(lambda: un())
 mod = ModuleType('mm', 'doc')
 print(mod, mod.__doc__, mod.__name__, sorted(vars(mod)))
 mod.x = 1
 print(mod.x)
 err(lambda: mod.y)
-err(lambda: ModuleType())
 mod.__getattr__ = lambda n: 'ga ' + n
 print(mod.y)

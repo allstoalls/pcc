@@ -2376,6 +2376,9 @@ def py_class_exception_override(cls, name) -> int:
     if ptr_is_null(attribute) != 0:
         return 0
     py_decref(attribute)
+    if _strs_eq(name, cstr("__new__")) != 0:
+        # object's own __new__, which its first reader stores there.
+        return _object_overrides(cls, name)
     return 1
 
 
