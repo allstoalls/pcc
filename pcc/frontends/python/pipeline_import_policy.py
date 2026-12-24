@@ -137,8 +137,9 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
 
 def _native_projections_only(source: str, provider: str, library: bool) -> bool:
     from pcc.frontends.python.py_ast import (
-        Assign, Attr, Call, Compare, Import, ImportFrom, Name, Return, Type,
+        Assign, Attr, Call, Compare, FuncDef, Import, ImportFrom, Name, Return, Type,
     )
+    from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.py_lift import parse_and_lift
 
@@ -162,6 +163,8 @@ def _native_projections_only(source: str, provider: str, library: bool) -> bool:
             for child in node:
                 pending.append((child, value_position))
             continue
+        if isinstance(node, FuncDef) and node.name.startswith(BUILTIN_HELPER_PREFIX):
+            continue  # the compiler's own, not of this source
         if isinstance(node, Import):
             for name, alias in node.names:
                 if name == provider:
