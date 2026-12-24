@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import operator
 from pathlib import Path
 import re
 import subprocess
@@ -226,12 +227,15 @@ class _ConditionOracle:
         self.condition = replacement
         self.relocations += 1
 
-    def greater(self, first, second):
-        # py_obj_gt over the oracle's numbers; any raw object is unorderable.
-        if isinstance(first, _Raw) or isinstance(second, _Raw):
-            self.error = (3, "'>' not supported")
-            return 0
-        return 1 if first > second else 0
+    def compared(self, sign, holds):
+        # The comparisons over the oracle's numbers; any raw object is unorderable.
+        def compare(first, second):
+            if isinstance(first, _Raw) or isinstance(second, _Raw):
+                self.error = (3, f"'{sign}' not supported")
+                return 0
+            return 1 if holds(first, second) else 0
+
+        return compare
 
     def safepoint(self):
         assert not self.mutex.held, "STW acknowledged while holding Condition"
@@ -327,7 +331,7 @@ class _ConditionOracle:
             "pcc_vthread_waiter_pool_note_reuse": lambda: None,
             "pcc_vthread_waiter_pool_note_cached": lambda _count: None,
             "py_float_to_f64": float, "py_err_occurred": lambda: self.error is not None,
-            "py_obj_gt": self.greater, "py_int_from_i64": lambda value: value,
+            "py_obj_le": self.compared("<=", operator.le), "py_obj_gt": self.compared(">", operator.gt), "py_int_from_i64": lambda value: value,
             "untag_int": lambda value: value,
             "store_f64": self.store, "load_f64": self.load,
             "py_exc_new": lambda tag, message: (tag, message),
@@ -374,11 +378,17 @@ def test_native_poll_never_succeeds_without_notify_and_heals_receiver():
 # A timeout that is not positive tries once without a kernel wait; a
 # positive one is a single exited wait for its whole (rounded-up) duration.
 @pytest.mark.parametrize("timeout,polls", [(0, 0), (-1, 0), (False, 0),
-                                         (float("nan"), 0), (0.0001, 1), (0.013, 1)])
+                                         (0.0001, 1), (0.013, 1)])
 def test_native_real_timeout_is_false_and_returns_with_mutex(timeout, polls):
     memory = _ConditionOracle()
     assert memory.wait(timeout) == 2
     assert memory.polls == polls
+
+
+def test_a_nan_timeout_is_an_error_and_returns_with_mutex():
+    memory = _ConditionOracle()
+    assert memory.wait(float("nan")) == -1
+    assert memory.error is not None and memory.polls == 0
 
 
 def test_notify_before_deadline_returns_true():
