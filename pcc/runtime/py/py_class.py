@@ -174,6 +174,7 @@ pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
 pcc_class_builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
+pcc_builtin_doc = extern("pcc_builtin_doc", (c_ptr, c_ptr, c_int64), c_ptr)
 pcc_class_object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
@@ -2850,6 +2851,12 @@ def _class_vars(cls):
     if ptr_is_null(merged) == 0:
         py_dict_update(merged, members)
         py_dict_update(merged, attrs)
+        doc = _builtin_class_text(cls, 2)
+        if ptr_is_null(doc) == 0:
+            key = py_str_new(cstr("__doc__"), 7)
+            py_dict_set(merged, key, doc)
+            py_decref(key)
+            py_decref(doc)
     return merged
 
 
@@ -4115,6 +4122,19 @@ def py_class_getattr(cls, name):
     return result
 
 
+def _builtin_text_part(name) -> int:
+    """1 for ``__text_signature__``, 2 for ``__doc__`` and 0 for any other name."""
+    if _strs_eq(name, cstr("__doc__")) != 0:
+        return 2
+    return 1 if _strs_eq(name, cstr("__text_signature__")) != 0 else 0
+
+
+def _builtin_class_text(cls, part: int):
+    """NEW signature (``part`` 1) or docstring (2) of a class of the runtime;
+    NULL without an exception when CPython has no such builtin class or text."""
+    return pcc_builtin_doc(cstr(""), load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), part)
+
+
 def _class_getattr_found(cls, name):
     if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
         return null()
@@ -4149,6 +4169,12 @@ def _class_getattr_found(cls, name):
     if _strs_eq(name, cstr("__new__")) != 0:
         value = _class_new_lookup(cls)
     else:
+        if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            part: int = _builtin_text_part(name)
+            if part != 0:
+                value = _builtin_class_text(cls, part)
+                if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+                    return value
         value = _class_attr_lookup_in_mro(cls, name)
     if py_err_occurred() != 0:
         return null()
@@ -4215,6 +4241,10 @@ def _class_getattr_found(cls, name):
             type_bound = py_instance_bind_method(type_member, cls, name)
             py_decref(type_member)
             return type_bound
+    if py_err_occurred() == 0 and _strs_eq(name, cstr("__text_signature__")) != 0:
+        none_obj = global_load_ptr("py_None")
+        py_incref(none_obj)
+        return none_obj
     return null()
 
 

@@ -341,9 +341,13 @@ def scan_imports(text: str) -> list:
             if text[max(0, keyword - 3):keyword + 1] == "from" and not _word_before(text, keyword - 4):
                 base = token
                 start = keyword - 3
+        keyword = _skip_blank_back(text, start - 1)
+        if text[max(0, keyword - 3):keyword + 1] == "lazy" and not _word_before(text, keyword - 4):
+            start = keyword - 3
         if _starts_statement(text, start):
             names = _imported_names(text, end)
-            if base or names:
+            # "from ... import *" is the text of a message, never a statement here.
+            if (base or names) and not (base == "..." and names == ["*"]):
                 indented = start > 0 and text[start - 1] != "\n"
                 found.append((base, names, indented))
         position = text.find("import", end) if end < size else -1

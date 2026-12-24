@@ -9,6 +9,10 @@ import xml.etree.ElementTree as host_etree
 
 import pytest
 
+import pcc.stdlib._unicodedata_properties as _unicodedata_properties
+
+# pcc's own library modules import one another by their plain names.
+sys.modules.setdefault("_unicodedata_properties", _unicodedata_properties)
 from pcc.stdlib import unicodedata as port_unicodedata
 from pcc.stdlib.xml.etree import ElementTree as port_etree
 

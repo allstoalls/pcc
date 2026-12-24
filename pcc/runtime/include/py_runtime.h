@@ -2384,6 +2384,7 @@ void py_gc_enable(void);
 void py_gc_disable(void);
 int64_t py_gc_is_enabled(void);
 int64_t py_gc_is_tracked(PyObject *o);
+int64_t py_gc_is_finalized(PyObject *o);
 int64_t py_gc_get_count(int32_t generation);
 int64_t py_gc_get_threshold(int32_t generation);
 void py_gc_set_threshold(int32_t gen0, int32_t gen1, int32_t gen2);

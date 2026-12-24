@@ -7356,7 +7356,7 @@ def test_self_backend_emits_branch_phi_subset(tmp_path):
     ev.emit_compiled_units(compiled_units, emit_asm=str(asm_path), optimize=0)
 
     asm_text = asm_path.read_text(encoding="utf-8")
-    assert "cset w11, lt" in asm_text
+    assert re.search(r"\bcset w\d+, lt\b", asm_text), asm_text
     # Self-backend may emit either ``cbz`` directly on the bool
     # register or ``cmp w<n>, #0; b.eq`` (the longer two-instruction
     # form). Both encode "conditional branch on the comparison
@@ -7939,7 +7939,7 @@ bb0:
     # so this test stays focused on the semantic shape, not the
     # specific register-allocation choice.
     assert ("cmp x9, x10" in asm_text) or ("cmp x9, #0" in asm_text), asm_text
-    assert "cset w11, ne" in asm_text
+    assert re.search(r"\bcset w\d+, ne\b", asm_text), asm_text
 
 
 def test_self_backend_supports_nested_array_gep_in_ir():

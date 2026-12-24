@@ -16,9 +16,8 @@ from tests.functional.execution import DARWIN, HOST, UNAVAILABLE, c_object, exec
 PROGRAMS = Path(__file__).with_name("programs")
 LIBRARIES = Path(__file__).parents[2] / "projects/ghc-9.14.2/libraries"
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
-# Values that refer to themselves, such as `fibs = 0 : 1 : zipWith (+) fibs (tail fibs)` or a decoder that waits for
-# more input, are left to a collector.
-CYCLES = {"arrays", "classes", "containers", "laziness", "monads", "sequences", "texts"}
+# Lazy values that refer to themselves, such as `fibs = 0 : 1 : zipWith (+) fibs (tail fibs)`, are left to a collector.
+CYCLES = {"arrays", "classes", "containers", "laziness", "monads", "sequences"}
 CABAL = {"containers": "containers/containers/containers.cabal", **{
     name: f"{name}/{name}.cabal" for name in ("binary", "bytestring", "mtl", "text", "transformers")}}
 PACKAGES = {  # The packages of GHC that a program needs. They are compiled from their own sources.
@@ -57,6 +56,15 @@ def test_a_program_prints_what_ghc_prints(tmp_path, name):
     assert outcome.output + f"--- status {outcome.status}\n" + outcome.errors == expected
     if outcome.status == 0:
         assert outcome.growth[0] == 0 and (outcome.growth[1] == 0 or name in CYCLES)
+
+
+@native
+def test_a_long_action(tmp_path):
+    """Every statement is inside of the one before it, and Python's own limit is about 60 of them."""
+    steps = "".join(f"  x{i} <- readIORef r\n  if x{i} < 0 then print x{i} else writeIORef r (x{i} + {i})\n" for i in range(150))
+    source = "import Data.IORef\nmain = do\n  r <- newIORef (1 :: Int)\n" + steps + "  readIORef r >>= print\n"
+    outcome = execute(compile_program(elaborate(source), HOST), tmp_path)
+    assert (outcome.output, outcome.growth) == ("11176\n", (0, 0))
 
 
 def refused(source):

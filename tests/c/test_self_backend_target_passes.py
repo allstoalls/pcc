@@ -243,12 +243,11 @@ entry:
     )[0]
     atomic_body = asm_text.split("_keep_atomic_barrier:", 1)[1]
 
-    # The fused result may land in a scratch or an allocated register; the
-    # contract is one madd/msub reading the materialized operands and no
-    # separate multiply.
-    assert re.search(r"  madd x\d+, x9, x10, x12", madd_body)
+    # The operands and the result may be in scratch or allocated registers; the
+    # contract is one madd/msub and no separate multiply.
+    assert len(re.findall(r"  madd x\d+, x\d+, x\d+, x\d+", madd_body)) == 1
     assert not re.search(r"  mul x\d+, x\d+, x\d+", madd_body)
-    assert re.search(r"  msub x\d+, x9, x10, x12", msub_body)
+    assert len(re.findall(r"  msub x\d+, x\d+, x\d+, x\d+", msub_body)) == 1
     assert not re.search(r"  mul x\d+, x\d+, x\d+", msub_body)
 
     assert "  madd " not in multi_use_body

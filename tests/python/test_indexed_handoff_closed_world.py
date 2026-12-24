@@ -34,9 +34,13 @@ UNLINKED_IMPORT_FUNCTIONS = {
 HASH_MODULES = {"hashlib", "_hashlib", "_blake2", "_hash_blocks"}
 # json.encoder writes a frozendict as an object.
 JSON_MODULES = {"json", "json.decoder", "json.encoder", "json.scanner", "_pcc_frozendict"}
-EXPECTED_CLOSURE_MODULES = {
-    PROVIDER, *HASH_MODULES, *JSON_MODULES, "os", "pcc.stdlib._structseq", *WARNINGS_MODULES,
+# os over the posix port, without the parts that a program links when it
+# spawns processes, walks by descriptor or expands a user's directory.
+OS_MODULES = {
+    "os", "posix", "_posix_darwin", "_posixcall", "_pcc_warn", "posixpath", "genericpath", "stat", "errno",
+    "pcc.stdlib._structseq",
 }
+EXPECTED_CLOSURE_MODULES = {PROVIDER, *HASH_MODULES, *JSON_MODULES, *OS_MODULES, *WARNINGS_MODULES}
 SECTION = re.compile(r"^; ---- module: ([A-Za-z_][\w.]*) ----$", re.M)
 DEFINITION = re.compile(r'^define[^\n]*@"?([A-Za-z_][\w.$]*)"?\(', re.M)
 CPY_CALL = re.compile(r'\b(?:call|invoke)\b[^\n]*@"?py_cpy_')
@@ -113,8 +117,17 @@ def test_handoff_owned_import_census_source_policy():
         "json.encoder": {"sys", "pcc.extern"},
         "json.scanner": set(),
         "_pcc_frozendict": {"_pcc_type_alias", "pcc.extern", "sys"},
-        "os": {"__future__", "os", "sys", "pcc.extern", "pcc.stdlib",
-               "pcc.unsafe", "warnings"},
+        "os": {"_os_fwalk", "_os_generic", "_os_programs", "abc", "nt", "ntpath", "os.path", "pcc.extern",
+               "pcc.unsafe", "posix", "posixpath", "stat", "sys"},
+        "posix": {"_os_generic", "_posix_darwin", "_posix_linux", "_posix_programs", "_posix_system",
+                  "_posixcall", "pcc.extern", "pcc.stdlib", "pcc.unsafe", "sys"},
+        "_posix_darwin": {"_posixcall", "pcc.unsafe"},
+        "_posixcall": {"_pcc_warn", "pcc.extern", "pcc.unsafe", "sys"},
+        "_pcc_warn": {"pcc.extern", "pcc.unsafe", "sys"},
+        "posixpath": {"errno", "genericpath", "os", "posix", "pwd", "stat", "sys"},
+        "genericpath": {"_pcc_warn", "os", "stat"},
+        "stat": {"_stat"},
+        "errno": {"__future__", "sys"},
         "warnings": {"_py_warnings", "_warnings", "sys"},
         "_py_warnings": {"_contextvars", "_thread", "builtins", "functools", "inspect", "linecache", "re",
                          "sys", "traceback", "tracemalloc", "types"},
@@ -146,15 +159,15 @@ def test_handoff_owned_import_census_source_policy():
             elif isinstance(node, ast.ImportFrom):
                 imports.add(node.module)
         assert imports == expected, (name, "review changed owned imports", imports)
-    fsync = next(node for node in trees["os"].body
-                 if isinstance(node, ast.FunctionDef) and node.name == "fsync")
-    assert any(isinstance(node, ast.Import) and any(alias.name == "warnings" for alias in node.names)
-               for node in ast.walk(fsync)), "owned os.fsync must retain its warnings provider edge"
+    # A bool as a descriptor warns (os.fsync), through the port's own module.
+    assert any(isinstance(node, ast.ImportFrom) and node.module == "_pcc_warn"
+               and [alias.name for alias in node.names] == ["warn"]
+               for node in trees["_posixcall"].body)
     # os.stat_result owns a tuple payload plus a hidden-field provider.
     # Keep the exact child import, not a broad approval of pcc.stdlib.
     assert any(isinstance(node, ast.ImportFrom) and node.module == "pcc.stdlib"
                and [alias.name for alias in node.names] == ["_structseq"]
-               for node in ast.walk(trees["os"]))
+               for node in ast.walk(trees["posix"]))
     # Both sys wrappers dispatch to the same implicit audit provider.
     assert {"audit", "addaudithook"} <= {
         node.func.attr for node in ast.walk(trees["sys"])
@@ -216,8 +229,8 @@ def test_handoff_provider_closed_world_aarch64(tmp_path, monkeypatch):
     assert {"hashlib", "json"}.isdisjoint(policy.NATIVE_BUILTIN_IMPORTS)
     sources = {PROVIDER: SOURCE, **{name: _provider_source(name)
                                   for name in sorted(imports)}}
-    # Whole provider closure includes os.fsync's warnings, os.stat_result's
-    # hidden fields, and the modules of hashlib and json.
+    # The whole closure includes os.stat_result's hidden fields, warnings and
+    # the modules of hashlib and json.
     for name in sorted(EXPECTED_CLOSURE_MODULES - {PROVIDER}):
         sources[name] = _provider_source(name)
     assert set(sources) == EXPECTED_CLOSURE_MODULES

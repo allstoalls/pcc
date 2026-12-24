@@ -195,7 +195,9 @@ class OsLinks:
         if self._every or module_name in _FAMILY:
             return
         library = library or module_name.startswith("pcc.")
-        if module_name != "pickle" and ("pickle.load" in source or "Unpickler(" in source):
+        # A message of datetime spells pickle.load; it does not import pickle.
+        if (module_name != "pickle" and ("pickle.load" in source or "Unpickler(" in source)
+                and (not library or "import pickle" in source or "from pickle " in source)):
             self._every = True  # a pickle can name any function
             return
         if not library:

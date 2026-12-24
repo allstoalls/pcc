@@ -46,11 +46,14 @@ class PlatformOutput:
             return existing
         return ir.Function(self.module, ir.FunctionType(result, parameters), name)
 
-    def _exit(self, builder, status):
+    def exit(self, builder, status):
+        """End the process. `status` is a number or a value of 32 bits."""
         if self.darwin:
-            builder.call(self.external('_exit', ir.VoidType(), [I32]), [ir.Constant(I32, status)])
+            status = ir.Constant(I32, status) if isinstance(status, int) else status
+            builder.call(self.external('_exit', ir.VoidType(), [I32]), [status])
         else:
-            builder.syscall6(_number(self.exit_number), _number(status), *[_number(0) for _ in range(5)])
+            status = _number(status) if isinstance(status, int) else builder.sext(status, I64)
+            builder.syscall6(_number(self.exit_number), status, *[_number(0) for _ in range(5)])
         builder.unreachable()
 
     def read(self, builder, descriptor, address, count):
@@ -145,7 +148,7 @@ class PlatformOutput:
         if self.failure_status is None:
             b.branch(done)
         else:
-            self._exit(b, self.failure_status)
+            self.exit(b, self.failure_status)
         b.position_at_end(done)
         b.ret_void()
         return f

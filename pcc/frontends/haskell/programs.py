@@ -4,6 +4,8 @@ Modules are checked in the order of their imports. The base library is one
 module; the standard modules are selections of its names. Only what `main`
 needs is lowered.
 """
+import sys
+
 from pcc.ir.functional import Call, Global, Int, Program
 from pcc.ir.functional.memory import c_address, c_function
 
@@ -415,7 +417,12 @@ def elaborate(text, filename="Main.hs", sources=None, headers=None):
     that CPP includes to their texts.
     """
     elaborator = Elaborator(dict(sources or {}), headers)
-    return elaborator.program(elaborator.load_text(text, filename, "Main", None))
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(limit, 100000))  # Every statement of a `do` is inside of the one before it.
+    try:
+        return elaborator.program(elaborator.load_text(text, filename, "Main", None))
+    finally:
+        sys.setrecursionlimit(limit)
 
 
 __all__ = ("Synonym", "Polymorphic", "elaborate")

@@ -8,170 +8,105 @@
 # and CDATA (character data -- only end tags are special).
 
 
-# Derived from CPython 3.15.3, under the Python license in LICENSE.txt.
-# Regex token recognition is replaced by owned character scans. The public
-# streaming state machine and callback semantics follow the upstream parser.
-from . import unescape, _charref_end
-from .entities import html5 as html5_entities
+import re
+import _markupbase
+
+from html import unescape
+from html.entities import html5 as html5_entities
+
 
 __all__ = ['HTMLParser']
-_SPACE = '\t\n\r\f '
 
+# Regular expressions used for parsing
 
-def _is_letter(ch):
-    return 'a' <= ch <= 'z' or 'A' <= ch <= 'Z'
+interesting_normal = re.compile('[&<]')
+incomplete = re.compile('&[a-zA-Z#]')
 
+entityref = re.compile('&([a-zA-Z][-.a-zA-Z0-9]*)[^a-zA-Z0-9]')
+charref = re.compile('&#(?:[0-9]+|[xX][0-9a-fA-F]+)[^0-9a-fA-F]')
+incomplete_charref = re.compile('&#(?:[0-9]|[xX][0-9a-fA-F])')
+attr_charref = re.compile(r'&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)[;=]?')
 
-def _is_alnum(ch):
-    return _is_letter(ch) or '0' <= ch <= '9'
+starttagopen = re.compile('<[a-zA-Z]')
+endtagopen = re.compile('</[a-zA-Z]')
+piclose = re.compile('>')
+commentclose = re.compile(r'--!?>')
+commentabruptclose = re.compile(r'-?>')
+# Note:
+#  1) if you change tagfind/attrfind remember to update locatetagend too;
+#  2) if you change tagfind/attrfind and/or locatetagend the parser will
+#     explode, so don't do it.
+# see the HTML5 specs section "13.2.5.6 Tag open state",
+# "13.2.5.8 Tag name state" and "13.2.5.33 Attribute name state".
+# https://html.spec.whatwg.org/multipage/parsing.html#tag-open-state
+# https://html.spec.whatwg.org/multipage/parsing.html#tag-name-state
+# https://html.spec.whatwg.org/multipage/parsing.html#attribute-name-state
+tagfind_tolerant = re.compile(r'([a-zA-Z][^\t\n\r\f />]*)(?:[\t\n\r\f ]|/(?!>))*')
+attrfind_tolerant = re.compile(r"""
+  (
+    (?<=['"\t\n\r\f /])[^\t\n\r\f />][^\t\n\r\f /=>]*  # attribute name
+   )
+  ([\t\n\r\f ]*=[\t\n\r\f ]*        # value indicator
+    ('[^']*'                        # LITA-enclosed value
+    |"[^"]*"                        # LIT-enclosed value
+    |(?!['"])[^>\t\n\r\f ]*         # bare value
+    )
+   )?
+  (?:[\t\n\r\f ]|/(?!>))*           # possibly followed by a space
+""", re.VERBOSE)
+locatetagend = re.compile(r"""
+  [a-zA-Z][^\t\n\r\f />]*           # tag name
+  [\t\n\r\f /]*                     # optional whitespace before attribute name
+  (?:(?<=['"\t\n\r\f /])[^\t\n\r\f />][^\t\n\r\f /=>]*  # attribute name
+    (?:[\t\n\r\f ]*=[\t\n\r\f ]*    # value indicator
+      (?:'[^']*'                    # LITA-enclosed value
+        |"[^"]*"                    # LIT-enclosed value
+        |(?!['"])[^>\t\n\r\f ]*     # bare value
+       )
+     )?
+    [\t\n\r\f /]*                   # possibly followed by a space
+   )*
+   >?
+""", re.VERBOSE)
+# The following variables are not used, but are temporarily left for
+# backward compatibility.
+locatestarttagend_tolerant = re.compile(r"""
+  <[a-zA-Z][^\t\n\r\f />\x00]*       # tag name
+  (?:[\s/]*                          # optional whitespace before attribute name
+    (?:(?<=['"\s/])[^\s/>][^\s/=>]*  # attribute name
+      (?:\s*=+\s*                    # value indicator
+        (?:'[^']*'                   # LITA-enclosed value
+          |"[^"]*"                   # LIT-enclosed value
+          |(?!['"])[^>\s]*           # bare value
+         )
+        \s*                          # possibly followed by a space
+       )?(?:\s|/(?!>))*
+     )*
+   )?
+  \s*                                # trailing whitespace
+""", re.VERBOSE)
+endendtag = re.compile('>')
+endtagfind = re.compile(r'</\s*([a-zA-Z][-.a-zA-Z0-9:_]*)\s*>')
 
-
-def _ascii_lower(text):
-    result = ''
-    for ch in text:
-        if 'A' <= ch <= 'Z':
-            result += chr(ord(ch) + 32)
-        else:
-            result += ch
-    return result
-
+# Character reference processing logic specific to attribute values
+# See: https://html.spec.whatwg.org/multipage/parsing.html#named-character-reference-state
+def _replace_attr_charref(match):
+    ref = match.group(0)
+    # Numeric / hex char refs must always be unescaped
+    if ref.startswith('&#'):
+        return unescape(ref)
+    # Named character / entity references must only be unescaped
+    # if they are an exact match, and they are not followed by an equals sign
+    if not ref.endswith('=') and ref[1:] in html5_entities:
+        return unescape(ref)
+    # Otherwise do not unescape
+    return ref
 
 def _unescape_attrvalue(s):
-    pieces = []
-    i = 0
-    while i < len(s):
-        amp = s.find('&', i)
-        if amp < 0:
-            pieces.append(s[i:])
-            break
-        pieces.append(s[i:amp])
-        end = _charref_end(s, amp + 1, True)
-        if end == amp + 1:
-            pieces.append('&')
-            i = amp + 1
-            continue
-        ref = s[amp:end]
-        if ref.startswith('&#') or (not ref.endswith('=') and ref[1:] in html5_entities):
-            pieces.append(unescape(ref))
-        else:
-            pieces.append(ref)
-        i = end
-    return ''.join(pieces)
+    return attr_charref.sub(_replace_attr_charref, s)
 
 
-def _tag_open(s, i):
-    return i + 1 < len(s) and s[i] == '<' and _is_letter(s[i + 1])
-
-
-def _endtag_open(s, i):
-    return i + 2 < len(s) and s[i:i + 2] == '</' and _is_letter(s[i + 2])
-
-
-def _skip_separators(s, i, keep_close):
-    while i < len(s):
-        if s[i] in _SPACE:
-            i += 1
-        elif s[i] == '/' and not (keep_close and s[i:i + 2] == '/>'):
-            i += 1
-        else:
-            break
-    return i
-
-
-def _tag_name_end(s, i):
-    while i < len(s) and s[i] not in _SPACE + '/>':
-        i += 1
-    return i
-
-
-def _attribute(s, i):
-    """Return (end, name, value), or (-1, '', None) for a partial token."""
-    first = i
-    i += 1
-    while i < len(s) and s[i] not in _SPACE + '/=>':
-        i += 1
-    name = s[first:i].lower()
-    value = None
-    probe = i
-    while probe < len(s) and s[probe] in _SPACE:
-        probe += 1
-    if probe < len(s) and s[probe] == '=':
-        i = probe + 1
-        while i < len(s) and s[i] in _SPACE:
-            i += 1
-        if i < len(s) and s[i] in '\'"':
-            quote = s[i]
-            first = i + 1
-            i = s.find(quote, first)
-            if i < 0:
-                # CPython's tolerant grammar can leave whitespace after '='
-                # for the separator and accept an empty bare value. This
-                # matters when the quoted value is still split across feeds.
-                if first - 1 > probe + 1:
-                    return probe + 1, name, ''
-                return probe, name, None
-            value = s[first:i]
-            i += 1
-        else:
-            first = i
-            while i < len(s) and s[i] not in _SPACE + '>':
-                i += 1
-            value = s[first:i]
-    return i, name, value
-
-
-def _whole_tag_end(s, i):
-    i = _tag_name_end(s, i)
-    while True:
-        i = _skip_separators(s, i, False)
-        if i == len(s):
-            return -1
-        if s[i] == '>':
-            return i + 1
-        if s[i - 1] not in _SPACE + '/\'"':
-            return -1
-        i, _name, _value = _attribute(s, i)
-        if i < 0:
-            return -1
-
-
-def _entityref_match(s, i):
-    j = i + 1
-    if j >= len(s) or not _is_letter(s[j]):
-        return None
-    j += 1
-    while j < len(s) and (_is_alnum(s[j]) or s[j] in '-.'):
-        j += 1
-    # The upstream regex can backtrack to its last '-' or '.' delimiter.
-    if j == len(s):
-        j = max(s.rfind('-', i + 2), s.rfind('.', i + 2))
-        if j < 0:
-            return None
-    return s[i + 1:j], j + 1
-
-
-def _charref_match(s, i):
-    j = i + 2
-    digits = '0123456789'
-    if j < len(s) and s[j] in 'xX':
-        j += 1
-        digits = '0123456789abcdefABCDEF'
-    first = j
-    while j < len(s) and s[j] in digits:
-        j += 1
-    if j == first or j == len(s) or s[j] in '0123456789abcdefABCDEF':
-        return None
-    return s[i + 2:j], j + 1
-
-
-def _incomplete_charref(s, i):
-    j = i + 2
-    if j < len(s) and s[j] in '0123456789':
-        return True
-    return j + 1 < len(s) and s[j] in 'xX' and s[j + 1] in '0123456789abcdefABCDEF'
-
-
-class HTMLParser:
+class HTMLParser(_markupbase.ParserBase):
     """Find tags and other markup and call handler functions.
 
     Usage:
@@ -209,6 +144,7 @@ class HTMLParser:
         ``noscript`` element is parsed normally; if it's true,
         it's returned as is without being parsed.
         """
+        super().__init__()
         self.convert_charrefs = convert_charrefs
         self.scripting = scripting
         self.reset()
@@ -217,14 +153,14 @@ class HTMLParser:
         """Reset this instance.  Loses all unprocessed data."""
         self.rawdata = ''
         self.lasttag = '???'
+        self.interesting = interesting_normal
         self.cdata_elem = None
         self._support_cdata = True
         self._escapable = True
         self._pending = []
         self._pending_len = 0
         self._parse_threshold = 1
-        self.lineno = 1
-        self.offset = 0
+        super().reset()
 
     def feed(self, data):
         r"""Feed data to the parser.
@@ -273,46 +209,19 @@ class HTMLParser:
     def set_cdata_mode(self, elem, *, escapable=False):
         self.cdata_elem = elem.lower()
         self._escapable = escapable
+        if self.cdata_elem == 'plaintext':
+            self.interesting = re.compile(r'\z')
+        elif escapable and not self.convert_charrefs:
+            self.interesting = re.compile(r'&|</%s(?=[\t\n\r\f />])' % self.cdata_elem,
+                                          re.IGNORECASE|re.ASCII)
+        else:
+            self.interesting = re.compile(r'</%s(?=[\t\n\r\f />])' % self.cdata_elem,
+                                          re.IGNORECASE|re.ASCII)
 
     def clear_cdata_mode(self):
+        self.interesting = interesting_normal
         self.cdata_elem = None
         self._escapable = True
-
-    def getpos(self):
-        """Return the current line number and offset."""
-        return self.lineno, self.offset
-
-    def updatepos(self, i, j):
-        if i >= j:
-            return j
-        data = self.rawdata[i:j]
-        nlines = data.count('\n')
-        if nlines:
-            self.lineno += nlines
-            self.offset = len(data) - data.rfind('\n') - 1
-        else:
-            self.offset += j - i
-        return j
-
-    def _find_interesting(self, rawdata, i):
-        if not self.cdata_elem:
-            while i < len(rawdata):
-                if rawdata[i] in '&<':
-                    return i
-                i += 1
-            return -1
-        if self.cdata_elem == 'plaintext':
-            return len(rawdata)
-        marker = '</' + self.cdata_elem
-        while i < len(rawdata):
-            if self._escapable and not self.convert_charrefs and rawdata[i] == '&':
-                return i
-            end = i + len(marker)
-            if (end < len(rawdata) and _ascii_lower(rawdata[i:end]) == marker
-                    and rawdata[end] in _SPACE + '/>'):
-                return i
-            i += 1
-        return -1
 
     def _set_support_cdata(self, flag=True):
         """Enable or disable support of the CDATA sections.
@@ -346,13 +255,13 @@ class HTMLParser:
                     # & near the end and see if it's followed by a space or ;.
                     amppos = rawdata.rfind('&', max(i, n-34))
                     if (amppos >= 0 and
-                        not any(ch in _SPACE + ';' for ch in rawdata[amppos:])):
+                        not re.compile(r'[\t\n\r\f ;]').search(rawdata, amppos)):
                         break  # wait till we get all the text
                     j = n
             else:
-                match_pos = self._find_interesting(rawdata, i)
-                if match_pos >= 0:
-                    j = match_pos
+                match = self.interesting.search(rawdata, i)  # < or &
+                if match:
+                    j = match.start()
                 else:
                     if self.cdata_elem:
                         break
@@ -366,7 +275,7 @@ class HTMLParser:
             if i == n: break
             startswith = rawdata.startswith
             if startswith('<', i):
-                if _tag_open(rawdata, i): # < + letter
+                if starttagopen.match(rawdata, i): # < + letter
                     k = self.parse_starttag(i)
                 elif startswith("</", i):
                     k = self.parse_endtag(i)
@@ -384,12 +293,12 @@ class HTMLParser:
                 if k < 0:
                     if not end:
                         break
-                    if _tag_open(rawdata, i):  # < + letter
+                    if starttagopen.match(rawdata, i):  # < + letter
                         pass
                     elif startswith("</", i):
                         if i + 2 == n:
                             self.handle_data("</")
-                        elif _endtag_open(rawdata, i):  # </ + letter
+                        elif endtagopen.match(rawdata, i):  # </ + letter
                             pass
                         else:
                             # bogus comment
@@ -415,16 +324,16 @@ class HTMLParser:
                     k = n
                 i = self.updatepos(i, k)
             elif startswith("&#", i):
-                match = _charref_match(rawdata, i)
+                match = charref.match(rawdata, i)
                 if match:
-                    name = match[0]
+                    name = match.group()[2:-1]
                     self.handle_charref(name)
-                    k = match[1]
+                    k = match.end()
                     if not startswith(';', k-1):
                         k = k - 1
                     i = self.updatepos(i, k)
                     continue
-                match = _incomplete_charref(rawdata, i)
+                match = incomplete_charref.match(rawdata, i)
                 if match:
                     if end:
                         self.handle_charref(rawdata[i+2:])
@@ -440,16 +349,16 @@ class HTMLParser:
                 else:
                     break
             elif startswith('&', i):
-                match = _entityref_match(rawdata, i)
+                match = entityref.match(rawdata, i)
                 if match:
-                    name = match[0]
+                    name = match.group(1)
                     self.handle_entityref(name)
-                    k = match[1]
+                    k = match.end()
                     if not startswith(';', k-1):
                         k = k - 1
                     i = self.updatepos(i, k)
                     continue
-                match = (i + 1 < n and (_is_letter(rawdata[i + 1]) or rawdata[i + 1] == '#'))
+                match = incomplete.match(rawdata, i)
                 if match:
                     if end:
                         self.handle_entityref(rawdata[i+1:])
@@ -508,25 +417,15 @@ class HTMLParser:
         assert rawdata.startswith('<!--', i), 'unexpected call to parse_comment()'
         # An empty comment is abruptly closed by the first ">" or "->",
         # taking priority over a later "-->" or "--!>" close.
-        start = i + 4
-        if rawdata.startswith('>', start):
-            finish = start + 1
-        elif rawdata.startswith('->', start):
-            finish = start + 2
-        else:
-            first = rawdata.find('-->', start)
-            second = rawdata.find('--!>', start)
-            if first < 0 and second < 0:
+        match = commentabruptclose.match(rawdata, i+4)
+        if not match:
+            match = commentclose.search(rawdata, i+4)
+            if not match:
                 return -1
-            if first >= 0 and (second < 0 or first < second):
-                start = first
-                finish = first + 3
-            else:
-                start = second
-                finish = second + 4
         if report:
-            self.handle_comment(rawdata[i + 4:start])
-        return finish
+            j = match.start()
+            self.handle_comment(rawdata[i+4: j])
+        return match.end()
 
     # Internal -- parse bogus comment, return length or -1 if not terminated
     # see https://html.spec.whatwg.org/multipage/parsing.html#bogus-comment-state
@@ -545,11 +444,13 @@ class HTMLParser:
     def parse_pi(self, i):
         rawdata = self.rawdata
         assert rawdata[i:i+2] == '<?', 'unexpected call to parse_pi()'
-        j = rawdata.find('>', i + 2)
-        if j < 0:
+        match = piclose.search(rawdata, i+2) # >
+        if not match:
             return -1
-        self.handle_pi(rawdata[i + 2:j])
-        return j + 1
+        j = match.start()
+        self.handle_pi(rawdata[i+2: j])
+        j = match.end()
+        return j
 
     # Internal -- handle starttag, return end or -1 if not terminated
     def parse_starttag(self, i):
@@ -564,17 +465,24 @@ class HTMLParser:
 
         # Now parse the data between i+1 and j into a tag and attrs
         attrs = []
-        tag_end = _tag_name_end(rawdata, i + 1)
-        self.lasttag = tag = rawdata[i + 1:tag_end].lower()
-        k = _skip_separators(rawdata, tag_end, True)
-        while k < endpos and rawdata[k] not in _SPACE + '/>':
-            if rawdata[k - 1] not in _SPACE + '/\'"':
+        match = tagfind_tolerant.match(rawdata, i+1)
+        assert match, 'unexpected call to parse_starttag()'
+        k = match.end()
+        self.lasttag = tag = match.group(1).lower()
+        while k < endpos:
+            m = attrfind_tolerant.match(rawdata, k)
+            if not m:
                 break
-            k, attrname, attrvalue = _attribute(rawdata, k)
+            attrname, rest, attrvalue = m.group(1, 2, 3)
+            if not rest:
+                attrvalue = None
+            elif attrvalue[:1] == '\'' == attrvalue[-1:] or \
+                 attrvalue[:1] == '"' == attrvalue[-1:]:
+                attrvalue = attrvalue[1:-1]
             if attrvalue:
                 attrvalue = _unescape_attrvalue(attrvalue)
-            attrs.append((attrname, attrvalue))
-            k = _skip_separators(rawdata, k, True)
+            attrs.append((attrname.lower(), attrvalue))
+            k = m.end()
 
         end = rawdata[k:endpos].strip()
         if end not in (">", "/>"):
@@ -597,7 +505,12 @@ class HTMLParser:
     # or -1 if incomplete.
     def check_for_whole_start_tag(self, i):
         rawdata = self.rawdata
-        return _whole_tag_end(rawdata, i + 1)
+        match = locatetagend.match(rawdata, i+1)
+        assert match
+        j = match.end()
+        if rawdata[j-1] != ">":
+            return -1
+        return j
 
     # Internal -- parse endtag, return end or -1 if incomplete
     def parse_endtag(self, i):
@@ -607,18 +520,24 @@ class HTMLParser:
         assert rawdata[i:i+2] == "</", "unexpected call to parse_endtag"
         if rawdata.find('>', i+2) < 0:  # fast check
             return -1
-        if not _endtag_open(rawdata, i):  # </ + letter
+        if not endtagopen.match(rawdata, i):  # </ + letter
             if rawdata[i+2:i+3] == '>':  # </> is ignored
                 # "missing-end-tag-name" parser error
                 return i+3
             else:
                 return self.parse_bogus_comment(i)
 
-        j = _whole_tag_end(rawdata, i + 2)
-        if j < 0:
+        match = locatetagend.match(rawdata, i+2)
+        assert match
+        j = match.end()
+        if rawdata[j-1] != ">":
             return -1
-        tag_end = _tag_name_end(rawdata, i + 2)
-        tag = rawdata[i + 2:tag_end].lower()
+
+        # find the name: "13.2.5.8 Tag name state"
+        # https://html.spec.whatwg.org/multipage/parsing.html#tag-name-state
+        match = tagfind_tolerant.match(rawdata, i+2)
+        assert match
+        tag = match.group(1).lower()
         self.handle_endtag(tag)
         self.clear_cdata_mode()
         return j

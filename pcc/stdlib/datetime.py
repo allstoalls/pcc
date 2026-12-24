@@ -1046,7 +1046,8 @@ class date:
         For a list of supported format codes, see the documentation:
             https://docs.python.org/3/library/datetime.html#format-codes
         """
-        raise NotImplementedError("owned datetime.date.strptime requires an owned _strptime parser")
+        import _strptime
+        return _strptime._strptime_datetime_date(cls, date_string, format)
 
     # Conversions to string
 
@@ -1437,7 +1438,8 @@ class time:
         For a list of supported format codes, see the documentation:
             https://docs.python.org/3/library/datetime.html#format-codes
         """
-        raise NotImplementedError("owned datetime.time.strptime requires an owned _strptime parser")
+        import _strptime
+        return _strptime._strptime_datetime_time(cls, date_string, format)
 
     # Read-only field accessors
     @property
@@ -2184,7 +2186,8 @@ class datetime(date):
         For a list of supported format codes, see the documentation:
             https://docs.python.org/3/library/datetime.html#format-codes
         """
-        raise NotImplementedError("owned datetime.datetime.strptime requires an owned _strptime parser")
+        import _strptime
+        return _strptime._strptime_datetime_datetime(cls, date_string, format)
 
     def utcoffset(self):
         """Return the timezone offset as timedelta positive east of UTC (negative west of

@@ -58,6 +58,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "percent_format_mappings",
     "replaced_class_bindings",
     "run_time_base_metaclasses",
+    "slice_targets",
     "slot_read_in_try",
     "slots_outside_dict",
     "stop_iteration_in_context_managers",

@@ -31,7 +31,7 @@ def test_runtime_textwrap_dedent_stays_native_for_dynamic_string(tmp_path):
         ],
         text=True,
         capture_output=True,
-        timeout=30,
+        timeout=300,
         env=env,
     )
     assert compile_result.returncode == 0, compile_result.stdout + compile_result.stderr

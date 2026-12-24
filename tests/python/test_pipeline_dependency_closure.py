@@ -440,6 +440,8 @@ def test_program_below_a_checkout_does_not_compile_the_extern_declarations(tmp_p
     ("__import__('os' if name else 'sys')", True),
     ("__import__('os')", False),
     ("__import__(\"os.path\", None)", False),
+    ("__import__('encodings.' + name)", False),
+    ("__import__('' + name)", True),
     ("print('__import__(name)')", False),
 ))
 def test_an_import_by_a_computed_name_brings_the_builtins_module(tmp_path, call, expected):
@@ -474,3 +476,32 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
         entry_module="prog")[1]
     assert {"prog", "time", "pcc.stdlib._structseq"} <= set(modules)
     assert not {"pcc.extern", "types", "re", "os"} & set(modules)
+
+
+@pytest.mark.parametrize("text, limit, linked, absent", (
+    ("print(1)\n", 1, (), ()),
+    ("import sys\nprint(sys.argv)\n", 5, (), ("time",)),
+    ("import sys\nprint(sys.flags)\n", 6, ("sys",), ("time", "_strptime")),
+    ("import time\nprint(time.time())\n", 14, ("time",), ("_strptime", "calendar", "locale")),
+    ("import time\nprint(time.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
+    ("import datetime\nprint(datetime.date.today())\n", 34, ("datetime",), ("_strptime", "calendar")),
+    ("from datetime import datetime as moment\nprint(moment.strptime('1', '%d'))\n", 68, ("_strptime",), ("argparse",)),
+    ("import json, re, enum, collections\n", 36, ("json", "re"), ("os", "_strptime", "dataclasses")),
+))
+def test_small_programs_link_few_modules(tmp_path, text, limit, linked, absent):
+    """sys lists "_strptime" among the names of all modules. That counted as a
+    use of time.strptime, and a program importing json linked 97 modules."""
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "prog.py"
+    entry.write_text(text, encoding="utf-8")
+    paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+        str(entry), "prog", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    names = pipeline._prepare_multi_source_compile_closure(
+        paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on", entry_module="prog",
+    )[1]
+    assert set(linked) <= set(names)
+    assert not set(absent) & set(names)
+    assert len(names) <= limit, sorted(names)
