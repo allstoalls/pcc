@@ -234,6 +234,8 @@ py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
@@ -292,6 +294,7 @@ pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_ptr_plan_init = extern(
     "pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void
 )
@@ -5160,49 +5163,125 @@ def py_class_record_orig_bases(namespace, bases, written) -> int:
     return 0
 
 
-@c_abi_export("py_metaclass_for_bases")
-def py_metaclass_for_bases(bases, keywords):
-    """The metaclass of a class statement: the most derived of the one its
-    header names, else ``type``, and the metaclasses of the tuple ``bases``.
+# Class statement metaclass selection owns the resolved tuple, keywords and
+# each type candidate across builtin type creation and exception cleanup.
+_META_WINNER = 0
+_META_BASES = 1
+_META_KEYWORDS = 2
+_META_KEY = 3
+_META_BASE = 4
+_META_OTHER = 5
+_META_COUNT = 6
+define_global_i32("pcc_class_metaclass_selection_map", _META_COUNT)
 
-    ``keywords`` is None or the dict of the header's keywords, which loses
-    ``metaclass``. A new reference, or NULL with TypeError set. A callable
-    that is not a class is taken as it is.
-    """
-    winner = null()
-    if ptr_eq(keywords, global_load_ptr("py_None")) == 0:
-        key = py_str_new(cstr("metaclass"), 9)
-        if ptr_is_null(key) != 0:
-            return null()
-        winner = py_dict_get(keywords, key)
-        if ptr_is_null(winner) == 0:
-            py_dict_del(keywords, key)
-        py_decref(key)
-    if ptr_is_null(winner) != 0:
-        winner = py_builtin_type_for_tag(PY_TYPE_CLASS)
-    if not _ptr_is_class(winner):
-        return winner
-    count: int = py_tuple_len(bases)
+
+def _metaclass_base_type(slots, index: int, output: int) -> int:
+    store_ptr(slots, _META_BASE * C_POINTER_SIZE,
+              py_tuple_get(_resolve_slot(slots, _META_BASES), index))
+    if ptr_is_null(_resolve_slot(slots, _META_BASE)) != 0:
+        return -1
+    # The actual type, not a base's __class__ attribute or a class-only
+    # metaclass accessor. This includes a non-class value that survived
+    # __mro_entries__ resolution.
+    store_ptr(slots, output * C_POINTER_SIZE,
+              py_type_builtin(_resolve_slot(slots, _META_BASE)))
+    _resolve_drop(slots, _META_BASE)
+    if ptr_is_null(_resolve_slot(slots, output)) != 0 or py_err_occurred() != 0:
+        return -1
+    return 0 if _value_is_class(_resolve_slot(slots, output)) != 0 else -1
+
+
+def _metaclass_subtype(derived, base) -> int:
+    # Like PyType_IsSubtype, never run __subclasscheck__. A foreign type
+    # token is not a PCC class header and must use the real C-type relation.
+    if _ptr_is_class(derived) and _ptr_is_class(base):
+        return _class_mro_holds(derived, base)
+    return py_obj_issubclass_real(derived, base)
+
+
+def _metaclass_select_body(slots) -> int:
+    winner_slot = ptr_add(slots, _META_WINNER * C_POINTER_SIZE)
+    other_slot = ptr_add(slots, _META_OTHER * C_POINTER_SIZE)
+    keywords = _resolve_slot(slots, _META_KEYWORDS)
+    if ptr_is_null(keywords) == 0 and ptr_eq(keywords, global_load_ptr("py_None")) == 0:
+        store_ptr(slots, _META_KEY * C_POINTER_SIZE, py_str_new(cstr("metaclass"), 9))
+        if ptr_is_null(_resolve_slot(slots, _META_KEY)) != 0:
+            return -1
+        store_ptr(winner_slot, 0,
+                  py_dict_get(_resolve_slot(slots, _META_KEYWORDS), _resolve_slot(slots, _META_KEY)))
+        if py_err_occurred() != 0:
+            return -1
+        if ptr_is_null(load_ptr(winner_slot, 0)) == 0:
+            if py_dict_del(_resolve_slot(slots, _META_KEYWORDS), _resolve_slot(slots, _META_KEY)) != 0:
+                return -1
+            if py_err_occurred() != 0:
+                return -1
+        _resolve_drop(slots, _META_KEY)
+    count: int = py_tuple_len(_resolve_slot(slots, _META_BASES))
     index: int = 0
+    if ptr_is_null(load_ptr(winner_slot, 0)) != 0:
+        if count != 0:
+            if _metaclass_base_type(slots, 0, _META_WINNER) != 0:
+                return -1
+            index = 1
+        else:
+            store_ptr(winner_slot, 0, py_builtin_type_for_tag(PY_TYPE_CLASS))
+            if ptr_is_null(load_ptr(winner_slot, 0)) != 0:
+                return -1
+    # An explicitly supplied non-type metaclass is a callable, not a
+    # candidate for the most-derived-type calculation.
+    if _value_is_class(load_ptr(winner_slot, 0)) == 0:
+        return 0
     while index < count:
-        base = py_tuple_get(bases, index)
-        other = py_class_metaclass(base)
-        py_decref(base)
-        if ptr_is_null(other) == 0:
-            if _class_mro_holds(winner, other) != 0:
-                py_decref(other)
-            elif _class_mro_holds(other, winner) != 0:
-                py_decref(winner)
-                winner = other
-            else:
-                py_decref(other)
-                py_decref(winner)
+        if _metaclass_base_type(slots, index, _META_OTHER) != 0:
+            return -1
+        holds: int = _metaclass_subtype(load_ptr(winner_slot, 0), load_ptr(other_slot, 0))
+        if holds < 0 or py_err_occurred() != 0:
+            return -1
+        if holds != 0:
+            _resolve_drop(slots, _META_OTHER)
+        else:
+            holds = _metaclass_subtype(load_ptr(other_slot, 0), load_ptr(winner_slot, 0))
+            if holds < 0 or py_err_occurred() != 0:
+                return -1
+            if holds == 0:
                 py_raise_owned(py_exc_new(3, cstr(
                     "metaclass conflict: the metaclass of a derived class must be a "
                     "(non-strict) subclass of the metaclasses of all its bases")))
-                return null()
+                return -1
+            _resolve_drop(slots, _META_WINNER)
+            if pcc_gc_root_move(winner_slot, other_slot) != 0:
+                return -1
         index = index + 1
-    return winner
+    return 0
+
+
+@c_abi_export("py_metaclass_for_bases")
+def py_metaclass_for_bases(bases, keywords):
+    """Select the most-derived metaclass of a class statement's resolved bases.
+
+    Without an explicit metaclass the initial candidate is the actual type of
+    the first resolved base, or type for no bases. The header's metaclass
+    keyword is consumed. An explicitly supplied non-type callable bypasses
+    the subtype calculation. Return a new reference, or NULL with an error.
+    """
+    slots = stack_alloc(_META_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _META_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_class_metaclass_selection_map"), slots)
+    pcc_gc_store_root(ptr_add(slots, _META_BASES * C_POINTER_SIZE), bases)
+    pcc_gc_store_root(ptr_add(slots, _META_KEYWORDS * C_POINTER_SIZE), keywords)
+    status: int = _metaclass_select_body(slots)
+    if status != 0:
+        py_runtime_error_if_unset(cstr("metaclass selection"),
+                                  cstr("selection failed without an exception"))
+    index: int = _META_COUNT - 1
+    while index > _META_WINNER:
+        _resolve_drop(slots, index)
+        index = index - 1
+    if status != 0 or py_err_occurred() != 0:
+        _resolve_drop(slots, _META_WINNER)
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(slots)
 
 
 @c_abi_export("py_metaclass_prepare")

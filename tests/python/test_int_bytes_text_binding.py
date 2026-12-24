@@ -17,6 +17,13 @@ from pcc.runtime.py import py_abi_constants as abi
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc/runtime/py/py_int_parse.py"
+INT_CORE = RUNTIME.with_name("py_int_core.py")
+_WORD = (1 << 64) - 1
+
+
+def _signed(value, bits=64):
+    value &= (1 << bits) - 1
+    return value - (1 << bits) if value >> (bits - 1) else value
 
 
 class _Pointer:
@@ -46,6 +53,13 @@ class _IntTextModel:
         self.payload_locked = []
         self.roots = []
         self.allocations = []
+        self.bigints = {}
+        self.heap_allocations = 0
+        self.fail_heap_alloc = False
+        self.cell_publish_status = 1
+        self.raw_register_status = 1
+        self.gc_config = _Pointer(4)
+        self.set_integer(self.gc_config, 0, 1, "i")
         self.index_hook = None
         self.arithmetic_hook = None
         self.boxed_none = object()
@@ -73,11 +87,19 @@ class _IntTextModel:
             "py_bytearray_payload_lock": self.payload_lock,
             "py_bytearray_payload_unlock": self.payload_unlock,
             "py_int_from_i64": lambda value: value,
-            "py_bigint_alloc": self.new_big_integer,
-            "py_bigint_to_pyobject": self.big_integer,
-            "wrapping_mul_i64": lambda a, b: a * b, "unsigned_div_i64": lambda a, b: a // b,
-            "logical_shift_left_i64": lambda value, count: (value << count) & (1 << 64) - 1,
-            "logical_shift_right_i64": lambda value, count: (value & (1 << 64) - 1) >> count,
+            "py_int_mul": self.multiply, "py_int_add": lambda a, b: a + b,
+            "wrapping_mul_i64": lambda a, b: _signed(a * b),
+            "logical_shift_left_i64": lambda a, n: _signed(a << n),
+            "logical_shift_right_i64": lambda a, n: (a & _WORD) >> n,
+            "unsigned_div_i64": lambda a, b: _signed((a & _WORD) // (b & _WORD)),
+            # The scalar facade already represents a tagged integer by its
+            # numeric value. Heap results must cross the real limb/owner
+            # boundary instead of re-parsing the input with CPython.
+            "tag_int": lambda value: value,
+            "global_addr": self.global_addr,
+            "pcc_allocator_alloc_object": self.allocate_bigint,
+            "pcc_allocator_object_publish_fresh": self.publish_bigint,
+            "pcc_gc_pointer_register": self.register_bigint,
             "py_incref": lambda _obj: None, "py_decref": lambda _obj: None,
             "py_obj_truthy": bool,
             # No operand is an instance of a str or bytes subclass.
@@ -92,6 +114,77 @@ class _IntTextModel:
         tree = ast.parse(RUNTIME.read_text(), filename=str(RUNTIME))
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(RUNTIME), "exec"), self.ns)
+        # The current parser builds raw 32-bit limbs in the real allocator
+        # object and invokes the core conversion/publication entry. Load those
+        # production bodies as well; only the allocation and publication
+        # primitives are modeled.
+        core_names = {"py_bigint_alloc", "py_bigint_to_pyobject", "_publish_heap_bigint",
+                      "_bigint_fits_tagged", "_bigint_tagged_fit_value", "_load_u32"}
+        core = ast.parse(INT_CORE.read_text(), filename=str(INT_CORE))
+        bodies = [node for node in core.body if isinstance(node, ast.FunctionDef)
+                  and node.name in core_names]
+        assert {node.name for node in bodies} == core_names
+        exec(compile(ast.Module(body=bodies, type_ignores=[]), str(INT_CORE), "exec"), self.ns)
+
+    def global_addr(self, name):
+        assert name == "pcc_gc_config_initialized"
+        return self.gc_config
+
+    def allocate_bigint(self, size):
+        assert not self.locked and not self.payload_locked
+        assert size >= abi.PYINTOBJECT_DIGITS_OFFSET and (size - abi.PYINTOBJECT_DIGITS_OFFSET) % 4 == 0
+        self.heap_allocations += 1
+        if self.arithmetic_hook:
+            self.arithmetic_hook()  # real managed allocation, after the snapshot
+        if self.fail_heap_alloc:
+            return None
+        # Uninitialized source storage forces py_bigint_alloc itself to
+        # initialize its real header and each allocated limb.
+        result = _Pointer(owner=bytearray(b"\xa5" * size))
+        self.bigints[id(result.owner)] = [result, "private"]
+        return result
+
+    def bigint_value(self, value):
+        pointer, state = self.bigints[id(value.owner)]
+        assert pointer == value and value.offset == 0 and state in ("private", "published")
+        assert self.integer(value, abi.PYOBJECTHEADER_REFCOUNT_OFFSET, "q") == 1
+        assert self.integer(value, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, "i") == abi.PY_TYPE_INT
+        count = self.integer(value, abi.PYINTOBJECT_NDIGITS_OFFSET, "i")
+        sign = self.integer(value, abi.PYINTOBJECT_SIGN_OFFSET, "i")
+        capacity = (len(value.owner) - abi.PYINTOBJECT_DIGITS_OFFSET) // 4
+        assert 0 <= count <= capacity
+        digits = [self.integer(value, abi.PYINTOBJECT_DIGITS_OFFSET + 4 * i, "i") & 0xffffffff
+                  for i in range(capacity)]
+        assert not any(digits[count:]), "unused limbs were not initialized"
+        assert (count == 0 and sign == 0) or (count > 0 and sign in (-1, 1) and digits[count - 1] != 0)
+        return sign * sum(digits[i] << (32 * i) for i in range(count))
+
+    def publish_bigint(self, value):
+        pointer, state = self.bigints[id(value.owner)]
+        assert pointer == value and state == "private" and not self.locked
+        assert self.integer(value, abi.PYOBJECTHEADER_FLAGS_OFFSET, "i") == 0
+        self.bigint_value(value)
+        # A fixture return code models the cell-publication contract; this
+        # is not a claim about allocator selection/registration concurrency.
+        if self.cell_publish_status == 1:
+            self.bigints[id(value.owner)][1] = "published"
+        return self.cell_publish_status
+
+    def register_bigint(self, value):
+        pointer, state = self.bigints[id(value.owner)]
+        assert pointer == value and state == "private" and self.cell_publish_status == 0
+        assert self.integer(value, abi.PYOBJECTHEADER_FLAGS_OFFSET, "i") == abi.PY_FLAG_GC_MALLOC_ALLOC
+        self.bigint_value(value)
+        if self.raw_register_status == 1:
+            self.bigints[id(value.owner)][1] = "published"
+        return self.raw_register_status
+
+    def take_bigint(self, value):
+        pointer, state = self.bigints[id(value.owner)]
+        assert pointer == value and state == "published"
+        result = self.bigint_value(value)
+        del self.bigints[id(value.owner)]  # oracle consumes the returned owner
+        return result
 
     def allocate(self, count):
         result = _Pointer(count)
@@ -99,6 +192,10 @@ class _IntTextModel:
         return result
 
     def free(self, pointer):
+        if id(pointer.owner) in self.bigints:
+            value, state = self.bigints.pop(id(pointer.owner))
+            assert value == pointer and state == "private"
+            return
         assert pointer in self.allocations
         self.allocations.remove(pointer)
 
@@ -137,14 +234,9 @@ class _IntTextModel:
         return struct.unpack_from("<" + fmt, pointer.owner, pointer.offset + offset)[0]
 
     def set_integer(self, pointer, offset, value, fmt):
-        size = struct.calcsize("<" + fmt)  # A store keeps the low bits.
-        start = pointer.offset + offset
-        pointer.owner[start:start + size] = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
-
-    def big_integer(self, pointer):
-        size = self.integer(pointer, abi.PYINTOBJECT_NDIGITS_OFFSET, "i")
-        digits = pointer.owner[abi.PYINTOBJECT_DIGITS_OFFSET:][:4 * size]
-        return self.integer(pointer, abi.PYINTOBJECT_SIGN_OFFSET, "i") * int.from_bytes(digits, "little")
+        # Actual store_i32/store_i64 retain the low width bits.
+        struct.pack_into("<" + fmt, pointer.owner, pointer.offset + offset,
+                         _signed(value, struct.calcsize(fmt) * 8))
 
     def set_pointer(self, pointer, offset, value):
         pointer.fields[pointer.offset + offset] = value
@@ -184,16 +276,17 @@ class _IntTextModel:
         self.locked -= 1
         assert self.locked == 0
 
-    def new_big_integer(self, limbs):
+    def multiply(self, left, right):
         assert not self.locked, "managed integer allocation under graph lock"
         if self.arithmetic_hook:
             self.arithmetic_hook()
-        return _Pointer(abi.PYINTOBJECT_DIGITS_OFFSET + 4 * limbs)
+        return left * right
 
     def exception(self, kind, message):
         assert not self.locked
         text = bytes(message.owner[message.offset:]).split(b"\0", 1)[0].decode("utf-8")
-        return {2: ValueError, 3: TypeError, 7: MemoryError}[kind](text)
+        # Exception kind values from py_runtime.h.
+        return {2: ValueError, 3: TypeError, 7: RuntimeError, 15: OverflowError, 19: MemoryError}[kind](text)
 
     def raise_owned(self, exception):
         self.error = exception
@@ -233,7 +326,9 @@ class _IntTextModel:
     def convert(self, value, *base):
         argument = (self.boxed_none if base[0] is None else base[0]) if base else None
         result = self.ns["py_obj_as_int_object_args"](_Input(value), argument)
-        assert not self.allocations and not self.roots and not self.locked and not self.payload_locked
+        if isinstance(result, _Pointer):
+            result = self.take_bigint(result)
+        assert not self.allocations and not self.bigints and not self.roots and not self.locked and not self.payload_locked
         if self.error:
             raise self.error
         return result
@@ -312,6 +407,7 @@ def test_base_callback_reloads_root_and_snapshot_outlives_source_model():
     model.index_hook = relocate_inputs
     model.arithmetic_hook = lambda: payload.__setitem__(slice(None), b"9" * len(payload))
     assert model.convert(payload, Base()) == 123456789012345678901234567890
+    assert payload == b"9" * len(payload) and model.heap_allocations == 1
     class BrokenBase:
         def __index__(self):
             raise RuntimeError("base callback")
@@ -320,6 +416,52 @@ def test_base_callback_reloads_root_and_snapshot_outlives_source_model():
     with pytest.raises(RuntimeError, match="base callback"):
         failed.convert(bytearray(b"123"), BrokenBase())
     assert not failed.roots and not failed.allocations
+
+
+@pytest.mark.parametrize("cell", [True, False])
+def test_bigint_direct_limbs_publish_one_owned_result(cell):
+    model = _IntTextModel()
+    model.cell_publish_status = int(cell)
+    payload = b"-0x1234_5678_90ab_cdef_ffff_eeee_dddd_cccc"
+    assert model.convert(payload, 0) == int(payload, 0)
+    assert model.heap_allocations == 1 and not model.bigints
+
+
+def test_bigint_direct_alloc_failure_releases_counted_snapshot():
+    model = _IntTextModel()
+    model.fail_heap_alloc = True
+    with pytest.raises(MemoryError, match="integer text conversion allocation failed"):
+        model.convert(bytearray(b"123456789012345678901234567890"))
+    assert model.heap_allocations == 1 and not model.bigints and not model.allocations
+
+
+@pytest.mark.parametrize("cell", [True, False])
+def test_bigint_publication_failure_does_not_return_private_owner(cell):
+    model = _IntTextModel()
+    model.cell_publish_status = -1 if cell else 0
+    model.raw_register_status = -1
+    source = model.ns["cstr"]("123456789012345678901234567890")
+    assert model.ns["_parse_bigint"](source, 0, 10, 0) is None
+    assert model.heap_allocations == 1 and not model.bigints
+
+
+def test_bigint_tagged_conversion_consumes_private_block():
+    model = _IntTextModel()
+    value = model.ns["py_bigint_alloc"](2)
+    model.set_integer(value, abi.PYINTOBJECT_NDIGITS_OFFSET, 1, "i")
+    model.set_integer(value, abi.PYINTOBJECT_SIGN_OFFSET, 1, "i")
+    model.set_integer(value, abi.PYINTOBJECT_DIGITS_OFFSET, 7, "i")
+    assert model.ns["py_bigint_to_pyobject"](value) == 7
+    assert not model.bigints
+
+
+def test_bigint_limb_model_detects_wrong_wrapping_product():
+    model = _IntTextModel()
+    # Deliberately corrupt the modeled machine multiply. The parser must
+    # actually build limbs; no int(source) fallback may hide the corruption.
+    model.ns["wrapping_mul_i64"] = lambda a, b: _signed((a * b) ^ 1)
+    payload = b"123456789012345678901234567890123456"
+    assert model.convert(payload) != int(payload)
 
 
 def test_typed_and_dynamic_int_text_ir_uses_counted_roots(tmp_path):

@@ -5775,6 +5775,9 @@ class CCodeGenerator(
         self.builder.position_at_end(else_bb)
         false_val, _ = self._codegen_value_context_operand(node.iffalse)
         false_bb_end = self.builder.block
+        if (isinstance(self._get_expr_ir_type(node.iftrue), ir.VoidType)
+                and isinstance(self._get_expr_ir_type(node.iffalse), ir.VoidType)):
+            self._set_expr_ir_type(node, ir.VoidType())
 
         def zero_value(target_type):
             return self._zero_initializer(target_type)
@@ -5915,6 +5918,9 @@ class CCodeGenerator(
 
     def codegen_Cast(self, node):
         dest_ir_type = self._resolve_ast_type(node.to_type.type)
+        if isinstance(dest_ir_type, ir.VoidType):
+            # The discarded operand may still lower to a non-void IR value.
+            self._set_expr_ir_type(node, dest_ir_type)
         if isinstance(node.expr, c_ast.InitList) and (
             isinstance(dest_ir_type, ir.ArrayType)
             or _is_struct_ir_type(dest_ir_type)
@@ -6236,6 +6242,7 @@ class CCodeGenerator(
                     fp_val, ftype, call_args, "fpcall.callabi"
                 )
                 if isinstance(ret_type, ir.VoidType):
+                    self._set_expr_ir_type(node, ret_type)
                     self.emit_call(node, call_target, call_args)
                     return ir.Constant(int64_t, 0), None
                 result = self.emit_call(node, call_target, call_args, "fpcall")
@@ -6297,6 +6304,7 @@ class CCodeGenerator(
                         func_val, ftype, coerced, "fpcall.callabi"
                     )
                     if is_void:
+                        self._set_expr_ir_type(node, ret_type)
                         self.emit_call(node, call_target, coerced)
                         return ir.Constant(int64_t, 0), None
                     result = self.emit_call(node, call_target, coerced, "fpcall")
@@ -6334,6 +6342,7 @@ class CCodeGenerator(
             is_void = False
         try:
             if is_void:
+                self._set_expr_ir_type(node, callee_func.function_type.return_type)
                 self.emit_call(node, call_target, converted)
                 return ir.Constant(int64_t, 0), None
             result = self.emit_call(node, call_target, converted, "calltmp")
@@ -7518,14 +7527,20 @@ class CCodeGenerator(
 
     def _default_arg_promotion(self, arg, arg_node=None):
         """Apply C default argument promotions for variadic calls."""
-        if arg is None or isinstance(getattr(arg, "type", None), ir.VoidType):
-            return ir.Constant(int64_t, 0)
+        value_type = getattr(arg, "type", None)
+        semantic_type = self._get_expr_ir_type(arg_node, value_type)
+        # C17 6.5.2.2p4: arguments must have complete object types.
+        # A void expression can lower to a sentinel or the discarded operand.
+        if arg is None or isinstance(value_type, ir.VoidType) or isinstance(semantic_type, ir.VoidType):
+            raise CodegenError("void expression cannot be a variadic or unprototyped argument")
         arg = self._decay_array_expr_to_pointer(arg_node, arg, "varargarraydecay")
         if isinstance(arg.type, ir.ArrayType):
             return self._implicit_convert(arg, ir.PointerType(arg.type.element))
         if _is_complex_ir_type(arg.type):
             raise CodegenError("C complex types are not implemented as variadic or unprototyped arguments")
         if self._is_aggregate_ir_type(arg.type):
+            if getattr(arg.type, "is_opaque", False):
+                raise CodegenError("incomplete structure or union cannot be a variadic or unprototyped argument")
             return self._coerce_variadic_aggregate_arg(arg)
         if isinstance(arg.type, (ir.HalfType, ir.FloatType)):
             return self.builder.fpext(arg, ir.DoubleType())

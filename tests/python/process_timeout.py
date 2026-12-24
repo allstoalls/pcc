@@ -1,11 +1,107 @@
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+
+
+_REAL_POPEN = subprocess.Popen
+
+
+class _CaptureInterrupt:
+    """Defer the first OS interruption only while consumed bytes are retained."""
+
+    def __init__(self):
+        self.retaining = False
+        self.cleaning = False
+        self.pending: BaseException | None = None
+
+    def handle(self, signum, _frame):
+        if self.cleaning or self.pending is not None:
+            return
+        self.pending = (KeyboardInterrupt() if signum == signal.SIGINT
+                        else SystemExit(128 + signum))
+        if not self.retaining:
+            raise self.pending
+
+    @contextmanager
+    def retain(self):
+        self.retaining = True
+        try:
+            yield
+        finally:
+            self.retaining = False
+        if self.pending is not None and not self.cleaning:
+            raise self.pending
+
+
+class _GroupPipeCapture:
+    """Resume POSIX pipe capture after a deadline or an OS interruption.
+
+    Popen.communicate() can lose a chunk if its caller raises a signal
+    exception after os.read() consumes the bytes but before it saves them.
+    Read the two output pipes ourselves when the main thread installs signal
+    handlers. Their data is retained once, before propagating that signal.
+    Non-main-thread and simulated processes keep the original communicate().
+    """
+
+    def __init__(self, proc: subprocess.Popen[str], interrupt: _CaptureInterrupt):
+        self.proc = proc
+        self.interrupt = interrupt
+        self.chunks = {pipe: [] for pipe in (proc.stdout, proc.stderr)
+                       if pipe is not None}
+
+    def communicate(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def remaining():
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+        def expired():
+            raise subprocess.TimeoutExpired(
+                self.proc.args, timeout,
+                output=self._bytes(self.proc.stdout), stderr=self._bytes(self.proc.stderr),
+            )
+
+        with selectors.DefaultSelector() as selector:
+            for pipe in self.chunks:
+                if not pipe.closed:
+                    selector.register(pipe, selectors.EVENT_READ)
+            while selector.get_map():
+                wait = remaining()
+                if wait == 0:
+                    expired()
+                events = selector.select(wait)
+                if remaining() == 0:
+                    expired()
+                for key, _events in events:
+                    with self.interrupt.retain():
+                        data = os.read(key.fd, 32768)
+                        if data:
+                            self.chunks[key.fileobj].append(data)
+                    if not data:
+                        selector.unregister(key.fileobj)
+                        key.fileobj.close()
+        try:
+            self.proc.wait(timeout=remaining())
+        except subprocess.TimeoutExpired:
+            expired()
+        return self._text(self.proc.stdout), self._text(self.proc.stderr)
+
+    def _bytes(self, pipe):
+        return None if pipe is None else b"".join(self.chunks[pipe])
+
+    def _text(self, pipe):
+        data = self._bytes(pipe)
+        if data is None:
+            return None
+        return data.decode(pipe.encoding, pipe.errors).replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _kill_process_group(proc: subprocess.Popen[str], sig: int) -> None:
@@ -27,13 +123,15 @@ def _finish_after_process_group_kill(
     cmd: Sequence[str],
     timeout: float,
     reason: str,
+    capture: _GroupPipeCapture | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    communicate = proc.communicate if capture is None else capture.communicate
     _kill_process_group(proc, signal.SIGTERM)
     try:
-        stdout, stderr = proc.communicate(timeout=2.0)
+        stdout, stderr = communicate(timeout=2.0)
     except subprocess.TimeoutExpired:
         _kill_process_group(proc, signal.SIGKILL)
-        stdout, stderr = proc.communicate()
+        stdout, stderr = communicate()
     stderr = (stderr or "") + (
         f"\n[{reason}] killed process group for {' '.join(cmd)} "
         f"after {timeout:.1f}s\n"
@@ -113,24 +211,25 @@ def _run_process_group(
         start_new_session=True,
     )
     old_handlers: dict[int, object] = {}
-
-    def _interrupt_handler(signum: int, _frame) -> None:
-        # The outer exception path owns cleanup. Signaling here can fail
-        # before the interruption is raised, replacing it with a cleanup error.
-        if signum == signal.SIGINT:
-            raise KeyboardInterrupt
-        raise SystemExit(128 + signum)
+    interrupt = _CaptureInterrupt()
+    capture = None
 
     try:
         if threading_is_main_thread():
+            if isinstance(proc, _REAL_POPEN):
+                capture = _GroupPipeCapture(proc, interrupt)
             for signum in (signal.SIGINT, signal.SIGTERM):
                 old_handlers[signum] = signal.getsignal(signum)
-                signal.signal(signum, _interrupt_handler)
-        stdout, stderr = proc.communicate(timeout=timeout)
+                signal.signal(signum, interrupt.handle)
+        communicate = proc.communicate if capture is None else capture.communicate
+        stdout, stderr = communicate(timeout=timeout)
         return subprocess.CompletedProcess(
             list(cmd), proc.returncode, stdout=stdout, stderr=stderr
         )
     except BaseException as error:
+        # One cleanup owner, including when a second signal arrives while
+        # retaining the descendant's output. The first failure stays primary.
+        interrupt.cleaning = True
         timed_out = isinstance(error, subprocess.TimeoutExpired)
         try:
             result = _finish_after_process_group_kill(
@@ -138,6 +237,7 @@ def _run_process_group(
                 cmd=cmd,
                 timeout=timeout,
                 reason="TIMEOUT" if timed_out else "INTERRUPT",
+                capture=capture,
             )
         except BaseException as cleanup_error:
             # Never claim a completed cleanup when signaling or draining fails.
@@ -222,8 +322,6 @@ def run_process_tree_timeout(
 
     import contextlib
     import json
-    import selectors
-    import time
 
     from scripts import run_process_tree_sample as sampler
 
@@ -248,10 +346,7 @@ def run_process_tree_timeout(
     started = time.monotonic()
     deadline = started + timeout
 
-    def interrupt(signum, _frame):
-        if signum == signal.SIGINT:
-            raise KeyboardInterrupt
-        raise SystemExit(128 + signum)
+    interrupt = _CaptureInterrupt()
 
     try:
         with contextlib.ExitStack() as stack:
@@ -262,19 +357,20 @@ def run_process_tree_timeout(
                 # At most one chunk per ready stream: noisy children cannot starve
                 # the work deadline or descendant discovery.
                 for key, _events in selector.select(wait):
-                    chunk = os.read(key.fd, 65536)
+                    with interrupt.retain():
+                        chunk = os.read(key.fd, 65536)
+                        if chunk:
+                            name = key.data
+                            retained = (chunk if max_output_bytes is None else
+                                        chunk[:max_output_bytes - len(outputs[name])])
+                            if name in logs:
+                                logs[name].write(retained)
+                                logs[name].flush()
+                            outputs[name].extend(retained)
+                            if len(retained) != len(chunk):
+                                raise RuntimeError(f"{name} exceeded {max_output_bytes} captured bytes")
                     if not chunk:
                         selector.unregister(key.fileobj)
-                        continue
-                    name = key.data
-                    retained = (chunk if max_output_bytes is None else
-                                chunk[:max_output_bytes - len(outputs[name])])
-                    if name in logs:
-                        logs[name].write(retained)
-                        logs[name].flush()
-                    outputs[name].extend(retained)
-                    if len(retained) != len(chunk):
-                        raise RuntimeError(f"{name} exceeded {max_output_bytes} captured bytes")
 
             try:
                 main_thread = threading_is_main_thread()
@@ -301,7 +397,7 @@ def run_process_tree_timeout(
                 if main_thread:
                     for signum in (signal.SIGINT, signal.SIGTERM):
                         old_handlers[signum] = signal.getsignal(signum)
-                        signal.signal(signum, interrupt)
+                        signal.signal(signum, interrupt.handle)
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -321,6 +417,7 @@ def run_process_tree_timeout(
                 error = exc
             finally:
                 # Finish the same bounded cleanup even after a second interrupt.
+                interrupt.cleaning = True
                 for signum in old_handlers:
                     try:
                         signal.signal(signum, signal.SIG_IGN)

@@ -227,6 +227,11 @@ def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
         metaclass = lowering.classes.get(metaclass_name)
         if metaclass is None:
             return False
+        # An ordinary class can be supplied as the metaclass: unlike a
+        # type subclass, calling it may return an instance instead of a
+        # class. The real selector must also test conflicts with the bases.
+        if not lowering.class_derives_builtin_type(metaclass):
+            return True
         if _metaclass_has_hook(lowering, metaclass_name, ("__new__", "__prepare__")):
             return True
         return (metaclass.metaclass_name is not None
