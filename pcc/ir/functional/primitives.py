@@ -249,15 +249,6 @@ def _new_text(runtime, builder, count):
     return runtime.new_bytes(builder, runtime.native(builder, count))
 
 
-@operation("copy_text", "bibii", "i")
-def _copy_text(runtime, builder, target, at, source, start, count):
-    """Copy bytes between texts, which may be the same one."""
-    into = builder.gep(runtime.payload(builder, target), [runtime.native(builder, at)])
-    out = builder.gep(runtime.payload(builder, source), [runtime.native(builder, start)])
-    runtime.move(builder, into, out, runtime.native(builder, count))
-    return word(1)
-
-
 # Output and the end of the process.
 
 @operation("write", "b", "i")
@@ -287,14 +278,16 @@ def _read(runtime, builder, descriptor, value):
 def _open(name, purpose):
     @operation(name, "b", "i")
     def emit(runtime, builder, path):
-        """Open a file whose path ends with a zero byte. A descriptor, negative after an error."""
-        address = runtime.payload(builder, path)
-        return runtime.integer(builder, builder.sext(runtime.output.open(builder, address, purpose), I64))
+        """Open a file whose path ends with a zero byte. A descriptor, or the number of an error negated."""
+        output = runtime.output
+        found = builder.sext(output.open(builder, runtime.payload(builder, path), purpose), I64)
+        return runtime.integer(builder, output.outcome(builder, found))
 
 
 _open("open_input", "input")
 _open("open_output", "output")
 _open("open_append", "append")
+_open("open_update", "update")
 
 
 @operation("write_to", "ib", "i")

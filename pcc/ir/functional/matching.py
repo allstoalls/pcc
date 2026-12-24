@@ -19,6 +19,11 @@ class Any(Pattern):
 
 
 @dataclass(frozen=True, eq=False)
+class Evaluated(Pattern):
+    """Matches everything, but a value that is suspended is computed first."""
+
+
+@dataclass(frozen=True, eq=False)
 class Bind(Pattern):
     """Matches what `pattern` matches and names the whole value."""
     name: str
@@ -76,6 +81,41 @@ def variables(pattern):
     return variables(pattern.left) if isinstance(pattern, Either) else ()
 
 
+def count_jumps(term, found):
+    """Enter the jumps of a match into `found`, by the names of their targets."""
+    while isinstance(term, Let):
+        term = term.body
+    if isinstance(term, Jump):
+        found.setdefault(term.name, []).append(term)
+    for part in branches(term):
+        count_jumps(part, found)
+
+
+def branches(term):
+    if isinstance(term, If):
+        return term.yes, term.no
+    if isinstance(term, Switch):
+        return (*(body for _, body in term.cases), *(() if term.default is None else (term.default,)))
+    return ()
+
+
+def in_place(term, bodies):
+    """The match with the bodies in `bodies` where it jumps to them."""
+    if isinstance(term, Let):
+        return Let(term.name, term.value, in_place(term.body, bodies))
+    if isinstance(term, If):
+        return If(term.test, in_place(term.yes, bodies), in_place(term.no, bodies))
+    if isinstance(term, Switch):
+        return Switch(term.subject, tuple((key, in_place(body, bodies)) for key, body in term.cases),
+                      None if term.default is None else in_place(term.default, bodies))
+    if term.name not in bodies:
+        return term
+    names, body = bodies[term.name]
+    for name, value in zip(reversed(names), reversed(term.arguments)):
+        body = Let(name, value, body)
+    return body
+
+
 class Matching:
     """`fresh(name)` gives an unused name. With `lazy`, a value is forced before a test."""
 
@@ -92,10 +132,18 @@ class Matching:
             joins.append((label, names, clause.body))
             rows.append((list(clause.patterns), {}, label, names, clause.guard))
         fail = self.fresh("fail")
+        joins.append((fail, (), failure))
         result = self.match([Var(name) for name in subjects], rows, fail)
+        jumps = {}
+        count_jumps(result, jumps)
+        # A body that is reached in one place stands there, so a long sequence of matches is one chain of bindings.
+        once = {label: (names, body) for label, names, body in joins if len(found := jumps.get(label, ())) == 1
+                and not {item.name for item in found[0].arguments} & set(names)}
+        result = in_place(result, once)
         for label, names, body in joins:
-            result = Join(label, names, body, result)
-        return Join(fail, (), failure, result)
+            if label in jumps and label not in once:
+                result = Join(label, names, body, result)
+        return result
 
     def match(self, subjects, rows, fail):
         rows = [row for item in rows for row in self.simplify(subjects, item)]
@@ -145,6 +193,9 @@ class Matching:
 
     def choose(self, subjects, rows, column, fail):
         subject = subjects[column]
+        if any(isinstance(row[0][column], Evaluated) for row in rows):  # Now it is.
+            return self.match(subjects, [([*row[0][:column], Any(), *row[0][column + 1:]], *row[1:])
+                                         if isinstance(row[0][column], Evaluated) else row for row in rows], fail)
         if any(isinstance(row[0][column], Check) for row in rows):
             rows = [([*row[0][:column], self.as_check(row[0][column]), *row[0][column + 1:]], *row[1:])
                     for row in rows]
@@ -221,10 +272,7 @@ class Matching:
                 if first.identity is None or pattern.identity is None:
                     again.append(len(yes))  # Both tests may succeed.
                     yes.append(row)
-        test = first.test(subjects[column])
-        if isinstance(test, Int) and test.value:
-            return self.settled_rows(subjects, yes, again, column, fail)
-        return If(test, self.settled_rows(subjects, yes, again, column, fail),
+        return If(first.test(subjects[column]), self.settled_rows(subjects, yes, again, column, fail),
                   self.match(subjects, no, fail))
 
     def settled_rows(self, subjects, rows, again, column, fail):

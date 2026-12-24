@@ -15,7 +15,7 @@ from pcc.ir.compat import ir
 from pcc.ir.managed import I64, word
 from pcc.ir.objects import FIRST
 
-from . import wide  # noqa: F401  Its operations join those of `primitives`.
+from . import memory, wide  # noqa: F401  Their operations join those of `primitives`.
 from .continuations import with_continuations
 from .lifting import Lifting
 from .primitives import CONDITIONS, OPERATIONS

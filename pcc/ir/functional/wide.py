@@ -11,6 +11,8 @@ from pcc.ir.managed import I64, word
 from .primitives import condition, operation
 from .runtime import WIDE
 
+TWICE = ir.IntType(128)
+
 
 def _join(builder, test, usual, other):
     """The value of `usual` or `other`, which are emitted into blocks of their own."""
@@ -138,6 +140,20 @@ _division("wide_quotient", "sdiv", False, lambda b, left: b.sub(word(0), left))
 _division("wide_remainder", "srem", False, lambda b, left: word(0))
 _division("wide_quotient_unsigned", "udiv", True, None)
 _division("wide_remainder_unsigned", "urem", True, None)
+
+
+def _high_product(name, extend):
+    @operation(name, "bb")
+    def emit(runtime, builder, left, right):
+        """The upper 64 bits of the product, which has 128."""
+        def compute(function, b, left, right):
+            product = b.mul(getattr(b, extend)(left, TWICE), getattr(b, extend)(right, TWICE))
+            return b.trunc(b.lshr(product, ir.Constant(TWICE, 64)), I64)
+        return _general(runtime, builder, name, compute, (left, right))
+
+
+_high_product("wide_high_product", "sext")
+_high_product("wide_high_product_unsigned", "zext")
 
 
 def _bitwise(name, method, usual):
