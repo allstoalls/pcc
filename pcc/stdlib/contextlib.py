@@ -2,8 +2,9 @@
 
 CPython 3.15.3's Lib/contextlib.py, with the modules that it imports kept out
 of a program that does not need them: exit stacks are lists, a function's kind
-is read from its code flags, and os is imported by chdir. A static
-@contextmanager is lowered by the compiler and does not reach this file.
+is read from its code flags, and os is imported by chdir. An exit stack asks a
+file or a lock itself for its methods. A static @contextmanager is lowered by
+the compiler and does not reach this file.
 """
 
 import abc
@@ -580,8 +581,9 @@ def _lookup_special(obj, name, default):
             descr = base.__dict__[name]
             get = getattr(type(descr), "__get__", None)
             return descr if get is None else get(descr, obj, cls)
-    # The class of a builtin object does not list every member.
-    return default if getattr(cls, name, None) is None else getattr(obj, name)
+    # The class of a file or a lock does not list their methods. Such an
+    # object has no attributes of its own that could be meant instead.
+    return default if hasattr(obj, "__dict__") else getattr(obj, name, default)
 
 
 _sentinel = ['SENTINEL']

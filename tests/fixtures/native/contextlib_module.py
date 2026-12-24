@@ -1,5 +1,5 @@
 """contextlib: the context managers and the exit stacks."""
-import contextlib, asyncio, sys, os, io
+import contextlib, asyncio, sys, os, io, threading
 from contextlib import *
 
 
@@ -313,3 +313,8 @@ async def main():
 asyncio.run(main())
 print(issubclass(AE, AbstractAsyncContextManager), sorted(contextlib.__all__), acm.__doc__)
 print(AbstractContextManager[int], type(suppress().__enter__()))
+lock = threading.Lock()
+with ExitStack() as st, open(__file__) as f:
+    st.enter_context(lock)
+    print(lock.locked(), st.enter_context(f) is f, f.closed)
+print(lock.locked(), f.closed)
