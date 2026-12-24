@@ -322,12 +322,53 @@ def test_custom_layout_never_guesses_array_stride_or_alloca_address_space(layout
         emit_x86_64_linux_asm(_module(body))
 
 
-@pytest.mark.parametrize("call", ("  %saved = call ptr @llvm.stacksave()",
-                                  "  call void @llvm.stackrestore(ptr %p)"))
-def test_scoped_llvm_stack_intrinsics_are_not_treated_as_noops(call):
+@pytest.mark.parametrize("call,move", (("  %saved = call ptr @llvm.stacksave()\n  store ptr %saved, ptr %p", "  mov r10, rsp"),
+                                       ("  call void @llvm.stackrestore(ptr %p)", "  mov rsp, r10")))
+def test_scoped_llvm_stack_intrinsics_are_not_treated_as_noops(call, move):
     body = _one().replace("  store i8 42, ptr %p", call + "\n  store i8 42, ptr %p")
-    with pytest.raises(BackendUnavailable, match=r"llvm\.stack(save|restore)"):
+    count = [emit_x86_64_linux_asm(_module(text)).splitlines().count(move) for text in (_one(), body)]
+    assert count[1] == count[0] + 1
+
+
+@pytest.mark.parametrize("call", ("  %saved = call i64 @llvm.stacksave()", "  call void @llvm.stackrestore(i64 %n)",
+                                  "  call void @llvm.stackrestore()"))
+def test_malformed_stack_intrinsics_never_change_rsp(call):
+    body = "define void @f(i64 %n) {\nentry:\n" + call + "\n  ret void\n}\n"
+    with pytest.raises(BackendUnavailable, match=r"llvm\.stack(save|restore) expects"):
         emit_x86_64_linux_asm(_module(body))
+
+
+@NATIVE
+def test_restoring_the_stack_reuses_the_storage_of_each_round(tmp_path, monkeypatch):
+    # 4096 rounds of 4096 bytes need 16 MiB unless each round releases them.
+    body = """define i32 @main() {
+entry:
+  %base = call ptr @llvm.stacksave()
+  %size = call i64 @extent()
+  br label %round
+round:
+  %i = phi i64 [ 0, %entry ], [ %next, %round ]
+  %sum = phi i64 [ 0, %entry ], [ %total, %round ]
+  call void @llvm.stackrestore(ptr %base)
+  %p = alloca i8, i64 %size, !pcc.alloca.function_lifetime !701
+  %byte = trunc i64 %i to i8
+  store i8 %byte, ptr %p
+  %read = load i8, ptr %p
+  %wide = zext i8 %read to i64
+  %total = add i64 %sum, %wide
+  %next = add i64 %i, 1
+  %more = icmp ult i64 %next, 4096
+  br i1 %more, label %round, label %done
+done:
+  %ok = icmp eq i64 %total, 522240
+  %rc = select i1 %ok, i32 42, i32 91
+  ret i32 %rc
+}
+declare i64 @extent()
+declare ptr @llvm.stacksave()
+declare void @llvm.stackrestore(ptr)
+"""
+    _run(tmp_path, monkeypatch, body, 42, ".globl extent\nextent:\n  mov eax, 4096\n  ret\n", stack_limit=512 * 1024)
 
 
 def test_overalignment_mask_is_full_width_and_win64_rejects_checked_form():
@@ -544,23 +585,50 @@ def _c_source_ir(source):
     "int f(int n,int(*op)(void)){op();int a[n];a[0]=42;return a[0];}",
     "int f(int n,int(*op)(void)){int a[op()+n];a[0]=42;return a[0];}",
 ))
-def test_c_block_lifetime_or_possible_reentry_is_not_promised(source):
+def test_c_block_lifetime_or_possible_reentry_restores_the_stack_first(source):
     text = _c_source_ir(source)
-    assert " = alloca i32, i64 " in text
-    assert "!pcc.alloca.function_lifetime" not in text
-    with pytest.raises(BackendUnavailable, match="verified function-lifetime proof"):
-        emit_x86_64_linux_asm(text)
+    assert _restored_allocations(text) == [True]
+    assert "  mov rsp, r10" in emit_x86_64_linux_asm(text)
+
+
+def _restored_allocations(text):
+    """For each C array in order, whether the stack is restored right before it."""
+    lines = text.splitlines()
+    rows = [index for index, line in enumerate(lines) if " = alloca i32, i64 " in line]
+    assert all("!pcc.alloca.function_lifetime" in lines[index] for index in rows)
+    return [" @llvm.stackrestore(ptr " in lines[index - 1] for index in rows]
 
 
 def test_outer_declaration_does_not_authorize_vla_nested_in_its_bound():
     text = _c_source_ir(
         "int f(int n){int a[({int b[n];b[0]=1;b[0]+n;})];a[0]=42;return a[0];}"
     )
-    allocations = [line for line in text.splitlines() if " = alloca i32, i64 " in line]
-    assert len(allocations) == 2, allocations
-    assert ["!pcc.alloca.function_lifetime" in line for line in allocations] == [False, True]
+    assert _restored_allocations(text) == [True, False]
+
+
+@pytest.mark.parametrize("source", (
+    "int f(int n){int s=0;char*p=__builtin_alloca(4);for(int i=0;i<2;i++){int a[n];a[0]=21;s+=a[0];}return s+p[0];}",
+    "int f(int n){int s=0;for(int i=0;i<2;i++){int a[n];char*p=alloca(4);a[0]=p[0];s+=a[0];}return s;}",
+))
+def test_c_alloca_storage_is_never_released_with_an_array(source):
+    text = _c_source_ir("void*alloca(unsigned long);" + source)
+    assert " = alloca i32, i64 " in text and "llvm.stackrestore" not in text
     with pytest.raises(BackendUnavailable, match="verified function-lifetime proof"):
         emit_x86_64_linux_asm(text)
+
+
+@NATIVE
+def test_c_arrays_reuse_their_storage_in_every_round(tmp_path, monkeypatch):
+    text = _c_source_ir("""
+int extent(void);
+int loop(int n,int k){int s=0;for(int i=0;i<k;i++){int a[n];a[n-1]=1;{char b[n];b[0]=2;s+=b[0];}s+=a[n-1];}return s;}
+int back(int n,int k){int i=0,s=0;again:;int a[n];a[0]=i;s+=a[0]==i;if(++i<k)goto again;return s;}
+int keep(int n,int k){int a[n];a[0]=7;for(int i=0;i<k;i++){int b[n];b[0]=i;if(i&1)continue;b[n-1]=i;}return a[0];}
+int main(void){int n=extent();return loop(n,5000)==15000&&back(n,5000)==5000&&keep(n,5000)==7?42:91;}
+""")
+    with monkeypatch.context() as guard:
+        guard.setitem(globals(), "_module", lambda body: body)
+        _run(tmp_path, monkeypatch, text, 42, ".globl extent\nextent:\n  mov eax, 1000\n  ret\n", stack_limit=512 * 1024)
 
 
 @pytest.mark.parametrize("alter", ("removed", "renumbered", "unknown", "duplicate",
@@ -676,7 +744,5 @@ def test_layout_validation_uses_the_decoded_callee(symbol):
 def test_parameter_evaluation_cannot_assert_one_time_vla_entry():
     text = _c_source_ir("int extent(void);int f(int n,int a[extent()])"
                         "{int b[n];b[0]=42;return b[0];}")
-    assert " = alloca i32, i64 " in text
-    assert "!pcc.alloca.function_lifetime" not in text
-    with pytest.raises(BackendUnavailable, match="verified function-lifetime proof"):
-        emit_owned_object(text, TARGET)
+    assert _restored_allocations(text) == [True]
+    assert emit_owned_object(text, TARGET) == emit_owned_object(text, TARGET)

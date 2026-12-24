@@ -144,8 +144,7 @@ raise a compilation error. The executed checks are
 ## Variable-length arrays on Linux x86-64
 
 The owned SysV x86-64 backend supports one-dimensional local variable-length
-arrays declared directly in a function body when the declaration runs only
-once per call. For example:
+arrays. For example:
 
 ```c
 int main(void) {
@@ -157,11 +156,15 @@ int main(void) {
 ```
 
 The array may be used in a later loop or across ordinary function calls.
-Declaring it *inside* a loop or nested block is a different lifetime and
-is not supported by this path. Code that can jump back to the declaration
-is also rejected. See the [executed x86-64 stack and lifetime
-checks](../tests/python/test_x86_64_dynamic_stack.py) for the supported
-boundary; this is not a claim about Win64.
+It may also be declared inside a loop or nested block, or before a label that
+code jumps back to. The stack pointer then returns to the arrays still in scope
+before the declaration runs again and when control reaches the end of the
+block, on AArch64 as well. A function that also calls `alloca` keeps all its
+storage until it returns; x86-64 rejects one whose array may be declared again.
+See the [executed x86-64 stack and lifetime
+checks](../tests/python/test_x86_64_dynamic_stack.py) and the
+[array lifetime programs](../tests/c/test_c_variable_length_arrays.py) for the
+supported boundary; this is not a claim about Win64.
 
 ## Callback return types in SSA
 

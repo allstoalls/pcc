@@ -331,6 +331,9 @@ class CCodeGenerator(
         self._unsigned_return_bindings = set()
         self._vla_bindings = set()
         self._vla_element_counts = {}
+        # The function definition being lowered, how it bounds its arrays, the
+        # stack pointer with the arrays in scope, and the one before any array.
+        self._vla_definition = self._vla_plan = self._vla_stack_base = self._vla_entry_stack = None
         self._expr_ir_types = {}
         self._decl_ast_types = ChainMap()
         self._typedef_ast_types = ChainMap()
@@ -7885,11 +7888,9 @@ class CCodeGenerator(
         self.builder.position_at_end(self.function.append_basic_block("unreachable"))
         return self.codegen(stmt)
 
-    def _codegen_compound_items(self, node, use_new_scope, function_definition=None):
+    def _codegen_compound_items(self, node, use_new_scope):
         scope = self.new_scope() if use_new_scope else nullcontext()
-        # Lazily classify only functions which really lower a direct VLA.
-        # Nested declarations cannot borrow their enclosing declaration's proof.
-        vla_context = [function_definition, None, None] if function_definition is not None else None
+        outer_stack = self._vla_stack_base
 
         with scope:
             if node.block_items:
@@ -7897,18 +7898,9 @@ class CCodeGenerator(
                     if self.builder and self.builder.block.is_terminated:
                         self._codegen_after_jump(stmt, node.block_items[index + 1:])
                         continue
-                    if (vla_context is not None and isinstance(stmt, c_ast.Decl)
-                            and isinstance(stmt.type, c_ast.ArrayDecl)):
-                        old = getattr(self, "_direct_vla_context", None)
-                        vla_context[1] = stmt
-                        self._direct_vla_context = vla_context
-                        try:
-                            self.codegen(stmt)
-                        finally:
-                            self._direct_vla_context = old
-                            vla_context[1] = None
-                    else:
-                        self.codegen(stmt)
+                    self.codegen(stmt)
+            if use_new_scope and self._vla_stack_base is not outer_stack and not self.builder.block.is_terminated:
+                self._restore_vla_stack(outer_stack)
         return None, None
 
     def codegen_FuncDecl(self, node):
@@ -8079,7 +8071,8 @@ class CCodeGenerator(
                     self.builder.position_at_end(self.function.basic_blocks[_ssa_prev_block_count - 1])
 
             if not _used_ssa_lowering:
-                self._codegen_compound_items(node.body, use_new_scope=False, function_definition=node)
+                self._vla_definition = node
+                self._codegen_compound_items(node.body, use_new_scope=False)
 
             self.finish_unwinding()
             if not self.builder.block.is_terminated:

@@ -17,6 +17,7 @@ class NewScopeContext:
         self._unwind = codegen._unwind
         if self._unwind is not None:
             self._active_regions = self._unwind.active
+        self._stack_base = codegen._vla_stack_base
         codegen._scope_id_counter += 1
         codegen._current_scope_id = codegen._scope_id_counter
         codegen.env = codegen.env.new_child()
@@ -26,6 +27,7 @@ class NewScopeContext:
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         codegen = self._codegen
+        codegen._vla_stack_base = self._stack_base
         if self._unwind is not None:
             self._unwind.active = self._active_regions
         codegen.env = codegen.env.parents
@@ -51,6 +53,9 @@ class NewFunctionContext:
         self._old_typedef_ast_types = codegen._typedef_ast_types
         self._old_labels = codegen._labels
         self._old_scope_id = codegen._current_scope_id
+        self._old_stack_state = (
+            codegen._vla_definition, codegen._vla_plan, codegen._vla_stack_base, codegen._vla_entry_stack)
+        codegen._vla_definition = codegen._vla_plan = codegen._vla_stack_base = codegen._vla_entry_stack = None
         codegen.in_global = False
         codegen._scope_id_counter += 1
         codegen._current_scope_id = codegen._scope_id_counter
@@ -72,6 +77,8 @@ class NewFunctionContext:
         codegen._typedef_ast_types = self._old_typedef_ast_types
         codegen._labels = self._old_labels
         codegen._current_scope_id = self._old_scope_id
+        (codegen._vla_definition, codegen._vla_plan,
+         codegen._vla_stack_base, codegen._vla_entry_stack) = self._old_stack_state
         codegen.in_global = True
 
 
