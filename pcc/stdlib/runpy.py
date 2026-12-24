@@ -8,20 +8,24 @@ object.  Treating an import as ``runpy`` execution would therefore get
 ``__name__``, ``sys.argv[0]``, fresh-global, and repeat-execution semantics
 wrong.
 
-The public names live here so build-tool dependency closure does not consult a
-host interpreter merely to import :mod:`runpy`.  Calls fail closed until the
+``run_path`` runs one file: the program's own, as long as its module has not
+run. A child process of :mod:`multiprocessing` runs its parent's program that
+way, under the name ``__mp_main__``. The other calls fail closed until the
 compiler owns a registered re-execution entry point (and, for ``run_path``, a
 dynamic-source compilation boundary).
 """
 from __future__ import annotations
 
+import os
 import sys
 
-from pcc.extern import c_obj, extern
+from pcc.extern import c_obj, c_ptr, extern
 
 __all__ = ["run_module", "run_path"]
 
 _first_path = extern("py_sys_path_new", (), c_obj)
+_program_file = extern("py_main_module_file", (), c_obj)
+_run_program = extern("py_main_module_run", (c_ptr,), c_obj)
 
 
 def _unsupported(operation):
@@ -47,8 +51,23 @@ def run_module(
 
 
 def run_path(path_name, init_globals=None, run_name=None):
-    """Execute code selected by a filesystem path at runtime."""
-    _unsupported("runpy.run_path")
+    """Execute the program's own file under another name, once. Returns the
+    resulting module globals dictionary."""
+    path = os.fsdecode(path_name)
+    if init_globals is not None or os.path.abspath(path) != _program_file():
+        _unsupported("runpy.run_path")
+    if run_name is None:
+        run_name = "<run_path>"
+    first, previous = sys.argv[0], sys.modules.get(run_name)
+    sys.argv[0] = path
+    try:
+        return dict(_run_program(run_name))
+    finally:
+        sys.argv[0] = first
+        if previous is not None:
+            sys.modules[run_name] = previous
+        else:
+            sys.modules.pop(run_name, None)
 
 
 def _run_module_as_main(mod_name, alter_argv=True):

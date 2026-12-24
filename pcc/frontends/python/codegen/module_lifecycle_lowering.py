@@ -17,6 +17,7 @@ from pcc.frontends.python.pipeline_dependency_closure import (
 from pcc.driver.paths import CPYTHON_CORE_BUILTIN_MODULES
 
 from pcc.frontends.python.py_ast import Call, ExprStmt, Name, Stmt
+from pcc.frontends.python.codegen.code_descriptors import main_module_runs_by_name
 from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_yield
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.native_os import (
@@ -34,6 +35,10 @@ _CSTR = _I8.as_pointer()
 # What CPython calls when the main program ends, in this order, if the
 # module was imported.
 _PROGRAM_END_CALLS = (("threading", "_shutdown"), ("atexit", "_run_exitfuncs"))
+# What a program with the module calls before its own module runs: the
+# processes that multiprocessing starts are the program again, with a command
+# to do instead.
+_PROGRAM_START_CALLS = (("_multiprocessing", "_run_command"),)
 
 
 def _is_owned_core_builtin_port(module_name: str, source) -> bool:
@@ -47,25 +52,60 @@ def _is_owned_core_builtin_port(module_name: str, source) -> bool:
     return os.path.abspath(source) == os.path.join(provider_root, module_name + ".py")
 
 
+def _module_file_name(host) -> str:
+    """The module's ``__file__``."""
+    source_filename = getattr(host, "_module_source_path", "") or ""
+    if source_filename:
+        return os.path.abspath(source_filename)
+    for stmt in host.ast_module.body:
+        span = getattr(stmt, "span", None)
+        filename = getattr(span, "file", "")
+        if filename and not filename.startswith("<"):
+            return os.path.abspath(filename)
+    return (host.ast_module.name or "pcc_py_module") + ".py"
+
+
+def _emit_program_start_calls(host, count) -> None:
+    """Run ``_PROGRAM_START_CALLS`` when the command line has the ``count``
+    words of an option with its value or more."""
+    linked = getattr(host, "_sibling_module_inits", ())
+    for module_name, function_name in _PROGRAM_START_CALLS:
+        if module_name not in linked:
+            continue
+        load = host.current_function.append_basic_block("start.load")
+        done = host.current_function.append_basic_block("start.done")
+        builder = host.builder
+        many = builder.icmp_signed(">=", count, ir.Constant(_I32, 3), name=host._fresh("start.command"))
+        builder.cbranch(many, load, done)
+        builder.position_at_end(load)
+        module = builder.call(
+            host.runtime["py_compiled_module_import_by_name"], [host._pooled_cstr_ptr(module_name, ".pcc.start.module")],
+            name=host._fresh("start.module"),
+        )
+        host._emit_post_call_err_check(host.module.source_span)
+        function = builder.call(
+            host.runtime["py_obj_getattr"], [module, host._attr_name_ptr(function_name)], name=host._fresh("start.function"),
+        )
+        host._emit_post_call_err_check(host.module.source_span)
+        arguments = builder.call(host.runtime["py_tuple_new"], [ir.Constant(_I64, 0)], name=host._fresh("start.arguments"))
+        result = builder.call(
+            host.runtime["py_obj_call"], [function, arguments, ir.Constant(_CSTR, None)], name=host._fresh("start.result"),
+        )
+        for value in (arguments, function, module, result):
+            builder.call(host.runtime["py_decref"], [value])
+        host._emit_post_call_err_check(host.module.source_span)
+        builder.branch(done)
+        builder.position_at_end(done)
+
+
 class ModuleLifecycleLoweringMixin:
     def _emit_module_docstring_binding(self) -> None:
         """Publish the module's finite import identity and ``__doc__``."""
-        source_filename = getattr(self, "_module_source_path", "") or ""
-        if source_filename:
-            source_filename = os.path.abspath(source_filename)
-        else:
-            for stmt in self.ast_module.body:
-                span = getattr(stmt, "span", None)
-                filename = getattr(span, "file", "")
-                if filename and not filename.startswith("<"):
-                    source_filename = os.path.abspath(filename)
-                    break
-        if source_filename == "":
-            source_filename = (self.ast_module.name or "pcc_py_module") + ".py"
+        source_filename = _module_file_name(self)
         storage_module_name = self.ast_module.name or "__main__"
         module_name = storage_module_name if self._skip_program_main else "__main__"
         if module_name == "__main__":
-            package_name = ""
+            package_name = None
         elif os.path.basename(source_filename) == "__init__.py":
             package_name = module_name
         elif "." in module_name:
@@ -73,10 +113,17 @@ class ModuleLifecycleLoweringMixin:
         else:
             package_name = ""
         metadata = [("__name__", module_name), ("__package__", package_name)]
+        if module_name == "__main__":
+            metadata.append(("__spec__", None))
         if not _is_owned_core_builtin_port(storage_module_name, getattr(self, "_module_source_path", "")):
             metadata.append(("__file__", source_filename))
         for attr_name, text in metadata:
-            value = self._emit_str_literal(text)
+            if attr_name == "__name__" and main_module_runs_by_name(self):
+                value = self.builder.call(self.runtime["py_main_module_name"], [], name=self._fresh("module.name"))
+            elif text is None:
+                value = self._emit_none_literal()
+            else:
+                value = self._emit_str_literal(text)
             self._publish_module_scope_import_binding(attr_name, value)
             self._gc_release(value)
         if module_name != "__main__" and os.path.basename(source_filename) == "__init__.py":
@@ -510,6 +557,10 @@ class ModuleLifecycleLoweringMixin:
             # it alone. This is a pcc-py convention for hand-written
             # entry points.
             return
+        by_name = main_module_runs_by_name(self)
+        if by_name:
+            # The module's code is a function of its own, which main starts.
+            self._emit_module_top_init(body)
         fnty = ir.FunctionType(_I32, [_I32, _CSTR.as_pointer()])
         fn = ir.Function(self.module, fnty, name="main")
         entry = fn.append_basic_block("entry")
@@ -523,7 +574,8 @@ class ModuleLifecycleLoweringMixin:
         setattr(self, "builder", ir.IRBuilder(entry))
         setattr(self, "current_function", fn)
         setattr(self, "current_func_def", None)
-        self._open_python_activation(fn, True)
+        if not by_name:
+            self._open_python_activation(fn, True)
         setattr(self, "env", {})
         setattr(self, "_box_int_locals", self._should_box_python_ints())
         setattr(self, "_exact_int_env_flags", {})
@@ -610,14 +662,13 @@ class ModuleLifecycleLoweringMixin:
         # Sibling top-level code runs when an import statement reaches it.
         # Eager dependency-first execution cannot preserve a package's partial
         # state across cycles (parent setup; import child; child reads parent).
-        self._emit_static_literal_init_call()
-        self._emit_module_root_enters()
-        self.builder.call(
-            self.runtime["py_main_module_publish"],
-            [self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".pcc.main.module.name")],
-        )
-        self._emit_module_docstring_binding()
-        user_body = list(body)
+        storage_name = self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".pcc.main.module.name")
+        user_body = [] if by_name else list(body)
+        if not by_name:
+            self._emit_static_literal_init_call()
+            self._emit_module_root_enters()
+            self.builder.call(self.runtime["py_main_module_publish"], [storage_name])
+            self._emit_module_docstring_binding()
         trailing_main_stmt = None
         if (
             not self.emit_cpy_main_exitcode
@@ -640,7 +691,18 @@ class ModuleLifecycleLoweringMixin:
         self._try_err_block = None
         self._cpy_operand_cleanup_block = None
         self._active_handler_excs = []
-        self._emit_owned_stdlib_module_bindings()
+        if by_name:
+            code = self.module.globals["_pcc_py_module_top_" + self._module_symbol_suffix(self.ast_module.name or "mod")]
+            self.builder.call(
+                self.runtime["py_main_module_register"],
+                [storage_name, self._pooled_cstr_ptr(_module_file_name(self), ".pcc.main.module.file"),
+                 self.builder.bitcast(code, _CSTR, name=self._fresh("main.module.code"))],
+            )
+            _emit_program_start_calls(self, fn.args[0])
+            self.builder.call(self.runtime["py_main_module_start"], [])
+            self._emit_post_call_err_check(self.module.source_span)
+        else:
+            self._emit_owned_stdlib_module_bindings()
         self._emit_stmts(tuple(user_body))
 
         if not self._builder_block_is_terminated():
@@ -665,7 +727,8 @@ class ModuleLifecycleLoweringMixin:
         # The entry module's body is the bottom ``<module>`` frame. Its push
         # is no GC frame enter, so mapped frames still enter after the
         # stack-map table publication above.
-        self._instrument_python_activation(fn, module_frame=True)
+        if not by_name:
+            self._instrument_python_activation(fn, module_frame=True)
 
         setattr(self, "builder", saved_builder)
         setattr(self, "current_function", saved_fn)
