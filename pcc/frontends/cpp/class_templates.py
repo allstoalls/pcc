@@ -690,11 +690,17 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
     if (len(explicit) > len(parameters)
             or not all(map(has_default, parameters[len(explicit):]))):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
+    from pcc.frontends.cpp.function_arguments import dependent_parameter
     from pcc.frontends.cpp.parameter_packs import PackExpansion
+    from pcc.frontends.cpp.retained_templates import bind_type
     bindings = []
 
     def destination_type(parameter):
         # The type of a pack's elements is already that of this specialization.
+        if dependent_parameter(parameter) and not any(
+                isinstance(binding, ValueParameter) or dependent(binding)
+                for binding in bindings if not isinstance(binding, IntegralArgument)):
+            return bind_type(parser, parameter.dtype, bindings)
         return substitute(parameter.dtype, bindings) if parameters is pattern.parameters else parameter.dtype
 
     for parameter, argument in zip(parameters, explicit):

@@ -139,7 +139,7 @@ INVALID = (
 )
 GAPS = (
     ('int f(){constexpr int a[2]={1,2};return a[0];}', 'cpp.unsupported.constexpr-objects'),
-    ('int f(){constexpr int a{1};return a;}', 'cpp.unsupported.constexpr-objects'),
+    ('int f(){constexpr int a(1);return a;}', 'cpp.unsupported.constexpr-objects'),
 )
 
 

@@ -47,6 +47,7 @@ int cpp_test_entry() {
 # The static Linux link of these tests has no C library, so it leaves out the last program.
 LINKED_PROGRAMS = PROGRAMS[:-1]
 ADMITTED = (
+    'enum E:int{A};E f(int e){return E{e};}',
     'int f();inline int f(){return 1;}int g(){return f();}',
     'inline int f();int g(){return f();}inline int f(){return 1;}',
     'inline int f();int f(){return 1;}int g(){return f();}',
@@ -72,7 +73,7 @@ INVALID = (
     ('enum E{A};struct S{};int f(S s){return (E)s;}', 'cpp.invalid-conversion'),
     ('enum E{A};void g();int f(){return (E)g();}', 'cpp.void-value'),
     ('enum E{A};enum F{B};F f(E e){return e;}', 'cpp.invalid-conversion'),
-    ('enum E{A};E f(int e){return E{e};}', 'cpp.unsupported.syntax'),
+    ('enum E{A};E f(int e){return E{e};}', 'cpp.invalid-conversion'),
     ('int f(){return alignof(int());}', 'cpp.invalid-alignof'),
     ('int f(){return alignof(void);}', 'cpp.invalid-alignof'),
     ('struct S;int f(){return alignof(S);}', 'cpp.incomplete-class'),
@@ -81,7 +82,6 @@ INVALID = (
 )
 GAPS = (
     ('extern "C" inline int f(){return 1;}int g(){return f();}', 'cpp.unsupported.inline-declarations'),
-    ('enum E:int{A};E f(int e){return E{e};}', 'cpp.unsupported.syntax'),
     ('template<class T>int f(){return alignof(T);}int g(){return f<int>();}', 'cpp.unsupported.alignof'),
     ('struct S{int a;};template<class T>int f(T t){return alignof(T);}int g(){return f(S{1});}', 'cpp.unsupported.alignof'),
     ('alignas(8) int x;', 'cpp.unsupported.syntax'),

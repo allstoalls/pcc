@@ -1491,11 +1491,12 @@ class CppParser:
                 self._expect(",")
             from pcc.frontends.cpp.retained_templates import definition_ahead
             from pcc.frontends.cpp.retained_class_templates import redeclare_constant
-            from pcc.frontends.cpp.function_arguments import lane_parameter
-            if any(lane_parameter(parameter) and not is_enum_type(parameter.dtype) for parameter in parameters) and (
-                    self._peek().value in ("class", "struct", "union", "using", "friend")):
+            from pcc.frontends.cpp.function_arguments import dependent_parameter, lane_parameter
+            if any(lane_parameter(parameter) and not is_enum_type(parameter.dtype) and not (
+                    self._peek().value in ("class", "struct") and dependent_parameter(parameter))
+                   for parameter in parameters) and self._peek().value in ("class", "struct", "union", "using", "friend"):
                 raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
-                                    "pointer and dependent value parameters are implemented for function templates only",
+                                    "this pointer or dependent value parameter is implemented for function templates only",
                                     keyword.coord)
             if member_definition is None and redeclare_constant(self, tuple(parameters), parent):
                 return
@@ -2889,9 +2890,10 @@ class CppParser:
         from pcc.frontends.cpp.function_pointers import select
         equals = self._accept("=")
         if is_enum_type(dtype) and self._peek().value == "{":
-            raise CppDiagnostic("cpp.unsupported.enum-list-initialization",
-                                "enum list initialization requires context-sensitive rules", self._peek().coord)
-        if self._peek().value == "{" and self.template_function is None:
+            from pcc.frontends.cpp.braced_lists import scalar_value
+            initializer = scalar_value(self, dtype, copied=equals is not None)
+            init = self._convert(initializer, dtype, name.coord)
+        elif self._peek().value == "{" and self.template_function is None:
             from pcc.frontends.cpp.braced_lists import initialized
             initializer = initialized(self, parse_initializer_list(self), dtype, name.coord)
             init = self._convert(initializer, dtype, name.coord)
@@ -4763,6 +4765,9 @@ class CppParser:
             dtype = unqualified(dtype)
             if self._peek().value == "{" and self.types.arithmetic_operand(dtype) and not is_enum_type(dtype):
                 return self._braced_scalar(dtype)
+            if self._peek().value == "{" and self.template_function is None and dtype != "void":
+                from pcc.frontends.cpp.braced_lists import scalar_value
+                return scalar_value(self, dtype)
             self._expect("(")
             if self._accept(")"):
                 if unqualified(dtype) == "nullptr":
