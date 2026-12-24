@@ -12,8 +12,10 @@ so their `encodings.<name>` modules are not here.
 | --- | --- | --- |
 | `Lib/_markupbase.py` | 14695 | `01046da4883344a898fb1261a0805a7ab1bae371e95ade31311ac03b43b33c98` |
 | `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
+| `Lib/_strptime.py` | 36884 | `19929250bbd4494d586343214961c035a935fcc6f46352ce88390f460d9b8ee3` |
 | `Lib/_weakrefset.py` | 3962 | `2dd7cb459d654fe78b00c5c47ee8e786c037ee77763304603f5e976dd62cbf81` |
 | `Lib/base64.py` | 19446 | `93319e370390777e2b0a14dcb02b53d61e1bc83719c088e760eb5ab74eafa978` |
+| `Lib/calendar.py` | 32396 | `af59a85ff831a28bc9d37b0fabcd260b198e55b09db32fb170536f0e2f8daf1c` |
 | `Lib/cmd.py` | 15411 | `2412ce55bbaa0be0bb33e11e3a13735160194e674a7d88a262da708ee00e4d7f` |
 | `Lib/codecs.py` | 36991 | `716da79139552c976258be940d524544636dc0a47d83e8b8c16fe5d230f96d9e` |
 | `Lib/colorsys.py` | 4062 | `65e3dfbf7bad61d4d7d7731a69dd7e75a347fd350d91327a51010a94e6fd2f1d` |

@@ -2583,6 +2583,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
     "contextlib": ("os",),
+    "datetime": ("_strptime",),
     "functools": ("collections",),
     "operator": ("functools",),
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
@@ -2590,6 +2591,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
+    "time": ("_strptime",),
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
 }
@@ -2601,8 +2603,10 @@ _UNLINKED_PROVIDER_EDGES = {
 _NAMED_PROVIDER_EDGES = (
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
+    ("datetime", "strptime", "_strptime"),
     ("functools", "cache_info", "collections"),
     ("operator", "methodcaller", "functools"),
+    ("time", "strptime", "_strptime"),
     ("warnings", "_setoption", "builtins"),
     ("warnings", "filterwarnings", "re"),
     ("warnings", ".deprecated", "functools"),
@@ -2627,6 +2631,7 @@ def _named_provider_edges(module_name, source):
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
         if (module_name == provider or module_name.endswith("_" + provider)
+                or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
                 or provider not in source.replace("__weakref__", "")):
             continue
         if (_reads_module_member(source, provider, name[1:]) if name[0] == "." else name in source):

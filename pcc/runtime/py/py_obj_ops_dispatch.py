@@ -480,6 +480,7 @@ py_descriptor_protocol_method = extern("py_descriptor_protocol_method", (c_ptr, 
 py_function_call_member = extern("py_function_call_member", (), c_ptr)
 py_member_owner_class = extern("py_member_owner_class", (c_ptr,), c_ptr)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
+pcc_builtin_doc = extern("pcc_builtin_doc", (c_ptr, c_ptr, c_int64), c_ptr)
 py_class_derives_type = extern("py_class_derives_type", (c_ptr,), c_int64)
 py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_user_ternary_dispatch = extern(
@@ -6051,9 +6052,11 @@ def _names_contain(table, name) -> int:
 def _builtin_type_special(o, name):
     """NEW special method a builtin object has from its type, or NULL without
     an exception. The tables of methods by name leave these to the type."""
-    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+    if ptr_is_null(o) != 0:
         return null()
-    tag: int = load_i32(o, 8)
+    tag: int = PY_TYPE_INT if is_tagged_int(o) != 0 else load_i32(o, 8)
+    if _cstr_is_dunder_doc(name) != 0:
+        return _type_doc(o)
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY
             and tag != PY_TYPE_INT and tag != PY_TYPE_BOOL and tag != PY_TYPE_FLOAT
@@ -6079,6 +6082,16 @@ def _builtin_type_special(o, name):
     bound = py_instance_bind_method(found, o, null())
     py_decref(found)
     return bound
+
+
+def _type_doc(o):
+    """NEW docstring that ``o`` has from its type, or NULL."""
+    cls = py_type_builtin(o)
+    if ptr_is_null(cls) != 0:
+        return null()
+    found = py_obj_getattr_maybe(cls, cstr("__doc__"))
+    py_decref(cls)
+    return found
 
 
 @c_abi_export("py_member_owner")
@@ -6121,9 +6134,19 @@ def _native_function_lacks(tag: int, name) -> int:
     return 1 if strcmp(name, cstr("__module__")) == 0 else 0
 
 
+def _builtin_text(owner, name, part: int):
+    """NEW signature (``part`` 1) or docstring (2) of a builtin member, None when CPython has none."""
+    text = pcc_builtin_doc(owner, name, part)
+    if ptr_is_null(text) != 0 and py_err_occurred() == 0:
+        text = global_load_ptr("py_None")
+        py_incref(text)
+    return text
+
+
 def _native_function_attribute(o, tag: int, name):
-    """NEW ``__qualname__``, ``__objclass__`` or the ``__module__`` None of a
-    builtin type's method; NULL without an exception for anything else."""
+    """NEW ``__qualname__``, ``__objclass__``, docstring or signature of a
+    builtin function or method, or the ``__module__`` None of a builtin type's
+    method; NULL without an exception for anything else."""
     if tag == -4 and strcmp(name, cstr("__module__")) == 0:
         bound_to = pcc_gc_load_ptr(o, ptr_add(o, 80))
         if ptr_is_null(load_ptr(o, 16)) == 0 or ptr_is_null(bound_to) != 0:
@@ -6136,7 +6159,12 @@ def _native_function_attribute(o, tag: int, name):
         py_incref(none)
         return none
     qualname: int = 1 if strcmp(name, cstr("__qualname__")) == 0 else 0
-    if qualname == 0 and strcmp(name, cstr("__objclass__")) != 0:
+    part: int = 0
+    if _cstr_is_dunder_doc(name) != 0:
+        part = 2
+    elif strcmp(name, cstr("__text_signature__")) == 0:
+        part = 1
+    elif qualname == 0 and strcmp(name, cstr("__objclass__")) != 0:
         return null()
     owner = null()
     text = load_ptr(o, 72)
@@ -6152,6 +6180,8 @@ def _native_function_attribute(o, tag: int, name):
     else:
         receiver = pcc_gc_load_ptr(o, ptr_add(o, 80))
         if ptr_is_null(receiver) != 0:
+            if part != 0 and ptr_is_null(text) == 0:
+                return _builtin_text(cstr(""), text, part)
             return null()
         if is_tagged_int(receiver) == 0 and _type_of(receiver) == PY_TYPE_CLASS:
             owner = receiver
@@ -6159,9 +6189,13 @@ def _native_function_attribute(o, tag: int, name):
             owner = py_type_builtin(receiver)
             py_decref(owner)  # the receiver keeps its class
             if ptr_eq(owner, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+                if part != 0 and ptr_is_null(text) == 0:
+                    return _builtin_text(cstr(""), text, part)
                 return null()
     if ptr_is_null(owner) != 0 or ptr_is_null(text) != 0:
         return null()
+    if part != 0:
+        return _builtin_text(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET), text, part)
     if qualname == 0:
         py_incref(owner)
         return owner
