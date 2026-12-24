@@ -42,7 +42,7 @@ that bring them back.
 | `_ssl` | port | CPython's `_ssl.c` in Python over the system's OpenSSL 3 (on macOS that of Homebrew or MacPorts), opened when the module is imported. Without the library, and always on Windows, `import ssl` raises `ImportError`, as CPython built without it does |
 | `gzip`, `bz2`, `lzma`, `compression` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `tarfile`, `zipfile`, `zipapp`, `shutil` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `zipfile.PyZipFile.writepy` writes no bytecode here and raises. |
-| `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
+| `logging`, `logging.handlers`, `logging.config` | port | CPython 3.15's files, unchanged; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |
 | `codecs` | skeleton+ | `lookup`, `getencoder` and `getdecoder` share callables across supported aliases. Includes BOM-aware UTF-16, `unicode_escape` and `raw_unicode_escape`. |
 | `warnings`, `_py_warnings`, `_warnings` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_warnings`. `sys.warnoptions` is always empty. A program that only calls `warn` links no `re`: `filterwarnings` does |
