@@ -70,8 +70,8 @@ INVALID = (
     ('struct A { int x, y; }; int f() { A a; a = {1, 2, 3}; return a.x; }', 'cpp.too-many-initializers'),
     ('struct A { int x, y; }; int f() { const A a = {1, 2}; a = {3, 4}; return a.x; }', 'cpp.const-assignment'),
     ('struct A { int x, y; }; int f() { A a; a = {1.5, 2}; return a.x; }', 'cpp.narrowing-conversion'),
-    ('int f() { int a; a = {3.5}; return a; }', 'cpp.unsupported.list-assignment'),
-    ('int f() { int a; a = {1, 2}; return a; }', 'cpp.unsupported.list-assignment'),
+    ('int f() { int a; a = {3.5}; return a; }', 'cpp.narrowing-conversion'),
+    ('int f() { int a; a = {1, 2}; return a; }', 'cpp.too-many-initializers'),
     ('struct A { int x; void g() { operator++(); } }; int f() { A a = {1}; a.g(); return a.x; }', 'cpp.undeclared'),
     ('struct A { int x; A operator++(int) { A o = *this; x++; return o; } void g() { operator++(); } }; int f() { A a = {1}; a.g(); return a.x; }', 'cpp.no-viable-overload'),
     ('struct A { int x; }; int operator+(A a, int b) { return a.x + b; } int f() { A a = {1}; return operator+(a); }', 'cpp.no-viable-overload'),
@@ -90,8 +90,6 @@ INVALID = (
     ('struct A { int x; A(int v) { x = v; } A &self() { return *this; } }; int f() { A &r = A(3); return r.x; }', 'cpp.invalid-reference-binding'),
 )
 GAPS = (
-    ('struct A { int x; A(int v) { x = v; } }; int f() { A a(1); a = {2}; return a.x; }', 'cpp.unsupported.list-assignment'),
-    ('int f() { int a; a = {3}; return a; }', 'cpp.unsupported.list-assignment'),
     ('struct A { int x; }; A g() { A a = {3}; return a; } int f(int c) { const A a = {1}; A b = c ? g() : a; return b.x; }', 'cpp.unsupported.class-conversions'),
 )
 

@@ -85,7 +85,7 @@ def _of_declarators(parser, constant, coord):
             parser.scope.names[name.value] = Symbol(
                 name.value, "value", name.coord, dtype=expression.dtype if "&" in operators or "&&" in operators
                 else initializer_type(parser, expression, name.coord))
-        if parser._peek().value != ";":
+        if parser._peek().value != ";" and parser._peek() is not parser.condition_end:
             unsupported(parser._peek().coord, "this initializer of a placeholder type is not implemented")
     finally:
         parser.unevaluated_depth -= 1

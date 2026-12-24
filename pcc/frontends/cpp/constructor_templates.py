@@ -89,7 +89,7 @@ def parse(parser, definition, parameters):
 _COPIED = ("class_owner", "access", "owner", "constructor", "constructor_explicit", "constexpr",
            "constructor_user_provided", "constructor_defaulted", "constructor_defaulted_on_first_declaration",
            "constructor_exception_specification", "constructor_trivial", "constructor_deleted",
-           "method_static", "method_const", "internal_linkage", "default_arguments", "deleted")
+           "method_static", "method_const", "method_ref_qualifier", "internal_linkage", "default_arguments", "deleted")
 
 
 def specialize(origin, arguments):

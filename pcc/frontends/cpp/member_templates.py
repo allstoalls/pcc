@@ -36,7 +36,9 @@ def declare_member_template(definition, symbol, const=False, outside=False, stat
             if not outside and static != previous_static:
                 raise CppDiagnostic('cpp.static-nonstatic-overload',
                                     'static and non-static members cannot share a signature', symbol.coord)
-            if previous.method_const != const:
+            from pcc.frontends.cpp.members import check_ref_qualifiers
+            check_ref_qualifiers(previous, symbol, True)
+            if previous.method_const != const or previous.method_ref_qualifier != symbol.method_ref_qualifier:
                 if static or previous_static:
                     raise CppDiagnostic('cpp.static-member-cv', 'a static member cannot have cv-qualifiers', symbol.coord)
                 continue
@@ -120,6 +122,34 @@ def _names_function_pointer(definition, tokens):
     return False
 
 
+def keep_tokens(definition, symbol, tokens):
+    """Keep the body for the specializations that `binds_tokens` selects."""
+    from pcc.frontends.cpp.sema import retained_serial
+    symbol.member_tokens, symbol.class_definition = tuple(tokens), definition
+    symbol.definition_serial = retained_serial(definition.scope)
+
+
+def binds_tokens(origin, arguments):
+    """Whether the tokens of a member template form this specialization, not its typed Pattern.
+
+    A Pattern has no rules for the operators and the conversions of the
+    classes, enumerations, functions and arrays that an argument can name.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.types import (
+        ReferenceType, array_type, function_type, is_enum_type, pointer_type, unqualified,
+    )
+    if origin.retained_body is not None or origin.member_tokens is None:
+        return origin.retained_body is not None
+    for argument in arguments:
+        plain = unqualified(argument)
+        while pointer_type(plain) or isinstance(plain, ReferenceType):
+            plain = unqualified(plain.referent if isinstance(plain, ReferenceType) else plain.pointee)
+        if is_class_type(plain) or is_enum_type(plain) or function_type(plain) or array_type(plain):
+            return True
+    return False
+
+
 def bind_member_templates(parser, definition):
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     previous_cursor = parser.cursor
@@ -129,6 +159,7 @@ def bind_member_templates(parser, definition):
                 from pcc.frontends.cpp.retained_member_templates import retain_tokens
                 retain_tokens(parser, definition, symbol, parameters, tokens)
                 continue
+            keep_tokens(definition, symbol, tokens)
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', symbol.coord),))
             bind_member_template_body(parser, symbol, result, scope, parameters)
             if parser._peek().kind != 'EOF':

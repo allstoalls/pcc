@@ -1,53 +1,396 @@
-// C++17 [optional.object]. Only arithmetic objects with trivial lifetime.
-// Checked access requires exception transport, so value() is unavailable.
-#ifndef _PCC_CXX_OPTIONAL
-#define _PCC_CXX_OPTIONAL
+#ifndef __PCC_CPP_OPTIONAL
+#define __PCC_CPP_OPTIONAL
+
+// N4659 [optional]. The storage of an object that is not a scalar is a buffer,
+// in which the object is constructed and destroyed, so the operations are not
+// constexpr. std::hash of an optional and its deduction guide are not provided.
+
+#include <exception>
+#include <initializer_list>
+#include <new>
 #include <type_traits>
+#include <utility>
 
 namespace std {
-class bad_optional_access;
-struct nullopt_t;
 
-template<class T>
-class optional {
-    static_assert(is_integral<T>::value || is_floating_point<T>::value,
-                  "optional requires an arithmetic value type");
-    static_assert(!is_same<T, const T>::value, "const optional elements are not supported");
-    T __stored;
+class bad_optional_access : public exception {
+public:
+    bad_optional_access() noexcept {}
+    const char *what() const noexcept override { return "bad_optional_access"; }
+};
+
+struct nullopt_t {
+    enum class __pcc_tag { __value };
+    explicit constexpr nullopt_t(__pcc_tag) noexcept {}
+};
+inline constexpr nullopt_t nullopt{nullopt_t::__pcc_tag::__value};
+
+[[noreturn]] inline void __pcc_throw_bad_optional_access() {
+#ifdef __cpp_exceptions
+    throw bad_optional_access();
+#else
+    __builtin_trap();
+#endif
+}
+
+// The storage and whether it holds an object. _Kind is -1 when the object
+// cannot be moved, 0 when it cannot be copied, 1 when a copy calls its functions,
+// 2 when it copies the bytes, and 3 for a scalar. `_Tp` has no const.
+template <class _Tp, int _Kind> struct __pcc_optional_storage {
+    alignas(_Tp) unsigned char __bytes[sizeof(_Tp)];
     bool __engaged;
 
-public:
-    using value_type = T;
-
-    optional() : __stored(0), __engaged(false) {}
-    optional(T __value) : __stored(__value), __engaged(true) {}
-
-    bool has_value() const { return __engaged; }
-    explicit operator bool() const { return __engaged; }
-    T &operator*() { return __stored; }
-    const T &operator*() const { return __stored; }
-    T *operator->() { return &__stored; }
-    const T *operator->() const { return &__stored; }
-    template<class U> T value_or(U __fallback) const {
-        static_assert(is_integral<U>::value || is_floating_point<U>::value,
-                      "optional fallback requires an arithmetic value");
-        if (__engaged) return __stored;
-        return static_cast<T>(__fallback);
+    __pcc_optional_storage() noexcept : __engaged(false) {}
+    __pcc_optional_storage(const __pcc_optional_storage &__other) : __engaged(false) {
+        if (__other.__engaged) {
+            ::new (__at()) _Tp(*static_cast<const _Tp *>(__other.__at()));
+            __engaged = true;
+        }
     }
-    void reset() { __engaged = false; }
-    T &emplace(T __next) {
-        __stored = __next;
-        __engaged = true;
-        return __stored;
+    __pcc_optional_storage(__pcc_optional_storage &&__other) noexcept(is_nothrow_move_constructible<_Tp>::value)
+        : __engaged(false) {
+        if (__other.__engaged) {
+            ::new (__at()) _Tp(static_cast<_Tp &&>(*static_cast<_Tp *>(__other.__at())));
+            __engaged = true;
+        }
     }
-    void swap(optional &__other) {
-        T __previous = __stored;
-        bool __present = __engaged;
-        __stored = __other.__stored;
-        __engaged = __other.__engaged;
-        __other.__stored = __previous;
-        __other.__engaged = __present;
+    __pcc_optional_storage &operator=(const __pcc_optional_storage &__other) {
+        if (!__other.__engaged) __reset();
+        else if (__engaged) *static_cast<_Tp *>(__at()) = *static_cast<const _Tp *>(__other.__at());
+        else {
+            ::new (__at()) _Tp(*static_cast<const _Tp *>(__other.__at()));
+            __engaged = true;
+        }
+        return *this;
+    }
+    __pcc_optional_storage &operator=(__pcc_optional_storage &&__other)
+        noexcept(is_nothrow_move_assignable<_Tp>::value && is_nothrow_move_constructible<_Tp>::value) {
+        if (!__other.__engaged) __reset();
+        else if (__engaged) *static_cast<_Tp *>(__at()) = static_cast<_Tp &&>(*static_cast<_Tp *>(__other.__at()));
+        else {
+            ::new (__at()) _Tp(static_cast<_Tp &&>(*static_cast<_Tp *>(__other.__at())));
+            __engaged = true;
+        }
+        return *this;
+    }
+    ~__pcc_optional_storage() { __reset(); }
+
+    void *__at() noexcept { return static_cast<void *>(__bytes); }
+    const void *__at() const noexcept { return static_cast<const void *>(__bytes); }
+    void __reset() noexcept {
+        if (__engaged) static_cast<_Tp *>(__at())->~_Tp();
+        __engaged = false;
     }
 };
+
+template <class _Tp> struct __pcc_optional_storage<_Tp, 0> : __pcc_optional_storage<_Tp, 1> {
+    __pcc_optional_storage() noexcept {}
+    __pcc_optional_storage(const __pcc_optional_storage &) = delete;
+    __pcc_optional_storage(__pcc_optional_storage &&__other) noexcept(is_nothrow_move_constructible<_Tp>::value)
+        : __pcc_optional_storage<_Tp, 1>(static_cast<__pcc_optional_storage<_Tp, 1> &&>(__other)) {}
+    __pcc_optional_storage &operator=(const __pcc_optional_storage &) = delete;
+    __pcc_optional_storage &operator=(__pcc_optional_storage &&__other)
+        noexcept(is_nothrow_move_assignable<_Tp>::value && is_nothrow_move_constructible<_Tp>::value) {
+        __pcc_optional_storage<_Tp, 1>::operator=(static_cast<__pcc_optional_storage<_Tp, 1> &&>(__other));
+        return *this;
+    }
+};
+
+template <class _Tp> struct __pcc_optional_storage<_Tp, -1> : __pcc_optional_storage<_Tp, 1> {
+    __pcc_optional_storage() noexcept {}
+    __pcc_optional_storage(const __pcc_optional_storage &) = delete;
+    __pcc_optional_storage &operator=(const __pcc_optional_storage &) = delete;
+};
+
+template <class _Tp> struct __pcc_optional_storage<_Tp, 2> {
+    alignas(_Tp) unsigned char __bytes[sizeof(_Tp)];
+    bool __engaged;
+
+    __pcc_optional_storage() noexcept : __engaged(false) {}
+    void *__at() noexcept { return static_cast<void *>(__bytes); }
+    const void *__at() const noexcept { return static_cast<const void *>(__bytes); }
+    void __reset() noexcept { __engaged = false; }
+};
+
+template <class _Tp> struct __pcc_optional_storage<_Tp, 3> {
+    _Tp __stored;
+    bool __engaged;
+
+    __pcc_optional_storage() noexcept : __stored(), __engaged(false) {}
+    void *__at() noexcept { return static_cast<void *>(&__stored); }
+    const void *__at() const noexcept { return static_cast<const void *>(&__stored); }
+    void __reset() noexcept { __engaged = false; }
+};
+
+// The storage of an object that has no copy assignment and, without _Move, no move assignment.
+template <class _Tp, int _Kind, bool _Move> struct __pcc_optional_unassigned : __pcc_optional_storage<_Tp, _Kind> {
+    __pcc_optional_unassigned() noexcept {}
+    __pcc_optional_unassigned(const __pcc_optional_unassigned &) = default;
+    __pcc_optional_unassigned(__pcc_optional_unassigned &&) = default;
+    __pcc_optional_unassigned &operator=(const __pcc_optional_unassigned &) = delete;
+    __pcc_optional_unassigned &operator=(__pcc_optional_unassigned &&) = default;
+};
+template <class _Tp, int _Kind>
+struct __pcc_optional_unassigned<_Tp, _Kind, false> : __pcc_optional_storage<_Tp, _Kind> {
+    __pcc_optional_unassigned() noexcept {}
+    __pcc_optional_unassigned(const __pcc_optional_unassigned &) = default;
+    __pcc_optional_unassigned(__pcc_optional_unassigned &&) = default;
+    __pcc_optional_unassigned &operator=(const __pcc_optional_unassigned &) = delete;
+};
+
+template <class _Tp> class optional;
+
+// [optional.ctor]/23, /28 and [optional.assign]/22: whether an optional<_Up> converts to a _Tp itself.
+template <class _Tp, class _Up> struct __pcc_takes_optional
+    : bool_constant<is_constructible<_Tp, optional<_Up> &>::value || is_constructible<_Tp, const optional<_Up> &>::value ||
+                    is_constructible<_Tp, optional<_Up> &&>::value || is_constructible<_Tp, const optional<_Up> &&>::value ||
+                    is_convertible<optional<_Up> &, _Tp>::value || is_convertible<const optional<_Up> &, _Tp>::value ||
+                    is_convertible<optional<_Up> &&, _Tp>::value || is_convertible<const optional<_Up> &&, _Tp>::value> {};
+template <class _Tp, class _Up> struct __pcc_assigns_optional
+    : bool_constant<__pcc_takes_optional<_Tp, _Up>::value ||
+                    is_assignable<_Tp &, optional<_Up> &>::value || is_assignable<_Tp &, const optional<_Up> &>::value ||
+                    is_assignable<_Tp &, optional<_Up> &&>::value || is_assignable<_Tp &, const optional<_Up> &&>::value> {};
+
+// Whether `_From` initializes the contained value, and not the optional.
+template <class _Tp, class _From, class _Plain = typename decay<_From>::type> struct __pcc_optional_value
+    : bool_constant<!is_same<_Plain, optional<_Tp>>::value && !is_same<_Plain, in_place_t>::value &&
+                    is_constructible<_Tp, _From>::value> {};
+
+template <class _Tp> class optional {
+    static_assert(is_object<_Tp>::value && !is_array<_Tp>::value,
+                  "the value of an optional is an object that is not an array");
+    static_assert(!is_same<typename remove_cv<_Tp>::type, nullopt_t>::value &&
+                  !is_same<typename remove_cv<_Tp>::type, in_place_t>::value, "an optional cannot contain its own tags");
+
+    using __value = typename remove_const<_Tp>::type;
+    static constexpr int __kind = is_scalar<__value>::value ? 3 : !is_move_constructible<__value>::value ? -1
+                                  : is_trivially_copyable<__value>::value ? 2 : is_copy_constructible<__value>::value ? 1 : 0;
+    typename conditional<(__kind < 0 || (__kind == 0 ? is_move_assignable<_Tp>::value : is_copy_assignable<_Tp>::value)),
+                         __pcc_optional_storage<__value, __kind>,
+                         __pcc_optional_unassigned<__value, __kind, is_move_assignable<_Tp>::value>>::type __storage;
+
+    template <class... _Args> _Tp &__construct(_Args &&...__args) {
+        _Tp *__made = ::new (__storage.__at()) _Tp(static_cast<_Args &&>(__args)...);
+        __storage.__engaged = true;
+        return *__made;
+    }
+
+public:
+    using value_type = _Tp;
+
+    optional() noexcept {}
+    optional(nullopt_t) noexcept {}
+
+    template <class... _Args, typename enable_if<is_constructible<_Tp, _Args...>::value, int>::type = 0>
+    explicit optional(in_place_t, _Args &&...__args) { __construct(static_cast<_Args &&>(__args)...); }
+    template <class _Up, class... _Args,
+              typename enable_if<is_constructible<_Tp, initializer_list<_Up> &, _Args...>::value, int>::type = 0>
+    explicit optional(in_place_t, initializer_list<_Up> __list, _Args &&...__args) {
+        __construct(__list, static_cast<_Args &&>(__args)...);
+    }
+
+    template <class _From = _Tp, typename enable_if<__pcc_optional_value<_Tp, _From>::value &&
+                                                    is_convertible<_From, _Tp>::value, int>::type = 0>
+    optional(_From &&__from) { __construct(static_cast<_From &&>(__from)); }
+    template <class _From = _Tp, typename enable_if<__pcc_optional_value<_Tp, _From>::value &&
+                                                    !is_convertible<_From, _Tp>::value, int>::type = 1>
+    explicit optional(_From &&__from) { __construct(static_cast<_From &&>(__from)); }
+
+    template <class _Up, typename enable_if<!is_same<_Up, _Tp>::value && is_constructible<_Tp, const _Up &>::value &&
+                                            !__pcc_takes_optional<_Tp, _Up>::value &&
+                                            is_convertible<const _Up &, _Tp>::value, int>::type = 0>
+    optional(const optional<_Up> &__other) { if (__other.has_value()) __construct(*__other); }
+    template <class _Up, typename enable_if<!is_same<_Up, _Tp>::value && is_constructible<_Tp, const _Up &>::value &&
+                                            !__pcc_takes_optional<_Tp, _Up>::value &&
+                                            !is_convertible<const _Up &, _Tp>::value, int>::type = 1>
+    explicit optional(const optional<_Up> &__other) { if (__other.has_value()) __construct(*__other); }
+    template <class _Up, typename enable_if<!is_same<_Up, _Tp>::value && is_constructible<_Tp, _Up>::value &&
+                                            !__pcc_takes_optional<_Tp, _Up>::value &&
+                                            is_convertible<_Up, _Tp>::value, int>::type = 0>
+    optional(optional<_Up> &&__other) { if (__other.has_value()) __construct(static_cast<_Up &&>(*__other)); }
+    template <class _Up, typename enable_if<!is_same<_Up, _Tp>::value && is_constructible<_Tp, _Up>::value &&
+                                            !__pcc_takes_optional<_Tp, _Up>::value &&
+                                            !is_convertible<_Up, _Tp>::value, int>::type = 1>
+    explicit optional(optional<_Up> &&__other) { if (__other.has_value()) __construct(static_cast<_Up &&>(*__other)); }
+
+    // [optional.assign]
+    optional &operator=(nullopt_t) noexcept { __storage.__reset(); return *this; }
+    template <class _From = _Tp,
+              typename enable_if<__pcc_optional_value<_Tp, _From>::value && is_assignable<_Tp &, _From>::value &&
+                                 !(is_scalar<_Tp>::value && is_same<_Tp, typename decay<_From>::type>::value),
+                                 int>::type = 0>
+    optional &operator=(_From &&__from) {
+        if (__storage.__engaged) **this = static_cast<_From &&>(__from);
+        else __construct(static_cast<_From &&>(__from));
+        return *this;
+    }
+    template <class _Up, typename enable_if<!is_same<_Up, _Tp>::value && is_constructible<_Tp, const _Up &>::value &&
+                                            is_assignable<_Tp &, const _Up &>::value &&
+                                            !__pcc_assigns_optional<_Tp, _Up>::value, int>::type = 0>
+    optional &operator=(const optional<_Up> &__other) {
+        if (!__other.has_value()) __storage.__reset();
+        else if (__storage.__engaged) **this = *__other;
+        else __construct(*__other);
+        return *this;
+    }
+    template <class _Up, typename enable_if<!is_same<_Up, _Tp>::value && is_constructible<_Tp, _Up>::value &&
+                                            is_assignable<_Tp &, _Up>::value &&
+                                            !__pcc_assigns_optional<_Tp, _Up>::value, int>::type = 0>
+    optional &operator=(optional<_Up> &&__other) {
+        if (!__other.has_value()) __storage.__reset();
+        else if (__storage.__engaged) **this = static_cast<_Up &&>(*__other);
+        else __construct(static_cast<_Up &&>(*__other));
+        return *this;
+    }
+
+    template <class... _Args> _Tp &emplace(_Args &&...__args) {
+        __storage.__reset();
+        return __construct(static_cast<_Args &&>(__args)...);
+    }
+    template <class _Up, class... _Args,
+              typename enable_if<is_constructible<_Tp, initializer_list<_Up> &, _Args...>::value, int>::type = 0>
+    _Tp &emplace(initializer_list<_Up> __list, _Args &&...__args) {
+        __storage.__reset();
+        return __construct(__list, static_cast<_Args &&>(__args)...);
+    }
+
+    void swap(optional &__other) {
+        if (__storage.__engaged && __other.__storage.__engaged) {
+            using std::swap;
+            swap(**this, *__other);
+        } else if (__storage.__engaged) {
+            __other.__construct(static_cast<_Tp &&>(**this));
+            __storage.__reset();
+        } else if (__other.__storage.__engaged) {
+            __construct(static_cast<_Tp &&>(*__other));
+            __other.__storage.__reset();
+        }
+    }
+
+    // [optional.observe]
+    _Tp *operator->() { return static_cast<_Tp *>(__storage.__at()); }
+    const _Tp *operator->() const { return static_cast<const _Tp *>(__storage.__at()); }
+    _Tp &operator*() & { return *static_cast<_Tp *>(__storage.__at()); }
+    const _Tp &operator*() const & { return *static_cast<const _Tp *>(__storage.__at()); }
+    _Tp &&operator*() && { return static_cast<_Tp &&>(*static_cast<_Tp *>(__storage.__at())); }
+    const _Tp &&operator*() const && { return static_cast<const _Tp &&>(*static_cast<const _Tp *>(__storage.__at())); }
+    explicit operator bool() const noexcept { return __storage.__engaged; }
+    bool has_value() const noexcept { return __storage.__engaged; }
+    _Tp &value() & {
+        if (!__storage.__engaged) __pcc_throw_bad_optional_access();
+        return *static_cast<_Tp *>(__storage.__at());
+    }
+    const _Tp &value() const & {
+        if (!__storage.__engaged) __pcc_throw_bad_optional_access();
+        return *static_cast<const _Tp *>(__storage.__at());
+    }
+    _Tp &&value() && {
+        if (!__storage.__engaged) __pcc_throw_bad_optional_access();
+        return static_cast<_Tp &&>(*static_cast<_Tp *>(__storage.__at()));
+    }
+    const _Tp &&value() const && {
+        if (!__storage.__engaged) __pcc_throw_bad_optional_access();
+        return static_cast<const _Tp &&>(*static_cast<const _Tp *>(__storage.__at()));
+    }
+    template <class _Up> _Tp value_or(_Up &&__other) const & {
+        static_assert(is_copy_constructible<_Tp>::value && is_convertible<_Up, _Tp>::value,
+                      "value_or copies the value or converts its argument");
+        if (__storage.__engaged) return *static_cast<const _Tp *>(__storage.__at());
+        return static_cast<_Tp>(static_cast<_Up &&>(__other));
+    }
+    template <class _Up> _Tp value_or(_Up &&__other) && {
+        static_assert(is_move_constructible<_Tp>::value && is_convertible<_Up, _Tp>::value,
+                      "value_or moves the value or converts its argument");
+        if (__storage.__engaged) return static_cast<_Tp &&>(*static_cast<_Tp *>(__storage.__at()));
+        return static_cast<_Tp>(static_cast<_Up &&>(__other));
+    }
+    void reset() noexcept { __storage.__reset(); }
+};
+
+// [optional.relops]
+template <class _Tp, class _Up> bool operator==(const optional<_Tp> &__x, const optional<_Up> &__y) {
+    return __x.has_value() != __y.has_value() ? false : !__x.has_value() || *__x == *__y;
 }
+template <class _Tp, class _Up> bool operator!=(const optional<_Tp> &__x, const optional<_Up> &__y) {
+    return __x.has_value() != __y.has_value() ? true : __x.has_value() && *__x != *__y;
+}
+template <class _Tp, class _Up> bool operator<(const optional<_Tp> &__x, const optional<_Up> &__y) {
+    return __y.has_value() && (!__x.has_value() || *__x < *__y);
+}
+template <class _Tp, class _Up> bool operator>(const optional<_Tp> &__x, const optional<_Up> &__y) {
+    return __x.has_value() && (!__y.has_value() || *__x > *__y);
+}
+template <class _Tp, class _Up> bool operator<=(const optional<_Tp> &__x, const optional<_Up> &__y) {
+    return !__x.has_value() || (__y.has_value() && *__x <= *__y);
+}
+template <class _Tp, class _Up> bool operator>=(const optional<_Tp> &__x, const optional<_Up> &__y) {
+    return !__y.has_value() || (__x.has_value() && *__x >= *__y);
+}
+
+// [optional.nullops]
+template <class _Tp> bool operator==(const optional<_Tp> &__x, nullopt_t) noexcept { return !__x.has_value(); }
+template <class _Tp> bool operator==(nullopt_t, const optional<_Tp> &__x) noexcept { return !__x.has_value(); }
+template <class _Tp> bool operator!=(const optional<_Tp> &__x, nullopt_t) noexcept { return __x.has_value(); }
+template <class _Tp> bool operator!=(nullopt_t, const optional<_Tp> &__x) noexcept { return __x.has_value(); }
+template <class _Tp> bool operator<(const optional<_Tp> &, nullopt_t) noexcept { return false; }
+template <class _Tp> bool operator<(nullopt_t, const optional<_Tp> &__x) noexcept { return __x.has_value(); }
+template <class _Tp> bool operator<=(const optional<_Tp> &__x, nullopt_t) noexcept { return !__x.has_value(); }
+template <class _Tp> bool operator<=(nullopt_t, const optional<_Tp> &) noexcept { return true; }
+template <class _Tp> bool operator>(const optional<_Tp> &__x, nullopt_t) noexcept { return __x.has_value(); }
+template <class _Tp> bool operator>(nullopt_t, const optional<_Tp> &) noexcept { return false; }
+template <class _Tp> bool operator>=(const optional<_Tp> &, nullopt_t) noexcept { return true; }
+template <class _Tp> bool operator>=(nullopt_t, const optional<_Tp> &__x) noexcept { return !__x.has_value(); }
+
+// [optional.comp_with_t]
+template <class _Tp, class _Up> bool operator==(const optional<_Tp> &__x, const _Up &__v) {
+    return __x.has_value() && *__x == __v;
+}
+template <class _Tp, class _Up> bool operator==(const _Up &__v, const optional<_Tp> &__x) {
+    return __x.has_value() && __v == *__x;
+}
+template <class _Tp, class _Up> bool operator!=(const optional<_Tp> &__x, const _Up &__v) {
+    return !__x.has_value() || *__x != __v;
+}
+template <class _Tp, class _Up> bool operator!=(const _Up &__v, const optional<_Tp> &__x) {
+    return !__x.has_value() || __v != *__x;
+}
+template <class _Tp, class _Up> bool operator<(const optional<_Tp> &__x, const _Up &__v) {
+    return !__x.has_value() || *__x < __v;
+}
+template <class _Tp, class _Up> bool operator<(const _Up &__v, const optional<_Tp> &__x) {
+    return __x.has_value() && __v < *__x;
+}
+template <class _Tp, class _Up> bool operator<=(const optional<_Tp> &__x, const _Up &__v) {
+    return !__x.has_value() || *__x <= __v;
+}
+template <class _Tp, class _Up> bool operator<=(const _Up &__v, const optional<_Tp> &__x) {
+    return __x.has_value() && __v <= *__x;
+}
+template <class _Tp, class _Up> bool operator>(const optional<_Tp> &__x, const _Up &__v) {
+    return __x.has_value() && *__x > __v;
+}
+template <class _Tp, class _Up> bool operator>(const _Up &__v, const optional<_Tp> &__x) {
+    return !__x.has_value() || __v > *__x;
+}
+template <class _Tp, class _Up> bool operator>=(const optional<_Tp> &__x, const _Up &__v) {
+    return __x.has_value() && *__x >= __v;
+}
+template <class _Tp, class _Up> bool operator>=(const _Up &__v, const optional<_Tp> &__x) {
+    return !__x.has_value() || __v >= *__x;
+}
+
+// [optional.specalg]
+template <class _Tp> void swap(optional<_Tp> &__x, optional<_Tp> &__y) { __x.swap(__y); }
+template <class _Tp> optional<typename decay<_Tp>::type> make_optional(_Tp &&__v) {
+    return optional<typename decay<_Tp>::type>(static_cast<_Tp &&>(__v));
+}
+template <class _Tp, class... _Args> optional<_Tp> make_optional(_Args &&...__args) {
+    return optional<_Tp>(in_place, static_cast<_Args &&>(__args)...);
+}
+template <class _Tp, class _Up, class... _Args>
+optional<_Tp> make_optional(initializer_list<_Up> __list, _Args &&...__args) {
+    return optional<_Tp>(in_place, __list, static_cast<_Args &&>(__args)...);
+}
+} // namespace std
+
 #endif

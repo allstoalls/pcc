@@ -140,7 +140,7 @@ def preprocess(key, source, base, extra_includes=()):
 
 
 @pytest.mark.parametrize('header,missing', [
-    ('hll.hpp', 'iostream'), ('theta_sketch.hpp', 'iterator'), ('kll_sketch.hpp', 'iostream'), ('cpc_sketch.hpp', 'iostream'),
+    ('hll.hpp', 'iostream'), ('theta_sketch.hpp', 'iostream'), ('kll_sketch.hpp', 'iostream'), ('cpc_sketch.hpp', 'iostream'),
 ])
 def test_cpp_headers_stop_at_the_missing_standard_library(header, missing):
     load_project('cpp')

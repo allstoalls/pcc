@@ -182,19 +182,12 @@ INVALID = (
 )
 GAPS = (
     ('struct B{int x;};struct D:B{};int f(B b){return b.x;}int run(){D d;d.x=4;return f(d);}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{E(){}};int f(E){return 1;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{~E(){}};int f(E){return 1;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{E(int){}};int f(E){return 1;}int run(){return f(E{1});}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{virtual int g(){return 1;}};int f(E e){return e.g();}int run(){E e;return f(e);}', 'cpp.unsupported.class-value-abi'),
+    ('struct E{~E(){}};int f(E){return 1;}int run(){return f(E{});}', 'cpp.unsupported.class-initialization'),
     ('union E{};int f(E){return 1;}int run(){E e;return f(e);}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);struct E{};int f(E){return 5;}int run(){return f(E{});}', 'cpp.unsupported.class-value-abi'),
     ('struct E;int f(E);int run(){return 1;}', 'cpp.unsupported.class-value-abi'),
     ('struct E{};int f(E,...){return 3;}int run(){return f(E{},1);}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};struct H{int f(E,int a){return a;}};int run(){H h;return h.f(E{},3);}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};struct H{static int f(E,int a){return a;}};int run(){return H::f(E{},3);}', 'cpp.unsupported.class-value-abi'),
-    ('struct E{};int f(int a,E=E{}){return a;}int run(){return f(3);}', 'cpp.unsupported.class-values'),
     ('struct B{};struct D:B{int v;};D mk(){D d;d.v=1;return d;}int f(const B&,int a){return a;}int run(){return f(mk(),3);}', 'cpp.unsupported.class-value-abi'),
-    ('struct B{};struct D:B{};int run(){const B&b=D{};return 3;}', 'cpp.unsupported.reference-temporaries'),
     ('struct E{};int f(E e,int a){return a;}int run(){E e;return f(e,3)+f(static_cast<E>(e),4);}', 'cpp.unsupported.class-initialization'),
     ('struct E{};int f(E,int a){return a;}int run(){E e;int k=0;int r=f((k++,e),3);return r*10+k;}', 'cpp.unsupported.class-operators'),
 )

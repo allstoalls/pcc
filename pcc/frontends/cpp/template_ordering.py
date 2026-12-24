@@ -172,13 +172,13 @@ def compare_template_order(first, second, argument_count, reversed_parameters=(F
         return None
     for item in (first, second):
         if (getattr(item, 'method_static', False) or getattr(item, 'variadic', False)
-                or getattr(item, 'method_ref_qualifier', None)
                 or getattr(item, 'method_volatile', False)
                 or not item.template_parameters
                 or argument_count > len(item.parameters)
                 or any(reversed_parameters) and (owner is not None or item.pack_elements)):
             return None
-    if getattr(first, 'method_const', False) != getattr(second, 'method_const', False):
+    if (getattr(first, 'method_const', False) != getattr(second, 'method_const', False)
+            or first.method_ref_qualifier != second.method_ref_qualifier):
         return None
     shapes = []
     for item, backwards in zip((first, second), reversed_parameters):

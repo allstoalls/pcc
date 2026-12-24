@@ -8,8 +8,8 @@ external compiler, assembler or linker runs. The Linux x86-64 lane stays in
 tests.cpp.owned_execution.
 
 The reference helper compiles the same unchanged units with a development
-`clang++ -std=c++17` (PCC_CPP_REFERENCE, else PATH) and an equivalent observer
-main. It is a labeled reference experiment, never PCC ownership evidence.
+`clang++ -std=c++17`, or the standard that a test names (PCC_CPP_REFERENCE, else
+PATH), and an equivalent observer main. It is a labeled reference experiment, never PCC ownership evidence.
 """
 import functools
 import os
@@ -74,6 +74,20 @@ def allocation_support(ir):
     return [unit[1] for unit in units]
 
 
+# For a program that prints: `recorded()` is one number for all the text that it printed.
+RECORDER = '''#undef snprintf
+extern "C" int snprintf(char *, unsigned long, const char *, ...);
+static char recorded_text[8192];
+static int recorded_size;
+static int recorded() {
+    unsigned total = 0;
+    for (int i = 0; i < recorded_size; i++) total = total * 31 + recorded_text[i];
+    return total & 0x7fffffff;
+}
+#define printf(...) (recorded_size += snprintf(recorded_text + recorded_size, sizeof recorded_text - recorded_size, __VA_ARGS__))
+'''
+
+
 def run_owned_cpp(units, tmp_path, monkeypatch):
     """Compile every unit, run the observer, return cpp_test_entry()'s int."""
     from pcc.backend import macho_exec, macho_obj
@@ -113,7 +127,7 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
     return value
 
 
-def run_reference_cpp(units, tmp_path):
+def run_reference_cpp(units, tmp_path, standard='c++17'):
     """The same unchanged units built by the reference compiler."""
     directory = tmp_path / 'reference'
     directory.mkdir()
@@ -121,7 +135,7 @@ def run_reference_cpp(units, tmp_path):
     for name, text in (*units, ('observer_main.cpp', REFERENCE_MAIN)):
         (directory / name).write_text(text)
         paths.append(str(directory / name))
-    command = [REFERENCE, '-std=c++17', '-w', '-o', str(directory / 'reference'), *paths]
+    command = [REFERENCE, '-std=' + standard, '-w', '-o', str(directory / 'reference'), *paths]
     if sys.platform == 'linux':
         # Clang with libstdc++ needs the sized delete declarations and
         # libatomic for std::atomic<T>::is_lock_free().
@@ -133,14 +147,14 @@ def run_reference_cpp(units, tmp_path):
     return int.from_bytes(run.stdout, 'little', signed=True)
 
 
-def reference_rejects(units, tmp_path):
+def reference_rejects(units, tmp_path, standard='c++17'):
     """Whether the reference compiler rejects the units (compile-only)."""
     directory = tmp_path / 'reference-reject'
     directory.mkdir()
     for name, text in units:
         (directory / name).write_text(text)
-    # ISO C++17 rules: extensions such as string-literal to char* are errors.
-    run = subprocess.run([REFERENCE, '-std=c++17', '-pedantic-errors', '-fsyntax-only',
+    # ISO rules: extensions such as string-literal to char* are errors.
+    run = subprocess.run([REFERENCE, '-std=' + standard, '-pedantic-errors', '-fsyntax-only',
                           *[str(directory / name) for name, _ in units]],
                          capture_output=True, timeout=120)
     return run.returncode != 0, run.stderr.decode('utf-8', 'replace')

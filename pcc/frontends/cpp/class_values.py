@@ -121,7 +121,9 @@ def through_temporary(parser, expression, coord, use):
         return use(lvalue(parser, expression, coord))
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     declaration = parser._decl(name, expression.dtype, coord, expression.node)
-    held = Expression(c_ast.ID(name, coord), expression.dtype, True, discarded_known=True)
+    dtype = ConstType(expression.dtype) if expression.constant_object else expression.dtype
+    held = Expression(c_ast.ID(name, coord), dtype, True, discarded_known=True)
+    held.rvalue_object = True
     result = use(held)
     from pcc.frontends.cpp.empty_values import empty_value
     if getattr(expression, "list_value", None) is not None and empty_value(expression.dtype):
@@ -168,7 +170,7 @@ def temporary(parser, dtype, coord):
     if parser._peek().value == "{":
         from pcc.frontends.cpp.initializers import parse_initializer_list
         return listed(parser, owner, parse_initializer_list(parser), coord)
-    return _from_arguments(parser, owner, parse_call_arguments(parser, parse_constructor_argument), coord)
+    return from_arguments(parser, owner, parse_call_arguments(parser, parse_constructor_argument), coord)
 
 
 def _completed(dtype, coord):
@@ -188,18 +190,22 @@ def explicit_conversion(parser, dtype, expression, coord):
     require_complete(owner, coord)
     parser._require_value(expression, allow_class=True, object_address=is_class_type(expression.dtype))
     arguments = [parser._decay_array(expression)]
-    if available(parser, owner):
-        return _from_arguments(parser, owner, arguments, coord)
+    if available(parser, owner) or empty_value(owner) and owner.definition.constructors.overloads:
+        return from_arguments(parser, owner, arguments, coord)
     if empty_value(owner) and (unqualified(expression.dtype) is not owner or expression.lvalue
                                or expression.xvalue_object is not None):
+        if not is_class_type(expression.dtype):
+            raise CppDiagnostic("cpp.invalid-conversion", "no constructor of '" + owner.name + "' takes this value", coord)
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "a conversion to an empty class is not implemented", coord)
     return construct(parser, owner, arguments, coord)
 
 
-def _from_arguments(parser, owner, arguments, coord):
+def from_arguments(parser, owner, arguments, coord):
     """`owner(arguments)` of a class that is copied trivially."""
     from pcc.frontends.cpp.constructors import constructor_call
+    from pcc.frontends.cpp.conversion_functions import argument
+    arguments = argument(parser, owner, arguments, coord, direct=True)
     definition = owner.definition
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer, statements = None, []
@@ -230,8 +236,6 @@ def _from_arguments(parser, owner, arguments, coord):
 def listed(parser, owner, clauses, coord, *, copy_initialization=False):
     """The class prvalue that a braced list initializes ([dcl.init.list]/3)."""
     from pcc.frontends.cpp.braced_lists import initialized, list_element
-    from pcc.frontends.cpp.constructor_lists import list_arguments
-    from pcc.frontends.cpp.constructors import constructor_call
     if list_element(owner) is not None:
         return initialized(parser, clauses, owner, coord)
     if not available(parser, owner):
@@ -239,6 +243,13 @@ def listed(parser, owner, clauses, coord, *, copy_initialization=False):
         from pcc.frontends.cpp.empty_values import listed as empty_listed
         return empty_listed(parser, owner, clauses, coord,
                             copy_initialization=copy_initialization) or list_prvalue(parser, owner, clauses, coord, copy_initialization=copy_initialization)
+    return constructed_from_list(parser, owner, clauses, coord, copy_initialization=copy_initialization)
+
+
+def constructed_from_list(parser, owner, clauses, coord, *, copy_initialization=False):
+    """The value of a class that C copies as a structure, or that is empty."""
+    from pcc.frontends.cpp.constructor_lists import list_arguments
+    from pcc.frontends.cpp.constructors import constructor_call
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     initializer, statements = None, []
     from pcc.frontends.cpp.implicit_members import value_initializes
@@ -266,8 +277,10 @@ def converted_value(parser, expression, dtype, coord):
     """[over.match.copy]: the value that a converting constructor makes, or None."""
     from pcc.frontends.cpp.class_temporaries import converts
     from pcc.frontends.cpp.constructors import constructor_call
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    from pcc.frontends.cpp.empty_values import left_out
     owner = unqualified(dtype)
-    if (not available(parser, owner)
+    if (not available(parser, owner) and not (ordinary_class_result_context(parser) and left_out(parser, owner, coord))
             or not converts(expression.dtype, owner, expression.lvalue, parser.types, expression.null_pointer)):
         return None
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
@@ -308,6 +321,8 @@ def copy_initialize_local(parser, symbol, equals):
     expression = parser._expression()
     if start.value == "(":
         parser._expect(")")
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = converted(parser, expression, unqualified(symbol.dtype), start.coord, direct=equals is None)
     from pcc.frontends.cpp.class_result_guards import pending_node
     if pending_node(expression.node):
         from pcc.frontends.cpp.class_result_lifetimes import initialize_local
@@ -364,15 +379,36 @@ def _assigned_as_memory(owner):
 
 
 def assign_list(parser, lhs, coord):
-    """`lhs = {...}` ([expr.ass]/9.2), where the list initializes an aggregate."""
+    """`lhs = {...}` ([expr.ass]/9.2): the list initializes an aggregate or is the argument of an `operator=`."""
+    from pcc.frontends.cpp.braced_lists import initialized, parse_argument
+    from pcc.frontends.cpp.references import ordinary_class_result_context
     owner = unqualified(lhs.dtype)
+    ordinary = ordinary_class_result_context(parser)
+    if array_type(owner):
+        raise CppDiagnostic("cpp.array-not-assignable", "builtin array assignment is not permitted", coord)
     if not is_class_type(owner):
-        raise CppDiagnostic("cpp.unsupported.list-assignment",
-                            "assignment from a braced list is implemented for aggregate classes only", coord)
+        if not ordinary or not lhs.lvalue:
+            raise CppDiagnostic("cpp.unsupported.list-assignment",
+                                "assignment from a braced list to this type is not implemented", coord)
+        # [expr.ass]/9.1: `x = {v}` is `x = T{v}`.
+        value = initialized(parser, parse_argument(parser).dtype.initializer, owner, coord)
+        return parser._assignment_expression(lhs, value, coord)
     complete_layout = getattr(owner, "complete_layout", None)
     if complete_layout is not None and not owner.complete:
         complete_layout(coord)
     if not available(parser, owner) or not owner.definition.aggregate or not assigned_trivially(owner):
+        from pcc.frontends.cpp.implicit_members import assignment_candidates
+        from pcc.frontends.cpp.member_template_calls import call, has_templates
+        from pcc.frontends.cpp.members import call_member
+        from pcc.frontends.cpp.operators import assigned_in_order
+        group = assignment_candidates(parser, owner) if ordinary else None
+        if group is None and ordinary and assigned_trivially(owner):
+            listed_value = initialized(parser, parse_argument(parser).dtype.initializer, owner, coord)
+            return assign(parser, lhs, listed_value, coord)
+        if group is not None and lhs.lvalue:
+            use = call if has_templates(group) else call_member
+            return assigned_in_order(parser, lhs, parse_argument(parser), coord, lambda held: use(
+                parser, group, parser._unary_expression("&", lhs, coord), [held], coord))
         raise CppDiagnostic("cpp.unsupported.list-assignment",
                             "assignment from a braced list to this class is not implemented", coord)
     return assign(parser, lhs, temporary(parser, owner, coord), coord)
@@ -462,6 +498,8 @@ def _assigned_scalar(parser, lhs, rhs, coord):
     parameter, = select_member_overload(parser, group, parser._unary_expression("&", lhs, coord), [rhs],
                                         coord).parameters
     parameter = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
+    if is_class_type(parameter):
+        return None  # The caller converts the value.
     result = converted(parser, rhs, parameter, coord)
     return None if result is rhs else result
 
@@ -567,11 +605,30 @@ def _template_assignment(parser, lhs, rhs, coord):
     return assigned_in_order(parser, lhs, rhs, coord, into_temporary)
 
 
+def _by_value_assignment(parser, lhs, rhs, coord):
+    """`lhs = rhs` where an `operator=` takes a class by value that a constructor copies."""
+    from pcc.frontends.cpp.class_parameters import indirect
+    from pcc.frontends.cpp.implicit_members import assignment_candidates
+    from pcc.frontends.cpp.members import call_member
+    from pcc.frontends.cpp.operators import assigned_in_order
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    owner = unqualified(lhs.dtype)
+    if (not is_class_type(owner) or owner.definition is None or not owner.complete or not lhs.lvalue
+            or not ordinary_class_result_context(parser)):
+        return None
+    group = assignment_candidates(parser, owner)
+    if group is None or not any(method.parameters and indirect(parser, method.parameters[0], coord)
+                                for method in group.overloads if not method.template_parameters):
+        return None
+    return assigned_in_order(parser, lhs, rhs, coord, lambda held: call_member(
+        parser, group, parser._unary_expression("&", lhs, coord), [held], coord))
+
+
 def assign(parser, lhs, rhs, coord):
     """Ordinary user-defined or implicit trivial copy assignment."""
     from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.parser import Expression
-    selected = _template_assignment(parser, lhs, rhs, coord)
+    selected = _template_assignment(parser, lhs, rhs, coord) or _by_value_assignment(parser, lhs, rhs, coord)
     if selected is not None:
         return selected
     if pending_node(rhs.node):
@@ -590,6 +647,11 @@ def assign(parser, lhs, rhs, coord):
         value = _memory_operand(parser, rhs, unqualified(lhs.dtype), coord)
     if value is None and is_class_type(lhs.dtype):
         from pcc.frontends.cpp.class_temporaries import converts
+        from pcc.frontends.cpp.conversion_functions import converted
+        value = converted(parser, rhs, unqualified(lhs.dtype), coord)
+        if value is not rhs:
+            return assign(parser, lhs, value, coord)
+        value = None
         if converts(rhs.dtype, lhs.dtype, rhs.lvalue, parser.types, rhs.null_pointer):
             return _assign_prvalue(parser, lhs, rhs, coord)
     if value is None or not assigned_trivially(lhs.dtype):

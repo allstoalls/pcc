@@ -97,7 +97,7 @@ def test_reference_result(name, tmp_path):
 
 ERRORS = {
     "no-constructor": ("struct S { int v; }; S f() { return static_cast<S>(1); }", "cpp.unsupported.class-initialization"),
-    "empty-class": ("struct S {}; S f() { return static_cast<S>(1); }", "cpp.unsupported.class-initialization"),
+    "empty-class": ("struct S {}; S f() { return static_cast<S>(1); }", "cpp.invalid-conversion"),
     "missing-operator": ("namespace a { struct S {}; } using a::operator+;", "cpp.undeclared"),
 }
 # The base would share its address with the subobject of the same type that starts the first member.

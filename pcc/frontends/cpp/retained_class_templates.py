@@ -93,6 +93,17 @@ def _operator_ahead(tokens, index, owner):
     return False
 
 
+def _ref_qualified_ahead(tokens, index):
+    """Whether the member function at `index` has a ref-qualifier."""
+    clause = _parameters_ahead(tokens, index)
+    if clause is None:
+        return False
+    after = clause[1] + 1
+    while tokens[after].value in ("const", "volatile"):
+        after += 1
+    return tokens[after].value in ("&", "&&")
+
+
 def _class_result_ahead(parser, tokens, index):
     """Whether the member at `index` is defined here and returns a class that is not trivially copied."""
     from pcc.frontends.cpp.class_values import trivially_copied
@@ -254,17 +265,20 @@ def belongs(parser, pattern, partial):
     if any(tokens[at + 1].value == "<" and tokens[at].kind == "ID" and tokens[at - 1].value not in (":", "::")
            and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
         return True
-    if any(tokens[at].value == "friend" or _handles_exceptions(tokens, at) for at in range(index, end - 1)):
+    from pcc.frontends.cpp.condition_declarations import ahead as condition_declaration_ahead
+    if any(tokens[at].value == "friend" or _handles_exceptions(tokens, at) or condition_declaration_ahead(tokens, at)
+           for at in range(index, end - 1)):
         return True
     for start in _member_starts(tokens, index):
         value, following = tokens[start].value, tokens[start + 1].value
-        if value in ("typedef", "template", "explicit", "static_assert") or value == "constexpr" and following != "static":
+        if (value in ("typedef", "template", "explicit", "static_assert", "[", "alignas")
+                or value == "constexpr" and following != "static"):
             return True
         if "constexpr" in (value, following) and _function_ahead(tokens, start):
             return True
         if value == "using" and _alias_needs_binding(tokens, start, partial):
             return True
-        if _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
+        if _ref_qualified_ahead(tokens, start) or _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
         if _class_result_ahead(parser, tokens, start):
             return True
@@ -549,6 +563,38 @@ def _member_class(parser, symbol):
     return False
 
 
+def binds_tokens(pattern, arguments):
+    """Whether the tokens of the definition form this specialization, not typed members.
+
+    A typed member has no rule for each type that an argument can be: a class
+    or an array as a value, a reference, a function type or an enumeration.
+    """
+    if pattern.retained_body is not None:
+        return True
+    if pattern.member_tokens is None:
+        return False
+    signatures = [dtype for record in pattern.methods
+                  for dtype in (record.symbol.dtype, *[dtype for _, dtype in record.parameters])]
+    return (any([_beyond_typed_member(dtype, arguments, True) for dtype in signatures])
+            or any([_beyond_typed_member(member[1], arguments, False) for member in pattern.members]))
+
+
+def _beyond_typed_member(dtype, arguments, signature):
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.templates import TypeParameter
+    from pcc.frontends.cpp.types import ReferenceType, array_type, contains_function, pointer_type, unqualified
+    plain, value = unqualified(dtype), True
+    while array_type(plain) or pointer_type(plain) or isinstance(plain, ReferenceType):
+        value = value and array_type(plain)
+        plain = unqualified(plain.element if array_type(plain) else plain.referent
+                            if isinstance(plain, ReferenceType) else plain.pointee)
+    if not isinstance(plain, TypeParameter):
+        return signature and value and is_class_type(plain)
+    argument = unqualified(arguments[plain.index])
+    return (value and is_class_type(argument) or array_type(argument) or isinstance(argument, ReferenceType)
+            or contains_function(argument) or signature and is_enum_type(argument))
+
+
 def instantiate(parser, dtype, pattern, arguments, coord):
     """Complete the specialization `dtype` from the tokens of its definition."""
     from pcc.frontends.cpp.classes import _parse_class_definition, project_class_declarations
@@ -563,7 +609,8 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     dtype.declaration_symbol = injected
     dtype.instantiation = Instantiation(dtype, pattern, parameters)
     parser.retained_class_records = True
-    tokens = bind_pack(parser, parameters, pattern, arguments, pattern.retained_body, pattern.definition_serial, "class")
+    body = pattern.member_tokens if pattern.retained_body is None else pattern.retained_body
+    tokens = bind_pack(parser, parameters, pattern, arguments, body, pattern.definition_serial, "class")
     saved = enter(parser, tokens, scope, parameters, pattern.definition_serial)
     try:
         declaration = _parse_class_definition(

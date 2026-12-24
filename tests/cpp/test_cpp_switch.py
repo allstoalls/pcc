@@ -81,8 +81,6 @@ INVALID = (
 
 DEFERRED = (
     ('template<class T>int f(T n){switch(n){case 1:return 1;}return 0;}', 'cpp.unsupported.switch-templates'),
-    ('int f(){switch(int n=1){case 1:return n;}return 0;}', 'cpp.unsupported.switch-condition-declaration'),
-    ('int f(){int n=0;switch(n=1;n){case 1:return n;}return 0;}', 'cpp.unsupported.switch-init-statement'),
     ('struct R{};int f(){R r;switch(r){default:return 0;}}', 'cpp.unsupported.switch-class-conversion'),
     ('int f(){switch(1){{case 1:return 1;}}return 0;}', 'cpp.unsupported.nonlocal-case-label'),
     ('int f(){switch(1){if(false)case 1:return 1;}return 0;}', 'cpp.unsupported.nonlocal-case-label'),

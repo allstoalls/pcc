@@ -34,7 +34,10 @@ def class_expression(parser, owner, coord):
         raise CppDiagnostic("cpp.unsupported.class-initialization",
                             "this use of a class name is not a value", coord)
     parser._accept("template")  # [temp.names]/4: a template-id follows.
-    member = parser._identifier()
+    from pcc.frontends.cpp.operators import named_assignment, qualified_identifier
+    member = qualified_identifier(parser, None)
+    if member.value == "operator=":
+        return named_assignment(parser, owner, None, member.coord)
     require_complete(owner, member.coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
     group, declaring = find_member(owner, member.value)
@@ -208,6 +211,9 @@ def _select_member(owner, name, scope, coord):
 def _member_type(parser, owner):
     """The type that `[template] name [<arguments>]` at the cursor names in `owner`."""
     keyword = parser._accept('template')
+    if parser._peek().value == 'operator':
+        raise SubstitutionFailure('cpp.template-member-not-type', 'an operator function does not name a type',
+                                  parser._peek().coord)
     member = parser._identifier()
     symbol = _select_member(owner, member.value, parser.scope, member.coord)
     if symbol.kind == 'alias-template':

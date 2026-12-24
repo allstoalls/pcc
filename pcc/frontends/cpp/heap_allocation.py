@@ -26,7 +26,7 @@ from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.constants import not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import PointerType, array_type, function_type, unqualified, ReferenceType
+from pcc.frontends.cpp.types import ConstType, PointerType, array_type, function_type, unqualified, ReferenceType
 
 ALLOCATION_NAMES = {
     ('new', False): '_Znwm', ('new', True): '_Znam',
@@ -161,7 +161,7 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
     items.append(parser._decl(name, pointer_type, coord, _cast(parser, raw, pointer_type, coord)))
     pointer = c_ast.ID(name, coord)
     if count is None:
-        initialization = _initialize(parser, dtype, kind, arguments, pointer, coord)
+        initialization = initialize(parser, dtype, kind, arguments, pointer, coord)
         if arguments or is_class_type(dtype) and initialization:
             region = c_ast.UnwindRegion(_deallocate(parser, name, size_type, element_size, nothrow, coord), True, coord)
             initialization = [region, *initialization, c_ast.UnwindLeave(region, None, coord)]
@@ -173,11 +173,18 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
     return Expression(node, pointer_type, constant_fact=not_constant(pointer_type, 'C++17 new-expression', coord))
 
 
-def _initialize(parser, dtype, kind, arguments, pointer, coord):
+def initialize(parser, dtype, kind, arguments, pointer, coord):
+    """The statements that initialize the new object of type `dtype` at `pointer`."""
+    from pcc.frontends.cpp.empty_values import empty_value
     plain = unqualified(dtype)
+    if kind == 'default' and isinstance(dtype, ConstType) and not (
+            is_class_type(plain) and plain.definition.const_default_constructible):
+        raise CppDiagnostic('cpp.const-initializer', 'const objects require an initializer', coord)
     if is_class_type(plain):
         definition = plain.definition
         copied = len(arguments) == 1 and unqualified(arguments[0].dtype) is plain
+        if copied and empty_value(plain) and not arguments[0].lvalue and arguments[0].xvalue_object is None:
+            return [arguments[0].node]  # Such an object has no value to store.
         if copied:
             from pcc.frontends.cpp.class_result_guards import pending_node
             if pending_node(arguments[0].node):
@@ -194,8 +201,9 @@ def _initialize(parser, dtype, kind, arguments, pointer, coord):
                                      temporaries=True, prvalue=True)]
         if kind == 'direct':
             unsupported(coord, 'parenthesized aggregate initialization of a new object is not implemented')
-        from pcc.frontends.cpp.classes import trivial_special_members
-        if not trivial_special_members(plain):
+        # A class whose implicit default constructor does something declares it
+        # (implicit_members.py), so this one only has to become zero.
+        if definition.polymorphic:
             raise CppDiagnostic('cpp.unsupported.destructor-subobjects',
                                 'implicit non-trivial construction of a new object requires special-member synthesis',
                                 coord)

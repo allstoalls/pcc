@@ -141,6 +141,7 @@ def _same_signature(candidate, symbol):
     return (len(candidate.parameters) == len(symbol.parameters)
             and all(same_type(left, right) for left, right in zip(candidate.parameters, symbol.parameters))
             and bool(getattr(candidate, "method_const", False)) == bool(getattr(symbol, "method_const", False))
+            and candidate.method_ref_qualifier == symbol.method_ref_qualifier
             and candidate.variadic == symbol.variadic)
 
 

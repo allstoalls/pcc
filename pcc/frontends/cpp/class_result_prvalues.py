@@ -29,6 +29,11 @@ class ClassResultPrvalue(PendingClassResult):
                                 'result destination must be a writable pointer to the exact class', coord)
         if not self.dtype.definition.constructors.overloads and not (
                 len(self.arguments) == 1 and unqualified(self.arguments[0].dtype) is self.dtype):
+            if not self.arguments and not self.dtype.definition.polymorphic:
+                from pcc.frontends.c.ast import c_ast
+                from pcc.frontends.cpp.heap_allocation import initialize
+                stored = initialize(parser, self.dtype, 'value', [], destination.node, coord)
+                return c_ast.StmtExpr(c_ast.Compound([*stored, c_ast.Constant('int', '0', coord)], coord), coord)
             raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                                 'implicit/aggregate result initialization requires its own initialization owner', coord)
         from pcc.frontends.cpp.constructors import constructor_call
@@ -67,6 +72,8 @@ def parse_prvalue(parser, dtype, coord):
 def construct(parser, dtype, arguments, coord):
     """The value of `S(arguments)`."""
     require_context(parser, dtype, coord)
+    from pcc.frontends.cpp.conversion_functions import argument
+    arguments = argument(parser, dtype, arguments, coord, direct=True)
     if (len(arguments) == 1 and unqualified(arguments[0].dtype) is dtype and not arguments[0].lvalue
             and arguments[0].xvalue_object is None):
         return arguments[0]  # [dcl.init]/17.6.1: the prvalue itself.

@@ -125,6 +125,7 @@ def names_retained_variable(parser, index):
 
 def _body_needs_instantiation(parser, tokens, index, names):
     """Whether the body at `index` uses a form that only this lane binds."""
+    from pcc.frontends.cpp.condition_declarations import ahead as condition_declaration_ahead
     depth = 0
     while tokens[index].kind != "EOF":
         value, following = tokens[index].value, tokens[index + 1].value
@@ -132,8 +133,10 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if not depth:
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
-                      "auto", "try", "throw", "noexcept")
+                      "auto", "try", "throw", "noexcept", "<=>")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
+            return True
+        if condition_declaration_ahead(tokens, index):
             return True
         if (value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None
                 or value == "[" and introducer_ahead(tokens, index)):

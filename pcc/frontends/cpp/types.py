@@ -640,6 +640,8 @@ class ArithmeticTypes:
             return None
         if source == destination:
             return 0
+        if destination == "nullptr":
+            return 2 if null_pointer else None  # [conv.ptr]/1
         if isinstance(destination, MemberPointerType):
             return 2 if null_pointer or source == "nullptr" else None  # [conv.mem]/1
         if isinstance(source, MemberPointerType):
