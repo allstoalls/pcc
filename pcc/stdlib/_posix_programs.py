@@ -25,6 +25,8 @@ else:
 _fork_exec = extern(
     "pcc_posix_fork_exec",
     (c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_int64)
+_child_steps = extern("pcc_posix_child_steps", (c_int64, c_int64, c_int64), c_int64)
+_child_exec = extern("pcc_posix_child_exec", (c_int64, c_int64, c_int64, c_int64), c_int64)
 
 
 class _Strings:
@@ -47,33 +49,61 @@ class _Strings:
         self.address = 0
 
 
-def _start_program(paths, arguments, environment, steps=(), report=-1):
-    """Start a program in a new process and return its id or a negative errno.
+class _Program:
+    """A program to execute after a list of steps, ready before the fork.
 
     ``paths`` are the files to try and ``environment`` the "name=value"
-    strings, all of them bytes. The child takes ``steps`` first, tuples of the
-    words that freestanding_posix_process describes; a text or a path in one is
-    bytes. The child writes its failure to the descriptor ``report``.
+    strings, all of them bytes. ``steps`` are tuples of the words that
+    freestanding_posix_process describes; a text or a path in one is bytes.
+    A failure goes to the descriptor ``report``.
     """
-    held = []
-    vectors = [_Strings(paths), _Strings(arguments), _Strings(environment)]
-    records = malloc(len(steps) * 64 + 8)
-    if ptr_is_null(records):
-        raise MemoryError()
-    offset = 0
-    for step in steps:
-        for place in range(8):
-            word = step[place] if place < len(step) else 0
-            if isinstance(word, bytes):
-                held.append(word)
-                word = _k.bytes_address(word)
-            store_i64(records, offset, word)
-            offset += 8
-    result = _fork_exec(records, len(steps), vectors[0].address, vectors[1].address,
-                        vectors[2].address, report)
-    for vector in vectors:
-        vector.release()
-    free(records)
+    __slots__ = ("paths", "arguments", "environment", "count", "records", "held")
+
+    def __init__(self, paths, arguments, environment, steps):
+        self.paths = _Strings(paths)
+        self.arguments = _Strings(arguments)
+        self.environment = _Strings(environment)
+        self.count = len(steps)
+        self.held = []
+        self.records = malloc(len(steps) * 64 + 8)
+        if ptr_is_null(self.records):
+            raise MemoryError()
+        offset = 0
+        for step in steps:
+            for place in range(8):
+                word = step[place] if place < len(step) else 0
+                if isinstance(word, bytes):
+                    self.held.append(word)
+                    word = _k.bytes_address(word)
+                store_i64(self.records, offset, word)
+                offset += 8
+
+    def start(self, report):
+        """Fork; the child takes the steps and executes the program. The
+        process id, or a negative errno."""
+        return _fork_exec(self.records, self.count, self.paths.address, self.arguments.address,
+                          self.environment.address, report)
+
+    def take_steps(self, report):
+        """Take the steps in this process; whether all of them succeeded."""
+        return _child_steps(self.records, self.count, report) == 0
+
+    def execute(self, report):
+        """Execute the program in this process; it returns only on failure."""
+        _child_exec(self.paths.address, self.arguments.address, self.environment.address, report)
+
+    def release(self):
+        for vector in (self.paths, self.arguments, self.environment):
+            vector.release()
+        free(self.records)
+        self.records = 0
+
+
+def _start_program(paths, arguments, environment, steps=(), report=-1):
+    """Start a program in a new process and return its id or a negative errno."""
+    program = _Program(paths, arguments, environment, steps)
+    result = program.start(report)
+    program.release()
     return result
 
 

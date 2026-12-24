@@ -1169,8 +1169,6 @@ def _runtime_signatures_part_27():
     "py_sys_executable_str": (_PYOBJ, [], False),
     "py_sys_prefix_str": (_PYOBJ, [_I64], False),
     "py_os_getpid": (_PYOBJ, [], False),
-    "py_fcntl_flock": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_fcntl_getfl": (_I64, [_I64, _PYOBJ], False),
     "py_msvcrt_locking": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_os_kill": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_subprocess_check_output": (_PYOBJ, [_PYOBJ], False),

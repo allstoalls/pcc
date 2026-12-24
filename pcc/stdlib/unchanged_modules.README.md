@@ -20,11 +20,13 @@ so their `encodings.<name>` modules are not here.
 | `Lib/io.py` | 4736 | `1b75584d4efcc612dc0db2ae98619408276585a106f0544879edb5e25b55430a` |
 | `Lib/nturl2path.py` | 2818 | `2d367c4edde6bdbb85c32a20afaec5a49b3979e8c423896fb41144f04e362f1b` |
 | `Lib/optparse.py` | 60217 | `632248c623b68e40332762c27712154ec25cd34d3965a53e2d2f3286e89a10b3` |
+| `Lib/pty.py` | 5212 | `655814df6302412a3991305d05a301e0a2514d1363b7465a30898513a53bddfc` |
 | `Lib/quopri.py` | 7159 | `744ae69027b180e7155b8be70ea2bb264c2358f7ea4e3af986a215d4c743390f` |
 | `Lib/reprlib.py` | 8064 | `b04872e10d76252e44eae50cc785eb0fe478491afc4d7f0825a93f82b2eaba5f` |
 | `Lib/sched.py` | 6351 | `56588f00a68ef953014f41baf36e0dbb7ed7793f8aa883ebcb1a8bd3787c06a6` |
 | `Lib/secrets.py` | 1984 | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
 | `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
+| `Lib/tty.py` | 2035 | `1ab5e5e047130b310355e907a3306178299b9f2044fb526ac63bd116e9a16d2b` |
 | `Lib/weakref.py` | 17893 | `2526b21ff722b7ad6defd5df81bf32889e3f08c52cdc11cc24d6cdae9e5417b3` |
 | `Lib/encodings/__init__.py` | 5916 | `849a5e31effe6c647b6d526b92f2f063a67fac36e7750267f721f15e3693de08` |
 | `Lib/encodings/aliases.py` | 18396 | `b831396bf208ed70dd74498c582f2313d6a43f7e8e6cf01c163673a90ebdd310` |

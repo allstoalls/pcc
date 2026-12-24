@@ -252,16 +252,17 @@ def test_linux_programs_need_only_the_runtime(target, tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "linux_os.py"
-    source.write_text("import os, pwd, grp, resource\nprint(dir(os), pwd.getpwall(), grp.getgrall())\n")
+    source.write_text("import os, pwd, grp, resource, pty, _posixsubprocess\n"
+                      "print(dir(os), pwd.getpwall(), grp.getgrall())\n")
     output = tmp_path / "linux_os.ll"
     compile_python(str(source), str(output), emit_llvm_only=True, recursive_stdlib=True, backend="self",
                    ir_scaffold_mode="on", target_triple=target)
     modules = dict(part.split(" ----\n", 1) for part in output.read_text().split("; ---- module: ")[1:])
     names = ("os", "posix", "_posix_linux", "_posix_system", "_posix_system_linux", "_posix_programs",
              "_posix_programs_linux", "_os_programs", "_os_fwalk", "_users_linux", "_posixcall", "pwd", "grp",
-             "resource")
+             "resource", "fcntl", "termios", "_termios_linux", "tty", "pty", "_posixsubprocess")
     assert set(names) <= set(modules)
-    assert not {"_posix_darwin", "_posix_system_darwin", "_posix_programs_darwin", "_users_darwin", "nt", "re", "warnings", "subprocess"} & set(modules)
+    assert not {"_posix_darwin", "_posix_system_darwin", "_posix_programs_darwin", "_users_darwin", "_termios_darwin", "nt", "re", "warnings", "subprocess"} & set(modules)
     runtime = "".join(path.read_text(encoding="utf-8") for path in (_ROOT / "pcc/runtime/py").glob("*.py"))
     for name in names:
         for symbol in re.findall(r"^declare [^@\n]*@\"?([A-Za-z_][\w.]*)", modules[name], re.M):
