@@ -1,4 +1,5 @@
-"""dataclasses.replace() and the generated docstring of compiled dataclasses.
+"""dataclasses.replace() and the generated repr and docstring of compiled
+dataclasses.
 
 A compiled dataclass publishes two texts. ``__pcc_dataclass_fields__`` lists
 its fields, inherited ones too, as ``name:flags`` (pipeline_exports.py's
@@ -17,7 +18,7 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    cstr, is_tagged_int, load_i8, load_i32, load_ptr, null, ptr_add, ptr_is_null, strlen,
+    cstr, is_tagged_int, load_i8, load_i32, load_ptr, null, ptr_add, ptr_is_null, stack_alloc, strlen,
 )
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -33,6 +34,8 @@ py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_repr_enter = extern("py_repr_enter", (c_ptr, c_ptr), c_int64)
+py_repr_leave = extern("py_repr_leave", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -288,6 +291,44 @@ def _parameter(cls, spec, start: int, name_end: int, end: int):
         if ptr_is_null(value) == 0:
             py_decref(value)
         result = _joined(_joined(result, _text(cstr(" = "))), shown)
+    return result
+
+
+@c_abi_export("py_dataclass_repr")
+def py_dataclass_repr(obj, names):
+    """NEW ``C(a=1, b=2)`` of the fields that ``names`` lists with commas;
+    ``...`` for an object inside its own repr (reprlib.recursive_repr)."""
+    record = stack_alloc(16)
+    if py_repr_enter(record, obj) == 0:
+        return py_str_new(cstr("..."), 3)
+    result = null()
+    cls = py_obj_getattr(obj, cstr("__class__"))
+    if ptr_is_null(cls) == 0:
+        result = py_obj_getattr(cls, cstr("__qualname__"))
+        py_decref(cls)
+    result = _joined(result, _text(cstr("(")))
+    text = py_str_utf8(names)
+    start: int = 0
+    while load_i8(text, start) != 0 and ptr_is_null(result) == 0:
+        end: int = start
+        while load_i8(text, end) != 0 and load_i8(text, end) != 44:
+            end = end + 1
+        if start != 0:
+            result = _joined(result, _text(cstr(", ")))
+        name = py_str_new(ptr_add(text, start), end - start)
+        value = null()
+        if ptr_is_null(name) == 0:
+            value = py_obj_getattr(obj, py_str_utf8(name))
+        shown = null()
+        if ptr_is_null(value) == 0:
+            shown = py_obj_repr(value)
+            py_decref(value)
+        result = _joined(_joined(_joined(result, name), _text(cstr("="))), shown)
+        start = end
+        if load_i8(text, end) != 0:
+            start = end + 1
+    result = _joined(result, _text(cstr(")")))
+    py_repr_leave(record)
     return result
 
 

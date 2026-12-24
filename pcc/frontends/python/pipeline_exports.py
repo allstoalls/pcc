@@ -454,19 +454,26 @@ def abc_class_role(expr, origins, rebound_names) -> str:
 
 def class_declares_interface(stmt) -> bool:
     """Whether a class statement declares what other classes provide: it
-    names a metaclass, derives from ABC directly, or has an abstract method.
+    names a metaclass, derives from ABC or Protocol directly, or has an
+    abstract method.
 
     isinstance() can accept a value of an unrelated class for such a class
     (abc.ABCMeta.register, ``__subclasshook__``, ``__instancecheck__``), so a
     test against it says nothing about the value's fields or about what its
     methods return. Names decide: a false positive only loses that knowledge.
     """
-    from pcc.frontends.python.py_ast import Attr as _Attr, FuncDef as _FuncDef, Name as _Name
+    from pcc.frontends.python.py_ast import (
+        Attr as _Attr, FuncDef as _FuncDef, Name as _Name, Subscript as _Subscript,
+    )
 
     for key, _value in _py_ast_field_value(stmt, "keywords", ()):
         if key == "metaclass":
             return True
     marks = [(base, "ABC") for base in _py_ast_field_value(stmt, "bases", ())]
+    for base in _py_ast_field_value(stmt, "bases", ()):
+        if _closed_world_is_node(base, _Subscript):
+            base = _py_ast_field_value(base, "obj", None)
+        marks.append((base, "Protocol"))
     for member in _py_ast_field_value(stmt, "body", ()):
         if _closed_world_is_node(member, _FuncDef):
             for decorator in _py_ast_field_value(member, "decorators", ()):
@@ -1202,12 +1209,14 @@ def dataclass_marker(statement) -> str:
     return name if name in ("ClassVar", "InitVar", "KW_ONLY") else ""
 
 
-def dataclass_field_flags(default, field_bindings, kw_only=False) -> str:
+def dataclass_field_flags(default, field_bindings, kw_only=False, slotted=False) -> str:
     """The options of one dataclass field, one letter each.
 
     ``i`` init=False, ``r`` repr=False, ``c`` compare=False, ``h`` hash=False,
     ``H`` hash=True, ``k`` keyword only, ``d`` a default and ``f`` a
-    default_factory. A field without options has no letters. The callers add
+    default_factory, ``m`` metadata and ``o`` a doc. ``p`` says that the
+    class keeps the default under another name, because the class has a slot
+    of the field's name. A field without options has no letters. The callers add
     ``v`` for an InitVar and use ``x`` for a ClassVar; neither is a field.
     """
     from pcc.frontends.python.py_ast import Attr, BoolLit, Call, Name, NoneLit
@@ -1226,11 +1235,14 @@ def dataclass_field_flags(default, field_bindings, kw_only=False) -> str:
             if _closed_world_is_node(owner, Name):
                 called = _py_ast_field_value(owner, "ident", "") + "." + _py_ast_field_value(func, "name", "")
     if not called or called not in field_bindings:
-        return keyword + "d"
+        return keyword + ("dp" if slotted else "d")
     flags = ""
     for key, value in _py_ast_field_value(default, "kwargs", ()):
         if key == "default":
-            flags += "d"
+            flags += "dp" if slotted else "d"
+        elif key in ("metadata", "doc"):
+            if not _closed_world_is_node(value, NoneLit):
+                flags += "m" if key == "metadata" else "o"
         elif key == "default_factory":
             flags += "f"
         elif key in letters:

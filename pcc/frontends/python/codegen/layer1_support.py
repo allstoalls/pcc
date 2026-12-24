@@ -883,6 +883,20 @@ def _populate_static_native_exports_2(out):
              _export_arg("classes", ("dyn",))),
         ),
     }
+    out["pcc.frontends.python.dataclass_slots"] = {
+        "with_dataclass_slots": _function_export(
+            ("tuple", (("dyn",),)),
+            (("dyn",), ("dyn",), ("dyn",)),
+            (_export_arg("class_name", ("dyn",)), _export_arg("decorators", ("dyn",)),
+             _export_arg("body", ("dyn",))),
+        ),
+        "dataclass_slot_names": _function_export(
+            ("tuple", (("dyn",),)), (("dyn",),), (_export_arg("cd", ("dyn",)),),
+        ),
+        "without_slotted_fields": _function_export(
+            ("tuple", (("dyn",),)), (("dyn",),), (_export_arg("cd", ("dyn",)),),
+        ),
+    }
     out["pcc.frontends.python.typeddict_classes"] = {
         "lower_typeddict_classes": _function_export(
             ("dyn",), (("dyn",),), (_export_arg("module", ("dyn",)),),

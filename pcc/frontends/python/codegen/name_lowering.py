@@ -237,7 +237,7 @@ class NameLoweringMixin:
         return self._take_slot_call_root(output)
 
     def _emit_abc_value(self, qualified, expr):
-        """The runtime owns ABC, its metaclass and abstractmethod, not an abc
+        """The runtime owns ABC, its metaclass and abc's functions, not an abc
         provider.
 
         A class statement recognizes a method's abstractmethod itself.
@@ -246,8 +246,10 @@ class NameLoweringMixin:
             return self._emit_owned_namespace_runtime_value("py_abc_class", (), expr)
         if qualified == "abc.ABCMeta":
             return self._emit_owned_namespace_runtime_value("py_abc_metaclass", (), expr)
-        if qualified == "abc.abstractmethod":
-            return self._emit_owned_namespace_runtime_value("py_abc_abstractmethod", (), expr)
+        if qualified != "abc.abstractproperty":
+            return self._emit_owned_namespace_runtime_value(
+                "py_abc_member", (self._attr_name_ptr(qualified[4:]),), expr,
+            )
         from pcc.frontends.python.codegen.errors import L1CodegenError
 
         raise L1CodegenError(

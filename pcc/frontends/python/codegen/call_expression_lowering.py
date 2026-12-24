@@ -1562,6 +1562,8 @@ class CallExpressionLoweringMixin:
             # Two f-string parts, each a str or a str subclass: concatenate
             # by value into an exact str, as CPython's BUILD_STRING does.
             return self._emit_owned_operand_runtime_call(expr, "py_str_concat", 2)
+        if expr.builtin_callee and name == "__pcc_dataclass_repr__":
+            return self._emit_owned_operand_runtime_call(expr, "py_dataclass_repr", 2)
         if expr.builtin_callee and name.startswith("__pcc_match_"):
             return self._emit_match_call(expr, name)
         if name == "__pcc_format_spec":
@@ -2388,6 +2390,8 @@ class CallExpressionLoweringMixin:
                 or getattr(class_info, "dynamic_layout", False)
                 # __init__ or __new__ is whatever the class statement bound.
                 or self.class_lowering.class_binds_constructor_attribute(class_name)
+                or (class_info is not None
+                    and self.class_lowering.constructor_may_be_replaced(class_info))
                 # An instance allocated here would hold no value.
                 or (class_info is not None
                     and self.class_lowering.class_holds_builtin_value(class_info))

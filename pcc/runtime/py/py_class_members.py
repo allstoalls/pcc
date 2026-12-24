@@ -943,6 +943,9 @@ def _object_overrides(cls, name) -> int:
         inherited = null()
         if _strs_eq(name, cstr("__new__")) != 0 and ptr_is_null(root) == 0:
             inherited = _object_new_cached(root)
+        elif _strs_eq(name, cstr("__init__")) != 0:
+            # ``C.__init__ = object.__init__`` overrides nothing.
+            inherited = _object_namespace_get(name)
         same: int = ptr_eq(found, inherited)
         py_decref(found)
         if ptr_is_null(inherited) == 0:

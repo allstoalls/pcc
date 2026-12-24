@@ -363,7 +363,7 @@ ABSTRACT_DECORATOR_AS_A_VALUE = textwrap.dedent("""\
 
 def test_abstract_decorator_is_a_value():
     text = _generate("from abc import abstractmethod\nprint(abstractmethod)\n")
-    assert "@py_abc_abstractmethod(" in text
+    assert "@py_abc_member(" in text
 
 
 @pytest.mark.integration

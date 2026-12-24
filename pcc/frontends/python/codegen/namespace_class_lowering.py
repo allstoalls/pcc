@@ -39,6 +39,7 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
 from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
 from pcc.frontends.python.codegen.hoist_lowering import _hoist_uses_class_cell
+from pcc.frontends.python.dataclass_slots import without_slotted_fields
 from pcc.frontends.python.method_decorators import implicit_classmethod, public_method_name
 from pcc.frontends.python.pipeline_exports import is_unpacked_base
 from pcc.frontends.python.py_ast import (
@@ -131,7 +132,7 @@ def _slots_need_namespace(cd, value) -> bool:
     names = slot_names_from_expr(value)
     if names is None:
         return True
-    bound = bound_namespace_names(cd.body)
+    bound = bound_namespace_names(without_slotted_fields(cd))
     for name in names:
         if name == "__dict__" or not name.isidentifier() or name in bound:
             return True
@@ -529,7 +530,7 @@ class _Body:
         self.bind("__qualname__", _text(span, self.lowering._class_source_qualname(cd)), span)
         self.bind("__firstlineno__", IntLit(span, IntType(name="int"), self.info.firstlineno), span)
         if lacks_annotate_function(cd.body):
-            self.bind(ANNOTATE_FUNCTION, Name(span, DynType("dyn"), "NotImplemented"), span)
+            self.bind(ANNOTATE_FUNCTION, self.lowering.no_annotate_function(cd), span)
         names_attributes = False
         for index, statement in enumerate(cd.body):
             if isinstance(statement, Assign):

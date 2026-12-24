@@ -329,6 +329,7 @@ PYTHON_BUILTIN_CLASSES = {
     "BaseExceptionGroup": "_pcc_exception_groups",
     "ExceptionGroup": "_pcc_exception_groups",
     "frozendict": "_pcc_frozendict",
+    "sentinel": "_pcc_sentinel",
 }
 
 # ``sys.exit`` as a value: a builtin function of module sys that parses

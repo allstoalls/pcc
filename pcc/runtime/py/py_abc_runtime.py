@@ -66,6 +66,7 @@ C_POINTER_SIZE = 8
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 pcc_capi_type_has_class = extern("pcc_capi_type_has_class", (c_ptr,), c_int64)
 pcc_capi_type_to_class = extern("pcc_capi_type_to_class", (c_ptr,), c_ptr)
+pcc_class_attr_lookup_in_mro = extern("pcc_class_attr_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
@@ -79,6 +80,7 @@ py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_delattr = extern("py_class_delattr", (c_ptr, c_ptr), c_int64)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
+py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
 py_class_pattern_kind = extern("py_class_pattern_kind", (c_ptr,), c_int64)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -370,6 +372,26 @@ def _ask_hook(cls, subclass) -> int:
     return result
 
 
+def _issubclass_for_abc(subclass, cls) -> int:
+    """issubclass(subclass, cls) in a check of abc itself. A metaclass with a
+    true ``_abc_asks_directly`` (typing's, of protocols) has a
+    ``__subclasscheck__`` that is for other callers."""
+    metaclass = null()
+    if is_tagged_int(cls) == 0 and load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS:
+        metaclass = py_class_metaclass(cls)
+    if ptr_is_null(metaclass) != 0:
+        return py_obj_issubclass(subclass, cls)
+    direct = null()
+    if ptr_to_int(metaclass) != atomic_load_i64(global_addr("pcc_abc_metaclass_bits"), 0, "acquire"):
+        direct = pcc_class_attr_lookup_in_mro(metaclass, cstr("_abc_asks_directly"))
+        if ptr_is_null(direct) != 0:
+            py_decref(metaclass)
+            return -1 if py_err_occurred() != 0 else py_obj_issubclass(subclass, cls)
+        py_decref(direct)
+    py_decref(metaclass)
+    return py_abc_subclass_check(cls, subclass)
+
+
 def _ask_classes(classes, subclass) -> int:
     """Whether ``subclass`` is a subclass of one of ``classes``."""
     index: int = 0
@@ -382,7 +404,7 @@ def _ask_classes(classes, subclass) -> int:
         candidate = _class_of(entry)
         py_decref(entry)
         if ptr_eq(candidate, global_load_ptr("py_None")) == 0:
-            matched = py_obj_issubclass(subclass, candidate)
+            matched = _issubclass_for_abc(subclass, candidate)
         py_decref(candidate)
         index = index + 1
     return matched
@@ -451,7 +473,7 @@ def py_abc_instance_check(cls, value) -> int:
     subclass = py_type_builtin(value)
     if ptr_is_null(subclass) != 0:
         return -1 if py_err_occurred() != 0 else 0
-    matched: int = py_abc_subclass_check(cls, subclass)
+    matched: int = _issubclass_for_abc(subclass, cls)
     py_decref(subclass)
     return matched
 

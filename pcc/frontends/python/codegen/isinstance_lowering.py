@@ -764,12 +764,6 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
     if declared_classinfo:
         obj_val = current_operand()
         return host.class_lowering.emit_isinstance(obj_val, cls_ident)
-    protocol_check = host._maybe_emit_protocol_isinstance(
-        expr.args[0],
-        cls_ident,
-    )
-    if protocol_check is not None:
-        return protocol_check
     if (
         ir_symbol is None
         and name_has_runtime_binding(class_arg)

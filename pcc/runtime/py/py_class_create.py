@@ -2119,13 +2119,13 @@ def py_abc_module_init() -> None:
         py_raise_owned(py_exc_new(19, cstr("abc: out of memory")))
 
 
-@c_abi_export("py_abc_abstractmethod")
-def py_abc_abstractmethod():
-    """``abc.abstractmethod``: a new reference, or NULL with an exception set."""
+@c_abi_export("py_abc_member")
+def py_abc_member(name):
+    """Member ``name`` of abc: a new reference, or NULL with an exception set."""
     module = py_abc_module()
     if ptr_is_null(module) != 0:
         return null()
-    value = py_obj_getattr(module, cstr("abstractmethod"))
+    value = py_obj_getattr(module, name)
     py_decref(module)
     return value
 

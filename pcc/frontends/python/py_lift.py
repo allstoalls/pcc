@@ -27,6 +27,7 @@ import sys
 from typing import Optional
 
 from pcc.frontends.python import py_ast as pa
+from pcc.frontends.python.dataclass_slots import with_dataclass_slots
 from pcc.frontends.python.dataclass_bodies import (
     TYPES_ATTRIBUTE,
     DataclassImports,
@@ -745,7 +746,14 @@ class _Lifter:
                 bases.append(self.lift_expr(b))
         deco_list = []
         for d in s.decorators:
-            deco_list.append(self.lift_expr(d))
+            decorator = self.lift_expr(d)
+            called = d.func if isinstance(d, pp._Call) else d
+            if self.dataclass_imports.member(called) == ("dataclasses", "dataclass"):
+                # ``@dc.dataclass`` is the same decorator.
+                name = pa.Name(decorator.span, _DYN, "dataclass")
+                decorator = (_py_ast_node_replace(decorator, {"func": name})
+                             if isinstance(decorator, pa.Call) else name)
+            deco_list.append(decorator)
         decos = tuple(deco_list)
         if self.reads_annotations:
             note_conditional_annotations(s.body, s.line)
@@ -758,6 +766,7 @@ class _Lifter:
             class_body = self._lift_stmt_list(s.body)
             refuse_conditional_fields(class_body)
             self.dataclass_scopes.pop()
+            class_body = with_dataclass_slots(s.name, deco_list, class_body)
             span = self._span(s.line)
             class_body = class_body + (pa.Assign(
                 span, (pa.Name(span, _DYN, TYPES_ATTRIBUTE),),

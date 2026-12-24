@@ -1420,6 +1420,7 @@ def _runtime_signatures_part_32():
     "py_instance_getattr_default": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_dataclass_replace": (_PYOBJ, [_PYOBJ, _I64, _PTR, _PTR], False),
+    "py_dataclass_repr": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_dataclass_replace_from_dict": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_isinstance": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_super_lookup": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
@@ -1555,7 +1556,7 @@ def _runtime_signatures_part_34():
     "py_match_class": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_abc_metaclass": (_PYOBJ, [], False),
     "py_abc_module": (_PYOBJ, [], False),
-    "py_abc_abstractmethod": (_PYOBJ, [], False),
+    "py_abc_member": (_PYOBJ, [_CSTR], False),
     # py_class_init_abc(cls, names, n_names, metaclass_is_abcmeta): marks
     # the class body's abstract methods (``names`` is a C-string array) and
     # computes ``__abstractmethods__`` for an ABCMeta-managed class; -1 on

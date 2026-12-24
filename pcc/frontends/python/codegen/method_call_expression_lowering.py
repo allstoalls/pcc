@@ -2958,8 +2958,12 @@ class MethodCallExpressionLoweringMixin:
         while info is not None and info.name not in seen:
             seen.add(info.name)
             names = self.class_lowering._class_declared_base_names(info)
+            bases = getattr(info, "bases_ast", ())
+            if len(bases) == 1 and self.class_lowering._abc_marker(bases[0]) == "abc.ABCMeta":
+                # ABCMeta defines no __init__ of its own.
+                return "type"
             if not names:
-                if getattr(info, "bases_ast", ()):
+                if bases:
                     return None
                 return "object"
             if len(names) != 1:

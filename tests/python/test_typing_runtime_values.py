@@ -132,7 +132,7 @@ def test_a_program_includes_the_modules_it_evaluates(source, modules):
     assert {name for name in found if name.startswith("_typing_")} == modules
 
 
-@pytest.mark.parametrize("read", ["typing.get_overloads", "typing.runtime_checkable"])
+@pytest.mark.parametrize("read", ["typing.get_overloads", "typing.clear_overloads"])
 def test_a_name_without_an_object_is_refused(read):
     with pytest.raises(PyFrontendError, match="PCC-PY-TYPING-VALUE-UNIMPLEMENTED"):
         parse_and_lift("import typing\nx = " + read + "\n", "values.py", "values")

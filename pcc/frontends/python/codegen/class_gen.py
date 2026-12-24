@@ -137,7 +137,9 @@ from pcc.frontends.python.py_ast import (
     NoneType,
     SetType,
     Pass,
+    Raise,
     Return,
+    SetExpr,
     SourceSpan,
     StrLit,
     StrType,
@@ -154,10 +156,11 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
-from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, lacks_annotate_function
+from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, annotated_names, lacks_annotate_function
 from pcc.frontends.python.class_body_statements import is_run_function, namespace_run_body, run_call_parts
 from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX
 from pcc.frontends.python.dataclass_bodies import IMPORTED_CLASS, TYPES_ATTRIBUTE, UNKNOWN
+from pcc.frontends.python.dataclass_slots import dataclass_slot_names
 from pcc.frontends.python.method_decorators import (
     implicit_classmethod,
     public_method_name,
@@ -218,9 +221,38 @@ _NATIVE_DEFAULT_GLOBAL_SENTINEL = "__pcc_native_default_global_ref__"
 _DATACLASS_FACTORY_DEFAULT_SENTINEL = "__pcc_dataclass_factory_default__"
 
 
+def _dataclass_default_attribute(field_name: str) -> str:
+    """The class attribute of a default whose field is a slot."""
+    return "__pcc_dataclass_default_" + field_name + "__"
+
+
 def _dataclass_factory_attribute(field_name: str) -> str:
     """The class attribute that keeps a field(init=False) default_factory."""
     return "__pcc_dataclass_factory_" + field_name + "__"
+
+
+_MUTABLE_DISPLAYS = ((ListExpr, "list"), (DictExpr, "dict"), (SetExpr, "set"))
+
+
+def _mutable_default_kind(value) -> str:
+    """The class of a default that is a new list, dict, set or bytearray."""
+    for kind, name in _MUTABLE_DISPLAYS:
+        if _is_ast_node(value, kind):
+            return name
+    if _is_ast_node(value, Call) and _is_ast_node(value.func, Name):
+        if value.func.ident in ("list", "dict", "set", "bytearray"):
+            return value.func.ident
+    return ""
+
+
+def _dataclass_field_option(call, option):
+    """The value of ``field(option=...)`` when it is given and not None."""
+    if not _is_ast_node(call, Call):
+        return None
+    for key, value in call.kwargs:
+        if key == option and not _is_ast_node(value, NoneLit):
+            return value
+    return None
 
 
 def _classgen_dataclass_factory_default(parent, default):
@@ -2302,7 +2334,6 @@ class ClassInfo:
         # lowering. Keep this as a declared pcc field; dynamic post-init
         # attributes are not reliable in the native object layout.
         self.extern_method_defs: dict[str, FuncDef] = {}
-        self.protocol_members: list[str] = []
         self.runtime_decorators: tuple[Expr, ...] = ()
         self.metaclass_name: Optional[str] = None
         # Whether the class statement gives its metaclass the namespace and
@@ -2923,6 +2954,9 @@ class ClassLowering:
                     parent = self.classes.get(base.ident)
                     if parent is not None:
                         pending.append(parent)
+                        continue
+                if self._typing_base_marker(base) == "typing.Protocol":
+                    return True
         return False
 
     def _class_may_be_abc_managed(self, cd: ClassDef, info: ClassInfo) -> bool:
@@ -2943,6 +2977,8 @@ class ClassLowering:
             if index < len(info.runtime_bases) and info.runtime_bases[index]:
                 return True
             if self._abc_marker(base) == "abc.ABC":
+                return True
+            if self._typing_base_marker(base) == "typing.Protocol":
                 return True
             if _is_ast_node(base, Name) and base.ident in self.classes:
                 return True
@@ -3027,7 +3063,30 @@ class ClassLowering:
     def may_have_unseen_metaclass(self, info: ClassInfo) -> bool:
         """Whether only the class object knows its metaclass: the class, or a
         base from another module, has one that this module cannot see."""
-        return info.metaclass_name is None and _classgen_has_dynamic_field_layout(self, info)
+        return info.metaclass_name is None and (
+            _classgen_has_dynamic_field_layout(self, info) or self._class_has_protocol_base(info))
+
+    def _class_has_protocol_base(self, info: ClassInfo) -> bool:
+        """Whether typing.Protocol is above the class. Its metaclass, which
+        only the run-time _typing module has, changes no instance layout."""
+        pending = [info]
+        seen = set()
+        native_table = self.parent._native_module_exports
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            exports = native_table.get(current.owning_module) if native_table and current.owning_module else None
+            export = exports.get(current.export_class_name or current.name) if exports else None
+            if export and export.get("protocol_metaclass", False):
+                return True
+            for base in current.bases_ast:
+                if _is_ast_node(base, Name) and base.ident in self.classes:
+                    pending.append(self.classes[base.ident])
+                elif self._typing_base_marker(base) == "typing.Protocol":
+                    return True
+        return False
 
     def _emit_class_metaclass_init(self, cd: ClassDef, info: ClassInfo, class_root, abort_flag) -> None:
         """Run the metaclass's ``__init__`` on the class just made.
@@ -3468,9 +3527,7 @@ class ClassLowering:
                     span=cd.span, ty=TupleType(name="tuple", elems=()), elems=(),
                 ))
             if lacks_annotate_function(cd.body):
-                self._declare_class_attr(info, ANNOTATE_FUNCTION, Name(
-                    span=cd.span, ty=DynType(name="dyn"), ident="NotImplemented",
-                ))
+                self._declare_class_attr(info, ANNOTATE_FUNCTION, self.no_annotate_function(cd))
         source_module_name = self.parent.ast_module.name
         if module_has_contract(source_module_name, PY_AST_FIELD_ORDER_CONTRACT):
             info.owning_module = source_module_name
@@ -3828,51 +3885,14 @@ class ClassLowering:
         cd: ClassDef,
         field_names: list[str],
     ) -> FuncDef:
+        # py_dataclass_repr names the receiver's class, which may be a subclass
+        # of this one, and guards against an object inside its own repr.
         span = cd.span
         str_ty = StrType(name="str")
-        # The receiver's class, which may be a subclass of this one.
-        qualname = Attr(
-            span, DynType("dyn"), self._dataclass_self_attr(span, "__class__"), "__qualname__",
-        )
-        expr: Expr = BinOp(
-            span=span, ty=str_ty, op="+",
-            lhs=Call(
-                span, str_ty, Name(span, DynType("dyn"), "str"), (qualname,), (),
-                builtin_callee=True,
-            ),
-            rhs=StrLit(span=span, ty=str_ty, value="("),
-        )
-        for idx, field_name in enumerate(field_names):
-            if idx:
-                expr = BinOp(
-                    span=span,
-                    ty=str_ty,
-                    op="+",
-                    lhs=expr,
-                    rhs=StrLit(span=span, ty=str_ty, value=", "),
-                )
-            expr = BinOp(
-                span=span,
-                ty=str_ty,
-                op="+",
-                lhs=expr,
-                rhs=StrLit(span=span, ty=str_ty, value=field_name + "="),
-            )
-            field_repr = Call(
-                span=span,
-                ty=str_ty,
-                func=Name(span=span, ty=DynType(name="dyn"), ident="repr"),
-                args=(self._dataclass_self_attr(span, field_name),),
-                kwargs=(),
-                builtin_callee=True,
-            )
-            expr = BinOp(span=span, ty=str_ty, op="+", lhs=expr, rhs=field_repr)
-        expr = BinOp(
-            span=span,
-            ty=str_ty,
-            op="+",
-            lhs=expr,
-            rhs=StrLit(span=span, ty=str_ty, value=")"),
+        expr = Call(
+            span, str_ty, Name(span, DynType("dyn"), "__pcc_dataclass_repr__"),
+            (Name(span, DynType("dyn"), "self"), StrLit(span, str_ty, ",".join(field_names))), (),
+            builtin_callee=True,
         )
         return FuncDef(
             span=span,
@@ -4088,6 +4108,9 @@ class ClassLowering:
         field_bindings = dataclasses_field_binding_names(self.parent.ast_module)
         class_kw_only = dataclass_kw_only(cd)
         types_statement = None
+        slot_names = dataclass_slot_names(cd)
+        dynamic = DynType("dyn")
+        mutable_default = ""
         for stmt in cd.body:
             ann = _classgen_annotation_or_none(stmt)
             is_dataclass_field = (
@@ -4111,9 +4134,17 @@ class ClassLowering:
                 continue
             if is_dataclass_field:
                 name = stmt.targets[0].ident
+                slotted = name in slot_names
                 flags = dataclass_field_flags(
-                    stmt.value if stmt.has_value else None, field_bindings, class_kw_only,
+                    stmt.value if stmt.has_value else None, field_bindings, class_kw_only, slotted,
                 )
+                for letter, option in (("m", "metadata"), ("o", "doc")):
+                    if letter in flags:
+                        remaining_body.append(Assign(
+                            stmt.span,
+                            (Name(stmt.span, dynamic, "__pcc_dataclass_" + option + "_" + name + "__"),),
+                            _dataclass_field_option(stmt.value, option), None,
+                        ))
                 if marker == "InitVar":
                     flags = "v" + flags
                     ann = DynType("dyn")
@@ -4153,13 +4184,29 @@ class ClassLowering:
                         (StrLit(default.span, StrType("str"), capture_name), default.args[0]), (),
                     )
                     remaining_body.append(ExprStmt(default.span, capture))
-                    default = Call(default.span, default.ty, default.func, (Name(default.span, DynType("dyn"), capture_name),), ())
+                    captured = Name(default.span, dynamic, capture_name)
+                    # dataclasses.fields() reads it from the class.
+                    remaining_body.append(Assign(
+                        stmt.span, (Name(stmt.span, dynamic, _dataclass_factory_attribute(name)),), captured, None,
+                    ))
+                    default = Call(default.span, default.ty, default.func, (captured,), ())
                 elif default is not None and not _class_has_valueclass_decorator(cd):
                     # The class namespace and constructor signature share the
                     # same definition-time object. Publish once in source
                     # order, then capture that class-local name in __init__.
-                    remaining_body.append(Assign(stmt.span, stmt.targets, default, stmt.annotation))
-                    default = Name(default.span, ann or DynType("dyn"), name)
+                    # The class has a slot of the field's name instead.
+                    stored = _dataclass_default_attribute(name) if slotted else name
+                    remaining_body.append(Assign(
+                        stmt.span, (Name(stmt.span, dynamic, stored),) if slotted else stmt.targets,
+                        default, None if slotted else stmt.annotation,
+                    ))
+                    kind = _mutable_default_kind(default)
+                    if kind and not mutable_default:
+                        mutable_default = (
+                            "mutable default <class '" + kind + "'> for field " + name
+                            + " is not allowed: use default_factory"
+                        )
+                    default = Name(default.span, ann or DynType("dyn"), stored)
                 # Required fields have no initializer; explicit None remains
                 # a real default in the generated constructor signature.
                 fields[name] = (ann, default, flags)
@@ -4168,6 +4215,12 @@ class ClassLowering:
 
         # Build synthetic __init__(self, <fields>): self.<f> = <f>.
         span = cd.span
+        if mutable_default:
+            message = StrLit(span, StrType(name="str"), mutable_default)
+            remaining_body.append(Raise(
+                span, Call(span, DynType("dyn"), Name(span, DynType("dyn"), "ValueError"), (message,), (),
+                           builtin_callee=True), None,
+            ))
         init_args: list = [
             Arg(
                 name="self",
@@ -4210,7 +4263,8 @@ class ClassLowering:
             if "i" in flags:
                 if "d" not in flags and "f" not in flags:
                     continue
-                attribute = _dataclass_factory_attribute(fname) if "f" in flags else fname
+                attribute = (_dataclass_factory_attribute(fname) if "f" in flags
+                             else _dataclass_default_attribute(fname) if "p" in flags else fname)
                 initial = Attr(
                     span, dynamic,
                     Attr(span, dynamic, Name(span, dynamic, "self"), "__class__"), attribute,
@@ -4409,8 +4463,6 @@ class ClassLowering:
     def _class_decorator_is_noop(self, dec: Expr) -> bool:
         dname = _simple_decorator_name(dec)
         return dname in (
-            "runtime_checkable",
-            "typing.runtime_checkable",
             "final",
             "typing.final",
             "valueclass",
@@ -4483,7 +4535,6 @@ class ClassLowering:
         self, cd: ClassDef, info: ClassInfo
     ) -> None:
         """Scan the class body to find declared fields and methods."""
-        protocol_like = self._is_protocol_like_class(cd)
         abstract_methods: list[str] = []
         rebound = _rebound_class_names(cd.body)
         info.attribute_names = frozenset(class_attribute_names(info.name, cd.body))
@@ -4502,12 +4553,6 @@ class ClassLowering:
                 continue
             if _is_ast_node(stmt, Assign):
                 if not stmt.has_value:
-                    if protocol_like:
-                        for target in stmt.targets:
-                            if (_is_ast_node(target, Name)
-                                    and not target.ident.startswith("_")
-                                    and target.ident not in info.protocol_members):
-                                info.protocol_members.append(target.ident)
                     continue
                 alias_source = None
                 property_fget_alias = False
@@ -4594,13 +4639,6 @@ class ClassLowering:
                             continue
                         if t.ident == "__slots__":
                             self._declare_slots(info, stmt.value)
-                        if (
-                            protocol_like
-                            and _classgen_annotation_or_none(stmt) is not None
-                            and not t.ident.startswith("_")
-                            and t.ident not in info.protocol_members
-                        ):
-                            info.protocol_members.append(t.ident)
                         self._declare_class_attr(info, t.ident, stmt.value)
                         if self._is_walrus_sentinel(stmt.value):
                             chain_target, final_value = stmt.value.args
@@ -4672,11 +4710,13 @@ class ClassLowering:
             if _is_ast_node(stmt, AugAssign):
                 add_target(stmt.target, stmt.value)
 
-    def _is_protocol_like_class(self, cd: ClassDef) -> bool:
+    def no_annotate_function(self, cd: ClassDef) -> Expr:
+        """What a class holds in place of the function for its annotations:
+        a protocol, whose annotated names are members, those names."""
         for base in cd.bases:
-            if _is_ast_node(base, Name) and base.ident == "Protocol":
-                return True
-        return False
+            if self._typing_base_marker(base.obj if _is_ast_node(base, Subscript) else base) == "typing.Protocol":
+                return annotated_names(cd)
+        return Name(span=cd.span, ty=DynType(name="dyn"), ident="NotImplemented")
 
     def _func_is_abstract(self, fd: FuncDef) -> bool:
         for dec in fd.decorators:
@@ -6201,7 +6241,7 @@ class ClassLowering:
             or info.metaclass_name is not None or info.expanded_cd is not None
             or info.owning_module is not None or info.valueclass
             or info.dataclass_generated_init or info.dataclass_init_args is not None
-            or info.struct_sequence or info.protocol_members
+            or info.struct_sequence or self._class_has_protocol_base(info)
         ):
             return False
         # An ordinary base may itself have a dynamic default, so it need not
@@ -6239,7 +6279,7 @@ class ClassLowering:
                 or base_info.valueclass or base_info.expanded_cd is not None
                 or base_info.dataclass_generated_init
                 or base_info.dataclass_init_args is not None
-                or base_info.struct_sequence or base_info.protocol_members
+                or base_info.struct_sequence
                 or base_info.runtime_decorators
             ):
                 return False
@@ -8248,6 +8288,44 @@ class ClassLowering:
                     if base_name != "object":
                         queue.append(base_name)
         return False
+
+    def constructor_may_be_replaced(self, info) -> bool:
+        """Whether a decorator of the class, or an ``__init_subclass__`` hook
+        above it, was given the class and can have stored another
+        ``__init__`` or ``__new__`` (``cls.__init__ = wrapped``)."""
+        pending = [info]
+        seen = set()
+        while pending:
+            current = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            for decorator in current.runtime_decorators:
+                if not self._decorator_keeps_constructor(decorator):
+                    return True
+            for base_name in self._class_declared_base_names(current):
+                base = self.classes.get(base_name)
+                if base is None:
+                    continue
+                if "__init_subclass__" in base.methods:
+                    return True
+                pending.append(base)
+        return False
+
+    def _decorator_keeps_constructor(self, decorator) -> bool:
+        origins = self._module_import_origins
+        if origins is None:
+            origins = module_import_origins(self.parent.ast_module.body)
+            self._module_import_origins = origins
+        owner = exported = ""
+        if _is_ast_node(decorator, Name):
+            owner, exported = origins.get(decorator.ident, ("", ""))[:2]
+        elif _is_ast_node(decorator, Attr) and _is_ast_node(decorator.obj, Name):
+            origin = origins.get(decorator.obj.ident, ("", ""))
+            if not origin[1]:
+                owner, exported = origin[0], decorator.name
+        return (owner, exported) in (
+            ("enum", "unique"), ("functools", "total_ordering"), ("_typing_protocols", "runtime_checkable"))
 
     def method_name_is_closure(self, info, method_name: str) -> bool:
         """Whether ``info.method_name`` must be called through its function object."""

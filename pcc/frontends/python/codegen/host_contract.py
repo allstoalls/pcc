@@ -551,7 +551,6 @@ L1_CODEGEN_HOST_METHODS = (
     "_maybe_emit_exact_int_object",
     "_maybe_emit_valueclass_constructor_payload",
     "_maybe_emit_issubclass_builtin",
-    "_maybe_emit_protocol_isinstance",
     "_maybe_register_class_alias_assign",
     "_method_arg_prefers_native_callable_value",
     "_method_returns_receiver",

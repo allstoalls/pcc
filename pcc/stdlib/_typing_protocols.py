@@ -4,10 +4,35 @@ from _typing import Generic, Protocol, TypeVar
 from _typing_forms import AnyStr
 
 
-def _protocol(cls):
-    cls.__module__ = "typing"
+def runtime_checkable(cls):
+    """Mark a protocol class, so that isinstance() and issubclass() with it
+    check the presence of its members."""
+    if not issubclass(cls, Generic) or not getattr(cls, "_is_protocol", False):
+        raise TypeError("@runtime_checkable can be only applied to protocol classes, got " + repr(cls))
     cls._is_runtime_protocol = True
+    members = set()
+    for attr in cls.__protocol_attrs__:
+        try:
+            is_callable = callable(getattr(cls, attr, None))
+        except Exception as error:
+            raise TypeError("Failed to determine whether protocol member " + repr(attr)
+                            + " is a method member") from error
+        if not is_callable:
+            members.add(attr)
+    cls.__non_callable_proto_members__ = members
     return cls
+
+
+def is_protocol(tp):
+    """Whether ``tp`` is a protocol class; Protocol itself is none."""
+    return isinstance(tp, type) and getattr(tp, "_is_protocol", False) and tp != Protocol
+
+
+def get_protocol_members(tp):
+    """The names of the members of the protocol ``tp``."""
+    if not is_protocol(tp):
+        raise TypeError(repr(tp) + " is not a Protocol")
+    return frozenset(tp.__protocol_attrs__)
 
 
 class SupportsInt(Protocol):
@@ -66,7 +91,8 @@ class SupportsRound(Protocol[T_co]):
 
 for _class in (SupportsInt, SupportsFloat, SupportsComplex, SupportsBytes, SupportsIndex, SupportsAbs,
                SupportsRound):
-    _protocol(_class)
+    _class.__module__ = "typing"
+    runtime_checkable(_class)
 
 
 class IO(Generic[AnyStr]):

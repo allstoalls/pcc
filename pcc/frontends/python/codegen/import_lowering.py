@@ -1356,7 +1356,7 @@ class ImportLoweringMixin:
                 members = []
                 if self.current_func_def is not None:
                     for name, alias in stmt.names:
-                        if name in ("ABC", "ABCMeta"):
+                        if name in ("ABC", "ABCMeta", "get_cache_token", "update_abstractmethods"):
                             members.append((name, alias))
                 _emit_abc_import(self, stmt.span, names=members)
             self._bind_assigned_compile_time_import_values(stmt, import_module)

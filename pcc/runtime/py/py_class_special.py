@@ -247,6 +247,7 @@ _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+_object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 _class_apply_adopt = extern("pcc_class_apply_adopt", (c_ptr, c_ptr, c_int64), c_int64)
@@ -736,6 +737,9 @@ _PLAIN_CLASS_INIT_ENTRIES = 1024
 _PLAIN_CLASS_INIT_ENTRY_SIZE = 32
 
 
+_FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
+
+
 def _plain_class_init_lookup(cls):
     """The borrowed ``__init__`` of a plain class, or NULL.
 
@@ -768,6 +772,10 @@ def _plain_class_init_lookup(cls):
     if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:
         return null()
     if load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    if (ptr_is_null(load_ptr(init, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) != 0
+            and _object_overrides(cls, cstr("__init__")) == 0):
+        # ``C.__init__ = object.__init__``: object.__new__ checks the arguments.
         return null()
     return init
 

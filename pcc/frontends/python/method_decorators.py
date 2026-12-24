@@ -257,6 +257,20 @@ def _ignored_by_class_gen(dec) -> bool:
             and not name.endswith(".setter") and not name.endswith(".deleter"))
 
 
+def _has_no_receiver_parameter(fd) -> bool:
+    """Whether a plain function of a class body declares no positional
+    parameter that could be the receiver: ``def f():``, ``def f(*args):``.
+
+    A function that ``@staticmethod`` covers directly needs none, and
+    type.__new__ makes ``__new__`` and the implicit class methods so.
+    """
+    if fd.args and fd.args[0].kind in ("pos", "pos_only"):
+        return False
+    if fd.name == "__new__" or implicit_classmethod(fd.name):
+        return False
+    return not fd.decorators or decorator_name(fd.decorators[len(fd.decorators) - 1]) != "staticmethod"
+
+
 def split_general_method_decorators(body):
     """A class body with each generally decorated method split in two.
 
@@ -264,6 +278,11 @@ def split_general_method_decorators(body):
     them all, in order, and the last one stays bound. Each function then
     needs a hidden name of its own; class_body_statements numbers its names
     from 1000.
+
+    A function without a receiver parameter is split as well. class_gen
+    passes a method's receiver apart from ``*args``, so the hidden function
+    is a static method and the name binds its ``__func__``, which takes the
+    receiver, when there is one, as an ordinary argument.
     """
     out = []
     dyn = DynType(name="dyn")
@@ -271,27 +290,32 @@ def split_general_method_decorators(body):
     split = []
     for index in range(len(body)):
         stmt = body[index]
-        if isinstance(stmt, FuncDef) and (index in replaced or _splittable(stmt)):
+        unreceived = isinstance(stmt, FuncDef) and _has_no_receiver_parameter(stmt)
+        if isinstance(stmt, FuncDef) and (index in replaced or unreceived or _splittable(stmt)):
             hidden = HIDDEN_METHOD_PREFIX + stmt.name
             if stmt.name in split:
                 hidden = hidden_definition_name(len(split), stmt.name)
             split.append(stmt.name)
             position = len(stmt.decorators) - 1
             kind = ()
-            if position >= 0 and decorator_name(stmt.decorators[position]) in ("staticmethod", "classmethod"):
+            if unreceived:
+                kind = (Name(stmt.span, dyn, "staticmethod"),)
+            elif position >= 0 and decorator_name(stmt.decorators[position]) in ("staticmethod", "classmethod"):
                 # The kind says what the first parameter is; the hidden name
                 # then reads as the staticmethod or classmethod object.
                 kind = (stmt.decorators[position],)
                 position = position - 1
             out.append(replace(stmt, name=hidden, decorators=kind))
             value = Name(stmt.span, dyn, hidden)
+            if unreceived:
+                value = Attr(stmt.span, dyn, value, "__func__")
             while position >= 0:
                 dec = stmt.decorators[position]
                 accessor = _accessor_kind(replace(stmt, decorators=(dec,)))
                 if accessor is not None:
                     value = _with_accessor(stmt, dyn, accessor, value)
                 elif not _ignored_by_class_gen(dec) or (
-                        decorator_name(dec) in _ABSTRACT_DECORATORS and _splittable(stmt)):
+                        decorator_name(dec) in _ABSTRACT_DECORATORS and (unreceived or _splittable(stmt))):
                     # The value reads its own abstractness, so an abstract
                     # marker among general decorators has to run too.
                     value = Call(stmt.span, dyn, dec, (value,))

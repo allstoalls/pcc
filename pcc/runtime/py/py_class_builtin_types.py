@@ -1925,6 +1925,15 @@ def py_frozendict_type_init(cls) -> int:
         return -1
     py_class_mark_pattern_kind(cls, 2)
     py_class_mark_pattern_kind(cls, 4)
+    return py_builtin_type_init(cls)
+
+
+@c_abi_export("py_builtin_type_init")
+def py_builtin_type_init(cls) -> int:
+    """Make a class that an owned module defines a builtin type, which takes
+    no attributes. Returns 0."""
+    if not _ptr_is_class(cls):
+        return -1
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
     return 0
 

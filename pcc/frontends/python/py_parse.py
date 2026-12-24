@@ -94,7 +94,42 @@ def reads_annotations(source: str) -> bool:
     for name in _ANNOTATION_READERS:
         if name in source:
             return True
-    return "signature" in source and "inspect" in source
+    if "signature" in source and "inspect" in source:
+        return True
+    return "dataclass" in source and _applies_dataclass(source)
+
+
+def _applies_dataclass(source: str) -> bool:
+    """Whether ``dataclass`` is called as a value (``dataclass(cls)``) and not
+    as a decorator: dataclasses.py then reads the class's annotations."""
+    at = source.find("dataclass(")
+    while at >= 0:
+        start = at
+        if start == 0 or not (source[start - 1].isalnum() or source[start - 1] == "_"):
+            while start > 0 and (source[start - 1].isalnum() or source[start - 1] in "_."):
+                start -= 1
+            while start > 0 and source[start - 1] == " ":
+                start -= 1
+            if start > 0 and source[start - 1] in "=(,[" or source[max(0, start - 6):start] == "return":
+                return True
+        at = source.find("dataclass(", at + 1)
+    return False
+
+
+def _reads_field_types(statement, source: str) -> bool:
+    """Whether the import binds ``dataclasses.fields``, whose result has the
+    annotation of each field, or the module that a ``.fields(`` reads."""
+    if isinstance(statement, _Import):
+        for name, _alias in statement.names:
+            if name == "dataclasses":
+                return ".fields(" in source
+        return False
+    if not isinstance(statement, _ImportFrom) or statement.module != "dataclasses":
+        return False
+    for name, _alias in statement.names:
+        if name == "fields":
+            return True
+    return False
 
 
 def _parse_float_literal(text: str) -> float:
@@ -859,6 +894,10 @@ class Parser:
                 stmts.append(stmt)
             stmt_index += 1
         reads = reads_annotations(self.source)
+        if not reads and ".type" in self.source:
+            for stmt in stmts:
+                if _reads_field_types(stmt, self.source):
+                    reads = True
         level = 0
         if self.type_parameters:
             level = 2 if reads else 1

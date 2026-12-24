@@ -2741,6 +2741,37 @@ def py_func_new(entry, captures_tuple):
     return py_func_new_named(entry, captures_tuple, null())
 
 
+def _with_signature_entry(captures, args):
+    """Call the function in ``captures`` with the values the binder produced."""
+    return py_obj_call(_tuple_borrow_known(captures, 0), args, null())
+
+
+@c_abi_export("py_func_with_signature")
+def py_func_with_signature(target, signature, name):
+    """NEW function that binds a call to ``signature`` as a definition would
+    and passes ``target`` the bound values in order. ``name`` is static."""
+    if _signature_valid(signature) == 0:
+        py_runtime_error_if_unset(cstr("function construction"), cstr("invalid signature"))
+        return null()
+    inner = py_tuple_new(1)
+    if ptr_is_null(inner) != 0:
+        return null()
+    py_tuple_set_item(inner, 0, target)
+    captures = py_tuple_new(2)
+    if ptr_is_null(captures) != 0:
+        py_decref(inner)
+        return null()
+    py_tuple_set_item(captures, 0, inner)
+    py_tuple_set_item(captures, 1, signature)
+    py_decref(inner)
+    made = py_func_new_named(_with_signature_entry, captures, name)
+    py_decref(captures)
+    if ptr_is_null(made) == 0 and py_func_attach_code_metadata(made, signature, name) != 0:
+        py_decref(made)
+        return null()
+    return made
+
+
 @c_abi_export("py_func_slot_has_native_entry")
 def py_func_slot_has_native_entry(slot, entry) -> int:
     """1 if the root ``slot`` holds an unbound function object of ``entry``.

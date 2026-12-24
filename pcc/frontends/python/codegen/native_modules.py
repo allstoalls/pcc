@@ -235,6 +235,8 @@ _ABC_OWNED_NAMES = (
     "abstractclassmethod",
     "abstractstaticmethod",
     "abstractproperty",
+    "get_cache_token",
+    "update_abstractmethods",
 )
 
 def _call_never_suspends(host, expr) -> bool:
