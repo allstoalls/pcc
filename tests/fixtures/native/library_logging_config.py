@@ -48,7 +48,7 @@ logging.config.dictConfig({
 })
 app = logging.getLogger("app"); app.info("hello there"); app.debug("hidden hello"); app.warning("hello secret"); logging.getLogger("app.sub").error("child")
 logging.getLogger("app.memory").info("kept"); print(repr(stream.getvalue())); logging.getLogger("app.memory").error("now")
-print(stream.getvalue()); keeper = Keeper.made[0]; print(keeper.label, keeper.others, keeper.lines, keeper.extra == sys.maxsize, old.disabled, logging.getLogger().level, logging.getHandlerNames())
+print(stream.getvalue()); keeper = Keeper.made[0]; print(keeper.label, keeper.others, keeper.lines, keeper.extra == sys.maxsize, old.disabled, logging.getLogger().level, sorted(logging.getHandlerNames()))
 logging.config.dictConfig({"version": 1, "incremental": True, "handlers": {"stream": {"level": "CRITICAL"}}, "loggers": {"app": {"level": "ERROR"}}}); app.error("not written"); print(app.level, logging.getHandlerByName("stream").level)
 attempt({}); attempt({"version": 2}); attempt({"version": 1, "handlers": {"h": {"class": "logging.Missing"}}}); attempt({"version": 1, "handlers": {"h": {"class": "logging.StreamHandler", "level": "LOUD"}}})
 attempt({"version": 1, "loggers": {"x": {"handlers": ["none"]}}}); attempt({"version": 1, "formatters": {"f": {"format": "%(oops"}}}); attempt({"version": 1, "handlers": {"h": {"class": "logging.StreamHandler", "formatter": "none"}}}); attempt({"version": 1, "disable_existing_loggers": False})
