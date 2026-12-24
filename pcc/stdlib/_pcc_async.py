@@ -21,9 +21,14 @@ _show_as = extern("py_coroutine_show_as", (c_ptr, c_ptr), c_void)
 # Identifies the calling thread, or the calling virtual thread.
 _thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
 
-# Thread key -> (firstiter, finalizer), which the thread's running event loop
-# sets, as CPython's does with the hooks of asynchronous generators.
+# Thread key -> (firstiter, finalizer), each a callable or None:
+# sys.set_asyncgen_hooks. The thread's running event loop sets both.
 _hooks = {}
+
+
+def get_hooks():
+    """The calling thread's hooks."""
+    return _hooks.get(_thread_key(), (None, None))
 
 
 def set_hooks(hooks):
@@ -136,7 +141,8 @@ class async_generator:
         hooks = _hooks.get(_thread_key())
         if hooks is not None:
             firstiter, self._finalizer = hooks
-            firstiter(self)
+            if firstiter is not None:
+                firstiter(self)
 
     def __del__(self):
         finalizer = self._finalizer

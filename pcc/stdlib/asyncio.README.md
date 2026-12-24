@@ -31,9 +31,10 @@ because that is what a program sees.
   context per virtual thread for it.
 - A signal's Python handler runs on the main thread and wakes the loop, so
   there is no wakeup file descriptor.
-- The hooks for asynchronous generators are in `_pcc_async.py`, because `sys`
-  has no `set_asyncgen_hooks` yet. The finalizer closes an object that takes
-  the body of the abandoned generator over.
+- The loop sets the hooks of asynchronous generators in `_pcc_async.py`, where
+  `sys.set_asyncgen_hooks` sets them too, so that a program links the rarely
+  used part of `sys` only when it names it. The finalizer gets an object that
+  takes the body of the abandoned generator over.
 - `PYTHONASYNCIODEBUG` turns debug mode on.
 
 `import asyncio.tools` raises ImportError, and so does `asyncio.__main__`,
