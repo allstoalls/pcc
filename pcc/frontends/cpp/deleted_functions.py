@@ -49,7 +49,7 @@ def finish(parser, symbol, coord, *, redeclaration=False):
 
 def deleted(symbol):
     """Whether this function, or the template that it specializes, is defined as deleted."""
-    origin = getattr(symbol, "template_origin", None)
+    origin = None if getattr(symbol, "explicitly_specialized", False) else getattr(symbol, "template_origin", None)
     return getattr(symbol, "deleted", False) or origin is not None and origin.deleted_template
 
 

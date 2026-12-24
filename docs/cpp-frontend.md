@@ -291,7 +291,9 @@ diagnosed.
 
 `template <> R f<A>(P)` specializes a free function template explicitly
 (`explicit_specializations.py`). It must come before the first use of that
-specialization. Explicit specializations of members are diagnosed.
+specialization. One of a deleted template is an ordinary function, and one can be deleted
+itself ([tests](../tests/cpp/test_cpp_function_template_specializations.py)). Explicit
+specializations of members are diagnosed.
 
 ### Variable templates
 

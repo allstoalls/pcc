@@ -4086,6 +4086,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_template_specializations.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deleted-primary-template]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_gnu_attributes.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-templates]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
