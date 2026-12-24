@@ -1933,8 +1933,23 @@ def _literal_dunder_import_names(
     return names
 
 
+def _imports_below_a_package(line: str, start: int) -> bool:
+    """Whether the ``__import__`` call at ``start`` has a name that begins with
+    a package, as in ``__import__('encodings.' + name)``."""
+    index = start + len("__import__(")
+    while index < len(line) and line[index] in " \t":
+        index += 1
+    if index >= len(line) or line[index] not in "'\"":
+        return False
+    begin = index + 1
+    while index + 1 < len(line) and (line[index + 1].isalnum() or line[index + 1] == "_"):
+        index += 1
+    return index >= begin and index + 1 < len(line) and line[index + 1] == "."
+
+
 def _computed_dunder_import(source: str, masked_source: str) -> bool:
-    """Whether ``__import__`` is called with a name that is no plain literal."""
+    """Whether ``__import__`` is called with a name that is no plain literal
+    and that may be the name of a module outside packages."""
     if type(source) is not str or type(masked_source) is not str or "__import__(" not in masked_source:
         return False
     source_lines = source.splitlines()
@@ -1945,7 +1960,7 @@ def _computed_dunder_import(source: str, masked_source: str) -> bool:
             line = source_lines[index]
             start = line.find("__import__(")
             while start >= 0:
-                if not _literal_dunder_import_name_at(line, start):
+                if not _literal_dunder_import_name_at(line, start) and not _imports_below_a_package(line, start):
                     return True
                 start = line.find("__import__(", start + 1)
         index += 1
@@ -2578,8 +2593,10 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
-    "_py_warnings": ("builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
+    # It has no async generator, only a coroutine and, elsewhere, loops.
+    "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     "base64": ("getopt", "io", "sys"),  # its command line
+    "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
     "contextlib": ("os",),
@@ -2610,8 +2627,8 @@ _SYS_TOOL_NAMES = (
 
 # (library module, a name that a program writes to reach the import, the module
 # imported): these edges of the table above come back when it does. A name
-# with a dot must be read from the module or imported from it. Whoever calls
-# copy.deepcopy links copy already.
+# with a dot must be read from the module or imported from it; another counts
+# wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = (
     ("collections", "UserDict", "copy"),
     ("contextlib", "chdir", "os"),
@@ -2648,7 +2665,7 @@ def _named_provider_edges(module_name, source):
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
                 or provider not in source.replace("__weakref__", "")):
             continue
-        if (_reads_module_member(source, provider, name[1:]) if name[0] == "." else name in source):
+        if _reads_module_member(source, provider, name[1:]) if name[0] == "." else _has_word(source, name):
             found.append(target)
     return found
 

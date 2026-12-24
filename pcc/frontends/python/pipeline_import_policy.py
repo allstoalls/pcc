@@ -134,6 +134,7 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     uses = 0
     direct_import = False
     dotted = False
+    own_namespace = False
     pending = [(statement, False) for statement in module.body]
     while pending:
         node, value_position = pending.pop()
@@ -168,7 +169,9 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
             provider, "__builtins__", "globals", "locals", "vars", "dir", "eval",
             "exec", "__import__", "importlib", "sys",
         ) and not (library and node.ident == "sys"):
-            return False
+            if not library or node.ident != "globals":
+                return False
+            own_namespace = True
         if provider == "weakref" and isinstance(node, Call):
             fn = node.func
             if (isinstance(fn, Attr) and isinstance(fn.obj, Name) and fn.obj.ident == provider):
@@ -204,6 +207,10 @@ def native_projections_only(source: str, provider: str, library: bool = False) -
     # Unaccounted spellings (including hidden bindings or string lookups)
     # are ambiguous. A bare module import still initializes its provider.
     # __weakref__ in __slots__ is not a use.
+    # globals() of a library module that binds names of the provider, not the
+    # provider, does not reach it.
+    if own_namespace and direct_import:
+        return False
     return (imports > 0 and direct_import == dotted
             and source.replace("__weakref__", "").count(provider) == imports + uses)
 

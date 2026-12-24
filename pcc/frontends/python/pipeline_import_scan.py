@@ -665,6 +665,15 @@ def _source_uses_except_star(source: str) -> bool:
     return False
 
 
+def _renamed_import(source: str, start: int, end: int) -> bool:
+    """Whether the name is imported from a module under another name, as in
+    ``from re import compile as re_compile``."""
+    if source[end : end + 4] != " as ":
+        return False
+    line = source[source.rfind("\n", 0, start) + 1 : start].strip()
+    return line.startswith("from ") and " import" in line and not line.startswith("from builtins ")
+
+
 def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     """Whether ``source`` names one of the builtins ``names``.
 
@@ -683,7 +692,8 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
             if (not (before.isalnum() or before == "_" or before == ".")
                     and not (after.isalnum() or after == "_")):
                 if (type(source) is str and name in _EVALUATOR_BUILTINS
-                        and _function_declaration_name(source, start, end)):
+                        and (_function_declaration_name(source, start, end)
+                             or _renamed_import(source, start, end))):
                     start = source.find(name, end)
                     continue
                 return True
