@@ -4511,8 +4511,6 @@ class ClassLowering:
             "typing.final",
             "valueclass",
             "pcc.valueclass",
-            "set_module",
-            "_set_module",
         )
 
     def _base_expr_matches_name(
@@ -4906,40 +4904,6 @@ class ClassLowering:
                 # unimplemented abstract method will happily run the
                 # (usually ``raise NotImplementedError``) body — pcc
                 # matches Python's non-strict behaviour here.
-                continue
-            elif _classgen_name_eq(dname, "errstate") or _classgen_name_endswith(
-                dname,
-                ".errstate",
-            ):
-                # Warning/numeric-state decorators are metadata for pcc's
-                # closed-world no-libpython path. They do not alter the native
-                # method's call shape.
-                continue
-            elif (
-                # functools.cache and lru_cache never get here: py_lift
-                # applies them at class creation (method_decorators).
-                (
-                    _classgen_name_endswith(dname, ".cache")
-                    and not _classgen_name_eq(dname, "functools.cache")
-                )
-                or _classgen_name_endswith(dname, ".cached")
-                or (
-                    dname is not None
-                    and "Cache" in str(dname)
-                    and _classgen_name_endswith(dname, ".me")
-                )
-            ):
-                # Memoization decorators preserve the method ABI. pcc can
-                # safely compile the uncached body when the cache wrapper is
-                # not needed for correctness.
-                continue
-            elif _is_ast_node(dec, Call) and (
-                _classgen_name_eq(_simple_decorator_name(dec.func), "TOKEN")
-                or _classgen_name_eq(_simple_decorator_name(dec.func), "lex.TOKEN")
-            ):
-                # PLY regex decorators only annotate token regexes for
-                # runtime reflection. They do not change the method's
-                # call shape, so a compile-time no-op is sufficient.
                 continue
             else:
                 raise NotImplementedError(

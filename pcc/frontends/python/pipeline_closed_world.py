@@ -1571,19 +1571,16 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
 
 
 def _closed_world_is_identity_decorator(stmt) -> bool:
-    """Whether a function can only return its first argument unchanged.
+    """Whether all that a function does is return its first argument.
 
-    Imported bare decorators are normally semantic and must not be discarded.
-    A narrow metadata-decorator shape is safe for native callable publication:
-    straight-line expression/assignment side effects followed by
-    ``return <first positional argument>``.  This covers decorators that set
-    documentation or registration metadata while preserving call identity,
-    without treating arbitrary sibling decorators as no-ops.
+    An imported decorator of this kind need not be called: the definition
+    binds its own function. One that also stores something, such as an
+    attribute of the function, runs like any other decorator.
     """
-    from pcc.frontends.python.py_ast import Assign as _Assign
     from pcc.frontends.python.py_ast import ExprStmt as _ExprStmt
     from pcc.frontends.python.py_ast import Name as _Name
     from pcc.frontends.python.py_ast import Return as _Return
+    from pcc.frontends.python.py_ast import StrLit as _StrLit
 
     args = _py_ast_field_value(stmt, "args", ())
     if not args:
@@ -1598,7 +1595,9 @@ def _closed_world_is_identity_decorator(stmt) -> bool:
     if not body:
         return False
     for prefix_stmt in body[:-1]:
-        if not _closed_world_is_node(prefix_stmt, (_ExprStmt, _Assign)):
+        if not _closed_world_is_node(prefix_stmt, _ExprStmt):
+            return False
+        if not _closed_world_is_node(_py_ast_field_value(prefix_stmt, "expr", None), _StrLit):
             return False
     final_stmt = body[-1]
     if not _closed_world_is_node(final_stmt, _Return):

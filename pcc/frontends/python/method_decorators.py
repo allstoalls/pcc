@@ -41,12 +41,6 @@ _ABSTRACT_DECORATORS = frozenset({
     "abstractproperty",
     "abc.abstractproperty",
 })
-_IGNORED_DECORATORS = _ABSTRACT_DECORATORS | {"errstate"}
-_IGNORED_SUFFIXES = (".errstate", ".cache", ".cached")
-# functools' caches wrap the method at class creation, as in CPython, so
-# cache_info and cache_clear exist; ``.cache`` above is any other memoizer.
-_APPLIED_CACHES = frozenset({"cache", "functools.cache", "lru_cache", "functools.lru_cache"})
-_TOKEN_CALLS = frozenset({"TOKEN", "lex.TOKEN"})
 _CONTINUATION_SUFFIXES = ("continuation_factory", "transparent_call")
 
 
@@ -66,22 +60,14 @@ def native_method_decorator(dec) -> bool:
     name = decorator_name(dec)
     if name is None:
         return False
-    if name in _APPLIED_CACHES:
-        return False
-    if name in _KIND_DECORATORS or name in _IGNORED_DECORATORS:
+    if name in _KIND_DECORATORS or name in _ABSTRACT_DECORATORS:
         return True
     if name.endswith(".setter") or name.endswith(".deleter"):
-        return True
-    if name.endswith(_IGNORED_SUFFIXES):
-        return True
-    if "Cache" in name and name.endswith(".me"):
         return True
     # class_gen recognizes pcc's continuation_factory and transparent_call by
     # their resolved builtin values; any spelling of those names stays with
     # class_gen.
-    if name.endswith(_CONTINUATION_SUFFIXES):
-        return True
-    return isinstance(dec, Call) and name in _TOKEN_CALLS
+    return name.endswith(_CONTINUATION_SUFFIXES)
 
 
 # A function defined inside a class body's compound statement, hoisted by
