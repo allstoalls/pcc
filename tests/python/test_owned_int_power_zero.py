@@ -57,7 +57,7 @@ def runtime_model():
     def float_new(value):
         events.append(("float", value))
         return value
-    def bigint_from_any(value):
+    def bigint_view(value, scratch):
         events.append(("bigint", value.value))
         return value.value
     namespace = {
@@ -74,9 +74,10 @@ def runtime_model():
         "cstr": lambda value: value,
         "py_exc_new": lambda kind, message: (kind, message),
         "py_raise_owned": lambda error: errors.append(error),
-        "py_bigint_from_any": bigint_from_any,
+        "py_bigint_view": bigint_view,
         "py_bigint_pow": pow,
-        "free": lambda value: events.append(("free", value)),
+        "_VIEW_BYTES": 32, "_VIEW_PAIR_BYTES": 64,
+        "stack_alloc": lambda size: 0, "ptr_add": lambda pointer, offset: pointer + offset,
         "_wrap_bigint": lambda value: value,
         "py_float_to_f64": lambda value: float(value.value),
         "py_float_from_f64": float_new,

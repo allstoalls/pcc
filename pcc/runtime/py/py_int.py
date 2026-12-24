@@ -1,4 +1,11 @@
-"""pcc-Python runtime ported from the removed C file py_int.c."""
+"""Division of heap ints: floor quotient and remainder.
+
+Magnitudes are 32-bit limbs, the lowest first. A one-limb divisor takes one
+machine division per limb of the dividend. A longer one is Knuth's algorithm
+D (The Art of Computer Programming, 4.3.1): the divisor is shifted until its
+top bit is set, the quotient limb is estimated from the top two limbs, and
+the estimate is at most one too large once the third limb has been checked.
+"""
 
 __pcc_runtime_port__ = True
 
@@ -8,288 +15,320 @@ from pcc.unsafe import (
     cstr,
     free,
     load_i32,
+    load_i64,
     load_ptr,
     logical_shift_left_i64,
     logical_shift_right_i64,
+    malloc,
+    memcpy,
+    null,
     ptr_add,
     ptr_is_null,
     stack_alloc,
     store_i32,
+    store_i64,
     store_ptr,
     unsigned_div_i64,
     unsigned_greater_i64,
-    unsigned_rem_i64,
     wrapping_mul_i64,
 )
 
 
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
-py_bigint_from_i64 = extern("py_bigint_from_i64", (c_int64,), c_ptr)
-py_bigint_add = extern("py_bigint_add", (c_ptr, c_ptr), c_ptr)
-py_bigint_sub = extern("py_bigint_sub", (c_ptr, c_ptr), c_ptr)
 py_bigint_shl = extern("py_bigint_shl", (c_ptr, c_int64), c_ptr)
 py_bigint_shr = extern("py_bigint_shr", (c_ptr, c_int64), c_ptr)
 py_bigint_to_i64 = extern("py_bigint_to_i64", (c_ptr,), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 
-
-def _load_u32(obj, offset: int) -> int:
-    v: int = load_i32(obj, offset)
-    if v < 0:
-        v = v + 4294967296
-    return v
+_LIMB_MASK = 4294967295
 
 
-def _copy_abs(a):
-    ndigits: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    r = py_bigint_alloc(ndigits)
-    if ptr_is_null(r):
-        return r
-    if ndigits == 0 or load_i32(a, PYINTOBJECT_SIGN_OFFSET) == 0:
-        store_i32(r, PYINTOBJECT_SIGN_OFFSET, 0)
-        store_i32(r, PYINTOBJECT_NDIGITS_OFFSET, 0)
-        return r
-    store_i32(r, PYINTOBJECT_SIGN_OFFSET, 1)
-    i: int = 0
-    while i < ndigits:
-        store_i32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, load_i32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4))
-        i = i + 1
-    return r
+def _limbs_normalized_size(limbs, n: int) -> int:
+    while n > 0 and load_i32(limbs, (n - 1) * 4) == 0:
+        n = n - 1
+    return n
 
 
-def _abs_cmp(a, b) -> int:
-    na: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    nb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
-    if na != nb:
-        if na < nb:
-            return -1
-        return 1
-    i: int = na - 1
-    while i >= 0:
-        av: int = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        bv: int = _load_u32(b, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-        if av != bv:
-            if av < bv:
-                return -1
-            return 1
-        i = i - 1
-    return 0
+def _limb_leading_zeros(limb: int) -> int:
+    zeros: int = 0
+    if limb < 65536:
+        zeros = 16
+        limb = limb * 65536
+    if limb < 16777216:
+        zeros = zeros + 8
+        limb = limb * 256
+    if limb < 268435456:
+        zeros = zeros + 4
+        limb = limb * 16
+    if limb < 1073741824:
+        zeros = zeros + 2
+        limb = limb * 4
+    if limb < 2147483648:
+        zeros = zeros + 1
+    return zeros
 
 
-def _bit_length_mag(a) -> int:
-    ndigits: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    if ndigits <= 0:
-        return 0
-    top: int = _load_u32(a, PYINTOBJECT_DIGITS_OFFSET + (ndigits - 1) * 4)
-    bits: int = (ndigits - 1) * 32
-    while top > 0:
-        bits = bits + 1
-        top = top >> 1
-    return bits
+def _limbs_shift_left(out, a, n: int, bits: int) -> int:
+    """``out`` = ``a`` << ``bits`` (0 .. 31); returns the limb shifted out."""
+    carry: int = 0
+    offset: int = 0
+    end: int = n * 4
+    while offset < end:
+        cur: int = logical_shift_left_i64(load_i32(a, offset) & _LIMB_MASK, bits) | carry
+        store_i32(out, offset, cur)
+        carry = cur >> 32
+        offset = offset + 4
+    return carry
 
 
-def _trim(value) -> None:
-    """Drop the leading zero digits of a nonnegative integer."""
-    count: int = load_i32(value, PYINTOBJECT_NDIGITS_OFFSET)
-    while count > 0 and load_i32(value, PYINTOBJECT_DIGITS_OFFSET + (count - 1) * 4) == 0:
-        count = count - 1
-    store_i32(value, PYINTOBJECT_NDIGITS_OFFSET, count)
-    store_i32(value, PYINTOBJECT_SIGN_OFFSET, 0 if count == 0 else 1)
+def _limbs_shift_right(a, n: int, bits: int) -> None:
+    """``a`` >>= ``bits`` (0 .. 31) in place."""
+    if bits == 0:
+        return
+    high: int = 0
+    offset: int = (n - 1) * 4
+    while offset >= 0:
+        cur: int = logical_shift_left_i64(high, 32) | (load_i32(a, offset) & _LIMB_MASK)
+        store_i32(a, offset, cur >> bits)
+        high = cur & _LIMB_MASK
+        offset = offset - 4
 
 
-def _store_u32(obj, offset: int, value: int) -> None:
-    if value >= 2147483648:
-        value = value - 4294967296
-    store_i32(obj, offset, value)
-
-
-def _divide_by_digit(a, divisor: int, q_out, r_out) -> int:
-    """|a| divided by one 32-bit digit."""
-    count: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    quotient = py_bigint_alloc(count)
+def _limbs_div_limb(quotient, a, n: int, divisor: int) -> int:
+    """``a`` divided by one limb: the remainder, and n quotient limbs unless
+    ``quotient`` is NULL. ``quotient`` may be ``a``."""
+    rem: int = 0
+    keep: int = 1
     if ptr_is_null(quotient):
-        return -1
-    rest: int = 0
-    index: int = count - 1
-    while index >= 0:
-        offset: int = PYINTOBJECT_DIGITS_OFFSET + index * 4
-        part: int = logical_shift_left_i64(rest, 32) | _load_u32(a, offset)
-        _store_u32(quotient, offset, unsigned_div_i64(part, divisor))
-        rest = unsigned_rem_i64(part, divisor)
-        index = index - 1
-    _trim(quotient)
-    remainder = py_bigint_from_i64(rest)
-    if ptr_is_null(remainder):
-        free(quotient)
-        return -1
-    store_ptr(q_out, 0, quotient)
-    store_ptr(r_out, 0, remainder)
-    return 0
+        keep = 0
+    offset: int = (n - 1) * 4
+    while offset >= 0:
+        cur: int = logical_shift_left_i64(rem, 32) | (load_i32(a, offset) & _LIMB_MASK)
+        digit: int = unsigned_div_i64(cur, divisor)
+        rem = (cur - wrapping_mul_i64(digit, divisor)) & _LIMB_MASK
+        if keep != 0:
+            store_i32(quotient, offset, digit)
+        offset = offset - 4
+    return rem
 
 
-def _quotient_digit(top: int, second: int, third: int, head: int, following: int) -> int:
-    """The digit Knuth's step D3 finds for three digits of the dividend over
-    the first two of the normalized divisor: right, or one too large."""
-    part: int = logical_shift_left_i64(top, 32) | second
-    digit: int = unsigned_div_i64(part, head)
-    rest: int = unsigned_rem_i64(part, head)
-    while digit > 4294967295 or unsigned_greater_i64(
-            wrapping_mul_i64(digit, following), logical_shift_left_i64(rest, 32) | third):
-        digit = digit - 1
-        rest = rest + head
-        if rest > 4294967295:
-            return digit
-    return digit
-
-
-def _subtract_multiple(u, start: int, v, count: int, digit: int) -> int:
-    """Take ``digit`` times ``v`` from the digits of ``u`` at ``start``; 1 when
-    that went below zero and one ``v`` was added back."""
+def _limbs_sub_mul(u, v, n: int, factor: int) -> int:
+    """``u`` -= ``v`` * ``factor`` over n limbs; returns what the limb above
+    still owes."""
     carry: int = 0
-    index: int = 0
-    offset: int = PYINTOBJECT_DIGITS_OFFSET + start * 4
-    while index < count:
-        product: int = wrapping_mul_i64(digit, _load_u32(v, PYINTOBJECT_DIGITS_OFFSET + index * 4))
-        left: int = _load_u32(u, offset + index * 4) - (product & 4294967295) - carry
-        _store_u32(u, offset + index * 4, left & 4294967295)
-        carry = logical_shift_right_i64(product, 32) - (left >> 32)
-        index = index + 1
-    left = _load_u32(u, offset + count * 4) - carry
-    _store_u32(u, offset + count * 4, left & 4294967295)
-    if left >= 0:
-        return 0
-    carry = 0
-    index = 0
-    while index < count:
-        total: int = (_load_u32(u, offset + index * 4) + carry
-                      + _load_u32(v, PYINTOBJECT_DIGITS_OFFSET + index * 4))
-        _store_u32(u, offset + index * 4, total & 4294967295)
+    offset: int = 0
+    end: int = n * 4
+    pairs: int = end - 4
+    while offset < pairs:
+        # The loop below, for the two limbs of one word.
+        two: int = load_i64(v, offset)
+        old: int = load_i64(u, offset)
+        low: int = wrapping_mul_i64(two & _LIMB_MASK, factor) + carry
+        low_diff: int = (old & _LIMB_MASK) - (low & _LIMB_MASK)
+        high: int = (wrapping_mul_i64(logical_shift_right_i64(two, 32), factor)
+                     + logical_shift_right_i64(low, 32) - (low_diff >> 32))
+        high_diff: int = logical_shift_right_i64(old, 32) - (high & _LIMB_MASK)
+        store_i64(u, offset, (low_diff & _LIMB_MASK) | logical_shift_left_i64(high_diff, 32))
+        carry = logical_shift_right_i64(high, 32) - (high_diff >> 32)
+        offset = offset + 8
+    while offset < end:
+        product: int = wrapping_mul_i64(load_i32(v, offset) & _LIMB_MASK, factor) + carry
+        diff: int = (load_i32(u, offset) & _LIMB_MASK) - (product & _LIMB_MASK)
+        store_i32(u, offset, diff)
+        carry = logical_shift_right_i64(product, 32) - (diff >> 32)
+        offset = offset + 4
+    return carry
+
+
+def _limbs_add_back(u, v, n: int) -> int:
+    """``u`` += ``v`` over n limbs; returns the carry."""
+    carry: int = 0
+    offset: int = 0
+    end: int = n * 4
+    while offset < end:
+        total: int = (load_i32(u, offset) & _LIMB_MASK) + (load_i32(v, offset) & _LIMB_MASK) + carry
+        store_i32(u, offset, total)
         carry = total >> 32
-        index = index + 1
-    _store_u32(u, offset + count * 4, (_load_u32(u, offset + count * 4) + carry) & 4294967295)
-    return 1
+        offset = offset + 4
+    return carry
 
 
-def _divide_magnitudes(a, b, q_out, r_out) -> int:
-    """|a| // |b| and |a| % |b| as new nonnegative integers, by Knuth's
-    algorithm D over 32-bit digits; -1 when memory runs out."""
-    if _abs_cmp(a, b) < 0:
-        store_ptr(q_out, 0, py_bigint_alloc(0))
-        store_ptr(r_out, 0, _copy_abs(a))
-        if ptr_is_null(load_ptr(q_out, 0)) or ptr_is_null(load_ptr(r_out, 0)):
-            free(load_ptr(q_out, 0))
-            free(load_ptr(r_out, 0))
-            return -1
-        return 0
-    n: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
-    if n == 1:
-        return _divide_by_digit(a, _load_u32(b, PYINTOBJECT_DIGITS_OFFSET), q_out, r_out)
-    m: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    shift: int = n * 32 - _bit_length_mag(b)
-    v = py_bigint_alloc(n)
-    u = py_bigint_alloc(m + 1)
-    quotient = py_bigint_alloc(m - n + 1)
-    if ptr_is_null(v) or ptr_is_null(u) or ptr_is_null(quotient):
-        free(v)
-        free(u)
-        free(quotient)
-        return -1
-    _shift_digits_left(b, n, shift, v, n)
-    _shift_digits_left(a, m, shift, u, m + 1)
-    head: int = _load_u32(v, PYINTOBJECT_DIGITS_OFFSET + (n - 1) * 4)
-    following: int = _load_u32(v, PYINTOBJECT_DIGITS_OFFSET + (n - 2) * 4)
-    j: int = m - n
+def _limbs_div_long(quotient, u, v, na: int, nb: int) -> None:
+    """Algorithm D on normalized operands, nb >= 2.
+
+    ``u`` holds na + 1 limbs and ends as the remainder in its low nb limbs.
+    ``v``'s top bit is set. ``quotient`` gets na - nb + 1 limbs unless NULL.
+    """
+    keep: int = 1
+    if ptr_is_null(quotient):
+        keep = 0
+    top: int = load_i32(v, (nb - 1) * 4) & _LIMB_MASK
+    second: int = load_i32(v, (nb - 2) * 4) & _LIMB_MASK
+    j: int = na - nb
     while j >= 0:
-        offset: int = PYINTOBJECT_DIGITS_OFFSET + (j + n) * 4
-        digit: int = _quotient_digit(
-            _load_u32(u, offset), _load_u32(u, offset - 4), _load_u32(u, offset - 8), head, following)
+        window = ptr_add(u, j * 4)
+        head: int = load_i32(window, nb * 4) & _LIMB_MASK
+        next_limb: int = load_i32(window, (nb - 1) * 4) & _LIMB_MASK
+        third: int = load_i32(window, (nb - 2) * 4) & _LIMB_MASK
+        digit: int = _LIMB_MASK
+        rest: int = next_limb + top
+        if head < top:
+            # head == top would give 2**32, one more than a limb holds; its
+            # estimate is 2**32 - 1 with the remainder set above.
+            pair: int = logical_shift_left_i64(head, 32) | next_limb
+            digit = unsigned_div_i64(pair, top)
+            rest = (pair - wrapping_mul_i64(digit, top)) & _LIMB_MASK
+        while rest <= _LIMB_MASK and unsigned_greater_i64(
+                wrapping_mul_i64(digit, second), logical_shift_left_i64(rest, 32) | third):
+            digit = digit - 1
+            rest = rest + top
         if digit != 0:
-            digit = digit - _subtract_multiple(u, j, v, n, digit)
-        _store_u32(quotient, PYINTOBJECT_DIGITS_OFFSET + j * 4, digit)
+            left: int = head - _limbs_sub_mul(window, v, nb, digit)
+            if left < 0:
+                digit = digit - 1
+                left = left + _limbs_add_back(window, v, nb)
+            store_i32(window, nb * 4, left)
+        if keep != 0:
+            store_i32(quotient, j * 4, digit)
         j = j - 1
-    # The remainder is left in the low digits of u, still shifted.
-    j = 0
-    while j < n:
-        low: int = _load_u32(u, PYINTOBJECT_DIGITS_OFFSET + j * 4) >> shift
-        high: int = _load_u32(u, PYINTOBJECT_DIGITS_OFFSET + (j + 1) * 4)
-        _store_u32(u, PYINTOBJECT_DIGITS_OFFSET + j * 4,
-                   low | (logical_shift_left_i64(high, 32 - shift) & 4294967295))
-        j = j + 1
-    store_i32(u, PYINTOBJECT_NDIGITS_OFFSET, n)
-    free(v)
-    _trim(u)
-    _trim(quotient)
-    store_ptr(q_out, 0, quotient)
-    store_ptr(r_out, 0, u)
+
+
+@c_abi_export("py_limbs_rem_normalized")
+def py_limbs_rem_normalized(u, v, na: int, nb: int) -> int:
+    """Leave ``u`` mod ``v`` in the low nb limbs of ``u``, which holds na + 1
+    limbs, the highest below ``v``'s. nb >= 2 and ``v``'s top bit is set."""
+    _limbs_div_long(null(), u, v, na, nb)
     return 0
 
 
-def _shift_digits_left(source, count: int, shift: int, out, room: int) -> None:
-    """The ``count`` digits of ``source`` times 2**shift, shift < 32, in the
-    ``room`` digits of ``out``."""
-    carry: int = 0
-    index: int = 0
-    while index < room:
-        digit: int = 0
-        if index < count:
-            digit = _load_u32(source, PYINTOBJECT_DIGITS_OFFSET + index * 4)
-        total: int = logical_shift_left_i64(digit, shift) | carry
-        _store_u32(out, PYINTOBJECT_DIGITS_OFFSET + index * 4, total & 4294967295)
-        carry = total >> 32
-        index = index + 1
+def _limbs_divmod(quotient, remainder, a, na: int, b, nb: int) -> int:
+    """``a`` divided by ``b``, whose top limb is not zero, for na >= nb >= 1.
+
+    ``quotient`` (na - nb + 1 limbs) may be NULL; ``remainder`` gets nb
+    limbs. Returns -1 without memory.
+    """
+    if nb == 1:
+        store_i32(remainder, 0, _limbs_div_limb(quotient, a, na, load_i32(b, 0) & _LIMB_MASK))
+        return 0
+    work = malloc((na + 1 + nb) * 4)
+    if ptr_is_null(work):
+        return -1
+    divisor = ptr_add(work, (na + 1) * 4)
+    bits: int = _limb_leading_zeros(load_i32(b, (nb - 1) * 4) & _LIMB_MASK)
+    store_i32(work, na * 4, _limbs_shift_left(work, a, na, bits))
+    _limbs_shift_left(divisor, b, nb, bits)
+    _limbs_div_long(quotient, work, divisor, na, nb)
+    _limbs_shift_right(work, nb, bits)
+    memcpy(remainder, work, nb * 4)
+    free(work)
+    return 0
+
+
+def _limbs_increment(a, n: int) -> None:
+    offset: int = 0
+    end: int = n * 4
+    while offset < end:
+        total: int = (load_i32(a, offset) & _LIMB_MASK) + 1
+        store_i32(a, offset, total)
+        if total <= _LIMB_MASK:
+            return
+        offset = offset + 4
+
+
+def _limbs_reverse_sub(r, b, n: int) -> None:
+    """``r`` = ``b`` - ``r`` over n limbs, for r <= b."""
+    borrow: int = 0
+    offset: int = 0
+    end: int = n * 4
+    while offset < end:
+        diff: int = (load_i32(b, offset) & _LIMB_MASK) - (load_i32(r, offset) & _LIMB_MASK) + borrow
+        store_i32(r, offset, diff)
+        borrow = diff >> 32
+        offset = offset + 4
+
+
+def _set_size_and_sign(value, n: int, sign: int) -> None:
+    n = _limbs_normalized_size(ptr_add(value, PYINTOBJECT_DIGITS_OFFSET), n)
+    store_i32(value, PYINTOBJECT_NDIGITS_OFFSET, n)
+    if n == 0:
+        sign = 0
+    store_i32(value, PYINTOBJECT_SIGN_OFFSET, sign)
 
 
 @c_abi_export("py_bigint_divmod")
 def py_bigint_divmod(a, b, q_out, r_out) -> int:
-    if load_i32(b, PYINTOBJECT_SIGN_OFFSET) == 0:
+    """Store ``a // b`` and ``a % b`` as new heap ints through ``q_out`` and
+    ``r_out``. Either may be NULL, and that result is not built. Returns -1
+    for a zero divisor or without memory, storing nothing."""
+    sign_a: int = load_i32(a, PYINTOBJECT_SIGN_OFFSET)
+    sign_b: int = load_i32(b, PYINTOBJECT_SIGN_OFFSET)
+    if sign_b == 0:
         return -1
-
-    parts = stack_alloc(16)
-    if _divide_magnitudes(a, b, parts, ptr_add(parts, 8)) != 0:
-        return -1
-    q = load_ptr(parts, 0)
-    r = load_ptr(parts, 8)
-
-    sa: int = load_i32(a, PYINTOBJECT_SIGN_OFFSET)
-    sb: int = load_i32(b, PYINTOBJECT_SIGN_OFFSET)
-    if sa != 0:
-        if sa == sb:
-            store_i32(q, PYINTOBJECT_SIGN_OFFSET, 1)
-        else:
-            store_i32(q, PYINTOBJECT_SIGN_OFFSET, -1)
-        if load_i32(q, PYINTOBJECT_NDIGITS_OFFSET) == 0:
-            store_i32(q, PYINTOBJECT_SIGN_OFFSET, 0)
-
-        if load_i32(r, PYINTOBJECT_NDIGITS_OFFSET) == 0:
-            store_i32(r, PYINTOBJECT_SIGN_OFFSET, 0)
-        else:
-            store_i32(r, PYINTOBJECT_SIGN_OFFSET, sa)
-
-    if sa * sb < 0 and load_i32(r, PYINTOBJECT_NDIGITS_OFFSET) > 0:
-        one = py_bigint_from_i64(1)
-        if ptr_is_null(one):
-            free(q)
-            free(r)
+    na: int = 0
+    if sign_a != 0:
+        na = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
+    nb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
+    want_q: int = 1
+    if ptr_is_null(q_out):
+        want_q = 0
+    nq: int = 0
+    if na >= nb:
+        nq = na - nb + 1
+    q = null()
+    q_limbs = null()
+    if want_q != 0:
+        # One more limb for the step to the floor.
+        q = py_bigint_alloc(nq + 1)
+        if ptr_is_null(q):
             return -1
-        q2 = py_bigint_sub(q, one)
-        free(one)
+        q_limbs = ptr_add(q, PYINTOBJECT_DIGITS_OFFSET)
+    r = py_bigint_alloc(nb)
+    if ptr_is_null(r):
         free(q)
-        if ptr_is_null(q2):
-            free(r)
-            return -1
-        q = q2
-
-        r2 = py_bigint_add(r, b)
+        return -1
+    r_limbs = ptr_add(r, PYINTOBJECT_DIGITS_OFFSET)
+    a_limbs = ptr_add(a, PYINTOBJECT_DIGITS_OFFSET)
+    b_limbs = ptr_add(b, PYINTOBJECT_DIGITS_OFFSET)
+    if nq == 0:
+        memcpy(r_limbs, a_limbs, na * 4)
+    elif _limbs_divmod(q_limbs, r_limbs, a_limbs, na, b_limbs, nb) != 0:
+        free(q)
         free(r)
-        if ptr_is_null(r2):
-            free(q)
-            return -1
-        r = r2
-
-    store_ptr(q_out, 0, q)
-    store_ptr(r_out, 0, r)
+        return -1
+    if sign_a + sign_b == 0 and _limbs_normalized_size(r_limbs, nb) != 0:
+        # Signs differ: the floor is one further from zero and the remainder
+        # takes the divisor's sign.
+        _limbs_reverse_sub(r_limbs, b_limbs, nb)
+        if want_q != 0:
+            _limbs_increment(q_limbs, nq + 1)
+    if want_q != 0:
+        _set_size_and_sign(q, nq + 1, 1 if sign_a == sign_b else -1)
+        store_ptr(q_out, 0, q)
+    if ptr_is_null(r_out):
+        free(r)
+    else:
+        _set_size_and_sign(r, nb, sign_b)
+        store_ptr(r_out, 0, r)
     return 0
+
+
+def _bit_length_mag(a) -> int:
+    n: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
+    if n <= 0:
+        return 0
+    top: int = load_i32(a, PYINTOBJECT_DIGITS_OFFSET + (n - 1) * 4) & _LIMB_MASK
+    return n * 32 - _limb_leading_zeros(top)
+
+
+def _copy_with_sign(a, sign: int):
+    n: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
+    result = py_bigint_alloc(n)
+    if ptr_is_null(result):
+        return result
+    memcpy(ptr_add(result, PYINTOBJECT_DIGITS_OFFSET), ptr_add(a, PYINTOBJECT_DIGITS_OFFSET), n * 4)
+    _set_size_and_sign(result, n, sign)
+    return result
 
 
 @c_abi_export("py_bigint_true_divide")
@@ -310,7 +349,8 @@ def py_bigint_true_divide(a, b) -> float:
     if difference < -1021:
         shift = -1021 - 55
     inexact: int = 0
-    dividend = _copy_abs(a)
+    # With the divisor's sign the quotient is the one of the magnitudes.
+    dividend = _copy_with_sign(a, load_i32(b, PYINTOBJECT_SIGN_OFFSET))
     if ptr_is_null(dividend):
         return _out_of_memory()
     if shift <= 0:
@@ -322,7 +362,7 @@ def py_bigint_true_divide(a, b) -> float:
     if ptr_is_null(scaled):
         return _out_of_memory()
     parts = stack_alloc(16)
-    status: int = _divide_magnitudes(scaled, b, parts, ptr_add(parts, 8))
+    status: int = py_bigint_divmod(scaled, b, parts, ptr_add(parts, 8))
     free(scaled)
     if status != 0:
         return _out_of_memory()
@@ -366,7 +406,7 @@ def _low_bits_nonzero(value, count: int) -> int:
         index = index + 1
     rest: int = count & 31
     if rest != 0:
-        digit: int = _load_u32(value, PYINTOBJECT_DIGITS_OFFSET + index * 4)
+        digit: int = load_i32(value, PYINTOBJECT_DIGITS_OFFSET + index * 4) & _LIMB_MASK
         if (digit & (logical_shift_left_i64(1, rest) - 1)) != 0:
             return 1
     return 0
