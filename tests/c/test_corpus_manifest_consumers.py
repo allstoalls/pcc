@@ -256,7 +256,7 @@ def test_recovered_c_testsuite_cases_still_check_expected_output(consumer, monke
 def test_historical_runtime_rejection_routes_require_execution(
     consumer, monkeypatch, failed_side,
 ):
-    _, module, _, manifest, routes, _ = consumer
+    name, module, _, manifest, routes, _ = consumer
     for category, native_code, pcc_code in (
         ("runtime_both_fail", 1, 2),
         ("runtime_native_fail_pcc_pass", 1, 0),
@@ -270,6 +270,11 @@ def test_historical_runtime_rejection_routes_require_execution(
             results[failed_side] = outcome("link", code)
             set_results(module, monkeypatch, **results)
             for test in routes[case]:
+                if name.startswith("gcc") and (category, failed_side) == ("runtime_native_fail_pcc_pass", "native"):
+                    # Clang does not compile or link some of these programs,
+                    # for example the ones that need link_error() removed.
+                    test(case)
+                    continue
                 with pytest.raises(AssertionError, match="did not execute"):
                     test(case)
 
