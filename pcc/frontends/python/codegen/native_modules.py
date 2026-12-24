@@ -2313,8 +2313,9 @@ class NativeModuleAliasMixin:
 
     def _program_module_variable(self, module_name: Optional[str], attr_name: str) -> bool:
         """Whether every module of the program shares the variable
-        ``attr_name`` of its module ``module_name`` for reads and writes."""
-        if module_name is None or module_name not in getattr(self, "_sibling_module_inits", ()):
+        ``attr_name`` of its module ``module_name`` for reads and writes.
+        Reads of sys project its names (_native_sys_attribute_projection)."""
+        if module_name in (None, "sys") or module_name not in getattr(self, "_sibling_module_inits", ()):
             return False
         info = (self._native_module_exports or {}).get(module_name, {}).get(attr_name)
         return (info is not None and info.get("kind") == "module_global"

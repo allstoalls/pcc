@@ -110,14 +110,14 @@ class AttrLoadLoweringMixin:
         if isinstance(expr.obj, Attr):
             if (module == "sys" and isinstance(expr.obj.obj, Name)
                     and expr.obj.name == "implementation"
-                    and self._native_module_attr_global_if_exists("sys", "implementation") is None):
+                    and not self._sys_attribute_is_assigned("implementation")):
                 if expr.name == "name":
                     return ("str", "pcc")
                 if expr.name == "cache_tag":
                     return ("none", None)
             if (module == "sys" and isinstance(expr.obj.obj, Name)
                     and expr.obj.name == "version_info"
-                    and self._native_module_attr_global_if_exists("sys", "version_info") is None):
+                    and not self._sys_attribute_is_assigned("version_info")):
                 versions = {"major": PYTHON_TARGET_MAJOR, "minor": PYTHON_TARGET_MINOR,
                             "micro": PYTHON_TARGET_MICRO}
                 if expr.name in versions:
@@ -197,6 +197,12 @@ class AttrLoadLoweringMixin:
                 and name in (self._native_module_exports or {}).get("sys", {})):
             return ("module", "sys", name)
         return None
+
+    def _sys_attribute_is_assigned(self, name) -> bool:
+        """Whether the program assigns ``sys.<name>``."""
+        info = (self._native_module_exports or {}).get("sys", {}).get(name)
+        return (info is not None and bool(info.get("assigned_outside"))
+                or self._native_module_attr_global_if_exists("sys", name) is not None)
 
     def _sys_attribute_lives_on_module(self, name) -> bool:
         """Whether a write of ``sys.<name>`` belongs on the linked module

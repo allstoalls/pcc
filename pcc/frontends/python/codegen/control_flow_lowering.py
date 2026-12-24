@@ -204,6 +204,7 @@ class ControlFlowLoweringMixin:
                 and isinstance(lhs.obj, Attr) and lhs.obj.name == "implementation"
                 and isinstance(lhs.obj.obj, Name)
                 and self._native_builtin_module_for_name(lhs.obj.obj.ident) == "sys"
+                and not self._sys_attribute_is_assigned("implementation")
                 and isinstance(expr.rhs, StrLit)
             ):
                 equal = expr.rhs.value == "pcc"

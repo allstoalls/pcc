@@ -10019,7 +10019,8 @@ def _globals_assigned_outside(own_exports) -> set:
     names = set()
     if isinstance(own_exports, dict):
         for export_name, info in own_exports.items():
-            if isinstance(info, dict) and info.get("assigned_outside"):
+            if (isinstance(info, dict) and info.get("assigned_outside")
+                    and info.get("kind") == "module_global" and info.get("storage_owner") == "managed"):
                 names.add(export_name)
     return names
 

@@ -572,6 +572,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_native_builtin_value_kind_for_expr",
     "_native_module_attr_global",
     "_native_module_for_name",
+    "_sys_attribute_is_assigned",
     "_visible_module_alias",
     "_program_module_variable",
     "_shared_module_variable",

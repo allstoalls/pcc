@@ -1204,16 +1204,19 @@ def _closed_world_publish_assigned_globals(native_exports, attribute_writes, ass
     export publishes an object slot, which the provider's own inference
     follows (``_published_module_binding_type``): any value may be there when
     a function of the provider reads it. So every reader and writer shares
-    one ``PyObject*`` binding.
+    one ``PyObject*`` binding. Another export keeps its form and only tells
+    that its value is not known at compile time.
     """
     from pcc.frontends.python.py_ast import DynType as _DynType
 
     for path, name in attribute_writes:
-        names = assignable.get(path)
-        if names is None or name not in names:
-            continue
         exports = native_exports.get(path)
         if not isinstance(exports, dict):
+            continue
+        names = assignable.get(path)
+        if names is None or name not in names:
+            if name in exports:
+                exports[name]["assigned_outside"] = True
             continue
         exports[name] = {
             "kind": "module_global",
