@@ -19,11 +19,12 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_markupbase", "_py_warnings", "_weakrefset", "base64", "cmd", "codecs", "colorsys", "configparser",
-    "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "graphlib", "hmac", "html/__init__",
-    "html/entities", "html/parser", "io", "locale", "mimetypes", "netrc", "nturl2path", "numbers", "optparse",
-    "pty", "quopri", "reprlib", "sched", "secrets", "shlex", "stat", "stringprep", "tabnanny", "textwrap",
-    "timeit", "tokenize", "tty", "types", "urllib/parse", "warnings", "wave", "weakref", "webbrowser",
+    "_markupbase", "_py_warnings", "_strptime", "_weakrefset", "base64", "calendar", "cmd", "codecs",
+    "colorsys", "configparser", "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "graphlib",
+    "hmac", "html/__init__", "html/entities", "html/parser", "io", "locale", "mimetypes", "netrc", "nturl2path",
+    "numbers", "optparse", "pty", "quopri", "reprlib", "sched", "secrets", "shlex", "stat", "stringprep",
+    "tabnanny", "textwrap", "timeit", "tokenize", "tty", "types", "urllib/parse", "warnings", "wave", "weakref",
+    "webbrowser",
 ) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py")))
 
 _PROGRAMS = {
@@ -197,7 +198,7 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "collections_module", "contextlib_module", "copy_module",
-              "enum_module", "functools_module", "operator_module", "types_module", "warnings_module"):
+              "enum_module", "functools_module", "operator_module", "time_module", "builtin_docs", "types_module", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("file_control", "terminal_control", "posix_subprocess"):

@@ -1,8 +1,28 @@
-"""pcc.stdlib.time — libc-backed ``time`` surface.
+"""This module provides various functions to manipulate time values.
 
-Scope: what pcc's own source (and the self-host benchmark harness)
-actually calls.
+There are two standard representations of time.  One is the number
+of seconds since the Epoch, in UTC (a.k.a. GMT).  It may be an integer
+or a floating-point number (to represent fractions of seconds).
+The epoch is the point where the time starts, the return value of time.gmtime(0).
+It is January 1, 1970, 00:00:00 (UTC) on all platforms.
+
+The other representation is a tuple of 9 integers giving local time.
+The tuple items are:
+  year (including century, e.g. 1998)
+  month (1-12)
+  day (1-31)
+  hours (0-23)
+  minutes (0-59)
+  seconds (0-59)
+  weekday (0-6, Monday is 0)
+  Julian day (day in the year, 1-366)
+  DST (Daylight Savings Time) flag (-1, 0 or 1)
+If the DST flag is 0, the time is given in the regular time zone;
+if it is 1, the time is given in the DST time zone;
+if it is -1, mktime() should guess based on the date and time.
 """
+# The clocks by number and tzset are in _time_posix, a system's own part in
+# _time_darwin, _time_linux or _time_windows.
 
 from __future__ import annotations
 
@@ -16,6 +36,13 @@ from pcc.unsafe import (
 )
 from pcc.stdlib import _structseq
 
+if _native_sys.platform != "win32":
+    from _time_posix import *
+    from _time_posix import _clock_facts, _mktime, _read_zone
+else:
+    from _time_windows import _clock_facts, _mktime
+
+_STRUCT_TM_ITEMS = 11
 
 # PCC calls the owned runtime ABI directly: its "time" import resolves to
 # this provider. The sys implementation guard also preserves interpreted use.
@@ -292,12 +319,13 @@ def _tm_int(value):
     return number
 
 
-def _tm_from_tuple(tm, value):
-    """Fill ``tm`` from a time tuple as CPython's gettmarg() and checktm() do."""
+def _tm_from_tuple(tm, value, function="strftime", checked=True):
+    """Fill ``tm`` from a time tuple as CPython's gettmarg() does and, when
+    ``checked``, require each field in its range as checktm() does."""
     if not isinstance(value, tuple):
         raise TypeError("Tuple or struct_time argument required")
     if len(value) != 9:
-        raise TypeError("strftime(): illegal time tuple argument")
+        raise TypeError(function + "(): illegal time tuple argument")
     year = _tm_int(value[0])
     month = _tm_int(value[1]) - 1
     day = _tm_int(value[2])
@@ -311,30 +339,31 @@ def _tm_from_tuple(tm, value):
     dst = _tm_int(value[8])
     if year < -2147483648 + 1900:
         raise OverflowError("year out of range")
-    if month == -1:
-        month = 0
-    elif month < 0 or month > 11:
-        raise ValueError("month out of range")
-    if day == 0:
-        day = 1
-    elif day < 0 or day > 31:
-        raise ValueError("day of month out of range")
-    if hour < 0 or hour > 23:
-        raise ValueError("hour out of range")
-    if minute < 0 or minute > 59:
-        raise ValueError("minute out of range")
-    if second < 0 or second > 61:
-        raise ValueError("seconds out of range")
-    if weekday < 0:
-        raise ValueError("day of week out of range")
-    if yearday == -1:
-        yearday = 0
-    elif yearday < 0 or yearday > 365:
-        raise ValueError("day of year out of range")
-    if dst < -1:
-        dst = -1
-    elif dst > 1:
-        dst = 1
+    if checked:
+        if month == -1:
+            month = 0
+        elif month < 0 or month > 11:
+            raise ValueError("month out of range")
+        if day == 0:
+            day = 1
+        elif day < 0 or day > 31:
+            raise ValueError("day of month out of range")
+        if hour < 0 or hour > 23:
+            raise ValueError("hour out of range")
+        if minute < 0 or minute > 59:
+            raise ValueError("minute out of range")
+        if second < 0 or second > 61:
+            raise ValueError("seconds out of range")
+        if weekday < 0:
+            raise ValueError("day of week out of range")
+        if yearday == -1:
+            yearday = 0
+        elif yearday < 0 or yearday > 365:
+            raise ValueError("day of year out of range")
+        if dst < -1:
+            dst = -1
+        elif dst > 1:
+            dst = 1
     store_i64(tm, _TM_GMTOFF, 0)
     store_ptr(tm, _TM_ZONE, null())
     if type(value) is struct_time:
@@ -414,6 +443,133 @@ def gmtime(seconds=None, /):
     return _record_from_tm(buffer)
 
 
+_WEEKDAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _tm_text(tm):
+    return "%s %s%3d %.2d:%.2d:%.2d %d" % (
+        _WEEKDAYS[load_i32(tm, _TM_WDAY)], _MONTHS[load_i32(tm, _TM_MON)], load_i32(tm, _TM_MDAY),
+        load_i32(tm, _TM_HOUR), load_i32(tm, _TM_MIN), load_i32(tm, _TM_SEC), 1900 + load_i32(tm, _TM_YEAR))
+
+
+def asctime(*time_tuple):
+    """asctime([time_tuple]) -> string
+
+    Convert a time tuple to a string, e.g. 'Sat Jun 06 16:26:11 1998'.
+    When the time tuple is not present, current time as returned by localtime()
+    is used."""
+    if len(time_tuple) > 1:
+        raise TypeError("asctime expected at most 1 argument, got " + str(len(time_tuple)))
+    tm = stack_alloc(_TM_SIZE)
+    # The tuple keeps a zone text alive while tm points at it.
+    value = time_tuple[0] if time_tuple else tuple(localtime())
+    _tm_from_tuple(tm, value, "asctime")
+    return _tm_text(tm)
+
+
+def ctime(seconds=None, /):
+    """ctime([seconds]) -> string
+
+    Convert a time in seconds since the Epoch to a string in local time.
+    This is equivalent to asctime(localtime(seconds)). When 'seconds' is not
+    passed in, convert the current time instead."""
+    return asctime(tuple(localtime(seconds)))
+
+
+def mktime(time_tuple, /):
+    """mktime(time_tuple) -> floating-point number
+
+    Convert a time tuple in local time to seconds since the Epoch.
+    Note that mktime(gmtime(0)) will not generally return zero for most
+    time zones; instead the returned value will either be equal to that
+    of the timezone or altzone attributes on the time module."""
+    tm = stack_alloc(_TM_SIZE)
+    _tm_from_tuple(tm, time_tuple, "mktime", False)
+    return float(_mktime(tm))
+
+
+def strptime(*args):
+    """strptime(string[, format]) -> struct_time
+
+    Parse a string to a time tuple according to a format specification.
+    See the library reference manual for formatting codes (same as
+    strftime()).
+
+    Commonly used format codes:
+
+    %Y  Year with century as a decimal number.
+    %m  Month as a decimal number [01,12].
+    %d  Day of the month as a decimal number [01,31].
+    %H  Hour (24-hour clock) as a decimal number [00,23].
+    %M  Minute as a decimal number [00,59].
+    %S  Second as a decimal number [00,61].
+    %z  Time zone offset from UTC.
+    %a  Locale's abbreviated weekday name.
+    %A  Locale's full weekday name.
+    %b  Locale's abbreviated month name.
+    %B  Locale's full month name.
+    %c  Locale's appropriate date and time representation.
+    %I  Hour (12-hour clock) as a decimal number [01,12].
+    %p  Locale's equivalent of either AM or PM.
+
+    Other codes may be available on your platform.  See documentation for
+    the C library strftime function."""
+    # A program links _strptime when it writes the name strptime.
+    import _strptime
+    return _strptime._strptime_time(*args)
+
+
+def get_clock_info(name, /):
+    """get_clock_info(name: str) -> dict
+
+    Get information of the specified clock."""
+    if not isinstance(name, str):
+        raise TypeError("get_clock_info() argument 1 must be str, not " + type(name).__name__)
+    facts = _clock_facts(name)
+    if facts is None:
+        raise ValueError("unknown clock")
+    implementation, monotonic, adjustable, resolution = facts
+    return type(_native_sys.implementation)(
+        implementation=implementation, monotonic=monotonic, adjustable=adjustable, resolution=resolution)
+
+
+_YEAR = (365 * 24 + 6) * 3600
+
+
+def _zone_facts():
+    """tzname, timezone, altzone and daylight, from the zone in January and July."""
+    start = int(time()) // _YEAR * _YEAR
+    january = localtime(start)
+    july = localtime(start + _YEAR // 2)
+    names = january.tm_zone, july.tm_zone
+    winter, summer = -january.tm_gmtoff, -july.tm_gmtoff
+    if winter < summer:
+        # The southern hemisphere has its summer time in January.
+        return (names[1], names[0]), summer, winter, 1
+    return names, winter, summer, int(winter != summer)
+
+
+tzname, timezone, altzone, daylight = _zone_facts()
+
+if _native_sys.platform != "win32":
+    def tzset():
+        """tzset()
+
+        Initialize, or reinitialize, the local timezone to the value stored in
+        os.environ['TZ']. The TZ environment variable should be specified in
+        standard Unix timezone format as documented in the tzset man page
+        (eg. 'US/Eastern', 'Europe/Amsterdam'). Unknown timezones will silently
+        fall back to UTC. If the TZ environment variable is not set, the local
+        timezone is set to the systems best guess of wallclock time.
+        Changing the TZ environment variable without calling tzset *may* change
+        the local timezone used by methods such as localtime, but this behaviour
+        should not be relied on."""
+        global tzname, timezone, altzone, daylight
+        _read_zone()
+        tzname, timezone, altzone, daylight = _zone_facts()
+
+
 if _native_sys.implementation.name == "pcc":
     # Builtin functions in CPython: a class attribute that holds one, such as
     # logging.Formatter.converter, does not bind it to the instance.
@@ -431,3 +587,15 @@ if _native_sys.implementation.name == "pcc":
     _publish_builtin(strftime, "time", "strftime", "time.strftime")
     _publish_builtin(localtime, "time", "localtime", "time.localtime")
     _publish_builtin(gmtime, "time", "gmtime", "time.gmtime")
+    _publish_builtin(asctime, "time", "asctime", "time.asctime")
+    _publish_builtin(ctime, "time", "ctime", "time.ctime")
+    _publish_builtin(mktime, "time", "mktime", "time.mktime")
+    _publish_builtin(strptime, "time", "strptime", "time.strptime")
+    _publish_builtin(get_clock_info, "time", "get_clock_info", "time.get_clock_info")
+    if _native_sys.platform != "win32":
+        _publish_builtin(tzset, "time", "tzset", "time.tzset")
+        _publish_builtin(clock_gettime, "time", "clock_gettime", "time.clock_gettime")
+        _publish_builtin(clock_gettime_ns, "time", "clock_gettime_ns", "time.clock_gettime_ns")
+        _publish_builtin(clock_getres, "time", "clock_getres", "time.clock_getres")
+        _publish_builtin(clock_settime, "time", "clock_settime", "time.clock_settime")
+        _publish_builtin(clock_settime_ns, "time", "clock_settime_ns", "time.clock_settime_ns")
