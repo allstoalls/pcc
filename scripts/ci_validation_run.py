@@ -30,6 +30,15 @@ TIMEOUT = 90
 RSS = 1073741824
 DISK_FLOOR = 1073741824
 COLLECTION_MODULES = 10
+# The source producers and coverage reconciler omit only these upstream trees.
+# Materialized inputs, including files under these prefixes, are still hashed.
+SOURCE_SPARSE_PREFIXES = (
+    "projects/nginx-1.28.3/",
+    "projects/ChezScheme-10.4.1/",
+    "projects/ocaml-5.5.2/",
+    "projects/scryer-prolog-0.10.0/",
+    "projects/ghc-9.14.2/",
+)
 REFERENCES = ROOT / "scripts/data/ci_validation_references.json"
 CI_CONTRACT_MODULES = (
     "tests/python/test_compile_window_measurement.py",
@@ -784,7 +793,7 @@ def identity():
         if entry:
             status, name = entry.split(" ", 1)
             path = ROOT / name
-            if not path.exists() and status == "S" and name.startswith("projects/nginx-1.28.3/"):
+            if status == "S" and name.startswith(SOURCE_SPARSE_PREFIXES) and not path.exists():
                 omitted.append(name)
             else:
                 hashes[name] = _content_sha256(path)

@@ -427,6 +427,20 @@ def test_windows_admission_allows_only_named_system_libraries(tmp_path, monkeypa
             gate.verify_native_image(binary)
 
 
+def test_recorded_program_timeout_depends_on_its_own_log_environment(tmp_path, monkeypatch):
+    timeouts = []
+
+    def execute(command, *, env, timeout):
+        timeouts.append(timeout)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(support, "run_process_group_timeout", execute)
+    monkeypatch.setenv("PCC_LOG", "gc")  # The child environment, not the parent's, controls logging.
+    for environment in ({}, {"PCC_LOG": ""}, {"PCC_LOG": "gc"}):
+        support._record_execution(tmp_path, "probe", ["program"], environment)
+    assert timeouts == [10, 10, 120]
+
+
 @pytest.mark.parametrize("native_status", (0, 124))
 def test_canonical_shared_helper_runs_one_native_witness_without_selector(tmp_path, monkeypatch, native_status):
     calls = []
@@ -453,7 +467,7 @@ def test_canonical_shared_helper_runs_one_native_witness_without_selector(tmp_pa
     assert len(calls) == 2
     command, env, timeout = calls[1]
     assert command == [str(tmp_path / "program.out")]
-    assert "PCC_GC_BACKEND" not in env and env["PATH"] == "" and timeout == 120
+    assert "PCC_GC_BACKEND" not in env and env["PATH"] == "" and timeout == 10
     record = json.loads((tmp_path / "ownership-regression.json").read_text())
     assert record["schema"] == "pcc.ownership-regression.v2"
     assert "gc_backends" not in record
@@ -497,7 +511,7 @@ def test_shared_helper_runs_absolute_native_paths_with_no_host_fallback(tmp_path
         assert env["PCC_HOST_PYTHON"] == "/nonexistent/host-python"
         assert env["PCC_HOST_PCC"] == "/nonexistent/host-pcc"
         assert env["PCC_TEST_NO_NATIVE_PROVISIONING"] == env["PCC_NO_AUTO_PCC1"] == "1"
-        assert "LC_ALL" not in env and timeout == 120
+        assert "LC_ALL" not in env and timeout == 10
     record = json.loads((tmp_path / "ownership-regression.json").read_text())
     assert record["status"] == ("PASS" if not fail_native else "NATIVE_EXECUTION_FAILED")
     assert len(calls) == 2 and len(record["executions"]) == 1
@@ -680,7 +694,7 @@ def test_input_ir_uses_one_compile_and_survives_original_failure(tmp_path, monke
     def execute(command, *, env, timeout):
         backend = env.get("PCC_GC_BACKEND")
         executions.append(backend)
-        assert timeout == 120
+        assert timeout == 10
         return subprocess.CompletedProcess(command, 1 if failure == "native" and command[0] == str(tmp_path / "program.out") else 0,
                                            stdout="ok\n", stderr="")
 
