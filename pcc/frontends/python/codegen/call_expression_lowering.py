@@ -998,6 +998,29 @@ class CallExpressionLoweringMixin:
             func.obj, "__class__", expr.args, expr.kwargs, expr.span,
         )
 
+    def _new_and_init_need_one_evaluation(self, expr: Call, class_info) -> bool:
+        """Whether direct calls of both ``__new__`` and ``__init__`` would
+        evaluate an operand twice that can have an effect or change between.
+
+        A constant or a local does neither: a local that another function
+        assigns is a cell by now.
+        """
+        if (getattr(class_info, "valueclass", False) or self._freestanding_module
+                or self._runtime_port_module):
+            return False
+        for operand in expr.args + tuple([value for _name, value in expr.kwargs]):
+            if isinstance(operand, (IntLit, FloatLit, BoolLit, NoneLit, StrLit)):
+                continue
+            if not isinstance(operand, Name) or operand.ident not in self.env:
+                break
+        else:
+            return False
+        for name in ("__new__", "__init__"):
+            if (self._resolve_method_mro(class_info.name, name) is None
+                    and name not in class_info.methods):
+                return False
+        return True
+
     def _checked_class_call_fits(self, expr: Call) -> bool:
         """Whether the operands of ``expr`` may be lowered in both arms."""
         return (not self._live_method_dispatch
@@ -2489,6 +2512,8 @@ class CallExpressionLoweringMixin:
                 # only the runtime class call builds.
                 or (class_info is not None
                     and self.class_lowering.class_derives_builtin_type(class_info))
+                or (class_info is not None
+                    and self._new_and_init_need_one_evaluation(expr, class_info))
             )
             if (classmethod_constructor and not constructor_unpacks
                     and not getattr(class_info, "valueclass", False)
