@@ -37,6 +37,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
+    PY_TYPE_COROUTINE,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
     PY_TYPE_FLOAT,
@@ -5490,11 +5491,15 @@ def _default_object_repr(o, tag: int):
             py_decref(head)
             head = py_str_new(cstr("<released memory at "), 20)
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
-    if tag == PY_TYPE_GEN:
-        qualname = py_gen_qualname(o)
+    if tag == PY_TYPE_GEN or tag == PY_TYPE_COROUTINE:
+        # A coroutine has the C string of its __qualname__ in word 16.
+        qualname = py_gen_qualname(o) if tag == PY_TYPE_GEN else load_ptr(o, 16)
         if ptr_is_null(qualname) == 0:
             # <generator object outer.<locals>.gen at 0x...>
             head = py_str_new(cstr("<generator object "), 18)
+            if tag == PY_TYPE_COROUTINE:
+                py_decref(head)
+                head = py_str_new(cstr("<coroutine object "), 18)
             head = _cat_take(head, py_str_new(qualname, strlen(qualname)))
             head = _cat_take(head, py_str_new(cstr(" at "), 4))
             return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
