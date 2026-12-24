@@ -256,6 +256,9 @@ _FILE_DETACHED = 1048576
 _FILE_WRITE_THROUGH = 2097152
 # The file does not close its descriptor (closefd=False).
 _FILE_KEEPS_DESCRIPTOR = 4194304
+# reconfigure() chose a codec that only the linked library has: the file below
+# is the library's text layer, which does all the work from then on.
+_FILE_LIBRARY_TEXT = 8388608
 # A text file opened with buffering=1: a write that ends a line flushes.
 _FILE_LINE_BUFFERED = 536870912
 # A utf-8-sig text file: UTF-8 with the signature EF BB BF at offset 0, which
@@ -905,6 +908,8 @@ def _file_attribute(file, name):
             return value
         if standard == 3:
             return py_str_new(cstr("backslashreplace"), 16)
+        if standard != 0:
+            return py_str_new(cstr("surrogateescape"), 15)
         return py_str_new(cstr("strict"), 6)
     if strcmp(name, cstr("newlines")) == 0:
         if (metadata & _FILE_DETACHED) != 0:
@@ -1101,7 +1106,7 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
             return -1
     if policy < 0 or policy == 7:
         # A handler without native code runs in the linked codecs.
-        opener = _file_linked_opener()
+        opener = pcc_file_linked_function(cstr("_open_text"))
         if ptr_is_null(opener) == 0:
             py_decref(opener)
             return _file_open_linked(slots, mode, descriptor_mode, buffering, converted)
@@ -1176,22 +1181,23 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
     return _file_adopt(slots, _FILE_RESULT)
 
 
-def _file_linked_opener():
-    """``_io._open_text``, a NEW reference, or NULL without an exception when
-    the program holds no ``_io``."""
+@c_abi_export("pcc_file_linked_function")
+def pcc_file_linked_function(name):
+    """A function of ``_io``, a NEW reference, or NULL without an exception
+    when the program holds no ``_io``."""
     module = py_compiled_module_import_by_name(cstr("_io"))
     if ptr_is_null(module):
         return null()
-    opener = py_obj_getattr(module, cstr("_open_text"))
+    function = py_obj_getattr(module, name)
     py_decref(module)
-    return opener
+    return function
 
 
 def _file_open_linked(slots, mode, descriptor_mode: int, buffering: int, converted: int) -> int:
     """Open a text file whose codec or error handler only the linked library
     has. The pending error, if any, stands when there is no such library."""
     py_tls_exc_swap_slot(ptr_add(slots, _FILE_ERROR * _FILE_BYTES))
-    opener = _file_linked_opener()
+    opener = pcc_file_linked_function(cstr("_open_text"))
     if py_err_occurred() != 0:
         return -1
     py_tls_exc_swap_slot(ptr_add(slots, _FILE_ERROR * _FILE_BYTES))
@@ -2238,15 +2244,20 @@ def py_file_open(path, mode):
 
 
 def _file_foreign(file) -> int:
-    """Whether ``file`` is not one of the runtime's files but, for example,
-    the text layer open() took from the linked library for its codec."""
+    """Whether another object does the work of ``file``: the file is, for
+    example, the text layer open() took from the linked library for its
+    codec, or stands for one."""
     if ptr_is_null(file) != 0:
         return 0
-    return 1 if _type_of(file) != PY_TYPE_FILE else 0
+    if _type_of(file) != PY_TYPE_FILE:
+        return 1
+    return 1 if (load_i64(file, 32) & _FILE_LIBRARY_TEXT) != 0 else 0
 
 
 def _file_foreign_call(file, name, count: int, first, second):
     """``file.name(first, second)`` with the first ``count`` arguments."""
+    if _type_of(file) == PY_TYPE_FILE:
+        file = _file_lower(file)
     method = py_obj_getattr(file, name)
     if ptr_is_null(method):
         return null()
@@ -2656,7 +2667,7 @@ def py_file_fileno(file):
 def _file_close(file, report: int) -> None:
     if ptr_is_null(file):
         return
-    if _type_of(file) != PY_TYPE_FILE:
+    if _file_foreign(file) != 0:
         if report != 0:
             py_decref(_file_foreign_call(file, cstr("close"), 0, null(), null()))
         return
@@ -2750,6 +2761,8 @@ def _std_stream_new(fd: int):
         metadata = metadata | _FILE_LINE_BUFFERED
     if fd == 2:
         metadata = metadata | (5 << 12)  # backslashreplace
+    else:
+        metadata = metadata | (3 << 12)  # surrogateescape, as in UTF-8 mode
     store_i64(out, 32, metadata)
     return out
 
@@ -3292,6 +3305,8 @@ def py_file_getattr(file, name):
     """
     if ptr_is_null(file) or _type_of(file) != PY_TYPE_FILE or ptr_is_null(name):
         return null()
+    if _file_foreign(file) != 0:
+        return py_obj_getattr(_file_lower(file), name)
     value = _file_attribute(file, name)
     if ptr_is_null(value) == 0 or py_err_occurred() != 0:
         return value

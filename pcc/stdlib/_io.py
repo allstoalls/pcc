@@ -27,7 +27,8 @@ BlockingIOError = BlockingIOError
 open = open
 
 # Files raise it in programs that never import io, so the runtime makes it.
-UnsupportedOperation = extern("py_file_unsupported_class", (), c_obj)()
+_file_unsupported_class = extern("py_file_unsupported_class", (), c_obj)
+UnsupportedOperation = _file_unsupported_class()
 
 
 def open_code(path):
@@ -981,7 +982,7 @@ underlying raw stream cannot accept more data at the moment."""
             output = self._output
             size = len(data)
             room = self._size - len(output)
-            if size <= room:
+            if size <= room and size < self._size:
                 output += data
                 return size
             try:
@@ -994,11 +995,13 @@ underlying raw stream cannot accept more data at the moment."""
                     return size
                 output += data[:room]
                 raise BlockingIOError(_would_block, "write could not complete without blocking", room) from None
-            # What does not fit the empty buffer goes straight to the stream.
+            # What fills the empty buffer goes straight to the stream.
             written = 0
-            while size - written > self._size:
+            while size - written >= self._size:
                 count = self._raw_write(data[written:] if written else data)
                 if count is None:
+                    if size - written == self._size:
+                        break
                     kept = data[written:written + self._size]
                     output += kept
                     raise BlockingIOError(_would_block, "write could not complete without blocking",
@@ -2611,6 +2614,13 @@ def _open_text(binary, mode, line_buffering, encoding, errors, newline):
     except BaseException:
         binary.close()
         raise
+    text.mode = mode
+    return text
+
+
+def _recode_text(binary, mode, line_buffering, write_through, encoding, errors, newline):
+    """The text layer for a file whose reconfigure() names such a codec."""
+    text = TextIOWrapper(binary, encoding, errors, newline, line_buffering, write_through)
     text.mode = mode
     return text
 

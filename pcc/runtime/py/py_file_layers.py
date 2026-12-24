@@ -38,6 +38,8 @@ pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_file_linked_function = extern("pcc_file_linked_function", (c_ptr,), c_ptr)
+py_bool_from_bit = extern("py_bool_from_bit", (c_int64,), c_ptr)
 pcc_sys_stream_follow = extern("pcc_sys_stream_follow", (c_int64, c_int64), c_void)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_class_mark_exception_subclass = extern("py_class_mark_exception_subclass", (c_ptr,), c_void)
@@ -95,6 +97,7 @@ _RAW = 524288
 _DETACHED = 1048576
 _WRITE_THROUGH = 2097152
 _KEEPS_DESCRIPTOR = 4194304
+_LIBRARY_TEXT = 8388608
 _SIGNATURE = 268435456
 _LINE_BUFFERED = 536870912
 _DESCRIPTOR_NAME = 1073741824
@@ -555,6 +558,8 @@ def _reconfigure(file, encoding, errors, newline, line_buffering, write_through)
     if ptr_is_null(flushed) != 0:
         return -1
     py_decref(flushed)
+    if _is_none(encoding) == 0 and _native_codec(encoding) == 0:
+        return _use_library_text(file, metadata, encoding, errors)
     if changes_codec != 0:
         metadata = _change_codec(file, metadata, encoding, errors)
         if metadata < 0:
@@ -573,9 +578,82 @@ def _reconfigure(file, encoding, errors, newline, line_buffering, write_through)
         same: int = 0
         if ((metadata & (_SIGNATURE | (3 << _CODEC_SHIFT))) == 0
                 and (metadata & (7 << _NEWLINE_SHIFT)) == plain
-                and policy == (5 if standard == 3 else 0)):
+                and policy == (5 if standard == 3 else 3)):
             same = 1
         pcc_sys_stream_follow(standard - 1, same)
+    return 0
+
+
+def _native_codec(encoding) -> int:
+    if _text_is(encoding, cstr("locale")) != 0:
+        return 1
+    py_text_codec_id(encoding)
+    if py_err_occurred() == 0:
+        return 1
+    py_clear_exception()
+    return 0
+
+
+def _newline_object(mode: int):
+    """NEW: the ``newline`` that open() was given for the mode."""
+    if mode == 0:
+        return _none()
+    if mode == 2:
+        return py_str_new(cstr("\n"), 1)
+    if mode == 3:
+        return py_str_new(cstr("\r"), 1)
+    if mode == 4:
+        return py_str_new(cstr("\r\n"), 2)
+    return py_str_new(cstr(""), 0)
+
+
+def _give(arguments, index: int, item) -> None:
+    """Move ``item`` into the tuple."""
+    if ptr_is_null(item) == 0:
+        py_tuple_set_item(arguments, index, item)
+        py_decref(item)
+
+
+def _use_library_text(file, metadata: int, encoding, errors) -> int:
+    """Leave the file to a text layer of the linked library, which has more
+    codecs; -1 with the error set."""
+    maker = pcc_file_linked_function(cstr("_recode_text"))
+    if ptr_is_null(maker) != 0:
+        if py_err_occurred() == 0:
+            py_text_codec_id(encoding)
+        return -1
+    lower = pcc_file_layer(file)
+    if ptr_is_null(lower) != 0:
+        py_decref(maker)
+        return -1
+    arguments = py_tuple_new(7)
+    if ptr_is_null(arguments) != 0:
+        py_decref(lower)
+        py_decref(maker)
+        return -1
+    _give(arguments, 0, lower)
+    _give(arguments, 1, py_file_getattr(file, cstr("mode")))
+    _give(arguments, 2, py_bool_from_bit(1 if (metadata & _LINE_BUFFERED) != 0 else 0))
+    _give(arguments, 3, py_bool_from_bit(1 if (metadata & _WRITE_THROUGH) != 0 else 0))
+    py_tuple_set_item(arguments, 4, encoding)
+    py_tuple_set_item(arguments, 5, errors)
+    _give(arguments, 6, _newline_object((metadata >> _NEWLINE_SHIFT) & 7))
+    text = null()
+    if py_err_occurred() == 0:
+        text = py_obj_call(maker, arguments, null())
+    py_decref(arguments)
+    py_decref(maker)
+    if ptr_is_null(text) != 0:
+        return -1
+    pcc_file_forget(file)
+    # The layer owns the file below, which has the stream.
+    pcc_gc_store_ptr(file, _lower_slot(file), text)
+    py_decref(text)
+    store_ptr(file, _STREAM, null())
+    store_i64(file, _METADATA, metadata | _LIBRARY_TEXT)
+    standard: int = metadata & _STANDARD
+    if standard > 1:
+        pcc_sys_stream_follow(standard - 1, 0)
     return 0
 
 
@@ -663,6 +741,8 @@ def _add_attribute(parts, count: int, file, label, name) -> int:
 
 @c_abi_export("py_file_repr")
 def py_file_repr(file):
+    if (load_i64(file, _METADATA) & _LIBRARY_TEXT) != 0:
+        return py_obj_repr(pcc_gc_load_ptr(file, _lower_slot(file)))
     parts = stack_alloc(12 * C_POINTER_SIZE)
     kind: int = py_file_type_kind(file)
     count: int = _add_text(parts, 0, _kind_text(kind))

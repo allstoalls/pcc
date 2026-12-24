@@ -9092,6 +9092,9 @@ class ClassLowering:
             [self_val, name_ptr],
             name=self._fresh(f"self.attr.{attr_name}"),
         )
+        # A statement that ends here, such as ``return self.x`` in a try
+        # block, has no later check.
+        self.parent._emit_attribute_error_if_null(result, attr_name, span)
         self.parent._note_owned_object_value(result)
         return result
 

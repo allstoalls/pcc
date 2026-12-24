@@ -51,6 +51,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "nested_starred_unpacking",
     "nested_unpacking",
     "percent_format_mappings",
+    "slot_read_in_try",
     "slots_outside_dict",
     "stop_iteration_in_context_managers",
     "stop_iteration_in_generators",
