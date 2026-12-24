@@ -66,6 +66,7 @@ PyCallable_Check = extern("PyCallable_Check", (c_ptr,), c_int32)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -730,7 +731,9 @@ def py_user_del_dispatch(o) -> None:
     atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
     _call_user_unary_method_void(func, o)
     pcc_diagnostics_runtime_log_event_code(5, 3, tag, 0, o)
-    py_clear_exception()
+    if is_tagged_int(func) != 0 or load_i32(func, 8) != PY_TYPE_FUNC:
+        func = null()  # an entry of native code
+    py_err_report_unraisable(cstr("Exception ignored while calling deallocator"), func)
     if ptr_is_null(saved_exc) == 0:
         py_tls_exc_set(saved_exc)
         py_decref(saved_exc)
