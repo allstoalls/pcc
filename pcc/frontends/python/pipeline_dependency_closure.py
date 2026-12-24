@@ -276,17 +276,19 @@ def _top_level_import_targets(
                 and _is_foreign_extern_import(src, importer_src)):
             seen.add(module_name)
             return
-        # A stdlib port uses extern declarations and owned runtime components
-        # even when an enclosing checkout makes the compiler package visible.
-        # Match recursive stdlib discovery without changing local shadow packages.
-        if (importer_src is not None and module_name.startswith("pcc.")
-                and (module_name == "pcc.extern" or _is_pcc_owned_component_module(module_name))):
-            stdlib_root = _native_stdlib_root_for_path(importer_src)
-            if stdlib_root is not None:
-                owned = _resolve_module_src(os.path.dirname(stdlib_root), module_name[4:])
+        # A stdlib port uses the compiler's declarations and owned runtime
+        # components even when an enclosing checkout makes the compiler
+        # package visible. The package itself is not part of the program: its
+        # initializer would run in the middle of ``sys``. Match recursive
+        # stdlib discovery, which admits the rest, without changing local
+        # shadow packages.
+        if importer_src is not None and module_name.startswith("pcc."):
+            package_dir = _owned_library_package_dir(importer_src)
+            if package_dir is not None:
+                owned = _resolve_module_src(package_dir, module_name[4:])
                 if owned is not None and os.path.realpath(owned) == os.path.realpath(src):
                     seen.add(module_name)
-                    if module_name != "pcc.extern":
+                    if _is_pcc_owned_component_module(module_name):
                         targets.append((src, module_name))
                     return
         # Importing a leaf executes its regular parent packages too. Their
@@ -1340,6 +1342,20 @@ def _is_pcc_owned_component_module(mod_name: str) -> bool:
         if mod_name == prefix or mod_name.startswith(prefix + "."):
             return True
     return mod_name in _pipeline_import_policy.PCC_OWNED_PARSER_MODULES
+
+
+def _owned_library_package_dir(src_path: str) -> Optional[str]:
+    """The compiler's package directory, for a file that programs get from it:
+    a stdlib module, or a module of the parser that eval and exec use."""
+    stdlib_root = _native_stdlib_root_for_path(src_path)
+    if stdlib_root is not None:
+        return str(os.path.dirname(stdlib_root))
+    for name in _pipeline_import_policy.PCC_OWNED_PARSER_MODULES:
+        if os.path.basename(src_path) == name.rsplit(".", 1)[1] + ".py":
+            owned = _locate_pcc_owned_component_source(name)
+            if owned is not None and os.path.realpath(owned) == os.path.realpath(src_path):
+                return str(_PCC_DIR)
+    return None
 
 
 def _locate_pcc_owned_component_source(mod_name: str) -> Optional[str]:

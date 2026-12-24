@@ -337,6 +337,33 @@ def test_weakref_provider_closure_is_independent_of_visible_compiler(tmp_path, m
     assert discover(root) == isolated
 
 
+@pytest.mark.parametrize("source", ("import pwd, os\n", "import logging\n", "exec('1')\n", "import asyncio\n"))
+def test_a_visible_compiler_package_is_not_part_of_the_program(tmp_path, monkeypatch, source):
+    """A stdlib module and the parser of exec import modules of the compiler.
+    In a checkout its package is visible too, and its initializer imported os
+    while sys was half made."""
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline
+
+    (tmp_path / "pyproject.toml").write_text("")
+    entry = tmp_path / "program.py"
+    entry.write_text(source, encoding="utf-8")
+    closures = []
+    for site in (tmp_path, Path(pipeline.__file__).resolve().parents[3]):
+        monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "program", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=True, python_library=False,
+        )
+        closures.append(pipeline._prepare_multi_source_compile_closure(
+            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on")[1])
+    assert closures[0] == closures[1]
+    assert not {"pcc", "pcc.stdlib", "pcc.unsafe", "pcc.frontends"} & set(closures[0])
+    if "exec" in source:
+        assert "pcc.frontends.python.except_star" in closures[0]
+
+
 @pytest.mark.parametrize("module", ("operator", "types", "copyreg"))
 def test_small_modules_do_not_bring_in_the_parser(tmp_path, monkeypatch, module):
     from pcc.frontends.python import pipeline

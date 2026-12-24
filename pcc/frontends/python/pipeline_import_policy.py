@@ -296,6 +296,7 @@ PCC_OWNED_PARSER_MODULES: tuple[str, ...] = (
     "pcc.frontends.python.unicode_identifiers",
     "pcc.frontends.python._unicode_identifier_data",
     "pcc.frontends.python.string_escapes",
+    "pcc.frontends.python.except_star",
 )
 
 ANNOTATION_ONLY_IMPORT_MODULES = frozenset(
