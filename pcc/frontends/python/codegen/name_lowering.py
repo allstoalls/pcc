@@ -965,6 +965,10 @@ class NameLoweringMixin:
             # own module name so ``if __name__ == "__main__":`` blocks
             # stay dead in them (they are only entry-skipped via
             # _skip_program_main, not omitted from codegen).
+            if (expr.ident in ("__name__", "__file__", "__package__", "__path__")
+                    and expr.ident in self._module_globals):
+                # The module binds the name again (``__name__ = "datetime"``).
+                return self._emit_owned_module_name_lookup(expr, builtin_fallback=False)
             if expr.ident == "__name__":
                 if self._skip_program_main and self.ast_module.name:
                     return self._emit_str_literal(self.ast_module.name)
