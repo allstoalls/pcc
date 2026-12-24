@@ -779,6 +779,11 @@ class Analyzer:
                     # which per-instance method implementations may be attached.
                     raise UnsupportedGo(token, 'go.unsupported.generic-boundaries',
                                         'generic receiver declarations need receiver type-parameter scope')
+            if function.receiver is not None and function.type_parameters:
+                # Go 1.27 lets a method of a defined type declare its own type
+                # parameters. A call selects an instance as for a function.
+                raise UnsupportedGo(function.token, 'go.unsupported.generic-boundaries',
+                                    'methods with type parameters are not implemented')
             self.type_bindings = self.generics.prepare(self, function)
             if function.variadic and (function.type_parameters or function.receiver is not None):
                 raise UnsupportedGo(function.token, 'go.unsupported.slice-storage',
