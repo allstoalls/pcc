@@ -10,6 +10,7 @@ from typing import Optional
 
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.frontends.python import pipeline_codec_links as _pipeline_codec_links
+from pcc.frontends.python import pipeline_os_links as _pipeline_os_links
 from pcc.frontends.python import pipeline_import_policy as _pipeline_import_policy
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
@@ -2555,10 +2556,14 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 
 
 # Imports that a library module makes in code which a linked program does not
-# reach, or that pipeline_codec_links adds when it can.
+# reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
     "base64": ("getopt", "io", "sys"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
+    "os": ("_os_fwalk", "_os_generic", "_os_programs"),
+    "_posix_programs": ("resource",),  # wait3 and wait4
+    "posix": ("_os_generic", "_posix_programs", "_posix_system"),
+    "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
     "weakref": ("atexit", "copy"),  # finalize; copy.deepcopy of a weak dictionary
 }
@@ -2581,6 +2586,28 @@ def _named_provider_edges(module_name, source):
         if "__deepcopy__" in source:
             found.append("copy")
     return found
+
+
+def _library_source(module_name):
+    path = _locate_native_stdlib_module_source(module_name)
+    if path is None:
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            return stream.read()
+    except OSError:
+        return None
+
+
+def _admit_os_parts(links, seen, admit) -> bool:
+    """Add the parts of os that the program needs; whether there was a new one."""
+    before = len(seen)
+    if "os" in seen or "posix" in seen:
+        for module_name in links.modules():
+            path = _locate_native_stdlib_module_source(module_name)
+            if path is not None:
+                admit(module_name, path)
+    return len(seen) > before
 
 
 def _expand_recursive_stdlib(
@@ -2616,7 +2643,8 @@ def _expand_recursive_stdlib(
         ordered_mods.append(module_name)
         queue.append(module_name)
 
-    while queue:
+    os_links = _pipeline_os_links.OsLinks(_library_source)
+    while queue or _admit_os_parts(os_links, seen, admit_provider):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:
@@ -2647,6 +2675,7 @@ def _expand_recursive_stdlib(
                 ):
                     admit_provider(parent_mod, parent_src)
                 admit_provider(relative_mod, relative_src)
+        os_links.add(cur_mod, source, _native_stdlib_root_for_path(cur_src) is not None)
         import_names, lazy_import_names = _source_absolute_import_discovery_pair(source)
         if _native_stdlib_root_for_path(cur_src) is None:
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
@@ -2740,7 +2769,8 @@ def _expand_required_native_builtin_providers(
         queue.append((path, name))
 
     queue_i = 0
-    while queue_i < len(queue):
+    os_links = _pipeline_os_links.OsLinks(_library_source)
+    while queue_i < len(queue) or _admit_os_parts(os_links, seen, admit):
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:
@@ -2753,6 +2783,7 @@ def _expand_required_native_builtin_providers(
             for local_src, local_mod in _package_import_targets(src_path, mod_name):
                 if _native_stdlib_root_for_path(local_src) is not None:
                     admit(local_mod, local_src)
+        os_links.add(mod_name, source, _native_stdlib_root_for_path(src_path) is not None)
         projected = {}
         import_names = _source_absolute_imports_for_discovery(
             source,

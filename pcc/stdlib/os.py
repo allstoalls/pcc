@@ -48,7 +48,13 @@ _http_download = extern("py_http_download_to_file", (c_obj, c_obj), c_int64)
 _file_digest = extern("py_sha256_file_hex", (c_obj,), c_obj)
 _file_digest_bounded = extern("py_sha256_file_hex_bounded", (c_obj, c_int64), c_obj)
 
-GenericAlias = type(list[int])
+# Rare parts are modules of their own. A program links the ones whose names it
+# may use (pcc.frontends.python.pipeline_os_links); without them nothing in the
+# program can tell that these names are missing.
+try:
+    from _os_generic import GenericAlias
+except ImportError:
+    GenericAlias = None
 
 # Note:  more names are added to __all__ later.
 __all__ = ["altsep", "curdir", "pardir", "sep", "pathsep", "linesep",
@@ -69,9 +75,11 @@ if sys.platform != 'win32':
     name = 'posix'
     linesep = '\n'
     from posix import *
-    from posix import (_clearenv, _create_environ, _environment_list, _exit, _have_functions,
-                       _started_program)
-    __all__.extend(("_exit", "_clearenv"))
+    from posix import _create_environ, _exit, _have_functions
+    __all__.append("_exit")
+    if sys.platform == 'linux':
+        from posix import _clearenv
+        __all__.append("_clearenv")
     import posixpath as path
 
     import posix
@@ -441,218 +449,6 @@ def walk(top, topdown=True, onerror=None, followlinks=False):
 
 __all__.append("walk")
 
-if {open, stat} <= supports_dir_fd and {scandir, stat} <= supports_fd:
-
-    def fwalk(top=".", topdown=True, onerror=None, *, follow_symlinks=False, dir_fd=None):
-        """Directory tree generator.
-
-        This behaves exactly like walk(), except that it yields a 4-tuple
-
-            dirpath, dirnames, filenames, dirfd
-
-        `dirpath`, `dirnames` and `filenames` are identical to walk() output,
-        and `dirfd` is a file descriptor referring to the directory `dirpath`.
-
-        The advantage of fwalk() over walk() is that it's safe against symlink
-        races (when follow_symlinks is False).
-
-        If dir_fd is not None, it should be a file descriptor open to
-        a directory, and top should be relative; top will then be relative to
-        that directory.  (dir_fd is always supported for fwalk.)
-
-        Caution:
-        Since fwalk() yields file descriptors, those are only valid until the
-        next iteration step, so you should dup() them if you want to keep them
-        for a longer period.
-
-        Example:
-
-        import os
-        for root, dirs, files, rootfd in os.fwalk('python/Lib/xml'):
-            print(root, "consumes", end="")
-            print(sum(os.stat(name, dir_fd=rootfd).st_size for name in files),
-                  end="")
-            print("bytes in", len(files), "non-directory files")
-            if '__pycache__' in dirs:
-                dirs.remove('__pycache__')  # don't visit __pycache__ directories
-        """
-        sys.audit("os.fwalk", top, topdown, onerror, follow_symlinks, dir_fd)
-        top = fspath(top)
-        stack = [(_fwalk_walk, (True, dir_fd, top, top, None))]
-        isbytes = isinstance(top, bytes)
-        try:
-            while stack:
-                yield from _fwalk(stack, isbytes, topdown, onerror, follow_symlinks)
-        finally:
-            # Close any file descriptors still on the stack.
-            while stack:
-                action, value = stack.pop()
-                if action == _fwalk_close:
-                    close(value)
-
-    # Each item in the _fwalk() stack is a pair (action, args).
-    _fwalk_walk = 0  # args: (isroot, dirfd, toppath, topname, entry)
-    _fwalk_yield = 1  # args: (toppath, dirnames, filenames, topfd)
-    _fwalk_close = 2  # args: dirfd
-
-    def _fwalk(stack, isbytes, topdown, onerror, follow_symlinks):
-        # Note: This uses O(depth of the directory tree) file descriptors: if
-        # necessary, it can be adapted to only require O(1) FDs, see issue
-        # #13734.
-
-        action, value = stack.pop()
-        if action == _fwalk_close:
-            close(value)
-            return
-        elif action == _fwalk_yield:
-            yield value
-            return
-        assert action == _fwalk_walk
-        isroot, dirfd, toppath, topname, entry = value
-        try:
-            if not follow_symlinks:
-                # Note: To guard against symlink races, we use the standard
-                # lstat()/open()/fstat() trick.
-                if entry is None:
-                    orig_st = stat(topname, follow_symlinks=False, dir_fd=dirfd)
-                else:
-                    orig_st = entry.stat(follow_symlinks=False)
-            topfd = open(topname, O_RDONLY | O_NONBLOCK, dir_fd=dirfd)
-        except OSError as err:
-            if isroot:
-                raise
-            if onerror is not None:
-                onerror(err)
-            return
-        stack.append((_fwalk_close, topfd))
-        if not follow_symlinks:
-            if isroot and not st.S_ISDIR(orig_st.st_mode):
-                return
-            if not path.samestat(orig_st, stat(topfd)):
-                return
-
-        scandir_it = scandir(topfd)
-        dirs = []
-        nondirs = []
-        entries = None if topdown or follow_symlinks else []
-        for entry in scandir_it:
-            name = entry.name
-            if isbytes:
-                name = fsencode(name)
-            try:
-                if entry.is_dir():
-                    dirs.append(name)
-                    if entries is not None:
-                        entries.append(entry)
-                else:
-                    nondirs.append(name)
-            except OSError:
-                try:
-                    # Add dangling symlinks, ignore disappeared files
-                    if entry.is_symlink():
-                        nondirs.append(name)
-                except OSError:
-                    pass
-
-        if topdown:
-            yield toppath, dirs, nondirs, topfd
-        else:
-            stack.append((_fwalk_yield, (toppath, dirs, nondirs, topfd)))
-
-        toppath = path.join(toppath, toppath[:0])  # Add trailing slash.
-        if entries is None:
-            stack.extend(
-                (_fwalk_walk, (False, topfd, toppath + name, name, None))
-                for name in dirs[::-1])
-        else:
-            stack.extend(
-                (_fwalk_walk, (False, topfd, toppath + name, name, entry))
-                for name, entry in zip(dirs[::-1], entries[::-1]))
-
-    __all__.append("fwalk")
-
-def execl(file, *args):
-    """execl(file, *args)
-
-    Execute the executable file with argument list args, replacing the
-    current process. """
-    execv(file, args)
-
-def execle(file, *args):
-    """execle(file, *args, env)
-
-    Execute the executable file with argument list args and
-    environment env, replacing the current process. """
-    env = args[-1]
-    execve(file, args[:-1], env)
-
-def execlp(file, *args):
-    """execlp(file, *args)
-
-    Execute the executable file (which is searched for along $PATH)
-    with argument list args, replacing the current process. """
-    execvp(file, args)
-
-def execlpe(file, *args):
-    """execlpe(file, *args, env)
-
-    Execute the executable file (which is searched for along $PATH)
-    with argument list args and environment env, replacing the current
-    process. """
-    env = args[-1]
-    execvpe(file, args[:-1], env)
-
-def execvp(file, args):
-    """execvp(file, args)
-
-    Execute the executable file (which is searched for along $PATH)
-    with argument list args, replacing the current process.
-    args may be a list or tuple of strings. """
-    _execvpe(file, args)
-
-def execvpe(file, args, env):
-    """execvpe(file, args, env)
-
-    Execute the executable file (which is searched for along $PATH)
-    with argument list args and environment env, replacing the
-    current process.
-    args may be a list or tuple of strings. """
-    _execvpe(file, args, env)
-
-__all__.extend(["execl","execle","execlp","execlpe","execvp","execvpe"])
-
-def _execvpe(file, args, env=None):
-    if env is not None:
-        exec_func = execve
-        argrest = (args, env)
-    else:
-        exec_func = execv
-        argrest = (args,)
-        env = environ
-
-    if path.dirname(file):
-        exec_func(file, *argrest)
-        return
-    saved_exc = None
-    path_list = get_exec_path(env)
-    if name != 'nt':
-        file = fsencode(file)
-        path_list = map(fsencode, path_list)
-    for dir in path_list:
-        fullname = path.join(dir, file)
-        try:
-            exec_func(fullname, *argrest)
-        except (FileNotFoundError, NotADirectoryError) as e:
-            last_exc = e
-        except OSError as e:
-            last_exc = e
-            if saved_exc is None:
-                saved_exc = e
-    if saved_exc is not None:
-        raise saved_exc
-    raise last_exc
-
-
 def get_exec_path(env=None):
     """Returns the sequence of directories that will be searched for the
     named executable (similar to a shell) when launching a process.
@@ -874,6 +670,7 @@ class _Environ:
 
 
 environ = _Environ()
+__all__.append("environ")
 
 
 def getenv(key, default=None):
@@ -973,203 +770,6 @@ def _fscodec():
 fsencode, fsdecode = _fscodec()
 del _fscodec
 
-# Supply spawn*() (probably only for Unix)
-if _exists("fork") and not _exists("spawnv") and _exists("execv"):
-
-    P_WAIT = 0
-    P_NOWAIT = P_NOWAITO = 1
-
-    __all__.extend(["P_WAIT", "P_NOWAIT", "P_NOWAITO"])
-
-    # XXX Should we support P_DETACH?  I suppose it could fork()**2
-    # and close the std I/O streams.  Also, P_OVERLAY is the same
-    # as execv*()?
-
-    def _spawnvef(mode, file, args, env, search):
-        # Internal helper; search tells whether to look for the file in the
-        # folders of PATH.
-        if not isinstance(args, (tuple, list)):
-            raise TypeError('argv must be a tuple or a list')
-        if not args or not args[0]:
-            raise ValueError('argv first element cannot be empty')
-        # pcc: the runtime starts the program without Python code in a forked
-        # child, so other threads may run. The child exits with 127 when it
-        # cannot execute the file, or when an argument is no string.
-        paths = arguments = environment = []
-        try:
-            name = fsencode(file)
-            if search and not path.dirname(name):
-                paths = [path.join(fsencode(dir), name) for dir in get_exec_path(env)]
-            else:
-                paths = [name]
-            arguments = [fsencode(arg) for arg in args]
-            environment = _environment_list(env)
-        except Exception:
-            paths = []
-        pid = _started_program(paths, arguments, environment)
-        if mode == P_NOWAIT:
-            return pid # Caller is responsible for waiting!
-        while 1:
-            wpid, sts = waitpid(pid, 0)
-            if WIFSTOPPED(sts):
-                continue
-
-            return waitstatus_to_exitcode(sts)
-
-    def spawnv(mode, file, args):
-        """spawnv(mode, file, args) -> integer
-
-Execute file with arguments from args in a subprocess.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, None, False)
-
-    def spawnve(mode, file, args, env):
-        """spawnve(mode, file, args, env) -> integer
-
-Execute file with arguments from args in a subprocess with the
-specified environment.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, env, False)
-
-    # Note: spawnvp[e] isn't currently supported on Windows
-
-    def spawnvp(mode, file, args):
-        """spawnvp(mode, file, args) -> integer
-
-Execute file (which is looked for along $PATH) with arguments from
-args in a subprocess.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, None, True)
-
-    def spawnvpe(mode, file, args, env):
-        """spawnvpe(mode, file, args, env) -> integer
-
-Execute file (which is looked for along $PATH) with arguments from
-args in a subprocess with the supplied environment.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        return _spawnvef(mode, file, args, env, True)
-
-
-    __all__.extend(["spawnv", "spawnve", "spawnvp", "spawnvpe"])
-
-
-if _exists("spawnv"):
-    # These aren't supplied by the basic Windows code
-    # but can be easily implemented in Python
-
-    def spawnl(mode, file, *args):
-        """spawnl(mode, file, *args) -> integer
-
-Execute file with arguments from args in a subprocess.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        return spawnv(mode, file, args)
-
-    def spawnle(mode, file, *args):
-        """spawnle(mode, file, *args, env) -> integer
-
-Execute file with arguments from args in a subprocess with the
-supplied environment.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        env = args[-1]
-        return spawnve(mode, file, args[:-1], env)
-
-
-    __all__.extend(["spawnl", "spawnle"])
-
-
-if _exists("spawnvp"):
-    # At the moment, Windows doesn't implement spawnvp[e],
-    # so it won't have spawnlp[e] either.
-    def spawnlp(mode, file, *args):
-        """spawnlp(mode, file, *args) -> integer
-
-Execute file (which is looked for along $PATH) with arguments from
-args in a subprocess with the supplied environment.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        return spawnvp(mode, file, args)
-
-    def spawnlpe(mode, file, *args):
-        """spawnlpe(mode, file, *args, env) -> integer
-
-Execute file (which is looked for along $PATH) with arguments from
-args in a subprocess with the supplied environment.
-If mode == P_NOWAIT return the pid of the process.
-If mode == P_WAIT return the process's exit code if it exits normally;
-otherwise return -SIG, where SIG is the signal that killed it. """
-        env = args[-1]
-        return spawnvpe(mode, file, args[:-1], env)
-
-
-    __all__.extend(["spawnlp", "spawnlpe"])
-
-# VxWorks has no user space shell provided. As a result, running
-# command in a shell can't be supported.
-
-# Supply os.popen()
-if name != 'nt':
-    # pcc: subprocess would come into every program that uses os.
-    def popen(cmd, mode="r", buffering=-1):
-        if not isinstance(cmd, str):
-            raise TypeError("invalid cmd type (%s, expected string)" % type(cmd))
-        if mode not in ("r", "w"):
-            raise ValueError("invalid mode %r" % mode)
-        if buffering == 0 or buffering is None:
-            raise ValueError("popen() does not support unbuffered streams")
-        receiver, sender = pipe()
-        ours, theirs = (receiver, sender) if mode == "r" else (sender, receiver)
-        try:
-            pid = _started_program(
-                [b"/bin/sh"], [b"/bin/sh", b"-c", fsencode(cmd)], _environment_list(None),
-                # dup2, close the rest, and the default actions of SIGPIPE and SIGXFSZ
-                [(2001, theirs, 1 if mode == "r" else 0), (1060, 3), (1050, 13), (1050, 25)])
-        except BaseException:
-            close(ours)
-            raise
-        finally:
-            close(theirs)
-        return _wrap_close(fdopen(ours, mode, buffering), pid)
-
-    # Helper for popen() -- a proxy for a file whose close waits for the process
-    class _wrap_close:
-        def __init__(self, stream, pid):
-            self._stream = stream
-            self._pid = pid
-        def close(self):
-            self._stream.close()
-            if self._pid is None:
-                returncode = self._returncode
-            else:
-                returncode = waitstatus_to_exitcode(waitpid(self._pid, 0)[1])
-                self._pid = None
-                self._returncode = returncode
-            if returncode == 0:
-                return None
-            return returncode << 8  # Shift left to match old behavior
-        def __enter__(self):
-            return self
-        def __exit__(self, *args):
-            self.close()
-        def __getattr__(self, name):
-            return getattr(self._stream, name)
-        def __iter__(self):
-            return iter(self._stream)
-
-    __all__.append("popen")
-
 def _has_method(subclass, method):
     for owner in subclass.__mro__:
         if method in owner.__dict__:
@@ -1196,7 +796,25 @@ class PathLike(abc.ABC):
             return _has_method(subclass, '__fspath__')
         return NotImplemented
 
-    __class_getitem__ = classmethod(GenericAlias)
+    if GenericAlias is not None:
+        __class_getitem__ = classmethod(GenericAlias)
+
+
+try:
+    import _os_programs
+    from _os_programs import *
+    from _os_programs import _execvpe
+    if sys.platform != 'win32':
+        from _os_programs import _spawnvef, _wrap_close
+    __all__.extend(_os_programs.__all__)
+    del _os_programs
+except ImportError:
+    pass
+try:
+    from _os_fwalk import fwalk
+    __all__.append("fwalk")
+except ImportError:
+    pass
 
 
 if _exists('sched_getaffinity'):

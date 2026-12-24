@@ -28,9 +28,6 @@ _release_buffer = extern("PyBuffer_Release", (c_rawptr,), c_void)
 _thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
-_fork_exec = extern(
-    "pcc_posix_fork_exec",
-    (c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_int64)
 _int_to_i64 = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 
 DARWIN = _sys.platform == "darwin"
@@ -289,56 +286,6 @@ class Buffers:
             _release_buffer(self.views + self.count * 80)
         free(self.views)
         self.views = 0
-
-
-class Strings:
-    """A null-terminated vector of C strings, as execve takes them."""
-    __slots__ = ("values", "address")
-
-    def __init__(self, values):
-        self.values = values  # keeps the bytes alive
-        self.address = malloc(len(values) * 8 + 8)
-        if ptr_is_null(self.address):
-            raise MemoryError()
-        offset = 0
-        for value in values:
-            store_i64(self.address, offset, bytes_address(value))
-            offset += 8
-        store_i64(self.address, offset, 0)
-
-    def release(self):
-        free(self.address)
-        self.address = 0
-
-
-def start_program(paths, arguments, environment, steps=(), report=-1):
-    """Start a program in a new process and return its id or a negative errno.
-
-    ``paths`` are the files to try and ``environment`` the "name=value"
-    strings, all of them bytes. The child takes ``steps`` first, tuples of the
-    words that freestanding_posix_process describes; a text or a path in one is
-    bytes. The child writes its failure to the descriptor ``report``.
-    """
-    held = []
-    vectors = [Strings(paths), Strings(arguments), Strings(environment)]
-    records = malloc(len(steps) * 64 + 8)
-    if ptr_is_null(records):
-        raise MemoryError()
-    offset = 0
-    for step in steps:
-        for place in range(8):
-            word = step[place] if place < len(step) else 0
-            if isinstance(word, bytes):
-                held.append(word)
-                word = bytes_address(word)
-            store_i64(records, offset, word)
-            offset += 8
-    result = _fork_exec(records, len(steps), vectors[0].address, vectors[1].address,
-                        vectors[2].address, report)
-    for vector in vectors:
-        vector.release()
-    free(records)
-    return result
 
 
 def signal_number(value):

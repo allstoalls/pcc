@@ -112,15 +112,15 @@ def test_path_protocol_ir_uses_provider_and_intrinsics(tmp_path):
                    ir_scaffold_mode="on", recursive_stdlib=True, emit_llvm_only=True)
     ir_text = output.read_text()
     check = _body(ir_text, "user_path_protocol_check")
-    assert "@user_os_fspath" in check
     # A module attribute can be rebound, so each call reads the live binding.
-    for name in ("getenv", "getcwd", "path", "join"):
+    for name in ("fspath", "getenv", "getcwd", "path", "join"):
         assert "@.pyattr." + name in check
-    for body in (check, _body(ir_text, "user_os_fspath")):
+    # os takes these functions from posix, and os.path from genericpath.
+    for name in ("user_posix_fspath", "user__posixcall_fspath_result", "user_posix_getpid", "user_os_getenv",
+                 "user_genericpath_exists"):
+        body = _body(ir_text, name)
         assert "@py_cpy_" not in body
         assert "strict.nolib.stub" not in body
-    assert "@pcc_platform_getpid" in _body(ir_text, "user_os_getpid")
-    assert "@pcc_platform_access" in _body(ir_text, "user_os_exists")
 
 
 def test_path_protocol_executes_natively(tmp_path, pcc_runtime_archive):
@@ -182,7 +182,7 @@ def _compile_diagnostic_entry(tmp_path, *, emit_llvm_only, runtime_archive=None)
 def test_diagnostic_span_original_shape_is_not_stubbed(tmp_path):
     ir_text = _compile_diagnostic_entry(tmp_path, emit_llvm_only=True).read_text()
     body = _body(ir_text, "user_pcc_diagnostics_compile_observability__diagnostic_span_from_compile_args")
-    assert "@user_os_fspath" in body
+    assert "@.pyattr.fspath" in body
     assert "@.pyattr.PathLike" in body
     assert "@py_cpy_" not in body
     assert "strict.nolib.stub" not in body
@@ -215,7 +215,8 @@ def test_os_provider_platform_wrappers_execute_natively(tmp_path, pcc_runtime_ar
     source = tmp_path / "provider_platform.py"
     output = tmp_path / "provider_platform"
     source.write_text('''import os
-from os import getpid as provider_getpid, exists as provider_exists
+from os import getpid as provider_getpid
+from os.path import exists as provider_exists
 def check():
     print(provider_getpid() == os.getpid())
     print(provider_getpid() > 0)

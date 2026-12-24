@@ -13,8 +13,15 @@ from typing import Optional
 _POSIX = ("darwin", "linux")
 
 _PROVIDER_PLATFORMS = {
+    "_os_fwalk": _POSIX,
     "_posix_darwin": ("darwin",),
     "_posix_linux": ("linux",),
+    "_posix_programs": _POSIX,
+    "_posix_programs_darwin": ("darwin",),
+    "_posix_programs_linux": ("linux",),
+    "_posix_system": _POSIX,
+    "_posix_system_darwin": ("darwin",),
+    "_posix_system_linux": ("linux",),
     "_posixcall": _POSIX,
     "_posixsubprocess": _POSIX,
     "_users_darwin": ("darwin",),

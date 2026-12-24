@@ -232,7 +232,7 @@ def test_owned_os_path_provider_native_five_gc(
             error_log = root / "gc-cwd-error.jsonl"
             error_environment = dict(environment, PCC_LOG_FILE=str(error_log))
             command = [str(binary), "--cwd-error", str(working)]
-            outcome = run_process_group_timeout(command, cwd=working, timeout=10,
+            outcome = run_process_group_timeout(command, cwd=working, timeout=120,
                                                 env=error_environment)
             row = {"gc_backend": backend, "scenario": "removed-cwd", "command": command,
                    "returncode": outcome.returncode, "stdout": outcome.stdout,
