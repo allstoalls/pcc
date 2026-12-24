@@ -1671,8 +1671,13 @@ def _td_scale(a, exponent: i64, subnormal_errno: bool, negative: i64) -> float:
     store_f64(shifted, 8, factor * load_f64(a, 8))
     store_f64(shifted, 16, factor * load_f64(a, 16))
     _td_add(shifted, shifted, sign, 0.0, 0.0)
+    grid: float = _td_round(shifted)
     # A zero result keeps the sign: -1 + 1 is +0.
-    result: float = pcc_copysign(_scale_binary64(_td_round(shifted) - sign, -1022, False), sign)
+    result: float = pcc_copysign(_scale_binary64(grid - sign, -1022, False), sign)
+    if (load_f64(shifted, 0) - grid) + load_f64(shifted, 8) + load_f64(shifted, 16) != 0.0:
+        # The scaling back is exact, so the inexact subnormal needs its
+        # underflow raised.
+        _math_underflow_value(negative)
     if result == 0.0 or (subnormal_errno and _absolute(result) < 2.2250738585072014e-308):
         pcc_errno_set(34)
     return result

@@ -15,6 +15,7 @@ from pcc.backend.elf_x86_64 import emit_relocatable, link_static_executable, par
 from pcc.backend.x86_64_asm_driver import assemble_file
 from pcc.driver.project import TranslationUnit
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+from tests.python.math_flags import fixed_flags
 from tests.python.test_freestanding_inverse_trig import (
     TARGETS, ERRNO_SINK, _numeric, _owned_c, _stock_template,
 )
@@ -185,7 +186,7 @@ def _check_owned(rows,name,tmp_path,reference,actual,owned_bytes):
     for (raw,mode),(wanted,expected_errno,expected_flags),(got,errno_value,flags) in zip(rows,reference,actual):
         context=(hex(raw),hex(mode),hex(wanted),hex(got),expected_errno,errno_value,expected_flags,flags)
         assert errno_value==expected_errno,context
-        assert (flags&0x1d)==(expected_flags&0x1d),context
+        assert fixed_flags(flags,wanted)==fixed_flags(expected_flags,wanted),context
         value=struct.unpack("<d",struct.pack("<Q",raw))[0]
         expected=struct.unpack("<d",struct.pack("<Q",wanted))[0]
         actual_value=struct.unpack("<d",struct.pack("<Q",got))[0]
