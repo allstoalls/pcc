@@ -64,3 +64,8 @@ for cls in (Exact, Other, Foreign):
     for value in (1, -1):
         made = cls(value)
         print(cls.__name__, type(made).__name__, getattr(made, "seen", None))
+
+
+print(type(Exact(3)).__name__, Exact(3).seen, Exact(-3).seen)
+value = -4
+print(type(Exact(value)).__name__, Exact(value).seen)

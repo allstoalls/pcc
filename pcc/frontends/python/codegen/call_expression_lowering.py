@@ -998,28 +998,30 @@ class CallExpressionLoweringMixin:
             func.obj, "__class__", expr.args, expr.kwargs, expr.span,
         )
 
-    def _new_and_init_need_one_evaluation(self, expr: Call, class_info) -> bool:
-        """Whether direct calls of both ``__new__`` and ``__init__`` would
-        evaluate an operand twice that can have an effect or change between.
+    def _new_and_init_need_class_call(self, expr: Call, class_info) -> bool:
+        """Whether direct calls of both ``__new__`` and ``__init__`` could
+        differ from the runtime's call of the class.
 
-        A constant or a local does neither: a local that another function
-        assigns is a cell by now.
+        They evaluate each operand twice, which a constant or a local does
+        not show: a local that another function assigns is a cell by now. And
+        they name the ``__init__`` of the class that is called, while
+        ``__new__`` may make an instance of a derived class with its own.
         """
         if (getattr(class_info, "valueclass", False) or self._freestanding_module
                 or self._runtime_port_module):
-            return False
-        for operand in expr.args + tuple([value for _name, value in expr.kwargs]):
-            if isinstance(operand, (IntLit, FloatLit, BoolLit, NoneLit, StrLit)):
-                continue
-            if not isinstance(operand, Name) or operand.ident not in self.env:
-                break
-        else:
             return False
         for name in ("__new__", "__init__"):
             if (self._resolve_method_mro(class_info.name, name) is None
                     and name not in class_info.methods):
                 return False
-        return True
+        if self.class_lowering.method_overridden_by_subclass(class_info, "__init__"):
+            return True
+        for operand in expr.args + tuple([value for _name, value in expr.kwargs]):
+            if isinstance(operand, (IntLit, FloatLit, BoolLit, NoneLit, StrLit)):
+                continue
+            if not isinstance(operand, Name) or operand.ident not in self.env:
+                return True
+        return False
 
     def _checked_class_call_fits(self, expr: Call) -> bool:
         """Whether the operands of ``expr`` may be lowered in both arms."""
@@ -2507,7 +2509,7 @@ class CallExpressionLoweringMixin:
                 or (class_info is not None
                     and self.class_lowering.class_derives_builtin_type(class_info))
                 or (class_info is not None
-                    and self._new_and_init_need_one_evaluation(expr, class_info))
+                    and self._new_and_init_need_class_call(expr, class_info))
             )
             if (classmethod_constructor and not constructor_unpacks
                     and not getattr(class_info, "valueclass", False)
