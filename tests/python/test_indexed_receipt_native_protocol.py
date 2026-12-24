@@ -174,6 +174,19 @@ def main():
     completed = receipts._read_json(os.path.join(dump, "link.json"))
     assert completed["invocation"] == context["invocation"]
     assert len(receipts._entries(dump)) == 6
+    if sys.argv[2] == "raw":
+        assert invocation["schema"] == "pcc.indexed-input-invocation.v2"
+        assert completed["schema"] == "pcc.indexed-input-link.v2"
+        assert completed["mode"] == receipts.RAW_SPOOL_MODE
+        assert capture["representation"] == "pcc.self-backend.indexed-module.v1"
+        # A mode-specific input mutation must be rejected even though the
+        # actual emitted-object bytes and complete link receipt still match.
+        with open(os.path.join(dump, capture["input"]["name"]), "wb") as stream:
+            assert stream.write(b"changed input") == 13
+        assert receipts.prepare_link(artifacts) is None
+        assert os.path.isfile(os.path.join(dump, "indexed-capture-failed"))
+        print("INDEXED_NATIVE_RAW_PROTOCOL_OK")
+        return
     # Exclusive metadata collisions must preserve the first bytes and poison.
     assert receipts.begin_capture(parsed, context, []) is None
     assert os.path.isfile(os.path.join(dump, "indexed-capture-failed"))
@@ -245,3 +258,19 @@ def test_indexed_receipts_execute_owned_protocol_five_gc(
         result = run_process_group_timeout([str(binary), str(bounded), "inventory"],
                                           env=environment, timeout=10)
         assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
+        raw_root = root / "raw"
+        raw_root.mkdir()
+        raw_dump = raw_root / "dump"
+        raw_dump.mkdir()
+        (raw_root / "source.py").write_bytes((root / "source.py").read_bytes())
+        (raw_root / "worker.manifest").write_text("native raw capture assignment\n")
+        raw_environment = dict(environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(raw_dump),
+                               PCC_DEBUG_SELF_IR_RECEIPT_MODE="raw-spool-v1")
+        result = run_process_group_timeout([str(binary), str(raw_root), "raw"],
+                                          env=raw_environment, timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_RAW_PROTOCOL_OK\n", "")
+        raw_link = json.loads((raw_dump / "link.json").read_text())
+        assert raw_link["schema"] == "pcc.indexed-input-link.v2"
+        assert raw_link["mode"] == "raw-spool-v1"
+        raw_record = {**record, "indexed_retention_format": "raw-spool-v1"}
+        assert read_first_recorded_failure(raw_dump, raw_record)["stage"] == "retained-hash"

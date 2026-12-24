@@ -469,6 +469,9 @@ def test_real_frontend_inline_witness_is_not_a_text_projection(tmp_path, monkeyp
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "0")
     monkeypatch.setenv("PCC_TEXT_INDEXED_KERNEL_EMIT", "0")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    # This exact two-owner helper witness deliberately exercises the tuple
+    # argument route, like the native two-root regression's tuple_call fixture.
+    monkeypatch.setenv("PCC_VECTOR_VALUES", "0")
     source = tmp_path / "witness.py"
     source.write_text(TRACING_TWO_ROOT_PROGRAM, encoding="utf-8")
     modules, exports, derived = build_closed_world_context([str(source)], ["witness"])

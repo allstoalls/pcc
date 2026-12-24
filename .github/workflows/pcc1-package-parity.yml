@@ -268,6 +268,9 @@ on:
       - "tests/python/two_root_lifecycle_support.py"
       - "tests/python/two_root_cleanup_slots.ll.in"
       - "tests/python/test_two_root_lifecycle_support.py"
+      - "tests/python/test_two_root_indexed_lifecycle_support.py"
+      - "tests/python/indexed_raw_spool_support.py"
+      - "tests/python/test_indexed_raw_spool.py"
       - "tests/python/test_foreign_address_leases.py"
       - "tests/python/test_slot_call_lexical_roots.py"
       - "tests/python/test_shared_call_binding.py"
@@ -551,6 +554,9 @@ on:
       - "tests/python/two_root_lifecycle_support.py"
       - "tests/python/two_root_cleanup_slots.ll.in"
       - "tests/python/test_two_root_lifecycle_support.py"
+      - "tests/python/test_two_root_indexed_lifecycle_support.py"
+      - "tests/python/indexed_raw_spool_support.py"
+      - "tests/python/test_indexed_raw_spool.py"
       - "tests/python/test_foreign_address_leases.py"
       - "tests/python/test_slot_call_lexical_roots.py"
       - "tests/python/test_shared_call_binding.py"
@@ -1646,7 +1652,7 @@ jobs:
 
       - name: Verify host Stage2 export-retention, AArch64 call-emission, and ELF assembly contracts
         if: ${{ needs.validation-plan.outputs.legacy == 'true' }}
-        run: uv run --frozen --no-sync python -m pytest -x -q tests/python/test_stage2_export_capture.py tests/python/test_aarch64_call_target_reuse.py tests/python/test_x86_jump_threading.py tests/python/test_owned_elf_assembler_dispatch.py tests/python/test_elf_arm_branch_slot_defaults.py tests/python/test_gc_phase_attribution.py tests/python/test_gc_phase_counter_widths.py tests/test_ci_native_object_regressions.py tests/python/test_two_root_lifecycle_support.py tests/test_ci_native_ordering_gate.py tests/python/test_user_ordering_exhaustion.py ${{ matrix.platform == 'linux-x86_64' && 'tests/test_ci_stage1_artifact_export.py tests/python/test_owned_runtime_pass_prefix.py tests/python/test_pipeline_ir_split.py tests/python/test_pipeline_ir_frame_maps.py tests/python/test_x86_64_branch_syntax_cache.py tests/python/test_x86_64_instruction_encoding_cache.py tests/python/test_x86_64_instruction_encoding_cache_lowering.py tests/python/test_x86_64_operand_cache.py' || '' }}
+        run: uv run --frozen --no-sync python -m pytest -x -q tests/python/test_stage2_export_capture.py tests/python/test_aarch64_call_target_reuse.py tests/python/test_x86_jump_threading.py tests/python/test_owned_elf_assembler_dispatch.py tests/python/test_elf_arm_branch_slot_defaults.py tests/python/test_gc_phase_attribution.py tests/python/test_gc_phase_counter_widths.py tests/test_ci_native_object_regressions.py tests/python/test_two_root_lifecycle_support.py tests/python/test_two_root_indexed_lifecycle_support.py tests/python/test_indexed_raw_spool.py tests/test_ci_native_ordering_gate.py tests/python/test_user_ordering_exhaustion.py ${{ matrix.platform == 'linux-x86_64' && 'tests/test_ci_stage1_artifact_export.py tests/python/test_owned_runtime_pass_prefix.py tests/python/test_pipeline_ir_split.py tests/python/test_pipeline_ir_frame_maps.py tests/python/test_x86_64_branch_syntax_cache.py tests/python/test_x86_64_instruction_encoding_cache.py tests/python/test_x86_64_instruction_encoding_cache_lowering.py tests/python/test_x86_64_operand_cache.py' || '' }}
 
       # Host checks retain their own failure result. They do not suppress
       # the independent Stage1 producer after dependencies are ready.
@@ -2019,6 +2025,11 @@ jobs:
             build/worker-prior-gate/**/*.stderr
             build/worker-prior-gate/**/*.tsv
             build/worker-prior-gate/**/*.xml
+            build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*.pidx
+            build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*.pco
+            build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*.s
+            build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/indexed-capture-failed
+            !build/worker-prior-gate/native-object-regressions/tests/**/*current/**
 
       # Bundle the Stage1 pcc1 recorded above; hatch's own self-compile has
       # a 10-minute budget that a Stage1 build cannot fit. GITHUB_ENV reaches
