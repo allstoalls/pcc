@@ -133,6 +133,7 @@ py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_mul_slots = extern("py_obj_mul_slots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+strncmp = extern("strncmp", (c_ptr, c_ptr, c_int64), c_int32)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_obj_as_int_object = extern("py_obj_as_int_object", (c_ptr, c_int64), c_ptr)
@@ -6143,8 +6144,19 @@ def _native_function_lacks(tag: int, name) -> int:
 
 
 def _native_function_attribute(o, tag: int, name):
-    """NEW ``__qualname__`` or ``__objclass__`` of a builtin type's method;
-    NULL without an exception for anything else."""
+    """NEW ``__qualname__``, ``__objclass__`` or the ``__module__`` None of a
+    builtin type's method; NULL without an exception for anything else."""
+    if tag == -4 and strcmp(name, cstr("__module__")) == 0:
+        bound_to = pcc_gc_load_ptr(o, ptr_add(o, 80))
+        if ptr_is_null(load_ptr(o, 16)) == 0 or ptr_is_null(bound_to) != 0:
+            return null()
+        bound_type = py_type_builtin(bound_to)
+        py_decref(bound_type)
+        if ptr_eq(bound_type, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+            return null()
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
     qualname: int = 1 if strcmp(name, cstr("__qualname__")) == 0 else 0
     if qualname == 0 and strcmp(name, cstr("__objclass__")) != 0:
         return null()
@@ -6167,6 +6179,7 @@ def _native_function_attribute(o, tag: int, name):
             owner = receiver
         else:
             owner = py_type_builtin(receiver)
+            py_decref(owner)  # the receiver keeps its class
             if ptr_eq(owner, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
                 return null()
     if ptr_is_null(owner) != 0 or ptr_is_null(text) != 0:
@@ -6188,6 +6201,37 @@ def _native_function_attribute(o, tag: int, name):
     py_decref(dotted)
     py_decref(tail)
     return result
+
+
+def _execution_attribute(name, created, running, suspended, closed, state: int):
+    """A NEW state attribute of a generator or coroutine, or NULL. ``name`` is
+    without its ``gi_`` or ``cr_``: running, suspended, state and, once it is
+    finished, frame. ``state`` is 0 created, 1 running, 2 suspended or 3 closed."""
+    truth: int = -1
+    if strcmp(name, cstr("running")) == 0:
+        truth = 1 if state == 1 else 0
+    elif strcmp(name, cstr("suspended")) == 0:
+        truth = 1 if state == 2 else 0
+    if truth >= 0:
+        flag = global_load_ptr("py_False")
+        if truth == 1:
+            flag = global_load_ptr("py_True")
+        py_incref(flag)
+        return flag
+    if strcmp(name, cstr("state")) == 0:
+        text = created
+        if state == 1:
+            text = running
+        elif state == 2:
+            text = suspended
+        elif state == 3:
+            text = closed
+        return py_str_new(text, strlen(text))
+    if state == 3 and strcmp(name, cstr("frame")) == 0:
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    return null()
 
 
 def _getattr_missing(o, name, fallback):
@@ -6366,6 +6410,8 @@ def _py_obj_getattr_impl(o, name, fallback):
         bound_operation: int = _bound_method_operation(tag, name)
         if bound_operation != 0:
             return _py_bound_method(o, bound_operation)
+        if tag == PY_TYPE_DICT and strcmp(name, cstr("fromkeys")) == 0:
+            return py_class_getattr(_builtin_type_class_for_tag(PY_TYPE_DICT), name)
 
     if tag == PY_TYPE_STR:
         result = py_str_getattr(o, name)
@@ -6510,6 +6556,22 @@ def _py_obj_getattr_impl(o, name, fallback):
             return py_coroutine_bound_method(o, 1)
         if strcmp(name, cstr("close")) == 0:
             return py_coroutine_bound_method(o, 2)
+        if strncmp(name, cstr("gi_"), 3) == 0:
+            # Word 40 holds the done and running bits, word 32 the resume
+            # index (py_gen.py).
+            bits: int = load_i64(o, 40)
+            gen_state: int = 0
+            if (bits & 2) != 0:
+                gen_state = 1
+            elif (bits & 1) != 0:
+                gen_state = 3
+            elif load_i64(o, 32) != 0:
+                gen_state = 2
+            found = _execution_attribute(
+                ptr_add(name, 3), cstr("GEN_CREATED"), cstr("GEN_RUNNING"), cstr("GEN_SUSPENDED"),
+                cstr("GEN_CLOSED"), gen_state)
+            if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+                return found
     if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
         result = null()
         if _cstr_is_dunder_class(name) != 0:
@@ -6526,11 +6588,25 @@ def _py_obj_getattr_impl(o, name, fallback):
         elif strcmp(name, cstr("__name__")) == 0:
             coro_name = _cstr_after_last_dot(load_ptr(o, 16))
             return py_str_new(coro_name, strlen(coro_name))
-        elif strcmp(name, cstr("cr_running")) == 0:
-            # -3 is the state of a coroutine that runs (py_coroutine.py).
-            result = global_load_ptr("py_False")
-            if load_i32(o, 60) == -3:
-                result = global_load_ptr("py_True")
+        elif strncmp(name, cstr("cr_"), 3) == 0:
+            # Word 60: 1 done, 0 and -1 new, -2 suspended, -3 running; word 56
+            # is set once it is closed (py_coroutine.py).
+            word: int = load_i32(o, 60)
+            coro_state: int = 0
+            if word == -3:
+                coro_state = 1
+            elif word == 1 or load_i32(o, 56) != 0:
+                coro_state = 3
+            elif word == -2:
+                coro_state = 2
+            found = _execution_attribute(
+                ptr_add(name, 3), cstr("CORO_CREATED"), cstr("CORO_RUNNING"), cstr("CORO_SUSPENDED"),
+                cstr("CORO_CLOSED"), coro_state)
+            if ptr_is_null(found) == 0 or py_err_occurred() != 0:
+                return found
+            if strcmp(name, cstr("cr_origin")) == 0:
+                # Origins are not recorded (sys.set_coroutine_origin_tracking_depth).
+                result = global_load_ptr("py_None")
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result
@@ -9123,6 +9199,8 @@ def _instance_of_class(o, cls) -> int:
         if tag == PY_TYPE_CLASS:
             return 1
         return pcc_capi_is_type_object_value(o)
+    if tag == PY_TYPE_COROUTINE and ptr_eq(py_coroutine_class(), cls) != 0:
+        return 1
     if tag == PY_TYPE_FILE:
         # The file classes share one tag too.
         if ptr_eq(py_file_type_class(py_file_type_kind(o)), cls) != 0:

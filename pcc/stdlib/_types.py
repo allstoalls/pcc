@@ -182,10 +182,11 @@ class SimpleNamespace:
 # --- cell ---------------------------------------------------------------------
 
 
-class cell:
+class _Cell:
     """A variable that a nested function shares, or an empty one."""
 
     __module__ = "builtins"
+    __qualname__ = "cell"
     __slots__ = ("_held",)
     __hash__ = None
 
@@ -215,19 +216,19 @@ class cell:
         return (self._held,) if hasattr(self, "_held") else ()
 
     def __eq__(self, other):
-        return self._items() == other._items() if isinstance(other, cell) else NotImplemented
+        return self._items() == other._items() if isinstance(other, _Cell) else NotImplemented
 
     def __lt__(self, other):
-        return self._items() < other._items() if isinstance(other, cell) else NotImplemented
+        return self._items() < other._items() if isinstance(other, _Cell) else NotImplemented
 
     def __le__(self, other):
-        return self._items() <= other._items() if isinstance(other, cell) else NotImplemented
+        return self._items() <= other._items() if isinstance(other, _Cell) else NotImplemented
 
     def __gt__(self, other):
-        return self._items() > other._items() if isinstance(other, cell) else NotImplemented
+        return self._items() > other._items() if isinstance(other, _Cell) else NotImplemented
 
     def __ge__(self, other):
-        return self._items() >= other._items() if isinstance(other, cell) else NotImplemented
+        return self._items() >= other._items() if isinstance(other, _Cell) else NotImplemented
 
     def __repr__(self):
         held = "empty"
@@ -236,7 +237,8 @@ class cell:
         return f"<cell at {id(self):#x}: {held}>"
 
 
-CellType = cell
+CellType = _Cell
+CellType.__name__ = "cell"
 
 # --- the names alone ----------------------------------------------------------
 

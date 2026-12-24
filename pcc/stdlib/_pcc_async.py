@@ -69,6 +69,18 @@ class async_generator:
         self.__name__ = name
         self.__qualname__ = name
 
+    @property
+    def ag_suspended(self):
+        return self.ag_state == "AGEN_SUSPENDED"
+
+    @property
+    def ag_state(self):
+        if self.ag_running:
+            return "AGEN_RUNNING"
+        if self._finished or self._closed:
+            return "AGEN_CLOSED"
+        return "AGEN_CREATED" if self._body is None else "AGEN_SUSPENDED"
+
     def __repr__(self):
         return "<async_generator object " + self.__qualname__ + " at " + hex(id(self)) + ">"
 

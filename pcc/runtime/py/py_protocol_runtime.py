@@ -23,6 +23,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
@@ -99,6 +100,7 @@ py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_dict_namespace_member = extern("py_dict_namespace_member", (c_ptr,), c_ptr)
+py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -1733,6 +1735,10 @@ def py_dict_subclass_getattr(obj, name):
     member = py_dict_namespace_member(name)
     if ptr_is_null(member) != 0:
         return null()
+    if load_i32(member, 8) == PY_TYPE_CLASSMETHOD:
+        # fromkeys binds the instance's class.
+        py_decref(member)
+        return py_class_getattr(_instance_class(obj), name)
     bound = py_instance_bind_method(member, obj, name)
     py_decref(member)
     return bound

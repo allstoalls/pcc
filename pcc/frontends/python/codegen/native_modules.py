@@ -1865,6 +1865,7 @@ class NativeModuleAliasMixin:
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
+                published = []
                 for export_name, export_info in _native_star_export_items(exports):
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
@@ -1883,8 +1884,15 @@ class NativeModuleAliasMixin:
                         self._copy_native_module_global_import(
                             export_name, src_module, export_name, export_info,
                         )
+                    elif (bound and export_name in self._module_globals
+                            and not compile_time_export(export_info)):
+                        published.append((export_name, None))
                 if self.builder is not None:
                     self._emit_compiled_module_import_star(src_module)
+                    if published:
+                        # Another statement assigns these names too, so the
+                        # module reads its own variable, not the provider's.
+                        self._emit_compiled_module_import_from(src_module, published)
                 continue
             local_name = as_name or attr_name
             info = exports.get(attr_name)

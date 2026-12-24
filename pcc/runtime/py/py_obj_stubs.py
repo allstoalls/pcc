@@ -5415,6 +5415,9 @@ def _default_object_repr(o, tag: int):
                 head = py_str_new(cstr("<method '"), 9)
             head = _cat_take(head, py_func_display_name(o))
             owner_class = py_member_owner(o)
+            if type_tag == -7 and ptr_eq(owner_class, global_load_ptr("py_object_root_cache")) != 0:
+                # wrapperdescr_repr leaves object out.
+                owner_class = null()
             if ptr_is_null(owner_class) == 0:
                 head = _cat_take(head, py_str_new(cstr("' of '"), 6))
                 head = _cat_take(head, py_obj_getattr(owner_class, cstr("__name__")))
