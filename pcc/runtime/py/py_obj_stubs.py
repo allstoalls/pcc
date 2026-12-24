@@ -643,7 +643,7 @@ def py_float_pow(a, b):
     if _f64_is_inf(result) != 0:
         return _float_pow_overflow()
     if negate != 0:
-        result = 0.0 - result
+        result = result * -1.0  # a result of 0 becomes -0
     return py_float_from_f64(result)
 
 

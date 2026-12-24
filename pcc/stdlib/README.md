@@ -79,6 +79,8 @@ that bring them back.
 | `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
 | `string`, `string.templatelib`, `_string`, `_templatelib` | port | CPython's files, see `unchanged_modules.README.md`, over a Python `_string`; `_templatelib` holds the `Template` and `Interpolation` that a t-string makes. Source text given to `exec` cannot hold a t-string yet |
 | `email` | CPython's files | see `unchanged_modules.README.md` |
+| `syslog` | port | Modules/syslogmodule.c in Python over libc; macOS and Linux |
+| `cmath` | port | Modules/cmathmodule.c in Python; the last digits can differ where the C compiler fuses a multiplication and an addition |
 | `difflib`, `glob`, `keyword`, `opcode`, `_opcode_metadata`, `pickletools`, `pstats`, `rlcompleter`, `trace` | CPython's file | see `unchanged_modules.README.md`. `trace` writes and reads its counts; compiled code has no trace events |
 | `dis` | CPython's file | see `unchanged_modules.README.md`. It reads the instruction tables; compiled code has no byte code to disassemble |
 | `base64` | skeleton | b64encode, b64decode |

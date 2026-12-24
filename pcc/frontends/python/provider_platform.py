@@ -44,6 +44,7 @@ _PROVIDER_PLATFORMS = {
     "pty": _POSIX,
     "pwd": _POSIX,
     "resource": _POSIX,
+    "syslog": _POSIX,
     "termios": _POSIX,
     "tty": _POSIX,
 }
