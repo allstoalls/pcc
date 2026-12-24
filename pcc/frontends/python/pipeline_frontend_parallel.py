@@ -14,6 +14,7 @@ from pcc.frontends.python import module_action_dag as _module_action_dag
 from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_globals as _publish_assigned_globals
 from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_assigned_methods as _publish_assigned_methods
 from pcc.frontends.python.pipeline_closed_world import _read_global_writes_wire
+from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
 from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replaced_definitions
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
@@ -66,7 +67,7 @@ def _replaced_by_other_modules(result_paths) -> dict:
             parts = stream.read().rstrip("\n").split("\t")
         if parts[0] != "EXPORT" or len(parts) < 3:
             continue
-        shard_writes, _assignable, shard_definitions = _read_global_writes_wire(parts[2])
+        shard_writes, _assignable, shard_definitions, _subclasses = _read_global_writes_wire(parts[2])
         writes.extend(shard_writes)
         definitions.update(shard_definitions)
     return replaced_definitions(writes, definitions)
@@ -832,6 +833,7 @@ def build_shared_exports(
     native_exports = {}
     reexport_edges = []
     global_writes = []
+    subclasses = []
     assignable_globals = {}
     worker_module_dependencies = {}
     function_object_uses = []
@@ -861,8 +863,10 @@ def build_shared_exports(
                 include_module_dependencies=True,
             )
             reexport_edges.extend(shard_edges)
-            shard_writes, shard_assignable, _definitions = _read_global_writes_wire(parts[2])
+            shard_writes, shard_assignable, _definitions, shard_subclasses = (
+                _read_global_writes_wire(parts[2]))
             global_writes.extend(shard_writes)
+            subclasses.extend(shard_subclasses)
             for assignable_module, assignable_names in shard_assignable.items():
                 assignable_globals[assignable_module] = assignable_names
             for dependency_row in shard_dependencies:
@@ -900,6 +904,7 @@ def build_shared_exports(
         native_exports, global_writes, assignable_globals,
     )
     _publish_assigned_methods(native_exports, global_writes)
+    publish_inner_subclasses(native_exports, subclasses)
     merge_reexport_edges(module_names, native_exports, reexport_edges)
     flatten_class_export_fields(native_exports)
     repair_default_global_owners(native_exports)

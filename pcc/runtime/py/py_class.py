@@ -501,7 +501,8 @@ def _note_class_defines_del() -> None:
 # PYCLASSOBJECT_STORE_HOOKS_OFFSET says what may come between ``self.x`` and
 # the slot of field ``x``. _STORES_MAY_HOOK: a class in the MRO defines
 # ``__setattr__`` or ``__delattr__``. _FIELD_MAY_BE_DESCRIPTOR: one of them
-# holds a data descriptor, such as a property, under the name of a field.
+# holds a data descriptor, such as a property, under the name of a field, or
+# defines ``__getattribute__``.
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
 # the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
 # 16 to 64 belong to py_match_runtime.py, 256 and 512 to py_weakref_type.py.
@@ -556,6 +557,9 @@ def _note_class_store_hook(cls, name, describes: int) -> None:
             and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0):
         atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _ANSWERS_CLASS, "acq_rel")
         store_i32(global_addr("pcc_class_answers_class"), 0, 1)
+        if _strs_eq(name, cstr("__getattribute__")) != 0:
+            # It answers for every field, as a descriptor does for one.
+            flags = _FIELD_MAY_BE_DESCRIPTOR
     if flags == 0 and describes != 0:
         flags = _HAS_DATA_DESCRIPTOR
         if _lookup_field_index(cls, name) >= 0:

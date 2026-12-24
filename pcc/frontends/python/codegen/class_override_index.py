@@ -6,7 +6,10 @@ from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import Assign, ClassDef, FuncDef, Name, TupleExpr
 
 
-def _export_class_graph(native_exports):
+def export_class_index(native_exports):
+    """``(records, owners, aliases, names)`` of the exported classes: identity
+    -> export record and -> module; module -> visible name -> identity; and
+    name -> every identity so named."""
     records = {}
     aliases = {}
     names = {}
@@ -26,7 +29,11 @@ def _export_class_graph(native_exports):
                 candidates = names.setdefault(name, set())
                 candidates.add(key)
         aliases[module_name] = module_aliases
+    return records, owners, aliases, names
 
+
+def export_class_parents(records, owners, aliases, names):
+    """Identity -> the identities of the bases a class statement may name."""
     parents = {}
     for key, info in records.items():
         owner = owners[key]
@@ -53,7 +60,12 @@ def _export_class_graph(native_exports):
                 if separator:
                     bases.update(names.get(export_name, ()))
         parents[key] = bases
-    return records, parents
+    return parents
+
+
+def _export_class_graph(native_exports):
+    records, owners, aliases, names = export_class_index(native_exports)
+    return records, export_class_parents(records, owners, aliases, names)
 
 
 def build_export_attribute_interceptors(native_exports):
@@ -96,6 +108,9 @@ def _attribute_interceptors_for_graph(records, parents, hook):
             continue
         compatible.add(key)
         pending.extend(parents.get(key, ()))
+    for key, info in records.items():
+        if hook in info.get(INNER_SUBCLASS_NAMES, ()):
+            compatible.add(key)
     return compatible
 
 
@@ -127,6 +142,9 @@ DESCENDANT_METHODS = "descendant_methods"
 ASSIGNED_METHODS = "assigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
 BASE_MODULES = "base_modules"
+# What the subclasses that no module exports bind and move (inner_subclasses).
+INNER_SUBCLASS_NAMES = "inner_subclass_names"
+INNER_MOVED_FIELDS = "inner_moved_fields"
 
 
 def value_binding_names(stmt):
@@ -177,6 +195,11 @@ def _moved_fields_for_graph(records, parents):
         fields = tuple(info.get("field_names", ()))
         if not fields:
             continue
+        inner = info.get(INNER_MOVED_FIELDS, ())
+        if inner:
+            hidden = [name for name in fields if "*" in inner or name in inner]
+            if hidden:
+                moved.setdefault(key, set()).update(hidden)
         pending = list(children.get(key, ()))
         seen = {key}
         while pending:
@@ -333,4 +356,8 @@ def _method_overrides_for_graph(records, parents):
     # inheritance graph, without declaring the hook in its own method table.
     for key in _attribute_interceptors_for_graph(records, parents, "__getattribute__"):
         overrides.setdefault(key, set()).add("__getattribute__")
+    for key, info in records.items():
+        inner = info.get(INNER_SUBCLASS_NAMES, ())
+        if inner:
+            overrides.setdefault(key, set()).update(inner)
     return overrides
