@@ -1324,6 +1324,61 @@ def _str_encode_signed(s, mode: int):
     return result
 
 
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+
+
+def _codecs_call(function, value, encoding, errors):
+    """``_codecs.<function>(value, encoding, errors)``, for a codec or an
+    error handler without native code. NULL without an exception when the
+    program holds no such module."""
+    module = py_compiled_module_import_by_name(cstr("_codecs"))
+    if ptr_is_null(module):
+        return null()
+    callee = py_obj_getattr(module, function)
+    py_decref(module)
+    if ptr_is_null(callee):
+        return null()
+    arguments = py_tuple_new(3)
+    if ptr_is_null(arguments):
+        py_decref(callee)
+        return null()
+    index: int = 0
+    while index < 3:
+        argument = value
+        if index == 1:
+            argument = encoding
+        elif index == 2:
+            argument = errors
+        if ptr_is_null(argument):
+            argument = global_load_ptr("py_None")
+        py_tuple_set_item(arguments, index, argument)
+        index = index + 1
+    result = py_obj_call(callee, arguments, null())
+    py_decref(arguments)
+    py_decref(callee)
+    return result
+
+
+def _is_exact_name(value) -> int:
+    if ptr_is_null(value):
+        return 1
+    if is_tagged_int(value):
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR else 0
+
+
+@c_abi_export("pcc_text_decode_linked")
+def pcc_text_decode_linked(value, encoding, errors):
+    """bytes.decode through ``_codecs`` for a codec or an error handler
+    without native code. NULL without an exception leaves the call, and its
+    error, to the native path."""
+    if _is_exact_name(encoding) == 0 or _is_exact_name(errors) == 0:
+        return null()
+    if _encode_codec_id(encoding) >= 0 and _encode_error_id(errors) >= 0:
+        return null()
+    return _codecs_call(cstr("_decode_text"), value, encoding, errors)
+
+
 def _escape_codec_id(encoding) -> int:
     """0 for unicode_escape, 1 for raw_unicode_escape, else -1."""
     if _encode_codec_equal(encoding, cstr("unicode_escape"), 14):
@@ -1402,15 +1457,22 @@ def _str_encode_names_leased(s, encoding, errors):
     if _encode_validate_named(errors, cstr("encode() argument 'errors' must be str, not ")) == 0:
         return null()
     codec: int = _encode_codec_id(encoding)
+    escape: int = -1
     if codec < 0:
-        escape: int = _escape_codec_id(encoding)
-        if escape >= 0:
-            return _str_encode_escaped(s, escape)
+        escape = _escape_codec_id(encoding)
+    if escape >= 0:
+        return _str_encode_escaped(s, escape)
+    mode: int = _encode_error_id(errors)
+    if codec < 0 or mode < 0 or mode == 7:
+        result = _codecs_call(cstr("_encode_text"), s, encoding, errors)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+    if codec < 0:
         _codec_lookup_error(encoding, 1)
         return null()
     if codec == 5:
-        return _str_encode_signed(s, _encode_error_id(errors))
-    return _str_encode_codec(s, codec, _encode_error_id(errors))
+        return _str_encode_signed(s, mode)
+    return _str_encode_codec(s, codec, mode)
 
 
 @c_abi_export("_pcc_str_encode_guarded")

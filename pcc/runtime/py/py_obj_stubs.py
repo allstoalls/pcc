@@ -3116,6 +3116,7 @@ py_unicode_decode_error_from_buffer = extern(
 )
 py_text_decode_codec_id = extern("py_text_decode_codec_id", (c_ptr,), c_int64)
 py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
+pcc_text_decode_linked = extern("pcc_text_decode_linked", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_ptr)
 
 
@@ -3450,6 +3451,13 @@ def _bytes_decode_body(slots, codec: int, mode: int) -> int:
     elif _view_has_no_buffer(value) != 0:
         return _decode_operand_type_error(value)
     if codec < 0:
+        store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, pcc_text_decode_linked(
+            load_ptr(source, 0), load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES),
+            load_ptr(slots, _BUFFER_ITEM * _BUFFER_BYTES)))
+        if ptr_is_null(load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)) == 0:
+            return _buffer_adopt(slots, _BUFFER_RESULT)
+        if py_err_occurred() != 0:
+            return -1
         codec = py_text_decode_codec_id(load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES))
         if py_err_occurred() != 0:
             return -1
@@ -3480,6 +3488,9 @@ def _bytes_decode_exact(value, encoding, errors, codec: int, mode: int):
     the decoded str is the call's new reference.
     """
     if codec < 0:
+        decoded = pcc_text_decode_linked(value, encoding, errors)
+        if ptr_is_null(decoded) == 0 or py_err_occurred() != 0:
+            return decoded
         codec = py_text_decode_codec_id(encoding)
         if py_err_occurred() != 0:
             return null()
