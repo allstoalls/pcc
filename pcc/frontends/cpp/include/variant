@@ -1,0 +1,500 @@
+#ifndef __PCC_CPP_VARIANT
+#define __PCC_CPP_VARIANT
+
+// N4659 [variant]. The alternatives share a buffer, in which the current one
+// is constructed and destroyed, so the operations are not constexpr. A visitor
+// takes one variant, and std::hash of a variant is not provided. The default
+// constructor always takes part in overload resolution.
+
+#include <exception>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+
+inline constexpr size_t variant_npos = static_cast<size_t>(-1);
+
+class bad_variant_access : public exception {
+public:
+    bad_variant_access() noexcept {}
+    const char *what() const noexcept override { return "bad_variant_access"; }
+};
+
+struct monostate {};
+constexpr bool operator==(monostate, monostate) noexcept { return true; }
+constexpr bool operator!=(monostate, monostate) noexcept { return false; }
+constexpr bool operator<(monostate, monostate) noexcept { return false; }
+constexpr bool operator>(monostate, monostate) noexcept { return false; }
+constexpr bool operator<=(monostate, monostate) noexcept { return true; }
+constexpr bool operator>=(monostate, monostate) noexcept { return true; }
+
+template <class... _Types> class variant;
+
+template <class _Tp> struct variant_size;
+template <class... _Types>
+struct variant_size<variant<_Types...>> : integral_constant<size_t, sizeof...(_Types)> {};
+template <class _Tp> struct variant_size<const _Tp> : variant_size<_Tp> {};
+template <class _Tp> inline constexpr size_t variant_size_v = variant_size<_Tp>::value;
+
+template <size_t _Index, class... _Types> struct __pcc_alternative {};
+template <class _Tp, class... _Rest> struct __pcc_alternative<0, _Tp, _Rest...> { using type = _Tp; };
+template <size_t _Index, class _Tp, class... _Rest>
+struct __pcc_alternative<_Index, _Tp, _Rest...> : __pcc_alternative<_Index - 1, _Rest...> {};
+
+template <size_t _Index, class _Tp> struct variant_alternative;
+template <size_t _Index, class... _Types>
+struct variant_alternative<_Index, variant<_Types...>> {
+    static_assert(_Index < sizeof...(_Types), "the index is out of the bounds of the variant");
+    using type = typename __pcc_alternative<_Index, _Types...>::type;
+};
+template <size_t _Index, class _Tp> struct variant_alternative<_Index, const _Tp> {
+    using type = const typename variant_alternative<_Index, _Tp>::type;
+};
+template <size_t _Index, class _Tp>
+using variant_alternative_t = typename variant_alternative<_Index, _Tp>::type;
+
+// The size and the alignment of the buffer.
+template <class... _Types> struct __pcc_buffer_layout {
+    static constexpr size_t size = 1;
+    static constexpr size_t alignment = 1;
+};
+template <class _Tp, class... _Rest> struct __pcc_buffer_layout<_Tp, _Rest...> {
+    static constexpr size_t size =
+        sizeof(_Tp) > __pcc_buffer_layout<_Rest...>::size ? sizeof(_Tp) : __pcc_buffer_layout<_Rest...>::size;
+    static constexpr size_t alignment = alignof(_Tp) > __pcc_buffer_layout<_Rest...>::alignment
+                                            ? alignof(_Tp) : __pcc_buffer_layout<_Rest...>::alignment;
+};
+
+// How often a type is an alternative, and the index of the first one.
+template <class _Tp, class... _Types> struct __pcc_occurrences {
+    static constexpr size_t count = 0;
+    static constexpr size_t index = 0;
+};
+template <class _Tp, class _First, class... _Rest> struct __pcc_occurrences<_Tp, _First, _Rest...> {
+    static constexpr size_t count = (is_same<_Tp, _First>::value ? 1 : 0) + __pcc_occurrences<_Tp, _Rest...>::count;
+    static constexpr size_t index =
+        is_same<_Tp, _First>::value ? 0 : 1 + __pcc_occurrences<_Tp, _Rest...>::index;
+};
+
+// The operations of the alternatives from _Tp on, of which `__index` counts.
+template <class... _Types> struct __pcc_alternatives {
+    static void __destroy(void *, size_t) noexcept {}
+    static void __copy(void *, const void *, size_t) {}
+    static void __move(void *, void *, size_t) {}
+    static void __copy_assign(void *, const void *, size_t) {}
+    static void __move_assign(void *, void *, size_t) {}
+};
+template <class _Tp, class... _Rest> struct __pcc_alternatives<_Tp, _Rest...> {
+    static void __destroy(void *__at, size_t __index) noexcept {
+        if (__index == 0) static_cast<_Tp *>(__at)->~_Tp();
+        else __pcc_alternatives<_Rest...>::__destroy(__at, __index - 1);
+    }
+    static void __copy(void *__to, const void *__from, size_t __index) {
+        if (__index == 0) ::new (__to) _Tp(*static_cast<const _Tp *>(__from));
+        else __pcc_alternatives<_Rest...>::__copy(__to, __from, __index - 1);
+    }
+    static void __move(void *__to, void *__from, size_t __index) {
+        if (__index == 0) ::new (__to) _Tp(static_cast<_Tp &&>(*static_cast<_Tp *>(__from)));
+        else __pcc_alternatives<_Rest...>::__move(__to, __from, __index - 1);
+    }
+    static void __copy_assign(void *__to, const void *__from, size_t __index) {
+        if (__index == 0) *static_cast<_Tp *>(__to) = *static_cast<const _Tp *>(__from);
+        else __pcc_alternatives<_Rest...>::__copy_assign(__to, __from, __index - 1);
+    }
+    static void __move_assign(void *__to, void *__from, size_t __index) {
+        if (__index == 0) *static_cast<_Tp *>(__to) = static_cast<_Tp &&>(*static_cast<_Tp *>(__from));
+        else __pcc_alternatives<_Rest...>::__move_assign(__to, __from, __index - 1);
+    }
+};
+
+// The buffer and the index. _Kind is -1 when an alternative cannot be moved, 0 when
+// one cannot be copied, 1 when a copy calls their functions, and 2 when it copies the bytes.
+template <int _Kind, class... _Types> struct __pcc_variant_storage {
+    alignas(__pcc_buffer_layout<_Types...>::alignment) unsigned char __bytes[__pcc_buffer_layout<_Types...>::size];
+    size_t __index;
+
+    __pcc_variant_storage() noexcept : __index(variant_npos) {}
+    __pcc_variant_storage(const __pcc_variant_storage &__other) : __index(variant_npos) {
+        if (__other.__index != variant_npos) {
+            __pcc_alternatives<_Types...>::__copy(__bytes, __other.__bytes, __other.__index);
+            __index = __other.__index;
+        }
+    }
+    __pcc_variant_storage(__pcc_variant_storage &&__other) : __index(variant_npos) {
+        if (__other.__index != variant_npos) {
+            __pcc_alternatives<_Types...>::__move(__bytes, __other.__bytes, __other.__index);
+            __index = __other.__index;
+        }
+    }
+    __pcc_variant_storage &operator=(const __pcc_variant_storage &__other) {
+        if (__index == __other.__index) {
+            if (__index != variant_npos)
+                __pcc_alternatives<_Types...>::__copy_assign(__bytes, __other.__bytes, __index);
+        } else {
+            // [variant.assign]/2.4: a copy that throws leaves this variant as it was.
+            __pcc_variant_storage __copied(__other);
+            __take(__copied);
+        }
+        return *this;
+    }
+    __pcc_variant_storage &operator=(__pcc_variant_storage &&__other) {
+        if (__index != __other.__index) __take(__other);
+        else if (__index != variant_npos)
+            __pcc_alternatives<_Types...>::__move_assign(__bytes, __other.__bytes, __index);
+        return *this;
+    }
+    ~__pcc_variant_storage() { __reset(); }
+
+    void __reset() noexcept {
+        if (__index != variant_npos) __pcc_alternatives<_Types...>::__destroy(__bytes, __index);
+        __index = variant_npos;
+    }
+    void __take(__pcc_variant_storage &__other) {
+        __reset();
+        if (__other.__index != variant_npos) {
+            __pcc_alternatives<_Types...>::__move(__bytes, __other.__bytes, __other.__index);
+            __index = __other.__index;
+        }
+    }
+};
+
+template <class... _Types> struct __pcc_variant_storage<0, _Types...> : __pcc_variant_storage<1, _Types...> {
+    __pcc_variant_storage() noexcept {}
+    __pcc_variant_storage(const __pcc_variant_storage &) = delete;
+    __pcc_variant_storage(__pcc_variant_storage &&__other)
+        : __pcc_variant_storage<1, _Types...>(static_cast<__pcc_variant_storage<1, _Types...> &&>(__other)) {}
+    __pcc_variant_storage &operator=(const __pcc_variant_storage &) = delete;
+    __pcc_variant_storage &operator=(__pcc_variant_storage &&__other) {
+        __pcc_variant_storage<1, _Types...>::operator=(static_cast<__pcc_variant_storage<1, _Types...> &&>(__other));
+        return *this;
+    }
+};
+
+template <class... _Types> struct __pcc_variant_storage<-1, _Types...> : __pcc_variant_storage<1, _Types...> {
+    __pcc_variant_storage() noexcept {}
+    __pcc_variant_storage(const __pcc_variant_storage &) = delete;
+    __pcc_variant_storage &operator=(const __pcc_variant_storage &) = delete;
+};
+
+template <class... _Types> struct __pcc_variant_storage<2, _Types...> {
+    alignas(__pcc_buffer_layout<_Types...>::alignment) unsigned char __bytes[__pcc_buffer_layout<_Types...>::size];
+    size_t __index;
+
+    __pcc_variant_storage() noexcept : __index(variant_npos) {}
+    void __reset() noexcept { __index = variant_npos; }
+};
+
+// The storage of alternatives of which one has no copy assignment and, without _Move, one no move assignment.
+template <bool _Move, int _Kind, class... _Types>
+struct __pcc_variant_unassigned : __pcc_variant_storage<_Kind, _Types...> {
+    __pcc_variant_unassigned() noexcept {}
+    __pcc_variant_unassigned(const __pcc_variant_unassigned &) = default;
+    __pcc_variant_unassigned(__pcc_variant_unassigned &&) = default;
+    __pcc_variant_unassigned &operator=(const __pcc_variant_unassigned &) = delete;
+    __pcc_variant_unassigned &operator=(__pcc_variant_unassigned &&) = default;
+};
+template <int _Kind, class... _Types>
+struct __pcc_variant_unassigned<false, _Kind, _Types...> : __pcc_variant_storage<_Kind, _Types...> {
+    __pcc_variant_unassigned() noexcept {}
+    __pcc_variant_unassigned(const __pcc_variant_unassigned &) = default;
+    __pcc_variant_unassigned(__pcc_variant_unassigned &&) = default;
+    __pcc_variant_unassigned &operator=(const __pcc_variant_unassigned &) = delete;
+};
+
+// [variant.ctor]/12: whether `_Tp __x[] = {declval<_From>()};` is valid.
+template <class _From, class _Tp, class = void> struct __pcc_initializes_scalar : false_type {};
+template <class _From, class _Tp>
+struct __pcc_initializes_scalar<_From, _Tp, void_t<decltype(_Tp{declval<_From>()})>> : true_type {};
+template <class _From, class _Tp, bool = is_class<_Tp>::value || is_union<_Tp>::value>
+struct __pcc_accepted : is_convertible<_From, _Tp> {};
+template <class _From, class _Tp> struct __pcc_accepted<_From, _Tp, false> : __pcc_initializes_scalar<_From, _Tp> {};
+
+// Whether overload resolution prefers `F(_Tp)` to `F(_Up)`. A best function is better than each other one.
+template <class _Tp, class _Up> struct __pcc_two_functions {
+    static true_type __select(_Tp);
+    static false_type __select(_Up);
+};
+template <class _Tp> struct __pcc_two_functions<_Tp, _Tp> {};
+template <class _From, class _Tp, class _Up, class = void> struct __pcc_preferred : false_type {};
+template <class _From, class _Tp, class _Up>
+struct __pcc_preferred<_From, _Tp, _Up,
+                       void_t<decltype(__pcc_two_functions<_Tp, _Up>::__select(declval<_From>()))>>
+    : decltype(__pcc_two_functions<_Tp, _Up>::__select(declval<_From>())) {};
+
+// Whether `F(_Tp)` is better than the functions of the alternatives, except the one after `_Skipped` of them.
+template <class _From, class _Tp, size_t _Skipped, class... _Types> struct __pcc_best : true_type {};
+template <class _From, class _Tp, size_t _Skipped, class _First, class... _Rest>
+struct __pcc_best<_From, _Tp, _Skipped, _First, _Rest...>
+    : bool_constant<(_Skipped == 0 || !__pcc_accepted<_From, _First>::value ||
+                     __pcc_preferred<_From, _Tp, _First>::value) &&
+                    __pcc_best<_From, _Tp, _Skipped - 1, _Rest...>::value> {};
+
+// The index of the alternative that `_From` initializes, or variant_npos.
+template <class _From, class _Variant, size_t _Index = 0, bool = (_Index < variant_size<_Variant>::value)>
+struct __pcc_selected : integral_constant<size_t, variant_npos> {};
+template <class _From, class... _Types, size_t _Index>
+struct __pcc_selected<_From, variant<_Types...>, _Index, true>
+    : integral_constant<size_t,
+          __pcc_accepted<_From, typename __pcc_alternative<_Index, _Types...>::type>::value &&
+          __pcc_best<_From, typename __pcc_alternative<_Index, _Types...>::type, _Index, _Types...>::value
+              ? _Index : __pcc_selected<_From, variant<_Types...>, _Index + 1>::value> {};
+
+template <class _Tp> struct __pcc_in_place_tag : false_type {};
+template <class _Tp> struct __pcc_in_place_tag<in_place_type_t<_Tp>> : true_type {};
+template <size_t _Index> struct __pcc_in_place_tag<in_place_index_t<_Index>> : true_type {};
+
+template <class _From, class _Variant,
+          bool = is_same<typename decay<_From>::type, _Variant>::value ||
+                 __pcc_in_place_tag<typename decay<_From>::type>::value>
+struct __pcc_converted : integral_constant<size_t, variant_npos> {};
+template <class _From, class _Variant>
+struct __pcc_converted<_From, _Variant, false> : __pcc_selected<_From, _Variant> {};
+
+struct __pcc_variant_access {
+    template <class _Variant> static auto __of(_Variant &__v) noexcept -> decltype((__v.__storage)) {
+        return __v.__storage;
+    }
+};
+
+[[noreturn]] inline void __pcc_throw_bad_variant_access() {
+#ifdef __cpp_exceptions
+    throw bad_variant_access();
+#else
+    __builtin_trap();
+#endif
+}
+
+template <class... _Types> class variant {
+    static_assert(sizeof...(_Types) != 0, "a variant has at least one alternative");
+    static_assert(conjunction<is_object<_Types>...>::value && !disjunction<is_array<_Types>...>::value,
+                  "the alternatives of a variant are object types that are not arrays");
+
+    friend struct __pcc_variant_access;
+    static constexpr int __kind = !conjunction<is_move_constructible<_Types>...>::value ? -1
+                                  : conjunction<is_trivially_copyable<_Types>...>::value ? 2
+                                  : conjunction<is_copy_constructible<_Types>...>::value ? 1 : 0;
+    static constexpr bool __moved = conjunction<is_move_assignable<_Types>...>::value;
+    typename conditional<(__kind < 0 || (__kind == 0 ? __moved : conjunction<is_copy_assignable<_Types>...>::value)),
+                         __pcc_variant_storage<__kind, _Types...>,
+                         __pcc_variant_unassigned<__moved, __kind, _Types...>>::type __storage;
+
+    template <size_t _Index, class... _Args>
+    typename __pcc_alternative<_Index, _Types...>::type &__construct(_Args &&...__args) {
+        using _Tp = typename __pcc_alternative<_Index, _Types...>::type;
+        _Tp *__made = ::new (static_cast<void *>(__storage.__bytes)) _Tp(static_cast<_Args &&>(__args)...);
+        __storage.__index = _Index;
+        return *__made;
+    }
+
+public:
+    variant() { __construct<0>(); }
+
+    template <class _From, size_t _Index = __pcc_converted<_From, variant>::value,
+              typename enable_if<_Index != variant_npos, int>::type = 0>
+    variant(_From &&__from) { __construct<_Index>(static_cast<_From &&>(__from)); }
+
+    template <class _Tp, class... _Args,
+              typename enable_if<__pcc_occurrences<_Tp, _Types...>::count == 1 &&
+                                 is_constructible<_Tp, _Args...>::value, int>::type = 0>
+    explicit variant(in_place_type_t<_Tp>, _Args &&...__args) {
+        __construct<__pcc_occurrences<_Tp, _Types...>::index>(static_cast<_Args &&>(__args)...);
+    }
+    template <size_t _Index, class... _Args,
+              typename enable_if<is_constructible<typename __pcc_alternative<_Index, _Types...>::type,
+                                                  _Args...>::value, int>::type = 0>
+    explicit variant(in_place_index_t<_Index>, _Args &&...__args) {
+        __construct<_Index>(static_cast<_Args &&>(__args)...);
+    }
+
+    template <class _From, size_t _Index = __pcc_converted<_From, variant>::value,
+              typename enable_if<_Index != variant_npos, int>::type = 0>
+    variant &operator=(_From &&__from) {
+        using _Tp = typename __pcc_alternative<_Index, _Types...>::type;
+        if (__storage.__index == _Index) {
+            *static_cast<_Tp *>(static_cast<void *>(__storage.__bytes)) = static_cast<_From &&>(__from);
+        } else {
+            // [variant.assign]/13: a conversion that throws leaves this variant as it was.
+            _Tp __next(static_cast<_From &&>(__from));
+            __storage.__reset();
+            __construct<_Index>(static_cast<_Tp &&>(__next));
+        }
+        return *this;
+    }
+
+    template <class _Tp, class... _Args,
+              typename enable_if<__pcc_occurrences<_Tp, _Types...>::count == 1 &&
+                                 is_constructible<_Tp, _Args...>::value, int>::type = 0>
+    _Tp &emplace(_Args &&...__args) {
+        __storage.__reset();
+        return __construct<__pcc_occurrences<_Tp, _Types...>::index>(static_cast<_Args &&>(__args)...);
+    }
+    template <size_t _Index, class... _Args,
+              typename enable_if<is_constructible<typename __pcc_alternative<_Index, _Types...>::type,
+                                                  _Args...>::value, int>::type = 0>
+    typename __pcc_alternative<_Index, _Types...>::type &emplace(_Args &&...__args) {
+        __storage.__reset();
+        return __construct<_Index>(static_cast<_Args &&>(__args)...);
+    }
+
+    bool valueless_by_exception() const noexcept { return __storage.__index == variant_npos; }
+    size_t index() const noexcept { return __storage.__index; }
+
+    void swap(variant &__other) {
+        variant __held(static_cast<variant &&>(__other));
+        __other = static_cast<variant &&>(*this);
+        *this = static_cast<variant &&>(__held);
+    }
+};
+
+// [variant.get]
+template <class _Tp, class... _Types> bool holds_alternative(const variant<_Types...> &__v) noexcept {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return __v.index() == __pcc_occurrences<_Tp, _Types...>::index;
+}
+
+template <size_t _Index, class... _Types>
+typename variant_alternative<_Index, variant<_Types...>>::type *get_if(variant<_Types...> *__v) noexcept {
+    using _Tp = typename variant_alternative<_Index, variant<_Types...>>::type;
+    if (__v == nullptr || __v->index() != _Index) return nullptr;
+    return static_cast<_Tp *>(static_cast<void *>(__pcc_variant_access::__of(*__v).__bytes));
+}
+template <size_t _Index, class... _Types>
+const typename variant_alternative<_Index, variant<_Types...>>::type *
+get_if(const variant<_Types...> *__v) noexcept {
+    using _Tp = typename variant_alternative<_Index, variant<_Types...>>::type;
+    if (__v == nullptr || __v->index() != _Index) return nullptr;
+    return static_cast<const _Tp *>(static_cast<const void *>(__pcc_variant_access::__of(*__v).__bytes));
+}
+template <class _Tp, class... _Types> _Tp *get_if(variant<_Types...> *__v) noexcept {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return std::get_if<__pcc_occurrences<_Tp, _Types...>::index>(__v);
+}
+template <class _Tp, class... _Types> const _Tp *get_if(const variant<_Types...> *__v) noexcept {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return std::get_if<__pcc_occurrences<_Tp, _Types...>::index>(__v);
+}
+
+template <size_t _Index, class... _Types>
+typename variant_alternative<_Index, variant<_Types...>>::type &get(variant<_Types...> &__v) {
+    auto *__found = std::get_if<_Index>(&__v);
+    if (__found == nullptr) __pcc_throw_bad_variant_access();
+    return *__found;
+}
+template <size_t _Index, class... _Types>
+typename variant_alternative<_Index, variant<_Types...>>::type &&get(variant<_Types...> &&__v) {
+    using _Tp = typename variant_alternative<_Index, variant<_Types...>>::type;
+    return static_cast<_Tp &&>(std::get<_Index>(__v));
+}
+template <size_t _Index, class... _Types>
+const typename variant_alternative<_Index, variant<_Types...>>::type &get(const variant<_Types...> &__v) {
+    auto *__found = std::get_if<_Index>(&__v);
+    if (__found == nullptr) __pcc_throw_bad_variant_access();
+    return *__found;
+}
+template <size_t _Index, class... _Types>
+const typename variant_alternative<_Index, variant<_Types...>>::type &&get(const variant<_Types...> &&__v) {
+    using _Tp = typename variant_alternative<_Index, variant<_Types...>>::type;
+    return static_cast<const _Tp &&>(std::get<_Index>(__v));
+}
+template <class _Tp, class... _Types> _Tp &get(variant<_Types...> &__v) {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return std::get<__pcc_occurrences<_Tp, _Types...>::index>(__v);
+}
+template <class _Tp, class... _Types> _Tp &&get(variant<_Types...> &&__v) {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return static_cast<_Tp &&>(std::get<__pcc_occurrences<_Tp, _Types...>::index>(__v));
+}
+template <class _Tp, class... _Types> const _Tp &get(const variant<_Types...> &__v) {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return std::get<__pcc_occurrences<_Tp, _Types...>::index>(__v);
+}
+template <class _Tp, class... _Types> const _Tp &&get(const variant<_Types...> &&__v) {
+    static_assert(__pcc_occurrences<_Tp, _Types...>::count == 1, "the type must be an alternative exactly once");
+    return static_cast<const _Tp &&>(std::get<__pcc_occurrences<_Tp, _Types...>::index>(__v));
+}
+
+// [variant.visit]
+template <size_t _Index, size_t _Count> struct __pcc_visit_from {
+    template <class _Result, class _Visitor, class _Variant>
+    static _Result __call(_Visitor &&__visitor, _Variant &&__v) {
+        if (__v.index() == _Index)
+            return static_cast<_Visitor &&>(__visitor)(std::get<_Index>(static_cast<_Variant &&>(__v)));
+        return __pcc_visit_from<_Index + 1, _Count>::template __call<_Result>(
+            static_cast<_Visitor &&>(__visitor), static_cast<_Variant &&>(__v));
+    }
+};
+template <size_t _Count> struct __pcc_visit_from<_Count, _Count> {
+    template <class _Result, class _Visitor, class _Variant>
+    [[noreturn]] static _Result __call(_Visitor &&, _Variant &&) { __pcc_throw_bad_variant_access(); }
+};
+template <class _Visitor, class _Variant>
+auto visit(_Visitor &&__visitor, _Variant &&__v)
+    -> decltype(static_cast<_Visitor &&>(__visitor)(std::get<0>(static_cast<_Variant &&>(__v)))) {
+    return __pcc_visit_from<0, variant_size<typename remove_reference<_Variant>::type>::value>::template __call<
+        decltype(static_cast<_Visitor &&>(__visitor)(std::get<0>(static_cast<_Variant &&>(__v))))>(
+        static_cast<_Visitor &&>(__visitor), static_cast<_Variant &&>(__v));
+}
+
+// [variant.relops]
+struct __pcc_equal_values {
+    template <class _Tp> static bool __apply(const _Tp &__v, const _Tp &__w) { return __v == __w; }
+};
+struct __pcc_unequal_values {
+    template <class _Tp> static bool __apply(const _Tp &__v, const _Tp &__w) { return __v != __w; }
+};
+struct __pcc_less_values {
+    template <class _Tp> static bool __apply(const _Tp &__v, const _Tp &__w) { return __v < __w; }
+};
+struct __pcc_greater_values {
+    template <class _Tp> static bool __apply(const _Tp &__v, const _Tp &__w) { return __v > __w; }
+};
+struct __pcc_not_greater_values {
+    template <class _Tp> static bool __apply(const _Tp &__v, const _Tp &__w) { return __v <= __w; }
+};
+struct __pcc_not_less_values {
+    template <class _Tp> static bool __apply(const _Tp &__v, const _Tp &__w) { return __v >= __w; }
+};
+template <size_t _Index, size_t _Count> struct __pcc_compare_from {
+    template <class _Operation, class _Variant> static bool __call(const _Variant &__v, const _Variant &__w) {
+        if (__v.index() == _Index) return _Operation::__apply(*std::get_if<_Index>(&__v), *std::get_if<_Index>(&__w));
+        return __pcc_compare_from<_Index + 1, _Count>::template __call<_Operation>(__v, __w);
+    }
+};
+template <size_t _Count> struct __pcc_compare_from<_Count, _Count> {
+    template <class _Operation, class _Variant> static bool __call(const _Variant &, const _Variant &) { return false; }
+};
+template <class... _Types> bool operator==(const variant<_Types...> &__v, const variant<_Types...> &__w) {
+    if (__v.index() != __w.index()) return false;
+    return __v.valueless_by_exception() ||
+           __pcc_compare_from<0, sizeof...(_Types)>::template __call<__pcc_equal_values>(__v, __w);
+}
+template <class... _Types> bool operator!=(const variant<_Types...> &__v, const variant<_Types...> &__w) {
+    if (__v.index() != __w.index()) return true;
+    return __pcc_compare_from<0, sizeof...(_Types)>::template __call<__pcc_unequal_values>(__v, __w);
+}
+template <class... _Types> bool operator<(const variant<_Types...> &__v, const variant<_Types...> &__w) {
+    // The index of a valueless variant plus 1 is 0, the smallest value.
+    if (__v.index() != __w.index()) return __v.index() + 1 < __w.index() + 1;
+    return __pcc_compare_from<0, sizeof...(_Types)>::template __call<__pcc_less_values>(__v, __w);
+}
+template <class... _Types> bool operator>(const variant<_Types...> &__v, const variant<_Types...> &__w) {
+    if (__v.index() != __w.index()) return __v.index() + 1 > __w.index() + 1;
+    return __pcc_compare_from<0, sizeof...(_Types)>::template __call<__pcc_greater_values>(__v, __w);
+}
+template <class... _Types> bool operator<=(const variant<_Types...> &__v, const variant<_Types...> &__w) {
+    if (__v.index() != __w.index()) return __v.index() + 1 < __w.index() + 1;
+    return __v.valueless_by_exception() ||
+           __pcc_compare_from<0, sizeof...(_Types)>::template __call<__pcc_not_greater_values>(__v, __w);
+}
+template <class... _Types> bool operator>=(const variant<_Types...> &__v, const variant<_Types...> &__w) {
+    if (__v.index() != __w.index()) return __v.index() + 1 > __w.index() + 1;
+    return __v.valueless_by_exception() ||
+           __pcc_compare_from<0, sizeof...(_Types)>::template __call<__pcc_not_less_values>(__v, __w);
+}
+
+template <class... _Types> void swap(variant<_Types...> &__v, variant<_Types...> &__w) { __v.swap(__w); }
+
+} // namespace std
+
+#endif

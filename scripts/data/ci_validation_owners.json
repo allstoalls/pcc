@@ -5080,6 +5080,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_optional_values.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-values-and-disengagement]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_ostream.py::test_native_output[base-namespace]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -7176,6 +7183,20 @@
       "nodeid": "tests/cpp/test_cpp_linux_arm64_varargs.py::test_originals_execute_through_the_cli_on_linux_arm64[trivial-record-array]",
       "platforms": ["linux-aarch64"],
       "tools": {"linux-aarch64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_variant_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[alternatives-and-visitation]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_variant_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[special-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
     }
   ]
 }

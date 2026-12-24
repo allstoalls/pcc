@@ -83,17 +83,15 @@ def test_reference_arithmetic_optional(name, tmp_path):
 
 
 @pytest.mark.parametrize(("body", "code"), [
-    ("std::optional<Payload> p;", "cpp.static-assertion-failed"),
-    ("std::optional<const int> p;", "cpp.static-assertion-failed"),
     ("std::optional<int&> p;", "cpp.static-assertion-failed"),
     ("std::optional<void> p;", "cpp.static-assertion-failed"),
-    ("std::optional<int> p; p.value();", "cpp.no-member"),
+    ("std::optional<int> p; p.missing();", "cpp.no-member"),
     ("const std::optional<int> p(8); *p = 1;", "cpp.const-assignment"),
     # [over.match.conv]/1: the conversion to bool is explicit.
     ("std::optional<int> p; bool x = p;", "cpp.invalid-conversion"),
 ])
 def test_unsupported_optional_domains_are_diagnosed(body, code):
-    source = HEADER + "struct Payload { ~Payload() {} }; void test() {" + body + "}"
+    source = HEADER + "void test() {" + body + "}"
     with pytest.raises(CppDiagnostic) as error:
         CppParser(TARGET).parse(preprocess_cpp(source, target_triple=TARGET))
     assert error.value.code == code

@@ -1164,10 +1164,20 @@ member access, boolean conversion, release, reset, member swap and destruction.
 Arrays, moves, custom deleters and shared ownership remain open.
 The shared and weak pointer templates currently support declarations only.
 
-The [optional tests](../tests/cpp/test_cpp_optional.py) cover arithmetic
-elements, separate presence and value bits, reference access, emplacement,
-reset, swap and `value_or`. The checked accessor `value()`, `nullopt`,
-non-trivial elements still require implementation.
+The owned [optional header](../pcc/frontends/cpp/include/optional) holds
+scalars, aggregates and classes, also move-only and const ones, with `nullopt`,
+`std::in_place`, the converting constructors and assignments, `emplace`,
+`value`, `value_or`, swap and the comparisons. The
+[variant header](../pcc/frontends/cpp/include/variant) has the constructors and
+assignments of [variant], `emplace`, `get`, `get_if`, `holds_alternative`,
+swap, the comparisons, `monostate` and `visit` with one variant. A type that
+cannot be copied, moved or assigned takes that function from both classes. The
+tests of [optional](../tests/cpp/test_cpp_optional.py), its
+[class values](../tests/cpp/test_cpp_optional_values.py) and
+[variant](../tests/cpp/test_cpp_variant_header.py) count constructions and
+destructions and compare the results with a C++17 reference. Objects of both
+classes in constant expressions, `visit` with several variants, `std::hash` and
+deduction of `std::optional v(3)` are not implemented.
 
 The owned [basic_string](../pcc/frontends/cpp/include/string) stores narrow
 and wide strings in independent, contiguous, null-terminated buffers.

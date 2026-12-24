@@ -1102,6 +1102,57 @@
       }
     },
     {
+      "id": "cpp.variant-header",
+      "title": "Owned <variant>",
+      "chapter_ids": [
+        "temp",
+        "special",
+        "new.syn"
+      ],
+      "scope": "variant of object types with its constructors, in_place forms, assignments, emplace, swap and comparisons, get, get_if, holds_alternative, monostate, variant_size, variant_alternative and visit with one variant. An alternative that cannot be copied, moved or assigned takes that function from the variant. Not visit with several variants, constant expressions, or hash. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_variant_header.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:391e86068670e201b6269ffe9905ed124b4f3a7044f0afb9b560615e74c5fadc",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/variant",
+            "sha256": "959d855876daeb224100e2d0a1b202717fde139473cd82ca036a74a90d6fc919"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.optional-header",
+      "title": "Owned <optional>",
+      "chapter_ids": [
+        "temp",
+        "special",
+        "new.syn"
+      ],
+      "scope": "optional of object types, also move-only and const ones, with nullopt, in_place, make_optional, the converting constructors and assignments, emplace, value, value_or, swap and the comparisons with optionals, nullopt and values. A value that cannot be copied, moved or assigned takes that function from the optional. Not constant expressions, class template argument deduction, or hash. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference; Linux x86-64 artifacts are compiled only. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "tests": [
+        "tests/cpp/test_cpp_optional.py",
+        "tests/cpp/test_cpp_optional_values.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:31fb619513ff4ce2eb5ae14a306ef6de2f15c283a90bb2167dbf75f924f3a2d1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/optional",
+            "sha256": "757158267f7d30f033dda34bc6b1551aad85f3c8bd98a65b73c9b47d6dab8438"
+          }
+        ]
+      }
+    },
+    {
       "id": "cpp.three-way-comparison",
       "title": "C++20 three-way comparison and rewritten operators",
       "chapter_ids": [
