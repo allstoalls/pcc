@@ -213,7 +213,9 @@ specialization (`retained_templates.py`) when one of these holds:
 - it takes or returns a pointer, such as `T *` or `buffer<T> *`, or takes a
   reference other than `T&`, or takes a class by value
 - its signature names `typename T::type`, or has a trailing result type
-- it has a parameter of enumeration type or of function pointer type
+- it has a parameter of enumeration type, or a parameter or result of function pointer
+  type, also one named by an alias; so can a member template
+  ([tests](../tests/cpp/test_cpp_callback_template_signatures.py))
 - its body has a dependent cast, a variable template bound per specialization, a name such as `T::member`, `T{}`, a compiler
   builtin, a jump, `throw`, `try`, a class template-id, or a call `f<T>(x)` of another such template
 
@@ -579,9 +581,10 @@ object's members are not modeled, so a function that reads them has no constant
 value ([member tests](../tests/cpp/test_cpp_constexpr_member_functions.py)).
 Recursion is evaluated up to 40 nested calls. An operand or branch that the
 evaluation does not reach is not evaluated. Loops, `switch`, assignment to
-objects, omitted default arguments and class or pointer operands have no modeled
-value, which a context that requires a constant reports. Explicit specializations
-of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
+objects and class or pointer operands have no modeled value, which a context that
+requires a constant reports. An omitted argument has the value of its default
+argument when that is an integral or enumeration constant. Explicit
+specializations of function templates can be `constexpr`. The [tests](../tests/cpp/test_cpp_constant_calls.py)
 compare values and rejections with a C++17 reference.
 
 A `volatile` type is a distinct template argument, partial specialization pattern
@@ -702,7 +705,9 @@ A namespace object of a class with constructors or a destructor is constructed
 before `main`, in the order of the unit, and destroyed at exit in the reverse
 order, together with the functions given to `atexit`
 (`dynamic_initialization.py`). `T a(1);` is an object unless the clause can be a
-parameter list. Arrays of such classes, `constexpr` constructors that do not give
+parameter list. An object without a destructor that a `constexpr` constructor gives
+a constant value, as in `std::atomic<int> n{0};`, has that value before any of this
+code runs ([tests](../tests/cpp/test_cpp_constant_namespace_objects.py)). Arrays of such classes, `constexpr` constructors that do not give
 a constant, references, and an object declared right after the class body are
 diagnosed ([tests](../tests/cpp/test_cpp_namespace_class_objects.py)).
 

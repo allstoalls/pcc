@@ -614,6 +614,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_callback_template_signatures.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deleters-and-steps]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_chrono_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[durations-points-and-clocks]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -1161,6 +1168,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_constant_calls.py::test_programs_run_natively_with_owned_compile_assemble_and_link[explicit-specializations-define-inline-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_namespace_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[values-before-dynamic-initialization]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

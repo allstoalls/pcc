@@ -495,7 +495,11 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
         # Otherwise the initializer completes it.
         if is_class_type(dtype) and not trivial_special_members(dtype):
             from pcc.frontends.cpp.dynamic_initialization import define_object
-            define_object(parser, symbol, dtype)
+            from pcc.frontends.cpp.inline_variables import constant_construction
+            decl.init = constant_construction(parser, dtype, coord)
+            if decl.init is None:
+                define_object(parser, symbol, dtype)
+            symbol.initialization_complete = True
             return _defined(parser, symbol, decl, unqualified(dtype), first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
                                         has_initializer, constexpr, coord)
@@ -523,6 +527,7 @@ def _defined(parser, symbol, decl, dtype, first):
     decl.type = parser._scalar_type(symbol.c_name, dtype, symbol.coord)
     if first:
         symbol.object_declaration.type = decl.type
-    decl.init = c_ast.InitList([], symbol.coord)
+    if decl.init is None:
+        decl.init = c_ast.InitList([], symbol.coord)
     decl.storage = ["static"] if symbol.internal_linkage else []
     return decl
