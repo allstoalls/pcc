@@ -2563,8 +2563,12 @@ def emit_indexed_call_from_header(
                     )
                 )
     if call_id in func.aarch64_tail_call_ids:
-        if is_indirect or is_vararg_call or stack_size or ret_is_aggregate:
+        if is_vararg_call or stack_size or ret_is_aggregate:
             raise BackendUnavailable("invalid ABI in planned AArch64 scalar tail call")
+        if is_indirect:
+            # The frame restore reloads x19-x28, so the target moves to x16.
+            lines.extend(materialize_pointer(func, callee, 16, module_symbols,
+                                             value_id=kernel.value_id(callee)))
         # The return terminator owns the frame restore and sibling transfer.
         # This jump has no ordinary post-call return PC in the current frame.
         return lines

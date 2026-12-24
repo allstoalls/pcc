@@ -1,9 +1,71 @@
-# Haskell syntax
+# Haskell
 
-`parse_source(text, filename)` reads one `.hs` or `.hs-boot` file and returns
-the `module` node of its tree. `resolve_fixities(module, imported)` then nests
-the operators. There is no renaming, typing or code generation. The grammar is
-that of GHC 9.14.
+`programs.elaborate(text, filename, sources, headers)` checks the types of a program and
+returns it in the terms of the functional layer, `pcc/ir/functional`, which
+`compile_program` turns into machine code. `sources` maps the names of further
+modules to `(text, filename)`, and `headers` those of included files to their
+texts. No command of pcc reaches this yet; the tests do.
+
+`parse_source(text, filename)` reads one `.hs`, `.lhs` or `.hs-boot` file and
+returns the `module` node of its tree. `resolve_fixities(module, imported)` then
+nests the operators. The grammar is that of GHC 9.14.
+
+## From a program to terms
+
+- `names.py`: modules, imports, exports and scopes.
+- `types.py`: types and classes, and how written types are read. Inference itself
+  is `pcc/frontends/inference.py`, which OCaml uses too.
+- `evaluation.py`, `patterns.py`, `declarations.py`: checking, which produces the
+  expressions of `core.py`. `deriving.py` writes derived instances as Haskell text.
+- `solving.py`: a wanted constraint becomes a dictionary, a record of methods. A
+  constraint under a quantifier becomes a function between dictionaries.
+- `simplifier.py`: copies overloaded functions for the dictionaries that are known,
+  and expands small functions. `strictness.py`: which arguments are always needed.
+- `lowering.py`: to terms. What may never be needed is a `Delay`, and patterns go
+  through the matching that the functional languages share. A newtype costs nothing.
+- `library.py` and `library_*.py`: the standard library, in Haskell. The base is one
+  module; `library_modules.py` says which names `Data.List` and others show, and
+  `library_sources.py` has the modules that only their users compile.
+- `programs.py`: the modules of a program in order, and `elaborate`.
+
+## What compiles
+
+- Haskell 2010 and most of `GHC2021`: classes with superclasses, defaults, several
+  parameters and functional dependencies, polymorphic recursion, records, `where`,
+  guards, list comprehensions, `do`, literate files, and CPP.
+- Extensions: GADTs, existential and higher-rank types, quantified constraints,
+  scoped type variables, type applications, view patterns, bang patterns, multiway
+  `if`, lambda case, record wildcards and puns, overloaded strings, and `deriving`
+  with its four strategies.
+- `Int`, `Integer`, `Double`, `Float`, `Rational`, `Natural` and the integers of a
+  fixed size; showing and reading them as GHC does; exceptions; files, standard
+  input and the arguments of the program; `IORef`, `ST` and arrays.
+- The sources of `transformers` and `mtl` that GHC 9.14 ships, without changes.
+
+`tests/haskell/test_execution.py` compares programs with what `ghc` 9.10 prints.
+Of GHC's 61 `nofib` programs under `imaginary` and `spectral`, 50 print the same as
+with `ghc` on small inputs. Seven are too slow: they take `ghc` 0.4 to 3 seconds
+and pcc more than 8. The others need `containers` or `random`, or have no `main`.
+
+## What does not compile
+
+`SourceError` has a code `haskell.unsupported.` with the construct: `type-family`,
+`implicit-parameter`, `type-unboxed-tuple`, `parallel-comprehension`,
+`qualifier-transform`, `rebindable-syntax`, `strict`, `expression-proc`,
+`expression-splice`, `constraint-kinds`, `pattern-synonym`, `module` for a library that is missing, and
+others at their place. Missing modules include `GHC.Exts`, threads and `STM`.
+
+What differs from GHC without a message:
+
+- An `Int` has 63 bits. `Int64` and `Word64` have all their bits and are slower.
+- Kinds are not checked, and some wrong programs are accepted: an ambiguous type
+  that only `Show` or `Eq` mentions, or two equal instances.
+- `Typeable`, `Data` and `Generic` can be named and derived, and offer nothing.
+- A file is read when it is opened. Characters beyond U+00FF belong to no class.
+- Lazy values that refer to themselves are freed only by a collector of cycles.
+- A recursion that is too deep ends the process.
+
+## Syntax
 
 - `extensions.py`: languages, extension names and what they imply.
 - `preprocessor.py`: the directives and macros of files with the CPP extension.
@@ -47,7 +109,7 @@ that of GHC 9.14.
 - `haskell.unsupported.nesting-depth`: nesting that exceeds Python's recursion
   limit, about 100 nested blocks or 160 parentheses.
 - Comments and documentation comments are skipped. They are not in the tree.
-- Literate files (`.lhs`) and hsc2hs input (`.hsc`) are not read.
+- hsc2hs input (`.hsc`) is not read.
 
 Checks that need names or types are left to later phases. So are the number of
 arguments of clauses, duplicate definitions, a fixity declaration without its

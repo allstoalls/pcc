@@ -1,0 +1,21 @@
+10
+[3,4]
+[1,"two",Just True]
+Rose {label = 2, kids = [Rose {label = 3, kids = [Rose {label = 5, kids = []}]},Rose {label = 4, kids = []}]}
+(10,[1,2,4,3],4)
+(Rose {label = (1,100), kids = [Rose {label = (2,101), kids = [Rose {label = (4,102), kids = []}]},Rose {label = (3,103), kids = []}]},104)
+c:32
+(Config {name = "new-c", size = 3, flags = [True,False]},False)
+([3,2,1],"cba")
+negative
+zero
+small even
+other
+("hello","none",Just 203,Nothing)
+(5,V2 9 12)
+(1 :+: 2) :*: (3 :+: (-4))
+([3,2,1],[3,2,1],True)
+1x
+2y
+42
+--- status 0
