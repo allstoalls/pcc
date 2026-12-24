@@ -1,449 +1,355 @@
-"""pcc.stdlib.types — small runtime subset.
-
-The real CPython ``types`` module exposes many interpreter implementation
-classes.  pcc self-host only needs a tiny, runtime-friendly subset: enough for
-feature tests, SimpleNamespace-style records, and code that imports names such
-as ModuleType / FunctionType without doing CPython-specific introspection.
 """
-from __future__ import annotations
+Define names for built-in types that aren't directly accessible as a builtin.
+"""
 
-import sys
+# Iterators in Python aren't a matter of type but of protocol.  A large
+# and changing number of builtin types implement *some* flavor of
+# iterator.  Don't check the type!  Use hasattr to check for both
+# "__iter__" and "__next__" attributes instead.
 
-from pcc.extern import c_int64, c_obj, c_ptr, c_str, c_void, extern
+try:
+    from _types import *
+except ImportError:
+    import sys
 
-_index = extern("py_obj_index", (c_ptr,), c_obj)
-_set_class_attribute = extern("py_class_setattr_raw", (c_obj, c_str, c_obj), c_int64)
-_add_class_method = extern("py_class_add_method", (c_obj, c_str, c_obj), c_void)
-_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
+    def _f(): pass
+    FunctionType = type(_f)
+    LambdaType = type(lambda: None)  # Same as FunctionType
+    CodeType = type(_f.__code__)
+    MappingProxyType = type(type.__dict__)
+    SimpleNamespace = type(sys.implementation)
 
+    def _cell_factory():
+        a = 1
+        def f():
+            nonlocal a
+        return f.__closure__[0]
+    CellType = type(_cell_factory())
 
-class SimpleNamespace:
-    def __init__(self, **kwargs) -> None:
-        for k, v in kwargs.items():
-            setattr(self, k, v)
+    def _g():
+        yield 1
+    GeneratorType = type(_g())
 
-    def __repr__(self) -> str:
-        parts = []
-        for k, v in self.__dict__.items():
-            parts.append(str(k) + "=" + repr(v))
-        return "namespace(" + ", ".join(parts) + ")"
+    async def _c(): pass
+    _c = _c()
+    CoroutineType = type(_c)
+    _c.close()  # Prevent ResourceWarning
 
-    def __eq__(self, other) -> bool:
-        return hasattr(other, "__dict__") and self.__dict__ == other.__dict__
+    async def _ag():
+        yield
+    _ag = _ag()
+    AsyncGeneratorType = type(_ag)
 
+    class _C:
+        def _m(self): pass
+    MethodType = type(_C()._m)
 
-def _module_init(self, name, doc=None):
-    if not isinstance(name, str):
-        raise TypeError("module() argument 'name' must be str, not "
-                        + ("None" if name is None else type(name).__name__))
-    namespace = self.__dict__
-    namespace["__name__"] = name
-    namespace["__doc__"] = doc
-    namespace["__package__"] = None
-    namespace["__loader__"] = None
-    namespace["__spec__"] = None
+    BuiltinFunctionType = type(len)
+    BuiltinMethodType = type([].append)  # Same as BuiltinFunctionType
 
+    WrapperDescriptorType = type(object.__init__)
+    MethodWrapperType = type(object().__str__)
+    MethodDescriptorType = type(str.join)
+    ClassMethodDescriptorType = type(dict.__dict__['fromkeys'])
 
-# The class of every module object. The runtime makes the linked modules
-# without calling it; a program's own ``ModuleType(name)`` runs the
-# initializer.
-ModuleType = type(sys)
-if sys.implementation.name == "pcc":
-    _set_class_attribute(ModuleType, "__init__", _module_init)
-    _add_class_method(ModuleType, "__init__", _module_init)
+    ModuleType = type(sys)
 
+    try:
+        raise TypeError
+    except TypeError as exc:
+        TracebackType = type(exc.__traceback__)
 
-class MappingProxyType:
-    def __init__(self, mapping) -> None:
-        self._mapping = mapping
+    _f = (lambda: sys._getframe())()
+    FrameType = type(_f)
+    FrameLocalsProxyType = type(_f.f_locals)
 
-    def __getitem__(self, key):
-        return self._mapping[key]
+    GetSetDescriptorType = type(FunctionType.__code__)
+    MemberDescriptorType = type(FunctionType.__globals__)
 
-    def get(self, key, default=None):
-        return self._mapping.get(key, default)
+    GenericAlias = type(list[int])
+    UnionType = type(int | str)
 
-    def keys(self):
-        return self._mapping.keys()
+    EllipsisType = type(Ellipsis)
+    NoneType = type(None)
+    NotImplementedType = type(NotImplemented)
 
-    def values(self):
-        return self._mapping.values()
+    # CapsuleType cannot be accessed from pure Python,
+    # so there is no fallback definition.
 
-    def items(self):
-        return self._mapping.items()
+    # LazyImportType in pure Python cannot be guaranteed
+    # without overriding the filter, so there is no fallback.
 
-    def __contains__(self, key) -> bool:
-        return key in self._mapping
-
-    def __iter__(self):
-        return iter(self._mapping)
-
-    def __len__(self) -> int:
-        return len(self._mapping)
-
-    def __reversed__(self):
-        return reversed(self._mapping)
-
-    def __eq__(self, other):
-        if isinstance(other, MappingProxyType):
-            other = other._mapping
-        return self._mapping == other
-
-    def __hash__(self) -> int:
-        return hash(self._mapping)
-
-    def __or__(self, other):
-        if isinstance(other, MappingProxyType):
-            other = other._mapping
-        return self._mapping | other
-
-    def __ror__(self, other):
-        return other | self._mapping
-
-    def __str__(self) -> str:
-        return str(self._mapping)
-
-    def __repr__(self) -> str:
-        return "mappingproxy(" + repr(self._mapping) + ")"
-
-    def copy(self):
-        return self._mapping.copy()
+    del sys, _f, _g, _C, _c, _ag, _cell_factory  # Not for export
 
 
-if sys.implementation.name == "pcc":
-    # A match pattern takes the instances for mappings.
-    _mark_pattern_kind(MappingProxyType, 2)
-
-
+# Provide a PEP 3115 compliant mechanism for class creation
 def new_class(name, bases=(), kwds=None, exec_body=None):
-    ns = {}
+    """Create a class object dynamically using the appropriate metaclass."""
+    resolved_bases = resolve_bases(bases)
+    meta, ns, kwds = prepare_class(name, resolved_bases, kwds)
     if exec_body is not None:
         exec_body(ns)
-    return type(name, bases, ns)
-
-
-def prepare_class(name, bases=(), kwds=None):
-    return (type, {}, kwds or {})
-
+    if resolved_bases is not bases:
+        ns['__orig_bases__'] = bases
+    return meta(name, resolved_bases, ns, **kwds)
 
 def resolve_bases(bases):
-    return bases
-
-
-def coroutine(func):
-    return func
-
-
-class _MethodHost:
-    def _method(self):
-        pass
-
-
-FunctionType = type(lambda: None)
-LambdaType = FunctionType
-BuiltinFunctionType = type(len)
-BuiltinMethodType = type([].append)
-MethodType = type(_MethodHost()._method)
-ModuleTypeType = ModuleType
-GeneratorType = type((x for x in ()))
-CoroutineType = object
-AsyncGeneratorType = object
-CodeType = type((lambda: None).__code__)
-FrameType = object
-TracebackType = object
-CellType = object
-NoneType = type(None)
-NotImplementedType = type(NotImplemented)
-EllipsisType = type(Ellipsis)
-
-
-_CODE_FIELDS = (
-    "co_argcount", "co_posonlyargcount", "co_kwonlyargcount", "co_nlocals", "co_stacksize", "co_flags", "co_code",
-    "co_consts", "co_names", "co_varnames", "co_filename", "co_name", "co_qualname", "co_firstlineno",
-    "co_linetable", "co_exceptiontable", "co_freevars", "co_cellvars",
-)
-_CODE_INTEGERS = ("argcount", "posonlyargcount", "kwonlyargcount", "nlocals", "stacksize", "flags", "firstlineno")
-
-
-def _code_argument_error(position, expected, value):
-    shown = "None" if value is None else type(value).__name__
-    return TypeError("code() argument " + str(position) + " must be " + expected + ", not " + shown)
-
-
-def _code_new(cls, argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags, codestring, constants,
-              names, varnames, filename, name, qualname, firstlineno, linetable, exceptiontable,
-              freevars=(), cellvars=(), /):
-    """A code object that describes a function compiled elsewhere: extension
-    modules make one for each of their functions. It cannot be executed."""
-    values = (argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags, codestring, constants, names,
-              varnames, filename, name, qualname, firstlineno, linetable, exceptiontable, freevars, cellvars)
-    code = object.__new__(cls)
-    for index, field in enumerate(_CODE_FIELDS):
-        value = values[index]
-        if field[3:] in _CODE_INTEGERS:
-            value = _index(value)
-            if value < -2147483648 or value > 2147483647:
-                raise OverflowError("Python int too large to convert to C int")
-        elif field in ("co_filename", "co_name", "co_qualname"):
-            if not isinstance(value, str):
-                raise _code_argument_error(index + 1, "str", value)
-        elif field in ("co_code", "co_linetable", "co_exceptiontable"):
-            if not isinstance(value, bytes):
-                raise _code_argument_error(index + 1, "bytes", value)
-        elif not isinstance(value, tuple):
-            raise _code_argument_error(index + 1, "tuple", value)
-        setattr(code, field, value)
-    for field in ("argcount", "posonlyargcount", "kwonlyargcount", "nlocals"):
-        if getattr(code, "co_" + field) < 0:
-            raise ValueError("code: " + field + " must not be negative")
-    return code
-
-
-def _code_replace(self, /, **changes):
-    """A copy of the code object with new values for the given fields."""
-    for field in changes:
-        if field not in _CODE_FIELDS:
-            raise TypeError("replace() got an unexpected keyword argument '" + field + "'")
-    code = object.__new__(type(self))
-    for field in _CODE_FIELDS:
-        if field in changes:
-            setattr(code, field, changes[field])
-        elif hasattr(self, field):
-            setattr(code, field, getattr(self, field))
-    return code
-
-
-if sys.implementation.name == "pcc":
-    _set_class_attribute(CodeType, "__new__", staticmethod(_code_new))
-    _add_class_method(CodeType, "__new__", _code_new)
-    _set_class_attribute(CodeType, "replace", _code_replace)
-    _add_class_method(CodeType, "replace", _code_replace)
-
-
-def _type_repr(obj):
-    """CPython's _Py_typing_type_repr for one generic or union argument."""
-    if obj is Ellipsis:
-        return "..."
-    if obj is NoneType or obj is None:
-        return "None"
-    if isinstance(obj, (GenericAlias, Union)):
-        return repr(obj)
-    if isinstance(obj, type):
-        module = getattr(obj, "__module__", "builtins")
-        qualname = getattr(obj, "__qualname__", None) or obj.__name__
-        if module == "builtins":
-            return qualname
-        return module + "." + qualname
-    return repr(obj)
-
-
-def _make_parameters(args):
-    """The type variables in ``args`` in order of first appearance: an
-    argument with ``__typing_subst__`` (a TypeVar) or the ``__parameters__``
-    of another alias; a type contributes none (CPython _Py_make_parameters)."""
-    parameters = []
-    for argument in args:
-        if isinstance(argument, type):
+    """Resolve MRO entries dynamically as specified by PEP 560."""
+    new_bases = list(bases)
+    updated = False
+    shift = 0
+    for i, base in enumerate(bases):
+        if isinstance(base, type):
             continue
-        if isinstance(argument, tuple):
-            found = _make_parameters(argument)
-        elif hasattr(argument, "__typing_subst__"):
-            found = (argument,)
+        if not hasattr(base, "__mro_entries__"):
+            continue
+        new_base = base.__mro_entries__(bases)
+        updated = True
+        if not isinstance(new_base, tuple):
+            raise TypeError("__mro_entries__ must return a tuple")
         else:
-            found = getattr(argument, "__parameters__", ())
-            if not isinstance(found, tuple):
-                found = ()
-        for parameter in found:
-            if parameter not in parameters:
-                parameters.append(parameter)
-    return tuple(parameters)
+            new_bases[i+shift:i+shift+1] = new_base
+            shift += len(new_base) - 1
+    if not updated:
+        return bases
+    return tuple(new_bases)
+
+def prepare_class(name, bases=(), kwds=None):
+    """Call the __prepare__ method of the appropriate metaclass.
+
+    Returns (metaclass, namespace, kwds) as a 3-tuple
+
+    *metaclass* is the appropriate metaclass
+    *namespace* is the prepared class namespace
+    *kwds* is an updated copy of the passed in kwds argument with any
+    'metaclass' entry removed. If no kwds argument is passed in, this will
+    be an empty dict.
+    """
+    if kwds is None:
+        kwds = {}
+    else:
+        kwds = dict(kwds) # Don't alter the provided mapping
+    if 'metaclass' in kwds:
+        meta = kwds.pop('metaclass')
+    else:
+        if bases:
+            meta = type(bases[0])
+        else:
+            meta = type
+    if isinstance(meta, type):
+        # when meta is a type, we first determine the most-derived metaclass
+        # instead of invoking the initial candidate directly
+        meta = _calculate_meta(meta, bases)
+    if hasattr(meta, '__prepare__'):
+        ns = meta.__prepare__(name, bases, **kwds)
+    else:
+        ns = {}
+    return meta, ns, kwds
+
+def _calculate_meta(meta, bases):
+    """Calculate the most derived metaclass."""
+    winner = meta
+    for base in bases:
+        base_meta = type(base)
+        if issubclass(winner, base_meta):
+            continue
+        if issubclass(base_meta, winner):
+            winner = base_meta
+            continue
+        # else:
+        raise TypeError("metaclass conflict: "
+                        "the metaclass of a derived class "
+                        "must be a (non-strict) subclass "
+                        "of the metaclasses of all its bases")
+    return winner
 
 
-class GenericAlias:
-    """``list[int]``: a builtin generic type with its arguments."""
+def get_original_bases(cls, /):
+    """Return the class's "original" bases prior to modification by `__mro_entries__`.
 
-    def __init__(self, origin, args):
-        if not isinstance(args, tuple):
-            args = (args,)
-        self.__origin__ = origin
-        self.__args__ = args
-        self.__parameters__ = _make_parameters(args)
+    Examples::
 
-    def __getitem__(self, items):
-        """``list[T][int]``: substitute the type variables (CPython
-        _Py_subs_parameters)."""
-        parameters = self.__parameters__
-        if not parameters:
-            raise TypeError(repr(self) + " is not a generic class")
-        if not isinstance(items, tuple):
-            items = (items,)
-        for parameter in parameters:
-            prepare = getattr(parameter, "__typing_prepare_subst__", None)
-            if prepare is not None:
-                items = prepare(self, items)
-        if len(items) != len(parameters):
-            many = "many" if len(items) > len(parameters) else "few"
-            raise TypeError("Too " + many + " arguments for " + repr(self) + "; actual "
-                            + str(len(items)) + ", expected " + str(len(parameters)))
-        substitution = {}
-        for index in range(len(parameters)):
-            substitution[parameters[index]] = items[index]
-        arguments = []
-        for argument in self.__args__:
-            if isinstance(argument, type):
-                arguments.append(argument)
-                continue
-            subst = getattr(argument, "__typing_subst__", None)
-            if subst is not None:
-                arguments.append(subst(substitution[argument]))
-                continue
-            inner = getattr(argument, "__parameters__", ())
-            if isinstance(inner, tuple) and inner:
-                arguments.append(argument[tuple(substitution[x] for x in inner)])
-            else:
-                arguments.append(argument)
-        return GenericAlias(self.__origin__, tuple(arguments))
+        from typing import TypeVar, Generic, NamedTuple, TypedDict
 
-    def __repr__(self):
-        if not self.__args__:
-            return _type_repr(self.__origin__) + "[()]"
-        parts = []
-        for argument in self.__args__:
-            parts.append(_type_repr(argument))
-        return _type_repr(self.__origin__) + "[" + ", ".join(parts) + "]"
+        T = TypeVar("T")
+        class Foo(Generic[T]): ...
+        class Bar(Foo[int], float): ...
+        class Baz(list[str]): ...
+        Eggs = NamedTuple("Eggs", [("a", int), ("b", str)])
+        Spam = TypedDict("Spam", {"a": int, "b": str})
 
-    def __eq__(self, other):
-        if not isinstance(other, GenericAlias):
-            return NotImplemented
-        return self.__origin__ == other.__origin__ and self.__args__ == other.__args__
+        assert get_original_bases(Bar) == (Foo[int], float)
+        assert get_original_bases(Baz) == (list[str],)
+        assert get_original_bases(Eggs) == (NamedTuple,)
+        assert get_original_bases(Spam) == (TypedDict,)
+        assert get_original_bases(int) == (object,)
+    """
+    try:
+        return cls.__dict__.get("__orig_bases__", cls.__bases__)
+    except AttributeError:
+        raise TypeError(
+            f"Expected an instance of type, not {type(cls).__name__!r}"
+        ) from None
 
-    def __hash__(self):
-        return hash(self.__origin__) ^ hash(self.__args__)
 
-    def __call__(self, *args, **kwargs):
-        result = self.__origin__(*args, **kwargs)
-        try:
-            result.__orig_class__ = self
-        except (AttributeError, TypeError):
-            pass
+class DynamicClassAttribute:
+    """Route attribute access on a class to __getattr__.
+
+    This is a descriptor, used to define attributes that act differently
+    when accessed through an instance and through a class.  Instance access
+    remains normal, but access to an attribute through a class will be
+    routed to the class's __getattr__ method; this is done by raising
+    AttributeError.
+
+    This allows one to have properties active on an instance, and have
+    virtual attributes on the class with the same name.  (Enum used this
+    between Python versions 3.4 - 3.9 .)
+
+    Subclass from this to use a different method of accessing virtual
+    attributes and still be treated properly by the inspect module.  (Enum
+    uses this since Python 3.10 .)
+
+    """
+    def __init__(self, fget=None, fset=None, fdel=None, doc=None):
+        self.fget = fget
+        self.fset = fset
+        self.fdel = fdel
+        # next two lines make DynamicClassAttribute act the same as property
+        self.__doc__ = doc or fget.__doc__
+        self.overwrite_doc = doc is None
+        # support for abstract methods
+        self.__isabstractmethod__ = bool(getattr(fget, '__isabstractmethod__', False))
+
+    def __get__(self, instance, ownerclass=None):
+        if instance is None:
+            if self.__isabstractmethod__:
+                return self
+            raise AttributeError()
+        elif self.fget is None:
+            raise AttributeError("unreadable attribute")
+        return self.fget(instance)
+
+    def __set__(self, instance, value):
+        if self.fset is None:
+            raise AttributeError("can't set attribute")
+        self.fset(instance, value)
+
+    def __delete__(self, instance):
+        if self.fdel is None:
+            raise AttributeError("can't delete attribute")
+        self.fdel(instance)
+
+    def getter(self, fget):
+        fdoc = fget.__doc__ if self.overwrite_doc else None
+        result = type(self)(fget, self.fset, self.fdel, fdoc or self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
         return result
 
-    def __mro_entries__(self, bases):
-        return (self.__origin__,)
+    def setter(self, fset):
+        result = type(self)(self.fget, fset, self.fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
 
-    def __or__(self, other):
-        return _union(self, other)
-
-    def __ror__(self, other):
-        return _union(other, self)
-
-    def __getattr__(self, name):
-        if name.startswith("__") and name.endswith("__"):
-            raise AttributeError(name)
-        return getattr(self.__origin__, name)
+    def deleter(self, fdel):
+        result = type(self)(self.fget, self.fset, fdel, self.__doc__)
+        result.overwrite_doc = self.overwrite_doc
+        return result
 
 
-def _union_member(value):
-    """The member that ``Union[..., value]`` has; _typing_forms, which a
-    program that names Union contains, puts typing's check here."""
-    return NoneType if value is None else value
-
-
-class Union:
-    """``int | str``: the union of types (types.UnionType, typing.Union)."""
-
-    def __init__(self, args):
-        self.__args__ = args
-        self.__parameters__ = _make_parameters(args)
-
-    def __class_getitem__(cls, items):
-        if items == ():
-            raise TypeError("Cannot take a Union of no types.")
-        if not isinstance(items, tuple):
-            items = (items,)
-        return _union_of(tuple(_union_member(item) for item in items))
-
+class _GeneratorWrapper:
+    def __init__(self, gen):
+        self.__wrapped = gen
+        self.__isgen = gen.__class__ is GeneratorType
+        self.__name__ = getattr(gen, '__name__', None)
+        self.__qualname__ = getattr(gen, '__qualname__', None)
+    def send(self, val):
+        return self.__wrapped.send(val)
+    def throw(self, tp, *rest):
+        return self.__wrapped.throw(tp, *rest)
+    def close(self):
+        return self.__wrapped.close()
     @property
-    def __origin__(self):
-        return Union
+    def gi_code(self):
+        return self.__wrapped.gi_code
+    @property
+    def gi_frame(self):
+        return self.__wrapped.gi_frame
+    @property
+    def gi_running(self):
+        return self.__wrapped.gi_running
+    @property
+    def gi_yieldfrom(self):
+        return self.__wrapped.gi_yieldfrom
+    @property
+    def gi_suspended(self):
+        return self.__wrapped.gi_suspended
+    @property
+    def gi_state(self):
+        return self.__wrapped.gi_state
+    @property
+    def cr_state(self):
+        return self.__wrapped.gi_state.replace('GEN_', 'CORO_')
+    cr_code = gi_code
+    cr_frame = gi_frame
+    cr_running = gi_running
+    cr_await = gi_yieldfrom
+    cr_suspended = gi_suspended
+    def __next__(self):
+        return next(self.__wrapped)
+    def __iter__(self):
+        if self.__isgen:
+            return self.__wrapped
+        return self
+    __await__ = __iter__
 
-    def __getitem__(self, items):
-        """``(int | T)[str]``: substitute the type variables."""
-        alias = GenericAlias(tuple, self.__args__)
-        if not self.__parameters__:
-            raise TypeError(repr(self) + " is not a generic class")
-        return _union_of(alias[items].__args__)
+def coroutine(func):
+    """Convert regular generator function to a coroutine."""
 
-    def __repr__(self):
-        parts = []
-        for argument in self.__args__:
-            parts.append(_type_repr(argument))
-        return " | ".join(parts)
+    if not callable(func):
+        raise TypeError('types.coroutine() expects a callable')
 
-    def __eq__(self, other):
-        if not isinstance(other, Union):
-            return NotImplemented
-        return frozenset(self.__args__) == frozenset(other.__args__)
+    if (func.__class__ is FunctionType and
+        getattr(func, '__code__', None).__class__ is CodeType):
 
-    def __hash__(self):
-        return hash(frozenset(self.__args__))
+        co_flags = func.__code__.co_flags
 
-    def __or__(self, other):
-        return _union(self, other)
+        # Check if 'func' is a coroutine function.
+        # (0x180 == CO_COROUTINE | CO_ITERABLE_COROUTINE)
+        if co_flags & 0x180:
+            return func
 
-    def __ror__(self, other):
-        return _union(other, self)
+        # Check if 'func' is a generator function.
+        # (0x20 == CO_GENERATOR)
+        if co_flags & 0x20:
+            co = func.__code__
+            # 0x100 == CO_ITERABLE_COROUTINE
+            func.__code__ = co.replace(co_flags=co.co_flags | 0x100)
+            return func
 
-    def __instancecheck__(self, obj):
-        return isinstance(obj, self.__args__)
+    # The following code is primarily to support functions that
+    # return generator-like objects (for instance generators
+    # compiled with Cython).
 
-    def __subclasscheck__(self, cls):
-        return issubclass(cls, self.__args__)
+    # Delay functools and _collections_abc import for speeding up types import.
+    import functools
+    import _collections_abc
+    @functools.wraps(func)
+    def wrapped(*args, **kwargs):
+        coro = func(*args, **kwargs)
+        if (coro.__class__ is CoroutineType or
+            coro.__class__ is GeneratorType and coro.gi_code.co_flags & 0x100):
+            # 'coro' is a native coroutine object or an iterable coroutine
+            return coro
+        if (isinstance(coro, _collections_abc.Generator) and
+            not isinstance(coro, _collections_abc.Coroutine)):
+            # 'coro' is either a pure Python generator iterator, or it
+            # implements collections.abc.Generator (and does not implement
+            # collections.abc.Coroutine).
+            return _GeneratorWrapper(coro)
+        # 'coro' is either an instance of collections.abc.Coroutine or
+        # some other object -- pass it through.
+        return coro
 
+    return wrapped
 
-Union.__module__ = "typing"
-UnionType = Union
-
-
-def _union_operand(value):
-    # An object of the _typing module has the class attribute _union_member.
-    return (value is None or isinstance(value, (type, GenericAlias, Union))
-            or getattr(type(value), "_union_member", False) is True)
-
-
-def _union(left, right):
-    """``left | right`` for types, None, generic aliases and unions."""
-    if not _union_operand(left) or not _union_operand(right):
-        return NotImplemented
-    return _union_of((left, right))
-
-
-def _union_of(operands):
-    members = []
-    for operand in operands:
-        if isinstance(operand, Union):
-            items = operand.__args__
-        else:
-            items = (NoneType if operand is None else operand,)
-        for item in items:
-            seen = False
-            for member in members:
-                if member is item or (type(member) is type(item) and member == item):
-                    seen = True
-            if not seen:
-                members.append(item)
-    if len(members) == 1:
-        return members[0]
-    return Union(tuple(members))
-
-
-def _register_type_aliases():
-    import sys as _sys
-    if _sys.implementation.name != "pcc":
-        return
-    from pcc.extern import c_obj, c_void, extern
-    register = extern("py_register_type_alias_constructors", (c_obj, c_obj, c_obj), c_void)
-    register(GenericAlias, _union, Union)
-
-
-_register_type_aliases()
+__all__ = [n for n in globals() if not n.startswith('_')]  # for pydoc

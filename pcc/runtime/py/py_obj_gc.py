@@ -32,6 +32,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_USER,
     PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_LIST,
+    PY_TYPE_STR,
+    PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
     atomic_load_i32,
@@ -51,6 +53,7 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
     store_i64,
+    store_ptr,
 )
 
 
@@ -62,6 +65,8 @@ pcc_gc_visit_object_slots = extern(
 )
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
+py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
+py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
@@ -376,21 +381,60 @@ def _append_referents_to(o, out) -> None:
 pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
 
 
+def _append_dict_referents(o, out) -> None:
+    """The values, and for a dict with a key that is no str each key after its
+    value: CPython's collector does not visit str keys."""
+    pair = stack_alloc(16)
+    general: int = 0
+    step: int = 0
+    while step < 2:
+        position: int = 0
+        while position >= 0:
+            store_ptr(pair, 0, null())
+            store_ptr(pair, 8, null())
+            position = py_dict_entry_step(o, position, 1, pair, ptr_add(pair, 8))
+            if position >= 0:
+                key = load_ptr(pair, 0)
+                value = load_ptr(pair, 8)
+                if step == 0:
+                    if is_tagged_int(key) != 0 or load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+                        general = 1
+                else:
+                    py_list_append(out, value)
+                    if general != 0:
+                        py_list_append(out, key)
+                py_decref(key)
+                py_decref(value)
+                position = position + 1
+        step = step + 1
+
+
 @c_abi_export("py_gc_get_referents")
 def py_gc_get_referents(o):
-    # A list's referents are its items in order. Another thread may change a
-    # shared list, so they come from one transaction on it (py_list_copy)
-    # rather than from visiting its slots unlocked.
-    if (ptr_is_null(o) == 0 and is_tagged_int(o) == 0
-            and load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST):
-        return py_list_copy(o)
+    # A list's referents are its items from the last on. Another thread may
+    # change a shared list, so they come from one transaction on it
+    # (py_list_copy) rather than from visiting its slots unlocked.
+    tag: int = 0 if ptr_is_null(o) or is_tagged_int(o) != 0 else load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_LIST:
+        items = py_list_copy(o)
+        if ptr_is_null(items) == 0:
+            py_list_reverse(items)
+        return items
     out = py_list_new(0)
     if ptr_is_null(out) != 0:
         return null()
+    if tag == PY_TYPE_DICT:
+        _append_dict_referents(o, out)
+        if py_err_occurred() != 0:
+            py_decref(out)
+            return null()
+        return out
     _append_referents_to(o, out)
     if py_err_occurred() != 0:
         py_decref(out)
         return null()
+    if tag == PY_TYPE_TUPLE:
+        py_list_reverse(out)
     return out
 
 

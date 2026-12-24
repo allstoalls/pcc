@@ -1933,8 +1933,23 @@ def _literal_dunder_import_names(
     return names
 
 
+def _imports_below_a_package(line: str, start: int) -> bool:
+    """Whether the ``__import__`` call at ``start`` has a name that begins with
+    a package, as in ``__import__('encodings.' + name)``."""
+    index = start + len("__import__(")
+    while index < len(line) and line[index] in " \t":
+        index += 1
+    if index >= len(line) or line[index] not in "'\"":
+        return False
+    begin = index + 1
+    while index + 1 < len(line) and (line[index + 1].isalnum() or line[index + 1] == "_"):
+        index += 1
+    return index >= begin and index + 1 < len(line) and line[index + 1] == "."
+
+
 def _computed_dunder_import(source: str, masked_source: str) -> bool:
-    """Whether ``__import__`` is called with a name that is no plain literal."""
+    """Whether ``__import__`` is called with a name that is no plain literal
+    and that may be the name of a module outside packages."""
     if type(source) is not str or type(masked_source) is not str or "__import__(" not in masked_source:
         return False
     source_lines = source.splitlines()
@@ -1945,7 +1960,7 @@ def _computed_dunder_import(source: str, masked_source: str) -> bool:
             line = source_lines[index]
             start = line.find("__import__(")
             while start >= 0:
-                if not _literal_dunder_import_name_at(line, start):
+                if not _literal_dunder_import_name_at(line, start) and not _imports_below_a_package(line, start):
                     return True
                 start = line.find("__import__(", start + 1)
         index += 1
@@ -2578,11 +2593,19 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
+    # It has no async generator, only a coroutine and, elsewhere, loops.
+    "_py_warnings": ("_pcc_async", "builtins", "functools", "inspect", "re", "traceback", "tracemalloc", "types"),
     "base64": ("getopt", "io", "sys"),  # its command line
+    "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
+    "collections": ("copy",),
+    "contextlib": ("os",),
+    "datetime": ("_strptime",),
+    "functools": ("collections",),
     "gzip": ("argparse",),  # its command line
     "importlib": ("builtins",),  # import_module of a computed name
     "importlib.machinery": ("builtins",),  # it asks for _pcc_eval alone
+    "operator": ("functools",),
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
@@ -2590,6 +2613,8 @@ _UNLINKED_PROVIDER_EDGES = {
     "random": ("hashlib",),  # the alternative to _sha2
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
     "tarfile": ("argparse",),  # its command line
+    "time": ("_strptime",),
+    "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
     "zipfile": ("argparse",),  # its command line
@@ -2600,8 +2625,13 @@ _UNLINKED_PROVIDER_EDGES = {
 # with a dot must be read from the module or imported from it; another counts
 # wherever it is a whole word. Whoever calls copy.deepcopy links copy already.
 _NAMED_PROVIDER_EDGES = (
+    ("collections", "UserDict", "copy"),
+    ("contextlib", "chdir", "os"),
+    ("datetime", "strptime", "_strptime"),
+    ("functools", "cache_info", "collections"),
     ("gzip", ".main", "argparse"),
     ("importlib", "import_module", "builtins"),
+    ("operator", "methodcaller", "functools"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2612,6 +2642,14 @@ _NAMED_PROVIDER_EDGES = (
     ("shutil", "unregister_archive_format", "tarfile"),
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
+    ("time", "strptime", "_strptime"),
+    ("types", ".coroutine", "functools"),
+    ("types", ".coroutine", "_collections_abc"),
+    ("warnings", "_setoption", "builtins"),
+    ("warnings", "filterwarnings", "re"),
+    ("warnings", ".deprecated", "functools"),
+    ("warnings", ".deprecated", "inspect"),
+    ("warnings", ".deprecated", "types"),
     ("weakref", "finalize", "atexit"),
     ("weakref", "__deepcopy__", "copy"),
     ("zipapp", ".main", "argparse"),
@@ -2758,6 +2796,9 @@ def _expand_recursive_stdlib(
         import_names, lazy_import_names = _source_absolute_import_discovery_pair(source)
         if _native_stdlib_root_for_path(cur_src) is None:
             import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+        elif ("sys" in import_names and "sys" not in seen
+                and not _pipeline_import_scan.sys_import_needs_module(source)):
+            import_names.remove("sys")
         # Include lazy imports only for first-class pcc-owned stdlib providers.
         # This covers module-init factories without admitting arbitrary host
         # stdlib/optional dependency trees into the no-libpython closure.
@@ -2784,8 +2825,8 @@ def _expand_recursive_stdlib(
                         ordered_srcs, ordered_mods, cur_src, source, import_name,
                     )):
                 continue
-            if (import_name == "threading" and import_name not in seen
-                    and _pipeline_import_policy.uses_only_native_threading(source)):
+            if (import_name in ("threading", "gc") and import_name not in seen
+                    and _pipeline_import_policy.uses_only_native_dispatch(source, import_name)):
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -2903,8 +2944,8 @@ def _expand_required_native_builtin_providers(
                     )
                 if projected[provider_name]:
                     continue
-            if (provider_name == "threading"
-                    and _pipeline_import_policy.uses_only_native_threading(source)):
+            if (provider_name in ("threading", "gc")
+                    and _pipeline_import_policy.uses_only_native_dispatch(source, provider_name)):
                 continue
             provider = component
             if provider is None:

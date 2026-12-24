@@ -163,7 +163,7 @@ class FunctionalRuntime(CountedObjects):
     def leave(self, builder, status):
         """End the process. Output is not buffered, so nothing is lost."""
         def emit(function, b):
-            self.output._exit(b, status)
+            self.output.exit(b, status)
         builder.call(self.helper("exit_" + str(status), ir.VoidType(), [], emit), [])
         builder.unreachable()
 

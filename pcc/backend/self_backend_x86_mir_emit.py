@@ -368,6 +368,12 @@ class Lowerer:
             op = one_bit_operation(op)
         if op in ("udiv", "sdiv", "urem", "srem"):
             return self.divide(op, dest_name, ty, left, right, dest)
+        if op == "umulh":
+            if dest.width != 8:
+                raise MIRUnsupported("narrow high product")
+            accumulator, factor = _register(0, 8), _register(10, 8)
+            return (self.copy(accumulator, left) + self.copy(factor, right)
+                    + ["  mul r10"] + self.copy(dest, _register(2, 8)))
         if op in ("shl", "lshr", "ashr"):
             result = self.target(dest)
             lines=[]

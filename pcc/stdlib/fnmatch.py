@@ -1,196 +1,209 @@
-"""pcc.stdlib.fnmatch - shell-style filename matching.
+"""Filename matching with shell patterns.
 
-Mirrors CPython's semantics: ``*`` matches everything, ``?`` any single
-character, ``[seq]`` any character in seq, ``[!seq]`` any character not in
-seq.
+fnmatch(FILENAME, PATTERN) matches according to the local convention.
+fnmatchcase(FILENAME, PATTERN) always takes case in account.
 
-Matching is done by a direct glob matcher (``_glob_match``), NOT by compiling
-``translate()``'s output: that output uses ``(?s:...)\\Z``, which is outside
-pcc's native regex subset, so every compiled call raised NotImplementedError
-under no-libpython. ``translate()`` is kept because it is public API and
-CPython callers use it; it is no longer on the matching path.
+The functions operate by translating the pattern into a regular
+expression.  They cache the compiled regular expressions for speed.
+
+The function translate(PATTERN) returns a regular expression
+corresponding to PATTERN.  (It does not compile it.)
 """
-from __future__ import annotations
 
+import functools
+import itertools
 import os
+import posixpath
 import re
 
-def _bracket(pat: str, i: int, n: int):
-    """Translate the bracket expression starting at ``i`` (just past ``[``).
+__all__ = ["filter", "filterfalse", "fnmatch", "fnmatchcase", "translate"]
 
-    Returns ``[next_index, regex_text]``. ``next_index`` is the index just
-    past the closing ``]``; when the expression is unterminated it is ``i``
-    and the text is the escaped literal ``[``.
+
+def fnmatch(name, pat):
+    """Test whether FILENAME matches PATTERN.
+
+    Patterns are Unix shell style:
+
+    *       matches everything
+    ?       matches any single character
+    [seq]   matches any character in seq
+    [!seq]  matches any char not in seq
+
+    An initial period in FILENAME is not special.
+    Both FILENAME and PATTERN are first case-normalized
+    if the operating system requires it.
+    If you don't want this, use fnmatchcase(FILENAME, PATTERN).
     """
-    j = i
-    if j < n and pat[j] == "!":
-        j = j + 1
-    if j < n and pat[j] == "]":
-        j = j + 1
-    while j < n and pat[j] != "]":
-        j = j + 1
-    if j >= n:
-        return [i, "\\["]
-    stuff = pat[i:j]
-    if "-" not in stuff:
-        stuff = stuff.replace("\\", "\\\\")
+    name = os.path.normcase(name)
+    pat = os.path.normcase(pat)
+    return fnmatchcase(name, pat)
+
+
+@functools.lru_cache(maxsize=32768, typed=True)
+def _compile_pattern(pat):
+    if isinstance(pat, bytes):
+        pat_str = str(pat, 'ISO-8859-1')
+        res_str = translate(pat_str)
+        res = bytes(res_str, 'ISO-8859-1')
     else:
-        # Keep ranges intact while escaping literal '-' and backslashes.
-        chunks = []
-        start = i
-        if pat[start] == "!":
-            start = start + 1
-        if start < j and pat[start] == "]":
-            start = start + 1
-        chunk_start = i
-        idx = start
-        while True:
-            found = pat.find("-", idx, j)
-            if found < 0:
-                break
-            chunks.append(pat[chunk_start:found])
-            chunk_start = found + 1
-            idx = found + 1
-        chunks.append(pat[chunk_start:j])
-        parts = []
-        for chunk in chunks:
-            parts.append(chunk.replace("\\", "\\\\").replace("-", "\\-"))
-        stuff = "-".join(parts)
-    stuff = re.sub("([&~|])", "\\\\\\1", stuff)
-    if len(stuff) > 0 and stuff[0] == "!":
-        stuff = "^" + stuff[1:]
-    elif len(stuff) > 0 and (stuff[0] == "^" or stuff[0] == "["):
-        stuff = "\\" + stuff
-    return [j + 1, "[" + stuff + "]"]
+        res = translate(pat)
+    return re.compile(res).match
 
 
-def translate(pat: str) -> str:
-    """Translate a shell pattern to a regular expression."""
-    res = ""
-    i = 0
-    n = len(pat)
+def filter(names, pat):
+    """Construct a list from those elements of the iterable NAMES that match PAT."""
+    result = []
+    pat = os.path.normcase(pat)
+    match = _compile_pattern(pat)
+    if os.path is posixpath:
+        # normcase on posix is NOP. Optimize it away from the loop.
+        for name in names:
+            if match(name):
+                result.append(name)
+    else:
+        for name in names:
+            if match(os.path.normcase(name)):
+                result.append(name)
+    return result
+
+
+def filterfalse(names, pat):
+    """Construct a list from those elements of the iterable NAMES that do not match PAT."""
+    pat = os.path.normcase(pat)
+    match = _compile_pattern(pat)
+    if os.path is posixpath:
+        # normcase on posix is NOP. Optimize it away from the loop.
+        return list(itertools.filterfalse(match, names))
+
+    result = []
+    for name in names:
+        if match(os.path.normcase(name)) is None:
+            result.append(name)
+    return result
+
+
+def fnmatchcase(name, pat):
+    """Test whether FILENAME matches PATTERN, including case.
+
+    This is a version of fnmatch() which doesn't case-normalize
+    its arguments.
+    """
+    match = _compile_pattern(pat)
+    return match(name) is not None
+
+
+def translate(pat):
+    """Translate a shell PATTERN to a regular expression.
+
+    There is no way to quote meta-characters.
+    """
+
+    parts, star_indices = _translate(pat, '*', '.')
+    return _join_translated_parts(parts, star_indices)
+
+
+_re_setops_sub = re.compile(r'([&~|])').sub
+_re_escape = functools.lru_cache(maxsize=512)(re.escape)
+
+
+def _translate(pat, star, question_mark):
+    res = []
+    add = res.append
+    star_indices = []
+
+    i, n = 0, len(pat)
     while i < n:
         c = pat[i]
-        i = i + 1
-        if c == "*":
-            while i < n and pat[i] == "*":
-                i = i + 1
-            res = res + ".*"
-        elif c == "?":
-            res = res + "."
-        elif c == "[":
-            out = _bracket(pat, i, n)
-            res = res + out[1]
-            if out[0] != i:
-                i = out[0]
-        else:
-            res = res + re.escape(c)
-    return "(?s:" + res + ")\\Z"
-
-
-def _bracket_match(pat: str, j: int, ch: str):
-    """Match ``ch`` against the bracket expression starting at ``pat[j] == '['``.
-
-    Returns ``[matched, next_j]``. An unterminated ``[`` is a literal, matching
-    CPython (whose translation emits an escaped ``[`` in that case).
-    """
-    n = len(pat)
-    k = j + 1
-    negate = False
-    if k < n and pat[k] == "!":
-        negate = True
-        k = k + 1
-    first = k
-    # A ']' immediately after '[' or '[!' is a literal member.
-    if k < n and pat[k] == "]":
-        k = k + 1
-    while k < n and pat[k] != "]":
-        k = k + 1
-    if k >= n:
-        return [ch == "[", j + 1]
-    matched = False
-    idx = first
-    while idx < k:
-        # A '-' that is not first and not last denotes a range.
-        if idx + 2 < k and pat[idx + 1] == "-":
-            if pat[idx] <= ch and ch <= pat[idx + 2]:
-                matched = True
-            idx = idx + 3
-        else:
-            if pat[idx] == ch:
-                matched = True
-            idx = idx + 1
-    if negate:
-        matched = not matched
-    return [matched, k + 1]
-
-
-def _glob_match(name: str, pat: str) -> bool:
-    """Iterative glob match with backtracking on ``*``.
-
-    Implemented directly rather than through ``re`` because the translated
-    pattern uses ``(?s:...)\\Z``, which is outside pcc's native regex subset;
-    routing through the regex engine made every compiled fnmatch call raise
-    NotImplementedError under no-libpython.
-    """
-    i = 0
-    j = 0
-    star = -1
-    mark = 0
-    n = len(name)
-    m = len(pat)
-    while i < n:
-        if j < m and pat[j] == "*":
-            star = j
-            mark = i
-            j = j + 1
-        elif j < m and pat[j] == "?":
-            i = i + 1
-            j = j + 1
-        elif j < m and pat[j] == "[":
-            out = _bracket_match(pat, j, name[i])
-            if out[0]:
-                j = out[1]
-                i = i + 1
-            elif star >= 0:
-                mark = mark + 1
-                i = mark
-                j = star + 1
+        i = i+1
+        if c == '*':
+            # store the position of the wildcard
+            star_indices.append(len(res))
+            add(star)
+            # compress consecutive `*` into one
+            while i < n and pat[i] == '*':
+                i += 1
+        elif c == '?':
+            add(question_mark)
+        elif c == '[':
+            j = i
+            if j < n and pat[j] == '!':
+                j = j+1
+            if j < n and pat[j] == ']':
+                j = j+1
+            while j < n and pat[j] != ']':
+                j = j+1
+            if j >= n:
+                add('\\[')
             else:
-                return False
-        elif j < m and pat[j] == name[i]:
-            i = i + 1
-            j = j + 1
-        elif star >= 0:
-            mark = mark + 1
-            i = mark
-            j = star + 1
+                stuff = pat[i:j]
+                if '-' not in stuff:
+                    stuff = stuff.replace('\\', r'\\')
+                else:
+                    chunks = []
+                    k = i+2 if pat[i] == '!' else i+1
+                    while True:
+                        k = pat.find('-', k, j)
+                        if k < 0:
+                            break
+                        chunks.append(pat[i:k])
+                        i = k+1
+                        k = k+3
+                    chunk = pat[i:j]
+                    if chunk:
+                        chunks.append(chunk)
+                    else:
+                        chunks[-1] += '-'
+                    # Remove empty ranges -- invalid in RE.
+                    for k in range(len(chunks)-1, 0, -1):
+                        if chunks[k-1][-1] > chunks[k][0]:
+                            chunks[k-1] = chunks[k-1][:-1] + chunks[k][1:]
+                            del chunks[k]
+                    # Escape backslashes and hyphens for set difference (--).
+                    # Hyphens that create ranges shouldn't be escaped.
+                    stuff = '-'.join(s.replace('\\', r'\\').replace('-', r'\-')
+                                     for s in chunks)
+                i = j+1
+                if not stuff:
+                    # Empty range: never match.
+                    add('(?!)')
+                elif stuff == '!':
+                    # Negated empty range: match any character.
+                    add('.')
+                else:
+                    # Escape set operations (&&, ~~ and ||).
+                    stuff = _re_setops_sub(r'\\\1', stuff)
+                    if stuff[0] == '!':
+                        stuff = '^' + stuff[1:]
+                    elif stuff[0] in ('^', '['):
+                        stuff = '\\' + stuff
+                    add(f'[{stuff}]')
         else:
-            return False
-    while j < m and pat[j] == "*":
-        j = j + 1
-    return j == m
+            add(_re_escape(c))
+    assert i == n
+    return res, star_indices
 
 
-def fnmatchcase(name: str, pat: str) -> bool:
-    """Case-sensitive match with no path normalization."""
-    return _glob_match(name, pat)
-
-
-def _norm(value: str) -> str:
-    return os.path.normcase(value)
-
-
-def fnmatch(name: str, pat: str) -> bool:
-    """Match using the platform's case rules (posix: case-sensitive)."""
-    return fnmatchcase(_norm(name), _norm(pat))
-
-
-def filter(names, pat: str):
-    """Return the sublist of ``names`` matching ``pat``."""
-    out = []
-    normalized_pat = _norm(pat)
-    for name in names:
-        if _glob_match(_norm(name), normalized_pat):
-            out.append(name)
-    return out
+def _join_translated_parts(parts, star_indices):
+    if not star_indices:
+        return fr'(?s:{"".join(parts)})\z'
+    iter_star_indices = iter(star_indices)
+    j = next(iter_star_indices)
+    buffer = parts[:j]  # fixed pieces at the start
+    append, extend = buffer.append, buffer.extend
+    i = j + 1
+    for j in iter_star_indices:
+        # Now deal with STAR fixed STAR fixed ...
+        # For an interior `STAR fixed` pairing, we want to do a minimal
+        # .*? match followed by `fixed`, with no possibility of backtracking.
+        # Atomic groups ("(?>...)") allow us to spell that directly.
+        # Note: people rely on the undocumented ability to join multiple
+        # translate() results together via "|" to build large regexps matching
+        # "one of many" shell patterns.
+        append('(?>.*?')
+        extend(parts[i:j])
+        append(')')
+        i = j + 1
+    append('.*')
+    extend(parts[i:])
+    res = ''.join(buffer)
+    return fr'(?s:{res})\z'

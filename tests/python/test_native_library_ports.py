@@ -19,10 +19,15 @@ import pytest
 _STDLIB = Path(__file__).resolve().parents[2] / "pcc" / "stdlib"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
-    "_weakrefset", "base64", "bz2", "codecs", "colorsys", "getopt", "graphlib", "gzip", "hmac", "io", "locale", "lzma", "nturl2path", "optparse",
-    "pty", "quopri", "reprlib", "sched", "secrets", "shutil", "stat", "tarfile", "tty", "weakref", "zipapp",
-) + tuple(sorted("encodings/" + path.stem for path in (_STDLIB / "encodings").glob("*.py"))) + tuple(sorted(
-    path.relative_to(_STDLIB).with_suffix("").as_posix() for path in (*(_STDLIB / "compression").rglob("*.py"), *(_STDLIB / "zipfile").rglob("*.py"))))
+    "_markupbase", "_py_warnings", "_strptime", "_weakrefset", "base64", "bz2", "calendar", "cmd", "codecs",
+    "colorsys", "configparser", "filecmp", "fileinput", "fnmatch", "getopt", "getpass", "gettext", "graphlib",
+    "gzip", "hmac", "html/__init__", "html/entities", "html/parser", "io", "locale", "lzma", "mimetypes", "netrc",
+    "nturl2path", "numbers", "optparse", "pty", "quopri", "reprlib", "sched", "secrets", "shlex", "shutil", "stat",
+    "stringprep", "tabnanny", "tarfile", "textwrap", "timeit", "tokenize", "tty", "types", "urllib/parse",
+    "warnings", "wave", "weakref", "webbrowser", "zipapp",
+) + tuple(sorted(
+    path.relative_to(_STDLIB).with_suffix("").as_posix()
+    for folder in ("encodings", "compression", "zipfile") for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
     "random": r'''
@@ -199,15 +204,21 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
               "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",
-              "zipapp_module"):
+              "zipapp_module", "collections_module", "contextlib_module", "copy_module", "enum_module",
+              "functools_module", "operator_module", "time_module", "builtin_docs", "gc_module", "opcode_module",
+              "types_module", "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
     for _name in ("file_control", "terminal_control", "posix_subprocess"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
+# One program for each module that is CPython's own file.
+for _path in sorted(_FIXTURES.glob("library_*.py")):
+    _PROGRAMS[_path.stem] = _path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data"))
-def test_generated_codec_and_character_tables_are_current(name):
+@pytest.mark.parametrize("name", ("gen_codec_tables", "gen_cjk_codec_tables", "gen_unicode_property_data",
+                                  "gen_builtin_docs", "gen_opcode_tables"))
+def test_generated_tables_are_current(name):
     checked = subprocess.run([sys.executable, str(_STDLIB.parents[1] / "scripts" / (name + ".py")), "--check"],
                              capture_output=True, text=True, timeout=300)
     assert checked.returncode == 0, checked.stdout + checked.stderr

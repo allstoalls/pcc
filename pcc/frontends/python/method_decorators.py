@@ -29,8 +29,6 @@ _KIND_DECORATORS = frozenset({
     "staticmethod",
     "classmethod",
     "property",
-    "cached_property",
-    "functools.cached_property",
 })
 # class_gen ``_declare_method`` compiles these as no-ops.
 _ABSTRACT_DECORATORS = frozenset({
@@ -204,6 +202,34 @@ def _binds_property(fd) -> bool:
     return bool(fd.decorators) and decorator_name(fd.decorators[0]) == "property"
 
 
+def _defines_property(fd) -> bool:
+    for dec in fd.decorators:
+        if decorator_name(dec) in ("property", "abstractproperty", "abc.abstractproperty"):
+            return True
+    return False
+
+
+def _accessors_of_other_descriptors(body):
+    """Indexes of the functions whose ``@name.setter`` or ``@name.deleter``
+    calls a method of something that no ``@property def name`` made, such as
+    a types.DynamicClassAttribute, and of the function that made it."""
+    roots = {}
+    found = []
+    for index in range(len(body)):
+        stmt = body[index]
+        if not isinstance(stmt, FuncDef):
+            continue
+        if _accessor_kind(stmt) is None:
+            roots[stmt.name] = index
+        elif stmt.name not in roots:
+            found.append(index)
+        elif not _defines_property(body[roots[stmt.name]]):
+            found.append(index)
+            if roots[stmt.name] not in found:
+                found.append(roots[stmt.name])
+    return found
+
+
 def _bound_by_assignment(body):
     """Indexes of the functions that class_gen, which keeps one method for a
     name, cannot bind itself: those a later ``def`` of the name replaces, and
@@ -287,11 +313,13 @@ def split_general_method_decorators(body):
     out = []
     dyn = DynType(name="dyn")
     replaced = _bound_by_assignment(body)
+    others = _accessors_of_other_descriptors(body)
     split = []
     for index in range(len(body)):
         stmt = body[index]
         unreceived = isinstance(stmt, FuncDef) and _has_no_receiver_parameter(stmt)
-        if isinstance(stmt, FuncDef) and (index in replaced or unreceived or _splittable(stmt)):
+        if isinstance(stmt, FuncDef) and (
+                index in replaced or index in others or unreceived or _splittable(stmt)):
             hidden = HIDDEN_METHOD_PREFIX + stmt.name
             if stmt.name in split:
                 hidden = hidden_definition_name(len(split), stmt.name)
@@ -312,7 +340,7 @@ def split_general_method_decorators(body):
             while position >= 0:
                 dec = stmt.decorators[position]
                 accessor = _accessor_kind(replace(stmt, decorators=(dec,)))
-                if accessor is not None:
+                if accessor is not None and index not in others:
                     value = _with_accessor(stmt, dyn, accessor, value)
                 elif not _ignored_by_class_gen(dec) or (
                         decorator_name(dec) in _ABSTRACT_DECORATORS and (unreceived or _splittable(stmt))):

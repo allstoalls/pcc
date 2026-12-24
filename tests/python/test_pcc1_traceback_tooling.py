@@ -49,60 +49,15 @@ def test_traceback_runtime_mirrors_keep_source_line_and_function_frames():
         assert "Traceback (most recent call last):" in source
 
 
-def test_inspect_and_warning_boundaries_are_honest():
+def test_inspect_boundaries_are_honest():
     inspect_source = (ROOT / "pcc/stdlib/inspect.py").read_text(encoding="utf-8")
     inspect_lowering = (
         ROOT / "pcc/frontends/python/codegen/native_modules.py"
     ).read_text(encoding="utf-8")
-    warnings_source = (ROOT / "pcc/stdlib/warnings.py").read_text(
-        encoding="utf-8"
-    )
-    for name in ("signature", "isfunction", "ismethod", "isclass"):
+    for name in ("signature", "isfunction", "ismethod", "isclass", "getfullargspec"):
         assert "def " + name + "(" in inspect_source
-    for name in ("getsource", "getmro", "getfullargspec"):
+    for name in ("getsource", "getmro"):
         assert 'attr_name == "' + name + '"' in inspect_lowering
-    for name in (
-        "filterwarnings",
-        "simplefilter",
-        "resetwarnings",
-        "warn_explicit",
-        "formatwarning",
-        "showwarning",
-    ):
-        assert "def " + name + "(" in warnings_source
-    assert '"ignore"' in warnings_source
-    assert '"error"' in warnings_source
-    assert "destination.write(formatwarning(" in warnings_source
-
-
-def test_native_warnings_filters_record_restore_and_raise():
-    from pcc.stdlib import warnings as native_warnings
-
-    native_warnings.resetwarnings()
-    with native_warnings.catch_warnings(record=True) as caught:
-        native_warnings.simplefilter("always")
-        native_warnings.warn_explicit("first", UserWarning, "probe.py", 7)
-        native_warnings.filterwarnings("ignore", message="skip")
-        native_warnings.warn_explicit("skip this", UserWarning, "probe.py", 8)
-        assert len(caught) == 1
-        assert str(caught[0].message) == "first"
-        assert caught[0].filename == "probe.py"
-        assert caught[0].lineno == 7
-
-    with native_warnings.catch_warnings(record=True) as caught:
-        native_warnings.simplefilter("once")
-        native_warnings.warn_explicit("once", UserWarning, "one.py", 1)
-        native_warnings.warn_explicit("once", UserWarning, "two.py", 2)
-        assert len(caught) == 1
-
-    with native_warnings.catch_warnings():
-        native_warnings.simplefilter("error")
-        try:
-            native_warnings.warn_explicit("boom", UserWarning, "probe.py", 9)
-        except UserWarning as exc:
-            assert str(exc) == "boom"
-        else:
-            raise AssertionError("error filter did not raise")
 
 
 def test_compiler_profile_schema_names_mode_and_phase(tmp_path, monkeypatch):

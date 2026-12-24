@@ -2436,6 +2436,12 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             else:
                 lines.append("  mov cl, r11b")
                 lines.append(f"  {instr} {lhs_reg}, cl")
+        elif op == "umulh" and value_type.width == 64:
+            lines = _materialize_value(func, lhs, value_type, "rax")
+            lines.extend(_materialize_value(func, rhs, value_type, "r10"))
+            lines.append("  mul r10")
+            lines.extend(_store_reg_to_slot("rdx", func.value_slots[dest].offset, value_type))
+            return lines
         elif op in {"sdiv", "srem", "udiv", "urem"}:
             dividend_reg = _reg_name(value_type, 0)
             divisor_reg = _reg_name(value_type, 10)
@@ -4245,6 +4251,7 @@ def _emit_function(
     # duplicates the whole module's instructions alongside the indexed arenas.
     original_blocks = func.blocks
     original_block_map = func.block_map
+    tail_calls = None
     try:
         indexed_instruction_emitter = None
         if (
@@ -4276,19 +4283,29 @@ def _emit_function(
         if _detail is not None:
             _detail.finish(3, detail_started)
             detail_started = _detail.start()
+        exact_routes = indexed_instruction_emitter is _emit_exact_indexed_instruction_parts
+        terminator_emitter = _emit_terminator
+        if func.aarch64_tail_call_ids:
+            if not exact_routes:
+                raise BackendUnavailable(f"x86_64 self backend cannot make a tail call in {func.name!r}")
+            from .self_backend_x86_tail_calls import TailCallSelection, tail_call_label_prefix
+            tail_calls = TailCallSelection(
+                func, kernel, indexed_instruction_emitter, _emit_terminator, _emit_epilogue,
+                tail_call_label_prefix(stack_map_plan),
+            )
+            indexed_instruction_emitter = tail_calls.instruction
+            terminator_emitter = tail_calls.terminator
         lines.extend(
             emit_function_blocks(
                 func,
                 block_label=_block_label,
                 emit_instruction=_emit_instruction,
-                emit_terminator=_emit_terminator,
+                emit_terminator=terminator_emitter,
                 stack_map_plan=stack_map_plan,
                 indexed_kernel=kernel,
                 emit_indexed_instruction=indexed_instruction_emitter,
                 emit_indexed_error_edge=_emit_indexed_error_edge,
-                _indexed_x86_routes=(
-                    indexed_instruction_emitter is _emit_exact_indexed_instruction_parts
-                ),
+                _indexed_x86_routes=exact_routes,
             )
         )
         if _detail is not None:
@@ -4368,6 +4385,9 @@ def _emit_function(
             _detail.finish(10, detail_started)
     if _detail is not None:
         detail_started = _detail.start()
+    if tail_calls is not None:
+        from .self_backend_x86_tail_calls import release_frames
+        lines = release_frames(func, lines, tail_calls.labels)
     lines.append(stack_map_plan.end_label + ":")
     lines.append(f".size {symbol}, .-{symbol}")
     if _WINDOWS_ABI:
@@ -4598,8 +4618,8 @@ def _emit_prepared_x86_64_module(
             if phase_timing is not None:
                 phase_start = phase_timing.start()
             emitted_lines = None
-            # Only the typed route releases the frame before a jump.
-            if _X86_TYPED_MIR_COMPACT or has_required_tail_calls(func):
+            required_tail_calls = has_required_tail_calls(func)
+            if _X86_TYPED_MIR_COMPACT or required_tail_calls:
                 if emit_detail is not None:
                     detail_started = emit_detail.start()
                 from .self_backend_x86_mir_emit import emit_x86_mir_compacted
@@ -4612,6 +4632,13 @@ def _emit_prepared_x86_64_module(
                     if emit_detail is not None:
                         emit_detail.compact_success += 1
             if emitted_lines is None:
+                if required_tail_calls:
+                    from .self_backend_x86_tail_calls import plan_tail_calls
+                    plan = plan_tail_calls(
+                        func, plan, prepared.globals_, globals_index, identity_name=_stack_map_identity(func.name),
+                        windows=_WINDOWS_ABI, emit_tables=emit_stack_map_tables,
+                    )
+                    stack_map_plans[func.name] = plan
                 if emit_detail is None:
                     emitted_lines = _emit_function(func, plan, phase_timing=phase_timing)
                 else:

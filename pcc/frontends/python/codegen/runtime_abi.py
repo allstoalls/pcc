@@ -909,8 +909,6 @@ def _runtime_signatures_part_21():
     "py_func_new_bound": (_PYOBJ, [_PTR, _PYOBJ, _CSTR, _PYOBJ], False),
     "py_func_call": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_func_call_kwargs": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_functools_partial": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_functools_partial_kw": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_functools_update_wrapper": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # ---- Native generator objects ----------------------------------
     "py_gen_frame_new": (_PYOBJ, [_I64], False),
@@ -1429,6 +1427,7 @@ def _runtime_signatures_part_32():
     "py_gc_disable": (_VOID, [], False),
     "py_gc_is_enabled": (_I64, [], False),
     "py_gc_is_tracked": (_I64, [_PYOBJ], False),
+    "py_gc_is_finalized": (_I64, [_PYOBJ], False),
     }
 
 
@@ -1701,6 +1700,7 @@ RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {
     "py_err_occurred": _READONLY_RUNTIME_ATTRS,
     "py_gc_is_enabled": _READONLY_RUNTIME_ATTRS,
     "py_gc_is_tracked": _READONLY_RUNTIME_ATTRS,
+    "py_gc_is_finalized": _READONLY_RUNTIME_ATTRS,
     "py_gc_get_count": _READONLY_RUNTIME_ATTRS,
     "py_gc_get_threshold": _READONLY_RUNTIME_ATTRS,
     # Not pcc_gc_backend / pcc_gc_telemetry: their first call initializes the

@@ -62,9 +62,11 @@ UNSAFE_INTRINSICS = frozenset(
         "logical_shift_right_i64",
         "logical_shift_left_i64",
         "sha256_compress_block",
+        "unsigned_mul_high_i64",
         "unsigned_div_i64",
         "unsigned_rem_i64",
         "unsigned_greater_i64",
+        "unsigned_less_i64",
         "mul_overflow_i64",
         "float_to_i64",
         "i64_to_float",
@@ -193,6 +195,7 @@ UNSAFE_INTRINSICS = frozenset(
         "getenv",
         "setenv",
         "unsetenv",
+        "publish_environ",
         "access",
         "stat_kind",
         "lstat_kind",
@@ -315,9 +318,11 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'logical_shift_right_i64',
         'logical_shift_left_i64',
         'sha256_compress_block',
+        'unsigned_mul_high_i64',
         'unsigned_div_i64',
         'unsigned_rem_i64',
         'unsigned_greater_i64',
+        'unsigned_less_i64',
         'mul_overflow_i64',
         'float_to_i64',
         'i64_to_float',
@@ -494,6 +499,7 @@ _UNSAFE_INTRINSIC_FAMILIES = (
         'setenv',
         'unsetenv',
         'initial_environ',
+        'publish_environ',
         'access',
         'stat_kind',
         'lstat_kind',
@@ -2075,6 +2081,13 @@ class UnsafeIntrinsicMixin:
             return self.builder.call(
                 compress, arguments, name=self._fresh("unsafe.sha256"),
             )
+        if intrinsic == "unsigned_mul_high_i64":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            return self.builder.umulh(
+                self._unsafe_i64_arg(expr.args[0]),
+                self._unsafe_i64_arg(expr.args[1]),
+                name=self._fresh("unsafe.umulh.i64"),
+            )
         if intrinsic in ("unsigned_div_i64", "unsigned_rem_i64"):
             self._unsafe_expect_arity(intrinsic, expr, 2)
             value = self._unsafe_i64_arg(expr.args[0])
@@ -2098,6 +2111,15 @@ class UnsafeIntrinsicMixin:
                 self._unsafe_i64_arg(expr.args[1]),
                 name=self._fresh("unsafe.ugt.i64"),
             )
+        if intrinsic == "unsigned_less_i64":
+            self._unsafe_expect_arity(intrinsic, expr, 2)
+            below = self.builder.icmp_unsigned(
+                "<",
+                self._unsafe_i64_arg(expr.args[0]),
+                self._unsafe_i64_arg(expr.args[1]),
+                name=self._fresh("unsafe.ult.i64"),
+            )
+            return self.builder.zext(below, _I64, name=self._fresh("unsafe.ult.word"))
         if intrinsic == "mul_overflow_i64":
             self._unsafe_expect_arity(intrinsic, expr, 2)
             pair_type = ir.LiteralStructType([_I64, ir.IntType(1)])
@@ -6453,6 +6475,12 @@ class UnsafeIntrinsicMixin:
                 _I64,
                 name=self._fresh("unsafe.unsetenv"),
             )
+        if intrinsic == "publish_environ":
+            self._unsafe_expect_arity(intrinsic, expr, 1)
+            entries = self._unsafe_ptr_arg(expr.args[0])
+            if self._target_sys_platform_text() == "darwin":
+                self.builder.store(entries, self._declare_external_global("environ", _CSTR))
+            return self._unsafe_void_result()
         if intrinsic == "initial_environ":
             self._unsafe_expect_arity(intrinsic, expr, 0)
             platform_name = self._target_sys_platform_text()

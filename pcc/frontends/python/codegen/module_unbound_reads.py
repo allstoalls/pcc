@@ -12,6 +12,7 @@ from pcc.frontends.python.codegen.definite_assignment import (
     _SCOPED_CALLS, _SKIPPED_FIELDS, _Context, _stmt, load_key,
 )
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.py_ast import (
     Assign,
     AugAssign,
@@ -188,6 +189,61 @@ def _collect_globals(value, bound) -> None:
         child = getattr(value, attribute, None)
         if isinstance(child, tuple):
             _collect_globals(child, bound)
+
+
+def _collect_local_classes(value, in_function, names) -> None:
+    if isinstance(value, tuple):
+        for item in value:
+            _collect_local_classes(item, in_function, names)
+        return
+    if isinstance(value, ClassDef) and in_function:
+        names.add(value.name)
+    if isinstance(value, FuncDef):
+        in_function = True
+    for attribute in ("body", "else_body", "finally_body", "handlers"):
+        child = getattr(value, attribute, None)
+        if isinstance(child, tuple):
+            _collect_local_classes(child, in_function, names)
+
+
+def _collect_outside_reads(value, names, read) -> None:
+    if value is None or not names or isinstance(value, (str, int, float, bool, bytes)):
+        return
+    if isinstance(value, (tuple, list)):
+        for item in value:
+            _collect_outside_reads(item, names, read)
+        return
+    if isinstance(value, Name):
+        if value.ident in names:
+            read.add(value.ident)
+        return
+    if isinstance(value, FuncDef):
+        _collect_outside_reads(value.decorators, names, read)
+        for arg in value.args:
+            _collect_outside_reads(arg.default, names, read)
+        inner = names.difference(function_local_bindings(value))
+        _collect_outside_reads(value.body, inner, read)
+        return
+    if isinstance(value, Lambda):
+        for arg in value.params:
+            _collect_outside_reads(arg.default, names, read)
+        inner = names.difference([arg.name for arg in value.params])
+        _collect_outside_reads(value.body, inner, read)
+        return
+    for field in _dataclass_field_names(value):
+        if field not in _SKIPPED_FIELDS:
+            _collect_outside_reads(_dataclass_field_value(value, field, None), names, read)
+
+
+def local_class_names_read_outside(body) -> tuple:
+    """Names of classes made in functions that code outside those functions
+    reads. Such a read means the module's own name, bound through its
+    namespace, or a NameError; never the function's class."""
+    names: set = set()
+    _collect_local_classes(body, False, names)
+    read: set = set()
+    _collect_outside_reads(body, names, read)
+    return tuple(sorted(read))
 
 
 def _inert(expr) -> bool:

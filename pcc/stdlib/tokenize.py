@@ -28,13 +28,14 @@ from builtins import open as _builtin_open
 from codecs import lookup, BOM_UTF8
 import collections
 import functools
+from io import TextIOWrapper
 import itertools as _itertools
 import re
 import sys
 from token import *
 from token import EXACT_TOKEN_TYPES
 import _tokenize
-import _colorize
+lazy import _colorize
 
 cookie_re = re.compile(br'^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)', re.ASCII)
 blank_re = re.compile(br'^[ \t\f]*(?:[#\r\n]|$)', re.ASCII)
@@ -461,9 +462,13 @@ def open(filename):
     buffer = _builtin_open(filename, 'rb')
     try:
         encoding, lines = detect_encoding(buffer.readline)
-    finally:
+        buffer.seek(0)
+        text = TextIOWrapper(buffer, encoding, line_buffering=True)
+        text.mode = 'r'
+        return text
+    except:
         buffer.close()
-    return _builtin_open(filename, 'r', encoding=encoding)
+        raise
 
 def tokenize(readline):
     """
@@ -504,7 +509,7 @@ def generate_tokens(readline):
 
 def _get_token_colors(syntax, tokenize):
     """Map token type numbers to theme colors."""
-    return {
+    return frozendict({
         COMMENT: syntax.comment,
         DEDENT: tokenize.whitespace,
         ENCODING: tokenize.whitespace,
@@ -524,7 +529,7 @@ def _get_token_colors(syntax, tokenize):
         TSTRING_START: syntax.string,
         TSTRING_MIDDLE: syntax.string,
         TSTRING_END: syntax.string,
-    }
+    })
 
 
 def _format_tokens(tokens, *, color=False, exact=False):

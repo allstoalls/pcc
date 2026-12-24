@@ -15,15 +15,14 @@ the types module, and every other form makes a _GenericAlias.
 """
 
 import sys
-import types
 
+import _pcc_type_alias
+from _pcc_type_alias import GenericAlias, Union
 from _typing import (
     ForwardRef, Generic, NoDefault, Protocol, TypeAliasType, TypeVar, _GenericAlias, _SpecialForm,
     _type_check, _type_convert, _type_repr, _union,
 )
 
-Union = types.UnionType
-GenericAlias = types.GenericAlias
 Text = str
 AnyStr = TypeVar("AnyStr", bytes, str)
 _ONE_TYPE = "Parameters to generic types must be types."
@@ -33,7 +32,7 @@ def _union_member(value):
     return _type_check(value, "Union[arg, ...]: each arg must be a type.")
 
 
-types._union_member = _union_member
+_pcc_type_alias._union_member = _union_member
 
 
 class _AnyMeta(type):

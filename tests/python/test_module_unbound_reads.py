@@ -6,7 +6,9 @@ import sys
 
 import pytest
 
-from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
+from pcc.frontends.python.codegen.module_unbound_reads import (
+    local_class_names_read_outside, possibly_unbound_globals,
+)
 from pcc.frontends.python.py_lift import parse_and_lift
 
 
@@ -32,6 +34,18 @@ from pcc.frontends.python.py_lift import parse_and_lift
 ])
 def test_only_reads_that_can_come_too_early_are_checked(source, expected):
     assert possibly_unbound_globals(parse_and_lift(source, "m.py", "m").body)[0] == expected
+
+
+@pytest.mark.parametrize("source,expected", [
+    ("def f():\n    class C: pass\n    return C\nf()\n", ()),
+    ("def f():\n    class C: pass\n    return C\nprint(C)\n", ("C",)),
+    ("def f():\n    class C: pass\n    return C\ndef g(): return C\n", ("C",)),
+    ("def f():\n    class C: pass\n    return lambda: C\ndef g(C): return C\nh = lambda C: C\n", ()),
+    ("def f():\n    class C:\n        def m(self): return C\n    class D(C): pass\n    return D\n", ()),
+    ("class C: pass\nprint(C)\n", ()),
+])
+def test_names_of_local_classes_that_other_code_reads(source, expected):
+    assert local_class_names_read_outside(parse_and_lift(source, "m.py", "m").body) == expected
 
 
 @pytest.mark.parametrize("source,expected", [

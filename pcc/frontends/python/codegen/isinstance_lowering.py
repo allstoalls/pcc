@@ -60,7 +60,6 @@ _BUILTIN_TYPE_TAGS = {
     "set": PY_TYPE_SET,
     # A frozenset is a set object; the frozen header bit tells them apart.
     "frozenset": PY_TYPE_SET,
-    "FunctionType": PY_TYPE_FUNC,
     "bytes": PY_TYPE_BYTES,
     "bytearray": PY_TYPE_BYTEARRAY,
     "complex": PY_TYPE_COMPLEX,
@@ -548,9 +547,7 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
                     # up another module's pre-existing short-name binding.
                     return class_info.name, None, True
             owner = host._native_module_name_for_object_expr(e.obj)
-            if owner in ("types", "pcc.stdlib.types") and e.name in (
-                "FunctionType", "NoneType", "CodeType",
-            ):
+            if owner in ("types", "pcc.stdlib.types") and e.name in ("NoneType", "CodeType"):
                 return e.name, None, False
             if (
                 owner == "builtins"

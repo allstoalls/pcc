@@ -158,6 +158,9 @@ int64_t pcc_platform_socket_peer_text(
 /* Type-specific generator storage: frame is NULL; slots follow the header. */
 #define PY_FLAG_GEN_INLINE_FRAME 0x400000
 #define PY_FLAG_FUNC_CONTINUATION_FACTORY 0x4000000
+/* The function is an unbound method of a builtin type, made by the runtime:
+ * type() is method_descriptor or wrapper_descriptor. */
+#define PY_FLAG_FUNC_NATIVE_MEMBER 0x8000000
 /* BaseException.__suppress_context__, independent of collector state. */
 #define PY_FLAG_EXC_SUPPRESS_CONTEXT 0x8000000
 /* message owns a private Unicode error record, never an ordinary argument. */

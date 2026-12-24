@@ -214,7 +214,7 @@ def test_general_decorators_become_a_class_body_assignment():
         "    def s():\n        return 2\n"
         "    @staticmethod\n"
         "    @deco\n"
-        "    def mixed():\n        return 3\n"
+        "    def mixed(x):\n        return 3\n"
         "    @abstractmethod\n"
         "    @deco\n"
         "    def required(self):\n        return 4\n"
@@ -222,12 +222,15 @@ def test_general_decorators_become_a_class_body_assignment():
         "    def __eq__(self, other):\n        return True\n"
         "    @deco\n"
         "    def __init_subclass__(cls):\n        pass\n"
+        "    @deco\n"
+        "    def unreceived():\n        return 5\n"
     )
     names = [stmt.name if isinstance(stmt, pa.FuncDef) else type(stmt).__name__ for stmt in body]
     assert names == [HIDDEN_METHOD_PREFIX + "m", "Assign", "s",
                      HIDDEN_METHOD_PREFIX + "mixed", "Assign",
                      HIDDEN_METHOD_PREFIX + "required", "Assign",
-                     HIDDEN_METHOD_PREFIX + "__eq__", "Assign", "__init_subclass__"]
+                     HIDDEN_METHOD_PREFIX + "__eq__", "Assign", "__init_subclass__",
+                     HIDDEN_METHOD_PREFIX + "unreceived", "Assign"]
     hidden, assign = body[0], body[1]
     assert hidden.decorators == ()
     assert [target.ident for target in assign.targets] == ["m"]
@@ -245,6 +248,11 @@ def test_general_decorators_become_a_class_body_assignment():
     required = body[6].value
     assert [required.func.ident, required.args[0].func.ident] == ["abstractmethod", "deco"]
     assert body[5].decorators == ()
+    # Without a parameter for the receiver the hidden function is a static
+    # method, and the decorator gets the function it holds.
+    assert [dec.ident for dec in body[10].decorators] == ["staticmethod"]
+    argument = body[11].value.args[0]
+    assert (argument.name, argument.obj.ident) == ("__func__", HIDDEN_METHOD_PREFIX + "unreceived")
     # A dunder method is split like any other; a kind alone and the implicit
     # class methods, which type.__new__ wraps only when they are functions,
     # keep their decorators.
@@ -370,7 +378,7 @@ def test_mixed_method_decorators_match_cpython(tmp_path, pcc_runtime_archive, py
 
 @pytest.mark.parametrize("name,native", (
     ("staticmethod", True), ("classmethod", True), ("property", True),
-    ("functools.cached_property", True), ("abc.abstractmethod", True),
+    ("functools.cached_property", False), ("abc.abstractmethod", True),
     ("functools.lru_cache", False), ("functools.cache", False), ("lru_cache", False),
     ("memory.cache", True), ("value.setter", True), ("np.errstate", True),
     ("unittest.skip", False), ("support.cpython_only", False), ("functools.wraps", False),

@@ -25,10 +25,12 @@ and every read of it gets the value it holds::
         Empty = __pcc_def2__Empty
 
 A name with two class statements, a class and a ``def``, or a class and a
-``del`` is ambiguous in the same way. Functions alone are not: codegen reads
-a function name with several definitions as a variable. A name imported from
-a module whose members the compiler lowers itself (typing, threading's locks)
-has no value to assign, so its statements stay as they are.
+``del`` is ambiguous in the same way. So is a class that an assignment
+replaces, in the module (``C = decorated(C)``) or in a function that declares
+the name global. Functions alone are not: codegen reads a function name with
+several definitions as a variable. A name imported from a module whose
+members the compiler lowers itself (typing, threading's locks) has no value
+to assign, so its statements stay as they are.
 
 A star import binds names that only its module tells: ``star_names`` has them
 (star_import_names). It stays as it is, and codegen assigns its values to the
@@ -53,7 +55,8 @@ from pcc.frontends.python.codegen.module_block_definitions import map_statement_
 from pcc.frontends.python.pipeline_import_policy import owned_base
 from pcc.frontends.python.private_names import source_name
 from pcc.frontends.python.py_ast import (
-    Assign, BoolLit, BoolType, ClassDef, Delete, DynType, FuncDef, If, Import, ImportFrom, Name,
+    Assign, BoolLit, BoolType, ClassDef, Delete, DynType, FuncDef, Global, If, Import, ImportFrom, ListExpr, Name,
+    TupleExpr,
 )
 
 # The module's namespace gets no class whose name starts so.
@@ -70,6 +73,12 @@ def lower_rebound_definitions(module, star_names, replaced_names):
     for name in star_names:
         if name in bindings:
             bindings[name].append("import")
+    if any("class" in kinds for kinds in bindings.values()):
+        shared = set()
+        _collect_global_names(module.body, shared)
+        for name in shared:
+            if name in bindings:
+                bindings[name].append("value")
     names = set()
     for name in bindings:
         kinds = bindings[name]
@@ -108,7 +117,8 @@ def defined_names(module, star_names) -> list:
     names = []
     for name in bindings:
         kinds = bindings[name]
-        if "owned" not in kinds and set(kinds) != {"del"} and not name.startswith(REBOUND_NAME_PREFIX):
+        if ("owned" not in kinds and any(kind not in ("del", "value") for kind in kinds)
+                and not name.startswith(REBOUND_NAME_PREFIX)):
             names.append(name)
     if star_names:
         assigned = module_value_binding_names(module.body)
@@ -168,6 +178,27 @@ def replaced_definitions(attribute_writes, definitions) -> dict:
     return replaced
 
 
+def _collect_global_names(body, names):
+    """Add the names that functions in ``body`` declare global to ``names``."""
+    for stmt in body:
+        if isinstance(stmt, Global):
+            names.update(stmt.names)
+        elif isinstance(stmt, (FuncDef, ClassDef)):
+            _collect_global_names(stmt.body, names)
+        else:
+            map_statement_blocks(stmt, lambda block: _collect_global_names(block, names) or block)
+
+
+def _assigned_names(target):
+    if isinstance(target, Name):
+        return [target.ident]
+    names = []
+    if isinstance(target, (TupleExpr, ListExpr)):
+        for elem in target.elems:
+            names.extend(_assigned_names(elem))
+    return names
+
+
 def _collect_bindings(body, bindings):
     """Add the kinds of statements that bind each name to ``bindings``."""
     for stmt in body:
@@ -186,6 +217,10 @@ def _collect_bindings(body, bindings):
             for imported, alias in stmt.names:
                 owned = not stmt.level and owned_base(stmt.module or "", imported)
                 bindings.setdefault(alias or imported, []).append("owned" if owned else "import")
+        elif isinstance(stmt, Assign):
+            for target in stmt.targets if stmt.has_value else ():
+                for name in _assigned_names(target):
+                    bindings.setdefault(name, []).append("value")
         else:
             map_statement_blocks(stmt, lambda block: _collect_bindings(block, bindings) or block)
 

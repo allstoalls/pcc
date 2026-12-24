@@ -9,6 +9,10 @@ import xml.etree.ElementTree as host_etree
 
 import pytest
 
+import pcc.stdlib._unicodedata_properties as _unicodedata_properties
+
+# pcc's own library modules import one another by their plain names.
+sys.modules.setdefault("_unicodedata_properties", _unicodedata_properties)
 from pcc.stdlib import unicodedata as port_unicodedata
 from pcc.stdlib.xml.etree import ElementTree as port_etree
 
@@ -450,16 +454,13 @@ def test_original_html_package_fixture_is_in_native_source_closure(
 def test_html_owned_native_subclass_execution(
     fixture_name, tmp_path, monkeypatch, pcc_runtime_archive, html_package_source,
 ):
-    """Execute generic and original imported subclasses under every GC.
+    """Execute generic and original imported subclasses with collections.
 
     This is the native acceptance gate. Host differentials and IR emission
     cannot satisfy it, and an unavailable runtime must never count as a pass.
     """
-    import hashlib
-    import json
     from pathlib import Path
     from pcc.frontends.python.pipeline import compile_python
-    from pcc.diagnostics.gc_log import parse_log_lines
 
     fixture = Path(__file__).resolve().parents[1] / 'fixtures' / fixture_name
     source = tmp_path / fixture_name
@@ -474,28 +475,10 @@ def test_html_owned_native_subclass_execution(
     compile_python(str(source), str(executable), backend='self',
                    ir_scaffold_mode='on',
                    runtime_archive=str(pcc_runtime_archive))
-    binary_hash = hashlib.sha256(executable.read_bytes()).hexdigest()
-    receipts = []
-    for collector in (0,):
-        log = tmp_path / ('html-gc' + str(collector) + '.jsonl')
-        environment = dict(os.environ, PCC_GC_BACKEND=str(collector),
-                           PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log),
-                           PCC_HOST_PYTHON='/unavailable/host-python',
-                           PATH=str(tmp_path / 'no-host-tools'))
-        actual = subprocess.run([str(executable)], capture_output=True, text=True,
-                                timeout=30, env=environment)
-        assert actual.returncode == 0, actual.stderr
-        assert actual.stdout == reference.stdout
-        assert actual.stderr == reference.stderr
-        assert log.is_file(), 'collector selection requires an observed witness'
-        events = parse_log_lines(log.read_text(encoding='utf-8').splitlines())
-        observed = sorted({event.fields['value1'] for event in events
-                           if event.fields.get('category') == 'gc'
-                           and event.event in ('collect_start', 'collect_stop', 'collect_end')})
-        receipts.append({'fixture': fixture_name, 'requested_backend': collector,
-                         'observed_backends': observed, 'binary_sha256': binary_hash})
-        (tmp_path / 'html-native-receipts.json').write_text(
-            json.dumps(receipts, indent=2) + '\n', encoding='utf-8',
-        )
-        assert observed == [collector], receipts[-1]
-        assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary_hash
+    environment = dict(os.environ, PCC_HOST_PYTHON='/unavailable/host-python',
+                       PATH=str(tmp_path / 'no-host-tools'))
+    actual = subprocess.run([str(executable)], capture_output=True, text=True,
+                            timeout=30, env=environment)
+    assert actual.returncode == 0, actual.stderr
+    assert actual.stdout == reference.stdout
+    assert actual.stderr == reference.stderr

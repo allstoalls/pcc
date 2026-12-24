@@ -252,6 +252,37 @@ def py_dict_entries_iter(d, mode: int):
     return it
 
 
+@c_abi_export("py_iter_copy")
+def py_iter_copy(o, held):
+    """A NEW iterator that stands where the PY_TYPE_ITER object ``o`` does,
+    over ``held`` in place of what ``o`` walks."""
+    flags: int = load_i32(o, 12) & (PY_FLAG_ITER_DICT | PY_FLAG_ITER_SET)
+    size: int = 32
+    if (flags & PY_FLAG_ITER_SET) != 0:
+        size = 48
+    if (flags & PY_FLAG_ITER_DICT) != 0:
+        size = 64
+    it = pcc_gc_alloc(size, PY_TYPE_ITER, 0)
+    if ptr_is_null(it):
+        return null()
+    if ptr_is_null(held) == 0:
+        py_incref(held)
+    store_ptr(it, 16, held)
+    store_i64(it, 24, load_i64(o, 24))
+    if flags != 0:
+        source = pcc_gc_load_ptr(o, ptr_add(o, 32))
+        if ptr_is_null(source) == 0:
+            py_incref(source)
+        store_ptr(it, 32, source)
+        store_i64(it, 40, load_i64(o, 40))
+        atomic_rmw_i32("or", it, 12, flags, "relaxed")
+    if size == 64:
+        store_i64(it, 48, load_i64(o, 48))
+        store_i64(it, 56, load_i64(o, 56))
+    py_gc_track(it)
+    return it
+
+
 def _dict_entries_next(it_obj, quiet: i64):
     d = pcc_gc_load_ptr(it_obj, ptr_add(it_obj, 16))
     if ptr_is_null(d) != 0:
@@ -1920,6 +1951,7 @@ def _enumerate_call(args, kwargs):
     return made
 
 
+@c_abi_export("py_obj_reversed")
 def _reversed_of(seq):
     """reversed(seq): its __reversed__ result, or a reverse iterator over a
     list, a dict's keys or any sequence; NEW, or NULL with an error."""

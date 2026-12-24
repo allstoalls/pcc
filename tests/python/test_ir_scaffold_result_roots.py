@@ -435,8 +435,7 @@ def _assert_builder_call_legacy_operand_ir(tmp_path, monkeypatch):
     text = str(L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on").generate(typed))
     body = re.search(r"^define [^\n]*@user_legacy_foreign_probe\([^\n]*\).*?^}", text, re.M | re.S).group(0)
     assert "strict.nolib.stub" not in body
-    message = "No module named 'decimal'"
-    assert "".join("\\" + format(byte, "02X") for byte in message.encode()) in text
+    assert _raises_missing_module(text, "decimal")
     _reject_cpython_bridge_calls(text, "builder.call foreign input")
     public_source = tmp_path / "foreign_unavailable.py"
     public_output = tmp_path / "foreign_unavailable.ll"
@@ -450,10 +449,15 @@ def _assert_builder_call_legacy_operand_ir(tmp_path, monkeypatch):
     compile_python(str(public_source), str(public_output), emit_llvm_only=True,
                    ir_scaffold_mode="on")
     text = public_output.read_text()
-    message = "No module named 'unavailable_compatibility_provider'"
-    assert "".join("\\" + format(byte, "02X") for byte in message.encode()) in text
-    assert "@py_raise" in text
+    assert _raises_missing_module(text, "unavailable_compatibility_provider")
     assert not re.search(r"\bcall [^\n]*@py_cpy_", text)
+
+
+def _raises_missing_module(text, name):
+    """The runtime makes the message of the ImportError from the name of the module."""
+    data = "".join("\\" + format(byte, "02X") for byte in name.encode() + b"\0")
+    label = re.search(r"^(@\.import\.missing\.\d+) = [^\n]*c\"" + re.escape(data) + '"$', text, re.M)
+    return label and re.search(r"\bcall [^\n]*" + re.escape(label[1]) + r"\b", text)
 
 
 def _assert_builder_call_excluded_results(tmp_path, monkeypatch, manual):
@@ -707,8 +711,10 @@ def _assert_constant_obj_result_sinks(tmp_path, monkeypatch, contextual):
         result = original(host, fn, args, name, call_expr, **kwargs)
         added = block._instrs[before:]
         assert host.builder._block is block
-        assert len(added) == 1
-        assert "@user_pcc_ir_ir_scaffold_Constant_obj(" in str(added[0])
+        # The line of the call goes into the activation record first.
+        assert len(added) == 2
+        assert re.fullmatch(r"store i64 \d+, ptr %activation\.frame\.\d+", str(added[0]).strip())
+        assert "@user_pcc_ir_ir_scaffold_Constant_obj(" in str(added[1])
         standalone_events.append(True)
         return result
 

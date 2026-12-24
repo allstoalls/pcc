@@ -1,0 +1,10 @@
+from urllib import parse
+for u in ("http://user:pw@Host.COM:8080/p/a;x=1?q=1&r=a%20b#frag", "//h/p", "mailto:a@b", "http://[::1]:80/", "path;p?q#", "", "HTTP://h", "file:///a/b", "http://h?q", "a:b", "http://a@b@c/"):
+    s = parse.urlsplit(u); p = parse.urlparse(u); print(s, p, s.geturl(), s.hostname, s.port, s.username, s.password, p.geturl())
+for b, r in (("http://a/b/c/d;p?q", x) for x in ("g:h", "g", "./g", "g/", "/g", "//g", "?y", "g?y", "#s", "g#s", ";x", "", ".", "./", "..", "../g", "../../../g", "/./g", "g;x=1/../y")): print(r, parse.urljoin(b, r))
+print(parse.quote("a b/c?é&"), parse.quote("a/b", safe=""), parse.quote_plus("a b+c"), parse.unquote("a%20b%C3%A9%zz%"), parse.unquote_plus("a+b%2B"), parse.unquote_to_bytes("a%ff"), parse.quote_from_bytes(b"\x00\xffa"), parse.unquote("%ff", errors="strict") if False else parse.unquote("%ff"), parse.quote(b"\xe9", safe=b"a"))
+print(parse.parse_qs("a=1&b=2&a=3&c=&d"), parse.parse_qsl("a=1&c=&d", keep_blank_values=True), parse.parse_qs("a=1;b=2", separator=";"), parse.urlencode({"a": [1, 2], "b": "x y"}), parse.urlencode({"a": [1, 2], "b": "é"}, doseq=True), parse.urlencode([("a", b"\xff")], quote_via=parse.quote))
+print(parse.urlunsplit(("http", "h", "p", "q", "f")), parse.urlunparse(("", "h", "/p", "x", "", "")), parse.urldefrag("http://a/b#c"), parse.urlsplit(b"http://h:1/p?q").netloc, parse.urldefrag(b"a#b"), parse.urlsplit("x://h/p")._replace(scheme="y").geturl())
+for bad in (lambda: parse.urlsplit("http://h:99999/").port, lambda: parse.urlsplit("http://h:x/").port, lambda: parse.urlsplit("http://[::1/"), lambda: parse.urljoin("a", b"b"), lambda: parse.parse_qsl("a", strict_parsing=True), lambda: parse.parse_qsl("a=1&b=2", max_num_fields=1), lambda: parse.quote(3), lambda: parse.urlencode(3), lambda: parse.parse_qs("a", separator=""), lambda: parse.quote("a", encoding="zz"), lambda: parse.urlsplit("http://[v1.x]/").hostname, lambda: parse.urlsplit("http://[zz]/"), lambda: parse.quote_from_bytes("x")):
+    try: print(bad())
+    except Exception as e: print(type(e).__name__, e)

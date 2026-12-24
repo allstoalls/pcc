@@ -1,6 +1,8 @@
 # One kernel for large integers
 
-Status 2026-12-24: a design. Only the measurements below exist.
+Status 2026-12-24: the kernel exists and is tested
+([`freestanding_natural.py`](../../pcc/runtime/py/freestanding_natural.py)). No
+language uses it yet, and the runtime's archive does not contain it.
 
 pcc has two implementations of large integers. Python's is in
 `pcc/runtime/py/py_int*.py`: an array of 32-bit digits, multiplied digit by digit and
@@ -28,10 +30,19 @@ pcc builds what it needs itself, so it uses neither GMP nor a crate.
 and their number. It allocates nothing, knows no signs and reports no errors. The
 caller supplies room for the result. The kernel is one pcc-Python module without
 runtime dependencies (`__pcc_freestanding__`), so Python's runtime and the
-[functional layer](functional-layer.md) link the same object.
+[functional layer](functional-layer.md) can link the same object of 7 KB.
 
 It has comparison, addition, subtraction, multiplication, division with
-remainder, shifts, the bit operations, and conversion from and to decimal text.
+remainder, shifts, the bit operations, and conversion from and to text in the
+bases 2 to 36. Each function says how much room it needs and which operands the
+result may overwrite. Three things make it fast:
+
+- **The high product.** `unsigned_mul_high_i64` of `pcc.unsafe` is one instruction.
+- **Carries as numbers.** A carry is not predictable, so a branch on it costs more
+  than the rest of the step. `unsigned_less_i64` gives a comparison as 0 or 1, for
+  which arm64 needs two instructions.
+- **Division by multiplication.** The machine has no fast division of two digits by
+  one. Each division computes a reciprocal once and then multiplies by it.
 
 **A language** adds what differs:
 
@@ -57,25 +68,46 @@ when their number is even.
 
 ## Order of work
 
-1. The backends use the machine's instruction for the high half of a product
-   (`umulh`, `mul`) when both factors of an `i128` product are zero-extended words.
-   Today such a product becomes four smaller ones. C and Rust gain too.
-2. The kernel, tested against CPython's integers with random and extreme operands.
+1. Done: the backends have an operation for the high half of a product
+   (`umulh`, `mul`). The 128-bit integers of C and Rust use it too.
+2. Done: the kernel, tested against CPython's integers with random and extreme
+   operands on arm64 macOS and x86-64 Linux.
 3. The functional layer and Haskell. Then Scheme, Prolog and `bigint`.
 4. Python, after a measurement shows that no size of number becomes slower. Its
    operations then work on their operands without copying them.
 5. Faster algorithms for long numbers: Karatsuba's multiplication, division by
-   halves and conversion of text by halves. Measurements set the lengths from which
-   they are used.
+   halves and conversion of text by halves. Text in a base that is a power of two
+   needs only shifts. Measurements set the lengths from which they are used.
 
 ## Measurements
 
-One million times `x * x mod m` with numbers of 384 bits, Apple M2 Max, user time:
+Apple M2 Max, 2026-12-24, processor time of one operation in nanoseconds, the best
+of three. CPython 3.15.3 also makes the object of the result and interprets the
+expression, about 25 ns together, so the short numbers say little about it. The
+machine did other work at the same time.
 
-| | Time | Instructions |
-| --- | --- | --- |
-| 64-bit digits in C, compiled by pcc | 0.73 s | 10.5 G |
-| The same source, compiled by `cc -O1` | 0.18 s | 1.6 G |
-| CPython 3.15 | 0.95 s | |
+| 64-bit digits | | Add | Multiply | Square | Divide twice the length | To text | From text |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | kernel | 2 | 3 | 4 | 19 | 34 | 15 |
+| | CPython | 24 | 41 | 37 | 82 | 47 | 46 |
+| 6 | kernel | 5 | 42 | 32 | 133 | 186 | 142 |
+| | CPython | 30 | 213 | 148 | 648 | 196 | 237 |
+| 16 | kernel | 11 | 268 | 189 | 541 | 841 | 431 |
+| | CPython | 45 | 1771 | 830 | 3105 | 1232 | 1061 |
+| 64 | kernel | 62 | 5080 | 2643 | 5296 | 11559 | 4020 |
+| | CPython | 175 | 19293 | 14142 | 40478 | 18765 | 12932 |
+| 256 | kernel | 323 | 93225 | 44802 | 75469 | 183634 | 63673 |
+| | CPython | 600 | 180733 | 135667 | 403033 | 342900 | 201733 |
 
-`primetest` needs about 2.4 million such steps with numbers of 63 to 607 bits.
+CPython multiplies numbers of more than about 32 of these digits by Karatsuba's
+algorithm, so it comes closer as they grow.
+
+`x * x mod m` with numbers of 384 bits, the step that `primetest` needs about 2.4
+million times:
+
+| | Time |
+| --- | --- |
+| The kernel | 0.19 µs |
+| 64-bit digits in C, compiled by `cc -O1` | 0.18 µs |
+| The same C, compiled by pcc before it had the high product | 0.73 µs |
+| CPython 3.15.3 | 0.87 µs |

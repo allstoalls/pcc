@@ -1630,8 +1630,6 @@ PyObject *py_func_call_kwargs(
     PyObject *args_tuple,
     PyObject *kwargs
 );
-PyObject *py_functools_partial(PyObject *fn, PyObject *bound_args);
-PyObject *py_functools_partial_kw(PyObject *fn, PyObject *bound_args, PyObject *bound_kwargs);
 PyObject *py_instance_bind_method(PyObject *method, PyObject *self, const char *name);
 /* Owned override result; NULL/no error means use default type construction. */
 PyObject *py_class_metaclass_call(PyObject *cls, PyObject *args, PyObject *kwargs);
@@ -2386,6 +2384,7 @@ void py_gc_enable(void);
 void py_gc_disable(void);
 int64_t py_gc_is_enabled(void);
 int64_t py_gc_is_tracked(PyObject *o);
+int64_t py_gc_is_finalized(PyObject *o);
 int64_t py_gc_get_count(int32_t generation);
 int64_t py_gc_get_threshold(int32_t generation);
 void py_gc_set_threshold(int32_t gen0, int32_t gen1, int32_t gen2);
