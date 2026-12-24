@@ -43,6 +43,11 @@ async def locks():
     lock.release()
     owner.cancel()
     print(await asyncio.gather(owner, after, return_exceptions=True), lock.locked())
+    try:
+        with lock:
+            pass
+    except TypeError as error:
+        print("TypeError", "'async with'" in str(error))
 
 
 async def conditions():
