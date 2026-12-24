@@ -6797,6 +6797,9 @@ def _py_obj_getattr_impl(o, name, fallback):
         return _getattr_missing(o, name, fallback)
     if tag == PY_TYPE_FILE:
         result = py_file_getattr(o, name)
+        if ptr_is_null(result) != 0 and py_err_occurred() == 0 and load_i8(name, 0) == 95 and load_i8(name, 1) != 95:
+            # _checkClosed and its like are functions of the _io module's class.
+            result = pcc_class_bind_member(_file_class(py_file_type_kind(o)), o, name)
         if ptr_is_null(result) == 0 or py_err_occurred() != 0:
             return result
         return _getattr_missing(o, name, fallback)
