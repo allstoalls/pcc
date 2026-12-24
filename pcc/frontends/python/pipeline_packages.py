@@ -8,6 +8,7 @@ from typing import Optional
 from pcc.package.environment import package_environment_fingerprint as environment_fingerprint
 from pcc.package.environment import package_site_roots as environment_site_roots
 from pcc.driver.paths import directory_entry_names, resolve_module_src
+from pcc.frontends.python.module_inputs import note_native_extension
 
 NATIVE_EXTENSION_SUFFIXES = (".so", ".dylib", ".pyd", ".dll")
 
@@ -50,7 +51,12 @@ def native_extension_name_uses_cpython_abi(path: str) -> bool:
 
 def resolve_pcc_native_extension_path(module_name: str) -> Optional[str]:
     """Return a pcc-native extension artifact for ``module_name`` if present."""
+    path = _native_extension_path(module_name)
+    note_native_extension(module_name, path is not None)
+    return path
 
+
+def _native_extension_path(module_name: str) -> Optional[str]:
     relative = str(module_name or "").replace(".", os.sep)
     if not relative:
         return None

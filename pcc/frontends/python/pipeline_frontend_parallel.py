@@ -1649,6 +1649,34 @@ def compile_parallel_uncached(
                 module_native_object_by_index = [None for _source in src_paths]
                 action_hits = 0
 
+        # A module whose compiler, source and exports are unchanged has its
+        # object already (pcc/frontends/python/module_object_cache.py).
+        kept_objects = None
+        if action_cache_plan is None and not host_indexed_split and host_batch_limit != 2:
+            from pcc.frontends.python import module_object_cache
+
+            kept_objects = module_object_cache.open_program(
+                src_paths, module_names, exports_path, ast_dir,
+                entry_module=entry_module, sibling_inits=sibling_inits,
+                ir_scaffold_mode=ir_scaffold_mode, executable=str(worker_prefix[0]),
+            )
+        object_hits = 0
+        if kept_objects is not None:
+            reuse_started = profile_begin(profile)
+            for index, module_name in enumerate(module_names):
+                kept = kept_objects.read(index)
+                if kept is None:
+                    continue
+                object_path = os.path.join(ir_dir, "module_" + str(index) + ".direct.pco")
+                with open(object_path, "wb") as stream:
+                    stream.write(kept[3])
+                module_ir_by_index[index] = (module_name, "")
+                module_meta_by_index[index] = (kept[0], kept[1], kept[2])
+                module_native_object_by_index[index] = (module_name, object_path)
+                object_hits += 1
+            profile_end(profile, "multi_frontend_kept_objects_read", reuse_started)
+        profile_counter(profile, "multi_frontend_kept_object_hits", object_hits)
+
         pending_indices = []
         for index, item in enumerate(module_ir_by_index):
             if item is None:
@@ -2091,6 +2119,18 @@ def compile_parallel_uncached(
                         module_name,
                         native_object_path,
                     )
+        if kept_objects is not None:
+            store_started = profile_begin(profile)
+            for index in pending_indices:
+                native_item = module_native_object_by_index[index]
+                module_meta_item = module_meta_by_index[index]
+                if native_item is not None and module_meta_item is not None:
+                    kept_objects.store(
+                        index, ir_dir, native_item[1],
+                        module_meta_item[0], module_meta_item[1], module_meta_item[2],
+                    )
+            kept_objects.limit_size()
+            profile_end(profile, "multi_frontend_kept_objects_store", store_started)
         module_ir_texts = []
         for index, item in enumerate(module_ir_by_index):
             if item is None:

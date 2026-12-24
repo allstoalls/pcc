@@ -2149,6 +2149,14 @@ def _native_export_from_owned_wire(value):
     return value
 
 
+# Export fields whose strings are names within a module or a class. A method
+# called ``copy`` does not refer to the module ``copy``.
+_NAME_ONLY_EXPORT_FIELDS = frozenset((
+    "attribute_names", "base_names", "class_name", "class_none_defaults", "dataclass_spec",
+    "descendant_methods", "docstring", "export_name", "export_names", "field_names", "ident", "name",
+))
+
+
 def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out):
     """Consume a plain JSON shard and find its conservative module references.
 
@@ -2165,7 +2173,10 @@ def _native_export_from_owned_wire_collect_refs(value, known_modules, seen, out)
             if key in known_modules and key not in seen:
                 seen.add(key)
                 out.append(key)
-            if isinstance(item, str):
+            if key in _NAME_ONLY_EXPORT_FIELDS:
+                if isinstance(item, dict) or isinstance(item, list):
+                    value[key] = _native_export_from_owned_wire(item)
+            elif isinstance(item, str):
                 if item in known_modules and item not in seen:
                     seen.add(item)
                     out.append(item)
@@ -2518,6 +2529,76 @@ def _indexed_native_export_rows(text: str, defer_payloads: bool = False):
     return metadata, preload_payloads, module_payloads, tuple(module_order)
 
 
+_NEEDS_OBJECT_WIRE = ', "needs_object": true'
+
+
+def own_derived_classes(module_exports, derived_class_map) -> dict:
+    """The derived class of each class of one module that has a single one."""
+    result = {}
+    for name, info in module_exports.items():
+        if isinstance(info, dict) and info.get("kind") == "class":
+            derived = derived_class_map.get(name)
+            if isinstance(derived, (tuple, list)) and len(derived) == 2 and isinstance(derived[0], str):
+                result[name] = (derived[0], derived[1])
+    return result
+
+
+def module_export_view(native_exports, derived_class_map, root_module: str):
+    """One reader's selection, without a trace of the program it came from:
+    its modules in name order, and the classes derived from its own."""
+    modules = {}
+    for name in sorted(native_exports):
+        modules[name] = native_exports[name]
+    return modules, own_derived_classes(modules.get(root_module, {}), derived_class_map)
+
+
+def indexed_row_exports(row: str) -> dict:
+    """One module's exports, from its row."""
+    return _load_export_json(_indexed_module_row_payload(row))
+
+
+def indexed_row_references(row: str, known_modules) -> list:
+    """The modules that a reader of this row follows from its exports."""
+    referenced = []
+    _native_export_from_owned_wire_collect_refs(
+        indexed_row_exports(row), known_modules, set(), referenced,
+    )
+    return referenced
+
+
+def indexed_export_rows(path: str, digest):
+    """``(rows, digests, derived classes, host surface, surface readers)`` of
+    an exports file.
+
+    A row holds one module's exports as text. Its digest covers the module's
+    dependencies too, and leaves out which functions the program uses as
+    objects; ``note_function_object`` records where that matters. The surface
+    readers are the modules that also decode the host surface. None for a
+    file without an index.
+    """
+    with open(path, "r", encoding="utf-8") as stream:
+        text = stream.read()
+    if not _indexed_native_export_schema(text):
+        return None
+    metadata, _preload_payloads, rows, module_order = (
+        _indexed_native_export_rows(text, True)
+    )
+    dependencies = _indexed_native_export_metadata(metadata, "P")
+    derived_class_map = _indexed_native_export_metadata(metadata, "D")
+    digests = {}
+    for name in module_order:
+        digests[name] = digest(
+            rows[name].replace(_NEEDS_OBJECT_WIRE, "") + "\n" + "\t".join(dependencies.get(name, ()))
+        )
+    surface = ""
+    readers = ()
+    if "C" in metadata:
+        readers = _indexed_native_export_metadata(metadata, "C")
+    if readers:
+        surface = digest(metadata.get("H", ""))
+    return rows, digests, derived_class_map, surface, readers
+
+
 def _load_export_json(text: str):
     # The bounded parser accepts complete private objects only. Keep the
     # original text for arrays, floats, large integers and syntax errors.
@@ -2636,17 +2717,11 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
                 )
             if dependency not in selected:
                 pending.append(dependency)
-        for export_name, info in module_exports.items():
-            if not isinstance(info, dict) or info.get("kind") != "class":
-                continue
-            derived = derived_class_map.get(export_name)
-            if (
-                isinstance(derived, tuple)
-                and len(derived) == 2
-                and isinstance(derived[0], str)
-                and derived[0] in known_modules
-            ):
-                if derived[0] not in referenced:
+        if module_name == root_module:
+            # Inference asks for the derived class of a class it compiles,
+            # never for that of a class it imports.
+            for derived in own_derived_classes(module_exports, derived_class_map).values():
+                if derived[0] in known_modules and derived[0] not in referenced:
                     referenced.append(derived[0])
         for referenced_name in referenced:
             if referenced_name not in selected:

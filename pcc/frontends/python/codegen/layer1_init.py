@@ -346,10 +346,10 @@ class Layer1InitMixin:
         # id(value) -> (module-level source global, value): lets cleanup sites
         # re-derive a global-backed value that their block does not dominate.
         self._global_backed_values: dict = {}
-        self._sibling_module_inits: tuple[str, ...] = ()
+        self._sibling_module_inits: object = ()
         # A multi-module program's closure; empty where one module compiles
         # alone (native_modules._native_export_module_in_program).
-        self._program_module_names: set = set()
+        self._program_module_names: object = set()
         self._native_module_exports: Optional[dict] = _default_native_module_exports(
             module.name
         )

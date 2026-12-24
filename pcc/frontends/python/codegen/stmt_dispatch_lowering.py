@@ -8,6 +8,7 @@ import os
 import sys
 
 from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
+from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.py_ast import Assign, AugAssign, Break, ClassDef, Continue, Delete, DynType, ExprStmt, For, FuncDef, Global, If, Import, ImportFrom, Name, Nonlocal, Pass, Raise, Return, Stmt, Try, While, With
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts, forget_local_slot_classes
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -458,12 +459,6 @@ class StmtDispatchLoweringMixin:
                 return
             if self.current_func_def is None and stmt.name in self.functions:
                 decorators = self._func_decorators(stmt)
-                needs_object = bool(
-                    getattr(self, "_native_function_object_exports", {}).get(
-                        stmt.name,
-                        False,
-                    )
-                )
                 # Avoid ``all(generator)`` in this self-hosted codegen path.
                 # pcc1 can lose the yielded bool projection and classify a
                 # metadata-only decorator as semantic, which suppresses a
@@ -480,7 +475,10 @@ class StmtDispatchLoweringMixin:
                 if (
                     not decorators
                     or semantic_decorators
-                    or (needs_object and metadata_only)
+                    or (metadata_only and note_function_object(
+                        self.ast_module.name, stmt.name,
+                        getattr(self, "_native_function_object_exports", {}).get(stmt.name, False),
+                    ))
                 ):
                     if semantic_decorators:
                         fn_obj = self._emit_decorated_user_function_value(

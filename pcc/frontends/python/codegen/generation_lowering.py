@@ -17,6 +17,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
+from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.codegen.hoist_lowering import hoist_nested_funcdefs
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
@@ -113,17 +114,20 @@ def _emit_exported_function_adapters(host) -> None:
     ``def`` (an import that fails earlier in the module, for instance).
     """
     exports = getattr(host, "_native_function_object_exports", {})
-    if not exports:
-        return
     module_defs = {}
     for stmt in host.ast_module.body:
         if isinstance(stmt, FuncDef):
             module_defs[stmt.name] = stmt
     duplicates = getattr(host, "_duplicate_module_function_names", set())
-    for name in exports:
-        fd = module_defs.get(name)
+    for name, fd in module_defs.items():
         fn = host.functions.get(name)
-        if fd is None or fd.is_async or name in duplicates or not isinstance(fn, ir.Function):
+        if fd.is_async or name in duplicates or not isinstance(fn, ir.Function):
+            continue
+        adapter = host.module.globals.get(fn.name + "_native_adapter")
+        if isinstance(adapter, ir.Function) and not adapter.is_declaration:
+            # The ``def`` defined it, whoever else uses the function.
+            continue
+        if not note_function_object(host.ast_module.name, name, exports.get(name, False)):
             continue
         runtime_args = tuple(arg for arg in fd.args if arg.name != "")
         host._emit_native_func_adapter(name, fn, runtime_args, (), fd.return_ty)
