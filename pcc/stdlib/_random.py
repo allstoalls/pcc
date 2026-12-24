@@ -115,7 +115,7 @@ class Random:
         """getrandbits(k) -> x.  Generates an int with k random bits."""
         bits: int = operator.index(k)
         if bits < 0:
-            raise ValueError("number of bits must be non-negative")
+            raise ValueError("Cannot convert negative int")
         if bits == 0:
             return 0
         if bits <= 32:
