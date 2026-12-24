@@ -717,10 +717,6 @@ def fork():
                            "use subprocess or os.posix_spawn()")
     _run_fork_hooks(_before_fork)
     pid = _k.call(57, 0, 0, 0, 0, 0, 0)
-    if pid == 0:
-        threading = _sys.modules.get("threading")
-        if threading is not None:
-            threading.main_thread()._set_native_id()
     _run_fork_hooks(_after_fork_in_child if pid == 0 else _after_fork_in_parent)
     return _k.check(pid)
 

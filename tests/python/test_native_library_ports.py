@@ -223,7 +223,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "warnings_module"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess"):
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "threading_fork"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform == "darwin":
     _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")
