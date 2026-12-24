@@ -1,11 +1,13 @@
 """Binary GET requests for the native package and lock-file clients.
 
-Local files stay local. HTTP(S) uses PCC's libcurl transport and a private
-temporary directory. Only the response body is exposed to the consumer.
+Local files stay local. HTTP(S) uses the system's libcurl, or PCC's own client
+for plain HTTP where there is none, and a private temporary directory. Only the
+response body is exposed to the consumer.
 """
 
 from __future__ import annotations
 
+import io
 import os
 import tempfile
 import urllib.parse
@@ -63,6 +65,15 @@ def _header_lines(request):
     return lines
 
 
+def _local_path(path):
+    """The file system path of the path of a file: URL."""
+    if os.name == "nt":
+        if path[:1] == "/" and path[2:3] == ":":
+            path = path[1:]
+        path = path.replace("/", "\\")
+    return urllib.parse.unquote(path)
+
+
 def urlopen(url, data=None, timeout=None, *, context=None):
     """Open a local file or fetch an HTTP(S) body for binary reads."""
     request = url if isinstance(url, Request) else Request(url)
@@ -75,7 +86,7 @@ def urlopen(url, data=None, timeout=None, *, context=None):
     if parts.scheme == "file":
         if parts.netloc.lower() not in ("", "localhost"):
             raise OSError("file not on local host")
-        return open(urllib.parse.unquote(parts.path), "rb")
+        return open(_local_path(parts.path), "rb")
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise OSError("unsupported URL")
     if "\r" in address or "\n" in address or "\x00" in address:
@@ -93,4 +104,8 @@ def urlopen(url, data=None, timeout=None, *, context=None):
         status = _download(address, body, lines, timeout_ms)
         if status != 0:
             raise OSError("HTTP request failed: " + str(status))
+        if os.name == "nt":
+            # Windows does not remove a file that is open.
+            with open(body, "rb") as stream:
+                return io.BytesIO(stream.read())
         return open(body, "rb")
