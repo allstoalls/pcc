@@ -24,7 +24,7 @@ not rebuilding all of CPython.
 | `argparse` | port | CPython 3.15 `Lib/argparse.py` and the part of `_colorize` it uses; see `argparse.README.md` |
 | `colorsys`, `getopt`, `graphlib`, `nturl2path`, `optparse`, `quopri`, `reprlib`, `sched` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `ipaddress`, `queue` | port | CPython 3.15's files, unchanged; see `ipaddress.README.md` and `queue.README.md` |
-| `_queue` | finite port | `Empty`, for `queue`. No `SimpleQueue`: `queue` defines its own; see `queue.README.md` |
+| `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
 | `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |
 | `tokenize`, `token` | port | CPython 3.15 `Lib/tokenize.py` and `Lib/token.py` over a Python `_tokenize`; see `tokenize.README.md` |

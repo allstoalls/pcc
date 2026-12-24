@@ -1,8 +1,8 @@
 # Owned queue implementation
 
 `queue.py` is CPython 3.15.0's `Lib/queue.py`, unchanged. `_queue.py`, a C
-module in CPython, has only `Empty` here, so `SimpleQueue` is the Python
-version that `queue.py` defines for that case.
+module in CPython, has `Empty` and a `SimpleQueue` over a deque and a
+semaphore, which `queue.py` exports.
 
 Upstream SHA-256:
 
