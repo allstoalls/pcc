@@ -772,7 +772,6 @@
    "tests/python/test_owned_os_path_provider.py": 91,
    "tests/python/test_owned_platform_runtime_modules.py": 105,
    "tests/python/test_owned_urllib_request.py": 331,
-   "tests/python/test_owned_windows_tempdir.py": 215,
    "tests/python/test_ownership_str_iadd_and_len_call_result.py": 96,
    "tests/python/test_package_array_core.py": 281,
    "tests/python/test_package_build_exec.py": 71,

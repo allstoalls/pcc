@@ -520,7 +520,7 @@ int main(void) {
         "set:h1\n"
         "func:o24r1\n"
         "func:o32r1\n"
-        "func:o40r1\n"
+        # Offset 40 is the raw static definition descriptor address.
         "func:o64r1\n"
         "func:o80r1\n"
         "func:o88r1\n"

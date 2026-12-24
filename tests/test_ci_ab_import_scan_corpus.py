@@ -128,18 +128,82 @@ def test_corpus_filter_keeps_runtime_source_and_masks_real_handler_import(name):
 
 
 # urllib.parse is CPython's own file. These are the plain modules that it and
-# its imports (collections, functools, ipaddress, math, re, types, warnings) need.
+# its imports need. functools uses threading's RLock and get_ident; the owned
+# threading port imports time.monotonic and the shared _structseq component.
+# _thread's exit binding also gets the compiler's site-builtin fallback.
 PARSE_MODULES = """
-    _contextvars _namespace _pcc_async _pcc_audit _pcc_frozendict _pcc_sentinel _pcc_type_alias
-    _py_warnings _sitebuiltins _sre _thread _types _typing _typing_forms _unicodedata_properties
-    _warnings collections functools ipaddress keyword linecache math operator re._casefix
-    re._compiler re._constants re._parser sys types typing unicodedata urllib.parse warnings
+    _contextvars _namespace _pcc_async _pcc_audit _pcc_frozendict _pcc_sentinel _pcc_site
+    _pcc_type_alias _py_warnings _sitebuiltins _sre _thread _types _typing _typing_forms
+    _unicodedata_properties _warnings collections functools ipaddress keyword linecache math
+    operator re._casefix re._compiler re._constants re._parser sys threading time types
+    typing unicodedata urllib.parse warnings
 """
 
+# The time port must bring exactly the providers for the compilation target.
+# POSIX's clock failure path reaches _posixcall and _pcc_warn. Linux and Windows
+# share _time_search, whereas Darwin uses its own mktime implementation.
+TIME_MODULES = {
+    "x86_64-unknown-linux-gnu": "_time_posix _time_linux _time_search _posixcall _pcc_warn",
+    "arm64-apple-darwin": "_time_posix _time_darwin _posixcall _pcc_warn",
+    "x86_64-pc-windows-msvc": "_time_windows _time_search",
+}
 
+
+def test_parse_provider_expansion_has_real_source_and_lift_owners():
+    """Check why the additional providers are part of the exact closed world."""
+    from pcc.frontends.python import pipeline_import_policy
+    from pcc.frontends.python.py_ast import FuncDef, Import
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    stdlib = ROOT / "pcc/stdlib"
+
+    def imports(name):
+        tree = ast.parse((stdlib / (name + ".py")).read_text(encoding="utf-8"))
+        return {
+            (node.module, alias.name, alias.asname)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.level == 0
+            for alias in node.names
+        }
+
+    assert ("threading", "RLock", None) in imports("functools")
+    assert ("threading", "get_ident", None) in imports("functools")
+    functools = (stdlib / "functools.py").read_text(encoding="utf-8")
+    # The whole module also reads __class__; the native-calls-only projection
+    # does not prove that the module can omit the real provider.
+    assert not pipeline_import_policy.uses_only_native_dispatch(functools, "threading")
+
+    assert ("time", "monotonic", "_time") in imports("threading")
+    assert ("pcc.stdlib", "_structseq", None) in imports("threading")
+    assert ("pcc.stdlib", "_structseq", None) in imports("time")
+    assert ("_time_posix", "*", None) in imports("time")
+    assert ("_time_windows", "_clock_facts", None) in imports("time")
+    assert ("_time_linux", "*", None) in imports("_time_posix")
+    assert ("_time_darwin", "*", None) in imports("_time_posix")
+    assert ("_posixcall", "fail", None) in imports("_time_posix")
+    assert ("_pcc_warn", "warn", None) in imports("_posixcall")
+    for module in ("_time_linux", "_time_windows"):
+        assert ("_time_search", "seconds", None) in imports(module)
+
+    # Even though _thread defines exit itself, the compiler gives a global
+    # read before that binding is set the site-builtin fallback. Check the
+    # actual lifted provider, not a textual occurrence in a docstring.
+    path = stdlib / "_thread.py"
+    thread = parse_and_lift(path.read_text(encoding="utf-8"), str(path), "_thread")
+    helper, = (
+        node for node in thread.body
+        if isinstance(node, FuncDef) and node.name == "__pcc_builtin_site"
+    )
+    assert any(
+        isinstance(node, Import) and ("_pcc_site", None) in node.names
+        for node in helper.body
+    )
+
+
+@pytest.mark.parametrize("target", tuple(TIME_MODULES), ids=("linux", "darwin", "windows"))
 @pytest.mark.parametrize("name", ("negative_n.py", "positive_n.py"))
 def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
-    name, tmp_path, monkeypatch,
+    name, target, tmp_path, monkeypatch,
 ):
     from pcc.frontends.python import pipeline
     from pcc.frontends.python import pipeline_dependency_closure as closure
@@ -187,23 +251,29 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
     monkeypatch.setattr(closure, "_without_attribute_error_handler_imports", record_filter)
     monkeypatch.setattr(closure, "_top_level_import_targets", record_top)
     monkeypatch.setattr(closure, "_package_import_targets", record_package)
-    sources, modules, recursive = pipeline._prepare_single_source_compile_closure(
-        str(entry), "pair1", emit_llvm_only=False, ir_scaffold_mode="on",
-        recursive_stdlib=False, python_library=False,
-    )
-    assert recursive is True
-    sources, modules = closure._prepare_multi_source_compile_closure(
-        sources, modules, recursive_stdlib=recursive, ir_scaffold_mode="on",
-    )
+    previous_platform = pipeline.select_provider_platform(target)
+    try:
+        sources, modules, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "pair1", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False,
+        )
+        assert recursive is True
+        sources, modules = closure._prepare_multi_source_compile_closure(
+            sources, modules, recursive_stdlib=recursive, ir_scaffold_mode="on",
+        )
+    finally:
+        pipeline.restore_provider_platform(previous_platform)
     actual = {name: Path(path).resolve() for path, name in zip(sources, modules)}
+    assert len(actual) == len(sources) == len(modules)
     assert actual == {
         "pair1": entry.resolve(),
         "urllib": (ROOT / "pcc/stdlib/urllib/__init__.py").resolve(),
         "re": (ROOT / "pcc/stdlib/re/__init__.py").resolve(),
         "collections.abc": (ROOT / "pcc/stdlib/collections.abc.py").resolve(),
         "pcc.driver.python_target": (ROOT / "pcc/driver/python_target.py").resolve(),
+        "pcc.stdlib._structseq": (ROOT / "pcc/stdlib/_structseq.py").resolve(),
         **{name: (ROOT / "pcc/stdlib" / (name.replace(".", "/") + ".py")).resolve()
-           for name in PARSE_MODULES.split()},
+           for name in (PARSE_MODULES + " " + TIME_MODULES[target]).split()},
     }
     assert (("top", ""), source) in observations
     for module_name in ("urllib", "urllib.parse"):

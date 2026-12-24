@@ -1,6 +1,7 @@
 """The selected reference cache changes reuse, never the verdict or observer."""
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,10 @@ def test_cache_selection_preserves_build_and_environment(tmp_path, monkeypatch, 
     assert command == ['/selected/go', 'build', '-o', str(directory / 'reference'), 'a.go'] + (
         ['observer_main.go'] if kind == 'run' else [])
     assert options['cwd'] == directory
-    assert options['timeout'] == 120 and options['capture_output'] is True
+    # Reference builds may initially compile the Go runtime. Assert the
+    # declared platform watchdog independently of the helper's own constant.
+    assert options['timeout'] == (480 if sys.platform == 'win32' else 180)
+    assert options['capture_output'] is True
     assert options.get('check', False) is (kind == 'run')
     expected = dict(before, GOTOOLCHAIN='local', GOPROXY='off', GOSUMDB='off', GOWORK='off',
                     GO111MODULE='off', CGO_ENABLED='0', GOCACHE=selected or str(tmp_path / 'cache'))
@@ -51,8 +55,9 @@ def test_cache_selection_preserves_build_and_environment(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize('kind', ['reject', 'run'])
 def test_reference_timeout_propagates(tmp_path, monkeypatch, kind):
-    error = subprocess.TimeoutExpired('go', 120)
+    error = subprocess.TimeoutExpired('go', 480 if sys.platform == 'win32' else 180)
     def run(*args, **kwargs):
+        assert kwargs['timeout'] == error.timeout
         raise error
     monkeypatch.setattr(helper.subprocess, 'run', run)
     with pytest.raises(subprocess.TimeoutExpired) as caught:
