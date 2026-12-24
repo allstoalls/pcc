@@ -2,7 +2,8 @@
 
 `pcc FILE`, `python -m pcc FILE` and `pcc1 FILE` share this table (all three
 reach cli_core in process). A file of a listed language fails here with an
-explicit boundary instead of being parsed as C (none is listed now). Go, Rust
+explicit boundary instead of being parsed as C. Scala is listed: Apache Spark
+needs it and no frontend exists. Go, Rust
 and Java have program routes (pcc/driver/cli_go_program.py,
 cli_rust_program.py, cli_java_program.py), which cli_core imports on use and
 native pcc1 contains. Each row is an
@@ -12,8 +13,10 @@ that removes the rows is "Command-line entry" in docs/multilanguage-roadmap.md.
 
 ROADMAP = "docs/multilanguage-roadmap.md, Command-line entry"
 
-# (suffix, language, what exists and what the program entry still needs)
-_PENDING = ()
+# (suffix, language, what the program entry still needs)
+_PENDING = (
+    (".scala", "Scala", "pcc has no Scala frontend; projects/spark-4.3.0 is its target"),
+)
 
 
 def pending_language_entry(path: str):

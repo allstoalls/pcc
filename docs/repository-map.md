@@ -156,6 +156,8 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
   suite in `tests/rust/`.
 - `projects/openjdk-jdk8u512-ga`, `projects/commons-numbers-1.2`,
   `projects/zxing-3.5.4`: Java source frontend suite in `tests/java/`.
+- `projects/spark-4.3.0`: the Java module `common/sketch` and five Scala roots of
+  Apache Spark, read by `tests/java/test_source_spark_project.py`.
 - `projects/go-enry-2.9.6`: `tests/go/test_go_enry_tokenizer_project.py`.
 - `projects/datasketches-cpp-5.2.0`, `projects/datasketches-go-0.3.0`,
   `projects/datasketches-java-9.1.0`, `projects/datasketches-python-5.2.0`,

@@ -58,6 +58,35 @@ Implement source classes, objects, strings and arrays, then the runtime contract
 
 Accept with source-level conformance inputs, relevant licensed tests and unmodified real applications with their own tests. Bytecode-reader tests or one method selected from a library do not qualify Java source compilation or that library. No source availability gap may silently select an external-bytecode fallback.
 
+### Scala and Apache Spark
+
+The user chose Apache Spark on 2026-12-24 as the Java target, with NumPy's
+rule: pcc alone builds it from source and passes its own tests. Spark 4.3.0
+has 860 production files in Java and 3,307 in Scala 2.13, so it needs a Scala
+frontend. This covers the Scala 2.13 that Spark and its dependencies use. It
+covers neither Scala 3 nor the whole of Scala 2.13.
+
+Scala shares the object model, class library, collector and exceptions of the
+Java frontend. Scala and Java files of one module refer to each other, so both
+frontends must resolve names in one project. Neither goes through class files.
+
+1. Compile the Java module `common/sketch` whole and run it against a reference
+   JDK. The [frontier test](../tests/java/test_source_spark_project.py) names the
+   first blocker of each file.
+2. Compile the other Java modules: `common/utils-java`, `common/variant`,
+   `common/kvstore`, `common/unsafe`, `common/network-common` and `launcher`.
+   They need exceptions, threads, NIO and memory access through `Unsafe`.
+3. Parse Scala 2.13: the five pinned roots first, then every Spark file.
+4. Check and lower Scala: classes, traits and their linearization, objects,
+   case classes, pattern matching, closures, by-name arguments, implicits,
+   higher-kinded types and type inference. Compile the Scala 2.13.18 standard
+   library from its own source.
+5. Compile Spark's dependencies from source, including Netty and Hadoop.
+6. Compile the Java code that Spark SQL generates inside the running program,
+   and give `ClosureCleaner` the closure information it reads from bytecode.
+7. Run a local Spark job, then Spark's own JUnit and ScalaTest suites, with
+   pcc0 and with pcc1.
+
 ### Rust
 
 Preserve Rust lexical rules, scopes, typing, moves, references, traits, macro_rules, monomorphization and a suitable typed intermediate form. Without borrow checking, an experimental gate cannot claim to be a safe primary Rust compiler; require independently rustc-checked input and disclose missing proof.

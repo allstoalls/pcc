@@ -3491,7 +3491,7 @@
       "status": "missing",
       "tests": [
         "tests/python/test_cli_language_entry.py::test_program_routes_are_recognized_by_suffix",
-        "tests/python/test_cli_language_entry.py::test_no_language_is_pending",
+        "tests/python/test_cli_language_entry.py::test_languages_with_a_frontend_are_not_pending",
         "tests/python/test_cli_language_entry.py::test_a_compiler_without_the_frontend_reports_it",
         "tests/python/test_cli_language_entry.py::test_pcc1_reports_its_missing_frontends",
         "tests/java/test_java_cli_program.py::test_owned_java_program_runs_with_print_stream_output",

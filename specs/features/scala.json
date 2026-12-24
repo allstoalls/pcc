@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "language": "scala",
+  "specification": {
+    "title": "Scala Language Specification",
+    "version": "2.13",
+    "url": "https://www.scala-lang.org/files/archive/spec/2.13/"
+  },
+  "inventory": {
+    "chapters_complete": false,
+    "features_complete": false,
+    "notes": "No Scala frontend exists. This ledger records only the command-line boundary. Apache Spark 4.3.0 (projects/spark-4.3.0) with Scala 2.13.18 is the acceptance project."
+  },
+  "chapters": [
+    {
+      "id": "SLS-9",
+      "title": "Top-Level Definitions",
+      "url": "https://www.scala-lang.org/files/archive/spec/2.13/09-top-level-definitions.html"
+    }
+  ],
+  "features": [
+    {
+      "id": "scala.cli.program-entry",
+      "title": "Scala program entry through pcc, python -m pcc and pcc1",
+      "chapter_ids": [
+        "SLS-9"
+      ],
+      "scope": "The CLI reports a .scala file as a language without a frontend instead of parsing it as C. No Scala source is parsed, checked or compiled.",
+      "status": "explicitly_unimplemented",
+      "tests": [
+        "tests/python/test_cli_language_entry.py::test_scala_is_named_as_a_missing_frontend",
+        "tests/java/test_source_spark_project.py::test_the_cli_reports_that_scala_has_no_frontend"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    }
+  ],
+  "diagnostics": {
+    "inventory_complete": false,
+    "notes": "There is no frontend, so there are no diagnostic codes.",
+    "codes": [],
+    "message_only": [
+      {
+        "message": "pcc has no Scala frontend; projects/spark-4.3.0 is its target",
+        "feature_id": "scala.cli.program-entry",
+        "source": {
+          "path": "pcc/driver/cli_language_entry.py",
+          "sha256": "c72790898091d35bb9da9575381f53bfccad5cbfe87ab7e5c36e8dd87ff91821"
+        },
+        "reason": "The CLI boundary for a language without a frontend."
+      }
+    ]
+  },
+  "evidence": []
+}
