@@ -1090,7 +1090,7 @@ def unsigned(value: u64) -> u64:
 
 
 def test_original_integer_constructors_pipeline_ir_only(tmp_path, monkeypatch):
-    from test_ordinary_int_object_boundaries import CONSTRUCTORS
+    from tests.python.test_ordinary_int_object_boundaries import CONSTRUCTORS
     from pcc.frontends.python.pipeline import compile_python
     from tests.owned_ir_validation import verify_ir_text
 

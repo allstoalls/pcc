@@ -18,7 +18,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import textwrap
-from py_class_sources import PY_CLASS_MODULES
+from tests.python.py_class_sources import PY_CLASS_MODULES
 
 
 PROGRAM = textwrap.dedent(
