@@ -360,6 +360,56 @@ def test_summary_coordinator_batches_and_checks_each_owned_result(tmp_path, corr
         assert batches == [list(range(17))]
 
 
+@pytest.mark.parametrize("prefix", (["python", "-m", "pcc"], ["pcc1"]), ids=("host", "native"))
+@pytest.mark.parametrize("kept", ([], [1, 2, 5], [0, 1, 2, 3, 4, 5, 6, 7], list(range(17))))
+def test_summary_workers_get_only_the_modules_without_a_kept_summary(tmp_path, monkeypatch, prefix, kept):
+    """The native plan sizes its batches by the trees of the modules it is given."""
+    monkeypatch.delenv("PCC_WORKER_TREE_MAX_RSS_BYTES", raising=False)
+    names = ["module_" + str(index) for index in range(17)]
+    trees = tmp_path / "ast"
+    trees.mkdir()
+    for index in range(len(names)):
+        (trees / f"module_{index}.json").write_text("x" * (100 + index))
+    exports = tmp_path / "exports"
+    exports.write_text("exports")
+    stored = []
+
+    class Kept:
+        def restore_summary(self, index, digest, path):
+            if index in kept:
+                Path(path).write_text(names[index])
+            return index in kept
+
+        def store_summary(self, index, digest, path):
+            stored.append(index)
+
+    manifests = {}
+
+    def write_manifest(path, result, output, *_args, **_kwargs):
+        manifests[path] = result, output, _args[4]
+
+    def run_commands(commands, *, max_parallel):
+        for command in commands:
+            result, output, assigned = manifests[command.split()[-1]]
+            lines = []
+            for index in assigned:
+                path = Path(output) / f"summary_{index}.wire"
+                path.write_text(names[index])
+                lines.append(f"SUMMARY\t{index}\t{names[index]}\t{path}\n")
+            Path(result).write_text("".join(lines))
+
+    paths, _width = parallel._build_vthread_effect_summaries(
+        str(tmp_path), ["unused"] * len(names), names, prefix,
+        entry_module=names[0], sibling_inits=[], ir_scaffold_mode="on", verbose=False, max_parallel=1,
+        ast_dir=str(trees), exports_path=str(exports), write_manifest=write_manifest,
+        shell_quote_arg=lambda value: value, worker_arg="worker", worker_env_prefix=lambda: "",
+        join_strings=lambda values, separator: separator.join(values),
+        run_worker_commands=run_commands, pipeline_error=RuntimeError, kept_exports=Kept(),
+    )
+    assert [Path(path).read_text() for path in paths] == names
+    assert stored == [index for index in range(len(names)) if index not in kept]
+
+
 def test_parallel_cache_hit_skips_frontend_worker_execution():
     expected = ([("entry", "ir")], False, False, 2, [])
     called = []
