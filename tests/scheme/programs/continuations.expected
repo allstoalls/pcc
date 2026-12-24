@@ -1,0 +1,12 @@
+42
+got 0
+got 1
+got 2
+done 3
+123
+(connect talk1 disconnect connect talk2 disconnect)
+(4 3 5)
+100000
+(1 two 3)
+(1 2)
+--- status 0

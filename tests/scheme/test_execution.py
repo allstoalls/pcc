@@ -1,9 +1,9 @@
 """Scheme programs compiled to machine code.
 
-`language.out` is what Racket prints for the same file. `continuations.out`
+`language.expected` is what Racket prints for the same file. `continuations.expected`
 differs from Racket's `load` in the first lines on purpose: a file is one
 R6RS program here, so a continuation includes the forms after its own. The
-messages in `library.out` are those of Chez Scheme's sources.
+messages in `library.expected` are those of Chez Scheme's sources.
 """
 from pathlib import Path
 
@@ -26,7 +26,7 @@ def run(source, directory):
 @pytest.mark.parametrize("name", sorted(path.stem for path in PROGRAMS.glob("*.ss")))
 def test_a_program_prints_what_scheme_prints(tmp_path, name):
     outcome = run((PROGRAMS / (name + ".ss")).read_text(), tmp_path)
-    expected = (PROGRAMS / (name + ".out")).read_text()
+    expected = (PROGRAMS / (name + ".expected")).read_text()
     assert outcome.output.rstrip("\n") + f"\n--- status {outcome.status}\n" + outcome.errors == expected
 
 

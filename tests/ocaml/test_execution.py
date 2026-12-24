@@ -1,6 +1,6 @@
 """OCaml programs compiled to machine code.
 
-Each `.out` file holds what the program printed when OCaml's own compiler
+Each `.expected` file holds what the program printed when OCaml's own compiler
 built it: standard output, the exit status and standard error.
 """
 from pathlib import Path
@@ -20,7 +20,7 @@ native = pytest.mark.skipif(UNAVAILABLE is not None, reason=str(UNAVAILABLE))
 @pytest.mark.parametrize("name", sorted(path.stem for path in PROGRAMS.glob("*.ml")))
 def test_a_program_prints_what_ocaml_prints(tmp_path, name):
     source = (PROGRAMS / (name + ".ml")).read_text()
-    expected = (PROGRAMS / (name + ".out")).read_text()
+    expected = (PROGRAMS / (name + ".expected")).read_text()
     outcome = execute(compile_program(elaborate(source, name + ".ml"), HOST), tmp_path)
     assert outcome.output + f"--- status {outcome.status}\n" + outcome.errors == expected
     if outcome.status == 0:
