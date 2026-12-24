@@ -2,6 +2,7 @@
 # exec() runs. The compiled program itself has no events.
 import sys
 import threading
+import warnings
 
 SOURCE = '''
 class Manager:
@@ -169,14 +170,16 @@ def jump(first, target, event="line"):
     names = {}
     exec(compile(JUMPS, "<jumps>", "exec"), names)
     log = []
-    sys.settrace(tracer)
-    try:
-        names["jumps"](log)
-    except Exception as error:
-        log.append(type(error).__name__ + ": " + str(error))
-    finally:
-        sys.settrace(None)
-    print(first, target, *log)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sys.settrace(tracer)
+        try:
+            names["jumps"](log)
+        except Exception as error:
+            log.append(type(error).__name__ + ": " + str(error))
+        finally:
+            sys.settrace(None)
+    print(first, target, *log, *(warning.message for warning in caught))
 
 
 jump(4, 10)
