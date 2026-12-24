@@ -37,6 +37,9 @@ that bring them back.
 | `_queue` | port | `SimpleQueue` and `Empty`, for `queue` |
 | `csv`, `_csv` | port | CPython 3.15 `Lib/csv.py` over a Python `_csv`; see `csv.README.md` |
 | `zlib`, `_bz2`, `_lzma`, `_zstd` | port | CPython's C modules in Python over libz, libbz2, liblzma and libzstd, opened when the module is imported. `zlib` imports without its library; the others raise `ImportError`, as CPython built without them. |
+| `socket`, `selectors`, `ssl` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
+| `_socket`, `select` | port | CPython's C modules in Python over the system's calls, with the names and values of macOS, Linux or Windows. A program that looks up host names outside ASCII has to name the `idna` codec |
+| `_ssl` | port | CPython's `_ssl.c` in Python over the system's OpenSSL 3 (on macOS that of Homebrew or MacPorts), opened when the module is imported. Without the library, and always on Windows, `import ssl` raises `ImportError`, as CPython built without it does |
 | `gzip`, `bz2`, `lzma`, `compression` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md` |
 | `tarfile`, `zipfile`, `zipapp`, `shutil` | port | CPython 3.15's files, unchanged; see `unchanged_modules.README.md`. `zipfile.PyZipFile.writepy` writes no bytecode here and raises. |
 | `logging`, `logging.handlers` | port | CPython 3.15's files, unchanged; no `logging.config`; see `logging.README.md` |

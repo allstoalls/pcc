@@ -17,15 +17,9 @@ because that is what a program sees.
   interface; it is an extension of pcc.
 - pcc has no global interpreter lock. What other threads schedule goes through
   a list with a lock, and the running loop of each thread is kept per thread.
-- TLS needs a provider library (see `ssl.py`), which works on the connected
-  socket itself. `sslproto.TLSTransport` does what `SSLProtocol` and its
-  transport do together, for clients and servers. `sslproto.SSLProtocol` raises
-  `NotImplementedError`: there is no TLS over other transports. Clients verify
-  the server and its name; a context without these checks is refused. A server
-  has one certificate, answers clients that offer protocols (ALPN) with
-  `http/1.1` or refuses them, and reports a missing provider or an unusable
-  certificate when it starts. `get_extra_info()` knows `sslcontext`, but no
-  `peercert`, `cipher`, `compression` or `ssl_object`.
+- `ssl` and `sslproto` are imported by the first use of TLS, because `import
+  ssl` takes as long as the rest of the package. `sslproto` itself is
+  CPython's but for its logger.
 - The loop learns of a child's end from the kernel (`EVFILT_PROC` or a pidfd)
   or, without either, looks every few milliseconds. `preexec_fn` needs a process
   with one thread, as `os.fork()` does, so it fails once the default executor

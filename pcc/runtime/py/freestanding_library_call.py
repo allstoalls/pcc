@@ -10,7 +10,8 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     call_c_abi, define_global_ptr_null, frame_address, function_addr, global_load_ptr,
-    global_store_ptr, int_to_ptr, load_f64, load_i64, null, ptr_is_null, stack_alloc, store_i64,
+    global_store_ptr, int_to_ptr, load_f64, load_i32, load_i64, load_ptr, null, ptr_is_null, stack_alloc,
+    store_i64,
 )
 
 __pcc_freestanding__ = True
@@ -32,6 +33,23 @@ def pcc_library_call(function: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i
     entered: i64 = thread_blocking_enter(frame_address())
     call_c_abi(int_to_ptr(function), "i64", ("i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"),
                (a, b, c, d, e, f, g, h), result)
+    thread_blocking_leave(entered)
+    return load_i64(result, 0)
+
+
+@c_abi_export("pcc_library_call_errno")
+def pcc_library_call_errno(function: i64, errno_function: i64, errno: c_ptr, a: i64, b: i64, c: i64,
+                           d: i64, e: i64, f: i64) -> i64:
+    """Like pcc_library_call, and store the errno that the function left as a
+    64-bit word. ``errno_function`` returns the address of the thread's errno.
+    It is read here because waiting for a collector afterwards may change it."""
+    result = stack_alloc(8)
+    store_i64(result, 0, 0)
+    location = stack_alloc(8)
+    entered: i64 = thread_blocking_enter(frame_address())
+    call_c_abi(int_to_ptr(function), "i64", ("i64", "i64", "i64", "i64", "i64", "i64"), (a, b, c, d, e, f), result)
+    call_c_abi(int_to_ptr(errno_function), "ptr", (), (), location)
+    store_i64(errno, 0, load_i32(load_ptr(location, 0), 0))
     thread_blocking_leave(entered)
     return load_i64(result, 0)
 

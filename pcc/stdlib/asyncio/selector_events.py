@@ -108,27 +108,22 @@ class BaseSelectorEventLoop(base_events.BaseEventLoop):
             self, rawsock, protocol, sslcontext, waiter=None,
             *, server_side=False, server_hostname=None,
             extra=None, server=None,
-            ssl_handshake_timeout=None,
-            ssl_shutdown_timeout=None,
-            call_connection_made=True,
+            ssl_handshake_timeout=constants.SSL_HANDSHAKE_TIMEOUT,
+            ssl_shutdown_timeout=constants.SSL_SHUTDOWN_TIMEOUT,
             context=None,
     ):
         self._ensure_fd_no_transport(rawsock)
-        # sslproto subclasses a transport of this module.
-        from . import sslproto
-        return sslproto.TLSTransport(
-            self, rawsock, protocol, sslcontext, waiter,
+        # Not before a program needs it: it loads the OpenSSL library.
+        from .sslproto import SSLProtocol
+        ssl_protocol = SSLProtocol(
+            self, protocol, sslcontext, waiter,
             server_side, server_hostname,
-            extra=extra, server=server,
             ssl_handshake_timeout=ssl_handshake_timeout,
             ssl_shutdown_timeout=ssl_shutdown_timeout,
-            call_connection_made=call_connection_made,
-            context=context)
-
-    def _check_server_ssl(self, sslcontext):
-        # What a server's context lacks is reported when the server starts,
-        # not for each of its connections.
-        sslcontext._server_context()
+        )
+        _SelectorSocketTransport(self, rawsock, ssl_protocol,
+                                 extra=extra, server=server, context=context)
+        return ssl_protocol._app_transport
 
     def _make_datagram_transport(self, sock, protocol,
                                  address=None, waiter=None, extra=None):
@@ -1269,19 +1264,6 @@ class _SelectorSocketTransport(_SelectorTransport):
 
     def _reset_empty_waiter(self):
         self._empty_waiter = None
-
-    def _release(self):
-        """Give up the socket, whose reader and writer are not registered."""
-        sock = self._sock
-        self._closing = True
-        self._conn_lost += 1
-        self._loop._transports.pop(self._sock_fd, None)
-        if self._server is not None:
-            self._server._detach(self)
-            self._server = None
-        self._sock = None
-        self._protocol = None
-        return sock
 
     def close(self):
         self._read_ready_cb = None

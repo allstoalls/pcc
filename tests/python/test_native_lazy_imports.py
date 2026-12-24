@@ -88,6 +88,38 @@ value = 42
 }
 
 
+_PACKAGE = {
+    "prog.py": r'''
+import outer.inner as inner
+import outer
+print("start")
+print(inner.shared, inner.value, inner.sibling.name)
+print(outer.inner.above, inner.read())
+from outer.inner import value, nested
+print(value, nested.name)
+try: inner.missing
+except AttributeError as e: print(e)
+''',
+    "outer/__init__.py": "",
+    "outer/up.py": "print('up runs')\nabove = 'above'\n",
+    "outer/shared.py": "shared = 'from outer.shared'\n",
+    # A module of the outer package with the same name as one of the inner.
+    "outer/own.py": "value = 'wrong package'\n",
+    "outer/inner/__init__.py": r'''
+lazy from .own import value
+lazy from ..shared import shared
+lazy from ..up import above
+lazy from . import sibling
+lazy from .deep import nested
+def read(): return value, sibling.name
+''',
+    "outer/inner/own.py": "print('own runs')\nvalue = 'from outer.inner.own'\n",
+    "outer/inner/sibling.py": "name = __name__\n",
+    "outer/inner/deep/__init__.py": "",
+    "outer/inner/deep/nested.py": "name = __name__\n",
+}
+
+
 def _same_as_cpython(folder, pcc_runtime_archive, compile_program):
     expected = subprocess.run(
         [sys.executable, "prog.py"], cwd=folder, capture_output=True, text=True, timeout=60)
@@ -106,6 +138,13 @@ def test_lazy_names_bind_on_first_use(name, tmp_path, pcc_runtime_archive, pytho
 
 def test_a_module_runs_at_the_first_use_of_its_name(tmp_path, pcc_runtime_archive, python_program_compiler):
     for file, source in _PROGRAM.items():
+        (tmp_path / file).write_text(source, encoding="utf-8")
+    _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler)
+
+
+def test_a_package_answers_its_relative_lazy_names(tmp_path, pcc_runtime_archive, python_program_compiler):
+    for file, source in _PACKAGE.items():
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).write_text(source, encoding="utf-8")
     _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler)
 
