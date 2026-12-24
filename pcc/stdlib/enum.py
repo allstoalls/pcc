@@ -571,6 +571,20 @@ class EnumType(type):
     def __members__(cls):
         return cls._member_map_.keys().mapping
 
+    def _convert_(cls, name, module, filter, source=None, *, boundary=None, as_global=False):
+        """
+        Create a new Enum subclass that replaces a collection of global constants
+        """
+        module_globals = _caller_module(module).__dict__
+        converted = _old_convert_(cls, name, module, filter, source, boundary=boundary)
+        type.__setattr__(converted, "__doc__", "An enumeration.")
+        if as_global:
+            global_enum(converted)
+        else:
+            module_globals.update(converted.__members__)
+        module_globals[name] = converted
+        return converted
+
     def __repr__(cls):
         kind = "flag" if _is_flag(cls) else "enum"
         return "<" + kind + " " + repr(cls.__name__) + ">"
@@ -1172,6 +1186,73 @@ class verify:
             elif check is NAMED_FLAGS:
                 _check_named_flags(enumeration)
         return enumeration
+
+
+def _simple_enum(etype=Enum, *, boundary=None, use_args=None):
+    """
+    Class decorator that converts a normal class into an :class:`Enum`.  No
+    safety checks are done, and some advanced behavior (such as
+    :func:`__init_subclass__`) is not available.  Enum creation can be faster
+    using :func:`_simple_enum`.
+
+        >>> from enum import Enum, _simple_enum
+        >>> @_simple_enum(Enum)
+        ... class Color:
+        ...     RED = auto()
+        ...     GREEN = auto()
+        ...     BLUE = auto()
+        >>> Color
+        <enum 'Color'>
+    """
+    # The decorator of a class statement does not come here: the statement is
+    # compiled as one over the enum class (enum_class_bodies).
+    def convert_class(cls):
+        record = _Members(etype, boundary)
+        namespace = {"_pcc_members_": record}
+        private = "_" + cls.__name__ + "__"
+        for name, value in cls.__dict__.items():
+            if name in ("__dict__", "__weakref__"):
+                continue
+            if not (_is_dunder(name) or name.startswith(private) or _is_reserved(name)
+                    or _is_descriptor(value)):
+                value = record.bind(name, value)
+            namespace[name] = value
+        if namespace.get("__doc__") is None:
+            namespace["__doc__"] = "An enumeration."
+        return type.__new__(type(etype), cls.__name__, (etype,), namespace)
+
+    return convert_class
+
+
+def _old_convert_(etype, name, module, filter, source=None, *, boundary=None):
+    """
+    Create a new Enum subclass that replaces a collection of global constants
+    """
+    source = source.__dict__ if source else _caller_module(module).__dict__
+    members = [(key, value) for key, value in source.items() if filter(key)]
+    try:
+        # sort by value
+        members.sort(key=lambda t: (t[1], t[0]))
+    except TypeError:
+        # unless some values aren't comparable, in which case sort by name
+        members.sort(key=lambda t: t[0])
+    return etype(name, members, module=module, boundary=boundary or KEEP)
+
+
+def _make_class_unpicklable(obj):
+    """
+    Make the given obj un-picklable.
+
+    obj should be either a dictionary, or an Enum
+    """
+    def _break_on_call_reduce(self, proto):
+        raise TypeError('%r cannot be pickled' % self)
+    if isinstance(obj, dict):
+        obj['__reduce_ex__'] = _break_on_call_reduce
+        obj['__module__'] = '<unknown>'
+    else:
+        setattr(obj, '__reduce_ex__', _break_on_call_reduce)
+        setattr(obj, '__module__', '<unknown>')
 
 
 def pickle_by_global_name(self, protocol):
