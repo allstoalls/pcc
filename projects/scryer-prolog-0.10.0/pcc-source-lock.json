@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "scryer-prolog-0.10.0",
+  "languages": [
+    "Prolog",
+    "Rust"
+  ],
+  "repository": "https://github.com/mthom/scryer-prolog",
+  "tag": "v0.10.0",
+  "revision": "e7ac3ae0f75724ec038417a775bd6fc26fb011fa",
+  "license": "BSD-3-Clause",
+  "git_tree": "70309e24e3e669b532cfaaadd2de1579855d0488",
+  "prebuilt": [],
+  "archives": [],
+  "omitted": [
+    ".gitattributes"
+  ],
+  "files": 393,
+  "total_bytes": 8916346,
+  "digest": "016b7c184244ba66b966026abf46daf1ad9cd189e6e01967d6dd8660514ba140"
+}

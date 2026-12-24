@@ -3,3 +3,9 @@
 datasketches-*/** -text -whitespace
 # Same for the pinned protobuf 5.29.6 sdist, the upb extension's sources.
 protobuf-*/** -text -whitespace
+# Same for the whole releases of scripts/pinned_releases.py.
+spark-*/** -text -whitespace
+ChezScheme-*/** -text -whitespace
+ocaml-*/** -text -whitespace
+scryer-prolog-*/** -text -whitespace
+ghc-*/** -text -whitespace

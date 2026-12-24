@@ -1,4 +1,4 @@
-# Apache Spark 4.3.0: locked Java and Scala source frontier
+# Apache Spark 4.3.0: Java and Scala target
 
 **Target:** build Spark from its own source with pcc alone, run it natively and
 pass its own tests. As with NumPy, no JVM, `javac`, `scalac`, Maven or prebuilt
@@ -22,7 +22,7 @@ Spark is therefore first of all a Scala program. Passing it needs a Scala 2.13
 frontend and the Scala standard library compiled from source. It does not cover
 Scala 3 or the Scala 2.13 features that Spark and its dependencies never use.
 
-Spark also depends on these parts of the JVM, which the pinned roots show:
+Spark also depends on these parts of the JVM, which these files show:
 
 - `CodeGenerator.scala` writes Java source while a query runs, compiles it with
   Janino or the JDK compiler and loads the classes. Native Spark needs pcc's
@@ -31,22 +31,17 @@ Spark also depends on these parts of the JVM, which the pinned roots show:
   the same information from the compiler.
 - `Platform.java` uses `sun.misc.Unsafe`.
 
-## Selection
+## Contents
 
-`pcc-source-lock.json` pins 24 complete original files (592,753 bytes) with
-their Git blob IDs, SHA-256, sizes and immutable URLs. Every blob ID was
-compared with the release commit's tree.
+This is the whole release, 27,193 files. `pcc-source-lock.json` holds their
+digest, and [the pinning script](../../scripts/pinned_releases.py) checks it.
+`.gitattributes`, `AGENTS.md` and `CLAUDE.md` are left out because they would act
+on this repository.
 
-- `common/sketch`, the whole module: 11 production Java files, one Java and
-  three Scala test files, and its `pom.xml`. The production code imports only
-  `java.*` and `sun.misc.Unsafe`.
-- Five Scala roots: `Partition.scala` (a small trait), `SparkContext.scala`,
-  `SparkSubmit.scala` (the program entry), `ClosureCleaner.scala` and
-  `CodeGenerator.scala`.
-- Root `LICENSE`, `NOTICE` and `pom.xml`.
-
-The other modules, the Maven dependencies, JUnit and ScalaTest are not pinned.
-No build, upstream test or Spark program has run with pcc.
+Work starts in `common/sketch`. The production code of that module is 11 Java
+files that import only `java.*` and `sun.misc.Unsafe`. The Maven dependencies,
+JUnit and ScalaTest are not pinned. No build, upstream test or Spark program has
+run with pcc.
 
 ## Current frontier
 

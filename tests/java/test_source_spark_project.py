@@ -1,23 +1,20 @@
 """Apache Spark 4.3.0 source frontier: pinned originals and each unit's first blocker.
 
-projects/spark-4.3.0/PCC-README.md records the pin and selection. The files are
-unchanged upstream sources. A recorded blocker is updated when the frontend
+projects/spark-4.3.0 is the whole release (scripts/pinned_releases.py). A recorded blocker is updated when the frontend
 advances past it; a change elsewhere must not silently move it. Nothing here
 builds Spark or runs an upstream test.
 """
+import functools
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
 import pytest
 
-from scripts.ci_source_frontier_support import load_source_lock
+from scripts.pinned_releases import blob_id, digest, indexed_blobs, load_lock
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "projects/spark-4.3.0"
-LOCK_SHA256 = "4f94551c863649daa17efe9c0fb017d5bc0ba1a42008817dc6aa52b42f9e500a"
-REVISION = "98bc0212c94705434471627068f41e374ccab143"
 SKETCH = "common/sketch/src/main/java/org/apache/spark/util/sketch/"
 
 # The object domain's parser on each production unit of common/sketch.
@@ -36,41 +33,30 @@ FRONTIER = {
 }
 
 
-def load_inputs(directory=PROJECT):
-    lock, files = load_source_lock(directory, LOCK_SHA256)
-    if (lock["project"], lock["version"], lock["revision"], lock["release_tag"]) != (
-            "spark", "4.3.0", REVISION, "v4.3.0"):
-        raise ValueError("Spark source identity differs")
-    return lock, files
+def read(path):
+    """One pinned file, checked against the index that the release digest covers."""
+    value = (PROJECT / path).read_bytes()
+    assert blob_id(value) == pinned()[path], path + " differs from the pinned release"
+    return value.decode("utf-8")
 
 
-def production_sources():
-    lock, files = load_inputs()
-    return {name: files[name].decode("utf-8") for name in lock["production_units"]}
+@functools.lru_cache(maxsize=None)
+def pinned():
+    blobs = indexed_blobs(PROJECT.name)
+    assert digest(blobs) == load_lock(PROJECT.name)["digest"]
+    return blobs
 
 
-def test_lock_pins_the_whole_sketch_module_and_the_scala_roots():
-    lock, files = load_inputs()
-    assert len(files) == 24 and lock["license"] == "Apache-2.0"
-    assert set(lock["production_units"]) == {SKETCH + name + ".java" for name in FRONTIER}
-    assert len(lock["upstream_test_units"]) == 4 and len(lock["scala_roots"]) == 5
+def test_the_frontier_covers_the_whole_sketch_module():
+    assert {path for path in pinned() if path.startswith("common/sketch/src/main/")} == {
+        SKETCH + name + ".java" for name in FRONTIER}
     # The release builds with these language versions.
-    pom = files["pom.xml"].decode("utf-8")
-    assert "<java.version>17</java.version>" in pom and lock["java_source_level"] == "17"
-    assert "<scala.version>2.13.18</scala.version>" in pom and lock["scala_version"] == "2.13.18"
+    pom = read("pom.xml")
+    assert "<java.version>17</java.version>" in pom and "<scala.version>2.13.18</scala.version>" in pom
     # The module's production code needs no third-party source.
-    imports = {line.split()[1] for text in production_sources().values()
-               for line in text.splitlines() if line.startswith("import ")}
+    imports = {line.split()[1] for name in FRONTIER
+               for line in read(SKETCH + name + ".java").splitlines() if line.startswith("import ")}
     assert imports and all(name.startswith(("java.", "sun.misc.Unsafe")) for name in imports)
-
-
-def test_changed_original_bytes_are_rejected(tmp_path):
-    copy = tmp_path / "project"
-    shutil.copytree(PROJECT, copy)
-    target = copy / (SKETCH + "BitArray.java")
-    target.write_bytes(target.read_bytes().replace(b"BitArray", b"BitArraz", 1))
-    with pytest.raises(ValueError, match="checksum"):
-        load_inputs(copy)
 
 
 @pytest.mark.parametrize("name", sorted(FRONTIER))
@@ -78,7 +64,7 @@ def test_each_sketch_unit_stops_at_its_recorded_first_blocker(name):
     from pcc.frontends.java import UnsupportedJava
     from pcc.frontends.java.source_object_project import parse_object_units
     path = SKETCH + name + ".java"
-    unit = [(path, production_sources()[path])]
+    unit = [(path, read(path))]
     if FRONTIER[name] is None:
         assert len(parse_object_units(unit)) == 1
         return

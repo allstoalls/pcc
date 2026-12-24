@@ -6,7 +6,7 @@ The project remains PCC; unrelated repositories are outside this work.
 
 ## Outcome and priority
 
-1. The C++, Rust, Java and Go frontends and their required shared infrastructure are the current highest implementation priority. C++17 remains general; NumPy is one consumer, not its specification.
+1. Python comes first, and the source languages are a [closed list](project-intent.md#the-source-languages-are-a-closed-list) (maintainer, 2026-12-24). Among the other languages, the C++, Rust, Java and Go frontends and their required shared infrastructure are the current highest implementation priority. C++17 remains general; NumPy is one consumer, not its specification.
 2. Second priority: build and import unmodified NumPy 2.4.4 with the owned PCC toolchain. Close the pure-C extension chain first on Linux; macOS arm64 remains required. User-reported Mac results are external evidence; separately authorized cloud macOS CI is a distinct source-labeled lane. Do not access or run on the user's Mac.
 3. Develop Go, Java and Rust frontends in parallel toward the same conformance and real-project standard as C. Initial subsets are milestones, not completion.
 4. Common infrastructure and correctness work must support these outcomes. Do not replace language implementation with unrelated cleanup or benchmark tuning.
@@ -76,7 +76,7 @@ frontends must resolve names in one project. Neither goes through class files.
 2. Compile the other Java modules: `common/utils-java`, `common/variant`,
    `common/kvstore`, `common/unsafe`, `common/network-common` and `launcher`.
    They need exceptions, threads, NIO and memory access through `Unsafe`.
-3. Parse Scala 2.13: the five pinned roots first, then every Spark file.
+3. Parse Scala 2.13: `Partition.scala` first, then every Spark file.
 4. Check and lower Scala: classes, traits and their linearization, objects,
    case classes, pattern matching, closures, by-name arguments, implicits,
    higher-kinded types and type inference. Compile the Scala 2.13.18 standard
@@ -86,6 +86,21 @@ frontends must resolve names in one project. Neither goes through class files.
    and give `ClosureCleaner` the closure information it reads from bytecode.
 7. Run a local Spark job, then Spark's own JUnit and ScalaTest suites, with
    pcc0 and with pcc1.
+
+### Languages without a frontend
+
+Scala is described above. TypeScript, Scheme, OCaml, Prolog and Haskell have
+source pinned under `projects/` or in pcc-node and no parser yet. Each starts
+only after its predecessors in the [work order](status.md#work-order) allow it.
+These are the abilities that the languages add to pcc:
+
+| Language | New ability | First step |
+| --- | --- | --- |
+| Scheme | Proper tail calls, multiple values, first-class continuations, hygienic macros and code generation at run time | Read and expand the small libraries of `projects/ChezScheme-10.4.1/nanopass`. |
+| OCaml | Type inference with modules and functors, algebraic data types, effect handlers | Parse every file of `projects/ocaml-5.5.2/stdlib`. |
+| Prolog | Unification, backtracking, cut, attributed variables | Compile the Rust engine of Scryer Prolog with the Rust frontend, then read `projects/scryer-prolog-0.10.0/src/lib`. |
+| Haskell | Lazy evaluation, type classes, higher-rank types and GHC's extensions | Parse every file of `projects/ghc-9.14.2/libraries/ghc-internal/src`. |
+| TypeScript | Structural types, closures over mutable variables, `async` and generators with JavaScript values | Parse the TypeScript runtime sources of pcc-node. |
 
 ### Rust
 

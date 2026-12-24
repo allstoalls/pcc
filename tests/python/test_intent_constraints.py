@@ -979,6 +979,24 @@ class TestObligation6GCEquality:
             assert not diverged, f"GC backends diverge from backend-0: {diverged}"
 
 
+@pytest.mark.intent
+def test_the_source_languages_are_the_closed_list_of_the_project_intent():
+    """Maintainer, 2026-12-24: no language is added. A new row needs a new decision."""
+    from pcc.driver.cli_language_entry import _PENDING
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "docs/project-intent.md").read_text(encoding="utf-8")
+    section = text.split("## The source languages are a closed list", 1)[1]
+    rows = [[cell.strip() for cell in line.strip("|").split("|")]
+            for line in section.splitlines() if line.startswith("| ")][2:]
+    assert [row[0] for row in rows] == ["Python", "C", "C++", "Rust", "Go", "Java", "Scala", "TypeScript",
+                                        "Scheme", "OCaml", "Prolog", "Haskell"]
+    directories = {"Python": "python", "C": "c", "C++": "cpp", "Rust": "rust", "Go": "go", "Java": "java"}
+    frontends = {path.name for path in (root / "pcc/frontends").iterdir() if (path / "__init__.py").is_file()}
+    assert frontends == set(directories.values())
+    assert {row[0] for row in rows if row[2] == "yes"} == set(directories)
+    assert {row[0] for row in rows if row[2] == "no"} == {language for _, language, _ in _PENDING}
+
+
 # =========================================================================== #
 # INTENT GAPS — constraints the implementation does NOT yet satisfy (red).
 # Each flips to XPASS when the obligation is met. Mislabeling guard: every

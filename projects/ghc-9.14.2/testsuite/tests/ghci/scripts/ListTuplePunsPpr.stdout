@@ -1,0 +1,94 @@
+type Unit :: *
+data Unit = ()
+  	-- Defined in ‘GHC.Internal.Tuple’
+instance Eq Unit -- Defined in ‘GHC.Internal.Classes’
+instance Monoid Unit -- Defined in ‘GHC.Internal.Base’
+instance Ord Unit -- Defined in ‘GHC.Internal.Classes’
+instance Semigroup Unit -- Defined in ‘GHC.Internal.Base’
+instance Enum Unit -- Defined in ‘GHC.Internal.Enum’
+instance Show Unit -- Defined in ‘GHC.Internal.Show’
+instance Read Unit -- Defined in ‘GHC.Internal.Read’
+instance Bounded Unit -- Defined in ‘GHC.Internal.Enum’
+type Unit# :: GHC.Internal.Types.ZeroBitType
+data Unit# = (##)
+  	-- Defined in ‘GHC.Internal.Types’
+type Solo :: * -> *
+data Solo a = MkSolo a
+  	-- Defined in ‘GHC.Internal.Tuple’
+instance Applicative Solo -- Defined in ‘GHC.Internal.Base’
+instance Eq a => Eq (Solo a) -- Defined in ‘GHC.Internal.Classes’
+instance Functor Solo -- Defined in ‘GHC.Internal.Base’
+instance Monad Solo -- Defined in ‘GHC.Internal.Base’
+instance Monoid a => Monoid (Solo a)
+  -- Defined in ‘GHC.Internal.Base’
+instance Ord a => Ord (Solo a) -- Defined in ‘GHC.Internal.Classes’
+instance Semigroup a => Semigroup (Solo a)
+  -- Defined in ‘GHC.Internal.Base’
+instance Enum a => Enum (Solo a) -- Defined in ‘GHC.Internal.Enum’
+instance Show a => Show (Solo a) -- Defined in ‘GHC.Internal.Show’
+instance Read a => Read (Solo a) -- Defined in ‘GHC.Internal.Read’
+instance Foldable Solo -- Defined in ‘GHC.Internal.Data.Foldable’
+instance Traversable Solo
+  -- Defined in ‘GHC.Internal.Data.Traversable’
+instance Bounded a => Bounded (Solo a)
+  -- Defined in ‘GHC.Internal.Enum’
+() :: Unit
+(##) :: Unit#
+(   ) :: Unit
+(#   #) :: Unit#
+type Tuple2 :: * -> * -> *
+data Tuple2 a b = (,) a b
+  	-- Defined in ‘GHC.Internal.Tuple’
+instance Monoid a => Applicative (Tuple2 a)
+  -- Defined in ‘GHC.Internal.Base’
+instance (Eq a, Eq b) => Eq (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Classes’
+instance Functor (Tuple2 a) -- Defined in ‘GHC.Internal.Base’
+instance Monoid a => Monad (Tuple2 a)
+  -- Defined in ‘GHC.Internal.Base’
+instance (Monoid a, Monoid b) => Monoid (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Base’
+instance (Ord a, Ord b) => Ord (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Classes’
+instance (Semigroup a, Semigroup b) => Semigroup (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Base’
+instance (Show a, Show b) => Show (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Show’
+instance (Read a, Read b) => Read (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Read’
+instance Foldable (Tuple2 a)
+  -- Defined in ‘GHC.Internal.Data.Foldable’
+instance Traversable (Tuple2 a)
+  -- Defined in ‘GHC.Internal.Data.Traversable’
+instance (Bounded a, Bounded b) => Bounded (Tuple2 a b)
+  -- Defined in ‘GHC.Internal.Enum’
+type Tuple2# :: *
+                -> *
+                -> TYPE
+                     (GHC.Internal.Types.TupleRep
+                        [GHC.Internal.Types.LiftedRep, GHC.Internal.Types.LiftedRep])
+data Tuple2# a b = (#,#) a b
+  	-- Defined in ‘GHC.Internal.Types’
+(,) :: a -> b -> Tuple2 a b
+(#,#) :: a -> b -> Tuple2# a b
+(  ,  ) :: a -> b -> Tuple2 a b
+(#  ,  #) :: a -> b -> Tuple2# a b
+(Int, Int) :: Tuple2 (*) (*)
+type T :: Tuple2 (*) (*)
+type T = (Int, Int)
+  	-- Defined at <interactive>:19:1
+type S :: Solo (*)
+type S = MkSolo Int
+  	-- Defined at <interactive>:20:1
+type L :: List (*)
+type L = [Int]
+  	-- Defined at <interactive>:21:1
+f :: Int -> Tuple2 Int Int -> Int
+(\ (_, _) -> ()) :: Tuple2 a b -> Unit
+(\ (MkSolo _) -> ()) :: Solo a -> Unit
+type Solo# :: *
+              -> TYPE
+                   (GHC.Internal.Types.TupleRep [GHC.Internal.Types.LiftedRep])
+data Solo# a = MkSolo# a
+  	-- Defined in ‘GHC.Internal.Types’
+MkSolo# :: a -> Solo# a

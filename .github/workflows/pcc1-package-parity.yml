@@ -696,6 +696,10 @@ jobs:
           sparse-checkout: |
             /*
             !/projects/nginx-1.28.3/
+            !/projects/ChezScheme-10.4.1/
+            !/projects/ocaml-5.5.2/
+            !/projects/scryer-prolog-0.10.0/
+            !/projects/ghc-9.14.2/
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
@@ -798,6 +802,10 @@ jobs:
           sparse-checkout: |
             /*
             !/projects/nginx-1.28.3/
+            !/projects/ChezScheme-10.4.1/
+            !/projects/ocaml-5.5.2/
+            !/projects/scryer-prolog-0.10.0/
+            !/projects/ghc-9.14.2/
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
@@ -889,6 +897,10 @@ jobs:
           sparse-checkout: |
             /*
             !/projects/nginx-1.28.3/
+            !/projects/ChezScheme-10.4.1/
+            !/projects/ocaml-5.5.2/
+            !/projects/scryer-prolog-0.10.0/
+            !/projects/ghc-9.14.2/
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
@@ -967,6 +979,10 @@ jobs:
           sparse-checkout: |
             /*
             !/projects/nginx-1.28.3/
+            !/projects/ChezScheme-10.4.1/
+            !/projects/ocaml-5.5.2/
+            !/projects/scryer-prolog-0.10.0/
+            !/projects/ghc-9.14.2/
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
@@ -1044,6 +1060,10 @@ jobs:
           sparse-checkout: |
             /*
             !/projects/nginx-1.28.3/
+            !/projects/ChezScheme-10.4.1/
+            !/projects/ocaml-5.5.2/
+            !/projects/scryer-prolog-0.10.0/
+            !/projects/ghc-9.14.2/
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version

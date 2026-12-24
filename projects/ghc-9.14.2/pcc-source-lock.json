@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "ghc-9.14.2",
+  "languages": [
+    "Haskell"
+  ],
+  "repository": "https://github.com/ghc/ghc",
+  "tag": "ghc-9.14.2-release",
+  "revision": "4639fd4387874d24e236db0ed3ed9e8642455677",
+  "license": "BSD-3-Clause",
+  "replaced_by_generated_source": [
+    "compiler/GHC/Cmm/Lexer.x",
+    "compiler/GHC/Cmm/Parser.y",
+    "compiler/GHC/Parser.y",
+    "compiler/GHC/Parser/HaddockLex.x",
+    "compiler/GHC/Parser/Lexer.x",
+    "compiler/GHC/Parser/Lexer/String.x",
+    "utils/genprimopcode/Lexer.x",
+    "utils/genprimopcode/Parser.y"
+  ],
+  "prebuilt": [
+    "testsuite/tests/ghci/linking/dyn/bin_impl_gcc/ASimpL.dll",
+    "testsuite/tests/ghci/linking/dyn/bin_impl_gcc/libASx.dll.a"
+  ],
+  "archives": [
+    {
+      "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-src.tar.xz",
+      "sha256": "1cefc8d44479043590e2a1d6d7693f71ba6a77fa99df0e0530717a0fe370c7b4"
+    },
+    {
+      "url": "https://downloads.haskell.org/ghc/9.14.2/ghc-9.14.2-testsuite.tar.xz",
+      "sha256": "0a561c1f0113d0dd2f61e3633e2d1b5bfb47ad06e499bedf63810827dc1cfdda"
+    }
+  ],
+  "omitted": [
+    ".gitattributes",
+    "libraries/Cabal/.gitattributes",
+    "libraries/text/.gitattributes"
+  ],
+  "files": 33855,
+  "total_bytes": 228844749,
+  "digest": "c0fff3b41a9fd0473e8fe85c821b45d0fafd70648ba908ee264eeac1f0d441c9"
+}
