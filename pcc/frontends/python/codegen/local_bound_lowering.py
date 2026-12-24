@@ -43,6 +43,14 @@ from pcc.frontends.python.assignment_expressions import written_name
 _I1 = ir.IntType(1)
 
 
+def function_named(host, name):
+    """The compiled module function a bare name reads here, or None.
+
+    A local variable of that name hides the function.
+    """
+    return None if name in host.env else host.functions.get(name)
+
+
 def local_bound_flag(host, name):
     return getattr(host, "_owned_local_flag_slots", {}).get(".bound." + name)
 

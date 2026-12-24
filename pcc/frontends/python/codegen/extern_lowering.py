@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.local_bound_lowering import function_named
 from pcc.frontends.python.extern_declarations import register_extern_assignment
-from pcc.frontends.python.py_ast import Assign, Call, DynType, IntType, Name, RawPointerType
+from pcc.frontends.python.py_ast import Assign, Call, ClassType, DynType, IntType, Name, RawPointerType
 from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
 
 
@@ -119,7 +120,7 @@ class ExternScaffoldMixin:
             ctype = argtype_names[i] if i < len(argtype_names) else None
             v: ir.Value
             if ctype == "c_ptr" and isinstance(a, Name):
-                fn_ir = self.functions.get(a.ident)
+                fn_ir = function_named(self, a.ident)
                 if fn_ir is not None:
                     v = self.builder.bitcast(
                         fn_ir,
@@ -380,7 +381,7 @@ class ExternScaffoldMixin:
         for index, expr in enumerate(args):
             ctype = ctypes[index] if index < len(ctypes) else None
             if ctype == "c_ptr" and isinstance(expr, Name):
-                function = self.functions.get(expr.ident)
+                function = function_named(self, expr.ident)
                 if function is not None:
                     arguments.append(self.builder.bitcast(function, _CSTR))
                     continue
@@ -622,7 +623,19 @@ class ExternScaffoldMixin:
                 return self._pointer_or_address_operand(v, ty)
             return v
         if isinstance(want, ir.IntType):
-            i64 = self._to_int64(v, ty)
+            if (isinstance(ty, ClassType) and not ty.valueclass
+                    and self._raw_addresses_are_ints()
+                    and isinstance(v.type, ir.PointerType)
+                    and v not in self._cpy_values):
+                # An instance stands for the int its __index__ returns; one
+                # without that method is CPython's TypeError.
+                i64 = self.builder.call(
+                    self.runtime["py_index_i64_checked"], [v],
+                    name=self._fresh("extern.index"),
+                )
+                ty = DynType(name="dyn")
+            else:
+                i64 = self._to_int64(v, ty)
             if self._raw_addresses_are_ints() and isinstance(v.type, ir.PointerType):
                 # The lane converter raises and returns a sentinel on overflow.
                 # That sentinel must never reach a C call or pointer operand.
