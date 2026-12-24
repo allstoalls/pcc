@@ -729,11 +729,16 @@ def py_user_del_dispatch(o) -> None:
         py_tls_exc_set(null())
     pcc_diagnostics_runtime_log_event_code(5, 2, tag, 0, o)
     atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
+    shown = func  # the finalizer can take itself out of the class
+    if is_tagged_int(func) != 0 or load_i32(func, 8) != PY_TYPE_FUNC:
+        shown = null()  # an entry of native code
+    else:
+        py_incref(shown)
     _call_user_unary_method_void(func, o)
     pcc_diagnostics_runtime_log_event_code(5, 3, tag, 0, o)
-    if is_tagged_int(func) != 0 or load_i32(func, 8) != PY_TYPE_FUNC:
-        func = null()  # an entry of native code
-    py_err_report_unraisable(cstr("Exception ignored while calling deallocator"), func)
+    py_err_report_unraisable(cstr("Exception ignored while calling deallocator"), shown)
+    if ptr_is_null(shown) == 0:
+        py_decref(shown)
     if ptr_is_null(saved_exc) == 0:
         py_tls_exc_set(saved_exc)
         py_decref(saved_exc)
