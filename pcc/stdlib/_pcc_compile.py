@@ -312,19 +312,68 @@ class code(_CodeType):
     def co_freevars(self):
         return self._freevars
 
+    @property
+    def co_code(self):
+        """What dis reads: two bytes for the start of the block and for each
+        instruction. Only the start, a return and a yield are CPython's; the
+        others are a NOP there, whose second byte tells them from each other."""
+        code = bytearray((128, 0))
+        for pc in range(len(self._ops)):
+            op = abs(self._ops[pc])
+            if op == RETURN or op == YIELD:
+                code.append(33 if op == RETURN else 119)
+                code.append(0)
+            else:
+                code.append(25)
+                code.append((op * 7 + self._args[pc]) & 255)
+        return bytes(code)
+
+    @property
+    def _co_code_adaptive(self):
+        return self.co_code
+
+    @property
+    def co_exceptiontable(self):
+        return b""
+
+    def _varname_from_oparg(self, index, /):
+        names = self._varnames
+        return (names + tuple([name for name in self._cellvars if name not in names]) + self._freevars)[index]
+
     def co_positions(self):
         """The place in the source of each instruction, after that of the
         start of the block."""
         shift = self._shift
         line = 0 if self._qualname == "<module>" else self._first + shift
         yield line, line + (not line), 0, 0
-        for line, last, column, end in self._places:
-            yield (None, None, None, None) if line < 0 else (line + shift, last + shift, column, end)
+        targets = self._targets()
+        place = None, None, None, None
+        for pc in range(len(self._places)):
+            line, last, column, end = self._places[pc]
+            if line >= 0:
+                place = line + shift, last + shift, column, end
+            elif pc in targets:
+                place = None, None, None, None
+            yield place
+
+    def _targets(self):
+        """The instructions that a jump or an error leads to."""
+        found = set()
+        for pc in range(len(self._ops)):
+            op = abs(self._ops[pc])
+            if (op == JUMP or op == JUMP_IF_FALSE or op == JUMP_IF_TRUE or op == FALSE_OR_POP or op == TRUE_OR_POP
+                    or op == JUMP_IF_NONE or op == FOR_ITER or op == SETUP or op == SETUP_WITH):
+                found.add(self._args[pc])
+        return found
 
     def co_lines(self):
         """(start, end, line) of the instructions, two units each as f_lasti
         counts them: the first two are the start of the block."""
         lines = self._lines()
+        targets = self._targets()
+        for pc in range(1, len(lines)):
+            if lines[pc] < 0 and pc not in targets:
+                lines[pc] = lines[pc - 1]       # it goes on in that line
         current = 0 if self._qualname == "<module>" else self._first
         first = 0
         for index in range(len(lines) + 1):
@@ -718,9 +767,11 @@ class _Compiler:
         if node is NOWHERE:
             return pending
         if node is None or node.lineno != pending.lineno:
-            unit.ops.append(NOP)
-            unit.args.append(0)
-            unit.nodes.append(pending)
+            # At the start two, as dis skips what CPython has after RESUME.
+            for _ in range(1 if unit.ops else 2):
+                unit.ops.append(NOP)
+                unit.args.append(0)
+                unit.nodes.append(pending)
         return node
 
     def constant(self, value, node):

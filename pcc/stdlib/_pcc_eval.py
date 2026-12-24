@@ -51,6 +51,8 @@ from _pcc_frames import described as _described
 from pcc.extern import c_obj, c_str, extern
 
 _publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
+_cell_of: "extern" = extern("py_cell_of", (c_obj,), c_obj)
+_cell_variable: "extern" = extern("py_cell_variable", (c_obj,), c_obj)
 
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
@@ -805,6 +807,13 @@ class _Function:
             self.count = -1
         self.blank = [_UNBOUND] * (code._size - len(cells) - code._parameters)
         self.reference = None
+
+    @property
+    def closure(self):
+        """``__closure__``, which the runtime asks for."""
+        if not self.cells:
+            return None
+        return tuple([_new_cell() if cell[0] is _UNBOUND else _cell_of(cell) for cell in self.cells])
 
 
 def _entered(record: _Function, args, kwargs):
@@ -1672,10 +1681,10 @@ def _get_anext(frame, stack, arg):
 class _HostCell:
     """A cell of the reference interpreter, whose type.__new__ fills no list."""
 
-    def __init__(self):
+    def __init__(self, cell=None):
         import types
 
-        self.cell = types.CellType()
+        self.cell = types.CellType() if cell is None else cell
 
     def __getitem__(self, index):
         try:
@@ -2375,7 +2384,7 @@ def _evaluate_arguments(name, values, inherited=0):
         elif type(closure) is not tuple or len(closure) != len(code._freevars) or not _are_cells(closure):
             raise TypeError("code object requires a closure of exactly length " + str(len(code._freevars)))
         else:
-            cells = closure
+            cells = [_variable(cell) for cell in closure]
         if global_names is None:
             _needs_globals(name)
     else:
@@ -2396,10 +2405,29 @@ def _evaluate_arguments(name, values, inherited=0):
 
 
 def _are_cells(values):
+    from types import CellType
+
     for value in values:
-        if type(value) is not list:
+        if type(value) is not CellType:
             return False
     return True
+
+
+def _variable(cell):
+    """The list that holds the variable of ``cell``."""
+    if not _NATIVE:
+        return _HostCell(cell)
+    try:
+        cell.cell_contents
+    except ValueError:
+        raise NotImplementedError("exec() with an empty cell in its closure") from None
+    return _cell_variable(cell)
+
+
+def _new_cell():
+    from types import CellType
+
+    return CellType()
 
 
 def run_source_file(source, filename, namespace):
