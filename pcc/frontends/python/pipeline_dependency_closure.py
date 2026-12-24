@@ -3033,26 +3033,6 @@ def _relative_import_targets(
     )
 
 
-def _init_import_specs(source, scope_state):
-    if type(source) is str and _iter_source_import_specs is _INIT_IMPORT_SPECS:
-        return _pipeline_import_scan._iter_source_import_specs_with_scope_state(
-            source, top_level_only=True, scope_state=scope_state,
-        )
-    return _iter_source_import_specs(source, top_level_only=True)
-
-
-def _init_import_from_specs(source, scope_state):
-    try:
-        if type(source) is str and _iter_source_import_from_specs is _INIT_IMPORT_FROM_SPECS:
-            return _pipeline_import_scan._iter_source_import_from_specs_with_scope_state(
-                source, top_level_only=True, scope_state=scope_state,
-            )
-        return _iter_source_import_from_specs(source, top_level_only=True)
-    finally:
-        # Returning the statement list no longer needs the shared scope rows.
-        scope_state.clear()
-
-
 def _order_module_init_deps_for(
     mod_name: str,
     module_to_src,
@@ -3074,25 +3054,17 @@ def _order_module_init_deps_for(
         if dep_mod in module_set and dep_mod != mod_name and dep_mod not in deps:
             deps.append(dep_mod)
 
-    # Keep the two hooks at their original positions. The only cached value
-    # is one owned scope-row list, cleared before relative-file resolution.
-    scope_state = []
-    try:
-        for dep_mod in _init_import_specs(source, scope_state):
-            add_dep(dep_mod)
-            top_mod = dep_mod.split(".", 1)[0]
-            add_dep(top_mod)
-        for module_spec, imported_names in _init_import_from_specs(source, scope_state):
-            if module_spec.startswith("."):
-                continue
-            add_dep(module_spec)
-            for imported_name in imported_names:
-                if imported_name and imported_name != "*":
-                    add_dep(module_spec + "." + imported_name)
-    finally:
-        # Also release after a scanner/dependency callback raises; do not keep
-        # the extra owner through an exception traceback.
-        scope_state.clear()
+    for dep_mod in _iter_source_import_specs(source, top_level_only=True):
+        add_dep(dep_mod)
+        top_mod = dep_mod.split(".", 1)[0]
+        add_dep(top_mod)
+    for module_spec, imported_names in _iter_source_import_from_specs(source, top_level_only=True):
+        if module_spec.startswith("."):
+            continue
+        add_dep(module_spec)
+        for imported_name in imported_names:
+            if imported_name and imported_name != "*":
+                add_dep(module_spec + "." + imported_name)
 
     for _dep_src, dep_mod in _relative_import_targets(
         src_path,

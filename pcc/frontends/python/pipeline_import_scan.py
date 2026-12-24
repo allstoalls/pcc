@@ -94,35 +94,32 @@ def _source_module_scope_lines(
     return out
 
 
-_INIT_IMPORT_SCOPE_LINES = _source_module_scope_lines
+def _source_import_lines(source: str, top_level_only: bool) -> list[tuple[str, bool]]:
+    if top_level_only:
+        return _source_module_scope_lines(source)
+    return [(line, True) for line in source.splitlines()]
 
 
-def _source_import_lines_with_scope_state(source, top_level_only, scope_state):
-    # Only the adjacent init-order readers own this short-lived state. Direct
-    # calls and custom strings/readers retain the original scan behavior.
-    reusable = False
-    if type(source) is str and top_level_only is True and type(scope_state) is list:
-        try:
-            reusable = _source_module_scope_lines is _INIT_IMPORT_SCOPE_LINES
-        except NameError:
-            pass
-    if reusable and len(scope_state) == 2 and scope_state[0] == source:
-        return scope_state[1]
-    lines = (
-        _source_module_scope_lines(source)
-        if top_level_only
-        else [(line, True) for line in source.splitlines()]
-    )
-    if reusable:
-        scope_state.clear()
-        scope_state.append(source)
-        scope_state.append(lines)
-    return lines
+# One closure asks about the same source in up to nine passes. What a source
+# imports is a function of its text alone, so keep each answer; the callers
+# get copies.
+_IMPORT_SPECS: dict[tuple[bool, str], list[str]] = {}
+_IMPORT_FROM_SPECS: dict[tuple[bool, str], list[tuple[str, list[str]]]] = {}
+_SCANS_KEPT = 1024
 
 
 def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]:
-    """Return module names from simple ``import mod[, other]`` lines."""
-    return _iter_source_import_specs_with_scope_state(source, top_level_only=top_level_only)
+    """The modules that ``_scan_import_specs`` finds, scanned once per source."""
+    if type(source) is not str:
+        return _scan_import_specs(source, top_level_only)
+    key = (bool(top_level_only), source)
+    kept = _IMPORT_SPECS.get(key)
+    if kept is None:
+        if len(_IMPORT_SPECS) >= _SCANS_KEPT:
+            _IMPORT_SPECS.clear()
+        kept = _scan_import_specs(source, top_level_only)
+        _IMPORT_SPECS[key] = kept
+    return list(kept)
 
 
 def _identifier_end(text: str, start: int) -> int:
@@ -742,9 +739,7 @@ def _formatted_source_needs_evaluator(source):
     return "{" in source and _source_names_builtin(source, _EVALUATOR_BUILTINS)
 
 
-def _iter_source_import_specs_with_scope_state(
-    source: str, *, top_level_only: bool, scope_state=None,
-) -> list[str]:
+def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     """Return module names from simple ``import mod[, other]`` lines,
     ``_pcc_type_alias`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
@@ -789,7 +784,7 @@ def _iter_source_import_specs_with_scope_state(
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
-    lines = _source_import_lines_with_scope_state(source, top_level_only, scope_state)
+    lines = _source_import_lines(source, top_level_only)
     for raw_line, at_module_scope in lines:
         if top_level_only and not at_module_scope:
             continue
@@ -999,19 +994,20 @@ def _append_source_import_from_spec(specs, stmt: str) -> None:
 def _iter_source_import_from_specs(
     source: str, *, top_level_only: bool
 ) -> list[tuple[str, list[str]]]:
-    """Return ``[(module_spec, [imported_name...]), ...]`` from source text.
+    """What ``_scan_import_from_specs`` finds, scanned once per source."""
+    if type(source) is not str:
+        return _scan_import_from_specs(source, top_level_only)
+    key = (bool(top_level_only), source)
+    kept = _IMPORT_FROM_SPECS.get(key)
+    if kept is None:
+        if len(_IMPORT_FROM_SPECS) >= _SCANS_KEPT:
+            _IMPORT_FROM_SPECS.clear()
+        kept = _scan_import_from_specs(source, top_level_only)
+        _IMPORT_FROM_SPECS[key] = kept
+    return [(module_spec, list(names)) for module_spec, names in kept]
 
-    Keep this intentionally narrow: package-closure discovery only needs
-    textual ``from ... import ...`` statements, not full Python AST
-    fidelity. Avoiding CPython AST objects here keeps the compiled
-    bootstrap path away from fragile runtime attribute walks.
-    """
-    return _iter_source_import_from_specs_with_scope_state(source, top_level_only=top_level_only)
 
-
-def _iter_source_import_from_specs_with_scope_state(
-    source: str, *, top_level_only: bool, scope_state=None,
-) -> list[tuple[str, list[str]]]:
+def _scan_import_from_specs(source: str, top_level_only: bool) -> list[tuple[str, list[str]]]:
     """Return ``[(module_spec, [imported_name...]), ...]`` from source text.
 
     Keep this intentionally narrow: package-closure discovery only needs
@@ -1024,7 +1020,7 @@ def _iter_source_import_from_specs_with_scope_state(
     pending_active = False
     paren_depth = 0
 
-    lines = _source_import_lines_with_scope_state(source, top_level_only, scope_state)
+    lines = _source_import_lines(source, top_level_only)
     for raw_line, at_module_scope in lines:
         stripped = raw_line.strip()
         if not pending_active:

@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
-from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs_with_scope_state
+from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.types import PyFrontendError
 
@@ -128,7 +128,7 @@ def test_programs_match_cpython(tmp_path, program):
     ("from typing import NamedTuple\nP = NamedTuple('P', [('a', int)])\n", {"_typing_tuples"}),
 ])
 def test_a_program_includes_the_modules_it_evaluates(source, modules):
-    found = _iter_source_import_specs_with_scope_state(source, top_level_only=False)
+    found = _iter_source_import_specs(source, top_level_only=False)
     assert {name for name in found if name.startswith("_typing_")} == modules
 
 
