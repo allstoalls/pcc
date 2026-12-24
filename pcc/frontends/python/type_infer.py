@@ -1109,6 +1109,9 @@ class _InferCtx:
         )
         # Those of them that other modules assign: any object may be there.
         self.assigned_outside: set = _globals_assigned_outside(own_exports)
+        # Module-scope names that an assignment or a function's ``global``
+        # can rebind: an import of one does not decide what it names.
+        self.rebound_globals: set = _rebound_module_names(module.body)
         # Multi-file compile: ``{base_class_name: (derived_module,
         # derived_class_name)}``. When a class C in this module is the
         # sole base of some derived class D anywhere in the closure,
@@ -4353,6 +4356,9 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 local_name = as_name or "pcc"
                 ctx.pcc_module_aliases.add(local_name)
                 scope.update(local_name, DynType(name="module:pcc"))
+                continue
+            if scope is ctx.globals and (as_name or mod_name.split(".", 1)[0]) in ctx.rebound_globals:
+                scope.update(as_name or mod_name.split(".", 1)[0], TYPE_DYN)
                 continue
             if mod_name == "math":
                 local_name = as_name or mod_name.split(".", 1)[0]
@@ -10012,6 +10018,12 @@ def _published_module_binding_type(ctx: _InferCtx, ident, ty: Type) -> Type:
     if _typeconf_storage_class(ty) == "object":
         return ty
     return TYPE_DYN
+
+
+def _rebound_module_names(body) -> set:
+    from pcc.frontends.python.pipeline_exports import function_declared_module_names, module_value_binding_names
+
+    return function_declared_module_names(body) | module_value_binding_names(body)
 
 
 def _globals_assigned_outside(own_exports) -> set:

@@ -36,7 +36,7 @@ def uses_static_sys_import(host, module_name, alias) -> bool:
     that slot so it reads the replacement instead.
     """
     return (module_name == "sys"
-            and not host._compile_time_import_name_is_assigned(alias or module_name))
+            and not host._imported_module_name_is_rebound(alias or module_name))
 
 
 def _program_leaves_out_compiler_module(host, module_name) -> bool:

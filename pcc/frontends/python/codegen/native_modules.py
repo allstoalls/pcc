@@ -298,6 +298,12 @@ class NativeModuleAliasMixin:
         local_name: str,
         module_name: str,
     ) -> None:
+        if (module_name in getattr(self, "_sibling_module_inits", ())
+                and module_name in self._NATIVE_BUILTIN_IMPORT_MODULES
+                and self._imported_module_name_is_rebound(local_name)):
+            # The import binds a variable that another statement binds too;
+            # reads load it instead of naming the module.
+            return
         self._native_builtin_module_aliases[local_name] = module_name
 
     def _clear_native_builtin_module_alias(self, local_name: str) -> None:
@@ -333,6 +339,15 @@ class NativeModuleAliasMixin:
         """Whether a module-level statement other than the typing or abc
         import binds ``local_name`` with a computed value."""
         return hasattr(self, "class_lowering") and local_name in self.class_lowering.module_value_names()
+
+    def _imported_module_name_is_rebound(self, local_name: str) -> bool:
+        """Whether an assignment, or a function that declares the name
+        ``global``, can replace the module that an import binds."""
+        if self._module_declared_names is None:
+            from pcc.frontends.python.pipeline_exports import function_declared_module_names
+
+            self._module_declared_names = function_declared_module_names(self.ast_module.body)
+        return local_name in self._module_declared_names or self._compile_time_import_name_is_assigned(local_name)
 
     def _clear_native_builtin_value_alias(self, local_name: str) -> None:
         aliases = self._native_builtin_value_aliases

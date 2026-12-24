@@ -88,6 +88,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_entry_alloca_insert_before_function",
     "_import_fallbacks",
     "_module_assigned_names",
+    "_module_declared_names",
     "_definitely_bound_loads",
     "_entry_alloca_insert_index",
     "_entry_inline_edge_anchor_function",
@@ -286,6 +287,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_operand_scratch_cursor",
 )
 L1_CODEGEN_HOST_METHODS = (
+    "_imported_module_name_is_rebound",
     "_store_unpack_root_target",
     "_alloca_in_entry",
     "_as_gc_ptr",

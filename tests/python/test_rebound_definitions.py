@@ -25,6 +25,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     ("rebound_star_imports", "star_imported_names"),
     ("replaced_definitions", "replaced_provider"),
     ("assigned_variables", "assigned_settings"),
+    ("rebound_modules", "rebound_module_provider"),
 ])
 def test_program_matches_cpython(program, provider, tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
     for module in (program, provider):
