@@ -67,6 +67,10 @@ setreuid_c = extern("setreuid", (c_uint32, c_uint32), c_int32)
 setregid_c = extern("setregid", (c_uint32, c_uint32), c_int32)
 setpgid_c = extern("setpgid", (c_int32, c_int32), c_int32)
 getppid_c = extern("getppid", (), c_int32)
+pthread_attr_init_c = extern("pthread_attr_init", (c_ptr,), c_int32)
+pthread_attr_setstacksize_c = extern("pthread_attr_setstacksize", (c_ptr, c_int64), c_int32)
+pthread_attr_destroy_c = extern("pthread_attr_destroy", (c_ptr,), c_int32)
+pthread_create_c = extern("pthread_create", (c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
 getpgrp_c = extern("getpgrp", (), c_int32)
 getpgid_c = extern("getpgid", (c_int32,), c_int32)
 getsid_c = extern("getsid", (c_int32,), c_int32)
@@ -573,4 +577,18 @@ def pcc_posix_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) 
     result: i64 = _file_call(number, a, b, c, d, e, f)
     if result == -78:
         return _process_call(number, a, b, c, d, e, f)
+    return result
+
+
+@c_abi_export("pcc_os_thread_create")
+def pcc_os_thread_create(output: c_ptr, function: c_ptr, argument: c_ptr) -> i64:
+    """Start a thread with a stack of 16 MB, like CPython on this system. The
+    system's 512 KB do not hold the 1000 calls that a program may nest."""
+    attributes = stack_alloc(64)
+    result: i64 = pthread_attr_init_c(attributes)
+    if result != 0:
+        return result
+    pthread_attr_setstacksize_c(attributes, 16777216)
+    result = pthread_create_c(output, attributes, function, argument)
+    pthread_attr_destroy_c(attributes)
     return result

@@ -1,6 +1,7 @@
 """compile() with its modes, flags and optimization, as an interactive reader uses it."""
 import ast
 import sys
+import threading
 import warnings
 
 ALLOW_INCOMPLETE_INPUT = 0x4000
@@ -143,6 +144,22 @@ def refused():
             print(type(error).__name__, error)
 
 
+def deep():
+    """Only the calls of a program count toward its recursion limit."""
+    print(eval("(" * 190 + "1" + ")" * 190), eval("x" + " + x" * 3000, {"x": 1}), eval("not " * 3001 + "x", {"x": 1}))
+    show("(" * 190 + "1 1" + ")" * 190)
+    show("(" * 201)
+    names = {"x": 1499}
+    exec("if x == -1: pass\n" + "".join("elif x == %d: found = x\n" % number for number in range(1500)), names)
+    print(names["found"])
+    exec("def depth(n): return 0 if n == 0 else 1 + depth(n - 1)", names)
+    print(names["depth"](900))
+    try:
+        names["depth"](100000)
+    except RecursionError as error:
+        print(type(error).__name__)
+
+
 interactive()
 statements()
 errors()
@@ -151,3 +168,7 @@ features()
 trees()
 warned()
 refused()
+deep()
+thread = threading.Thread(target=deep)
+thread.start()
+thread.join()
