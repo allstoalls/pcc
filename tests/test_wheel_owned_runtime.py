@@ -76,7 +76,11 @@ def _tiny_runtime(tmp_path, monkeypatch, target):
         assert command[:2] == [sys.executable, "-c"]
         assert Path(kwargs["cwd"]) == root
         assert kwargs["env"]["PCC_RUNTIME_DIR"] == str(runtime)
-        assert command[3:] == [str(runtime), str(runtime / "libpy_runtime_pcc_py.a"), target, ""]
+        assert command[3:5] == [str(runtime), str(runtime / "libpy_runtime_pcc_py.a")]
+        staged = Path(command[5])
+        assert staged.parent.parent == root / "build" / "pcc-runtime-wheel-stage"
+        assert staged.name == "libpy_runtime_pcc_py.a"
+        assert command[6:] == [target, ""]
         with monkeypatch.context() as child:
             child.setattr(sys, "argv", command[2:])
             child.setenv("PCC_RUNTIME_DIR", kwargs["env"]["PCC_RUNTIME_DIR"])
@@ -100,8 +104,11 @@ def test_self_wheel_reuses_owned_source_and_rebuilds_changed_configuration(
     # may replace the source selected by this wheel build.
     monkeypatch.setenv("PCC_RUNTIME_DIR", str(tmp_path / "foreign-source"))
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(tmp_path / "foreign-runtime.a"))
-    archive = runtime / "libpy_runtime_pcc_py.a"
-    assert hook._run_make(runtime, archive.name, "self")
+    packaged = runtime / "libpy_runtime_pcc_py.a"
+    tracked_inventory = Path(str(packaged) + ".capi_syms")
+    tracked_inventory.write_bytes(b"source inventory remains untouched\n")
+    archive = hook._run_make(runtime, packaged.name, "self")
+    assert archive is not None
     receipt = verify_runtime_archive_manifest(archive, runtime_root=runtime)
     assert receipt["target_triple"] == target
     assert {item["member"] for item in receipt["members"]} == {
@@ -113,7 +120,10 @@ def test_self_wheel_reuses_owned_source_and_rebuilds_changed_configuration(
                for _name, source, selected in compiled)
     assert hook._require_runtime_archive_manifest(archive).is_file()
     first_count = len(compiled)
-    assert hook._run_make(runtime, archive.name, "self")
+    first = archive
+    archive = hook._run_make(runtime, packaged.name, "self")
+    assert archive is not None and archive != first
+    assert archive.read_bytes() == first.read_bytes()
     assert len(compiled) == first_count
 
     with monkeypatch.context() as invalid:
@@ -124,7 +134,8 @@ def test_self_wheel_reuses_owned_source_and_rebuilds_changed_configuration(
 
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     monkeypatch.setenv("PCC_REFCOUNT_KIND", "local")
-    assert hook._run_make(runtime, archive.name, "self")
+    archive = hook._run_make(runtime, packaged.name, "self")
+    assert archive is not None
     receipt = verify_runtime_archive_manifest(archive, runtime_root=runtime)
     assert len(compiled) > first_count
     assert all(item["runtime_build_config"] == {"threads": True, "refcount": "local"}
@@ -136,10 +147,13 @@ def test_self_wheel_reuses_owned_source_and_rebuilds_changed_configuration(
     (runtime / "py" / "wheel_probe.py").write_text(
         "def probe():\n    return 41\n", encoding="utf-8",
     )
-    assert hook._run_make(runtime, archive.name, "self")
+    archive = hook._run_make(runtime, packaged.name, "self")
+    assert archive is not None
     verify_runtime_archive_manifest(archive, runtime_root=runtime)
     assert archive.read_bytes() != before_source_change
     assert len(calls) == 5
+    assert not packaged.exists()
+    assert tracked_inventory.read_bytes() == b"source inventory remains untouched\n"
 
 
 def test_tiny_wheel_fixture_keeps_real_provisioning_guard(tmp_path, monkeypatch):
@@ -202,6 +216,6 @@ def test_owned_wheel_failure_never_retries_make(tmp_path, monkeypatch):
         run=fail, CalledProcessError=subprocess.CalledProcessError,
         TimeoutExpired=subprocess.TimeoutExpired,
     ))
-    assert hook._run_make(tmp_path, "runtime.a", "self") is False
+    assert hook._run_make(tmp_path, "runtime.a", "self") is None
     assert len(calls) == 1 and calls[0][:2] == [sys.executable, "-c"]
     assert hook.app.warnings
