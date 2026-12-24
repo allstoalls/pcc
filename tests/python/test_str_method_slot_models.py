@@ -99,6 +99,7 @@ class StringMemory(Memory):
             "atomic_rmw_i32":self.atomic_or,
             "py_tuple_get":self.tuple_get,
             "py_func_new_bound":self.function_new,
+            "py_staticmethod_new":self.staticmethod_new,
             "pcc_gc_root_copy_lease_prepare_locked":lambda d,s,b,p:self.copy_impl(d,s),
             "pcc_gc_root_copy_lease_finish":lambda plan:None,
         })
@@ -120,7 +121,7 @@ class StringMemory(Memory):
             "_bound_signature","_func_signature","_func_signature_valid"}
         body=[]
         for node in _runtime_tree("py_class.py").body:
-            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_NUMBER_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
             elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_str_member_","_bound_signature_"))):
                 node.decorator_list=[];body.append(node)
         exec(_compile_once(body,PORT),self.ns)
@@ -279,6 +280,13 @@ class StringMemory(Memory):
         self.retain(captures);self.retain(self_obj)
         fn.fields.update({56:entry,64:captures,72:name,80:self_obj})
         return fn
+
+    def staticmethod_new(self, function):
+        descriptor=self.allocate(None,abi.PY_TYPE_STATICMETHOD,"staticmethod")
+        if descriptor is None:return None
+        self.retain(function)
+        descriptor.fields[abi.PYSTATICMETHODOBJECT_FUNC_OFFSET]=function
+        return descriptor
 
     def memcmp(self, left, right, count):
         for index in range(count):
@@ -585,7 +593,8 @@ def test_canonical_string_class_owns_supported_method_family(phase):
     assert {"upper", "strip", "split", "splitlines", "istitle"} <= mem.vector_names
     assert not {"count", "replace", "join", "__len__"} & mem.vector_names
     methods=result.fields[abi.PYCLASSOBJECT_METHODS_OFFSET]
-    for index in range(len(mem.installed)):
+    # A staticmethod is a namespace entry only.
+    for index in range(len(mem.installed)-1):
         fn=methods.fields[index*abi.PYCLASSMETHOD_SIZE+abi.PYCLASSMETHOD_FUNC_OFFSET]
         assert fn.alive and fn.refs==1 and fn.fields[64].refs==1
     assert not mem.locked and not mem.frame_handles
