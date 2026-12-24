@@ -6551,10 +6551,14 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return value
         if strcmp(name, cstr("__get__")) == 0 and py_func_kind(o) != 1:
             return _py_bound_method(o, _BOUND_METHOD_FUNCTION_GET)
-        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2:
-            # A bound method answers __self__ and __func__ itself and every
-            # other attribute from its function, as CPython's method type
-            # does: __module__, __qualname__, __code__, __doc__ ...
+        if _cstr_is_dunder_self(name) == 0 and py_func_kind(o) == 2 and _names_contain(
+            cstr(" __delattr__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ "),
+            name,
+        ) == 0:
+            # A bound method answers __self__, __func__ and what every object
+            # has itself, and every other attribute from its function, as
+            # CPython's method type does: __module__, __qualname__, __code__,
+            # __doc__ ...
             original = py_bound_method_function(o)
             if ptr_is_null(original) == 0:
                 if strcmp(name, cstr("__func__")) == 0:
