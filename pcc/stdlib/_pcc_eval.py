@@ -26,9 +26,8 @@ functions (:mod:`_pcc_frames`), so that ``sys._getframe`` and tracebacks show
 the source's frames and none of this module's.
 
 Not supported, each with a NotImplementedError before any of the source runs:
-type parameters, ``type`` statements, template strings, ``compile`` of an
-``ast`` tree, the mode "func_type", type comments, optimized trees and trees of
-an older Python. A frame has no ``f_generator``, and a generator that another
+template strings, ``compile`` of an ``ast`` tree, the mode "func_type", type
+comments, optimized trees and trees of an older Python. A frame has no ``f_generator``, and a generator that another
 one delegates to with ``yield from`` has the ``f_back`` of its own caller. The
 flags that ``compile``, ``eval`` and ``exec`` inherit are those of a source
 that calls them, not of compiled code.
@@ -185,19 +184,18 @@ class _Frame:
         # For _pcc_frames.
         self.record = 0                     # the runtime's, while the frame runs
         self.is_suspended = False
-        self.reference = None               # to the frame object
-        self.more_locals = None             # what a debugger added
-        self.trace = None
-        self.trace_lines = True
-        self.trace_opcodes = False
+        self.view = None                    # what a traceback or a debugger needs
 
     @property
     def shown(self):
         """The frame object; the runtime asks for it by this name."""
         return _frames.shown(self)
 
+    def traced(self, pc):
+        return _frames.traced(self, pc)
 
-def _run(frame, level):
+
+def _run(frame: _Frame, level):
     """Run ``frame`` until it returns or yields. ``level`` counts the handlers
     around: each runs inside a real ``except`` clause, so that sys.exc_info(),
     a bare ``raise`` and ``__context__`` are those of the handled error."""
@@ -240,7 +238,8 @@ def _before(error):
     changes neither the error nor any chain."""
     active = sys.exception()
     link = None if active is None or active is error else _linked(active, error)
-    return error.__context__, error.__traceback__, link
+    # Natively the functions of this module are in no traceback.
+    return error.__context__, None if _NATIVE else error.__traceback__, link
 
 
 def _after(error, saved):
@@ -248,10 +247,11 @@ def _after(error, saved):
     if link is not None:
         link.__context__ = error
     error.__context__ = context
-    error.__traceback__ = traceback
+    if not _NATIVE:
+        error.__traceback__ = traceback
 
 
-def _handle(frame, error, level):
+def _handle(frame: _Frame, error, level):
     saved = _before(error)
     try:
         raise error
@@ -284,7 +284,7 @@ async def _await_inside(frame):
         return await frame.value
 
 
-def _unwind(frame, level, error):
+def _unwind(frame: _Frame, level, error):
     """Go to the handler for ``error`` that was set up at ``level``."""
     blocks = frame.blocks
     while blocks and blocks[-1][2] > level:
@@ -292,7 +292,7 @@ def _unwind(frame, level, error):
     if not blocks or blocks[-1][2] < level:
         return False
     if frame.again is not None:
-        if frame.again[0] is error and not _NATIVE:
+        if not _NATIVE and frame.again[0] is error:
             # A bare raise leaves the traceback alone.
             error.__traceback__ = frame.again[1]
         frame.again = None
@@ -326,7 +326,7 @@ def _caught(frame, error, is_thrown):
     return False
 
 
-def _start(frame):
+def _start(frame: _Frame):
     _frames.enter(frame)
     try:
         if not frame.code._guarded:
@@ -343,7 +343,7 @@ def _execute(frame: _Frame):
     error. The numbers are those of the names in _pcc_compile. An operation
     that ends a statement leaves no object in the variables of this function,
     which would keep it alive."""
-    code = frame.code
+    code: _Code = frame.code
     ops: list[int] = code._ops
     args: list[int] = code._args
     consts: list = code._consts
@@ -732,9 +732,9 @@ class _Function:
         self.reference = None
 
 
-def _entered(record, args, kwargs):
+def _entered(record: _Function, args, kwargs):
     """The frame of a call."""
-    code = record.code
+    code: _Code = record.code
     if len(args) == record.count and not kwargs:
         fast = list(args)
     else:
@@ -816,7 +816,7 @@ async def _generate_async(frame):
         result = _resume(frame)
 
 
-def _resume(frame):
+def _resume(frame: _Frame):
     frame.value = None
     frame.is_suspended = False
     _frames.enter(frame)
@@ -1007,11 +1007,15 @@ def _distance(first, second, most):
 
 def _match_error(frame, stack, arg):
     expected = stack.pop()
+    error = stack[-1]
+    if type(error) is expected:
+        stack.append(True)
+        return
     choices = expected if isinstance(expected, tuple) else (expected,)
     for choice in choices:
         if not _is_error_class(choice):
             raise TypeError("catching classes that do not inherit from BaseException is not allowed")
-    stack.append(_is_caught(stack[-1], choices))
+    stack.append(_is_caught(error, choices))
 
 
 def _is_error_class(value):
@@ -1216,7 +1220,7 @@ def _raise(frame, stack, arg):
     if arg == 0:
         error = sys.exception()
         if error is not None:
-            frame.again = (error, error.__traceback__)
+            frame.again = (error, None if _NATIVE else error.__traceback__)
         raise
     if arg == 1:
         raise stack.pop()
@@ -1226,7 +1230,7 @@ def _raise(frame, stack, arg):
     # What is left of a group after the except* clauses.
     error = stack.pop()
     context = error.__context__
-    frame.again = (error, error.__traceback__)
+    frame.again = (error, None if _NATIVE else error.__traceback__)
     try:
         raise error
     except BaseException:
@@ -1874,8 +1878,35 @@ def _fake_globals(frame, stack, arg):
         raise NotImplementedError
 
 
-def _refused(frame, stack, arg):
-    raise SystemError("unknown operation")
+def _make_type_parameter(frame, stack, arg):
+    import _pcc_type_parameters
+
+    kind, bounded, has_default = frame.code._data[arg]
+    default = stack.pop() if has_default else None
+    bound = stack.pop() if bounded else None
+    stack[-1] = _pcc_type_parameters.parameter(
+        kind, stack[-1], bound if bounded == 1 else None, bound if bounded == 2 else None, default)
+
+
+def _make_type_alias(frame, stack, arg):
+    import _pcc_type_parameters
+
+    value = stack.pop()
+    parameters = stack.pop()
+    stack[-1] = _pcc_type_parameters.alias(
+        stack[-1], parameters, value, frame.global_names.get("__name__"))
+
+
+def _set_type_parameters(frame, stack, arg):
+    function = stack.pop()
+    function.__type_params__ = stack[-1]
+    stack[-1] = function
+
+
+def _generic_base(frame, stack, arg):
+    import _pcc_type_parameters
+
+    stack[-1] = _pcc_type_parameters.generic(stack[-1])
 
 
 _OPERATIONS = [
@@ -1886,7 +1917,8 @@ _OPERATIONS = [
     _exit_with, _exit_error, _print, _load_class_deref, _load_class_global, _load_locals, _build_class,
     _assertion_error, _setup_annotations, _get_aiter, _get_anext, _enter_async, _exit_async, _exit_async_error,
     _match_sequence, _match_mapping, _match_keys, _match_class, _length, _match_rest, _match_group,
-    _collect_group, _refused, _refused, _refused, _refused, _fake_globals, _bind_reader, _lazy_import,
+    _collect_group, _make_type_parameter, _make_type_alias, _set_type_parameters, _generic_base, _fake_globals,
+    _bind_reader, _lazy_import,
 ]
 
 
