@@ -82,7 +82,7 @@ pcc_file_dict_value = extern("pcc_file_dict_value", (c_ptr, c_ptr), c_ptr)
 pcc_file_layer = extern("pcc_file_layer", (c_ptr,), c_ptr)
 pcc_file_newlines = extern("pcc_file_newlines", (c_int64,), c_ptr)
 pcc_file_reconfigure_function = extern("pcc_file_reconfigure_function", (c_ptr,), c_ptr)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
@@ -1233,7 +1233,7 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
 def pcc_file_linked_function(name):
     """A function of ``_io``, a NEW reference, or NULL without an exception
     when the program holds no ``_io``."""
-    module = py_compiled_module_import_by_name(cstr("_io"))
+    module = py_linked_module_import(cstr("_io"))
     if ptr_is_null(module):
         return null()
     function = py_obj_getattr(module, name)

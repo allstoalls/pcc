@@ -26,6 +26,7 @@ from pcc.frontends.python.codegen.native_os import (
     native_os_descriptor_constant_names,
 )
 
+_I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
@@ -51,19 +52,6 @@ def _is_owned_core_builtin_port(module_name: str, source) -> bool:
     if provider_root is None:
         return False
     return os.path.abspath(source) == os.path.join(provider_root, module_name + ".py")
-
-
-def _module_file_name(host) -> str:
-    """The module's ``__file__``."""
-    source_filename = getattr(host, "_module_source_path", "") or ""
-    if source_filename:
-        return os.path.abspath(source_filename)
-    for stmt in host.ast_module.body:
-        span = getattr(stmt, "span", None)
-        filename = getattr(span, "file", "")
-        if filename and not filename.startswith("<"):
-            return os.path.abspath(filename)
-    return (host.ast_module.name or "pcc_py_module") + ".py"
 
 
 def _emit_program_start_calls(host, count) -> None:
@@ -100,13 +88,32 @@ def _emit_program_start_calls(host, count) -> None:
 
 
 class ModuleLifecycleLoweringMixin:
+    def _module_has_file(self) -> bool:
+        return not _is_owned_core_builtin_port(
+            self.ast_module.name or "__main__", getattr(self, "_module_source_path", ""))
+
+    def _module_source_filename(self) -> str:
+        source_filename = getattr(self, "_module_source_path", "") or ""
+        if source_filename:
+            source_filename = os.path.abspath(source_filename)
+        else:
+            for stmt in self.ast_module.body:
+                span = getattr(stmt, "span", None)
+                filename = getattr(span, "file", "")
+                if filename and not filename.startswith("<"):
+                    source_filename = os.path.abspath(filename)
+                    break
+        if source_filename == "":
+            source_filename = (self.ast_module.name or "pcc_py_module") + ".py"
+        return source_filename
+
     def _emit_module_docstring_binding(self) -> None:
         """Publish the module's finite import identity and ``__doc__``."""
-        source_filename = _module_file_name(self)
+        source_filename = self._module_source_filename()
         storage_module_name = self.ast_module.name or "__main__"
         module_name = storage_module_name if self._skip_program_main else "__main__"
         if module_name == "__main__":
-            package_name = None
+            package_name = None  # as in CPython's run of a file
         elif os.path.basename(source_filename) == "__init__.py":
             package_name = module_name
         elif "." in module_name:
@@ -116,7 +123,7 @@ class ModuleLifecycleLoweringMixin:
         metadata = [("__name__", module_name), ("__package__", package_name)]
         if module_name == "__main__":
             metadata.append(("__spec__", None))
-        if not _is_owned_core_builtin_port(storage_module_name, getattr(self, "_module_source_path", "")):
+        if self._module_has_file():
             metadata.append(("__file__", source_filename))
         for attr_name, text in metadata:
             if attr_name == "__name__" and main_module_runs_by_name(self):
@@ -216,12 +223,7 @@ class ModuleLifecycleLoweringMixin:
         setattr(self, "current_function", fn)
         setattr(self, "current_func_def", None)
 
-        guard_name = f".pcc.module.fini.{self._module_symbol_suffix()}"
-        guard = self.module.globals.get(guard_name)
-        if not isinstance(guard, ir.GlobalVariable):
-            guard = ir.GlobalVariable(self.module, _I32, name=guard_name)
-            guard.linkage = "internal"
-            guard.initializer = ir.Constant(_I32, 0)
+        guard = self._module_teardown_guard()
         seen = self.builder.load(guard, name=self._fresh("mod.fini.seen"))
         already = self.builder.icmp_signed(
             "!=",
@@ -295,6 +297,59 @@ class ModuleLifecycleLoweringMixin:
         setattr(self, "current_function", saved_fn)
         setattr(self, "current_func_def", saved_fd)
 
+    def _emit_module_file_answer(self, mod_name: str, asked_bb, done_bb):
+        """Start the initializer with the question why it is called. A call
+        that wants the module's source file gets it and goes to ``done_bb``;
+        the returned number tells the others apart."""
+        name_ptr = self._pooled_cstr_ptr(mod_name, ".pcc.module.again.name")
+        again = self.builder.call(
+            self.runtime["py_compiled_module_runs_again"], [name_ptr], name=self._fresh("mod.again"),
+        )
+        file_bb = self.current_function.append_basic_block("file")
+        self.builder.cbranch(
+            self.builder.icmp_signed("==", again, ir.Constant(_I64, 3), name=self._fresh("mod.again.file")),
+            file_bb, asked_bb,
+        )
+        self.builder.position_at_end(file_bb)
+        file_ptr = ir.Constant(_CSTR, None)
+        if self._module_has_file():
+            file_ptr = self._pooled_cstr_ptr(self._module_source_filename(), ".pcc.module.file")
+        self.builder.call(self.runtime["py_compiled_module_note_file"], [name_ptr, file_ptr])
+        self.builder.branch(done_bb)
+        return again
+
+    def _emit_module_second_run(self, mod_name: str, again, run_bb, done_bb) -> None:
+        """What the initializer of a module that ran before does: nothing,
+        unless the import system runs the module's code again. A reload keeps
+        the globals; an import after the module left ``sys.modules`` starts
+        without any, so the module's own slots are emptied first."""
+        some_bb = self.current_function.append_basic_block("again")
+        empty_bb = self.current_function.append_basic_block("again.empty")
+        self.builder.cbranch(
+            self.builder.icmp_signed("==", again, ir.Constant(_I64, 0), name=self._fresh("mod.again.no")),
+            done_bb, some_bb,
+        )
+        self.builder.position_at_end(some_bb)
+        self.builder.cbranch(
+            self.builder.icmp_signed("==", again, ir.Constant(_I64, 1), name=self._fresh("mod.again.keeps")),
+            run_bb, empty_bb,
+        )
+        self.builder.position_at_end(empty_bb)
+        self._emit_module_teardown_call(mod_name)
+        self.builder.store(ir.Constant(_I32, 0), self._module_teardown_guard())
+        for flag in self._module_global_init_flags.values():
+            self.builder.store(ir.Constant(_I1, 0), flag)
+        self.builder.branch(run_bb)
+
+    def _module_teardown_guard(self):
+        guard_name = f".pcc.module.fini.{self._module_symbol_suffix()}"
+        guard = self.module.globals.get(guard_name)
+        if not isinstance(guard, ir.GlobalVariable):
+            guard = ir.GlobalVariable(self.module, _I32, name=guard_name)
+            guard.linkage = "internal"
+            guard.initializer = ir.Constant(_I32, 0)
+        return guard
+
     def _emit_module_top_init(self, body: list["Stmt"]) -> None:
         """Emit ``void _pcc_py_module_top_<mod>()`` holding the
         module-level statements. Used when this compilation unit is a
@@ -342,12 +397,23 @@ class ModuleLifecycleLoweringMixin:
             ir.Constant(_I32, 0),
             name=self._fresh("mod.init.done"),
         )
-        self.builder.cbranch(already, done_bb, body_bb)
+        # The runtime's own modules run once.
+        runs_again = not getattr(self, "_runtime_port_module", False)
+        ran_bb = fn.append_basic_block("ran") if runs_again else done_bb
+        run_bb = fn.append_basic_block("run")
+        if runs_again:
+            asked_bb = fn.append_basic_block("asked")
+            again = self._emit_module_file_answer(mod_name, asked_bb, done_bb)
+            self.builder.position_at_end(asked_bb)
+        self.builder.cbranch(already, ran_bb, body_bb)
 
         self.builder.position_at_end(body_bb)
         self.builder.store(ir.Constant(_I32, 1), guard)
         self._emit_static_literal_init_call()
         self._emit_module_root_enters()
+        self.builder.branch(run_bb)
+
+        self.builder.position_at_end(run_bb)
         self._emit_module_docstring_binding()
 
         # ``@main`` and ``_pcc_py_module_top_*`` are IR functions like any other,
@@ -376,6 +442,10 @@ class ModuleLifecycleLoweringMixin:
             # modules that direct pcc imports already resolved.
             self._emit_globals_builtin()
             self.builder.branch(done_bb)
+        if runs_again:
+            # Last, when every global of the module is known.
+            self.builder.position_at_end(ran_bb)
+            self._emit_module_second_run(mod_name, again, run_bb, done_bb)
 
         self.builder.position_at_end(done_bb)
         if not self._builder_block_is_terminated():
@@ -696,7 +766,7 @@ class ModuleLifecycleLoweringMixin:
             code = self.module.globals["_pcc_py_module_top_" + self._module_symbol_suffix(self.ast_module.name or "mod")]
             self.builder.call(
                 self.runtime["py_main_module_register"],
-                [storage_name, self._pooled_cstr_ptr(_module_file_name(self), ".pcc.main.module.file"),
+                [storage_name, self._pooled_cstr_ptr(self._module_source_filename(), ".pcc.main.module.file"),
                  self.builder.bitcast(code, _CSTR, name=self._fresh("main.module.code"))],
             )
             _emit_program_start_calls(self, fn.args[0])

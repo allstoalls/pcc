@@ -5002,6 +5002,8 @@ class CCodeGenerator(
             # A prototype is enough: do not depend on a previously emitted
             # definition or evaluate a callee to discover its result type.
             if isinstance(node.name, c_ast.ID):
+                if node.name.name == "__builtin_types_compatible_p":
+                    return int32_t
                 if node.name.name == "__builtin_complex":
                     return self._complex_constructor_type(node)
                 if node.name.name == "__builtin_shuffle":
@@ -5143,6 +5145,7 @@ class CCodeGenerator(
                     (),
                     self._generic_type_key_from_type(
                         node_type.type,
+                        inherited_quals=inherited_quals,
                         top_level=False,
                         strip_top_level_quals=False,
                         decay_top_level=False,
@@ -5159,6 +5162,7 @@ class CCodeGenerator(
                 dim,
                 self._generic_type_key_from_type(
                     node_type.type,
+                    inherited_quals=inherited_quals,
                     top_level=False,
                     strip_top_level_quals=False,
                     decay_top_level=False,
@@ -5492,6 +5496,8 @@ class CCodeGenerator(
             return self._generic_expr_type_key(node.exprs[-1])
 
         if isinstance(node, c_ast.FuncCall):
+            if isinstance(node.name, c_ast.ID) and node.name.name == "__builtin_types_compatible_p":
+                return self._generic_type_key_from_type(self._make_identifier_type(["int"]))
             if isinstance(node.name, c_ast.ID) and node.name.name == "__builtin_complex":
                 element = self._complex_constructor_element(node)
                 spelling = "float" if isinstance(element, ir.FloatType) else "double"
@@ -5521,6 +5527,117 @@ class CCodeGenerator(
                 return self._generic_expr_type_key(selected, value_context=value_context)
 
         return None
+
+    def _gnu_compatible_type_key(self, key, *, top_level=True):
+        """Normalize C-compatible fixed type shapes without losing pointee qualifiers."""
+        if not isinstance(key, tuple) or not key:
+            raise CodegenError("unsupported GNU type compatibility operand")
+        kind = key[0]
+        if kind in ("base", "struct", "union"):
+            quals = () if top_level else tuple(sorted(set(key[1])))
+            value = key[2]
+            if kind == "base":
+                # An omitted int in signed/unsigned is not a distinct type.
+                if value == ():
+                    value = ("int",)
+                elif value == ("unsigned",):
+                    value = ("int", "unsigned")
+                if value not in {
+                    ("void",), ("_Bool",), ("char",), ("char", "signed"), ("char", "unsigned"),
+                    ("short",), ("short", "unsigned"), ("int",), ("int", "unsigned"),
+                    ("long",), ("long", "unsigned"), ("long", "long"), ("long", "long", "unsigned"),
+                    ("__int128",), ("__int128", "unsigned"), ("_Float16",),
+                    ("float",), ("double",), ("double", "long"),
+                    ("_Complex", "float"), ("_Complex", "double"), ("_Complex", "double", "long"),
+                }:
+                    raise CodegenError("unsupported GNU compatibility base type: " + str(value))
+            return (kind, quals, value)
+        if kind == "ptr":
+            quals = () if top_level else tuple(sorted(set(key[1])))
+            return ("ptr", quals, self._gnu_compatible_type_key(key[2], top_level=False))
+        if kind == "array":
+            if key[1] is None:
+                raise CodegenError("GNU compatibility of variably modified or incomplete arrays is unsupported")
+            # Qualification of an array is the qualification of its element;
+            # do not strip it through a pointer-to-array.
+            return ("array", key[1], self._gnu_compatible_type_key(key[2], top_level=top_level))
+        if kind == "func":
+            params = key[2]
+            if not params:
+                raise CodegenError("GNU compatibility of unprototyped functions is unsupported")
+            if params == (("base", (), ("void",)),):
+                params = ()
+            return ("func", self._gnu_compatible_type_key(key[1]),
+                    tuple(self._gnu_compatible_type_key(self._generic_value_context_key(param)) for param in params),
+                    key[3])
+        raise CodegenError("unsupported GNU type compatibility operand: " + str(kind))
+
+    def _gnu_typeof_expression_key(self, node, *, value_context=False):
+        """Accept expression shapes with declaration-bound type information.
+
+        The generic-selection fallback can approximate arithmetic and conditional
+        expressions; do not use those guesses for a compatibility assertion.
+        """
+        if isinstance(node, (c_ast.ID, c_ast.Constant, c_ast.Cast)):
+            if isinstance(node, c_ast.Cast):
+                self._validate_explicit_cast(self._infer_sizeof_operand_ir_type(node.expr),
+                                             self._resolve_query_declarator(node.to_type))
+            return self._generic_expr_type_key(node, value_context=value_context)
+        if isinstance(node, c_ast.UnaryOp):
+            if node.op == "&":
+                key = self._gnu_typeof_expression_key(node.expr)
+                return ("ptr", (), key) if key is not None else None
+            if node.op == "*":
+                key = self._gnu_typeof_expression_key(node.expr, value_context=True)
+                if isinstance(key, tuple) and key[0] == "ptr":
+                    return self._generic_value_context_key(key[2]) if value_context else key[2]
+            if node.op in ("++", "--", "p++", "p--"):
+                # Only declaration-bound modifiable scalar identifiers are
+                # admitted here. Inc/dec retains its type, not its promotion.
+                if not isinstance(node.expr, c_ast.ID):
+                    raise CodegenError("unsupported GNU typeof increment operand")
+                key = self._gnu_typeof_expression_key(node.expr)
+                dtype = self._infer_sizeof_operand_ir_type(node.expr)
+                if (not isinstance(key, tuple) or key[0] not in ("base", "ptr")
+                        or "const" in key[1]
+                        or not (isinstance(dtype, (ir.IntType, ir.PointerType))
+                                or self._is_floating_ir_type(dtype))
+                        or (isinstance(dtype, ir.PointerType) and isinstance(dtype.pointee, ir.FunctionType))):
+                    raise CodegenError("unsupported GNU typeof increment operand")
+                return self._generic_value_context_key(key) if value_context else key
+        if isinstance(node, c_ast.FuncCall) and (node.args is None or not node.args.exprs):
+            # A declared zero-argument call supplies its result type without
+            # evaluating the body or inventing argument conversion rules.
+            key = self._gnu_typeof_expression_key(node.name, value_context=True)
+            if isinstance(key, tuple) and key[0] == "ptr" and key[2][0] == "func" and key[2][2]:
+                return key[2][1]
+        raise CodegenError("unsupported GNU typeof expression type: " + type(node).__name__)
+
+    def _gnu_type_operand(self, operand):
+        if isinstance(operand, c_ast.UnaryOp) and operand.op == "typeof":
+            operand = operand.expr
+        if isinstance(operand, c_ast.Typename):
+            key = self._generic_type_key_from_type(operand)
+            key = self._gnu_compatible_type_key(key)
+            return key, self._resolve_query_declarator(operand)
+        # GNU typeof does not evaluate its expression. Keep arrays and
+        # functions as declared, and do not decay away the pointed-to type.
+        self._validate_query_expression(operand)
+        key = self._gnu_compatible_type_key(self._gnu_typeof_expression_key(operand))
+        inferred = self._infer_sizeof_operand_ir_type(operand)
+        if isinstance(inferred, UnevaluatedVLAType):
+            raise CodegenError("GNU typeof of variably modified types is unsupported")
+        return key, inferred
+
+    def _builtin_types_compatible_value(self, node):
+        operands = node.args.exprs if node.args is not None else []
+        if len(operands) != 2:
+            raise CodegenError("__builtin_types_compatible_p requires two type operands")
+        left, left_ir = self._gnu_type_operand(operands[0])
+        right, right_ir = self._gnu_type_operand(operands[1])
+        # Source keys retain signedness and nested qualifiers; nominal IR
+        # identity also distinguishes same-named tags in different scopes.
+        return int(left == right and self._same_ir_type_semantics(left_ir, right_ir))
 
     def _select_generic_association(self, node):
         controlling_key = self._generic_expr_type_key(node.expr)
@@ -6019,6 +6136,8 @@ class CCodeGenerator(
             if self._is_offsetof_callee(callee):
                 offset = self._offsetof_keyword_value(node)
                 return self._tag_unsigned(ir.Constant(int64_t, offset)), None
+            if callee == "__builtin_types_compatible_p":
+                return ir.Constant(int32_t, self._builtin_types_compatible_value(node)), None
             if callee == "__builtin_va_start":
                 return self._codegen_builtin_va_start(node)
             if callee == "__builtin_va_end":
@@ -8917,6 +9036,9 @@ class CCodeGenerator(
                 self._validate_integer_constant_operands(expr, evaluated=False)
             return
         if isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID):
+            if node.name.name == "__builtin_types_compatible_p":
+                self._builtin_types_compatible_value(node)
+                return
             if self._is_offsetof_callee(node.name.name):
                 self._offsetof_keyword_value(node)
                 return
@@ -9274,6 +9396,8 @@ class CCodeGenerator(
         elif isinstance(node, c_ast.FuncCall):
             if isinstance(node.name, c_ast.ID):
                 callee = node.name.name
+                if callee == "__builtin_types_compatible_p":
+                    return make_int(self._builtin_types_compatible_value(node), 32)
                 if self._is_offsetof_callee(callee):
                     return make_int(self._offsetof_keyword_value(node), 64, True)
                 if not integer_constant and callee in ("__builtin_inf", "__builtin_inff", "__builtin_infl"):

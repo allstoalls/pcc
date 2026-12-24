@@ -5,6 +5,7 @@ from __future__ import annotations
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_helper_means_builtin
+from pcc.frontends.python.provider_platform import is_other_platform_module
 from pcc.frontends.python.py_ast import Attr, DynType, Name
 
 _I8 = ir.IntType(8)
@@ -104,6 +105,21 @@ class CpyImportStateMixin:
             return False
         return not (getattr(self, "_runtime_port_module", False) or getattr(self, "_freestanding_module", False))
 
+    def _import_resolves_at_run_time(self, module_name: str) -> bool:
+        """Whether the running program looks for a module that this compile
+        does not provide: with the import system in the program its finders may
+        have the module, and with the module ``builtins`` the program may have
+        replaced ``__import__``. Without either the import raises
+        ModuleNotFoundError where it runs."""
+        if not module_name or module_name.split(".", 1)[0] == "pcc":
+            return False
+        if getattr(self, "_runtime_port_module", False) or getattr(self, "_freestanding_module", False):
+            return False
+        if is_other_platform_module(module_name):
+            return False  # as ``nt`` in os.py on POSIX
+        linked = getattr(self, "_sibling_module_inits", ())
+        return "_imp" in linked or "builtins" in linked
+
     def _plan_unprovided_import_global(self, local_name: str, module_name: str) -> None:
         """Plan the global an import of a module this compile does not
         provide binds, before any function body reads it.
@@ -143,9 +159,10 @@ class CpyImportStateMixin:
         """``from m import *`` counterpart of ``_plan_unprovided_import_global``.
 
         Without a provider the star import raises where it runs and binds
-        nothing, so only a library plans storage for it.
+        nothing, so only an import that the running program resolves plans
+        storage for it.
         """
-        if self._library_import_links_at_run_time(module_name):
+        if self._library_import_links_at_run_time(module_name) or self._import_resolves_at_run_time(module_name):
             self._native_extension_star_module_global(module_name)
 
     def _native_extension_module_global(self, local_name: str) -> ir.GlobalVariable:
@@ -200,6 +217,8 @@ class CpyImportStateMixin:
         """
         if not getattr(self, "_native_extension_star_module_env", {}):
             return None
+        if expr.ident in getattr(self, "_hoisted_qualnames", {}):
+            return None  # the name closure conversion gave a nested function: no global
         return self._emit_owned_module_name_lookup(
             expr, builtin_fallback=is_builtin_name(expr.ident),
         )

@@ -145,7 +145,7 @@ def linux_x86_main_object(data, support=(), memory=()):
         [startup, *(parse_relocatable(obj) for obj in (data, *support, *memory))], entry="_start")
 
 
-def link_main_object(data, target, ir_texts=()):
+def link_main_object(data, target, ir_texts=(), *, test_support_objects=()):
     """Link a program defining main, with no extra writes to stdout.
 
     ``ir_texts`` is its IR, which tells whether it needs the C++ runtime.
@@ -153,13 +153,17 @@ def link_main_object(data, target, ir_texts=()):
     if target == DARWIN_TARGET:
         from pcc.backend.macho_exec import link_executable
 
+        if test_support_objects:
+            raise ValueError("explicit ELF test support is not a Darwin runtime")
         return link_executable([data, *exception_support(ir_texts)])
     from tests.cpp.static_runtime import memory_objects, runtime_objects
     support, memory = runtime_objects(target, ir_texts), memory_objects(target, ir_texts)
+    # Explicit observer/test objects do not select the thread-storage runtime.
+    extras = (*memory, *test_support_objects)
     if target == LINUX_ARM_TARGET:
-        return linux_arm_executable((data, *support, *memory), "main", observe=False, thread_storage=bool(support))
+        return linux_arm_executable((data, *support, *extras), "main", observe=False, thread_storage=bool(support))
     if target == LINUX_TARGET:
-        return linux_x86_main_object(data, support, memory)
+        return linux_x86_main_object(data, support, extras)
     raise ValueError("unsupported C++ test target: " + target)
 
 

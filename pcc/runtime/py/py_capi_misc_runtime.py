@@ -319,7 +319,7 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
@@ -339,7 +339,7 @@ define_global_i32("pcc_capi_eval_owned_map", _EVAL_COUNT)
 
 def _eval_lookup(slots, name) -> int:
     mod = ptr_add(slots, _EVAL_MODULE * C_POINTER_SIZE)
-    store_ptr(mod, 0, py_compiled_module_import_by_name(cstr("_pcc_eval")))
+    store_ptr(mod, 0, py_linked_module_import(cstr("_pcc_eval")))
     if ptr_is_null(load_ptr(mod, 0)):
         if ptr_is_null(py_current_exception()):
             py_raise_owned(py_exc_new(20, cstr("no compiled _pcc_eval module")))

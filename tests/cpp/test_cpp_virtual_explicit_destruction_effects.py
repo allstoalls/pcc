@@ -1,8 +1,11 @@
 """N4659 [class.dtor]/14: unqualified explicit destruction stays virtual."""
+import re
+import signal
 import struct
 
 import pytest
 
+from tests.cpp.non_deleting_lifetime import X86_D0_TRIPWIRE, d0_tripwire_objects
 from tests.cpp.owned_execution import (
     Execution, assert_exact, compile_host_cpp, run_executable, write_host_executable,
 )
@@ -38,7 +41,7 @@ def source_for(base_body, exception_specification=""):
 def test_virtual_explicit_destructor_executes_final_overrider(tmp_path):
     units = (("closed.cpp", source_for("*total=*total*10+2;")),)
     binary = tmp_path / "owned"
-    write_host_executable(compile_host_cpp(units), binary)
+    write_host_executable(compile_host_cpp(units, owned_support_assembly=(X86_D0_TRIPWIRE,)), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
     assert_exact(run_executable(binary), EXPECTED)
     assert_exact(run_executable(reference), EXPECTED)
@@ -50,7 +53,7 @@ def test_virtual_explicit_destructor_with_an_external_call_executes(tmp_path):
     units = (("helper.cpp", source_for("mark(total);")),)
     reference = compile_reference_with_new(units, tmp_path / "reference")
     binary = tmp_path / "owned"
-    write_host_executable(compile_host_cpp(units), binary)
+    write_host_executable(compile_host_cpp(units, owned_support_assembly=(X86_D0_TRIPWIRE,)), binary)
     assert_exact(run_executable(reference), EXPECTED)
     assert_exact(run_executable(binary), EXPECTED)
 
@@ -84,7 +87,8 @@ def test_explicit_destructor_executes_an_internal_leaf_call(tmp_path, specifier,
         source = source.replace(declaration + "{", declaration + " final {")
     units = (("internal.cpp", source),)
     binary = tmp_path / "owned"
-    write_host_executable(compile_host_cpp(units), binary)
+    support = (X86_D0_TRIPWIRE,) if specifier == "virtual" and not exception_specification else ()
+    write_host_executable(compile_host_cpp(units, owned_support_assembly=support), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
     assert_exact(run_executable(binary), EXPECTED)
     assert_exact(run_executable(reference), EXPECTED)
@@ -103,7 +107,8 @@ INTERNAL_HELPERS = (
 def test_nonthrowing_explicit_destructor_allows_external_callees_and_open_overrides(tmp_path, specifier, effect, extra):
     units = (("internal.cpp", source_for_internal_helper(specifier, effect)),) + extra
     binary = tmp_path / "owned"
-    write_host_executable(compile_host_cpp(units), binary)
+    support = (X86_D0_TRIPWIRE,) if specifier == "virtual" else ()
+    write_host_executable(compile_host_cpp(units, owned_support_assembly=support), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
     assert_exact(run_executable(binary), EXPECTED)
     assert_exact(run_executable(reference), EXPECTED)
@@ -246,7 +251,56 @@ def test_open_virtual_explicit_destructor_can_select_override_in_another_tu(tmp_
                                  "Base*p=new(storage)Child(&result);destroy(p);return result;}"),
     )
     binary = tmp_path / "owned"
-    write_host_executable(compile_host_cpp(units), binary)
+    write_host_executable(compile_host_cpp(units, owned_support_assembly=(X86_D0_TRIPWIRE,)), binary)
     reference = compile_reference_with_new(units, tmp_path / "reference")
     assert_exact(run_executable(binary), EXPECTED)
     assert_exact(run_executable(reference), EXPECTED)
+
+
+@pytest.mark.parametrize("target,trap", (
+    ("x86_64-unknown-linux-gnu", bytes.fromhex("0f0b")),
+    ("aarch64-unknown-linux-gnu", bytes.fromhex("000020d4")),
+))
+def test_non_deleting_d0_tripwire_has_one_target_trap(target, trap):
+    from pcc.backend.elf_x86_64 import EM_AARCH64, EM_X86_64, STB_GLOBAL, parse_relocatable
+
+    payload, = d0_tripwire_objects(target)
+    obj = parse_relocatable(payload)
+    assert obj.machine == (EM_X86_64 if target.startswith("x86_64") else EM_AARCH64)
+    symbol, = [item for item in obj.symbols if item.name and item.binding == STB_GLOBAL]
+    assert symbol.name == "_ZdlPvm" and symbol.section_index != 0
+    assert not any(item.name and item.section_index == 0 for item in obj.symbols)
+    assert obj.sections[symbol.section_index - 1].data == trap
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+def test_placement_d0_tripwire_fails_on_actual_virtual_deleting_slot(tmp_path):
+    # A diagnostic ABI observer deliberately takes the D0 vtable slot of the
+    # same placement object, not the valid explicit D1 lifetime operation.
+    # It must never turn attempted deallocation into a successful no-op.
+    source = source_for("*total=*total*10+2;")
+    old = "void dispose(Base* p){p->~Base();}"
+    assert source.count(old) == 1
+    source = source.replace(old,
+        'extern "C" void pcc_test_force_d0(Base*);'
+        'void dispose(Base* p){pcc_test_force_d0(p);}')
+    observer = (
+        ".intel_syntax noprefix\n.text\n.globl pcc_test_force_d0\n"
+        "pcc_test_force_d0:\n  mov rax, QWORD PTR [rdi]\n"
+        "  mov rax, QWORD PTR [rax+8]\n"
+        "  sub rsp, 8\n  call rax\n  add rsp, 8\n  ret\n"
+    )
+    artifact = compile_host_cpp((("force_d0.cpp", source),),
+        owned_support_assembly=(X86_D0_TRIPWIRE, observer))
+    ir = artifact.ir[0]
+    table, = [line for line in ir.splitlines()
+              if line.startswith("@") and "vtable_object_" in line
+              and "class_5Child = internal global" in line]
+    deleting = re.search(r"ptr @_ZN5ChildD1Ev, ptr @([^ }]+)", table)
+    assert deleting is not None
+    body = ir.split("define internal void @" + deleting.group(1) + "(", 1)[1].split("\n}", 1)[0]
+    assert "@_ZN5ChildD1Ev(" in body and "@_ZdlPvm(" in body
+    binary = tmp_path / "intentional-d0"
+    write_host_executable(artifact, binary)
+    assert_exact(run_executable(binary), Execution(-signal.SIGILL, b"", b""))

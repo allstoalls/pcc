@@ -174,6 +174,8 @@ class CUnevaluatedTypeMixin:
             return (self._query_bound_is_constant(node.cond)
                     and self._query_bound_is_constant(node.iftrue if node.iftrue is not None else node.cond)
                     and self._query_bound_is_constant(node.iffalse))
+        if isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID):
+            return node.name.name == "__builtin_types_compatible_p"
         if isinstance(node, c_ast.GenericSelection):
             selected = self._select_generic_association(node)
             return selected is not None and self._query_bound_is_constant(selected)
@@ -193,6 +195,9 @@ class CUnevaluatedTypeMixin:
             self._infer_unevaluated_address_pointee(node.expr)
             return
         if isinstance(node, c_ast.FuncCall):
+            if isinstance(node.name, c_ast.ID) and node.name.name == "__builtin_types_compatible_p":
+                self._builtin_types_compatible_value(node)
+                return
             self._validate_query_expression(node.name)
             for argument in (node.args.exprs if node.args is not None else []):
                 self._validate_query_expression(argument)

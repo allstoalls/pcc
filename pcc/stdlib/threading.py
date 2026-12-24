@@ -11,7 +11,8 @@ Differences:
   which can also park a virtual thread. The classes below are their types;
   they serve subclasses and calls through another name.
 - ``os.fork`` requires that no other thread runs.
-- Trace and profile functions are not supported: setting one raises
+- Trace and profile functions get events only from source that ``exec()``
+  runs; in a program without such source, setting one raises
   NotImplementedError.
 - The deprecated functions and methods warn only in a program that imports
   ``warnings``, so that a program using threads does not link it.
@@ -61,39 +62,84 @@ _error_pending = extern("py_err_occurred", (), c_int64)
 
 # Support for profile and trace hooks
 
-def _refuse_hook(func, name):
-    if func is not None:
-        raise NotImplementedError("threading." + name + "() is not supported")
+_profile_hook = None
+_trace_hook = None
+
+
+def _events():
+    """The module that gives events, which only a program links that names one
+    of these functions (pipeline_dependency_closure.py)."""
+    try:
+        import _pcc_watch
+    except ImportError:
+        raise NotImplementedError("threading: compiled code has no events") from None
+    return _pcc_watch
 
 
 def setprofile(func):
-    """Remove the profile function of new threads; none can be set."""
-    _refuse_hook(func, "setprofile")
+    """Set a profile function for all threads started from the threading module.
+
+    The func will be passed to sys.setprofile() for each thread, before its
+    run() method is called.
+    """
+    global _profile_hook
+    if func is not None:
+        _events()
+    _profile_hook = func
 
 
 def setprofile_all_threads(func):
-    """Remove the profile function of all threads; none can be set."""
-    _refuse_hook(func, "setprofile_all_threads")
+    """Set a profile function for all threads started from the threading module
+    and all Python threads that are currently executing.
+
+    The func will be passed to sys.setprofile() for each thread, before its
+    run() method is called.
+    """
+    setprofile(func)
+    if func is not None or _events_are_linked():
+        _events().set_in_all_threads(func, False)
 
 
 def getprofile():
     """Get the profiler function as set by threading.setprofile()."""
-    return None
+    return _profile_hook
 
 
 def settrace(func):
-    """Remove the trace function of new threads; none can be set."""
-    _refuse_hook(func, "settrace")
+    """Set a trace function for all threads started from the threading module.
+
+    The func will be passed to sys.settrace() for each thread, before its run()
+    method is called.
+    """
+    global _trace_hook
+    if func is not None:
+        _events()
+    _trace_hook = func
 
 
 def settrace_all_threads(func):
-    """Remove the trace function of all threads; none can be set."""
-    _refuse_hook(func, "settrace_all_threads")
+    """Set a trace function for all threads started from the threading module
+    and all Python threads that are currently executing.
+
+    The func will be passed to sys.settrace() for each thread, before its run()
+    method is called.
+    """
+    settrace(func)
+    if func is not None or _events_are_linked():
+        _events().set_in_all_threads(func, True)
 
 
 def gettrace():
     """Get the trace function as set by threading.settrace()."""
-    return None
+    return _trace_hook
+
+
+def _events_are_linked():
+    try:
+        _events()
+    except NotImplementedError:
+        return False
+    return True
 
 
 def _warn_deprecated(message):
@@ -1239,6 +1285,11 @@ class Thread:
             with _active_limbo_lock:
                 _active[self._ident] = self
                 del _limbo[self]
+
+            if _trace_hook:
+                _events().settrace(_trace_hook)
+            if _profile_hook:
+                _events().setprofile(_profile_hook)
 
             try:
                 if self._context is None:

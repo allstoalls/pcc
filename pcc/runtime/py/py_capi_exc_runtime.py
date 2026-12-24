@@ -888,7 +888,7 @@ def _name_exception(cls, name, leaf, namespace) -> int:
     return 0
 
 
-py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_subs_exc_name = extern("py_subs_exc_name", (c_int64,), c_ptr)
 PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
 PyObject_CallObject = extern("PyObject_CallObject", (c_ptr, c_ptr), c_ptr)
@@ -913,7 +913,7 @@ def _warn_with_filters(slots, category, message, stack_level: int) -> int:
     # passed to the compiled warnings module. NULL selects RuntimeWarning.
     if ptr_is_null(category):
         category = global_load_ptr("PyExc_RuntimeWarning")
-    store_ptr(slots, _WARN_MODULE, py_compiled_module_import_by_name(cstr("warnings")))
+    store_ptr(slots, _WARN_MODULE, py_linked_module_import(cstr("warnings")))
     if ptr_is_null(load_ptr(slots, _WARN_MODULE)):
         if not ptr_is_null(py_current_exception()):
             return -1

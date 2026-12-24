@@ -462,15 +462,15 @@ def _attribute_names(cls, kind: int):
     if strcmp(name, cstr("BaseException")) == 0:
         return cstr("__cause__ __context__ __dict__ __traceback__ args ") if getset != 0 else cstr("__suppress_context__ ")
     if strcmp(name, cstr("generator")) == 0:
-        return cstr("__name__ __qualname__ gi_code gi_frame gi_running gi_state gi_suspended ") if getset != 0 else null()
+        return cstr("__name__ __qualname__ gi_code gi_frame gi_running gi_state gi_suspended gi_yieldfrom ") if getset != 0 else null()
     if strcmp(name, cstr("coroutine")) == 0:
-        return cstr("__name__ __qualname__ cr_code cr_frame cr_running cr_state cr_suspended ") if getset != 0 else cstr("cr_origin ")
+        return cstr("__name__ __qualname__ cr_await cr_code cr_frame cr_running cr_state cr_suspended ") if getset != 0 else cstr("cr_origin ")
     if strcmp(name, cstr("method")) == 0:
         return cstr("__doc__ ") if getset != 0 else cstr("__func__ __self__ ")
     if strcmp(name, cstr("code")) == 0:
         return cstr("co_freevars co_varnames ") if getset != 0 else cstr("co_argcount co_filename co_firstlineno co_flags co_kwonlyargcount co_name co_posonlyargcount co_qualname ")
     if strcmp(name, cstr("frame")) == 0:
-        return cstr("f_back f_code f_globals f_lasti f_lineno f_locals ") if getset != 0 else null()
+        return cstr("f_back f_code f_generator f_globals f_lasti f_lineno f_locals ") if getset != 0 else null()
     if strcmp(name, cstr("traceback")) == 0:
         return cstr("tb_next tb_lineno ") if getset != 0 else cstr("tb_frame tb_lasti ")
     if strcmp(name, cstr("module")) == 0:

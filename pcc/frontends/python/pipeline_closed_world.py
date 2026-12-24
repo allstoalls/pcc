@@ -11,6 +11,7 @@ from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS
+from pcc.frontends.python.inner_subclasses import subclass_rows
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 
@@ -1107,6 +1108,7 @@ def _write_reexport_edges_wire(path: str, edges, module_dependencies=(),
             "assignable": dict(global_writes.get("assignable", {})),
             "definitions": dict(global_writes.get("definitions", {})),
             "star_sources": list(global_writes.get("star_sources", ())),
+            "subclasses": [list(row) for row in global_writes.get("subclasses", ())],
         }
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(payload))
@@ -1165,8 +1167,10 @@ def _closed_world_raw_dotted_path(expr, aliases: dict):
     return path
 
 
-def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool) -> tuple:
-    """Return module attribute writes and whether the exports need every body.
+def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_package: bool,
+                                              library: bool, source: str) -> tuple:
+    """Return module attribute writes, whether the exports need every body, and
+    the subclasses the exports do not name (inner_subclasses.subclass_rows).
 
     They do when a receiver changes its class, and when a constructor has a
     number or bool parameter: whether a field that takes it keeps that type
@@ -1292,7 +1296,7 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             object_writes[name] = True
     for name in object_writes:
         writes.append(("", name))
-    return writes, needs_bodies
+    return writes, needs_bodies, subclass_rows(raw_mod, module_name, aliases, library, source)
 
 
 def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:
@@ -1382,8 +1386,8 @@ def _closed_world_publish_assigned_globals(native_exports, attribute_writes, ass
 
 
 def _read_global_writes_wire(path: str):
-    """``(writes, assignable, definitions)`` an export shard recorded in its
-    edges file."""
+    """``(writes, assignable, definitions, subclasses)`` an export shard
+    recorded in its edges file."""
     with open(path, "r", encoding="utf-8") as f:
         payload = json.loads(f.read())
     record = payload.get("global_writes") or {}
@@ -1396,7 +1400,7 @@ def _read_global_writes_wire(path: str):
     definitions = {}
     for module_name, names in (record.get("definitions") or {}).items():
         definitions[str(module_name)] = [str(name) for name in names]
-    return writes, assignable, definitions
+    return writes, assignable, definitions, record.get("subclasses", ())
 
 
 def _read_star_sources_wire(path: str) -> list:

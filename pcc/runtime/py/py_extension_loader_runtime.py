@@ -78,6 +78,10 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
 PyObject_SetAttrString = extern("PyObject_SetAttrString", (c_ptr, c_ptr, c_ptr), c_int32)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
+py_import_system_started = extern("py_import_system_started", (), c_int64)
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)
+py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
 
 
 # Shared with py_sys_modules_owner_*: each published pointer owns one ref.
@@ -218,9 +222,10 @@ def _retain_extension_code(module_name, handle, path) -> int:
     # PyInit may publish methods, exception classes, or partial modules before
     # failing. Their machine code/data outlives cache removal. Retain the DSO
     # for process lifetime, independently of any strong module reference.
-    # Node: name@0, handle@8, next@16, initialized@24 (0 until PyInit returns
-    # a module or definition; see _code_owner_initialized), path@32 (NULL for
-    # an extension linked into the program; see _import_beside_extensions).
+    # Node: name@0, handle@8, next@16, initialized@24 (0 until PyInit returns,
+    # then 1 for a module and 2 for a definition; see _made_its_only_module),
+    # path@32 (NULL for an extension linked into the program; see
+    # _path_beside_extensions).
     owner = malloc(40)
     if ptr_is_null(owner):
         return -1
@@ -256,30 +261,30 @@ def _retain_extension_code(module_name, handle, path) -> int:
     return 0
 
 
-def _code_owner_initialized(module_name) -> int:
-    # Reinitialization is refused once PyInit has handed back a module or a
-    # definition: pcc cannot rebuild a deleted module from it. A PyInit that
-    # returned NULL initialized nothing, so the next import calls it again, as
-    # CPython does. Concurrent attempts may publish two nodes for one name;
-    # every match counts.
+def _made_its_only_module(module_name) -> int:
+    # A PyInit that returned its finished module made the only one: pcc cannot
+    # rebuild a deleted module from it. One that returned a definition makes
+    # another module, and one that returned NULL initialized nothing, so the
+    # next import calls either again, as CPython does. Concurrent attempts may
+    # publish two nodes for one name; every match counts.
     owner = int_to_ptr(atomic_load_i64(
         global_addr("pcc_extension_code_owners"), 0, "acquire"
     ))
     while not ptr_is_null(owner):
         if _cstr_equal(load_ptr(owner, 0), module_name) != 0:
-            if atomic_load_i64(owner, 24, "acquire") != 0:
+            if atomic_load_i64(owner, 24, "acquire") == 1:
                 return 1
         owner = load_ptr(owner, 16)
     return 0
 
 
-def _mark_code_owner_initialized(module_name) -> None:
+def _mark_code_owner_initialized(module_name, result: int) -> None:
     owner = int_to_ptr(atomic_load_i64(
         global_addr("pcc_extension_code_owners"), 0, "acquire"
     ))
     while not ptr_is_null(owner):
         if _cstr_equal(load_ptr(owner, 0), module_name) != 0:
-            atomic_store_i64(owner, 24, 1, "release")
+            atomic_store_i64(owner, 24, result, "release")
         owner = load_ptr(owner, 16)
 
 
@@ -382,7 +387,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
-    if _code_owner_initialized(module_name) != 0:
+    if _made_its_only_module(module_name) != 0:
         _runtime_error(
             cstr("native extension reinitialization unavailable after sys.modules deletion"), module_name
         )
@@ -393,7 +398,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred() != 0:
         return
-    if _code_owner_initialized(module_name) != 0:
+    if _made_its_only_module(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
         return
 
@@ -452,16 +457,16 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
             _runtime_error(cstr("native extension init failed"), module_name)
             return
         return
-    _mark_code_owner_initialized(module_name)
-
     # The PyInit result is a union of managed module and raw PyModuleDef.
     # Classify by the ABI marker with inline loads before any polling call;
     # raw definitions must never enter a managed root or lease.
     definition = null()
     if ptr_eq(load_ptr(module, 0), global_addr("pcc_capi_moduledef_marker")):
         definition = module
+        _mark_code_owner_initialized(module_name, 2)
         store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, pcc_capi_module_from_def(definition, module_name, origin))
     else:
+        _mark_code_owner_initialized(module_name, 1)
         store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, module)
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
         if py_err_occurred() == 0:
@@ -554,10 +559,31 @@ def _set_module_text(module, attribute, value, length: int) -> None:
 
 @c_abi_export("py_native_extension_import")
 def py_native_extension_import(module_name, path):
+    """What the statement ``import module_name`` gives for an extension the
+    compiler found at ``path``: a NEW reference."""
+    if py_import_system_started() == 0:
+        return py_native_extension_load(module_name, path)
+    # The finders of the import system learn where the file is.
+    text = py_str_new(path, strlen(path))
+    if ptr_is_null(text):
+        return null()
+    py_module_attr_store(cstr("<extension files>"), module_name, text)
+    py_decref(text)
+    if py_err_occurred() != 0:
+        return null()
+    return py_compiled_module_import_by_name(module_name)
+
+
+@c_abi_export("py_native_extension_load")
+def py_native_extension_load(module_name, path):
+    """NEW module object of the extension file ``path``, made and run."""
+    linked_init = null()
+    if _cstr_equal(path, _linked_path()) != 0:
+        linked_init = _linked_extension(module_name)
     slots = stack_alloc(_MI_COUNT * C_POINTER_SIZE)
     memset(slots, _MI_TEMP * C_POINTER_SIZE, 48)
     pcc_gc_frame_enter(global_addr("pcc_extension_module_frame_map"), slots)
-    _native_extension_import_into(module_name, path, null(), slots)
+    _native_extension_import_into(module_name, path, linked_init, slots)
     return py_sys_modules_owner_finish(slots)
 
 
@@ -609,13 +635,13 @@ def _candidate_path(site, site_len: int, relative, extension):
     return path
 
 
-def _try_candidate(module_name, site, site_len: int, relative, extension, slots) -> None:
+def _existing_candidate(site, site_len: int, relative, extension):
+    """malloc'd path of an extension file in ``site``, or NULL."""
     path = _candidate_path(site, site_len, relative, extension)
-    if ptr_is_null(path):
-        return
-    if access(path, 0) == 0:
-        store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_native_extension_import(module_name, path))
-    free(path)
+    if not ptr_is_null(path) and access(path, 0) != 0:
+        free(path)
+        return null()
+    return path
 
 
 def _origin_site_length(name, path) -> int:
@@ -639,7 +665,7 @@ def _origin_site_length(name, path) -> int:
     return -1
 
 
-def _import_beside_extensions(module_name, relative, slots) -> None:
+def _path_beside_extensions(relative):
     """Look in the directories the program's extensions were loaded from.
 
     They are its import path: an extension module may import another by name
@@ -655,10 +681,77 @@ def _import_beside_extensions(module_name, relative, slots) -> None:
             name = load_ptr(owner, 0)
             site_len: int = _origin_site_length(name, path)
             if site_len > 0:
-                _try_candidate(module_name, path, site_len, relative, ptr_add(path, site_len + strlen(name)), slots)
-                if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
-                    return
+                found = _existing_candidate(path, site_len, relative, ptr_add(path, site_len + strlen(name)))
+                if not ptr_is_null(found):
+                    return found
         owner = load_ptr(owner, 16)
+    return null()
+
+
+def _path_in_site(site, site_len: int, relative):
+    found = _existing_candidate(site, site_len, relative, cstr(".so"))
+    if ptr_is_null(found):
+        found = _existing_candidate(site, site_len, relative, cstr(".dylib"))
+    if ptr_is_null(found):
+        found = _existing_candidate(site, site_len, relative, cstr(".pyd"))
+    if ptr_is_null(found):
+        found = _existing_candidate(site, site_len, relative, cstr(".dll"))
+    return found
+
+
+def _extension_path(module_name):
+    """malloc'd path of the extension file of ``module_name``: in a package
+    site or beside a loaded extension. NULL when there is none."""
+    relative = _module_relpath(module_name)
+    if ptr_is_null(relative):
+        return null()
+    found = null()
+    start = pcc_platform_getenv(cstr("PCC_PACKAGE_SITE"))
+    if ptr_is_null(start):
+        start = cstr("")
+    while ptr_is_null(found) and load_i8(start, 0) != 0:
+        site_len: int = 0
+        while load_i8(start, site_len) != 0 and load_i8(start, site_len) != 58:
+            site_len = site_len + 1
+        if site_len > 0:
+            found = _path_in_site(start, site_len, relative)
+        start = ptr_add(start, site_len)
+        if load_i8(start, 0) != 0:
+            start = ptr_add(start, 1)
+    if ptr_is_null(found):
+        found = _path_beside_extensions(relative)
+    free(relative)
+    return found
+
+
+@c_abi_export("py_native_extension_path")
+def py_native_extension_path(module_name):
+    """NEW str, the file of the extension module ``module_name``, or None:
+    where the compiler found it, or where an import by name looks."""
+    known = py_module_attr_get(cstr("<extension files>"), module_name)
+    if not ptr_is_null(known) or py_err_occurred() != 0:
+        return known
+    if not ptr_is_null(_linked_extension(module_name)):
+        return py_str_new(_linked_path(), strlen(_linked_path()))
+    path = _extension_path(module_name)
+    if ptr_is_null(path):
+        known = global_load_ptr("py_None")
+        py_incref(known)
+        return known
+    known = py_str_new(path, strlen(path))
+    free(path)
+    return known
+
+
+def _linked_path():
+    """What stands for the file of an extension linked into the program."""
+    return cstr("<statically linked>")
+
+
+def _linked_extension(module_name):
+    return _find_linked_extension_from(int_to_ptr(atomic_load_i64(
+        global_addr("pcc_linked_extensions"), 0, "acquire"
+    )), module_name)
 
 
 def _native_extension_import_by_name_into(module_name, slots) -> None:
@@ -667,7 +760,7 @@ def _native_extension_import_by_name_into(module_name, slots) -> None:
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
         return
-    if _code_owner_initialized(module_name) != 0:
+    if _made_its_only_module(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after sys.modules deletion"), module_name)
         return
     if py_compiled_module_ensure_parent_packages(module_name) != 0:
@@ -675,47 +768,17 @@ def _native_extension_import_by_name_into(module_name, slots) -> None:
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_import_cached(module_name))
     if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
         return
-    if _code_owner_initialized(module_name) != 0:
+    if _made_its_only_module(module_name) != 0:
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
         return
-    linked_init = _find_linked_extension_from(int_to_ptr(atomic_load_i64(
-        global_addr("pcc_linked_extensions"), 0, "acquire"
-    )), module_name)
+    linked_init = _linked_extension(module_name)
     if not ptr_is_null(linked_init):
-        _native_extension_import_into(module_name, cstr("<statically linked>"), linked_init, slots)
+        _native_extension_import_into(module_name, _linked_path(), linked_init, slots)
         return
-    relative = _module_relpath(module_name)
-    if ptr_is_null(relative):
-        return
-    start = pcc_platform_getenv(cstr("PCC_PACKAGE_SITE"))
-    if ptr_is_null(start):
-        start = cstr("")
-    while load_i8(start, 0) != 0:
-        end = start
-        while load_i8(end, 0) != 0 and load_i8(end, 0) != 58:
-            end = ptr_add(end, 1)
-        site_len: int = 0
-        cursor = start
-        while not ptr_eq(cursor, end):
-            site_len = site_len + 1
-            cursor = ptr_add(cursor, 1)
-        if site_len > 0:
-            _try_candidate(module_name, start, site_len, relative, cstr(".so"), slots)
-            if ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
-                _try_candidate(module_name, start, site_len, relative, cstr(".dylib"), slots)
-            if ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
-                _try_candidate(module_name, start, site_len, relative, cstr(".pyd"), slots)
-            if ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) and not py_err_occurred():
-                _try_candidate(module_name, start, site_len, relative, cstr(".dll"), slots)
-            if not ptr_is_null(load_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE)) or py_err_occurred():
-                free(relative)
-                return
-        if load_i8(end, 0) == 0:
-            start = end
-        else:
-            start = ptr_add(end, 1)
-    _import_beside_extensions(module_name, relative, slots)
-    free(relative)
+    path = _extension_path(module_name)
+    if not ptr_is_null(path):
+        store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_native_extension_load(module_name, path))
+        free(path)
 
 
 @c_abi_export("py_native_extension_import_by_name")

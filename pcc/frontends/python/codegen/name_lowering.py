@@ -1000,6 +1000,13 @@ class NameLoweringMixin:
                 return self._emit_str_literal(source_filename)
             if expr.ident in ("__package__", "__spec__") and not self._skip_program_main:
                 return self._emit_none_literal()
+            if expr.ident in ("__spec__", "__loader__"):
+                return self._emit_owned_namespace_runtime_value(
+                    "py_module_import_attribute",
+                    (self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".import.importer"),
+                     self._attr_name_ptr(expr.ident)),
+                    expr,
+                )
             if expr.ident == "__package__":
                 module_name = self.ast_module.name or ""
                 source_filename = getattr(self, "_module_source_path", "") or ""

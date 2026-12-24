@@ -220,19 +220,19 @@ If False, read() will raise OSError."""
 If False, write() will raise OSError."""
         return False
 
-    def _checkClosed(self, msg=None):
+    def _checkClosed(self):
         if self.closed:
             raise ValueError("I/O operation on closed file.")
 
-    def _checkSeekable(self, msg=None):
+    def _checkSeekable(self):
         if self.seekable() is not True:
             raise UnsupportedOperation("File or stream is not seekable.")
 
-    def _checkReadable(self, msg=None):
+    def _checkReadable(self):
         if self.readable() is not True:
             raise UnsupportedOperation("File or stream is not readable.")
 
-    def _checkWritable(self, msg=None):
+    def _checkWritable(self):
         if self.writable() is not True:
             raise UnsupportedOperation("File or stream is not writable.")
 

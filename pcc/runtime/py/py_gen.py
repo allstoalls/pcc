@@ -519,10 +519,19 @@ def py_gen_set_code(gen, descriptor) -> None:
         store_ptr(gen, PYGENOBJECT_CODE_OFFSET, descriptor)
 
 
+@c_abi_export("py_gen_code")
+def py_gen_code(gen):
+    """The static descriptor that py_gen_set_code recorded, or NULL. The body
+    of a coroutine names that coroutine there (py_gen_shown)."""
+    if (load_i64(gen, PYGENOBJECT_CODE_OFFSET) & 1) != 0:
+        return null()
+    return load_ptr(gen, PYGENOBJECT_CODE_OFFSET)
+
+
 @c_abi_export("py_gen_qualname")
 def py_gen_qualname(gen):
     """The generator function's __qualname__ as a C string, or NULL."""
-    descriptor = load_ptr(gen, PYGENOBJECT_CODE_OFFSET)
+    descriptor = py_gen_code(gen)
     if ptr_is_null(descriptor) != 0:
         return null()
     return load_ptr(descriptor, 16)
@@ -709,15 +718,32 @@ def py_gen_state(gen) -> int:
     state: int = load_i64(gen, 32)
     # A suspended coroutine may temporarily own raw throw arguments in its
     # traced send slot. Dispatch still targets the same positive resume index.
-    # The upper half is the line it waits at (py_gen_line).
-    return (-state if state < 0 else state) & 0xFFFFFFFF
+    # Above it are the two numbers of py_gen_delegate and py_gen_line.
+    return (-state if state < 0 else state) & 0x3FFFFF
 
 
 @c_abi_export("py_gen_line")
 def py_gen_line(gen) -> int:
     """The line at which a generator is suspended, or 0."""
     state: int = load_i64(gen, 32)
-    return (-state if state < 0 else state) >> 32
+    return (-state if state < 0 else state) >> 42
+
+
+@c_abi_export("py_gen_delegate")
+def py_gen_delegate(gen):
+    """NEW ref to the iterator that a suspended generator's ``yield from`` or
+    ``await`` waits for, or NULL. The state word has one more than the index
+    of the frame cell that holds it."""
+    if (load_i64(gen, 40) & 3) != 0:
+        return null()
+    state: int = load_i64(gen, 32)
+    cell: int = ((-state if state < 0 else state) >> 22) & 0xFFFFF
+    if cell == 0:
+        return null()
+    frame = gen
+    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) == 0:
+        frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
+    return py_gen_frame_get(frame, cell - 1)
 
 
 @c_abi_export("py_gen_set_state")

@@ -235,7 +235,7 @@ ORIGINALS = {
 }
 
 
-def owned_executable(source, monkeypatch):
+def owned_executable(source, monkeypatch, *, test_support_objects=()):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.driver.project import TranslationUnit
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
@@ -254,7 +254,7 @@ def owned_executable(source, monkeypatch):
         assert first == compile_original()
         obj = emit_owned_object(first[0][1], target)
         assert obj == emit_owned_object(first[0][1], target)
-        return link_main_object(obj, target, (first[0][1],))
+        return link_main_object(obj, target, (first[0][1],), test_support_objects=test_support_objects)
 
 
 @pytest.mark.integration

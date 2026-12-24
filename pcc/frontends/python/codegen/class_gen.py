@@ -8775,7 +8775,31 @@ class ClassLowering:
     def method_overridden_by_subclass(
         self, info: ClassInfo, method_name: str
     ) -> bool:
-        """True if a possible runtime subclass overrides ``method_name``.
+        """True if a possible runtime subclass overrides ``method_name``."""
+        return (self.method_overridden_in_program(info, method_name)
+                or self.class_open_at_run_time(info))
+
+    def class_open_at_run_time(self, info: ClassInfo) -> bool:
+        """Whether source the program reads when it runs can subclass
+        ``info`` and override any of its methods (inner_subclasses). Such a
+        class is not known here, so a direct call needs a guard."""
+        native_exports = self.parent._native_module_exports
+        if native_exports is not None:
+            if self._external_method_overrides is None:
+                self._external_method_overrides = build_export_method_overrides(
+                    native_exports
+                )
+            owner = info.owning_module or self.parent.ast_module.name
+            name = info.export_class_name or info.name
+            if "*" in self._external_method_overrides.get(owner + "." + name, ()):
+                return True
+        facts = self.own_class_facts(info)
+        return facts is not None and "*" in facts.get(DESCENDANT_METHODS, ())
+
+    def method_overridden_in_program(
+        self, info: ClassInfo, method_name: str
+    ) -> bool:
+        """True if a subclass the program's modules make overrides ``method_name``.
 
         A type hint identifies a compatible base class, not the receiver's
         exact runtime class.  Direct instance-method dispatch is therefore
@@ -8833,7 +8857,7 @@ class ClassLowering:
         # Resolving an inherited hook can declare an external class or finish
         # its bases. Include that graph before returning a negative result.
         if cache is not None and self._dispatch_descendants is not cache:
-            return self.method_overridden_by_subclass(info, method_name)
+            return self.method_overridden_in_program(info, method_name)
         return False
 
     def method_name_assigned_in_module(self, method_name: str) -> bool:

@@ -566,7 +566,7 @@ def _part_47(out):
     _append_method(out, '_emit_stmt', (('self', 'pos', False), ('stmt', 'pos', False)))
     _append_method(out, '_emit_thread_safepoint', (('self', 'pos', False),))
     _append_method(out, '_emit_application_safepoint', (('self', 'pos', False), ('runs_signal_handlers', 'pos', True)))
-    _append_method(out, '_instrument_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('qualname', 'pos', True), ('module_frame', 'pos', True), ('captured', 'pos', True)))
+    _append_method(out, '_instrument_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('qualname', 'pos', True), ('module_frame', 'pos', True), ('captured', 'pos', True), ('generator', 'pos', True)))
     _append_method(out, '_open_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('module_frame', 'pos', True)))
     _append_method(out, '_pooled_cstr_ptr', (('self', 'pos', False), ('payload', 'pos', False), ('prefix', 'pos', True)))
     _append_method(out, '_zero_of', (('self', 'pos', False), ('ir_ty', 'pos', False)))
@@ -752,7 +752,7 @@ def _part_63(out):
 def _part_64(out):
     _append_method(out, '_emit_set_algebra_call', (('self', 'pos', False), ('expr', 'pos', False), ('dynamic', 'pos', True), ('', 'kw_only', False), ('receiver_slot', 'kw_only', True), ('output_slot', 'kw_only', True), ('algebra_method', 'kw_only', True)))
     _append_method(out, '_emit_for_unpack_assign', (('self', 'pos', False), ('stmt', 'pos', False), ('name', 'pos', False)))
-    _append_method(out, '_emit_generator_yield_value', (('self', 'pos', False), ('value', 'pos', False), ('', 'kw_only', False), ('resume_err_target', 'kw_only', True), ('resume_args_target', 'kw_only', True), ('result_slot', 'kw_only', True)))
+    _append_method(out, '_emit_generator_yield_value', (('self', 'pos', False), ('value', 'pos', False), ('', 'kw_only', False), ('resume_err_target', 'kw_only', True), ('resume_args_target', 'kw_only', True), ('result_slot', 'kw_only', True), ('delegate_slot', 'kw_only', True)))
     _append_method(out, '_emit_generator_take_send', (('self', 'pos', False),))
     _append_method(out, '_generator_frame_helper', (('self', 'pos', False), ('operation', 'pos', False)))
     _append_method(out, '_generator_frame_take', (('self', 'pos', False), ('frame', 'pos', False), ('index', 'pos', False), ('name', 'pos', False)))

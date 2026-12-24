@@ -60,6 +60,7 @@ _SSA_FALLBACK_BUILTINS = frozenset({
     "__builtin_mul_overflow",
     "__builtin_mul_overflow_p",
     "__builtin_classify_type",
+    "__builtin_types_compatible_p",
     "__builtin_prefetch",
     "__builtin_assume",
     "__builtin_unreachable",
