@@ -359,13 +359,13 @@ def _runtime_signatures_part_8():
     "py_float_value_of": (_DOUBLE, [_PYOBJ], False),
     "py_float_is_integer": (_I64, [_PYOBJ], False),
     # float.fromhex(str) -> float; may raise ValueError / OverflowError.
-    "py_float_fromhex": (_PYOBJ, [_PYOBJ], False),
-    "py_float_add": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_9():
     return {
+    "py_float_fromhex": (_PYOBJ, [_PYOBJ], False),
+    "py_float_add": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_float_round_ndigits": (_PYOBJ, [_DOUBLE, _I64], False),
     "py_float_format_fixed": (_PYOBJ, [_PYOBJ, _I64], False),
     # math.sqrt's ValueError "<prefix><repr(value)>"; returns NULL.
@@ -879,12 +879,12 @@ def _runtime_signatures_part_20():
     "py_compiled_module_register_component": (_I64, [_CSTR, _PTR], False),
     "py_main_module_publish": (_I64, [_CSTR], False),
     "py_main_module": (_PYOBJ, [], False),
-    "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
     }
 
 
 def _runtime_signatures_part_21():
     return {
+    "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     # ModuleNotFoundError for a module, whose parent may be no package.
     "py_raise_module_not_found": (_VOID, [_CSTR, _CSTR], False),
@@ -1280,12 +1280,12 @@ def _runtime_signatures_part_29():
     "py_raise": (_VOID, [_PYOBJ], False),
     "py_raise_from": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_handled_context_push": (_VOID, [_PTR, _PTR], False),
-    "py_handled_context_pop": (_I64, [_PTR], False),
     }
 
 
 def _runtime_signatures_part_30():
     return {
+    "py_handled_context_pop": (_I64, [_PTR], False),
     "py_handled_exception_slot": (_PTR, [], False),
     "py_handled_context_head": (_PTR, [], False),
     "py_handled_context_set": (_VOID, [_PTR], False),
