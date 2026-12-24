@@ -2,7 +2,7 @@
 
 CPython 3.15.3's Lib/contextlib.py, with the modules that it imports kept out
 of a program that does not need them: exit stacks are lists, a function's kind
-is read from its code flags, and os is imported by chdir. An exit stack asks a
+is read from its code flags, and ``os`` is imported by chdir. An exit stack asks a
 file or a lock itself for its methods. A static @contextmanager is lowered by
 the compiler and does not reach this file.
 """
