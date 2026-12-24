@@ -32,13 +32,16 @@ TARGETS = (
     ('x86_64-pc-windows-msvc', 'long long', 'long long', 16, True),
 )
 # wint_t is int on Darwin, unsigned short on Windows, else unsigned int; the limits are promoted.
+# glibc's int_fast16_t and int_fast32_t are the machine word.
+FAST = {'x86_64-unknown-linux-gnu': 'long', 'aarch64-unknown-linux-gnu': 'long'}
 WINT = {'arm64-apple-darwin': ('int', -(1 << 31), (1 << 31) - 1), 'x86_64-pc-windows-msvc': ('int', 0, 65535)}
 
 
-def aliases(exact, wide):
-    result = {}
+def aliases(target, exact, wide):
+    result, word = {}, FAST.get(target)
     for family in ('', '_least', '_fast'):
-        for bits, signed in ((8, 'signed char'), (16, 'short'), (32, 'int'), (64, exact)):
+        fast = word if family == '_fast' else None
+        for bits, signed in ((8, 'signed char'), (16, fast or 'short'), (32, fast or 'int'), (64, exact)):
             result['int' + family + str(bits) + '_t'] = signed
             result['uint' + family + str(bits) + '_t'] = 'unsigned ' + ('char' if bits == 8 else signed)
     for name in ('intptr_t', 'intmax_t'):
@@ -50,8 +53,9 @@ def aliases(exact, wide):
 def limits(target, exact, wide, wchar_bits, wchar_unsigned):
     result = []
     for family in ('', '_LEAST', '_FAST'):
-        for bits in (8, 16, 32, 64):
-            stem = 'INT' + family + str(bits)
+        for named in (8, 16, 32, 64):
+            stem = 'INT' + family + str(named)
+            bits = 64 if family == '_FAST' and named in (16, 32) and target in FAST else named
             dtype = exact if bits == 64 else 'int'
             result.extend(((stem + '_MIN', dtype, -(1 << (bits - 1))),
                            (stem + '_MAX', dtype, (1 << (bits - 1)) - 1),
@@ -74,7 +78,7 @@ def limits(target, exact, wide, wchar_bits, wchar_unsigned):
 def test_stdint_aliases_are_the_owned_target_c_integer_types(target, exact, wide, wchar_bits, wchar_unsigned):
     parser = CppParser(target_triple=target)
     parser.parse(preprocess_cpp('#include <stdint.h>\n#include <stdint.h>\n', target_triple=target))
-    expected = aliases(exact, wide)
+    expected = aliases(target, exact, wide)
     for name, dtype in expected.items():
         assert parser.scope.names[name].kind == 'type'
         assert parser.scope.names[name].dtype == dtype
@@ -146,7 +150,7 @@ def test_cpp_and_owned_c_headers_have_identical_integer_macro_contract(target, e
 
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_apple_functions_have_the_names_of_the_sdk_types(tmp_path):
-    names = sorted(aliases('', ''))
+    names = sorted(aliases('arm64-apple-darwin', '', ''))
     source = '#include <stdint.h>\n' + ''.join('struct tag_' + name + ';void take(' + name + '*,tag_' + name + '*){}\n'
                                               for name in names)
     parser = CppParser(target_triple='arm64-apple-darwin')
