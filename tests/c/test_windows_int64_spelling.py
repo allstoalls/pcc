@@ -111,3 +111,14 @@ def test_other_targets_do_not_gain_microsoft_spelling(target):
 def test_unknown_reserved_type_still_rejected(parser):
     with pytest.raises(ParseError):
         _parse(parser, "__pcc_not_a_type unknown;")
+
+
+@pytest.mark.parametrize("declaration", (
+    "__declspec(dllexport) int f(void);",
+    '__declspec(deprecated("use g")) int f(void);',
+    "__declspec(noinline) static int f(void) { return 1; }",
+    "__declspec(align(16)) int f;",
+))
+def test_declspec_is_an_attribute(parser, declaration):
+    assert _parse(parser, declaration).ext[0] is not None
+    assert "__declspec" in preprocess(declaration, target_triple="x86_64-unknown-linux-gnu")

@@ -39,7 +39,7 @@ def test_owned_process_argv_environment_and_suppression(native_compiler, tmp_pat
             char *args[] = {argv[0], "child", "", "two words \"quote\" \\ trailing\\", "中文", 0};
             char *env[] = {"PCC_CHILD_ONLY=present", 0};
             long long pid = pcc_platform_spawnp(args, env, 1);
-            if (pid <= 0) return 1;
+            if (pid <= 0) return 64 - pid;  /* 64 + errno */
             int status = 0;
             if (pcc_platform_waitpid(pid, &status, 0) != pid) return 2;
             if (py_process_normalize_wait_status(status) != 23) return 3;
@@ -88,7 +88,9 @@ def test_windows_process_pipe_eof_and_handle_cleanup(native_compiler, tmp_path):
                 return 0;
             }
             unsigned int before = 0, after = 0;
-            if (!GetProcessHandleCount(GetCurrentProcess(), &before)) return 1;
+            /* Windows keeps some handles of the first launch, so the second
+               round has to leave as many as the first one did. */
+            for (int round = 0; round < 2; ++round) {
             void *reader = 0, *writer = 0;
             if (!CreatePipe(&reader, &writer, 0, 0)) return 2;
             if (!SetHandleInformation(writer, 1, 1)) return 3;
@@ -118,8 +120,10 @@ def test_windows_process_pipe_eof_and_handle_cleanup(native_compiler, tmp_path):
                 if (pcc_win_spawn_process("Z:\\pcc-no-such-file-7f6e.exe", args, env, 1) >= 0) return 9;
                 if (pcc_win_spawn_process_pipe("Z:\\pcc-no-such-file-7f6e.exe", args, env, 1, &fd) >= 0) return 10;
             }
+            before = after;
             if (!GetProcessHandleCount(GetCurrentProcess(), &after)) return 11;
-            if (after != before) return 12;
+            }
+            if (after != before) return after > before ? 64 + after - before : 12;
             pcc_platform_write(1, "handles-ok\n", 11);
             return 0;
         }

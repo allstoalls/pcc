@@ -3,6 +3,8 @@ import platform
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import C_SYMBOL_PREFIX, run_assembler
 
@@ -14,6 +16,7 @@ PLATFORM_SOURCE = (
 PLATFORM_SYMBOLS = (
     "pcc_platform_read",
     "pcc_platform_write",
+    "pcc_platform_write_text",
     "pcc_platform_close",
     "pcc_platform_getpid",
 )
@@ -66,6 +69,7 @@ def _run_platform_harness(tmp_path: Path, name: str, obj: Path) -> None:
     executable = tmp_path / name
     harness.write_text(
         r"""
+#include <errno.h>
 #include <stdint.h>
 #include <unistd.h>
 
@@ -85,6 +89,7 @@ int main(void) {
     if (pcc_platform_close(fds[0]) != 0) return 5;
     if (in[0] != 'o' || in[5] != '!') return 6;
     if (pcc_platform_getpid() != (long)getpid()) return 7;
+    if (pcc_platform_close(-1) != -EBADF) return 8;
     return 0;
 }
 """,
@@ -137,6 +142,53 @@ def test_platform_io_object_has_only_named_darwin_boundary(tmp_path):
 def test_platform_io_self_backend_runs_same_abi(tmp_path):
     obj = _build_platform_self_object(tmp_path)
     _run_platform_harness(tmp_path, "platform_io_self", obj)
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+@pytest.mark.parametrize("windows_text", (False, True))
+def test_text_writes_end_lines_as_the_platform_does(tmp_path, windows_text):
+    """The branch a Windows runtime takes runs here against a pipe."""
+    source = PLATFORM_SOURCE.read_text(encoding="utf-8")
+    choice = "load_i8(target_sys_platform(), 0) != 119"
+    assert source.count(choice) == 1
+    if windows_text:
+        source = source.replace(choice, "load_i8(target_sys_platform(), 0) == 119")
+    module = tmp_path / "freestanding_platform_io.py"
+    module.write_text(source, encoding="utf-8")
+    unit = tmp_path / "text.ll"
+    pipeline.compile_python(str(module), str(unit), emit_llvm_only=True, python_library=True)
+    harness = tmp_path / "text.c"
+    harness.write_text(r"""
+#include <string.h>
+#include <unistd.h>
+long pcc_platform_write_text(long fd, const void *buf, long size);
+static char text[9000], expected[18000], got[18000];
+int main(int count, char **arguments) {
+    int windows = arguments[1][0] == '1', ends[2];
+    long wanted = 0, done = 0, received = 0, step;
+    for (int i = 0; i < 9000; i++) text[i] = (char)(128 + i % 127);
+    text[0] = text[1] = text[4095] = text[4096] = text[8999] = '\n';
+    for (int i = 0; i < 9000; i++) {
+        if (windows && text[i] == '\n') expected[wanted++] = '\r';
+        expected[wanted++] = text[i];
+    }
+    if (pipe(ends) != 0) return 1;
+    while (done < 9000) {
+        step = pcc_platform_write_text(ends[1], text + done, 9000 - done);
+        if (step <= 0) return 2;
+        done += step;
+    }
+    if (done != 9000 || pcc_platform_write_text(-1, text, 1) >= 0) return 3;
+    close(ends[1]);
+    while ((step = read(ends[0], got + received, sizeof got - received)) > 0) received += step;
+    return received == wanted && memcmp(got, expected, wanted) == 0 ? 0 : 4;
+}
+""", encoding="utf-8")
+    program = tmp_path / "text"
+    build = run_assembler(["clang", str(harness), str(unit), "-o", str(program)],
+                          capture_output=True, text=True, timeout=30)
+    assert build.returncode == 0, build.stdout + build.stderr
+    assert subprocess.run([str(program), str(int(windows_text))], timeout=30).returncode == 0
 
 
 def test_linux_platform_io_lowers_to_raw_syscalls(tmp_path):

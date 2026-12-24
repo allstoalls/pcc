@@ -67,6 +67,9 @@ class _EncoderModel:
                 TypeError(bytes(prefix.data).rstrip(b"\0").decode() + type(value).__name__
                           + bytes(suffix.data).rstrip(b"\0").decode())),
             "py_unicode_encode_error": self.unicode_error,
+            # A program without the module _codecs.
+            "py_compiled_module_import_by_name": lambda _name: None,
+            "py_err_occurred": lambda: int(self.error is not None),
         })
         exec(_RUNTIME_FUNCTIONS, namespace)
         self.namespace = namespace

@@ -207,12 +207,56 @@ OWNER_PROGRAM = FUNCTIONS + textwrap.dedent('''\
 ''')
 
 
+ASSIGNMENT_PROGRAM = textwrap.dedent('''\
+    from pcc import i64
+    import gc
+    from pcc.extern import c_int64, extern
+    live_bytes = extern('pcc_os_heap_in_use_bytes', (), c_int64)
+    actual_backend = extern('pcc_gc_backend', (), c_int64)
+    MODULE: i64 = i64(3)
+    class Box:
+        def big(self):
+            return int('9223372036854775807')
+        def number(self):
+            return float('2.5')
+    def exercise():
+        global MODULE
+        box = Box()
+        high = box.big()
+        name: i64 = i64(high)
+        call: i64 = i64(box.big())
+        item: i64 = i64([high][0])
+        MODULE = i64(high)
+        assert name == call and call == item and item == MODULE
+        first: float = box.number()
+        second: float = float(box.number())
+        assert first + second == 5.0
+        # A borrowed source keeps the object its own slot holds.
+        assert high == 9223372036854775807
+    def scan():
+        for index in range(512):
+            exercise()
+        gc.collect()
+        gc.collect()
+    def main():
+        scan()
+        before = live_bytes()
+        scan()
+        middle = live_bytes()
+        scan()
+        after = live_bytes()
+        print(actual_backend(), middle - before, after - middle)
+    main()
+''')
+
+
 @pytest.mark.integration
+@pytest.mark.parametrize('program', (OWNER_PROGRAM, ASSIGNMENT_PROGRAM), ids=('min-max', 'assignment'))
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_i64_min_max_releases_boxed_items(python_program_compiler,
+def test_i64_min_max_releases_boxed_items(python_program_compiler, program,
                                         explicit_owned_runtime, tmp_path, capfd):
     source = tmp_path / 'i64_min_max_owners.py'
-    source.write_text(OWNER_PROGRAM)
+    source.write_text(program)
     binary = tmp_path / 'i64_min_max_owners'
     python_program_compiler(str(source), str(binary), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(explicit_owned_runtime))

@@ -128,6 +128,7 @@ def test_user_class_builder_field_does_not_emit_scaffold_externs():
     assert "@py_cpy_decref" in ir_on
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_layer1_shaped_off_still_uses_py_cpy_for_those_patterns():
     """Historical regression guard. This synthetic source no longer
     forces ``py_cpy_*`` in OFF mode — the typed-int / native runtime

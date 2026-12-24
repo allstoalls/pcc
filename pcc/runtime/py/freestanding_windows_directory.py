@@ -142,11 +142,12 @@ def tempdir_open_relative(parent: c_ptr, name: c_ptr, length: i64, create: i64, 
         options = options | 1  # FILE_DIRECTORY_FILE, FILE_CREATE only.
     # DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY.
     # No SHARE_DELETE prevents the opened entry being replaced by pathname.
+    # SHARE_WRITE lets a rename into this directory open it to add an entry.
     # Share mode does NOT prohibit reparse-attribute changes. DONT_REPARSE
     # rejects reparses encountered during single-component name resolution;
     # enumeration/deletion use the retained object handle, never its pathname.
     status: i64 = NtCreateFile(output, 1114241,
-        attributes, status_block, null(), 128, 1, 2 if create else 1,
+        attributes, status_block, null(), 128, 3, 2 if create else 1,
         options, null(), 0)
     release_failed: i64 = 0
     if not ptr_is_null(load_ptr(descriptor, 0)):
@@ -219,7 +220,7 @@ def tempdir_create(path: c_ptr, output: c_ptr) -> i64:
     second: i64 = load_i8(wide, parent_end + 1)
     store_i8(wide, parent_end, 0)
     store_i8(wide, parent_end + 1, 0)
-    parent = CreateFileW(wide, 160, 1, null(), 3, 35651584, null())
+    parent = CreateFileW(wide, 160, 3, null(), 3, 35651584, null())
     failure: i64 = error() if ptr_to_int(parent) == -1 else 0
     store_i8(wide, parent_end, first)
     store_i8(wide, parent_end + 1, second)

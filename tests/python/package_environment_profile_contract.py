@@ -9,6 +9,7 @@ tests/kernel/test_package_gpu_capabilities.py.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -101,6 +102,10 @@ print(json.dumps({{"ok": True, "installs": [{{"build_report": {{"skipped": True}
 """
     pcc1.write_text(script, encoding="utf-8")
     pcc1.chmod(0o755)
+    if os.name == "nt":  # Windows starts no script by its ``#!`` line.
+        command = tmp_path / "pcc1.cmd"
+        command.write_text(f'@"{sys.executable}" "{pcc1}" %*\n', encoding="utf-8")
+        return command, counter
     return pcc1, counter
 
 

@@ -35,6 +35,8 @@ RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
 ARCHIVE_NAME = "libpy_runtime_pcc_py.a"
 
 
+# The C driver rebinds one reserved mapping with mmap.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_granule_cache_survives_raw_address_reuse(
     tmp_path: Path, pcc_runtime_archive: Path,
 ) -> None:

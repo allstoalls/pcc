@@ -248,7 +248,7 @@ def test_publication_state_preserves_failure_identity_and_closes_arenas(
 
 @pytest.mark.integration
 def test_publication_state_native_program_matches_cpython_and_preimage(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     """Execute the real wire merger, not a parser shortcut or a memory probe."""
     exports, summaries = _fixture(True)
@@ -315,7 +315,7 @@ def test_publication_state_native_program_matches_cpython_and_preimage(
     assert reference.stderr == ""
     assert reference.stdout == "2 15 9\nTrue\n"
     expected_wires = [(tmp_path / f"reference_{index}.wire").read_bytes() for index in range(2)]
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )

@@ -278,7 +278,7 @@ PROGRAM = (
 
 @pytest.mark.integration
 def test_native_tuple_planner_and_rewrite_match_typed_host_ast(
-    tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
+    tmp_path, monkeypatch, pcc_runtime_archive, compiler_program_compiler,
 ):
     from pcc.frontends.python import tuple_scalar_replacement as rewrite
     from pcc.frontends.python.pipeline_ast_wire import (
@@ -348,7 +348,7 @@ def main():
 
 main()
 ''', encoding="utf-8")
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )

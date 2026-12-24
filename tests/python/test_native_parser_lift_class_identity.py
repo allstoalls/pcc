@@ -42,12 +42,12 @@ def test_parser_lift_class_identity_reference():
 
 @pytest.mark.integration
 def test_native_parser_lift_preserves_both_class_families(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     source = tmp_path / "parser_lift.py"
     source.write_text(PROGRAM)
     binary = tmp_path / "parser_lift"
-    python_program_compiler(str(source), str(binary), backend="self",
+    compiler_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on",
                             runtime_archive=str(pcc_runtime_archive))
     for backend in (0,):

@@ -17,6 +17,8 @@ import sys
 
 import pytest
 
+from pcc.frontends.python.pipeline_runtime_archive import target_id, write_target_stamp
+from pcc.frontends.python.pipeline_targets import host_target_triple
 from pcc.tools.runtime_archive_provenance import verify_runtime_archive_manifest
 from tests.python.pcc1_gate import find_current_pcc1
 
@@ -46,8 +48,9 @@ def _install_runtime_bundle(source: Path, destination: Path) -> Path:
     destination.mkdir(parents=True)
     archive = destination / source.name
     shutil.copy2(source, archive)
-    for suffix in (".provenance.json", ".capi_syms", ".target"):
+    for suffix in (".provenance.json", ".capi_syms"):
         shutil.copy2(Path(str(source) + suffix), Path(str(archive) + suffix))
+    write_target_stamp(str(archive), target_id(host_target_triple()))
     manifest = Path(str(archive) + ".provenance.json")
     inventory = Path(str(archive) + ".capi_syms")
     target = Path(str(archive) + ".target").read_text(encoding="utf-8").strip()
@@ -68,7 +71,7 @@ def _install_runtime_bundle(source: Path, destination: Path) -> Path:
 
 
 @pytest.fixture(scope="module")
-def installed_python3(tmp_path_factory: pytest.TempPathFactory):
+def installed_python3(tmp_path_factory: pytest.TempPathFactory, pcc_runtime_archive):
     root = tmp_path_factory.mktemp("installed-pcc1-tooling")
     current = find_current_pcc1(ROOT)
     assert current is not None, "receipt-current pcc1 is required"
@@ -77,8 +80,8 @@ def installed_python3(tmp_path_factory: pytest.TempPathFactory):
     shutil.copy2(current, executable)
     executable.chmod(executable.stat().st_mode | 0o111)
 
-    source_runtime = ROOT / "pcc/runtime/libpy_runtime_pcc_py.a"
-    verify_runtime_archive_manifest(source_runtime, runtime_root=source_runtime.parent)
+    source_runtime = Path(pcc_runtime_archive)
+    verify_runtime_archive_manifest(source_runtime, runtime_root=ROOT / "pcc/runtime")
     runtime = _install_runtime_bundle(source_runtime, root / "runtime")
 
     env = os.environ.copy()

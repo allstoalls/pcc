@@ -117,6 +117,7 @@ main()
 
 
 @pytest.mark.parametrize("kind", ["native", "packed", "macho"])
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_merge_rebases_each_relocation_without_an_intermediate_copy(tmp_path, monkeypatch, kind):
     from pcc.backend import macho_link
     from pcc.backend.macho_exec import link_prepared_executable
@@ -158,6 +159,7 @@ def test_merge_rebases_each_relocation_without_an_intermediate_copy(tmp_path, mo
 
 
 @pytest.mark.parametrize("kind", ["native", "packed", "macho"])
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_section_rebases_do_not_rescan_symbol_relocations(tmp_path, monkeypatch, kind):
     """A large symbol prefix must not be visited for every section target."""
     from dataclasses import replace
@@ -254,6 +256,7 @@ def test_worker_assembly_text_and_path_publish_identical_native_object(
     assert [symbol.name for symbol in packed.symbols] == ["_main"]
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_macho_driver_links_ordered_mixed_asm_and_pco_inputs(
     tmp_path: Path,
 ) -> None:
@@ -498,6 +501,7 @@ def test_private_final_link_order_rejects_unsigned_address_beyond_macho_range():
         list(view._iter_section_relocation_indices(rows, True))
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_owned_merged_source_view_rebases_section_target_and_runs(tmp_path):
     source = NativeObject.from_sections([
         Section(
@@ -1388,6 +1392,7 @@ def test_packed_and_materialized_native_inputs_produce_the_same_image() -> None:
 
 
 @pytest.mark.parametrize("kind", ["native", "packed", "macho"])
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 def test_merge_keeps_unmodified_payload_immutable(tmp_path, monkeypatch, kind):
     from pcc.backend import macho_link
 

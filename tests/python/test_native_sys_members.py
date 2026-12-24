@@ -33,7 +33,7 @@ print(sys.maxunicode, sys.hash_info.width, sys.hash_info.modulus, sys.hash_info.
 
 COUNTS = r'''
 import sys
-print(sys.getsizeof(1) > 0, sys.getsizeof([1, 2]) > sys.getsizeof([]), sys.getsizeof("abc") > 0)
+print(sys.getsizeof(1) > 0, sys.getsizeof([0] * 100) > sys.getsizeof([]), sys.getsizeof("abc") > 0)
 print(sys.getrefcount(object()) >= 1, sys.is_finalizing(), sys.getswitchinterval())
 sys.setswitchinterval(0.01); print(sys.getswitchinterval())
 '''

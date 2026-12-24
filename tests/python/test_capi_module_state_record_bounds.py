@@ -58,6 +58,7 @@ class _Memory:
             # queried for stability nor pinned, so neither name is provided.
             pcc_runtime_module_class=lambda: self.module_class,
             py_instance_new=self.new_module,
+            PyModule_NewObject=self.named_module,
             py_instance_setattr=lambda *args: self.attributes.append(args),
             py_str_new=lambda name, length: name[:length],
             py_decref=self.decrefs.append,
@@ -117,6 +118,11 @@ class _Memory:
         assert cls is self.module_class
         module = object()
         self.modules.append(module)
+        return module
+
+    def named_module(self, name):
+        module = self.new_module(self.module_class)
+        self.attributes.append((module, "__name__", name))
         return module
 
     def definition(self, size=16):
@@ -247,11 +253,12 @@ def test_module_creation_allocation_failure_releases_only_owned_state(failure):
     assert memory.allocations == [(1, 40), (1, 40)][:failure]
     assert memory.load(memory.head, 0) is None
     assert memory.errors == ["NoMemory"]
-    assert memory.decrefs == memory.modules
+    # The module keeps its own reference to the name text.
+    assert memory.decrefs == ["bounds_demo", *memory.modules]
     assert len(memory.freed) == failure - 1
     if memory.freed:
         assert memory.freed[0].size == 40 and not memory.freed[0].alive
-    assert memory.attributes == []
+    assert memory.attributes == [(memory.modules[0], "__name__", "bounds_demo")]
 
 
 @pytest.mark.parametrize("size", [0, -1])

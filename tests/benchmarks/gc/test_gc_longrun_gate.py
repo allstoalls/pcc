@@ -35,6 +35,8 @@ def test_production_rounds_require_explicit_manual_gate(monkeypatch):
         raise AssertionError("production longrun gate ran without opt-in")
 
 
+# The gate measures child CPU time with the POSIX resource module.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_small_source_bound_collector_manifest(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_GC_LONGRUN_CACHE", str(tmp_path / "cache"))
     manifest = run_gate(

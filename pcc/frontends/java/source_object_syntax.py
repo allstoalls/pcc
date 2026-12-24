@@ -43,6 +43,8 @@ def join_ellipses(tokens):
 
 
 class ObjectParser(SourceParser):
+    on_demand_types = True
+
     def __init__(self, source, filename, *, trusted=False):
         super().__init__(source, filename, class_model=True)
         self.trusted = trusted
@@ -375,6 +377,19 @@ class ObjectParser(SourceParser):
 
     # Expressions ---------------------------------------------------------
 
+    def statement(self, in_block=False):
+        token = self.peek()
+        if token.text != "assert":
+            return super().statement(in_block)
+        self.take()
+        condition = self.expression()
+        detail = [self.expression()] if self.accept(":") else []
+        self.expect(";")
+        # JLS 14.10: a failure throws an AssertionError made from the detail.
+        error = NamedType(tuple(replace(token, text=name) for name in ("java", "lang", "AssertionError")))
+        failure = Node("throw", token, children=[Node("class_new", token, error, detail)])
+        return Node("assert", token, children=[condition, failure])
+
     def array_initializer(self, dtype):
         token = self.expect("{")
         values = []
@@ -392,6 +407,20 @@ class ObjectParser(SourceParser):
             return self.array_initializer(dtype)
         return self.expression()
 
+    def instance_test(self, operator, operand):
+        """JLS 15.20.2: `instanceof Type` or `instanceof [final] Type name`."""
+        final = self.peek().text == "final"
+        if final:
+            self.take()
+        node = Node("instanceof", operator, self.array_suffix(self.declaration_type(self.take())), [operand])
+        if is_name(self.peek()):
+            node.pattern = Node("pattern", self.take(), is_final=final)
+        elif self.peek().text == "(":
+            self.peek().error("record patterns require the record domain", code="java.unsupported.object-expressions")
+        elif final:
+            self.peek().error("a type pattern requires a variable name")
+        return node
+
     def expression(self, minimum=0, *, statement_target=False):
         if self.lambda_start():
             return self.lambda_expression()
@@ -400,10 +429,7 @@ class ObjectParser(SourceParser):
             operator = self.peek()
             if operator.text == "instanceof" and max(minimum, 1) <= 7:
                 self.take()
-                if self.peek().text == "final" or self.type_end(0) > 0 and is_name(self.peek(self.type_end(0))):
-                    self.peek().error("instanceof patterns require the pattern-variable domain",
-                                      code="java.unsupported.object-expressions")
-                node = Node("instanceof", operator, self.array_suffix(self.declaration_type(self.take())), [node])
+                node = self.instance_test(operator, node)
                 continue
             if PRECEDENCE.get(operator.text, 0) < max(minimum, 1):
                 break
@@ -491,7 +517,7 @@ class ObjectParser(SourceParser):
             token.error(text + " statements require shared exception unwinding or monitors",
                         code="java.unsupported.runtime-statements")
         if text == "assert":
-            token.error("assert statements require assertion status", code="java.unsupported.assert-statements")
+            token.error("assert is a statement, not an expression")
         if text in DECLARED | {"void"}:
             token.error("class literals and array method references require java.lang.Class",
                         code="java.unsupported.object-expressions")

@@ -226,6 +226,7 @@ def test_mapped_roots_have_one_strict_visitor_and_split_providers():
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_mapped_root_object_has_exact_raw_closure(tmp_path: Path, emitter: str):
     obj = _compile_object(tmp_path, emitter)
     assert RAW_GLOBAL_IMPORTS <= FREESTANDING_GC_RUNTIME_GLOBALS
@@ -457,6 +458,8 @@ int main(int argc, char **argv) {{
 '''
 
 
+# The harness changes page protection with mprotect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_published_table_admission_reads_only_the_header(
     tmp_path: Path,
     pcc_runtime_archive: Path,

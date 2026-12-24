@@ -96,23 +96,29 @@ def without_other_platforms_imports(source: str) -> str:
     """Blank the suites of a stdlib module that other platforms run.
 
     Only for finding its imports, and only at module level: ``if sys.platform
-    == "win32":`` with an optional ``else:``. The compiled module keeps both.
+    == "win32":`` with its ``elif`` and ``else:``. The compiled module keeps
+    them all.
     """
     if "sys.platform" not in source:
         return source
     out: list[str] = []
     active: Optional[bool] = None
+    # Whether an earlier suite of the statement runs; None when unknown.
+    taken: Optional[bool] = None
     in_string = ""
     for line in source.splitlines(keepends=True):
         text = line.strip()
         at_margin = bool(text) and line[0] not in " \t)]}#" and not in_string
         if at_margin:
             if text.startswith("if ") and text.endswith(":"):
-                active = _platform_guard(text[3:-1].strip())
-            elif text == "else:" and active is not None:
-                active = not active
+                active = taken = _platform_guard(text[3:-1].strip())
+            elif text.startswith("elif ") and text.endswith(":") and taken is not None:
+                active = False if taken else _platform_guard(text[5:-1].strip())
+                taken = True if taken else active
+            elif text == "else:" and taken is not None:
+                active = not taken
             else:
-                active = None
+                active = taken = None
             out.append(line)
         elif active is False and text and not in_string:
             out.append(line[:len(line) - len(line.lstrip())] + "pass\n")

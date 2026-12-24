@@ -281,8 +281,11 @@ _LEGACY_LIBC_FUNCTIONS = {
     "__builtin_prefetch": (_VOID, [voidptr_t, int32_t, int32_t], False),
     "__builtin_unreachable": (_VOID, [], False),
     "__builtin_add_overflow": (int32_t, [int64_t, int64_t, voidptr_t], False),
+    "__builtin_add_overflow_p": (int32_t, [int64_t, int64_t, int64_t], False),
     "__builtin_sub_overflow": (int32_t, [int64_t, int64_t, voidptr_t], False),
+    "__builtin_sub_overflow_p": (int32_t, [int64_t, int64_t, int64_t], False),
     "__builtin_mul_overflow": (int32_t, [int64_t, int64_t, voidptr_t], False),
+    "__builtin_mul_overflow_p": (int32_t, [int64_t, int64_t, int64_t], False),
     "__builtin_abs": (int32_t, [int32_t], False),
     "__builtin_labs": (int64_t, [int64_t], False),
     "__builtin_llabs": (int64_t, [int64_t], False),
@@ -299,6 +302,15 @@ _LEGACY_LIBC_FUNCTIONS = {
     "__builtin_popcount": (int32_t, [int32_t], False),
     "__builtin_popcountl": (int32_t, [int64_t], False),
     "__builtin_popcountll": (int32_t, [int64_t], False),
+    "__builtin_ffs": (int32_t, [int32_t], False),
+    "__builtin_ffsl": (int32_t, [int64_t], False),
+    "__builtin_ffsll": (int32_t, [int64_t], False),
+    "__builtin_parity": (int32_t, [int32_t], False),
+    "__builtin_parityl": (int32_t, [int64_t], False),
+    "__builtin_parityll": (int32_t, [int64_t], False),
+    "__builtin_clrsb": (int32_t, [int32_t], False),
+    "__builtin_clrsbl": (int32_t, [int64_t], False),
+    "__builtin_clrsbll": (int32_t, [int64_t], False),
     "__builtin_rotateleft32": (int32_t, [int32_t, int32_t], False),
     "__builtin_rotateleft64": (int64_t, [int64_t, int64_t], False),
     "__builtin_rotateright32": (int32_t, [int32_t, int32_t], False),
@@ -389,6 +401,32 @@ _LEGACY_LIBC_FUNCTIONS = {
 # Public lowered map. Declarative signatures are merged below only after a
 # source guard proves they do not retain a shadow entry in this legacy table.
 LIBC_FUNCTIONS = dict(_LEGACY_LIBC_FUNCTIONS)
+
+# Functions that only a ``__builtin_`` spelling declares without a header. A
+# plain call of these names keeps C's rules for an undeclared function.
+BUILTIN_LIBRARY_FUNCTIONS = {
+    "bcopy": (_VOID, [voidptr_t, voidptr_t, _size_t], False),
+    "fprintf_unlocked": (int32_t, [_FILE_ptr, cstring], True),
+    "fputs_unlocked": (int32_t, [cstring, _FILE_ptr], False),
+    "index": (cstring, [cstring, int32_t], False),
+    "mempcpy": (voidptr_t, [voidptr_t, voidptr_t, _size_t], False),
+    "printf_unlocked": (int32_t, [cstring], True),
+    "rindex": (cstring, [cstring, int32_t], False),
+    "stpcpy": (cstring, [cstring, cstring], False),
+    "stpncpy": (cstring, [cstring, cstring, _size_t], False),
+    "strnlen": (_size_t, [cstring, _size_t], False),
+}
+
+# ``__builtin___NAME_chk`` takes the size of the object it writes. pcc computes
+# no object sizes, so a call has nothing to check and is NAME without these
+# arguments (the position of each, counted from zero).
+CHECKED_BUILTIN_SIZE_ARGUMENTS = {
+    "memcpy": (3,), "memmove": (3,), "mempcpy": (3,), "memset": (3,),
+    "strcpy": (2,), "stpcpy": (2,), "strcat": (2,),
+    "strncpy": (3,), "stpncpy": (3,), "strncat": (3,),
+    "sprintf": (1, 2), "vsprintf": (1, 2), "snprintf": (2, 3), "vsnprintf": (2, 3),
+    "printf": (0,), "vprintf": (0,), "fprintf": (1,), "vfprintf": (1,),
+}
 
 
 def _libc_registry_ir_type(type_name: str):

@@ -203,7 +203,6 @@ class DeleteLoweringMixin:
                     self._clear_native_builtin_module_alias(target.ident)
                     self._clear_native_builtin_value_alias(target.ident)
                     self._cpy_env_flags.pop(target.ident, None)
-                    self._weak_dict_env_flags.pop(target.ident, None)
                     self._weakref_env_flags.pop(target.ident, None)
                     # Keep the physical slot and its frame registration on
                     # both sides of a conditional delete. Rebinding uses the
@@ -233,7 +232,6 @@ class DeleteLoweringMixin:
                 if hasattr(self, "env_class_hint"):
                     self.env_class_hint.pop(target.ident, None)
                 self._clear_native_module_object_alias(target.ident)
-                self._weak_dict_env_flags.pop(target.ident, None)
                 self._weakref_env_flags.pop(target.ident, None)
                 self._unbind_module_global(target.ident)
                 continue

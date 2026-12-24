@@ -33,7 +33,7 @@ def test_shards_own_every_test_file_exactly_once(marker):
     assert max(loads) - min(loads) <= default
 
 
-@pytest.mark.parametrize("text", ["", None, "0/6", "7/6", "1", "1/0", "a/6", "1/6 ", "-1/6", "1/8"])
+@pytest.mark.parametrize("text", ["", None, "0/16", "17/16", "1", "1/0", "a/16", "1/16 ", "-1/16", "1/12"])
 def test_invalid_shard_is_refused(text):
     with pytest.raises(ValueError, match="invalid pytest shard"):
         shards.parse_shard(text, "not integration")
@@ -66,7 +66,7 @@ def planned_jobs(tmp_path, selection, full_chain="false"):
 def test_workflow_runs_each_shard_once_per_platform(tmp_path):
     jobs, chosen = planned_jobs(tmp_path, "both")
     assert chosen == list(MARKERS)
-    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 4 * (6 + 8 + 1)
+    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 4 * (16 + 12 + 1)
     for platform in coverage.PLATFORMS:
         for marker, count in shards.SHARD_COUNTS.items():
             rows = [row for row in jobs if (row["platform"], row["marker"]) == (platform, marker)]
@@ -91,7 +91,7 @@ def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     (corpus / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\naddopts = "-n 6 --dist=loadgroup -m \'not integration\'"\n'
         'markers = ["integration: native group"]\n')
-    names = ["test_%s.py" % letter for letter in "abcdefghijkl"]
+    names = ["test_%02d.py" % index for index in range(32)]
     for name in names:
         (corpus / "tests" / name).write_text(
             "import os\nfrom pathlib import Path\n"
@@ -101,20 +101,20 @@ def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     out = corpus / "report"
     out.mkdir()
     environment = dict(os.environ, PYTHONPATH=str(markers.ROOT), PCC_MARKER_REPORT_DIR=str(out),
-                       PCC_MARKER_SHARD="2/6")
+                       PCC_MARKER_SHARD="2/16")
     for name in ("PYTEST_ADDOPTS", "PCC_MARKER_PARTITION"):
         environment.pop(name, None)
     command = markers.marker_command(out, "not integration")
     assert "-x" not in command and command[-1] == "tests"
     result = subprocess.run(command, cwd=corpus, env=environment, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
-    owned = shards.shard_files(corpus, "2/6", "not integration")
+    owned = shards.shard_files(corpus, "2/16", "not integration")
     assert len(owned) == 2
     assert sorted("tests/" + path.name for path in corpus.glob("test_*.py")) == owned
-    summary = markers.summarize(out, "not integration", shard="2/6")
+    summary = markers.summarize(out, "not integration", shard="2/16")
     assert summary["status"] == "PASS" and summary["selected_count"] == 2
     assert json.loads((out / "inventory-gw0.json").read_text())["files"] == owned
-    for wrong in ("", "1/6"):
+    for wrong in ("", "1/16"):
         with pytest.raises(ValueError, match="scheduling changed"):
             markers.summarize(out, "not integration", shard=wrong)
 
@@ -295,7 +295,7 @@ def test_every_platform_needs_its_owner_jobs(tmp_path, owner):
         coverage.coverage(root, COMMIT, files, "integration")
     # A shard may leave out only the tests that have an owner.
     root = artifacts(tmp_path / "dropped", files, ran, marker="integration")
-    path = next(root.glob("pytest-marker-macos-arm64-integration-1-of-8*/**/inventory-gw0.json"))
+    path = next(root.glob("pytest-marker-macos-arm64-integration-1-of-12*/**/inventory-gw0.json"))
     inventory = json.loads(path.read_text())
     inventory["transferred"].append("tests/test_1.py::test_dropped")
     path.write_text(json.dumps(inventory))

@@ -16,7 +16,7 @@ from pcc.backend import precise_stackmap as wire
 
 
 def test_native_stackmap_validation_reuse(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     (tmp_path / "wiremap.py").write_bytes(Path(wire.__file__).read_bytes())
     base = wire.StackMapLocation(
@@ -102,7 +102,7 @@ main()
         "tables 1",
     ]
     output = tmp_path / "probe"
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )

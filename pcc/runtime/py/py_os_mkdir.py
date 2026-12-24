@@ -339,8 +339,6 @@ def _mkdir_os_error(slots, status: int):
 def _mkdir_entry(captures, args):
     if py_tuple_len(args) != 3:
         return _mkdir_error(3, cstr("os.mkdir expects three bound arguments"))
-    if load_i8(target_sys_platform(), 0) == 119:
-        return _mkdir_error(11, cstr("native os.mkdir requires an owned Windows provider"))
     slots = stack_alloc(_MKDIR_SLOTS * C_POINTER_SIZE)
     memset(slots, 0, _MKDIR_SLOTS * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_mkdir_frame_map"), slots)
@@ -376,7 +374,10 @@ def _mkdir_entry(captures, args):
         permissions = _mkdir_c_int(slots, _MKDIR_MODE)
     if not py_err_occurred() and not ptr_eq(
             load_ptr(slots, _MKDIR_DIR_FD * C_POINTER_SIZE), _mkdir_none()):
-        directory = _mkdir_c_int(slots, _MKDIR_DIR_FD)
+        if load_i8(target_sys_platform(), 0) == 119:
+            _mkdir_error(11, cstr("dir_fd unavailable on this platform"))
+        else:
+            directory = _mkdir_c_int(slots, _MKDIR_DIR_FD)
     if not py_err_occurred():
         # Re-load after arbitrary __index__ callbacks. The encoded bytes owner
         # stays rooted and pinned until the synchronous platform call returns.

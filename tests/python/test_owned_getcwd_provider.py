@@ -170,6 +170,52 @@ def test_windows_status_is_captured_before_free(scenario, counts, winerror, enco
         assert "GetLastError" not in events[events.index("free") + 1:]
 
 
+def _failing_windows_call(winerror):
+    """A namespace whose last error a later ``free`` overwrites."""
+    last_error = [winerror]
+    wide = object()
+
+    def free(value):
+        assert value is wide
+        last_error[0] = 87
+
+    return wide, {
+        "GetLastError": lambda: last_error[0], "utf16": lambda path: path and wide,
+        "free": free, "ptr_is_null": lambda value: value is None,
+    }
+
+
+@pytest.mark.parametrize("accepted,winerror,expected", (
+    (1, 5, 0), (0, 2, -errno.ENOENT), (0, 5, -errno.EACCES),
+))
+def test_windows_directory_change_reports_its_own_error(accepted, winerror, expected):
+    wide, namespace = _failing_windows_call(winerror)
+    changed = []
+    namespace["SetCurrentDirectoryW"] = lambda path: changed.append(path) or accepted
+    _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code", "change_directory"}, namespace)
+    assert namespace["change_directory"](b"where\0") == expected
+    assert changed == [wide]
+    assert namespace["change_directory"](None) == -errno.EINVAL
+
+
+@pytest.mark.parametrize("accepted,winerror,expected", (
+    (1, 5, 0), (0, 5, -errno.EACCES), (0, 6, -errno.EBADF),
+))
+def test_windows_truncation_sets_the_end_of_the_open_file(accepted, winerror, expected):
+    calls, stored = [], {}
+    namespace = {
+        "GetLastError": lambda: winerror, "stack_alloc": lambda size: ("cell", size),
+        "store_i64": lambda cell, offset, value: stored.update({(cell, offset): value}),
+        "handle": lambda descriptor: ("handle", descriptor),
+        "SetFileInformationByHandle": lambda *arguments: calls.append(arguments) or accepted,
+    }
+    _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code", "truncate_file"}, namespace)
+    assert namespace["truncate_file"](7, 1 << 40) == expected
+    # FileEndOfFileInfo with one 64-bit length.
+    assert calls == [(("handle", 7), 6, ("cell", 8), 8)] and stored == {(("cell", 8), 0): 1 << 40}
+    assert namespace["truncate_file"](7, -1) == -errno.EINVAL and len(calls) == 1
+
+
 def test_platform_call_uses_named_standard_abi_and_matching_exports():
     path = RUNTIME / "freestanding_platform_fs.py"
     tree = ast.parse(path.read_text())

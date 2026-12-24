@@ -132,8 +132,10 @@ def test_self_c_emitted_execution_with_tool_and_llvm_denial(
 
     # Install the guards before importing pcc so an eager optional import
     # cannot hide behind modules loaded by another test.
+    # CPython itself may ask Windows for its version with a command, once.
     script = '''
-import builtins, subprocess, sys
+import builtins, platform, subprocess, sys
+platform.uname()
 original_import = builtins.__import__
 def checked_import(name, *args, **kwargs):
     if name == "llvmlite" or name.startswith("llvmlite."):

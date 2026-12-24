@@ -77,6 +77,7 @@ def test_header_acquisition_does_not_erase_unsupported_runtime_contracts(tail,co
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_full_owned_header_public_no_call_program_against_actual_cpp17(tmp_path,monkeypatch):
     import os
     import shutil

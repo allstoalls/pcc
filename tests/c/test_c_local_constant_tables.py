@@ -23,8 +23,8 @@ int changed(int add) {
     return sum;
 }
 int nested(void) {
-    long a[17][3] = {{1, 2, 3}, {4}, {0, 5}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {6, 7, -8}};
-    long sum = 0;
+    long long a[17][3] = {{1, 2, 3}, {4}, {0, 5}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {6, 7, -8}};
+    long long sum = 0;
     for (int i = 0; i < 17; i++) for (int j = 0; j < 3; j++) sum = sum * 3 + a[i][j];
     return (int)(sum % 100003);
 }

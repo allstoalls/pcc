@@ -76,7 +76,12 @@ int main(void) {
         }
         if (round == 1 && pcc_allocator_object_slab_counter(1) <= reused_before) return 39;
         for (int i = 0; i < 1400; i++) free(burst48[i]);
-        if (pcc_allocator_trim_objects() <= 0) return 36;
+        if (pcc_allocator_trim_objects() <= 0) {
+            fprintf(stderr, "round %d: no slab was discarded; slab counters %lld %lld %lld\n", round,
+                    (long long)pcc_allocator_object_slab_counter(0), (long long)pcc_allocator_object_slab_counter(1),
+                    (long long)pcc_allocator_object_slab_counter(2));
+            return 36;
+        }
     }
     if (pcc_allocator_live_requested_bytes() != requested || pcc_allocator_live_usable_bytes() != usable) return 37;
 

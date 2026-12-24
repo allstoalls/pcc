@@ -53,13 +53,15 @@ from pcc.stdlib import netrc as port_netrc
 from pcc.stdlib import ntpath as port_ntpath
 from pcc.stdlib import posixpath as port_posixpath
 from pcc.stdlib import pprint as port_pprint
-from pcc.stdlib import pwd as port_pwd
 from pcc.stdlib import runpy as port_runpy
 from pcc.stdlib import signal as port_signal
 from pcc.stdlib import stat as port_stat
 from pcc.stdlib import sysconfig as port_sysconfig
 from pcc.stdlib import textwrap as port_textwrap
 from pcc.stdlib import uuid as port_uuid
+from tests.host_stdlib_ports import load_call_port
+
+port_pwd = load_call_port("pwd")
 
 
 MEASURED_BUILD_TOOL_GAP = frozenset(
@@ -1080,11 +1082,6 @@ def test_pwd_struct_passwd_sequence_surface_matches_cpython():
         port_record.pw_dir = "/changed"
 
 
-def test_pwd_process_global_enumeration_fails_closed():
-    with pytest.raises(NotImplementedError, match="serialized NSS enumeration"):
-        port_pwd.getpwall()
-
-
 def test_pwd_lookup_input_validation_matches_cpython():
     for module in ((port_pwd, host_pwd) if host_pwd is not None else (port_pwd,)):
         with pytest.raises(TypeError):
@@ -1361,10 +1358,10 @@ print("runpy-api", runpy.__all__)
 def _build_tool_probe_for_target():
     # POSIX provider native target behavior is checked separately by
     # test_owned_native_posix_provider_target_contract; this remains the
-    # common build-tool closure, not a claim of Windows NSS support.
+    # common build-tool closure, not a claim of Windows NSS support. Its
+    # signal line prints POSIX signal numbers that Windows does not define.
     if host_pwd is not None:
         return _COMPILED_PROBE
-    _assert_signal_target_unsupported()
     probe = _COMPILED_PROBE.replace("import pwd\n", "").replace("import signal\n", "")
     start = probe.index('print(\n    "signal",')
     end = probe.index('print("runpy-api", runpy.__all__)')

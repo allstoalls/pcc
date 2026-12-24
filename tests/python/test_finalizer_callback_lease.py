@@ -82,7 +82,8 @@ class FinalizerModel:
             py_decref=lambda value: self.ref(value, -1),
             py_current_exception=lambda: self.pending,
             py_tls_exc_set=self.set_exception,
-            py_clear_exception=lambda: self.set_exception(0),
+            # The report of the finalizer's error also clears it.
+            py_err_report_unraisable=lambda text, value: self.set_exception(0),
             _call_user_unary_method_void=self.callback,
             pcc_diagnostics_runtime_log_event_code=lambda *args: None,
             pcc_platform_abort=lambda: pytest.fail('finalizer owner protocol abort'),

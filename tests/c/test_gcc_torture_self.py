@@ -7,15 +7,15 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-from pcc.driver.project import TranslationUnit
 from tests.owned_c_corpus import run_owned_c_corpus
 from tests.corpus_execution_phases import ExecutionPhases
 from tests.corpus_manifest import runtime_cases_except
 from tests.gcc_torture_cases import (
     DEFAULT_TIMEOUT,
     PccCompileResult,
-    _read_case_source,
     gcc_torture_case_options,
+    gcc_torture_program,
+    gcc_torture_units,
     run_native,
     run_pcc,
 )
@@ -47,11 +47,16 @@ GCC_TORTURE_SELF_BACKEND_COMPARISON_CASES = (
 pytestmark = pytest.mark.integration
 
 
+def _program_name(relative_path: str) -> str:
+    """Cases of one program share a worker, which builds the program once."""
+    return gcc_torture_program(_case_path(relative_path))[0].relative_to(GCC_TORTURE_DIR).as_posix()
+
+
 def _case_params(cases):
     return [
         pytest.param(
             relative_path,
-            marks=pytest.mark.xdist_group(name=f"gcc_torture:{relative_path}"),
+            marks=pytest.mark.xdist_group(name=f"gcc_torture:{_program_name(relative_path)}"),
         )
         for relative_path in cases
     ]
@@ -69,10 +74,11 @@ def _run_backend(
     timeout: int = DEFAULT_TIMEOUT,
     allow_unimplemented_backend: bool = False,
 ):
-    unit = TranslationUnit(case_path.name, str(case_path), _read_case_source(case_path))
+    program = gcc_torture_program(case_path)
+    directory = str(program[0].parent)
     phases = ExecutionPhases()
     try:
-        options = gcc_torture_case_options(case_path)
+        options = gcc_torture_case_options(program[0])
         # The oracle's host -lm is supplied by PCC's own runtime in this lane.
         # Do not silently discard any future caller-selected link dependency.
         if options.link_args not in ((), ("-lm",)):
@@ -82,9 +88,9 @@ def _run_backend(
             allow_unimplemented_backend=allow_unimplemented_backend,
         )
         result = run_owned_c_corpus(evaluator,
-            [unit],
-            base_dir=str(case_path.parent),
-            include_dirs=[str(case_path.parent)],
+            gcc_torture_units(program),
+            base_dir=directory,
+            include_dirs=[directory],
             timeout=timeout,
             cpp_args=[options.standard],
             on_stage=phases.begin,

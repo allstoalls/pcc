@@ -646,6 +646,65 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+def test_owned_hexadecimal_float_formatting(tmp_path):
+    harness = tmp_path / "stdio_hex_float_harness.c"
+    executable = tmp_path / "stdio_hex_float_harness"
+    harness.write_text(
+        r"""
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+#include <unistd.h>
+int snprintf(char *out, size_t size, const char *format, ...);
+
+static int check(const char *expected, const char *out, int length) {
+    if (length == (int)strlen(expected) && strcmp(out, expected) == 0) return 0;
+    write(2, expected, strlen(expected));
+    write(2, " != ", 4);
+    write(2, out, strlen(out));
+    write(2, "\n", 1);
+    return 1;
+}
+
+#define CHECK(expected, format, value) \
+    failed += check(expected, out, snprintf(out, sizeof(out), format, value))
+
+int main(void) {
+    char out[128];
+    int failed = 0;
+    CHECK("0x0p+0", "%a", 0.0);
+    CHECK("-0x0p+0", "%a", -0.0);
+    CHECK("0x1.8p+3", "%a", 12.0);
+    CHECK("-0x1.4p+1", "%a", -2.5);
+    CHECK("0x1.999999999999ap-4", "%a", 0.1);
+    CHECK("0X1.999999999999AP-4", "%A", 0.1);
+    CHECK("0x1.fffffffffffffp+1023", "%a", 1.7976931348623157e308);
+    CHECK("0x0.0000000000001p-1022", "%a", 5e-324);
+    CHECK("0x1.00p+0", "%.2a", 1.0);
+    CHECK("0x1.99ap-4", "%.3a", 0.1);
+    CHECK("0x1.2p+0", "%.1a", 1.15625);
+    CHECK("0x1.4p+0", "%.1a", 1.21875);
+    CHECK("0x2p+0", "%.0a", 1.5);
+    CHECK("0x1.80000000000000p+0", "%.14a", 1.5);
+    CHECK("0x1.p+0", "%#a", 1.0);
+    CHECK("+0x1p+1", "%+a", 2.0);
+    CHECK("    0x1p+0", "%10a", 1.0);
+    CHECK("0x1p+0    ", "%-10a", 1.0);
+    CHECK("-0x0001p+0", "%010a", -1.0);
+    CHECK("inf", "%a", INFINITY);
+    CHECK("-INF", "%A", -INFINITY);
+    CHECK("nan", "%a", NAN);
+    return failed;
+}
+""",
+        encoding="utf-8",
+    )
+    link = link_c_harness(harness, executable, defines=())
+    assert link.returncode == 0, link.stdout + link.stderr
+    run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_self_backend_owns_mixed_snprintf_abi(tmp_path):
     obj = _build_stdio_self_object(tmp_path)
     harness = tmp_path / "stdio_self_format_harness.c"

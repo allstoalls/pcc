@@ -166,8 +166,6 @@ files = [
     "tests/cpp/test_cpp_static_member_execution.py",
     "tests/cpp/test_cpp_stdint_header.py",
     "tests/cpp/test_cpp_stdio_header.py",
-    # Run 51160011679 batch 021 started three string lifetime references
-    # beside six pytest workers and reached 1,109,295,104 bytes.
     "tests/cpp/test_cpp_string_storage.py",
     "tests/cpp/test_cpp_switch.py",
     "tests/cpp/test_cpp_template_array_bound_execution.py",
@@ -182,8 +180,10 @@ files = [
     "tests/cpp/test_cpp_wchar_type.py",
     "tests/go/test_go_cli_program.py",
     "tests/go/test_go_statements.py",
-    # Each links whole executables inside its pytest worker (400-640 MB).
-    # Beside five other workers they reached 1,132,167,168 bytes.
+    "tests/integration/test_native_file_locking.py",
+    "tests/integration/test_native_path_metadata.py",
+    "tests/integration/test_pcc1_release_features.py",
+    "tests/integration/test_threaded_path_ownership_qualification.py",
     "tests/java/test_source_object_domain.py",
     "tests/java/test_source_object_projects.py",
     "tests/python/test_aarch64_noop_span_snapshot.py",
@@ -194,32 +194,36 @@ files = [
     "tests/python/test_c_abi_export_module_finalizers.py",
     "tests/python/test_ci_weakset_owners.py",
     "tests/python/test_cli_multilanguage_extern.py",
+    "tests/python/test_codegen_debug_trace.py",
     "tests/python/test_cross_module_int_abi_slots.py",
     "tests/python/test_cross_module_none_return_abi.py",
+    "tests/python/test_elf_native_link.py",
     "tests/python/test_frame_rooted_comparisons.py",
-    # In run 50495016057, batch 017 overlapped the two errno object
-    # builds with six pytest workers and reached 1,108,226,048 bytes.
     "tests/python/test_freestanding_errno.py",
     "tests/python/test_freestanding_gc_frame_registry.py",
+    "tests/python/test_indexed_exports_owned_wire.py",
     "tests/python/test_indexed_handoff_closed_world.py",
     "tests/python/test_indexed_payload_argument_contract.py",
     "tests/python/test_indexed_receipt_native_protocol.py",
     "tests/python/test_industrial_cross_module_abi.py",
+    "tests/python/test_ir_scaffold_call_owners.py",
+    "tests/python/test_ir_scaffold_result_roots_native.py",
+    "tests/python/test_isinstance_ir_type_identity.py",
     "tests/python/test_large_class_field_index_native.py",
-    # Run 50507758457 shared batch 010 overlapped these native compiler
-    # owners with six pytest workers and reached 1,109,872,640 bytes.
     "tests/python/test_linux_indexed_boundary_real.py",
     "tests/python/test_live_module_direct_call.py",
     "tests/python/test_llvm_capi_direct_indexed_kernel.py",
     "tests/python/test_macho_packed_relocation_call.py",
     "tests/python/test_method_dyn_parameter_abi.py",
+    "tests/python/test_native_deferred.py",
     "tests/python/test_native_local_from_import_values.py",
     "tests/python/test_native_local_module_function_replacement.py",
     "tests/python/test_native_module_attr_pointer_storage.py",
+    "tests/python/test_native_object_fastpath.py",
     "tests/python/test_native_sealed_pool.py",
     "tests/python/test_pcc_json_whole_string_paths.py",
-    # Its nested six-worker pytest runs beside six workers of the lane
-    # reached 1,185 MB on macOS.
+    "tests/python/test_self_backend_indexed_codec.py",
+    "tests/python/test_vthread_effect_summary_collection.py",
     "tests/test_xdist_cpu_budget.py",
 ]
 

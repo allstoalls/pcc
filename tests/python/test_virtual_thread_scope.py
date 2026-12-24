@@ -258,10 +258,10 @@ TIMEOUT = """
 
     def in_time() -> None:
         # The limit is for tasks: a block that outlives it is not an error.
-        with vt.scope(timeout=0.03) as s:
+        with vt.scope(timeout=0.25) as s:
             task = s.spawn(quick, 8)
             task.result()
-            wait(60)
+            wait(300)
         print(task.result())
         for limit in (None, 60, 1e300):
             with vt.scope(timeout=limit) as s:

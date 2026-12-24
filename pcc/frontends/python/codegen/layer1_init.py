@@ -378,7 +378,6 @@ class Layer1InitMixin:
         self._runtime_threads_enabled = (
             self._thread_safepoints_enabled or self._module_imports_threading(module)
         )
-        self._weak_dict_env_flags: dict[str, str] = {}
         self._weakref_env_flags: dict[str, bool] = {}
         self._cpy_env_flags: dict[str, bool] = {}
         self._cross_module_func_defs: dict[str, FuncDef] = {}

@@ -2073,6 +2073,8 @@ def _dir_type_names(type_name):
         return cstr(' __annotate__ __annotations__ __call__ __class_getitem__ __dict__ __doc__ __func__ __get__ __init__ __isabstractmethod__ __new__ __repr__ __wrapped__ ')
     if _names_contain(cstr(' classmethod '), type_name) != 0:
         return cstr(' __annotate__ __annotations__ __class_getitem__ __dict__ __doc__ __func__ __get__ __init__ __isabstractmethod__ __new__ __repr__ __wrapped__ ')
+    if _names_contain(cstr(' ReferenceType '), type_name) != 0:
+        return cstr(' __call__ __callback__ __class_getitem__ __doc__ __eq__ __ge__ __gt__ __hash__ __init__ __le__ __lt__ __ne__ __new__ __repr__ ')
     if _names_contain(cstr(' super '), type_name) != 0:
         return cstr(' __doc__ __get__ __getattribute__ __init__ __new__ __repr__ __self__ __self_class__ __thisclass__ ')
     if _names_contain(cstr(' type '), type_name) != 0:

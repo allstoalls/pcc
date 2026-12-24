@@ -16,7 +16,7 @@ from tests.python.owned_regression_support import (
     explicit_owned_runtime,
     select_program_ir,
 )
-from py_class_sources import joined_source_path
+from tests.python.py_class_sources import joined_source_path
 
 RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
 
@@ -52,6 +52,7 @@ class _PredicateModel:
             free=lambda value: None,
             memset=lambda value, fill, size: value.fields.clear(),
             load_i32=self.load,
+            atomic_load_i32=lambda value, offset, order: self.load(value, offset),
             load_i64=self.load,
             pcc_capi_type_to_value=lambda value: value,
             atomic_load_i64=lambda cell, offset, order: self.globals.get(cell, 0),
@@ -97,7 +98,9 @@ class _PredicateModel:
             "_builtin_type_class_for_tag", "_return_builtin_type",
             "py_obj_isinstance", "py_obj_issubclass", "py_builtin_type_class_tag",
         }, self.ns)
-        _functions(RUNTIME / "py_weakref.py", {"_weakref_target_is_base_object"}, self.ns)
+        # No model class lists __slots__ or answers for __class__ itself.
+        self.ns.update(pcc_class_own_member=lambda cls, name: 0, pcc_class_answers_dunder_class=lambda cls: 0)
+        _functions(RUNTIME / "py_weakref_type.py", {"_class_adds_weakrefs", "py_class_takes_weakrefs"}, self.ns)
         _functions(RUNTIME / "py_capi_object_runtime.py", {"PyObject_IsInstance"}, self.ns)
 
     def allocate(self, size):
@@ -207,8 +210,9 @@ def test_mro_root_identity_works_before_the_builtin_alias_cache_is_created():
     for value in (7, model.heap(abi.PY_TYPE_STR), child, root):
         assert model.ns["py_obj_isinstance"](value, root) == 1
     assert model.ns["py_obj_issubclass"](child, root) == 1
-    assert model.ns["_weakref_target_is_base_object"](model.instance(root)) == 1
-    assert model.ns["_weakref_target_is_base_object"](model.instance(child)) == 0
+    # object() has no weak-reference list; an instance of a class has one.
+    assert model.ns["py_class_takes_weakrefs"](root) == 0
+    assert model.ns["py_class_takes_weakrefs"](child) == 1
     assert not model.errors
 
 

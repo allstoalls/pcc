@@ -86,8 +86,8 @@ class CInitializerLoweringMixin:
         if cached is not None:
             return cached
         if is_wide:
-            elem_type = int32_t
-            values = [ir.Constant(int32_t, cp) for cp in data]
+            elem_type = self._wide_string_element_type()
+            values = [ir.Constant(elem_type, cp) for cp in data]
             arr_type = ir.ArrayType(elem_type, len(values))
             initializer = ir.Constant(arr_type, values)
         else:
@@ -227,7 +227,7 @@ class CInitializerLoweringMixin:
             self._is_wide_string_constant(init_node)
             and isinstance(ir_type, ir.ArrayType)
             and isinstance(ir_type.element, ir.IntType)
-            and ir_type.element.width == 32
+            and ir_type.element.width == self._wide_string_element_type().width
         )
 
     def _is_array_string_initializer(self, init_node, ir_type):
@@ -618,6 +618,10 @@ class CInitializerLoweringMixin:
         return ordered
 
     def _build_const_address(self, init_node):
+        """The address constant of the object or function ``init_node`` names.
+
+        None when ``init_node`` is not an lvalue with a constant address.
+        """
         if isinstance(init_node, c_ast.ID):
             try:
                 _, sym = self.lookup(init_node.name)
@@ -633,9 +637,6 @@ class CInitializerLoweringMixin:
                 init_node.init,
             )
 
-        if isinstance(init_node, c_ast.Cast):
-            return self._build_const_address(init_node.expr)
-
         # Plain string / wstring literal used as a const address base
         # (e.g. `void *foo[] = {(void *)&("X"[0])};` in gcc_torture
         # 921019-1.c). Return a pointer to the materialized global.
@@ -643,70 +644,23 @@ class CInitializerLoweringMixin:
             gv = self._make_global_string_literal_constant(init_node, name_hint="ssastr")
             return gv
 
-        if isinstance(init_node, c_ast.ArrayRef):
-            base_addr = self._build_const_address(init_node.name)
-            if base_addr is None or not isinstance(
-                getattr(base_addr, "type", None), ir.PointerType
-            ):
-                return None
-            try:
-                idx_val = int(self._eval_const_numeric(init_node.subscript))
-            except Exception:
-                return None
-            idx0 = ir.Constant(int64_t, 0)
-            idx = ir.Constant(int64_t, idx_val)
-            pointee = base_addr.type.pointee
-            try:
-                if isinstance(pointee, ir.ArrayType):
-                    return base_addr.gep([idx0, idx])
-                return base_addr.gep([idx])
-            except Exception:
-                return None
+        if isinstance(init_node, c_ast.UnaryOp) and init_node.op == "*":
+            return self._constant_pointer_value(init_node.expr)
 
-        if isinstance(init_node, c_ast.BinaryOp) and init_node.op in ("+", "-"):
-            base_addr = self._build_const_address(init_node.left)
-            offset_node = init_node.right
-            offset_sign = 1
-            if base_addr is None and init_node.op == "+":
-                base_addr = self._build_const_address(init_node.right)
-                offset_node = init_node.left
-            elif base_addr is None:
-                return None
-            if base_addr is None or not isinstance(
-                getattr(base_addr, "type", None), ir.PointerType
-            ):
-                return None
-            try:
-                idx_val = int(self._eval_const_numeric(offset_node))
-            except Exception:
-                return None
-            if init_node.op == "-":
-                idx_val = -idx_val
-            idx0 = ir.Constant(int64_t, 0)
-            idx = ir.Constant(int64_t, idx_val)
-            pointee = base_addr.type.pointee
-            try:
-                if isinstance(pointee, ir.ArrayType):
-                    return base_addr.gep([idx0, idx])
-                return base_addr.gep([idx])
-            except Exception:
-                return None
+        if isinstance(init_node, c_ast.ArrayRef):
+            # C11 6.5.2.1p2: a[i] and i[a] are the same element.
+            address = self._constant_element_address(init_node.name, init_node.subscript)
+            return address or self._constant_element_address(init_node.subscript, init_node.name)
 
         if isinstance(init_node, c_ast.StructRef):
-            base_addr = self._build_const_address(init_node.name)
+            if init_node.type == "->":
+                base_addr = self._constant_pointer_value(init_node.name)
+            else:
+                base_addr = self._build_const_address(init_node.name)
             if base_addr is None or not isinstance(
                 getattr(base_addr, "type", None), ir.PointerType
             ):
                 return None
-            if (
-                init_node.type == "->"
-                and isinstance(base_addr.type.pointee, ir.ArrayType)
-            ):
-                idx0 = ir.Constant(int64_t, 0)
-                try:
-                    base_addr = base_addr.gep([idx0, idx0])
-                except Exception:
-                    return None
             aggregate_type = base_addr.type.pointee
             try:
                 offset, field_type = self._get_aggregate_field_info(
@@ -738,6 +692,64 @@ class CInitializerLoweringMixin:
                 return None
 
         return None
+
+    def _constant_pointer_value(self, node):
+        """The value of a pointer expression made from an address constant.
+
+        An array has the value of a pointer to its first element. None when the
+        value is not an address constant (C11 6.6p9), for example because it
+        must be read from a variable.
+        """
+        if isinstance(node, c_ast.Cast):
+            cast_type = self._resolve_ast_type(node.to_type.type)
+            if not isinstance(cast_type, ir.PointerType):
+                return None
+            value = self._constant_pointer_value(node.expr)
+            if value is None or isinstance(value, ir.Function) or value.type == cast_type:
+                return value
+            return value.bitcast(cast_type)
+        if isinstance(node, c_ast.TernaryOp):
+            chosen = node.iftrue if self._eval_const_numeric(node.cond) else node.iffalse
+            return self._constant_pointer_value(chosen)
+        if isinstance(node, c_ast.UnaryOp) and node.op == "&":
+            return self._build_const_address(node.expr)
+        if isinstance(node, c_ast.BinaryOp):
+            if node.op not in ("+", "-"):
+                return None
+            address = self._constant_element_address(node.left, node.right, negative=node.op == "-")
+            if address is None and node.op == "+":
+                address = self._constant_element_address(node.right, node.left)
+            return address
+        address = self._build_const_address(node)
+        if address is None or isinstance(address, ir.Function):
+            return address
+        array_type = address.type.pointee
+        if not isinstance(array_type, ir.ArrayType):
+            return None
+        if isinstance(address, ir.GlobalVariable):
+            return self._const_pointer_to_first_elem(address, ir.PointerType(array_type.element))
+        return address.bitcast(ir.PointerType(array_type.element))
+
+    def _constant_element_address(self, base, subscript, *, negative=False):
+        """The address ``base + subscript`` for a constant array or pointer."""
+        address = None
+        if not isinstance(base, (c_ast.Cast, c_ast.BinaryOp)):
+            address = self._build_const_address(base)
+        in_array = (address is not None and not isinstance(address, ir.Function)
+                    and isinstance(address.type.pointee, ir.ArrayType))
+        if not in_array:
+            address = self._constant_pointer_value(base)
+        if address is None or isinstance(address, ir.Function):
+            return None
+        try:
+            index = int(self._eval_const_numeric(subscript))
+        except Exception:
+            return None
+        offset = ir.Constant(int64_t, -index if negative else index)
+        try:
+            return address.gep([ir.Constant(int64_t, 0), offset] if in_array else [offset])
+        except Exception:
+            return None
 
     def _build_pointer_const(self, init_node, ir_type):
         if isinstance(init_node, c_ast.InitList):
@@ -788,26 +800,19 @@ class CInitializerLoweringMixin:
             and isinstance(init_node.expr, c_ast.ID)
         ):
             return self._label_address_constant(init_node.expr.name, ir_type)
-        if isinstance(init_node, c_ast.ArrayRef):
-            addr = self._build_const_address(init_node)
-            if addr is not None:
-                if addr.type == ir_type:
-                    return addr
-                if isinstance(addr.type, ir.PointerType):
-                    return addr.bitcast(ir_type)
         if (
             isinstance(init_node, c_ast.UnaryOp)
             and init_node.op == "&"
+            and isinstance(init_node.expr, c_ast.UnaryOp)
+            and init_node.expr.op == "*"
         ):
-            if isinstance(init_node.expr, c_ast.UnaryOp) and init_node.expr.op == "*":
-                # C11 6.5.3.2p3: ``&*E`` is E; neither operator is evaluated.
-                return self._build_pointer_const(init_node.expr.expr, ir_type)
-            addr = self._build_const_address(init_node.expr)
-            if addr is not None:
-                if addr.type == ir_type:
-                    return addr
-                if isinstance(addr.type, ir.PointerType):
-                    return addr.bitcast(ir_type)
+            # C11 6.5.3.2p3: ``&*E`` is E; neither operator is evaluated.
+            return self._build_pointer_const(init_node.expr.expr, ir_type)
+        address = self._constant_pointer_value(init_node)
+        if address is not None:
+            if address.type == ir_type or isinstance(address, ir.Function):
+                return address
+            return address.bitcast(ir_type)
         try:
             val = self._eval_const_numeric(init_node)
         except Exception:

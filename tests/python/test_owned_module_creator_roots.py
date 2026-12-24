@@ -37,7 +37,7 @@ def test_module_creators_publish_new_results_before_parking(tmp_path, monkeypatc
         assert not re.search(r'\bcall\b', tail[:tail.index('ret ptr ')])
         return
     if module == 'py_compiled_module_runtime':
-        factory = _ir_body(text, 'user_' + module + '__create_compiled_module_node')
+        factory = _ir_body(text, 'user_' + module + '__create_module_object')
         _assert_new_is_published(factory, 'py_instance_new')
         _assert_new_is_published(factory, 'py_str_new')
         body = _ir_body(text, 'user_' + module + '__compiled_module_import_into')

@@ -1,4 +1,5 @@
 import json
+import platform
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,20 @@ REPO_ROOT = Path(__file__).absolute().parents[2]
 CLANG_C_TESTS_DIR = REPO_ROOT / "projects" / "clang-c-tests"
 CLANG_C_MANIFEST_PATH = REPO_ROOT / "tests" / "clang_c_manifest.json"
 CLANG_C_MANIFEST = json.loads(CLANG_C_MANIFEST_PATH.read_text(encoding="utf-8"))
+
+# The manifest holds the answers for arm64. Clang has the interrupt attribute,
+# fastcall and stdcall, and OpenMP variants of x86 only on x86.
+X86_64_CATEGORIES = {
+    "2009-05-22-callingconv.c": "compile_only_success",
+    "attr-x86-interrupt.c": "compile_only_both_fail",
+    "declare_variant_messages.c": "compile_only_native_pass_pcc_fail",
+}
+if platform.machine().lower() in ("x86_64", "amd64"):
+    for _name, _category in X86_64_CATEGORIES.items():
+        for _cases in CLANG_C_MANIFEST.values():
+            if isinstance(_cases, list) and _name in _cases:
+                _cases.remove(_name)
+        CLANG_C_MANIFEST[_category].append(_name)
 
 CLANG_C_COMPILE_ONLY_SUCCESS_CASES = CLANG_C_MANIFEST.get("compile_only_success", [])
 CLANG_C_COMPILE_ONLY_BOTH_FAIL_CASES = CLANG_C_MANIFEST.get("compile_only_both_fail", [])

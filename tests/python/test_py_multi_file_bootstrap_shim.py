@@ -20,6 +20,8 @@ import textwrap
 import unittest
 from unittest import mock
 
+import pytest
+
 
 def test_pipeline_defers_arm_until_native_assembly_route():
     script = r"""
@@ -1506,6 +1508,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self.assertTrue(needs_exports)
         self.assertIn("generic_ext._native", resolved)
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_compile_python_rejects_removed_llvm_backend_before_runtime(self):
         from pcc.frontends.python.pipeline import PyPipelineError, compile_python
 
@@ -1521,6 +1524,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         runtime.assert_not_called()
         self.assertFalse(os.path.exists(exe))
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_compile_python_backend_env_self_uses_self_link(self):
         from pcc.frontends.python import pipeline
         from pcc.frontends.python.pipeline import compile_python
@@ -1611,6 +1615,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self.assertTrue(links[0]["input_texts"][0][0].endswith(".s"), msg=links[0])
         self.assertEqual(links[0]["runtime_archive"], "/tmp/fake_runtime.a")
 
+    @pytest.mark.pcc_gate(platforms=("darwin",))
     def test_self_native_link_keeps_in_process_emission_for_multiple_modules(self):
         from pcc.frontends.python import pipeline
 
@@ -1820,6 +1825,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             mock.patch.dict(
                 os.environ,
                 {
+                    # The fixed waves apply only without a declared budget.
+                    "PCC_WORKER_TREE_BUDGET_BYTES": "",
                     "PCC_SELF_BACKEND_JOBS": "",
                     "PCC_SELF_BACKEND_SPLIT_THRESHOLD_BYTES": "200",
                 },
@@ -2749,6 +2756,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self.assertNotIn("@counter = global i64 0", joined)
         self.assertNotIn("ptr @counter", joined)
 
+    @pytest.mark.pcc_gate(platforms=("darwin",))
     def test_self_backend_link_requests_host_split_for_large_single_module(self):
         from pcc.frontends.python import pipeline
 
@@ -2844,6 +2852,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         linked_objects = [path for path, _text in links[0]["input_texts"] if path.endswith(".o")]
         self.assertEqual(len(linked_objects), 1)
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_self_backend_skip_ll_temp_defaults_to_direct_module_ir_texts(self):
         from pcc.frontends.python import pipeline
 
@@ -2903,6 +2912,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self.assertEqual(len(linked[0][0]), 1)
         self.assertIn("define", linked[0][0][0])
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_self_backend_skip_ll_temp_can_be_disabled(self):
         from pcc.frontends.python import pipeline
 
@@ -2927,6 +2937,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self.assertTrue(normalized.startswith('target triple = "'))
         self.assertIn('target triple = "x-should-not-count"', normalized)
 
+    @pytest.mark.usefixtures("host_compiler")
     def test_self_backend_failure_does_not_fallback_to_llvm(self):
         from pcc.frontends.python import pipeline
         from pcc.frontends.python.pipeline import PyPipelineError, compile_python
@@ -3591,12 +3602,12 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             r"phi i64 \[.*sext.*%ternary_true\.",
         )
 
+    @pytest.mark.pcc_gate(platforms=("darwin",))
     def test_variadic_dynamic_call_intrinsics_match_c_va_arg(self):
         from pcc.frontends.python.pipeline import compile_python
 
-        if sys.platform not in {"darwin", "linux"}:
-            self.skipTest("dynamic-library variadic ABI test supports Darwin/Linux")
-
+        # A Linux program is static and its runtime loads no shared library
+        # (freestanding_linux_static_loader), so only macOS can run this.
         helper_c = self._write(
             "variadic_helper.c",
             r"""
@@ -3621,13 +3632,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             }
             """,
         )
-        suffix = ".dylib" if sys.platform == "darwin" else ".so"
-        helper_library = os.path.join(self.td, "libvariadic_helper" + suffix)
-        shared_flag = "-dynamiclib" if sys.platform == "darwin" else "-shared"
-        command = ["clang", shared_flag]
-        if sys.platform == "linux":
-            command.append("-fPIC")
-        command.extend([helper_c, "-o", helper_library])
+        helper_library = os.path.join(self.td, "libvariadic_helper.dylib")
+        command = ["clang", "-dynamiclib", helper_c, "-o", helper_library]
         built = subprocess.run(
             command,
             capture_output=True,
@@ -4199,8 +4205,10 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self._assert_no_libpython_fallback_calls(out_ll)
         with open(out_ll, "r", encoding="utf-8") as f:
             ir_text = f.read()
-        for symbol in ("calloc", "realloc", "write"):
+        for symbol in ("calloc", "realloc"):
             self.assertIn(f"@{symbol}", ir_text)
+        # Linux programs enter the kernel directly.
+        self.assertRegex(ir_text, r"%unsafe\.write\.syscall" if sys.platform == "linux" else "@write")
         # Buffer fills and copies may lower to LLVM's memory intrinsics.
         for symbol in ("memset", "memcpy", "memmove"):
             self.assertTrue(f"@{symbol}" in ir_text or f"@llvm.{symbol}." in ir_text, symbol)
@@ -4256,8 +4264,10 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         self._assert_no_libpython_fallback_calls(out_ll)
         with open(out_ll, "r", encoding="utf-8") as f:
             ir_text = f.read()
-        for symbol in ("getenv", "setenv", "unsetenv", "strlen", "access"):
+        for symbol in ("getenv", "setenv", "unsetenv", "strlen"):
             self.assertIn(f"@{symbol}", ir_text)
+        # Linux programs enter the kernel directly.
+        self.assertRegex(ir_text, r"%unsafe\.access\.syscall" if sys.platform == "linux" else "@access")
         self.assertNotIn("@py_mem_", ir_text)
 
         exe = os.path.join(self.td, "unsafe_env_probe.out")

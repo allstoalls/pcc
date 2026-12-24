@@ -279,6 +279,8 @@ def test_system_link_supports_link_arg_archive(tmp_path):
     assert result.returncode == 0
 
 
+# The preparation command is a POSIX shell command.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_prepare_cmd_and_ensure_make_goal_support_fresh_dependency_project(tmp_path):
     dep_dir = tmp_path / "lib"
     dep_dir.mkdir()

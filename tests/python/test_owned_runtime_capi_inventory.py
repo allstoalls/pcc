@@ -101,11 +101,13 @@ def test_header_runtime_symbols_are_what_python_h_reaches():
     # Python.h's macros expand to these runtime names (Py_None is py_None,
     # Py_TYPE calls pcc_capi_type_addr); an extension linked against the
     # owned runtime needs every one exported, and nothing else is.
-    # PyTraceBack_Check comes from traceback.h, which Python.h includes.
+    # PyTraceBack_Check comes from traceback.h, which Python.h includes;
+    # datetime.h is the other public header with runtime accessors.
     headers = REPO / "utils" / "fake_libc_include"
     text = (headers / "Python.h").read_text(encoding="utf-8")
     assert '#include "traceback.h"' in text
     text += (headers / "traceback.h").read_text(encoding="utf-8")
+    text += (headers / "datetime.h").read_text(encoding="utf-8")
     text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
     text = re.sub(r"//[^\n]*", " ", text)
     text = re.sub(r'"(?:[^"\\\n]|\\.)*"', " ", text)

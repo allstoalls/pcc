@@ -29,6 +29,9 @@ class InvalidPath:
     def __fspath__(self):
         return 42
 
+class InstanceOnly:
+    pass
+
 def check():
     print(os.fspath("text.py"))
     print(fspath(b"raw.py"))
@@ -41,6 +44,21 @@ def check():
     try:
         os.fspath(BrokenPath())
     except AttributeError as exc:
+        print(str(exc))
+    raised = LookupError("same object")
+    class RaisingPath:
+        def __fspath__(self):
+            raise raised
+    try:
+        os.fspath(RaisingPath())
+    except LookupError as exc:
+        print(exc is raised)
+    # Special methods are looked up on the type.
+    value = InstanceOnly()
+    value.__fspath__ = lambda: "instance-only"
+    try:
+        os.fspath(value)
+    except TypeError as exc:
         print(str(exc))
     try:
         os.fspath(InvalidPath())
@@ -57,31 +75,11 @@ check()
 '''
 PATH_PROTOCOL_STDOUT = (
     "text.py\nb'raw.py'\nTrue explicit.py\nb'bytes.py'\nTrue\n"
-    "native.py\npure.py\nfspath-body-error\ninvalid-result\n"
+    "native.py\npure.py\nfspath-body-error\nTrue\n"
+    "expected str, bytes or os.PathLike object, not InstanceOnly\n"
+    "invalid-result\n"
     "missing-protocol\nintrinsic-ok\ndirectory/leaf.py\nTrue\n"
 )
-
-
-def test_owned_fspath_preserves_special_lookup_and_method_errors():
-    from pcc.stdlib import os as owned_os
-
-    error = AttributeError("fspath-body-error")
-
-    class BrokenPath:
-        def __fspath__(self):
-            raise error
-
-    class InstanceOnly:
-        pass
-
-    value = InstanceOnly()
-    value.__fspath__ = lambda: "instance-only"
-    for fspath in (os.fspath, owned_os.fspath):
-        with pytest.raises(AttributeError) as caught:
-            fspath(BrokenPath())
-        assert caught.value is error
-        with pytest.raises(TypeError):
-            fspath(value)
 
 
 @pytest.mark.parametrize("recursive", [False, True])

@@ -79,7 +79,7 @@ def test_plain_c_stays_unmangled():
 
 
 def test_cpp_frontend_sources_participate_in_cache_identity():
-    files = c_evaluator._compiler_cache_tracked_files()
+    files = [Path(path).as_posix() for path in c_evaluator._compiler_cache_tracked_files()]
     assert any(path.endswith("/frontends/cpp/parser.py") for path in files)
     assert any(path.endswith("/frontends/cpp/driver.py") for path in files)
 

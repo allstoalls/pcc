@@ -21,6 +21,9 @@ from pcc.backend.native_object import (
 from pcc.frontends.python import pipeline_runtime_prelink as cache
 from pcc.frontends.python import pipeline_self_backend_link as link
 
+# A link checks each import against the host's libSystem.
+NEEDS_LIBSYSTEM = pytest.mark.pcc_gate(platforms=("darwin",))
+
 SCANNER = macho_archive._RUNTIME_ROOT_SCANNER
 STARTUP = macho_archive.RUNTIME_MAIN_ENTRY
 
@@ -182,6 +185,7 @@ def _prelinked(program, archive):
     return prelink.link_prelinked_executable(prelink.PrelinkedRuntime(blob), view)
 
 
+@NEEDS_LIBSYSTEM
 @pytest.mark.parametrize("const_bytes", (0, 1, 6, 8, 13))
 @pytest.mark.parametrize("data_bytes", (0, 1, 104, 130))
 def test_image_matches_the_ordinary_link(archive, const_bytes, data_bytes):
@@ -189,6 +193,7 @@ def test_image_matches_the_ordinary_link(archive, const_bytes, data_bytes):
     assert _prelinked(program, archive) == _ordinary(program, archive)
 
 
+@NEEDS_LIBSYSTEM
 def test_member_sets_and_the_startup_adapter_match(archive):
     for options in ({"scan": False}, {"references": ("_rt_extra",)}, {"references": ("_rt_helper",)}):
         program = _program(3, 5, **options)
@@ -220,6 +225,7 @@ _rt_slot:
 """
 
 
+@NEEDS_LIBSYSTEM
 def test_thread_locals_match():
     archive = write_archive([("thread.o", _assembled(THREAD).to_macho()),
                              ("print.o", _assembled(PRINT).to_macho()),
@@ -289,6 +295,7 @@ def _forbid_archive_reads(monkeypatch):
     monkeypatch.setattr(macho_archive, "read_archive", refuse)
 
 
+@NEEDS_LIBSYSTEM
 def test_the_second_link_does_not_read_the_archive(archive, stored, monkeypatch):
     path, directory, ordered = stored
     expected = _ordinary(_program(3, 2), archive)
@@ -298,6 +305,7 @@ def test_the_second_link_does_not_read_the_archive(archive, stored, monkeypatch)
     assert cache.link_with_prelinked_runtime(ordered, str(path)) == expected
 
 
+@NEEDS_LIBSYSTEM
 def test_a_damaged_or_missing_file_is_made_again(archive, stored):
     path, directory, ordered = stored
     expected = _ordinary(_program(3, 2), archive)
@@ -313,6 +321,7 @@ def test_a_damaged_or_missing_file_is_made_again(archive, stored):
         assert file.read_bytes() == whole
 
 
+@NEEDS_LIBSYSTEM
 def test_a_new_archive_is_a_new_key(stored):
     path, directory, ordered = stored
     assert cache.link_with_prelinked_runtime(ordered, str(path))
@@ -358,6 +367,7 @@ def test_old_files_are_retired_and_others_kept(tmp_path):
     assert kept == [f"{position:02d}.prelink" for position in range(3, cache._KEPT_FILES + 3)] + ["notes.txt"]
 
 
+@NEEDS_LIBSYSTEM
 def test_the_pipeline_link_writes_the_same_image(archive, stored, tmp_path, monkeypatch):
     path, directory, ordered = stored
     outputs = []

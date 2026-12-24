@@ -268,7 +268,7 @@ def test_native_windows_nt_rename_import_is_an_owned_named_system_call():
     assert 'extern("RtlNtStatusToDosError", (c_int,), c_int)' in source
     assert 'CreateFileW(a, 65664, 7, null(), 3, 2097280, null())' in source
     assert 'NtCreateFile(output, 1114241,' in DIRECTORY.read_text()
-    assert 'attributes, status_block, null(), 128, 1, 2 if create else 1,' in DIRECTORY.read_text()
+    assert 'attributes, status_block, null(), 128, 3, 2 if create else 1,' in DIRECTORY.read_text()
 
 
 @pytest.mark.parametrize("symbol,parameters,result", [

@@ -30,6 +30,7 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         self.headers = {}
         self.tables = {}
         self.imports, self.static_types = {}, {}
+        self.demand_imports = {}  # unit -> packages (names) and classes of `import p.*;`
         self.static_imports = {}
         self.library = set()
         self.constants = {}
@@ -95,7 +96,11 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
     def resolve_imports(self, program):
         imported = {}
         self.imports[program.name] = imported
+        demand = self.demand_imports[program.name] = []
         for tokens in program.imports:
+            if tokens[-1].text == "*":
+                demand.append(self.demand_source(program, tokens[:-1]))
+                continue
             name = "/".join(token.text for token in tokens)
             target = self.find(name)
             if target is None:
@@ -109,6 +114,34 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                     simple == program.simple_name and target is not program):
                 tokens[-1].error("conflicting single-type import " + simple)
             imported[simple] = target
+
+    def demand_source(self, program, tokens):
+        """JLS 7.5.2: the class or the package whose types are imported at use."""
+        name = "/".join(token.text for token in tokens)
+        target = self.find(name)
+        if target is not None:
+            if not target.package:
+                tokens[0].error("cannot import a type from the unnamed package")
+            self.require_class_access(program, target, tokens[0], import_context=True)
+            return target
+        if not any(item.package == name for item in self.programs) and not any(
+                item.rpartition("/")[0] == name for item in LIBRARY):
+            tokens[0].error("source-project dependency resolution requires supplied source for package "
+                            + name.replace("/", "."), code="java.unsupported.source-dependency")
+        return name
+
+    def demand_types(self, unit, name):
+        """The accessible types of this simple name that on-demand imports offer."""
+        for source in self.demand_imports.get(unit.name, ()):
+            if isinstance(source, str):
+                found = self.find(source + "/" + name)
+                if found is not None and ("public" in found.modifiers or found.package == unit.package):
+                    yield found
+            else:
+                # Declared members only: unlike a static import, not inherited ones.
+                found = self.member_types[source.name].get(name)
+                if found is not None and self.member_accessible(unit, found, found.modifiers, import_context=True):
+                    yield found
 
     def resolve_static_imports(self, program):
         """JLS 7.5.3/7.5.4: retain the named owner; members are looked up at use."""
@@ -183,6 +216,9 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
             member = self.member_type(owner, name)
             if member is not None and not any(member is other for other in types):
                 types.append(member)
+        for found in self.demand_types(unit, name):
+            if not any(found is other for other in types):
+                types.append(found)
         implicit = self.find("java/lang/" + name)
         if implicit is not None and "public" in implicit.modifiers and not any(
                 implicit is other for other in types):

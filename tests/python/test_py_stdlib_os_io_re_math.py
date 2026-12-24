@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from pcc.stdlib import io
 from pcc.stdlib import math
-from pcc.stdlib import os as pcc_os
 from pcc.stdlib import re
+from tests.host_stdlib_ports import load_path_module
 
 
 def test_os_path_string_helpers():
-    p = pcc_os.path
+    p = load_path_module("posixpath")
     assert p.join("a", "b", "c") == "a/b/c"
     assert p.join("a", "/b", "c") == "/b/c"
     assert p.basename("/a/b.txt") == "b.txt"
@@ -18,17 +17,9 @@ def test_os_path_string_helpers():
     assert p.commonpath(["a/b/c", "a/b/d"]) == "a/b"
 
 
-def test_os_fspath_protocol():
-    class PathLikeImpl(pcc_os.PathLike):
-        def __fspath__(self):
-            return "/tmp/value"
-
-    assert pcc_os.fspath("/tmp/plain") == "/tmp/plain"
-    assert pcc_os.fspath(b"/tmp/bytes") == b"/tmp/bytes"
-    assert pcc_os.fspath(PathLikeImpl()) == "/tmp/value"
-
-
 def test_stringio_and_bytesio_seek_tell_readline():
+    from pcc.stdlib import io
+
     s = io.StringIO("hello\nworld")
     assert s.readline() == "hello\n"
     assert s.tell() == 6

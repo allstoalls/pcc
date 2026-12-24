@@ -72,7 +72,7 @@ main()
         b"True\nint thread_state;\nthread_state = 1; /* $ */\n\n"
         b"new:3\n${missing} 5 ${5} $0\n"
         b"Invalid placeholder in string: line 2, col 5\nmissing 1\n"
-    )
+    ).replace(b"\n", os.linesep.encode())
     python_program_compiler(str(program), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
     native = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, timeout=15,
@@ -115,7 +115,7 @@ print(describe(Template("$name").substitute(name="visible")))
     (tmp_path / "helper.py").write_text('def describe(value):\n    return "module " + value\n')
     expected = subprocess.run([sys.executable, "-E", "-s", str(program)], cwd=tmp_path,
                               capture_output=True, check=True, timeout=15)
-    assert expected.stdout == b"local first:one\nlocal first:one\nmodule visible\n"
+    assert expected.stdout == b"local first:one\nlocal first:one\nmodule visible\n".replace(b"\n", os.linesep.encode())
     binary = tmp_path / "reader"
     python_program_compiler(str(program), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))

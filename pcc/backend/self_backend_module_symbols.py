@@ -19,6 +19,9 @@ class PreparedModuleSymbols:
     # of through the GOT, as LLVM does.
     local_external_symbols: frozenset[str] = frozenset()
     type_context: TypeParseContext | None = field(default=None, repr=False, compare=False)
+    # Data symbols placed on less than eight bytes, with their alignment. A
+    # scaled load or store cannot reach one that an access is wider than.
+    low_alignments: dict[str, int] | None = field(default=None, repr=False, compare=False)
 
 
 def _stable_symbol_digest(text: str) -> str:
@@ -105,6 +108,11 @@ def prepare_module_symbols(
         prefix_seed = "\n".join(public_symbols)
     else:
         prefix_seed = "\n".join(sorted(defined_symbols))
+    low_alignments: dict[str, int] = {}
+    for global_ in globals_:
+        alignment = max(global_.alignment or 0, global_.type.align)
+        if alignment < 8:
+            low_alignments[global_.name] = alignment
     internal_prefix = "__pccmod_" + _stable_symbol_digest(prefix_seed) + "_"
     return PreparedModuleSymbols(
         target_triple=target_triple,
@@ -114,4 +122,5 @@ def prepare_module_symbols(
         internal_symbols=internal_symbols,
         thread_local_symbols=frozenset(global_.name for global_ in globals_ if global_.tls_model),
         local_external_symbols=local_external_symbols,
+        low_alignments=low_alignments,
     )

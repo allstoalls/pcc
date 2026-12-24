@@ -163,6 +163,7 @@ def _is_virtual_thread_export(name: str) -> bool:
         name in _VIRTUAL_THREAD_CONSTANTS
         or name == "spawn"
         or name == "scope"
+        or name == "event_loop"
         or name == "continuation"
         or name == "completed"
         or name == "continuation_factory"
@@ -414,15 +415,9 @@ class NativeModuleAliasMixin:
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
             and self._native_builtin_module_for_name(expr.obj.ident) == "weakref"
-            and expr.name
-            in (
-                "ref",
-                "proxy",
-                "WeakValueDictionary",
-                "WeakKeyDictionary",
-            )
+            and expr.name == "ref"
         ):
-            return "weakref." + expr.name
+            return "weakref.ref"
         if (
             isinstance(expr, Attr)
             and isinstance(expr.obj, Name)
@@ -1234,11 +1229,6 @@ class NativeModuleAliasMixin:
                 )
                 for attr_name, _as_name in stmt.names
             )
-        if import_module == "weakref":
-            return all(
-                attr_name in ("ref", "WeakValueDictionary", "WeakKeyDictionary")
-                for attr_name, _as_name in stmt.names
-            )
         if import_module == "copy":
             return all(
                 attr_name in ("copy", "deepcopy") for attr_name, _as_name in stmt.names
@@ -1496,15 +1486,6 @@ class NativeModuleAliasMixin:
                 self._register_native_builtin_value_alias(
                     local_name,
                     "gc." + attr_name,
-                )
-                continue
-            if (
-                attr_name in ("ref", "WeakValueDictionary", "WeakKeyDictionary")
-                and import_module == "weakref"
-            ):
-                self._register_native_builtin_value_alias(
-                    local_name,
-                    "weakref." + attr_name,
                 )
                 continue
             if attr_name in ("copy", "deepcopy") and import_module == "copy":

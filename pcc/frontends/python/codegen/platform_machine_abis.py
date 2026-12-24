@@ -97,6 +97,7 @@ PLATFORM_MACHINE_ABIS = {
     'RtlGetVersion': ('(c_ptr,)', 'c_int'),
     'RtlNtStatusToDosError': ('(c_int,)', 'c_int'),
     'SetFileAttributesW': ('(c_ptr,c_int)', 'c_int'),
+    'SetCurrentDirectoryW': ('(c_ptr,)', 'c_int'),
     'SetFileInformationByHandle': ('(c_ptr,c_int,c_ptr,c_int)', 'c_int'),
     'SetFileTime': ('(c_ptr,c_ptr,c_ptr,c_ptr)', 'c_int'),
     'SetFilePointerEx': ('(c_ptr,c_int64,c_ptr,c_int)', 'c_int'),

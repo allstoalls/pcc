@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from benchmarks.run_freestanding_allocator import (
     AllocatorBenchmarkError,
     parse_result_line,
@@ -24,6 +26,8 @@ def test_parse_result_line_rejects_incomplete_or_wrong_mode():
         raise AssertionError("wrong allocator benchmark mode was accepted")
 
 
+# The benchmark measures its resident set with getrusage.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_small_source_bound_host_vs_pcc_manifest(tmp_path):
     manifest = run_gate(rounds=4096, repeats=1, cache_root=tmp_path / "cache")
 

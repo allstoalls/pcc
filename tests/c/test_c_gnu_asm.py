@@ -287,3 +287,49 @@ def test_empty_template_asm_matches_the_reference_compiler(name, tmp_path):
                            capture_output=True, timeout=60)
     assert built.returncode == 0, built.stderr
     assert subprocess.run([str(binary)], capture_output=True, timeout=30).returncode == 42
+
+
+# CPUID (Intel SDM volume 2A) reads EAX and ECX and writes EAX, EBX, ECX and
+# EDX. Leaf 1 EDX bits 24 and 26 are FXSR and SSE2, which x86-64 requires.
+CPUID = """
+int main(void) {
+    unsigned n, signature, f1c, f1d;
+    unsigned long long words[4];
+    int i = 0;
+    __asm__("cpuid" : "=a"(n) : "a"(0) : "ebx", "ecx", "edx");
+    __asm__("cpuid" : "=a"(signature), "=c"(f1c), "=d"(f1d) : "a"(1) : "ebx");
+    if (n < 1 || ((f1d >> 24) & 5) != 5) return 1;
+    __asm__ volatile("cpuid"
+        : "=a"(words[i++]), "=b"(words[i++]), "=c"(words[i++]), "=d"(words[i++]) : "0"(1), "2"(0));
+    if (i != 4 || words[0] != signature || words[3] != f1d) return 2;
+    return 42;
+}
+"""
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+def test_x86_64_cpuid_reaches_owned_code(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    assert emit_owned_object(_compile_asm(CPUID, target), target).count(b"\x0f\xa2") == 3
+
+
+@pytest.mark.pcc_gate(machines=("x86_64", "amd64"))
+def test_x86_64_cpuid_reports_this_processor():
+    assert CEvaluator(backend="self").evaluate(CPUID, use_compile_cache=False) == 42
+
+
+@pytest.mark.parametrize("template", [
+    'asm("cpuid" : "=a"(r) : "a"(0))',
+    'asm("cpuid" : "=a"(r) : "a"(0) : "ecx", "edx")',
+    'asm("cpuid" : "=r"(r) : "a"(0) : "ebx", "ecx", "edx")',
+    'asm("cpuid" : "=a"(r) : "b"(0) : "ebx", "ecx", "edx")',
+    'asm("cpuid; nop" : "=a"(r) : "a"(0) : "ebx", "ecx", "edx")',
+])
+def test_cpuid_without_its_registers_is_an_explicit_gap(template):
+    with pytest.raises(CodegenError, match="inline assembly templates"):
+        _compile_asm("unsigned f(void) { unsigned r; " + template + "; return r; }", "x86_64-unknown-linux-gnu")
+
+
+def test_cpuid_requires_x86_64():
+    with pytest.raises(CodegenError, match="inline assembly templates"):
+        _compile_asm(CPUID, "aarch64-unknown-linux-gnu")

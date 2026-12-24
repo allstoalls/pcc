@@ -18,6 +18,7 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
+    PY_TYPE_WEAKREF,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -162,6 +163,7 @@ py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
+py_weakref_repr = extern("py_weakref_repr", (c_ptr,), c_ptr)
 py_exc_repr = extern("py_exc_repr", (c_ptr,), c_ptr)
 py_exc_get_args = extern("py_exc_get_args", (c_ptr,), c_ptr)
 py_complex_repr = extern("py_complex_repr", (c_ptr,), c_ptr)
@@ -3116,6 +3118,7 @@ py_unicode_decode_error_from_buffer = extern(
 )
 py_text_decode_codec_id = extern("py_text_decode_codec_id", (c_ptr,), c_int64)
 py_text_decode_error_id = extern("py_text_decode_error_id", (c_ptr,), c_int64)
+pcc_text_decode_linked = extern("pcc_text_decode_linked", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_ptr)
 
 
@@ -3450,6 +3453,13 @@ def _bytes_decode_body(slots, codec: int, mode: int) -> int:
     elif _view_has_no_buffer(value) != 0:
         return _decode_operand_type_error(value)
     if codec < 0:
+        store_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES, pcc_text_decode_linked(
+            load_ptr(source, 0), load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES),
+            load_ptr(slots, _BUFFER_ITEM * _BUFFER_BYTES)))
+        if ptr_is_null(load_ptr(slots, _BUFFER_RESULT * _BUFFER_BYTES)) == 0:
+            return _buffer_adopt(slots, _BUFFER_RESULT)
+        if py_err_occurred() != 0:
+            return -1
         codec = py_text_decode_codec_id(load_ptr(slots, _BUFFER_LEAF * _BUFFER_BYTES))
         if py_err_occurred() != 0:
             return -1
@@ -3480,6 +3490,9 @@ def _bytes_decode_exact(value, encoding, errors, codec: int, mode: int):
     the decoded str is the call's new reference.
     """
     if codec < 0:
+        decoded = pcc_text_decode_linked(value, encoding, errors)
+        if ptr_is_null(decoded) == 0 or py_err_occurred() != 0:
+            return decoded
         codec = py_text_decode_codec_id(encoding)
         if py_err_occurred() != 0:
             return null()
@@ -5287,6 +5300,7 @@ def _class_display_name(cls):
     return _cat_take(_cat_take(module, _str_lit1(46)), qual)  # '.'
 
 
+@c_abi_export("py_identity_hex")
 def _identity_hex(o):
     """NEW str of ``hex(id(o))``."""
     value: int = py_obj_id(o)
@@ -5706,6 +5720,8 @@ def py_obj_repr(o):
     if tag == PY_TYPE_MEMORYVIEW:
         head = py_str_new(cstr("<memory at "), 11)
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_WEAKREF:
+        return py_weakref_repr(o)
     return _default_object_repr(o, tag)
 
 

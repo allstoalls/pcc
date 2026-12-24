@@ -65,7 +65,8 @@ def borrowed_local(node):
 
 
 class ObjectLowerer(SourceLowerer):
-    def __init__(self, program, project, target):
+    def __init__(self, program, project, target, assertions=False):
+        self.assertions = assertions
         self.program = program
         self.project = project
         self.module = ir.Module(name="java_" + program.name.encode("utf-8").hex())
@@ -1044,12 +1045,20 @@ class ObjectLowerer(SourceLowerer):
         self.builder.cbranch(self.builder.icmp_unsigned("==", value, NULL), done, check)
         self.builder.position_at_end(check)
         conforms = self.runtime.conforms(self.builder, value, node.value)
-        checked = self.builder.block
+        checked = matched = self.builder.block
+        if node.pattern is not None:
+            store = self.function.append_basic_block("pattern_match")
+            self.builder.cbranch(conforms, store, done)
+            self.builder.position_at_end(store)
+            self.replace(self.slots[node.pattern.symbol], self.runtime.clone(self.builder, value))
+            matched = self.builder.block
         self.builder.branch(done)
         self.builder.position_at_end(done)
         result = self.builder.phi(I1)
         result.add_incoming(ir.Constant(I1, 0), origin)
-        result.add_incoming(conforms, checked)
+        result.add_incoming(conforms, matched)
+        if matched is not checked:
+            result.add_incoming(ir.Constant(I1, 0), checked)
         self.release(value, owned)
         return result
 
@@ -1075,6 +1084,15 @@ class ObjectLowerer(SourceLowerer):
             value = self.own(node.children[0])
             self.builder.call(self.library(TRAPS, "uncaught", "(Ljava/lang/Throwable;)V"), [value])
             self.builder.unreachable()
+        elif kind == "assert":
+            if self.assertions:
+                condition, failure = node.children
+                failed = self.function.append_basic_block("assert_failed")
+                done = self.function.append_basic_block("assert_done")
+                self.builder.cbranch(self.expression(condition), done, failed)
+                self.builder.position_at_end(failed)
+                self.statement(failure)
+                self.builder.position_at_end(done)
         elif kind == "constructor_call":
             self.construct(self.this_handle, node.symbol.method, node.children)
             program = self.project.program_of(self.method.owner)

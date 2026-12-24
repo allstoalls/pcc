@@ -120,6 +120,8 @@ def test_cmath_double_functions_execute_from_admitted_owned_archive(tmp_path,mon
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cmath_unmodified_program_against_actual_cpp17_system_headers(tmp_path):
     source=tmp_path/'original.cpp'; source.write_text(SOURCE)
     compiler=shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))

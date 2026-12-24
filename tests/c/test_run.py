@@ -4,6 +4,8 @@ import subprocess
 import sys
 import types
 
+import pytest
+
 
 def _load_repo_module(name):
     """Load a repo-root module by path.
@@ -130,6 +132,8 @@ def test_pytest_auto_clean_is_opt_in(monkeypatch):
     assert root_conftest._auto_clean_enabled() is True
 
 
+# The session lock uses flock.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pytest_sessionfinish_cleans_controller_targets(monkeypatch):
     calls = []
 

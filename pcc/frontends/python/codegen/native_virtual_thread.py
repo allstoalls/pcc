@@ -53,6 +53,7 @@ _CSTR = _I8.as_pointer()
 _VTHREAD_EXPORTS = (
     "spawn",
     "scope",
+    "event_loop",
     "continuation",
     "completed",
     "continuation_factory",
@@ -100,6 +101,7 @@ def _is_vthread_export(name: str) -> bool:
     return (
         name == "spawn"
         or name == "scope"
+        or name == "event_loop"
         or name == "continuation"
         or name == "completed"
         or name == "continuation_factory"
@@ -406,7 +408,6 @@ class NativeVirtualThreadLoweringMixin:
             is None
         ):
             return None
-        child_slot, child_root_ptr = generator_may_park_child_slot(self, expr, name)
         adapter_name = self._cross_module_static_entries.get(name)
         fn = self.functions.get(name)
         fd = self._cross_module_func_defs.get(name)
@@ -426,6 +427,17 @@ class NativeVirtualThreadLoweringMixin:
                 self._resolve_call_kwargs(expr.args, expr.kwargs, fd.args)
             except L1CodegenError:
                 native = False
+        return self._emit_may_park_value_call(
+            expr, name, (adapter_name, fn, fd) if native else None,
+        )
+
+    def _emit_may_park_value_call(self, expr: Call, name: str, native=None) -> ir.Value:
+        """Call the value of ``expr.func``, which may return a continuation.
+
+        ``native`` is the adapter's name, the function and the definition that
+        the value is expected to be; that function is then called directly.
+        """
+        child_slot, child_root_ptr = generator_may_park_child_slot(self, expr, name)
         span = expr.span
         label = name + ".park.import"
         parent_fn = self.current_function
@@ -441,7 +453,8 @@ class NativeVirtualThreadLoweringMixin:
             roots.append(callable_root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            if native:
+            if native is not None:
+                adapter_name, fn, fd = native
                 positional = []
                 positional_roots = []
                 for argument in expr.args:
@@ -2302,6 +2315,12 @@ class NativeVirtualThreadLoweringMixin:
             raise L1CodegenError(
                 "pcc.virtual_thread.scope() must be the context expression of a with "
                 "statement ('with vt.scope() as s:'), called through a name that only "
+                "its import of pcc.virtual_thread binds"
+            )
+        if kind == "pcc.virtual_thread.event_loop":
+            # vthread_loop_lowering replaced every supported use.
+            raise L1CodegenError(
+                "pcc.virtual_thread.event_loop must be named through a name that only "
                 "its import of pcc.virtual_thread binds"
             )
         if kind in ("pcc.virtual_thread.continuation", "pcc.virtual_thread.completed"):

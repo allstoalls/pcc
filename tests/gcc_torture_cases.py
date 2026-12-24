@@ -186,6 +186,47 @@ def _host_cc():
     return cc
 
 
+_BUILTIN_LIBRARY_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"lib/([^"]+)"', re.MULTILINE)
+
+
+@lru_cache(maxsize=None)
+def gcc_torture_program(case_path: Path) -> tuple[Path, ...]:
+    """The sources that GCC links into the program that runs ``case_path``.
+
+    builtins/builtins.exp links NAME.c, NAME-lib.c and lib/main.c; none of them
+    is a program. NAME-lib.c includes the other files of lib/, so the first
+    program that includes such a file runs it.
+    """
+    directory = case_path.parent
+    if directory.name == "lib" and directory.parent.name == "builtins":
+        directory = directory.parent
+        libraries = sorted(directory.glob("*-lib.c"))
+        if case_path.name != "main.c":
+            libraries = [library for library in libraries if case_path.name
+                         in _BUILTIN_LIBRARY_INCLUDE.findall(_read_case_source(library))]
+        name = libraries[0].stem
+    elif directory.name == "builtins":
+        name = case_path.stem
+    else:
+        return (case_path,)
+    name = name.removesuffix("-lib")
+    program = (directory / (name + ".c"), directory / (name + "-lib.c"),
+               directory / "lib" / "main.c")
+    missing = [str(source) for source in program if not source.is_file()]
+    if missing:
+        raise FileNotFoundError("incomplete GCC builtins program: " + ", ".join(missing))
+    return program
+
+
+def gcc_torture_link_args(program: tuple[Path, ...]) -> tuple[str, ...]:
+    """The reference link options of a program, as builtins.exp adds them."""
+    link_args = gcc_torture_case_options(program[0]).link_args
+    if len(program) > 1 and sys.platform == "win32":
+        # The program defines C library functions, and MinGW links them statically.
+        link_args += ("-Wl,--allow-multiple-definition",)
+    return link_args
+
+
 def _read_case_source(case_path: Path) -> str:
     try:
         return case_path.read_text(encoding="utf-8")
@@ -196,13 +237,14 @@ def _read_case_source(case_path: Path) -> str:
 @lru_cache(maxsize=None)
 def compile_native(case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIMEOUT):
     cc = _host_cc()
-    options = gcc_torture_case_options(case_path)
+    program = gcc_torture_program(case_path)
+    options = gcc_torture_case_options(program[0])
     with tempfile.TemporaryDirectory(prefix="gcc_torture_native_compile_") as tmpdir:
         binary = Path(tmpdir) / "a.out"
         return subprocess.run(
             [
-                cc, options.standard, *_NATIVE_CC_FLAGS, str(case_path),
-                "-o", str(binary), *options.link_args,
+                cc, options.standard, *_NATIVE_CC_FLAGS, *map(str, program),
+                "-o", str(binary), *gcc_torture_link_args(program),
             ],
             cwd=repo_root,
             env=subprocess_env(),
@@ -212,35 +254,43 @@ def compile_native(case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIME
         )
 
 
-@lru_cache(maxsize=None)
 def run_native(case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIMEOUT):
+    return _run_native_program(gcc_torture_program(case_path), repo_root, timeout)
+
+
+@lru_cache(maxsize=None)
+def _run_native_program(program: tuple[Path, ...], repo_root: Path, timeout: int):
     cc = _host_cc()
-    options = gcc_torture_case_options(case_path)
+    options = gcc_torture_case_options(program[0])
     with tempfile.TemporaryDirectory(prefix="gcc_torture_native_") as tmpdir:
-        object_path = Path(tmpdir) / "a.o"
+        objects = [Path(tmpdir) / f"{index}.o" for index in range(len(program))]
         binary = Path(tmpdir) / "a.out"
         commands = (
-            ("compile", [cc, options.standard, *_NATIVE_CC_FLAGS,
-                         "-c", str(case_path), "-o", str(object_path)]),
-            ("link", [cc, options.standard, str(object_path), "-o", str(binary),
-                      *options.link_args]),
+            *(("compile", [cc, options.standard, *_NATIVE_CC_FLAGS,
+                           "-c", str(source), "-o", str(object_path)])
+              for source, object_path in zip(program, objects)),
+            ("link", [cc, options.standard, *map(str, objects), "-o", str(binary),
+                      *gcc_torture_link_args(program)]),
             ("run", [str(binary)]),
         )
         return run_reference_stages(commands, cwd=repo_root,
                                     env=subprocess_env(), timeout=timeout)
 
 
-@lru_cache(maxsize=None)
 def compile_pcc(case_path: Path, timeout: int = DEFAULT_TIMEOUT) -> PccCompileResult:
-    return _run_pcc_worker("compile", case_path, timeout)
+    return _run_pcc_worker("compile", gcc_torture_program(case_path)[0], timeout)
 
 
-@lru_cache(maxsize=None)
 def run_pcc(
     case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIMEOUT
 ) -> PccCompileResult:
     del repo_root
-    return _run_pcc_worker("run", case_path, timeout)
+    return _run_pcc_worker("run", gcc_torture_program(case_path)[0], timeout)
+
+
+def gcc_torture_units(program: tuple[Path, ...]) -> list[TranslationUnit]:
+    return [TranslationUnit(source.name, str(source), _read_case_source(source))
+            for source in program]
 
 
 def run_native_and_pcc(
@@ -260,10 +310,11 @@ def run_native_and_pcc(
         return f_native.result(), f_pcc.result()
 
 
-def _run_pcc_worker(mode: str, case_path: Path, timeout: int) -> PccCompileResult:
+@lru_cache(maxsize=None)
+def _run_pcc_worker(mode: str, main_source: Path, timeout: int) -> PccCompileResult:
     result = run_worker_process(
         _pcc_worker_entry,
-        (mode, str(case_path), timeout),
+        (mode, str(main_source), timeout),
         timeout,
     )
     if result.timed_out:
@@ -285,9 +336,10 @@ def _run_pcc_worker(mode: str, case_path: Path, timeout: int) -> PccCompileResul
 def _pcc_worker_entry(mode: str, case_path_str: str, timeout: int, conn) -> None:
     phases = ExecutionPhases()
     try:
-        case_path = Path(case_path_str)
-        unit = TranslationUnit(case_path.name, str(case_path), _read_case_source(case_path))
-        options = gcc_torture_case_options(case_path)
+        program = gcc_torture_program(Path(case_path_str))
+        units = gcc_torture_units(program)
+        directory = str(program[0].parent)
+        options = gcc_torture_case_options(program[0])
         # The oracle's host -lm is supplied by PCC's own runtime in this lane.
         if options.link_args not in ((), ("-lm",)):
             raise RuntimeError("unsupported owned corpus link dependency: " + repr(options.link_args))
@@ -296,14 +348,13 @@ def _pcc_worker_entry(mode: str, case_path_str: str, timeout: int, conn) -> None
         if mode == "compile":
             phases.begin("compile")
             evaluator.compile_translation_units(
-                [unit], base_dir=str(case_path.parent),
-                include_dirs=[str(case_path.parent)], cpp_args=cpp_args,
+                units, base_dir=directory, include_dirs=[directory], cpp_args=cpp_args,
             )
             outcome = phases.complete()
         else:
             result = run_owned_c_corpus(
-                evaluator, [unit], base_dir=str(case_path.parent),
-                include_dirs=[str(case_path.parent)], cpp_args=cpp_args,
+                evaluator, units, base_dir=directory,
+                include_dirs=[directory], cpp_args=cpp_args,
                 timeout=timeout, on_stage=phases.begin,
             )
             outcome = phases.complete(result)

@@ -2850,6 +2850,8 @@ def _binop_result(op: str, a: Type, b: Type, span: SourceSpan) -> Type:
 
     # Bitwise / shift on int-like operands stays int.
     if op in ("&", "|", "^", "<<", ">>"):
+        if isinstance(a, BoolType) and isinstance(b, BoolType) and op in ("&", "|", "^"):
+            return TYPE_BOOL
         if isinstance(a, (IntType, BoolType)) and isinstance(b, (IntType, BoolType)):
             # Bool <<>> anything else returns int (Python promotes).
             promoted = common_type(a, b)

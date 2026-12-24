@@ -1,7 +1,7 @@
 """Ordinary dirname owns closed-world pathlib source-root discovery.
 
-Windows cases interpret the provider over a lexical ABI oracle. They are
-host checks, not native Windows execution or bootstrap qualification.
+The host runs both of pcc's path modules. These are host checks, not native
+Windows execution or bootstrap qualification.
 """
 
 import ntpath
@@ -15,30 +15,25 @@ from tests.python.test_owned_path_basename import (
     PATHS,
     function_body,
     load_provider,
-    modeled_os,
 )
+from tests.host_stdlib_ports import load_path_module
 
 
 ROOT = Path(__file__).resolve().parents[2]
 WINDOWS_ORIGIN = r"D:\a\pcc\pcc\pcc\tools\runtime_archive_provenance.py"
 
 
-def dirname_provider(oracle, *, native=True):
-    provider = modeled_os(oracle, native=native)
-    provider._path_dirname = oracle.dirname
-    return provider
+@pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
+@pytest.mark.parametrize("path", PATHS + (WINDOWS_ORIGIN,))
+def test_dirname_matches_target_lexical_oracle(oracle, path):
+    module = load_path_module(oracle.__name__)
+    assert module.dirname(path) == oracle.dirname(path)
+    assert module.dirname(path.encode()) == oracle.dirname(path.encode())
 
 
 @pytest.mark.parametrize("oracle", (posixpath, ntpath), ids=("posix", "windows"))
-@pytest.mark.parametrize("native", (False, True), ids=("host-provider", "modeled-owned-abi"))
-@pytest.mark.parametrize("path", PATHS + (WINDOWS_ORIGIN,))
-def test_dirname_matches_target_lexical_oracle(oracle, native, path):
-    provider = dirname_provider(oracle, native=native)
-    assert provider.path.dirname(path) == oracle.dirname(path)
-
-
-def test_dirname_preserves_path_protocol_owner_and_error():
-    provider = dirname_provider(ntpath)
+def test_dirname_converts_a_path_object_once(oracle):
+    module = load_path_module(oracle.__name__)
     events = []
 
     class PathValue:
@@ -49,43 +44,22 @@ def test_dirname_preserves_path_protocol_owner_and_error():
         def __str__(self):
             raise AssertionError("unexpected stringification")
 
-    def helper(value):
-        events.append(value)
-        return ntpath.dirname(value)
+    assert module.dirname(PathValue()) == oracle.dirname(WINDOWS_ORIGIN)
+    assert events == ["fspath"]
+    failure = LookupError("original path failure")
 
-    provider._path_dirname = helper
-    assert provider.path.dirname(PathValue()) == ntpath.dirname(WINDOWS_ORIGIN)
-    assert events == ["fspath", WINDOWS_ORIGIN]
-    failure = LookupError("original dirname failure")
+    class FailingPath:
+        def __fspath__(self):
+            raise failure
 
-    def fail(value):
-        raise failure
-
-    provider._path_dirname = fail
     with pytest.raises(LookupError) as caught:
-        provider.path.dirname(WINDOWS_ORIGIN)
+        module.dirname(FailingPath())
     assert caught.value is failure
-    provider._path_dirname = lambda value: None
-    with pytest.raises(MemoryError, match="dirname result allocation failed"):
-        provider.path.dirname(WINDOWS_ORIGIN)
-    with pytest.raises(NotImplementedError, match="bytes paths"):
-        provider.path.dirname(b"parent/leaf.py")
-
-
-def test_host_dirname_does_not_enter_owned_abi():
-    provider = dirname_provider(posixpath, native=False)
-
-    def forbidden(value):
-        raise AssertionError("host call entered owned ABI")
-
-    provider._path_dirname = forbidden
-    assert provider.path.dirname(b"parent/leaf.py") == b"parent"
 
 
 def test_real_path_parents_preserve_windows_source_root():
-    provider = dirname_provider(ntpath)
     paths = load_provider("pcc/stdlib/pathlib.py", "dirname_pathlib_provider")
-    paths._op = provider.path
+    paths._op = load_path_module("ntpath")
     origin = paths.Path(WINDOWS_ORIGIN)
     assert str(origin.parent) == ntpath.dirname(WINDOWS_ORIGIN)
     assert [str(parent) for parent in origin.parents] == [
@@ -95,18 +69,18 @@ def test_real_path_parents_preserve_windows_source_root():
     assert all(isinstance(parent, paths.Path) for parent in origin.parents)
 
 
-@pytest.mark.parametrize("target", (
-    "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+@pytest.mark.parametrize("target,flavour", (
+    ("x86_64-unknown-linux-gnu", "posixpath"), ("x86_64-pc-windows-msvc", "ntpath"),
 ))
-def test_path_parents_use_compiled_provider_and_owned_dirname(tmp_path, target):
+def test_path_parents_use_the_compiled_path_module(tmp_path, target, flavour):
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.type_infer import infer_module
     from tests.owned_ir_validation import verify_ir_text
 
     paths = [str(ROOT / "pcc/stdlib" / name)
-             for name in ("pathlib.py", "os.py", "sys.py")]
-    names = ["pathlib", "os", "sys"]
+             for name in ("pathlib.py", flavour + ".py", "os.py", "sys.py")]
+    names = ["pathlib", flavour, "os", "sys"]
     modules, exports, derived = build_closed_world_context(paths, names)
     emitted = {}
     for index in (0, 1):
@@ -126,8 +100,7 @@ def test_path_parents_use_compiled_provider_and_owned_dirname(tmp_path, target):
         (tmp_path / (name + ".ll")).write_text(text)
         verify_ir_text(text)
         emitted[name] = text
-    dirname = function_body(emitted["os"], "user_os__path_dirname")
-    assert re.search(r"call ptr[^\n]*@py_os_path_dirname\(", dirname)
+    dirname = function_body(emitted[flavour], "user_" + flavour + "_dirname")
     assert "@py_compiled_module_import_by_name(" in emitted["pathlib"]
     bodies = [dirname]
     for method in ("parent", "_parent_raw_paths"):

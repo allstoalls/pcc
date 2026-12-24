@@ -210,7 +210,9 @@ def test_real_batch_orders_match_singletons_and_keep_exports_unchanged(tmp_path,
         for index in assigned:
             ir = (output_dir / ("module_" + str(index) + ".ll")).read_bytes()
             pco = (output_dir / ("module_" + str(index) + ".direct.pco")).read_bytes()
-            assert b"define " in ir and pco
+            # The direct object lane renders no IR text; the object names the
+            # module's functions.
+            assert ir == b"" and b"user_" + names[index].encode() + b"_" in pco, (index, len(ir), len(pco))
             artifacts[label][index] = (ir, pco)
         assert exports_path.read_bytes() == frozen_exports
     for index, singleton in ((0, "single-alpha"), (1, "single-beta")):

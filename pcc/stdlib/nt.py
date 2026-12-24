@@ -5,7 +5,7 @@ there and that this module lacks are absent from ``os`` too; the ones that
 raise NotImplementedError have no provider in the runtime yet.
 """
 from pcc.unsafe import (
-    free, fstat_fields, load_i32, load_i64, malloc, ptr_is_null, seek_file, stack_alloc,
+    change_directory, free, fstat_fields, load_i32, load_i64, malloc, ptr_is_null, seek_file, stack_alloc,
     store_i32, strlen, sync_file, terminal_window_size,
 )
 from pcc.stdlib import _structseq
@@ -44,6 +44,8 @@ _os_putenv = extern("py_os_putenv", (c_obj, c_obj), c_obj)
 _path_stat_fields = extern("py_os_path_stat_fields", (c_obj, c_rawptr, c_int64), c_int64)
 _stat_unsigned64_object = extern("PyLong_FromUInt64", (c_int64,), c_obj)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
+_settle_executable = extern("py_sys_executable_resolve", (), c_rawptr)
+_bytes_data = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 
 F_OK = 0
 R_OK = 4
@@ -504,7 +506,15 @@ def getcwd():
 
 def chdir(path):
     """Change the current working directory to the specified path."""
-    raise NotImplementedError("native os.chdir requires an owned Windows provider")
+    if isinstance(path, int):
+        raise TypeError("chdir: path should be string, bytes or os.PathLike, not int")
+    encoded = _native_file_path(path).encode("utf-8", "surrogateescape")
+    # sys.executable is resolved against the directory the program started in.
+    _settle_executable()
+    # The local keeps the bytes, and their final NUL, alive during the call.
+    status = change_directory(_bytes_data(encoded))
+    if status < 0:
+        raise OSError(-status, strerror(-status), path)
 
 
 def cpu_count():

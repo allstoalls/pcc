@@ -35,6 +35,7 @@ from scripts.ci_bootstrap_partition import (
 from scripts.ci_pytest_shards import ShardCollection, parse_shard, shard_files
 from scripts.ci_test_temp import fixture_directory
 
+STAGE_GATE_SETTINGS = ("PCC_PYTHON_IR_PASSES", "PCC_PY_FRONTEND_IR_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE")
 TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}
 FROZEN_SOURCE = "pcc/ir/optimization/integer_fold_contract.py"
 FROZEN_SHA256 = "8591c99dbd7eb97ae73b6151ecc1bab7def1d995a64c0b983e2200ba52df302a"
@@ -550,6 +551,11 @@ def run(args):
                    PCC_CI_STAGE1_MANIFEST_SHA256=digest(args.bundle / "manifest.json"),
                    PCC_MARKER_REPORT_DIR=str(out / "pytest"), PCC_MARKER_PARTITION=partition)
         if shard:
+            # The Stage gates compile with the IR passes and caches turned off.
+            # The tests check the defaults that every other user of pcc gets.
+            for name in STAGE_GATE_SETTINGS:
+                env.pop(name, None)
+                os.environ.pop(name, None)
             # Turn on the tests that wait for an explicit pcc1 or stress run.
             env.update(PCC_MARKER_SHARD=shard, PCC1=str(compiler), PCC1_BINARY=str(compiler),
                        PCC_ACQUIRE_TEST_PCC1=str(compiler),

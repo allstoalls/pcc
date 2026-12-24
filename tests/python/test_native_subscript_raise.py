@@ -19,6 +19,7 @@ runtime mode (pcc-Python ports — the goal mode).
 """
 from __future__ import annotations
 
+import pytest
 import inspect
 import os
 import re
@@ -121,6 +122,7 @@ def test_exact_container_getitem_has_one_behavior_owner():
     assert "_emit_exact_container_subscript_load_object" in L1_CODEGEN_HOST_METHODS
 
 
+@pytest.mark.usefixtures("host_compiler")
 def test_exact_container_getitem_former_entrypoints_emit_same_raising_shape(
     tmp_path, monkeypatch
 ):

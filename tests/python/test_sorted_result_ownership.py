@@ -97,11 +97,17 @@ def main():
     gc.collect()
     gc.collect()
     assert destroyed == created == 1000
-    before = heap()
+    # The second run may still add allocator segments that later runs reuse.
+    # An owner left behind by each call would add its storage every time.
     run()
     gc.collect()
     gc.collect()
     assert destroyed == created == 2000
+    before = heap()
+    run()
+    gc.collect()
+    gc.collect()
+    assert destroyed == created == 3000
     print(created, destroyed, heap() - before)
 main()
 '''.replace("SETUP", setup).replace("VALUE", value))
@@ -117,7 +123,7 @@ main()
         )
         assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
         created, destroyed, growth = map(int, ran.stdout.split())
-        assert created == destroyed == 2000
+        assert created == destroyed == 3000
         if backend == 0:
             assert growth < 16384, growth
 

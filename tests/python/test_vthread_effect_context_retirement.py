@@ -272,7 +272,7 @@ if __name__ == '__main__':
 
 @pytest.mark.integration
 def test_native_retirement_matches_same_source_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     program = (
         "import sys\nfrom typing import Optional\n"
@@ -303,7 +303,7 @@ def test_native_retirement_matches_same_source_cpython(
     for index in range(len(CORPUS) * 6):
         if index % 3 != 0:
             expected_wires[index] = Path(str(reference_prefix) + "_" + str(index) + ".wire").read_bytes()
-    python_program_compiler(str(source), str(executable), backend="self",
+    compiler_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
     for collector in ("0",):
         prefix = tmp_path / ("native_gc" + collector)

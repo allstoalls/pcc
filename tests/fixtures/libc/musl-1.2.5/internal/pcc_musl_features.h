@@ -6,11 +6,16 @@
  */
 #ifndef PCC_VENDOR_MUSL_FEATURES_H
 #define PCC_VENDOR_MUSL_FEATURES_H
-int *__error(void);
 #undef errno
-/* darwin's errno is (*__error()); the fake libc's `extern int errno` would
- * add a fresh libc import, so use the platform idiom and reuse __error. */
+/* The fake libc's `extern int errno` would add a fresh libc import, so use
+ * the function that owns errno on each platform. */
+#ifdef __linux__
+int *__errno_location(void);
+#define errno (*__errno_location())
+#else
+int *__error(void);
 #define errno (*__error())
+#endif
 
 #define hidden
 #define weak

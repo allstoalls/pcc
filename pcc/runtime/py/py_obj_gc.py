@@ -16,6 +16,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_ptr, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
     DICTENTRY_SIZE,
+    PY_TYPE_WEAKREF,
     PYDICTOBJECT_CAPACITY_OFFSET,
     PYDICTOBJECT_ENTRIES_OFFSET,
     PYDICTOBJECT_INDICES_OFFSET,
@@ -54,6 +55,7 @@ from pcc.unsafe import (
 
 
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_weakref_is_owned = extern("py_weakref_is_owned", (c_ptr,), c_int64)
 pcc_gc_load_ptr_extern = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_visit_object_slots = extern(
     "pcc_gc_visit_object_slots", (c_ptr, c_ptr, c_ptr), c_int64
@@ -346,8 +348,17 @@ def _tracked_snapshot_leave(ownership: int) -> None:
         pcc_resume_world()
 
 
+def _is_payload_weakref(o) -> int:
+    """Whether ``o`` is the weak reference that a ReferenceType subclass
+    instance or a proxy keeps: a part of that object, not one of its own."""
+    if (is_tagged_int(o) != 0
+            or load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_WEAKREF):
+        return 0
+    return py_weakref_is_owned(o)
+
+
 def _append_referent(out, child) -> None:
-    if ptr_is_null(child):
+    if ptr_is_null(child) or _is_payload_weakref(child) != 0:
         return
     py_list_append(out, child)
 
@@ -418,7 +429,7 @@ def py_gc_get_objects():
                 if (flags & PY_FLAG_GC_DEALLOCATING) == 0 and (
                     (flags & PY_FLAG_IMMORTAL) != 0
                     or load_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET) > 0
-                ):
+                ) and _is_payload_weakref(obj) == 0:
                     py_list_append(out, obj)
                     if py_err_occurred() != 0:
                         py_decref(out)

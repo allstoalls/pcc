@@ -8988,7 +8988,8 @@ def _native_build_install_source_json(
     return _native_build_exec_json(
         name,
         source,
-        _native_path_search_dirs(),
+        # Tool search paths belong to a host build; the owned one refuses them.
+        _native_path_search_dirs() if build_mode == "host" else [],
         [],
         [],
         True,

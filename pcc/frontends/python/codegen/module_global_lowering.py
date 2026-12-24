@@ -808,11 +808,6 @@ class ModuleGlobalLoweringMixin:
                 self._threading_list_elem_flags[t.ident] = threading_elem_kind
             else:
                 self._threading_list_elem_flags.pop(t.ident, None)
-            weak_dict_kind = self._weak_dict_constructor_kind_for_expr(stmt.value)
-            if weak_dict_kind is not None:
-                self._weak_dict_env_flags[t.ident] = weak_dict_kind
-            else:
-                self._weak_dict_env_flags.pop(t.ident, None)
             weakref_kind = self._weakref_constructor_kind_for_expr(stmt.value)
             if weakref_kind is not None:
                 self._weakref_env_flags[t.ident] = True

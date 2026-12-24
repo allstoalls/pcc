@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import hashlib
+import os
 import stat
 import struct
 
@@ -448,7 +449,8 @@ def test_owned_elf_chunked_short_writes_publish_exact_image_and_map(
     monkeypatch.setattr(owned_elf_link, "open", open_file, raising=False)
     owned_elf_link.link_inputs(**options)
     assert output.read_bytes() == expected
-    assert stat.S_IMODE(output.stat().st_mode) == 0o755
+    if os.name != "nt":  # Windows has no permission bits.
+        assert stat.S_IMODE(output.stat().st_mode) == 0o755
     assert len(write_sizes) > 1 and max(write_sizes) <= 31
     assert not output.with_name(output.name + ".pcc-link.tmp").exists()
     if with_map:

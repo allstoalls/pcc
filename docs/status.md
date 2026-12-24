@@ -95,8 +95,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    [terminal joins](../tests/python/test_vthread_join_ready.py) and zero-delay yields improved
    ten-worker handler throughput by 30.5%. One and four workers stayed within control noise.
 4. **Source frontends, in parallel with item 2.** Compile and run unchanged
-   TinyXML2, Commons Numbers Primes, Go math/bits and fallible-streaming-iterator
-   with their own tests. Fix the first blocker in the selected project and
+   TinyXML2, Go math/bits, uv and Apache Spark with their own tests. The user
+   chose uv for Rust and Spark for Java and Scala on 2026-12-24. Commons Numbers
+   Primes and fallible-streaming-iterator remain smaller steps toward them. Fix the first blocker in the selected project and
    exercise the public CLI, including native pcc1. Coordinate shared Go/Java
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).

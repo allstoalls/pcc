@@ -24,7 +24,11 @@ TARGET = 'arm64-apple-darwin'
 UNAVAILABLE = (None if sys.platform == 'darwin' and platform.machine() == 'arm64'
                else 'requires an arm64 Darwin host for owned Mach-O execution')
 REFERENCE = os.environ.get('PCC_CPP_REFERENCE') or shutil.which('clang++')
-REFERENCE_UNAVAILABLE = None if REFERENCE else 'select a development C++17 compiler with PCC_CPP_REFERENCE or PATH'
+# The expected values and symbol names are those of PCC's C++ targets: 64-bit
+# long and the Itanium C++ ABI.
+REFERENCE_UNAVAILABLE = ('the Windows reference compiler has 32-bit long and the Microsoft C++ ABI'
+                         if sys.platform == 'win32' else None if REFERENCE
+                         else 'select a development C++17 compiler with PCC_CPP_REFERENCE or PATH')
 
 OBSERVER = '''.section __TEXT,__text,regular,pure_instructions
 .globl _main

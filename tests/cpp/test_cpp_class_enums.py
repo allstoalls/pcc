@@ -173,6 +173,8 @@ def test_member_enum_value_abi_across_independent_translation_units(tmp_path, mo
 
 
 @pytest.mark.integration
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_member_enum_class_prefix_substitutions_match_independent_symbols(tmp_path, monkeypatch):
     source = (
         "struct S{enum class E{A};};int f(S::E a,S*b){return 0;}"

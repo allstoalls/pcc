@@ -92,6 +92,7 @@ def test_an_explicit_inline_error_edge_choice_is_kept_with_the_route(monkeypatch
     ({}, {NAMES[1]: "0"}, (None, "0", None)),
     ({}, {NAMES[2]: "0"}, ("1", "1", "0")),
 ])
+@pytest.mark.usefixtures("host_compiler")
 def test_public_multi_route_covers_the_closure_and_restores_on_error(
     monkeypatch, tmp_path, options, env, expected,
 ):

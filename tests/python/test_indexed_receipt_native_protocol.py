@@ -195,14 +195,14 @@ main()
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_indexed_receipts_execute_owned_protocol_five_gc(
-    tmp_path, python_program_compiler, explicit_owned_runtime,
+    tmp_path, compiler_program_compiler, explicit_owned_runtime,
 ):
     from scripts.owned_image_linkage import inspect_owned_image
 
     source = tmp_path / "native_protocol.py"
     source.write_text(PROBE)
     binary = tmp_path / "native_protocol.out"
-    python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+    compiler_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                             runtime_archive=str(explicit_owned_runtime))
     assert inspect_owned_image(binary.read_bytes())["libpython"] == "off"
     for backend in (0,):

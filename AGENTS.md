@@ -8,6 +8,7 @@ Python semantics and object identity. Opt-in value layouts and performance impro
 guarantees. If a benchmark, test or bootstrap would pass only by weakening one, stop and raise the tradeoff.
 
 [Project Intent](docs/project-intent.md) is the full design contract. Later maintainer decisions take precedence.
+Python comes first. The other source languages are a [closed list](docs/project-intent.md#the-source-languages-are-a-closed-list).
 In particular, the 2026-11-24 decision selects one collector for production. The [work order](docs/status.md#work-order)
 sets current priorities, including the source frontends.
 
@@ -138,6 +139,8 @@ due and wait for the maintainer.
   advances. Trust peers' conflict-free validation and verify actual resolutions. Preserve local changes and
   published history. No force-push, destructive restore/reset/revert/stash/clean or branch switch that
   discards work.
+- Author and committer are `jiamo` with the email of the existing commits on `main`, on every machine. Before
+  each push read `git log --format='%h %an <%ae> | %cn <%ce>' origin/main..HEAD` and stop if a line differs.
 - Default to one commit per independently verifiable outcome. Group related small fixes, regression
   tests and documentation for the same goal, including fixes found in one CI run. Split changes
   when they need independent review or rollback. Keep unrelated work separate.

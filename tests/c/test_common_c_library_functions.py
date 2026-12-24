@@ -87,3 +87,92 @@ int main(void) {
 }
 """
     assert CEvaluator().evaluate(program, optimize=False) == 42
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_file_calls_report_the_same_file(tmp_path):
+    program = """
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+int main(void) {
+    struct stat named, opened;
+    char text[8] = {0};
+    int fd = open("FILE", O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0 || pwrite(fd, "abcdef", 6, 4) != 6) return 1;
+    if (pread(fd, text, 3, 5) != 3 || memcmp(text, "bcd", 3) != 0) return 2;
+    if (ftruncate(fd, 7) != 0 || fsync(fd) != 0 || fchmod(fd, 0640) != 0) return 3;
+    if (fchown(fd, geteuid(), -1) != 0) return 4;
+    if (stat("FILE", &named) != 0 || fstat(fd, &opened) != 0) return 5;
+    if (named.st_ino != opened.st_ino || named.st_dev != opened.st_dev) return 6;
+    if (named.st_size != 7 || (named.st_mode & 07777) != 0640 || named.st_uid != geteuid()) return 7;
+    struct timeval times[2] = {{1000000000, 0}, {1000000001, 500000}};
+    if (utimes("FILE", times) != 0 || stat("FILE", &named) != 0) return 8;
+    if (named.st_atime != 1000000000 || named.st_mtime != 1000000001) return 9;
+    if (lstat("LINK", &named) != 0 || !S_ISLNK(named.st_mode)) return 10;
+    if (stat("LINK", &named) != 0 || !S_ISREG(named.st_mode)) return 11;
+    if (readlink("LINK", text, sizeof text) != 4 || memcmp(text, "file", 4) != 0) return 12;
+    if (access("FILE", R_OK | W_OK) != 0) return 13;
+    if (close(fd) != 0 || unlink("FILE") != 0) return 14;
+    errno = 0;
+    if (access("FILE", F_OK) != -1 || errno != ENOENT) return 15;
+    errno = 0;
+    if (fstat(fd, &opened) != -1 || errno != EBADF) return 16;
+    if (rmdir("DIRECTORY") != 0) return 17;
+    struct timeval now;
+    if (gettimeofday(&now, 0) != 0 || now.tv_sec < 1600000000 || now.tv_usec < 0 || now.tv_usec > 999999) return 18;
+    time_t moment = 1000000000;
+    struct tm *local = localtime(&moment);
+    if (!local || local->tm_year != 101 || local->tm_mon != 8 || local->tm_yday < 250 || local->tm_sec != 40) return 19;
+    return 42;
+}
+"""
+    (tmp_path / "link").symlink_to("file")
+    (tmp_path / "directory").mkdir()
+    for name in ("FILE", "LINK", "DIRECTORY"):
+        program = program.replace('"' + name + '"', '"' + (tmp_path / name.lower()).as_posix() + '"')
+    assert CEvaluator().evaluate(program, optimize=False) == 42
+
+
+def test_sorting_and_searching_call_the_program_back():
+    program = """
+#include <stdlib.h>
+struct pair { int key; char tag[5]; };
+static int calls;
+static int by_key(const void *a, const void *b) {
+    const struct pair *x = a, *y = b;
+    calls++;
+    return (x->key > y->key) - (x->key < y->key);
+}
+int main(void) {
+    struct pair items[200], wanted = {0};
+    int order, i;
+    for (order = 0; order < 3; order++) {
+        for (i = 0; i < 200; i++) {
+            items[i].key = order == 0 ? i : order == 1 ? 199 - i : (i * 73) % 200;
+            items[i].tag[4] = (char)items[i].key;
+        }
+        qsort(items, 200, sizeof items[0], by_key);
+        for (i = 0; i < 200; i++)
+            if (items[i].key != i || items[i].tag[4] != (char)i) return 1 + order;
+    }
+    calls = 0;
+    qsort(items, 1, sizeof items[0], by_key);
+    qsort(items, 0, sizeof items[0], by_key);
+    if (items[0].key != 0) return 4;
+    for (i = 0; i < 200; i++) {
+        wanted.key = i;
+        if (bsearch(&wanted, items, 200, sizeof items[0], by_key) != items + i) return 5;
+    }
+    wanted.key = 200;
+    if (bsearch(&wanted, items, 200, sizeof items[0], by_key)) return 6;
+    if (bsearch(&wanted, items, 0, sizeof items[0], by_key)) return 7;
+    return 42;
+}
+"""
+    assert CEvaluator().evaluate(program, optimize=False) == 42

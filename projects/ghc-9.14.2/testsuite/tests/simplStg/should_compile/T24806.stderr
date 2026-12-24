@@ -1,0 +1,77 @@
+
+==================== CodeGenAnal STG: ====================
+lvl6 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "T24806.hs"#;
+
+lvl4 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "T24806"#;
+
+lvl2 :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "main"#;
+
+lvl :: GHC.Internal.Prim.Addr#
+[GblId, Unf=OtherCon []] =
+    "undefined"#;
+
+(T24806.Tup2, <TagFun[TagDunno]>) =
+    {} \r [(eta, <TagVal[TagDunno]>) (eta, <TagVal[TagDunno]>)] T24806.Tup2 [eta eta];
+
+(T24806.Nil, <TagVal[TagEPT]>) = T24806.Nil! [];
+
+(T24806.Cons, <TagFun[TagDunno]>) =
+    {} \r [(eta, <TagVal[TagDunno]>) (eta, <TagVal[TagDunno]>)] T24806.Cons [eta eta];
+
+(lvl1, <TagVal[TagDunno]>) =
+    {} \u [] GHC.Internal.CString.unpackCString# lvl;
+
+(lvl3, <TagVal[TagDunno]>) =
+    {} \u [] GHC.Internal.CString.unpackCString# lvl2;
+
+(lvl5, <TagVal[TagDunno]>) =
+    {} \u [] GHC.Internal.CString.unpackCString# lvl4;
+
+(lvl7, <TagVal[TagDunno]>) =
+    {} \u [] GHC.Internal.CString.unpackCString# lvl6;
+
+(lvl8, <TagVal[TagEPT]>) =
+    GHC.Internal.Stack.Types.SrcLoc! [lvl3 lvl5 lvl7 17# 12# 17# 21#];
+
+(lvl9, <TagVal[TagEPT]>) =
+    GHC.Internal.Stack.Types.PushCallStack! [lvl1
+                                             lvl8
+                                             GHC.Internal.Stack.Types.EmptyCallStack];
+
+(lvl10, <TagVal[TagDunno]>) = {} \u [] GHC.Internal.Err.undefined lvl9;
+
+Rec {
+(T24806.$wgo, <TagFun[TagTuple[TagEPT, TagEPT]]>) =
+    {} \r [(ds, <TagVal[TagEPT]>) (ys, <TagVal[TagEPT]>)]
+        case ds of (wild, <TagVal[TagEPT]>) {
+          T24806.Nil ->
+              case ys of (wild1, <TagVal[TagEPT]>) {
+              __DEFAULT -> (#,#) [wild1 T24806.Nil];
+              };
+          T24806.Cons (ds1, <TagVal[TagDunno]>) (xs, <TagVal[TagEPT]>) ->
+              case ys of (wild1, <TagVal[TagEPT]>) {
+                T24806.Nil -> lvl10;
+                T24806.Cons (y, <TagVal[TagDunno]>) (ys', <TagVal[TagEPT]>) ->
+                    case T24806.$wgo xs ys' of (wild2, <TagVal[TagEPT]>) {
+                    (#,#) (ww, <TagVal[TagEPT]>) (ww1, <TagVal[TagEPT]>) ->
+                    let { ($wgo_sat, <TagVal[TagEPT]>) = T24806.Cons! [y ww1];
+                    } in  (#,#) [ww $wgo_sat];
+                    };
+              };
+        };
+end Rec }
+
+(T24806.go, <TagFun[TagEPT]>) =
+    {} \r [(ds, <TagVal[TagDunno]>) (ys, <TagVal[TagDunno]>)]
+        case T24806.$wgo ds ys of (wild, <TagVal[TagEPT]>) {
+        (#,#) (ww, <TagVal[TagEPT]>) (ww1, <TagVal[TagEPT]>) ->
+        T24806.Tup2 [ww ww1];
+        };
+
+

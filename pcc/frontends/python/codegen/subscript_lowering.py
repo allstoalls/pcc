@@ -526,33 +526,21 @@ class SubscriptLoweringMixin:
                 self.builder.call(self.runtime["py_cpy_decref"], [cpy_val])
             release_rhs()
             return
-        weak_dict_kind = self._weak_dict_kind_for_expr(target.obj)
-        if isinstance(obj_ty, ListType) and weak_dict_kind is None and isinstance(
-            idx_expr.ty, (IntType, BoolType)
-        ):
+        if isinstance(obj_ty, ListType) and isinstance(idx_expr.ty, (IntType, BoolType)):
             # User-visible store contract: out-of-range raises catchable
             # IndexError (py_list_set stays the internal non-raising setter).
             key = self._emit_index_expr_as_i64(idx_expr)
             store = "py_list_setitem"
             owned = owned_operands(())
         else:
-            if weak_dict_kind in ("value", "key"):
-                # The internal py_weakref_new can raise (TypeError on
-                # valueclass payloads).
-                key = self._emit_as_object(idx_expr)
-                store = "py_weak_" + weak_dict_kind + "_dict_set"
-            else:
-                # A tuple-typed target still needs Python's runtime assignment
-                # error, including catch/finally and prior RHS/receiver/key
-                # evaluation. The native protocol dispatches on the actual
-                # object, not a static hint. The unknown receiver may be a
-                # mapping: preserve its Python key just as the dynamic load
-                # path does, including computed wide ints.
-                key = self._emit_subscript_key_object(idx_expr)
-                store = (
-                    "py_dict_set" if isinstance(obj_ty, DictType)
-                    else "py_obj_assign_subscript"
-                )
+            # A tuple-typed target still needs Python's runtime assignment
+            # error, including catch/finally and prior RHS/receiver/key
+            # evaluation. The native protocol dispatches on the actual
+            # object, not a static hint. The unknown receiver may be a
+            # mapping: preserve its Python key just as the dynamic load
+            # path does, including computed wide ints.
+            key = self._emit_subscript_key_object(idx_expr)
+            store = "py_dict_set" if isinstance(obj_ty, DictType) else "py_obj_assign_subscript"
             owned = owned_operands(((key, idx_expr),))
         self.builder.call(self.runtime[store], [obj, key, rhs_obj])
         # Each store reports a rejected key, index or value through the

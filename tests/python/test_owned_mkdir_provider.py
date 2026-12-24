@@ -2,6 +2,8 @@
 
 These are host semantic and ownership checks, not native qualification.
 """
+import ast
+import errno
 import os
 from pathlib import Path
 import re
@@ -253,13 +255,59 @@ def test_eintr_retry_and_darwin_default_descriptor(tmp_path):
     runtime.clean()
 
 
-def test_windows_capability_gap_is_explicit_before_io():
-    runtime=MkdirRuntime()
+@pytest.mark.parametrize('directory,accepted', [(None, True), (3, False)])
+def test_windows_has_no_directory_descriptors(directory, accepted):
+    runtime=MkdirRuntime(); calls = []
     runtime.ns['target_sys_platform']=lambda:runtime.cstr('win32')
-    assert runtime.invoke('unused') is None
-    assert runtime.error.value[0] == 11 and 'Windows' in runtime.error.value[1]
-    assert runtime.calls == []
+    runtime.ns['mkdir_at'] = lambda path, mode, fd: calls.append((mode, fd)) or 0
+    result = runtime.invoke('unused', directory=directory)
+    if accepted:
+        assert result is runtime.none and calls == [(0o777, -100)]
+    else:
+        assert result is None and calls == []
+        assert runtime.error.value == (11, 'dir_fd unavailable on this platform')
     runtime.clean()
+
+
+@pytest.mark.parametrize('mode,private', [(0o777, False), (0o755, False), (0o700, True)])
+@pytest.mark.parametrize('created,winerror,expected', [
+    (1, 0, 0), (0, 183, -errno.EEXIST), (0, 3, -errno.ENOENT)])
+def test_windows_directory_permissions_and_errors(mode, private, created, winerror, expected):
+    names = {'error', 'error_code', 'mkdir', 'mkdir_at'}
+    tree = ast.parse((ROOT/'pcc/runtime/py/freestanding_windows.py').read_text(encoding='utf-8'))
+    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert {node.name for node in nodes} == names
+    for node in nodes:
+        node.decorator_list = []
+    last, cells, made, released, serial = [0], {}, [], [], iter(range(1, 9))
+    def store(cell, offset, value):
+        cells[cell, offset] = value
+    def convert(text, revision, output, size):
+        assert text == 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)' and revision == 1
+        cells[output, 0] = 'descriptor'
+        return 1
+    def make(path, security):
+        last[0] = winerror
+        made.append((path, security and tuple(cells[security, offset] for offset in (0, 8, 16))))
+        return created
+    def release(value):
+        released.append(value)
+        last[0] = 87
+    namespace = {
+        'c_ptr': object, 'i64': int, 'utf16': lambda text: text, 'cstr': lambda text: text,
+        'null': lambda: None, 'ptr_is_null': lambda value: value is None,
+        'stack_alloc': lambda size: next(serial), 'store_ptr': store, 'store_i64': store,
+        'load_ptr': lambda cell, offset: cells[cell, offset],
+        'free': release, 'LocalFree': release, 'GetLastError': lambda: last[0],
+        'ConvertStringSecurityDescriptorToSecurityDescriptorW': convert, 'CreateDirectoryW': make,
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), 'windows', 'exec'), namespace)
+    # The error is the directory's, not that of the calls which release memory.
+    assert namespace['mkdir_at']('path', mode, -100) == expected
+    # SECURITY_ATTRIBUTES: its size, the descriptor, no inherited handle.
+    assert made == [('path', (24, 'descriptor', 0) if private else None)]
+    assert released[-2:] == ['descriptor' if private else None, 'path']
+    assert namespace['mkdir_at']('path', mode, 5) == -38 and len(made) == 1
 
 
 @pytest.mark.parametrize('target', ['x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'arm64-apple-macosx11.0', 'x86_64-pc-windows-msvc'])
@@ -285,7 +333,7 @@ def probe(path: c_ptr, mode: i64, directory: i64) -> i64:
     elif 'apple' in target:
         assert '@mkdirat(i32, ptr, i32)' in text and '@__error()' in text
     else:
-        assert '@mkdirat(' not in text and 'ret i64 -38' in text
+        assert '@mkdirat(' not in text and '@pcc_win_mkdir_at(' in text
 
 
 @pytest.mark.parametrize('target', ['x86_64-unknown-linux-gnu', 'arm64-apple-macosx11.0'])

@@ -307,7 +307,7 @@ def test_summary_and_full_may_park_match_frozen_binding_analysis(monkeypatch):
 
 @pytest.mark.integration
 def test_native_binding_analysis_matches_frozen_helper_and_cpython(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, compiler_program_compiler,
 ):
     """Real parser and consumers; not Stage2/3, forced-GC or performance evidence."""
     program = (
@@ -377,7 +377,7 @@ def test_native_binding_analysis_matches_frozen_helper_and_cpython(
     assert reference.stderr == ""
     assert reference.stdout == "7\nentry|leaf\n0\n"
     expected_wire = reference_path.read_bytes()
-    python_program_compiler(
+    compiler_program_compiler(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )

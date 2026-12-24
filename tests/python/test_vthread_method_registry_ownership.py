@@ -408,7 +408,7 @@ if __name__ == '__main__':
 
 
 @pytest.mark.integration
-def test_native_registry_union_and_analyzers_match_same_source_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+def test_native_registry_union_and_analyzers_match_same_source_cpython(tmp_path, pcc_runtime_archive, compiler_program_compiler):
     program = (
         "import sys\nfrom typing import Optional\n"
         "from pcc.frontends.python.py_lift import parse_and_lift\n"
@@ -440,7 +440,7 @@ def test_native_registry_union_and_analyzers_match_same_source_cpython(tmp_path,
     assert reference.stderr == ""
     assert reference.stdout == "good\nBase.park|Worker.safe\n" + "|".join(EXPECTED_REJECTIONS) + "\n"
     expected_wire = wire.read_bytes()
-    python_program_compiler(str(source), str(executable), backend="self",
+    compiler_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
     for collector in ("0",):
         wire = tmp_path / f"native_gc{collector}.wire"

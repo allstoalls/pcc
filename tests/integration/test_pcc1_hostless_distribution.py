@@ -158,6 +158,10 @@ def installed_distribution(tmp_path_factory: pytest.TempPathFactory):
     acquisition_env.pop("PCC_HOST_PYTHON", None)
     acquisition_env.pop("PCC_HOST_PCC", None)
     acquisition_env["PCC_BUILD_PCC1"] = str(current_pcc1)
+    # Bundle the runtime admitted for this run. Without one, the build hook
+    # provisions its own.
+    if os.environ.get("PCC_RUNTIME_ARCHIVE"):
+        acquisition_env["PCC_BUILD_RUNTIME_ARCHIVE"] = os.path.abspath(os.environ["PCC_RUNTIME_ARCHIVE"])
     built = _run(
         ["uv", "build", "--wheel", "--out-dir", str(dist), str(REPO)],
         cwd=REPO,

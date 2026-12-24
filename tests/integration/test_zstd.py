@@ -117,7 +117,7 @@ def test_zstd_runtime_with_self_backend_system_link_depends_on(zstd_compiled_uni
 def test_zstd_make_goal_dependency_collects_library_sources():
     units, base_dir = _zstd_units()
 
-    names = [unit.name for unit in units]
+    names = [unit.name.replace(os.sep, "/") for unit in units]
 
     assert base_dir == os.path.abspath(PROJECTS_DIR)
     assert names[-1] == "test_zstd_main.c"

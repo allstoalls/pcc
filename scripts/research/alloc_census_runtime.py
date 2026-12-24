@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib,json,os,re,sys
 from pathlib import Path
 from alloc_census_sources import OWNERS,blob,overlay_source
-SELECTED=('py_obj','py_class','py_tuple','py_str','freestanding_allocator','freestanding_c_linux_start')
+SELECTED=('py_obj','py_class_create','py_tuple','py_str','freestanding_allocator','freestanding_c_linux_start')
 TARGET='x86_64-unknown-linux-gnu'
 def need(ok,msg):
     if not ok:raise ValueError(msg)

@@ -169,7 +169,7 @@ def test_pcc_gate_linux_execution_markers_respect_simulated_platform(
     # f2f23fdbd, ba4a0532e and 9a4ea8df9), and one (e190cc4f3) that also
     # runs on Darwin arm64.
     also_darwin_arm64 = {"test_numeric_errno_and_fenv_contract_executes_in_both_backends"}
-    assert len(items) == 11
+    assert len(items) == 12
     assert {item.nodeid for item in items} >= also_darwin_arm64
     original = items.copy()
     expected = [

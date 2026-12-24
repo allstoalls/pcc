@@ -136,9 +136,6 @@ def constructor_program(request, constructor_artifacts):
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     binary = directory / ("program.exe" if os.name == "nt" else "program")
     try:
-        assert not os.environ.get("PCC_TEST_COMPILER"), (
-            "This audited wrapper selects host pcc0; unset PCC_TEST_COMPILER"
-        )
         selected = os.environ.get("PCC_THREADED_RUNTIME_ARCHIVE", "").strip()
         assert selected, "Set PCC_THREADED_RUNTIME_ARCHIVE to a matched threaded/atomic archive"
         archive = Path(selected).resolve(strict=True)

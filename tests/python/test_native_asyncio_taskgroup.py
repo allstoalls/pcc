@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import importlib
-import inspect
 import contextvars
+import gc
+import sys
+import threading
 import time
 
 import pytest
@@ -11,20 +13,24 @@ import pytest
 
 @pytest.fixture
 def model(monkeypatch):
+    """The package on CPython, with Python in place of the runtime calls."""
+    monkeypatch.setitem(sys.modules, "_pcc_async", importlib.import_module("pcc.stdlib._pcc_async"))
     module = importlib.import_module("pcc.stdlib.asyncio")
-    monkeypatch.setattr(module, "_LOOP_BOX", [None])
-    monkeypatch.setattr(module, "_RUNNING_LOOP_BOX", [None])
-    monkeypatch.setattr(module, "_TASKS", {})
-    monkeypatch.setattr(module, "_SERVERS", [])
-    monkeypatch.setattr(module, "_ACTIVE_RELAYS", [])
-    monkeypatch.setattr(module, "_is_none", lambda value: value is None)
-    monkeypatch.setattr(module, "_py_await_iterator", lambda value: value if inspect.iscoroutine(value) else value.__await__())
-    def resume(iterator, value, error):
-        return iterator.throw(error) if error is not None else iterator.send(value)
-    monkeypatch.setattr(module, "_py_await_step", resume)
-    monkeypatch.setattr(module, "_idle_wait", lambda delay_ns: time.sleep(delay_ns / 1000000000))
+    selector_events = importlib.import_module("pcc.stdlib.asyncio.selector_events")
+
+    def resume(coroutine, value, error):
+        return coroutine.throw(error) if error is not None else coroutine.send(value)
+
+    monkeypatch.setattr(module.tasks, "_resume_native", resume)
+    for user in (module.events, module.base_events, sys.modules["_pcc_async"]):
+        monkeypatch.setattr(user, "_thread_key", threading.get_ident)
+    # Without a notifier the loop polls its files.
+    monkeypatch.setattr(selector_events, "_io_open", lambda: 0)
+    monkeypatch.setattr(selector_events, "_idle_wait", lambda delay_ns: time.sleep(delay_ns / 1000000000))
     yield module
-    assert module._TASKS == {}
+    left = [reference() for reference in module.tasks._scheduled_tasks.values()]
+    assert [task for task in left if task is not None and not task.done()] == []
+    assert module.tasks._current_tasks == {}
 
 
 def test_group_overlaps_waits_and_keeps_dynamic_results(model):
@@ -147,17 +153,21 @@ def test_task_registry_identity_removal_never_uses_user_equality_or_hash(model):
         loop = model.get_running_loop()
         a = AdversarialTask(child(1), loop=loop)
         b = AdversarialTask(child(2), loop=loop)
-        assert list(model._TASKS.values()) == [model.current_task(), a, b]
+        registry = model.tasks._scheduled_tasks
+        assert registry[id(a)]() is a and registry[id(b)]() is b
         assert await a == 1
-        assert id(a) not in model._TASKS
         assert await b == 2
-        assert id(b) not in model._TASKS
-    # List equality above only compares identical references, not user equality.
+        first, second = id(a), id(b)
+        del a, b
+        # This callback of the loop still holds the task that woke it.
+        await model.sleep(0)
+        gc.collect()
+        assert first not in registry and second not in registry
     model.run(main())
     assert calls == []
 
 
-def test_task_registry_reentrant_done_callback_order_and_idempotent_reinsert(model):
+def test_done_callback_may_start_a_task(model):
     seen = []
     async def child(value):
         await model.sleep(0)
@@ -167,30 +177,20 @@ def test_task_registry_reentrant_done_callback_order_and_idempotent_reinsert(mod
         owner = model.current_task()
         first = model.create_task(child(1))
         second = model.create_task(child(2))
-        assert list(model._TASKS.values()) == [owner, first, second]
         assert model.all_tasks() == {owner, first, second}
         created = []
         def on_done(task):
-            assert task is first and id(task) not in model._TASKS
+            assert task is first and task not in model.all_tasks()
             # Completion callbacks are deferred, and may reenter the scheduler.
             created.append(loop.create_task(child(3)))
             seen.append(task.result())
-            assert id(created[0]) in model._TASKS
+            assert created[0] in model.all_tasks()
         first.add_done_callback(on_done)
         assert await first == 1
         assert await second == 2
         assert len(created) == 1
         assert await created[0] == 3
-        assert list(model._TASKS.values()) == [owner]
         assert model.all_tasks() == {owner}
-        # Private registry removal remains idempotent; reinserting the identical
-        # object uses one key and moves it to the tail only after retirement.
-        model._TASKS[id(first)] = first
-        model._TASKS[id(first)] = first
-        assert list(model._TASKS.values()) == [owner, first]
-        first._finish()
-        first._finish()
-        assert list(model._TASKS.values()) == [owner]
     model.run(main())
     assert seen == [1]
 

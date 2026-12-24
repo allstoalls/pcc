@@ -2928,8 +2928,12 @@
             "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
           },
           {
-            "path": "pcc/stdlib/asyncio.py",
-            "sha256": "e9267473da6ba289db6a47c36891d6115995146f4159198fd73fd8785d5f86b7"
+            "path": "pcc/stdlib/asyncio/base_events.py",
+            "sha256": "45cb1b53b4b49accff6c4fc056dd2e1dce6fc4e639e279cba6bbb3a3b499deb5"
+          },
+          {
+            "path": "pcc/stdlib/asyncio/sslproto.py",
+            "sha256": "0068e50ed3fa02b2a25a5920740d20b460f64253556ee1aa1668a63b550e2de7"
           }
         ]
       },
@@ -2958,8 +2962,12 @@
             "sha256": "b5beeaf6335182352a2f663065ce99149aed0e9bff2f3272d65014b4b01d8f91"
           },
           {
-            "path": "pcc/stdlib/asyncio.py",
-            "sha256": "e9267473da6ba289db6a47c36891d6115995146f4159198fd73fd8785d5f86b7"
+            "path": "pcc/stdlib/asyncio/base_events.py",
+            "sha256": "45cb1b53b4b49accff6c4fc056dd2e1dce6fc4e639e279cba6bbb3a3b499deb5"
+          },
+          {
+            "path": "pcc/stdlib/asyncio/sslproto.py",
+            "sha256": "0068e50ed3fa02b2a25a5920740d20b460f64253556ee1aa1668a63b550e2de7"
           }
         ]
       },

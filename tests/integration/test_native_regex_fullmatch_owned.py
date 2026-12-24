@@ -16,9 +16,17 @@ def test_guarded_regex_fullmatch_threads_and_all_collectors(
 ):
     fixture = Path(__file__).parents[1] / 'fixtures/native/regex_fullmatch_owned.py'
     source = tmp_path / fixture.name
-    # This capability boundary intentionally differs from CPython: native
-    # per-instance fullmatch currently rejects keywords instead of dropping them.
-    source.write_text(fixture.read_text() + "\ntry:\n    re.compile('a').fullmatch(string='a')\nexcept TypeError as error:\n    assert str(error) == 'native function does not accept keywords'\nelse:\n    raise AssertionError('unsupported keyword silently accepted')\n")
+    # The per-instance methods take CPython's keywords and refuse others.
+    source.write_text(fixture.read_text() + """
+assert re.compile('a').fullmatch(string='a').group() == 'a'
+assert re.compile('b').fullmatch('abc', pos=1, endpos=2).span() == (1, 2)
+try:
+    re.compile('a').fullmatch(text='a')
+except TypeError:
+    pass
+else:
+    raise AssertionError('unknown keyword silently accepted')
+""")
     executable = tmp_path / 'regex_fullmatch_owned'
     python_program_compiler(str(source), str(executable), backend='self',
                             ir_scaffold_mode='on',

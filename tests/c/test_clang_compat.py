@@ -128,6 +128,8 @@ def test_file_scope_union_nested_aggregate_initializer_preserves_first_member():
     assert result.returncode == 0, result.stderr
 
 
+# The Windows C runtime has no ``stdout`` object, only a function that returns it.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_system_stdout_external_global_is_not_materialized_as_null():
     source = r"""
         #include <stdio.h>
@@ -209,13 +211,18 @@ def test_unsigned_bitfield_assignment_to_int_clears_unsigned_metadata():
     assert result.returncode == 0, result.stderr
 
 
-def test_hex_unsigned_int_literal_zero_extends_when_assigned_to_long():
+@pytest.mark.parametrize("word", (
+    "long long",
+    # ``long`` has 32 bits on Windows.
+    pytest.param("long", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+))
+def test_hex_unsigned_int_literal_zero_extends_when_assigned_to_long(word):
     source = r"""
         int main(void) {
-            long value = 0x89ABCDEF;
+            WORD value = 0x89ABCDEF;
             return value < 0 ? 1 : 0;
         }
-    """
+    """.replace("WORD", word)
 
     result = _run_with_system_link(source)
 

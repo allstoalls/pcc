@@ -1,10 +1,14 @@
-"""Real provider bodies retain portable values and fail before unsupported NSS."""
+"""pwd on the POSIX targets, its absence on Windows, and the signal numbers there."""
 
 import builtins
+import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
+
+from pcc.frontends.python import provider_platform
+from tests.host_stdlib_ports import load_call_port
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +26,7 @@ def _load_source(path, name, platform):
 
     def target_import(name, globals=None, locals=None, fromlist=(), level=0):
         if name == "sys":
-            return SimpleNamespace(platform=platform)
+            return SimpleNamespace(platform=platform, implementation=sys.implementation)
         if name == "pwd" and platform == "win32":
             raise ModuleNotFoundError("No module named 'pwd'", name="pwd")
         return real_import(name, globals, locals, fromlist, level)
@@ -37,9 +41,8 @@ def _provider(name, platform):
                         "_pcc_" + name + "_" + platform, platform)
 
 
-@pytest.mark.parametrize("platform", ("linux", "darwin", "win32"))
-def test_pwd_record_contract_is_target_independent(platform):
-    pwd = _provider("pwd", platform)
+def test_pwd_record_contract():
+    pwd = load_call_port("pwd")
     record = pwd.struct_passwd(_VALUES)
     assert len(record) == 7
     assert tuple(record) == _VALUES and record == _VALUES
@@ -58,53 +61,72 @@ def test_pwd_record_contract_is_target_independent(platform):
     with pytest.raises(AttributeError):
         record.pw_dir = "changed"
     for values in (_VALUES[:-1], _VALUES + ("extra",)):
-        with pytest.raises(TypeError, match="seven-item"):
+        with pytest.raises(TypeError, match=r"takes a 7-sequence \(" + str(len(values)) + "-sequence given"):
             pwd.struct_passwd(values)
 
 
-@pytest.mark.parametrize("platform", ("linux", "darwin", "win32"))
-def test_pwd_invalid_arguments_precede_any_lookup(platform):
-    pwd = _provider("pwd", platform)
+def test_pwd_invalid_arguments_precede_any_lookup():
+    pwd = load_call_port("pwd")
 
-    def forbidden():
-        pytest.fail("invalid arguments reached NSS allocation")
+    def forbidden(*key):
+        pytest.fail("invalid arguments reached the user database")
 
-    pwd._allocate_lookup_state = forbidden
+    pwd._users = SimpleNamespace(user_by_id=forbidden, user_by_name=forbidden)
     with pytest.raises(TypeError):
         pwd.getpwnam(b"record-name")
     with pytest.raises(ValueError):
         pwd.getpwnam("record-name\0suffix")
     with pytest.raises(TypeError):
         pwd.getpwuid(1.5)
-    for uid in (-1, 4294967296):
-        with pytest.raises(KeyError):
+    for uid in (-2, 4294967295, 4294967296, 2 ** 70):
+        with pytest.raises(KeyError, match=r"getpwuid\(\): uid not found'$"):
             pwd.getpwuid(uid)
 
 
-def test_windows_signal_import_reports_owned_target_boundary():
-    with pytest.raises(NotImplementedError, match="only Darwin and Linux ABIs"):
-        _provider("signal", "win32")
+def test_pwd_missing_entries_name_the_key():
+    pwd = load_call_port("pwd")
+    asked = []
+    pwd._users = SimpleNamespace(user_by_id=asked.append, user_by_name=asked.append)
+    with pytest.raises(KeyError) as caught:
+        pwd.getpwnam("mis\udcff")
+    assert caught.value.args == ("getpwnam(): name not found: 'mis\\udcff'",)
+    with pytest.raises(KeyError, match="uid not found: 1"):
+        pwd.getpwuid(1)
+    # -1 is the id that every system call refuses; CPython looks it up too.
+    with pytest.raises(KeyError, match="uid not found: -1"):
+        pwd.getpwuid(-1)
+    assert asked == [b"mis\xff", 1, -1]
+
+
+@pytest.mark.parametrize("target,exists", (
+    ("x86_64-pc-windows-msvc", False), ("x86_64-unknown-linux-gnu", True), ("arm64-apple-darwin", True)))
+def test_windows_has_no_user_database(target, exists):
+    previous = provider_platform.select_provider_platform(target)
+    try:
+        assert [provider_platform.provider_exists(name) for name in ("pwd", "grp")] == [exists, exists]
+    finally:
+        provider_platform.restore_provider_platform(previous)
+
+
+def test_windows_signal_module_has_the_windows_numbers():
+    signal = _provider("signal", "win32")
+    assert (signal.SIGBREAK, signal.CTRL_C_EVENT, signal.CTRL_BREAK_EVENT, signal.NSIG) == (21, 0, 1, 23)
+    assert not hasattr(signal, "SIGUSR1") and not hasattr(signal, "SIGCHLD")
 
 
 def test_build_tool_test_module_collects_without_windows_pwd_or_signal():
     path = ROOT / "tests/python/test_py_stdlib_build_tool_closure.py"
     module = _load_source(path, "_pcc_build_tool_windows_contract", "win32")
     assert module.host_pwd is None
-    assert module.port_signal is None
+    assert module.port_signal is not None
     assert callable(module.test_pwd_struct_passwd_sequence_surface_matches_cpython)
     assert callable(module.test_signal_constants_names_and_valid_set_match_cpython)
 
 
-def test_build_tool_windows_probe_excludes_only_explicitly_unsupported_providers(monkeypatch):
+def test_build_tool_windows_probe_excludes_only_explicitly_unsupported_providers():
     path = ROOT / "tests/python/test_py_stdlib_build_tool_closure.py"
     module = _load_source(path, "_pcc_build_tool_windows_probe", "win32")
-    module.port_pwd = _provider("pwd", "win32")
 
-    def signal_boundary():
-        with pytest.raises(NotImplementedError, match="only Darwin and Linux ABIs"):
-            _provider("signal", "win32")
-
-    monkeypatch.setattr(module, "_assert_signal_target_unsupported", signal_boundary)
     probe = module._build_tool_probe_for_target()
     assert "import pwd\n" not in probe and "import signal\n" not in probe
     assert "SIGKILL" not in probe and "SIGUSR1" not in probe
@@ -117,6 +139,5 @@ def test_build_tool_windows_probe_excludes_only_explicitly_unsupported_providers
 def test_build_tool_windows_record_and_validation_execute_real_bodies():
     path = ROOT / "tests/python/test_py_stdlib_build_tool_closure.py"
     module = _load_source(path, "_pcc_build_tool_windows_values", "win32")
-    module.port_pwd = _provider("pwd", "win32")
     module.test_pwd_struct_passwd_sequence_surface_matches_cpython()
     module.test_pwd_lookup_input_validation_matches_cpython()

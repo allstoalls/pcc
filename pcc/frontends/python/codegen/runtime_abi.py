@@ -279,16 +279,16 @@ def _runtime_signatures_part_6():
     "py_threading_thread_start": (_I64, [_PYOBJ], False),
     "py_threading_thread_join": (_I64, [_PYOBJ], False),
     "py_bytes_join": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "pcc_gc_store_root_take": (_VOID, [_PTR, _PYOBJ], False),
-    "py_threading_thread_is_alive": (_I64, [_PYOBJ], False),
-    # ---- refcount --------------------------------------------------
-    "py_incref": (_VOID, [_PYOBJ], False),
-    "py_decref": (_VOID, [_PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_7():
     return {
+    "pcc_gc_store_root_take": (_VOID, [_PTR, _PYOBJ], False),
+    "py_threading_thread_is_alive": (_I64, [_PYOBJ], False),
+    # ---- refcount --------------------------------------------------
+    "py_incref": (_VOID, [_PYOBJ], False),
+    "py_decref": (_VOID, [_PYOBJ], False),
     "pcc_py_type_of": (_I64, [_PYOBJ], False),
     "pcc_thread_safepoint_gate": (_VOID, [], False),
     "pcc_gc_frame_enter_mapped": (_VOID, [_PTR, _PTR], False),
@@ -453,6 +453,9 @@ def _runtime_signatures_part_11():
     "py_md5_state_new": (_PYOBJ, [], False),
     "py_md5_state_update": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_md5_state_digest": (_PYOBJ, [_PYOBJ], False),
+    "py_hash_blocks": (_PYOBJ, [_I64, _PYOBJ, _PYOBJ, _I64], False),
+    "py_hash_hmac_iterations": (_PYOBJ, [_I64, _PYOBJ, _PYOBJ, _PYOBJ, _I64], False),
+    "py_hash_scrypt_mix": (_PYOBJ, [_PYOBJ, _I64, _I64], False),
     "py_i64_buffer_new": (_PYOBJ, [_I64], False),
     "py_i64_buffer_set_item": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
     "py_i64_buffer_get_item": (_PYOBJ, [_PYOBJ, _I64], False),
@@ -703,12 +706,12 @@ def _runtime_signatures_part_16():
     "py_set_difference": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_set_symmetric_difference": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_set_intersection_update": (_VOID, [_PYOBJ, _PYOBJ], False),
-    "py_set_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_17():
     return {
+    "py_set_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_symmetric_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_issubset": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_set_issuperset": (_I64, [_PYOBJ, _PYOBJ], False),
@@ -769,13 +772,6 @@ def _runtime_signatures_part_18():
     "py_weakref_new": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_weakref_call": (_PYOBJ, [_PYOBJ], False),
     "py_weakref_invalidate": (_VOID, [_PYOBJ], False),
-    "py_weak_value_dict_new": (_PYOBJ, [], False),
-    "py_weak_value_dict_set": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_weak_value_dict_contains": (_I64, [_PYOBJ, _PYOBJ], False),
-    "py_weak_value_dict_len": (_I64, [_PYOBJ], False),
-    "py_weak_key_dict_new": (_PYOBJ, [], False),
-    "py_weak_key_dict_set": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_weak_key_dict_len": (_I64, [_PYOBJ], False),
     "py_obj_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_obj_getattr_with_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
     "py_obj_load_method": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR], False),
@@ -880,17 +876,17 @@ def _runtime_signatures_part_20():
     "py_main_module_publish": (_I64, [_CSTR], False),
     "py_main_module": (_PYOBJ, [], False),
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
+    }
+
+
+def _runtime_signatures_part_21():
+    return {
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
     # ModuleNotFoundError for a module, whose parent may be no package.
     "py_raise_module_not_found": (_VOID, [_CSTR, _CSTR], False),
     "py_import_error_name": (_VOID, [_CSTR], False),
     "py_builtin_import": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_module_attr_value_or_default": (_PYOBJ, [_CSTR_PTR, _PYOBJ], False),
-    }
-
-
-def _runtime_signatures_part_21():
-    return {
     "py_module_attr_del": (_I64, [_CSTR, _CSTR], False),
     "py_module_attr_len": (_I64, [_CSTR], False),
     "py_native_extension_import": (_PYOBJ, [_CSTR, _CSTR], False),
@@ -977,12 +973,12 @@ def _runtime_signatures_part_22():
     "py_continuation_unmount": (_I64, [_PYOBJ, _PTR, _PTR], False),
     "py_continuation_is_mounted": (_I64, [_PYOBJ], False),
     "py_continuation_resume_pc": (_PTR, [_PYOBJ], False),
-    "py_continuation_resume_abi": (_I64, [_PYOBJ], False),
     }
 
 
 def _runtime_signatures_part_23():
     return {
+    "py_continuation_resume_abi": (_I64, [_PYOBJ], False),
     "py_continuation_slot_count": (_I64, [_PYOBJ], False),
     "py_continuation_get_slot": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_continuation_set_slot": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
@@ -1284,13 +1280,13 @@ def _runtime_signatures_part_29():
     "py_raise_from": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_handled_context_push": (_VOID, [_PTR, _PTR], False),
     "py_handled_context_pop": (_I64, [_PTR], False),
-    "py_handled_exception_slot": (_PTR, [], False),
-    "py_handled_context_head": (_PTR, [], False),
     }
 
 
 def _runtime_signatures_part_30():
     return {
+    "py_handled_exception_slot": (_PTR, [], False),
+    "py_handled_context_head": (_PTR, [], False),
     "py_handled_context_set": (_VOID, [_PTR], False),
     "py_handled_context_retire": (_VOID, [], False),
     "py_handled_context_swap": (_PTR, [_PTR], False),
@@ -1387,6 +1383,11 @@ def _runtime_signatures_part_31():
     "py_class_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_class_read_namespace_slots": (_I64, [_PTR, _CSTR, _PTR], False),
     "py_class_write_namespace_slots": (_I64, [_PTR, _CSTR, _PTR, _I64], False),
+    }
+
+
+def _runtime_signatures_part_32():
+    return {
     "py_class_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_special_call_slots": (_I64, [_PTR, _CSTR, _PTR, _PTR, _PTR, _PTR], False),
     "py_obj_call_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
@@ -1395,11 +1396,6 @@ def _runtime_signatures_part_31():
     "py_dict_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_exception_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_set_slots": (_I64, [_PTR, _PTR, _PTR], False),
-    }
-
-
-def _runtime_signatures_part_32():
-    return {
     "py_dict_update_slots": (_I64, [_PTR, _PTR], False),
     "py_dict_merge_mapping_slots": (_I64, [_PTR, _PTR], False),
     "py_dict_setdefault_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
@@ -1516,12 +1512,12 @@ def _runtime_signatures_part_33():
     "pcc_os_peak_rss_bytes": (_I64, [], False),
     "pcc_worker_process_start": (_I64, [_PYOBJ, _I64], False),
     "pcc_worker_process_poll": (_I64, [_I64], False),
-    "pcc_worker_process_stop": (_I64, [_I64], False),
     }
 
 
 def _runtime_signatures_part_34():
     return {
+    "pcc_worker_process_stop": (_I64, [_I64], False),
     "pcc_worker_resource_replace": (_I64, [_CSTR, _CSTR], False),
     "pcc_worker_resource_replace_detailed": (_I64, [_CSTR, _CSTR, _I64], False),
     "pcc_os_heap_in_use_bytes": (_I64, [], False),

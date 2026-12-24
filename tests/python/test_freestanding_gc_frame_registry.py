@@ -426,6 +426,8 @@ def _assert_exact_raw_imports(undefined, *, target_triple, emitter):
         expected = expected | {"tlv_bootstrap"}
     elif "windows" in target_triple:
         expected = expected | {"_tls_index"}
+        # LLVM and the owned emitter may probe a large frame's guard pages.
+        undefined = undefined - {"__chkstk"}
     zero_helpers = undefined & {"memset", "bzero"}
     assert undefined - zero_helpers == expected - {"memset"}
     if target_triple.startswith("x86_64") and emitter == "self":

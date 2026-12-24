@@ -134,6 +134,8 @@ def test_cli_writes_rejection_before_target_or_samples(tmp_path, monkeypatch, te
     ])
 
 
+# The performance lock uses flock.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cli_exact_fit_preserves_requested_cap_at_spawn_boundary(tmp_path, monkeypatch):
     # Stop at the launch boundary itself: this verifies admission and the
     # original worker cap, without running any child, compiler or benchmark.

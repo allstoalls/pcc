@@ -655,6 +655,8 @@ def test_dot_import_and_predeclared_alias_are_explicit(monkeypatch):
     assert (alias.code, alias.line) == ("go.unsupported.predeclared-shadowing", 2)
 
 
+# The source supply is opened relative to a directory descriptor, which Windows lacks.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_unsafe_needs_no_supplied_package_and_no_link_owner(tmp_path):
     # A pinned plan that names unsafe has no other owner to wait for; the
     # runtime packages keep theirs.

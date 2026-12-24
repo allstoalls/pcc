@@ -305,8 +305,9 @@ def _td_os_error(status: int, name):
             return _td_finish(slots)
         if py_obj_setattr(exc, cstr("strerror"), load_ptr(slots, 3 * C_POINTER_SIZE)) != 0:
             return _td_finish(slots)
-        if (not ptr_eq(load_ptr(slots, 0), _td_none())
-                and py_obj_setattr(exc, cstr("filename"), load_ptr(slots, 0)) != 0):
+        # A descriptor operation names no file; str() would show ": None".
+        if not ptr_eq(load_ptr(slots, 0), _td_none()) and py_obj_setattr(
+                exc, cstr("filename"), load_ptr(slots, 0)) != 0:
             return _td_finish(slots)
         if py_obj_setattr(exc, cstr("args"), load_ptr(slots, 4 * C_POINTER_SIZE)) != 0:
             return _td_finish(slots)
@@ -1614,8 +1615,6 @@ def _os_pwrite_entry(captures, args):
 def _os_ftruncate_entry(captures, args):
     if py_tuple_len(args) != 2:
         return _td_error(3, cstr("os.ftruncate expects two positional arguments"))
-    if load_i8(target_sys_platform(), 0) == 119:
-        return _td_error(11, cstr("native os.ftruncate requires an owned Windows provider"))
     slots = stack_alloc(_TD_SLOTS * C_POINTER_SIZE)
     memset(slots, 0, _TD_SLOTS * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_tempdir_frame_map"), slots)

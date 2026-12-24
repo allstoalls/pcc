@@ -184,15 +184,26 @@ def case_config(case_path: Path) -> ClangCCaseConfig:
     )
 
 
+def reference_compiler() -> list[str]:
+    """The clang that judges clang's own corpus.
+
+    ``cc`` is GCC on Linux and in MinGW. It has other warning options, no
+    blocks and other builtins, so it cannot reproduce clang's categories.
+    """
+    clang = shutil.which(os.environ.get("PCC_CLANG_C_REFERENCE", "clang"))
+    if clang is None:
+        raise RuntimeError("the clang C corpus needs clang as its reference")
+    # MinGW's headers and libraries, which the owned Windows builds match.
+    return [clang, "--target=x86_64-w64-windows-gnu"] if os.name == "nt" else [clang]
+
+
 def compile_native(case_path: Path, repo_root: Path) -> subprocess.CompletedProcess[str]:
-    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-    if cc is None:
-        raise RuntimeError("host C compiler not found")
+    cc = reference_compiler()
 
     config = case_config(case_path)
     with tempfile.TemporaryDirectory(prefix="clang_c_native_compile_") as tmpdir:
         output = Path(tmpdir) / ("a.o" if config.mode == "compile_only" else "a.out")
-        cmd = [cc, *config.native_cflags, str(case_path)]
+        cmd = [*cc, *config.native_cflags, str(case_path)]
         if config.mode == "compile_only":
             cmd.extend(["-c", "-o", str(output)])
         else:
@@ -207,9 +218,7 @@ def compile_native(case_path: Path, repo_root: Path) -> subprocess.CompletedProc
 
 def run_native(case_path: Path, repo_root: Path) -> CCaseResult:
     """Compile/link/run the external host reference, retaining each outcome."""
-    cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
-    if cc is None:
-        raise RuntimeError("host C compiler not found")
+    cc = reference_compiler()
 
     config = case_config(case_path)
     stages = []
@@ -217,8 +226,8 @@ def run_native(case_path: Path, repo_root: Path) -> CCaseResult:
         object_path = Path(tmpdir) / "a.o"
         binary = Path(tmpdir) / "a.out"
         commands = (
-            ("compile", [cc, *config.native_cflags, "-c", str(case_path), "-o", str(object_path)]),
-            ("link", [cc, *config.native_cflags, str(object_path), "-o", str(binary)]),
+            ("compile", [*cc, *config.native_cflags, "-c", str(case_path), "-o", str(object_path)]),
+            ("link", [*cc, *config.native_cflags, str(object_path), "-o", str(binary)]),
             ("run", [str(binary)]),
         )
         for stage, command in commands:

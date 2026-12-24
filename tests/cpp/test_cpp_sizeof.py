@@ -198,6 +198,7 @@ def test_sizeof_failure_restores_unevaluated_context():
 PUBLIC_SOURCE = 'int absent(int);int main(){int a[2][3];int n=0;if(sizeof(a)!=24||sizeof(absent(++n))!=4||n!=0)return 1;if((sizeof(int)<<40)!=4398046511104ULL)return 2;return int(sizeof(a[0]))+30;}'
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize('opt', [0, 2])
 def test_sizeof_public_pipeline_is_typed_and_unevaluated(opt, tmp_path, monkeypatch):
     records, observed = compile_public_observed(PUBLIC_SOURCE, opt, monkeypatch)
@@ -250,6 +251,7 @@ FULL_WIDTH = (
 FULL_WIDTH_STARTUP = '.intel_syntax noprefix\n.text\n.globl _start\n_start:\n sub rsp,16\n call sizeof_value\n mov qword ptr [rsp],rax\n mov rax,1\n mov rdi,1\n mov rsi,rsp\n mov rdx,8\n syscall\n mov rax,60\n xor rdi,rdi\n syscall\n'
 
 
+@pytest.mark.pcc_gate(platforms=('linux',), machines=('x86_64',))
 @pytest.mark.integration
 @pytest.mark.parametrize('opt', [0, 2])
 @pytest.mark.parametrize('name,source,value', FULL_WIDTH, ids=[row[0] for row in FULL_WIDTH])
