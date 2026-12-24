@@ -1278,13 +1278,13 @@ def _runtime_signatures_part_29():
     "py_platform_release_str": (_PYOBJ, [], False),
     # ---- Exceptions (Phase 3) -------------------------------------
     "py_raise": (_VOID, [_PYOBJ], False),
-    "py_raise_from": (_VOID, [_PYOBJ, _PYOBJ], False),
-    "py_handled_context_push": (_VOID, [_PTR, _PTR], False),
     }
 
 
 def _runtime_signatures_part_30():
     return {
+    "py_raise_from": (_VOID, [_PYOBJ, _PYOBJ], False),
+    "py_handled_context_push": (_VOID, [_PTR, _PTR], False),
     "py_handled_context_pop": (_I64, [_PTR], False),
     "py_handled_exception_slot": (_PTR, [], False),
     "py_handled_context_head": (_PTR, [], False),
