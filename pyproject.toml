@@ -341,7 +341,6 @@ files = [
 
 [dependency-groups]
 dev = [
-    "black>=26.3.1",
     "click",
     "pytest>=9.0.2",
     "pytest-xdist>=3.8.0",
