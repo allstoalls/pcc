@@ -127,7 +127,7 @@ def _reads_field_types(statement, source: str) -> bool:
     if not isinstance(statement, _ImportFrom) or statement.module != "dataclasses":
         return False
     for name, _alias in statement.names:
-        if name == "fields":
+        if name == "fields" or name == "*":
             return True
     return False
 
@@ -894,7 +894,7 @@ class Parser:
                 stmts.append(stmt)
             stmt_index += 1
         reads = reads_annotations(self.source)
-        if not reads and ".type" in self.source:
+        if not reads and "fields" in self.source:
             for stmt in stmts:
                 if _reads_field_types(stmt, self.source):
                     reads = True

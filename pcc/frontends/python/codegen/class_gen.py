@@ -137,9 +137,7 @@ from pcc.frontends.python.py_ast import (
     NoneType,
     SetType,
     Pass,
-    Raise,
     Return,
-    SetExpr,
     SourceSpan,
     StrLit,
     StrType,
@@ -231,7 +229,7 @@ def _dataclass_factory_attribute(field_name: str) -> str:
     return "__pcc_dataclass_factory_" + field_name + "__"
 
 
-_MUTABLE_DISPLAYS = ((ListExpr, "list"), (DictExpr, "dict"), (SetExpr, "set"))
+_MUTABLE_DISPLAYS = ((ListExpr, "list"), (DictExpr, "dict"))
 
 
 def _mutable_default_kind(value) -> str:
@@ -2390,6 +2388,8 @@ class ClassLowering:
         self._class_init_outline_sites: list[tuple[str, str, int, int, int, int, int]] = []
         self._dataclass_init_args = {}
         self._dataclass_specs = {}
+        # class name -> the ValueError text of its first mutable default, or ""
+        self._dataclass_mutable_defaults = {}
         self._dataclass_generated_init = {}
         self._external_method_overrides = None
         self._external_subclassed = None
@@ -4215,12 +4215,7 @@ class ClassLowering:
 
         # Build synthetic __init__(self, <fields>): self.<f> = <f>.
         span = cd.span
-        if mutable_default:
-            message = StrLit(span, StrType(name="str"), mutable_default)
-            remaining_body.append(Raise(
-                span, Call(span, DynType("dyn"), Name(span, DynType("dyn"), "ValueError"), (message,), (),
-                           builtin_callee=True), None,
-            ))
+        self._dataclass_mutable_defaults[cd.name] = mutable_default
         init_args: list = [
             Arg(
                 name="self",
@@ -7471,6 +7466,12 @@ class ClassLowering:
     def _emit_class_statement_result(self, cd: ClassDef, info: ClassInfo, cls_ptr, decorators, publish_global):
         """Decorate the class a statement made, a NEW owner, and bind it."""
         builder = self.parent.builder
+        mutable_default = self._dataclass_mutable_defaults.get(cd.name)
+        if mutable_default:
+            # The decorator refuses the default once the class body has run.
+            self.parent._emit_builtin_exception_and_branch("ValueError", mutable_default, cd.span)
+            builder.position_at_end(
+                self.parent.current_function.append_basic_block(name=self._fresh("class.refused")))
         if info.dataclass_frozen and not info.valueclass:
             fields = " "
             for field_name, flags in dataclass_spec_fields(info.dataclass_spec):

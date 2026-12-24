@@ -237,7 +237,9 @@ def _is_classvar(annotation):
         return _is_kind(annotation, "ClassVar", None)
     typing = sys.modules.get("typing")
     if typing is None:
-        return False
+        # A compiled program has the parts of typing that it uses, not the module.
+        return (_type_of(annotation).__module__ in ("typing", "_typing")
+                and repr(annotation).split("[")[0] == "typing.ClassVar")
     return annotation is typing.ClassVar or typing.get_origin(annotation) is typing.ClassVar
 
 
@@ -307,6 +309,8 @@ def _init_function(cls, declared, frozen, has_post_init):
         for item in declared:
             if item.init:
                 value = values[positions[item.name]]
+                if value is _HAS_DEFAULT_FACTORY:
+                    value = item.default_factory()
                 if item._field_type is _FIELD_INITVAR:
                     init_values.append(value)
                     continue
@@ -323,7 +327,7 @@ def _init_function(cls, declared, frozen, has_post_init):
             self.__post_init__(*init_values)
 
     # The binder's description of the parameters: kind 0 is positional and 2
-    # keyword only; has_default 2 marks a factory that each call runs.
+    # keyword only. A marker stands for the value that a factory makes.
     names = ["self"]
     kinds = [0]
     has_defaults = [False]
@@ -334,8 +338,8 @@ def _init_function(cls, declared, frozen, has_post_init):
         kinds.append(2 if item.kw_only else 0)
         annotations[item.name] = item.type
         if item.default_factory is not MISSING:
-            has_defaults.append(2)
-            defaults.append(item.default_factory)
+            has_defaults.append(True)
+            defaults.append(_HAS_DEFAULT_FACTORY)
         elif item.default is not MISSING:
             has_defaults.append(True)
             defaults.append(item.default)

@@ -33,6 +33,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
+    PY_TYPE_CLASSMETHOD,
     PY_TYPE_COMPLEX,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
@@ -45,13 +46,16 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_NONE,
     PY_TYPE_SET,
+    PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
+    PYCLASSMETHODOBJECT_FUNC_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
+    PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
 )
@@ -5370,6 +5374,20 @@ def _default_object_repr(o, tag: int):
         head = _cat_take(head, py_func_display_name(o))
         head = _cat_take(head, py_str_new(cstr(" at "), 4))
         return _cat_take(_cat_take(head, _identity_hex(o)), _str_lit1(62))  # '>'
+    if tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
+        # <staticmethod(<function f at 0x...>)>, <classmethod(...)>
+        offset: int = PYSTATICMETHODOBJECT_FUNC_OFFSET
+        head = null()
+        if tag == PY_TYPE_CLASSMETHOD:
+            offset = PYCLASSMETHODOBJECT_FUNC_OFFSET
+            head = py_str_new(cstr("<classmethod("), 13)
+        else:
+            head = py_str_new(cstr("<staticmethod("), 14)
+        shown = py_obj_repr(pcc_gc_load_ptr(o, ptr_add(o, offset)))
+        if ptr_is_null(shown) != 0:
+            py_decref(head)
+            return null()
+        return _cat_take(_cat_take(head, shown), py_str_new(cstr(")>"), 2))
     if tag == PY_TYPE_MEMORYVIEW:
         head = py_str_new(cstr("<memory at "), 11)
         if py_memoryview_released(o) != 0:

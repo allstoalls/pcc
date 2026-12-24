@@ -51,6 +51,16 @@ def _type_repr(obj):
         if module == "builtins":
             return qualname
         return module + "." + qualname
+    if type(obj).__name__ in ("function", "builtin_function_or_method"):
+        module = obj.__module__
+        if module is None:
+            # A method of a builtin type: the module of the object it is bound to.
+            owner = getattr(obj, "__self__", None)
+            if owner is not None:
+                module = (owner if isinstance(owner, type) else type(owner)).__module__
+        if module is None or module == "builtins":
+            return obj.__qualname__
+        return module + "." + obj.__qualname__
     return repr(obj)
 
 

@@ -45,6 +45,7 @@ from pcc.unsafe import (
     define_global_i64,
     define_global_ptr_null,
     define_thread_local_i32,
+    function_addr,
     global_addr,
     memset,
     stack_alloc,
@@ -2741,6 +2742,7 @@ def py_func_new(entry, captures_tuple):
     return py_func_new_named(entry, captures_tuple, null())
 
 
+@c_abi_export("pcc_func_with_signature_entry")
 def _with_signature_entry(captures, args):
     """Call the function in ``captures`` with the values the binder produced."""
     return py_obj_call(_tuple_borrow_known(captures, 0), args, null())
@@ -2764,7 +2766,7 @@ def py_func_with_signature(target, signature, name):
     py_tuple_set_item(captures, 0, inner)
     py_tuple_set_item(captures, 1, signature)
     py_decref(inner)
-    made = py_func_new_named(_with_signature_entry, captures, name)
+    made = py_func_new_named(function_addr("pcc_func_with_signature_entry"), captures, name)
     py_decref(captures)
     if ptr_is_null(made) == 0 and py_func_attach_code_metadata(made, signature, name) != 0:
         py_decref(made)

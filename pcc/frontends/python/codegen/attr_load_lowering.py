@@ -172,6 +172,8 @@ class AttrLoadLoweringMixin:
         if name == "argv":
             return ("argv",)
         if name == "version_info":
+            if "sys" in getattr(self, "_sibling_module_inits", ()) and self.ast_module.name != "sys":
+                return ("module", "sys", name)
             return ("version_info",)
         if name in _SYS_STREAM_FDS:
             return ("runtime", "py_sys_stream_object", (ir.Constant(_I64, _SYS_STREAM_FDS[name]),))
@@ -189,7 +191,16 @@ class AttrLoadLoweringMixin:
             return ("int", 0x10FFFF if name == "maxunicode" else (1 << 63) - 1)
         if name == "exit" and self.functions.get(SYS_EXIT_VALUE) is not None:
             return ("sys_exit",)
+        if (self.ast_module.name != "sys" and "sys" in getattr(self, "_sibling_module_inits", ())
+                and name in (self._native_module_exports or {}).get("sys", {})):
+            return ("module", "sys", name)
         return None
+
+    def _sys_attribute_lives_on_module(self, name) -> bool:
+        """Whether a write of ``sys.<name>`` belongs on the linked module
+        object: the runtime has no value of its own for the name."""
+        projection = self._native_sys_attribute_projection(name)
+        return projection is None or projection[0] == "module"
 
     def _emit_slot_call_namespace_attribute(self, expr, label):
         projection = self._native_namespace_projection(expr)

@@ -68,6 +68,8 @@ py_raise_conversion_result_error = extern(
     "py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_int_max_str_digits = extern("py_int_max_str_digits", (), c_int64)
+py_int_refuse_digits = extern("py_int_refuse_digits", (c_int64, c_int64), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
@@ -595,7 +597,9 @@ def _int_from_bytes_text(obj, base: int):
     if ptr_is_null(snapshot):
         py_raise_owned(py_exc_new(7, cstr("integer text conversion allocation failed")))
         return null()
-    result = _parse_counted_ascii_int(snapshot, length, base)
+    result = null()
+    if _too_many_digits(snapshot, length, base) == 0:
+        result = _parse_counted_ascii_int(snapshot, length, base)
     if ptr_is_null(result) and py_err_occurred() == 0:
         message = _build_bad_literal_message_length(snapshot, length, base, load_i64(metadata, 8))
         if ptr_is_null(message):
@@ -639,6 +643,36 @@ def _needs_counted_parse(s: c_ptr, base: int) -> int:
     return 0
 
 
+def _too_many_digits(source: c_ptr, length: int, base: int) -> int:
+    """1, with ValueError raised, if ``source`` has more digits than a
+    conversion that takes quadratic time may read."""
+    limit: int = py_int_max_str_digits()
+    if limit == 0 or length <= limit or base == 2 or base == 4 or base == 8 or base == 16 or base == 32:
+        return 0
+    i: int = 0
+    while i < length and _ascii_int_space(_byte_at(source, i)) != 0:
+        i = i + 1
+    if i < length and (_byte_at(source, i) == 43 or _byte_at(source, i) == 45):
+        i = i + 1
+    if base == 0:
+        if _byte_at(source, i) == 48:
+            return 0  # a prefix of base 2, 8 or 16, or zeros
+        base = 10
+    digits: int = 0
+    while i < length:
+        ch: int = _byte_at(source, i)
+        digit: int = _digit_value(ch)
+        if digit >= 0 and digit < base:
+            digits = digits + 1
+        elif ch != 95:
+            i = length
+        i = i + 1
+    if digits <= limit:
+        return 0
+    py_int_refuse_digits(limit, digits)
+    return 1
+
+
 def _int_from_text(value, text, base: int):
     """int() of the str ``text``; an error shows ``value``, the str or the
     str subclass instance that holds it."""
@@ -647,6 +681,8 @@ def _int_from_text(value, text, base: int):
         return null()
     source = py_str_utf8(text)
     length: int = py_str_byte_len(text)
+    if _too_many_digits(source, length, base) != 0:
+        return null()
     if _cstr_length(source) == length:
         if _needs_counted_parse(source, base) != 0:
             result = _parse_counted_ascii_int(source, length, base)
@@ -711,6 +747,8 @@ def py_int_from_cstr_or_raise(s: c_ptr, base: int):
             py_raise_owned(py_exc_new(2, cstr("int() base must be >= 2 and <= 36, or 0")))
             return null()
     v = null()
+    if ptr_is_null(s) == 0 and _too_many_digits(s, _cstr_length(s), base) != 0:
+        return null()
     if ptr_is_null(s) == 0 and _needs_counted_parse(s, base) != 0:
         v = _parse_counted_ascii_int(s, _cstr_length(s), base)
         if ptr_is_null(v) == 0 or py_err_occurred() != 0:

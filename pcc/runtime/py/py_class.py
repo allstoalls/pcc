@@ -2542,14 +2542,11 @@ def _instance_moved_field_store(inst, fields_dict, cls, idx: int, value) -> int:
 
 
 def _class_keeps_fields_out_of_dict(cls) -> int:
-    """1 for classes whose `__dict__` leaves the fixed fields in place:
-    exception subclasses, whose runtime reads `args` and its other payload
-    fields from their slots, and classes whose fields are all `__slots__`
-    slots, whose values CPython keeps out of the instance `__dict__`."""
+    """1 for classes whose `__dict__` leaves the fixed fields in place: their
+    fields are all `__slots__` slots, whose values CPython keeps out of the
+    instance `__dict__`."""
     flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (flags & (_EXCEPTION_SUBCLASS_CLASS_FLAG | _SLOT_FIELDS_CLASS_FLAG)) != 0:
-        return 1
-    return 0
+    return 1 if (flags & _SLOT_FIELDS_CLASS_FLAG) != 0 else 0
 
 
 def _instance_materialize_dict(inst):
@@ -6159,7 +6156,7 @@ def _instance_assign_dict(inst, cls, value) -> int:
     if _ptr_can_have_header(value):
         if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT:
             is_dict = 1
-    if is_dict == 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
+    if is_dict == 0:
         py_raise_owned(py_exc_new(3, cstr("__dict__ must be set to a dictionary")))
         return -1
     if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & _SLOT_FIELDS_CLASS_FLAG) != 0:

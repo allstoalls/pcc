@@ -19,6 +19,8 @@ virtual thread has already returned from every resume activation.
 
 __pcc_runtime_port__ = True
 
+from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_REFCOUNT_OFFSET
+
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i32,
@@ -29,6 +31,7 @@ from pcc.unsafe import (
     define_thread_local_i32,
     define_thread_local_ptr_null,
     global_addr,
+    is_tagged_int,
     load_i32,
     load_i64,
     load_ptr,
@@ -151,6 +154,14 @@ def py_frame_pop(record) -> None:
 @c_abi_export("py_sys_getrecursionlimit")
 def py_sys_getrecursionlimit() -> int:
     return atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire")
+
+
+@c_abi_export("py_sys_getrefcount")
+def py_sys_getrefcount(value) -> int:
+    """The references to ``value``; an immediate int counts as immortal."""
+    if is_tagged_int(value):
+        return 0xFFFFFFFF
+    return load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)
 
 
 @c_abi_export("py_recursion_depth")

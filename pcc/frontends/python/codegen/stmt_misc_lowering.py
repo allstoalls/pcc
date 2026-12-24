@@ -48,7 +48,12 @@ class StmtMiscLoweringMixin:
         # Producers without that contract keep the ordinary value cleanup.
         self._slot_call_result_sinks.append((expr, None, False))
         try:
-            value = self._emit_expr(expr)
+            if (isinstance(expr, Call) and isinstance(expr.func, Name) and expr.func.ident == "int"
+                    and isinstance(expr.ty, IntType)):
+                # ``int(text)`` as a check: its value has any size and no use.
+                value = self._emit_exact_int_operand_object(expr)
+            else:
+                value = self._emit_expr(expr)
         finally:
             _expression, _slot, discarded = self._slot_call_result_sinks.pop()
         if discarded:

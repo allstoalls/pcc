@@ -766,6 +766,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_slot_call_os_uname_attr",
     "_native_namespace_projection",
     "_native_sys_attribute_projection",
+    "_sys_attribute_lives_on_module",
     "_inplace_binop_code",
     "_emit_object_binop_call",
     "_emit_slot_call_namespace_attribute",
