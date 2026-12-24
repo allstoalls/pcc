@@ -123,7 +123,7 @@ INVALID = (
     # functions. Validate the full lookup set before declaration-owner filtering.
     ('namespace A{struct f{};inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
     ('namespace A{int f();inline namespace V{struct f{};}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
-    ('namespace A{enum f{value};inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
+    ('namespace A{enum f{value};inline namespace V{int f();}}int g(){return A::f();}', 'cpp.ambiguous-name'),
     ('namespace A{int f;inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
     ('namespace A{int f();}int A::f(){return later();}namespace A{int later();}', 'cpp.undeclared'),
     ('using T=long;namespace A{using T=int;int f(T);}T A::f(T value){return value;}', 'cpp.return-type-overload'),
@@ -162,7 +162,14 @@ def test_canonical_owner_and_body_namespace_are_retained():
     assert tree.ext[-1].decl.name == symbol.c_name
 
 
-@pytest.mark.parametrize('source,code', INVALID)
+# Clang accepts the definition for an enum, though it rejects each use of the
+# name, so this form has no reference.
+INVALID_WITHOUT_REFERENCE = (
+    ('namespace A{enum f{value};inline namespace V{int f();}}int A::f(){return 42;}', 'cpp.ambiguous-name'),
+)
+
+
+@pytest.mark.parametrize('source,code', INVALID + INVALID_WITHOUT_REFERENCE)
 def test_qualified_namespace_invalid_before_emission(source, code, monkeypatch):
     from pcc.backend import owned_object_emit
 
@@ -233,6 +240,8 @@ def test_qualified_namespace_same_original_owned_and_reference(tmp_path, monkeyp
 
 @pytest.mark.integration
 @pytest.mark.parametrize('source,code', INVALID)
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_qualified_namespace_invalid_original_reference(source, code, tmp_path):
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler

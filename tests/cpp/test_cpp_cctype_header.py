@@ -169,6 +169,7 @@ NO_CALL_CASES = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize('source', NO_CALL_CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_header_inclusion_executes_but_does_not_claim_ctype_runtime(source, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):

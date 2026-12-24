@@ -53,6 +53,8 @@ def test_exact_formerly_deferred_placement_originals_remain_cpp17_valid(name, so
 
 @pytest.mark.integration
 @pytest.mark.parametrize('name,source,code', DEFERRED, ids=[row[0] for row in DEFERRED])
+# The Windows reference compiler follows the Microsoft C++ ABI and dialect.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_deferred_composite_placement_originals_are_reference_valid(name, source, code, tmp_path):
     result = syntax_reference(tmp_path, name, PLACEMENT_DECLARATIONS + source)
     assert result.returncode == 0, result.stderr

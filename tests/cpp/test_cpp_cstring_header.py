@@ -222,6 +222,7 @@ NO_CALL_CASES = (
 
 @pytest.mark.integration
 @pytest.mark.parametrize('source', NO_CALL_CASES)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_public_cstring_declarations_execute_against_explicit_reference(source, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):
@@ -268,6 +269,7 @@ def test_original_conditional_header_program_is_owned_and_stable(monkeypatch):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_original_conditional_header_program_is_accepted_by_explicit_reference(tmp_path, monkeypatch):
     unit = tmp_path / 'cstring-conditional-original.cpp'
     unit.write_text(CONDITIONAL_ORIGINAL)

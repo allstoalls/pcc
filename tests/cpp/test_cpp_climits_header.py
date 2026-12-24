@@ -207,6 +207,7 @@ def test_climits_public_compilation_is_byte_stable(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('source', PROGRAMS)
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_climits_public_objects_execute_against_explicit_reference(source, tmp_path, monkeypatch):
     with monkeypatch.context() as guard:
         def forbidden(*args, **kwargs):
