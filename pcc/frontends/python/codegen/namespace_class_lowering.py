@@ -132,7 +132,9 @@ def _slots_need_namespace(cd, value) -> bool:
     names = slot_names_from_expr(value)
     if names is None:
         return True
-    bound = bound_namespace_names(without_slotted_fields(cd))
+    # ``length: int`` alone annotates the name and binds nothing.
+    bound = bound_namespace_names([statement for statement in without_slotted_fields(cd)
+                                   if not (isinstance(statement, Assign) and not statement.has_value)])
     for name in names:
         if name == "__dict__" or not name.isidentifier() or name in bound:
             return True
