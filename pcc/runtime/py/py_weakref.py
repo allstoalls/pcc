@@ -18,9 +18,11 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     PYINSTANCEOBJECT_CLS_OFFSET,
+    PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PY_FLAG_GC_DEALLOCATING,
+    PY_FLAG_IMMORTAL,
     PY_FLAG_WEAK_REFERENCED,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -42,7 +44,9 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
+    atomic_cas_i64,
     atomic_load_i32,
+    atomic_load_i64,
     atomic_rmw_i32,
     atomic_store_i32,
     define_global_i64,
@@ -566,6 +570,24 @@ def py_weakref_new(target, callback):
     return wr
 
 
+def _incref_unless_dying(target) -> int:
+    """Take a reference; 0 when the last one is gone and none was taken."""
+    if (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 1
+    count: int = atomic_load_i64(target, PYOBJECTHEADER_REFCOUNT_OFFSET, "relaxed")
+    while count > 0:
+        seen: int = atomic_cas_i64(
+            target, PYOBJECTHEADER_REFCOUNT_OFFSET, count, count + 1, "relaxed", "relaxed")
+        if seen == count:
+            return 1
+        count = seen
+    if count == 0:
+        return 0
+    # A collector's state, which only py_incref knows.
+    py_incref(target)
+    return 1
+
+
 @c_abi_export("py_weakref_call")
 def py_weakref_call(ref):
     if ptr_is_null(ref) != 0:
@@ -574,6 +596,19 @@ def py_weakref_call(ref):
         return null()
     if load_i32(ref, 8) != PY_TYPE_WEAKREF:
         return null()
+    if load_i32(global_addr("pcc_gc_refcount_fast"), 0) == 0:
+        # Another thread may drop the target's last reference meanwhile. Its
+        # deallocator clears this reference under the graph lock before the
+        # memory goes away, so the target can be read while the lock is held.
+        pcc_py_gc_minor_graph_lock()
+        target = load_ptr(ref, 16)
+        if ptr_is_null(target) == 0 and _incref_unless_dying(target) == 0:
+            target = null()
+        pcc_py_gc_minor_graph_unlock()
+        if ptr_is_null(target) != 0:
+            target = _py_none()
+            py_incref(target)
+        return target
     target = load_ptr(ref, 16)
     if ptr_is_null(target) != 0:
         none_obj = _py_none()
