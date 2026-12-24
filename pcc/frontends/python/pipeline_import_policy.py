@@ -378,7 +378,6 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
         "os",
         "time",
         "string",
-        "platform",
         "shlex",
         "math",
         "gc",
@@ -395,9 +394,8 @@ NATIVE_BUILTIN_IMPORTS = frozenset(
 )
 
 # Most builtin-native modules need no compiled provider because dedicated
-# lowering owns their values. platform's version functions and subprocess's
-# exception classes belong to their pcc-Python providers in the closed world,
-# and so do contextvars' `Context`/`copy_context`: dedicated lowering owns
+# lowering owns their values. contextvars' `Context`/`copy_context` belong to
+# its pcc-Python provider in the closed world: dedicated lowering owns
 # `ContextVar` only, so without a walked provider `copy_context()` resolved
 # through CPython and took every function that called it -- including
 # `asyncio.Task.__init__` -- down to a fail-closed no-libpython stub.
@@ -436,7 +434,7 @@ NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = frozenset(
     # semaphores; Thread, its subclasses and the module functions are the
     # provider's.
     # gc: builtin dispatch owns the calls that need no argument check.
-    {"builtins", "copy", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "copy", "gc", "os", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "inspect", "sys", "threading"}
 )
 
@@ -506,7 +504,7 @@ def native_builtin_import_from_owns(module_name: str, attribute: str) -> bool:
 # also classified as compiler-owned builtin dispatch but still exposes
 # semantic objects that require its compiled provider.
 REQUIRED_COMPILED_STDLIB_PROVIDERS = frozenset(
-    {"builtins", "gc", "os", "platform", "contextvars", "contextlib", "functools", "string",
+    {"builtins", "gc", "os", "contextvars", "contextlib", "functools", "string",
      "math", "time", "shlex", "weakref", "threading"}
 )
 

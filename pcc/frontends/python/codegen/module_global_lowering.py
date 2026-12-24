@@ -324,7 +324,6 @@ class ModuleGlobalLoweringMixin:
                         "os",
                         "time",
                         "string",
-                        "platform",
                         "fileinput",
                         "shlex",
                         "math",

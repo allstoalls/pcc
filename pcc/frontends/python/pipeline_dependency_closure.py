@@ -2656,6 +2656,8 @@ _UNLINKED_PROVIDER_EDGES = {
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
+    "concurrent.futures": (  # each kind of executor
+        "concurrent.futures.interpreter", "concurrent.futures.process", "concurrent.futures.thread"),
     "contextlib": ("os",),
     "datetime": ("_strptime",),
     # A member whose value is a dataclass has the module; __signature__, which inspect reads.
@@ -2671,11 +2673,12 @@ _UNLINKED_PROVIDER_EDGES = {
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
     "_posix_programs": ("resource",),  # wait3 and wait4
     "posix": ("_os_generic", "_posix_programs", "_posix_system"),
+    "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
     "posixpath": ("pwd",),  # expanduser
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
-    "sys": ("_pcc_breakpoint", "_sys_tools"),
+    "sys": ("_pcc_breakpoint", "_sys_tools", "_sys_windows"),
     "tarfile": ("argparse",),  # its command line
     "time": ("_strptime",),
     "tokenize": ("_colorize", "argparse"),  # its command line
@@ -2710,6 +2713,9 @@ _NAMED_PROVIDER_EDGES = tuple([
 ]) + (
     ("ast", "get_docstring", "inspect"),
     ("collections", "UserDict", "copy"),
+    ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
+    ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
+    ("concurrent", "ThreadPoolExecutor", "concurrent.futures.thread"),
     ("contextlib", "chdir", "os"),
     # The attribute's value is made by the module; the word itself holds "dataclass".
     ("dataclass", "__dataclass_fields__", "dataclasses"),
@@ -2732,6 +2738,16 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("pathlib", "as_uri", "warnings"),
     ("pathlib", "from_uri", "urllib.error"),
     ("pathlib", "from_uri", "urllib.request"),
+    ("platform", ".architecture", "subprocess"),
+    ("platform", ".architecture", "struct"),
+    ("platform", ".ios_ver", "_ios_support"),
+    ("platform", ".mac_ver", "plistlib"),
+    ("platform", ".node", "socket"),
+    ("platform", ".platform", "plistlib"),
+    ("platform", ".platform", "subprocess"),
+    ("platform", ".processor", "subprocess"),
+    ("platform", ".uname", "socket"),
+    ("platform", ".uname", "subprocess"),
     ("shutil", "make_archive", "tarfile"),
     ("shutil", "make_archive", "zipfile"),
     ("shutil", "unpack_archive", "tarfile"),
@@ -2743,6 +2759,7 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("shutil", "unregister_unpack_format", "tarfile"),
     ("tarfile", ".main", "argparse"),
     ("sys", "breakpointhook", "_pcc_breakpoint"),
+    ("sys", ".getwindowsversion", "_sys_windows"),
     ("time", "strptime", "_strptime"),
     ("tokenize", "._main", "argparse"),
     ("tokenize", "._main", "_colorize"),
@@ -2769,7 +2786,7 @@ _COMPUTED_PROVIDER_EDGES = {
 def _linked_provider_edges(module_name, names):
     skipped = _UNLINKED_PROVIDER_EDGES.get(module_name)
     if skipped is not None:
-        names = [name for name in names if name.split(".", 1)[0] not in skipped]
+        names = [name for name in names if name not in skipped and name.split(".", 1)[0] not in skipped]
     return list(names) + list(_COMPUTED_PROVIDER_EDGES.get(module_name, ()))
 
 

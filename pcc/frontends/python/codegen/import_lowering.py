@@ -536,7 +536,6 @@ class ImportLoweringMixin:
             "os",
             "time",
             "string",
-            "platform",
             "fileinput",
             "shlex",
             "math",
