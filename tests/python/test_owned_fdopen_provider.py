@@ -51,6 +51,8 @@ class FileRuntime(Runtime):
             'atomic_cas_i32':self.cas,'atomic_store_i32':lambda p,n,v,*_:self.write(p,n,v),
             'fd_control':self.fd_control,'seek_file':self.seek,'close':self.close,
             'fstat_fields':self.fstat_fields,
+            # No model file has attributes of its own.
+            'pcc_file_dict_value':lambda file,name:None,
             'read':self.read_fd,'write':self.write_fd,
             'pcc_errno_set':lambda value:setattr(self,'errno',value),
             'pcc_errno_get':lambda:self.errno,'pcc_errno_message_into':self.errno_message,
