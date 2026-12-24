@@ -1,13 +1,13 @@
 """The types that types.py names and CPython makes in C (_typesmodule.c).
 
-Most are the runtime's own classes. SimpleNamespace is written here, as are
-the constructors of module, code, function and cell objects. pcc has no object
-of the last classes of the file: their names only answer isinstance() and
-repr().
+Most are the runtime's own classes. The constructors of module, code, function
+and cell objects are written here. pcc has no object of the last classes of
+the file: their names only answer isinstance() and repr().
 """
 from __future__ import annotations
 
 import _pcc_type_alias as _alias
+from _namespace import SimpleNamespace
 from _pcc_async import async_generator as AsyncGeneratorType
 from _pcc_type_alias import GenericAlias, Union as UnionType
 
@@ -22,7 +22,6 @@ _mappingproxy_type = extern("py_mappingproxy_type", (), c_obj)
 _cell_type = extern("py_cell_class", (), c_obj)
 _new_cell = extern("py_cell_new", (c_obj,), c_obj)
 _function_from_code = extern("py_func_from_code", (c_obj, c_obj, c_obj, c_obj), c_obj)
-_thread_ident = extern("py_threading_get_ident", (), c_int64)
 
 # py_builtin_type_for_tag names the function types by numbers below zero.
 FunctionType = LambdaType = type(lambda: None)
@@ -162,55 +161,6 @@ def _function_new(cls, code, globals, name=None, argdefs=None, closure=None, kwd
 
 _set_class_attribute(FunctionType, "__new__", staticmethod(_function_new))
 _add_class_method(FunctionType, "__new__", _function_new)
-
-# --- SimpleNamespace ----------------------------------------------------------
-
-_shown = set()  # (id, thread) of the namespaces whose repr is running
-
-
-class SimpleNamespace:
-    """A simple attribute-based namespace."""
-
-    __module__ = "types"
-    __hash__ = None
-
-    def __init__(self, *args, **kwargs):
-        if len(args) > 1:
-            raise TypeError(f"{type(self).__name__} expected at most 1 argument, got {len(args)}")
-        if args:
-            given = dict(args[0])
-            for name in given:
-                if not isinstance(name, str):
-                    raise TypeError("keywords must be strings")
-            self.__dict__.update(given)
-        self.__dict__.update(kwargs)
-
-    def __repr__(self):
-        name = "namespace" if type(self) is SimpleNamespace else type(self).__name__
-        key = id(self), _thread_ident()
-        if key in _shown:
-            return name + "(...)"
-        _shown.add(key)
-        try:
-            parts = [f"{field}={value!r}" for field, value in self.__dict__.items()
-                     if isinstance(field, str) and field]
-        finally:
-            _shown.discard(key)
-        return f"{name}({', '.join(parts)})"
-
-    def __eq__(self, other):
-        if isinstance(self, SimpleNamespace) and isinstance(other, SimpleNamespace):
-            return self.__dict__ == other.__dict__
-        return NotImplemented
-
-    def __reduce__(self):
-        return type(self), (), self.__dict__
-
-    def __replace__(self, /, **changes):
-        result = type(self)()
-        result.__dict__.update(self.__dict__)
-        result.__dict__.update(changes)
-        return result
 
 # --- cell ---------------------------------------------------------------------
 

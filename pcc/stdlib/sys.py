@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sys as _native_sys
 
+from _namespace import SimpleNamespace as _SimpleNamespace
 from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
 
@@ -176,14 +177,6 @@ builtin_module_names = tuple("""
 """.split())
 
 
-class _Implementation:
-    def __init__(self) -> None:
-        self.name = "pcc"
-        self.version = version_info
-        self.hexversion = hexversion
-        self.cache_tag = None
-
-
 # A local import or a module passed as an argument reads these fields
 # through the live object. Use the same runtime values as direct sys reads.
 modules = _native_sys.modules
@@ -209,7 +202,8 @@ hexversion: int = (
     | 0xF0
 )
 maxsize: int = 9223372036854775807
-implementation = _Implementation()
+implementation = _SimpleNamespace(
+    name="pcc", cache_tag=None, version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
 prefix = _native_sys.prefix
 base_prefix = _native_sys.base_prefix
 exec_prefix = prefix

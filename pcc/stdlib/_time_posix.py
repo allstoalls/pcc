@@ -86,7 +86,7 @@ def clock_settime(clk_id, time, /):
             nanoseconds -= 1
     else:
         if not isinstance(time, int) and not hasattr(type(time), "__index__"):
-            raise TypeError("'" + type(time).__name__ + "' object cannot be interpreted as an integer")
+            raise TypeError("must be real number, not " + type(time).__name__)
         nanoseconds = time.__index__() * 1000000000
         if not -9223372036854775808 <= nanoseconds <= 9223372036854775807:
             raise OverflowError("timestamp out of range for C PyTime_t")

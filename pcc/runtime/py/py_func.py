@@ -91,6 +91,7 @@ py_obj_abs = extern("py_obj_abs", (c_ptr,), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -1615,9 +1616,12 @@ def _member_owner_text(owner, bound):
 
 
 def _member_described(owner_text, name, tail):
-    """NEW ``owner.name() tail``; both strs owned."""
-    text = _sig_cat(owner_text, _sig_lit(cstr(".")))
-    text = _sig_cat(text, _sig_lit(name))
+    """NEW ``owner.name() tail``; both strs owned. A function of builtins has
+    no owner: NULL."""
+    if ptr_is_null(owner_text) != 0:
+        text = _sig_lit(name)
+    else:
+        text = _sig_cat(_sig_cat(owner_text, _sig_lit(cstr("."))), _sig_lit(name))
     text = _sig_cat(text, _sig_lit(cstr("() ")))
     return _sig_cat(text, tail)
 
@@ -1688,6 +1692,23 @@ def py_slot_wrapper_arity_error(owner, name, given: int, minimum: int, maximum: 
     return _sig_raise_text(_sig_cat(text, _sig_int(given)))
 
 
+def _published_owner_text(fn):
+    """NEW name of the module of a published builtin function, as a message
+    writes it: NULL for a function of builtins."""
+    module = py_obj_getattr(fn, cstr("__module__"))
+    text = null() if ptr_is_null(module) else py_str_payload(module)
+    if ptr_is_null(text) != 0:
+        if ptr_is_null(module) == 0:
+            py_decref(module)
+        else:
+            py_clear_exception()
+        return null()
+    if strcmp(text, cstr("builtins")) == 0:
+        py_decref(module)
+        return null()
+    return module
+
+
 def _member_positional_error(owner_text, name, given: int, minimum: int, maximum: int):
     if maximum == 0:
         return _sig_raise_text(_member_described(owner_text, name,
@@ -1695,7 +1716,8 @@ def _member_positional_error(owner_text, name, given: int, minimum: int, maximum
     if minimum == 1 and maximum == 1:
         return _sig_raise_text(_member_described(owner_text, name,
             _sig_cat(_sig_lit(cstr("takes exactly one argument")), _member_given(given))))
-    py_decref(owner_text)
+    if ptr_is_null(owner_text) == 0:
+        py_decref(owner_text)
     bound: int = maximum
     text = _sig_cat(_sig_lit(name), _sig_lit(cstr(" expected ")))
     if given < minimum:
@@ -1713,9 +1735,9 @@ def _member_no_keywords(owner_text, name):
     return _sig_raise_text(_member_described(owner_text, name, _sig_lit(cstr("takes no keyword arguments"))))
 
 
-def _member_keyword_capable(kinds, names, key, n: int) -> int:
-    """Whether ``key`` names a formal after the receiver that a keyword can bind."""
-    index: int = 1
+def _member_keyword_capable(kinds, names, key, n: int, first: int) -> int:
+    """Whether ``key`` names a formal from ``first`` on that a keyword can bind."""
+    index: int = first
     while index < n:
         kind: int = _sig_kind(kinds, index)
         if kind == 0 or kind == 2:
@@ -1730,8 +1752,9 @@ def _member_keyword_capable(kinds, names, key, n: int) -> int:
 
 
 def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int, kwargs,
-                           nkwargs: int, npos: int, nposonly: int, nrequired: int, nkwonly: int):
-    """_PyArg_UnpackKeywords' TypeError for ``name()``, checked in its order."""
+                           nkwargs: int, npos: int, nposonly: int, nrequired: int, nkwonly: int, first: int):
+    """_PyArg_UnpackKeywords' TypeError for ``name()``, whose own formals begin
+    at ``first``, checked in its order."""
     prefix = _sig_cat(_sig_lit(name), _sig_lit(cstr("() ")))
     maximum: int = npos + nkwonly
     if given + nkwargs > maximum:
@@ -1760,9 +1783,9 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
         return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _member_given(given))))
     # A required keyword-capable formal that neither a position nor a
     # keyword supplied, then a formal given both ways, then an unknown key.
-    index: int = 1
+    index: int = first
     while index < n:
-        position: int = index - 1
+        position: int = index - first
         kind: int = _sig_kind(kinds, index)
         if (kind == 0 or kind == 2) and position >= given and _sig_has_default(has_defaults, index) == 0:
             formal = py_tuple_get(names, index)
@@ -1777,9 +1800,9 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
                 return _sig_raise_text(_sig_cat(prefix, _sig_cat(tail, _sig_lit(cstr(")")))))
             py_decref(formal)
         index = index + 1
-    index = 1
+    index = first
     while index < n and nkwargs != 0:
-        position = index - 1
+        position = index - first
         if _sig_kind(kinds, index) == 0 and position < given:
             formal = py_tuple_get(names, index)
             if ptr_is_null(formal) == 0 and py_dict_contains(kwargs, formal) != 0:
@@ -1808,7 +1831,7 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
                 py_decref(keys)
                 py_decref(prefix)
                 return _func_type_error(cstr("keywords must be strings"))
-            if _member_keyword_capable(kinds, names, key, n) == 0:
+            if _member_keyword_capable(kinds, names, key, n, first) == 0:
                 tail = _sig_cat(_sig_lit(cstr("got an unexpected keyword argument ")), _sig_quoted(key))
                 py_decref(key)
                 py_decref(keys)
@@ -1849,14 +1872,16 @@ def _member_keywords_rejected(fn, nargs: int) -> int:
 
 
 def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
-    """Raise a native type member's argument TypeError (CPython's wording)
-    for ``nargs`` positional arguments, the receiver first, and ``kwargs``
+    """Raise the argument TypeError (CPython's wording) of a native type's
+    member or of a published builtin function, which has no receiver, for ``nargs`` positional arguments, the receiver first, and ``kwargs``
     that did not bind to ``sig``; ``bound`` is the bound method object the
     call came through, or NULL. 1 when raised; 0 for any other function and
     for a variadic signature, which keeps the generic diagnostic.
     """
     owner = py_native_member_owner(fn)
-    if ptr_is_null(owner):
+    # PY_FLAG_FUNC_BUILTIN
+    published: int = 1 if ptr_is_null(owner) and (load_i32(fn, 12) & 536870912) != 0 else 0
+    if ptr_is_null(owner) and published == 0:
         return 0
     name = load_ptr(fn, 72)
     if ptr_is_null(name):
@@ -1875,7 +1900,7 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
     nkwonly: int = 0
     variadic: int = 0
     # A staticmethod has no receiver: its first formal counts too.
-    first: int = 0 if py_native_member_is_static(fn) != 0 else 1
+    first: int = 0 if published != 0 or py_native_member_is_static(fn) != 0 else 1
     index: int = first
     while index < n:
         kind: int = _sig_kind(kinds, index)
@@ -1900,7 +1925,12 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
     if _kwargs_empty(kwargs) == 0:
         nkwargs = py_dict_len(kwargs)
     given: int = nargs - first
-    if py_native_member_is_slot(fn) != 0:
+    if published != 0 and nkeyword == 0:
+        if nkwargs != 0:
+            _member_no_keywords(_published_owner_text(fn), name)
+        else:
+            _member_positional_error(_published_owner_text(fn), name, given, nrequired, npos)
+    elif published == 0 and py_native_member_is_slot(fn) != 0:
         if given >= 0 and nkwargs != 0:
             text = _sig_cat(_sig_lit(cstr("wrapper ")), _sig_lit(name))
             _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() takes no keyword arguments"))))
@@ -1914,7 +1944,7 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
         _member_positional_error(_member_owner_text(owner, bound), name, given, nrequired, npos)
     else:
         _member_keywords_error(name, names, kinds, has_defaults, n, given, kwargs,
-                               nkwargs, npos, nposonly, nrequired, nkwonly)
+                               nkwargs, npos, nposonly, nrequired, nkwonly, first)
     _cleanup_signature_parts(names, kinds, has_defaults, null())
     return 1
 
