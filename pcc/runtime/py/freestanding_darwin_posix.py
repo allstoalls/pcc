@@ -143,6 +143,10 @@ alarm_c = extern("alarm", (c_uint32,), c_int32)
 pause_c = extern("pause", (), c_int32)
 setrlimit_c = extern("setrlimit", (c_int32, c_ptr), c_int32)
 sigaction_c = extern("sigaction", (c_int, c_ptr, c_ptr), c_int)
+mmap_c = extern("mmap", (c_int64, c_int64, c_int32, c_int32, c_int32, c_int64), c_int64)
+munmap_c = extern("munmap", (c_int64, c_int64), c_int32)
+msync_c = extern("msync", (c_int64, c_int64, c_int32), c_int32)
+madvise_c = extern("madvise", (c_int64, c_int64, c_int32), c_int32)
 
 
 @c_abi_export("pcc_darwin_posix_result")
@@ -174,6 +178,10 @@ def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i
         result = close_c(a)
     elif number == 8:
         result = lseek_c(a, b, c)
+    elif number == 9:
+        result = mmap_c(a, b, c, d, e, f)
+    elif number == 11:
+        result = munmap_c(a, b)
     elif number == 16:
         result = ioctl_c(a, b, c)
     elif number == 17:
@@ -188,6 +196,10 @@ def _file_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -> i
         result = pipe_c(int_to_ptr(a))
     elif number == 24:
         result = sched_yield_c()
+    elif number == 26:
+        result = msync_c(a, b, c)
+    elif number == 28:
+        result = madvise_c(a, b, c)
     elif number == 32:
         result = dup_c(a)
     elif number == 33:

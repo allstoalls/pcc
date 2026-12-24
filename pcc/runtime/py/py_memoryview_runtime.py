@@ -418,6 +418,22 @@ def py_memoryview_new(source):
     return view
 
 
+@c_abi_export("py_memoryview_over_memory")
+def py_memoryview_over_memory(owner, address, size: int, readonly: int):
+    """A view of ``size`` bytes at ``address`` that ``owner``, neither bytes
+    nor bytearray, keeps in place while the view holds it; NEW.
+
+    ``.obj`` is the ``__pcc_exporter__`` of an owner that has one."""
+    view = _new(owner, 1, 1, cstr("B"), readonly)
+    if ptr_is_null(view) != 0:
+        return null()
+    store_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET, size)
+    store_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET, size)
+    store_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET + _WORD, 1)
+    store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, address)
+    return view
+
+
 @c_abi_export("py_memoryview_release")
 def py_memoryview_release(view) -> int:
     """memoryview.release(): 0, or -1 with BufferError while C code holds a
@@ -467,6 +483,8 @@ def py_memoryview_whole_base(view) -> int:
     base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
     if py_memoryview_is_contiguous(view) == 0:
         return 0
+    if _tag(base) != PY_TYPE_BYTES and _tag(base) != PY_TYPE_BYTEARRAY:
+        return 0
     if load_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET) != py_bytes_len(base):
         return 0
     return ptr_eq(_start(view), py_bytes_data_ptr(base))
@@ -478,6 +496,9 @@ def py_memoryview_exporter(view):
     if _live(view) != 0:
         return null()
     base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
+    if _tag(base) != PY_TYPE_BYTES and _tag(base) != PY_TYPE_BYTEARRAY:
+        if py_obj_special_state(base, cstr("__pcc_exporter__")) == 1:
+            return py_obj_getattr(base, cstr("__pcc_exporter__"))
     py_incref(base)
     return base
 
