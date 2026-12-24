@@ -2555,13 +2555,12 @@ def _linked_provider_edges(module_name, names):
 def _named_provider_edges(module_name, source):
     """The modules that a use of weakref in ``source`` adds: whoever calls
     copy.deepcopy links copy already."""
-    if module_name == "weakref" or "weakref" not in source:
-        return []
     found = []
-    if "finalize" in source:
-        found.append("atexit")
-    if "__deepcopy__" in source:
-        found.append("copy")
+    if module_name not in ("weakref", "_weakref") and "weakref" in source and "weakref" in source.replace("__weakref__", ""):
+        if "finalize" in source:
+            found.append("atexit")
+        if "__deepcopy__" in source:
+            found.append("copy")
     return found
 
 
