@@ -171,7 +171,7 @@ _WORD = 8
 # The object holds a format of up to seven characters. This bit, in the byte
 # after them, marks the address of a longer one.
 _FORMAT_BYTES = 7
-_LONG_FORMAT = 1 << 56
+_LONG_FORMAT = 72057594037927936  # 1 << 56, which would not be a constant here
 
 # Format characters, by code point.
 _F_BOOL = 63         # ?
