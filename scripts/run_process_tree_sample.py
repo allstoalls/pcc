@@ -24,6 +24,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -439,10 +440,50 @@ def _termination_process_states(timeout_s: float) -> dict[int, str] | None:
     return states
 
 
+def _kernel_process_states(timeout_s: float) -> dict[int, str] | None:
+    """In-process liveness telemetry for tests that forbid external Popen.
+
+    Use the same kernel process identities as the sampler. Only liveness
+    is read here; identity and ownership are independently checked again
+    before signals. Return None on a depleted observation budget.
+    """
+    deadline = time.monotonic() + timeout_s
+    states = {}
+    try:
+        if sys.platform.startswith("linux"):
+            with os.scandir("/proc") as entries:
+                for entry in entries:
+                    if time.monotonic() >= deadline:
+                        return None
+                    if not entry.name.isdecimal():
+                        continue
+                    try:
+                        fields = Path(entry.path, "stat").read_text().rsplit(")", 1)[1].split()
+                        states[int(entry.name)] = fields[0]
+                    except (OSError, ValueError, IndexError):
+                        continue  # process exited or unavailable
+        elif sys.platform == "darwin":
+            for pid in darwin_libproc.all_pids():
+                if time.monotonic() >= deadline:
+                    return None
+                info = darwin_libproc.bsd_info(pid)
+                if info is not None:
+                    # XNU's SZOMB process status is 5.
+                    states[pid] = "Z" if info.status == 5 else "?"
+        else:
+            return None
+    except OSError:
+        return None
+    return states if time.monotonic() < deadline else None
+
+
 def _terminate_owned_processes(
     process: subprocess.Popen[bytes],
     observed_processes: dict[int, _ProcessIdentity],
+    *,
+    read_states=None,
 ) -> None:
+    read_states = _termination_process_states if read_states is None else read_states
     term_signaled: set[int] = set()
 
     def signal_owned(signum: int, states=None) -> None:
@@ -468,16 +509,18 @@ def _terminate_owned_processes(
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 process.send_signal(signum)
 
-    previous_sigint = signal.getsignal(signal.SIGINT)
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    main_thread = threading.current_thread() is threading.main_thread()
+    previous_sigint = signal.getsignal(signal.SIGINT) if main_thread else None
+    if main_thread:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         deadline = time.monotonic() + 2.0
-        signal_owned(signal.SIGTERM, _termination_process_states(0.25))
+        signal_owned(signal.SIGTERM, read_states(0.25))
         while True:
             remaining_s = deadline - time.monotonic()
             if remaining_s <= 0:
                 break
-            states = _termination_process_states(min(0.25, remaining_s))
+            states = read_states(min(0.25, remaining_s))
             if states is None:
                 # Failed liveness telemetry cannot extend the hard deadline.
                 break
@@ -497,7 +540,8 @@ def _terminate_owned_processes(
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=2)
     finally:
-        signal.signal(signal.SIGINT, previous_sigint)
+        if main_thread:
+            signal.signal(signal.SIGINT, previous_sigint)
 
 
 def _owned_session_pids(root_pid, observed_processes, current_pids):
