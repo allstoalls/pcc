@@ -20,7 +20,8 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import (
     _threading_import_bindings,
     _threading_module_name_hints,
 )
-from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.frontends.python import py_parse
+from pcc.frontends.python.py_lift import lift_module, parse_and_lift
 
 
 IMPORTS = "from threading import Event, Condition, Semaphore\nimport threading as threads\n"
@@ -88,7 +89,9 @@ def _module(shape, rows):
         lines.append(f"    def m{index}(self):")
         lines.extend("        " + line for line in body.splitlines())
         previous = owner
-    return parse_and_lift("\n".join(lines) + "\n", "conflicts.py", "unit")
+    # A finished module gives each definition of one name a name of its own;
+    # the analysis must also take the module before that.
+    return lift_module(py_parse.parse("\n".join(lines) + "\n", filename="conflicts.py"), "conflicts.py", "unit")
 
 
 def _observe(monkeypatch, function, module, functions, methods, cache, record,
@@ -281,7 +284,7 @@ EXPECTED_SEEDS = ["f:unit:top", "m:unit:Stable:wait", "m:unit:Other:wait",
 
 
 def test_real_summary_and_full_consumers_keep_conflicts_and_field_parking(monkeypatch):
-    module = parse_and_lift(SOURCE, "conflicts.py", "unit")
+    module = lift_module(py_parse.parse(SOURCE, filename="conflicts.py"), "conflicts.py", "unit")
     context, old, new = _compare(monkeypatch, module)
     assert context[3] == EXPECTED_FIELDS and context[4] == {"gate": "Event"}
     assert new["conflict_sets"] == [{"x", "y"}, {"state"}]

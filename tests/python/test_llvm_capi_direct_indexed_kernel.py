@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from tests.python.guarded_call_ir import hot_dynamic_calls as _hot_dynamic_calls
+from tests.python.guarded_call_ir import hot_dynamic_calls as _hot_dynamic_calls, without_line_stores
 
 from pcc.backend import BackendUnavailable
 from pcc.backend.arm64_asm_driver import assemble_file, assemble_lines
@@ -1389,6 +1389,8 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
     )
     assert counts == {module_name: 0 for module_name in targets}
 
+    for emitted in tmp_path.glob("*.ll"):
+        emitted.write_text(without_line_stores(emitted.read_text(encoding="utf-8")), encoding="utf-8")
     parallel_ir = (
         tmp_path / "pcc_frontends_python_pipeline_frontend_parallel.ll"
     ).read_text(encoding="utf-8")
@@ -1538,9 +1540,8 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         r"\([^\n]*\) \{.*?^}", pipeline_ir, re.M | re.S,
     )
     assert profile is not None
-    assert "@user_json_load_native_adapter" in profile[0]
-    assert re.search(r"call ptr [^\n]*@user_json_load\(ptr ", profile[0])
-    assert re.search(r"%json\.load\.import\.invoke\.[^\n]*@py_obj_call_slots\(", profile[0])
+    # json.load takes **kw, so the call goes through the module's attribute.
+    assert re.search(r"%import\.method\.load\.invoke\.[^\n]*@py_obj_call_vector_borrowed_roots\(", profile[0])
     assert all("strict.nolib.stub:" not in module_ir for module_ir in worker_pco_ir)
     uint64_global = "@.modvar.pcc_backend_native_object._UINT64_MAX"
     assert uint64_global + " = global ptr null" in native_object_ir

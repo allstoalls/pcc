@@ -9,6 +9,12 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
 )
 
 
+def without_line_stores(ir_text: str) -> str:
+    """``ir_text`` without the stores that record the current source line,
+    which can stand between the operands of a call and the call."""
+    return re.sub(r"^  store i64 \d+, ptr %activation\.frame[-\w.$]*\n", "", ir_text, flags=re.M)
+
+
 def _typed_receiver(lines: list[str]) -> str | None:
     """Prove the branch uses the exact tag comparison emitted by the frontend."""
     code = [line.strip() for line in lines if line.strip()]
@@ -73,6 +79,7 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
     attribute. Code reachable only from that subclass edge is the fallback.
     ``reported`` is the pattern of the runtime entries to report.
     """
+    ir_text = without_line_stores(ir_text)
     body = re.search(r"^define [^\n]*@" + re.escape(symbol) + r"\(.*?^}", ir_text, re.M | re.S)
     assert body is not None, symbol
     blocks: dict = {}

@@ -15,14 +15,17 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import (
     _threading_assignment_hints, _threading_import_bindings,
     _threading_module_name_hints,
 )
-from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.frontends.python import py_parse
+from pcc.frontends.python.py_lift import lift_module, parse_and_lift
 
 
 IMPORTS = "from threading import Event, Condition, Semaphore, Lock\nimport threading as threads\n"
 
 
 def _module(source):
-    return parse_and_lift(IMPORTS + source, "fields.py", "unit")
+    # A finished module gives each definition of one name a name of its own;
+    # the analysis must also take the module before that.
+    return lift_module(py_parse.parse(IMPORTS + source, filename="fields.py"), "fields.py", "unit")
 
 
 def _repeat_source(method_count, class_count):

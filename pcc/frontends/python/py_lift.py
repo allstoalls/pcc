@@ -1344,7 +1344,7 @@ class _Lifter:
             self.lift_expr(e.else_expr),
         )
 
-    def _e_Lambda(self, e: pp._Lambda) -> pa.Lambda:
+    def _e_Lambda(self, e: pp._Lambda) -> pa.Expr:
         arg_list = []
         for p in e.params:
             arg_list.append(self._lift_arg(p))

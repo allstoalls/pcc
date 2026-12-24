@@ -20,7 +20,8 @@ def test_module_loop_object_reads_have_a_real_global_root(loop,tmp_path):
     assert '@.modvar.binding.item_initialized' in text
     assert re.search(r'\bcall [^\n]*@pcc_gc_root_copy\([^\n]*',text)
     assert 'item.for.obj.addr' not in text
-    assert '.pcc.for.binding.module' in text
+    # Each step also publishes the item in the module's namespace.
+    assert re.search(r'@py_module_attr_set\(ptr [^\n]*@\.pyattr\.item[, ]', text)
 
 
 @pytest.mark.parametrize('body', (
