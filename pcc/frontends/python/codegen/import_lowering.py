@@ -564,7 +564,6 @@ class ImportLoweringMixin:
             "contextvars",
             "warnings",
             "textwrap",
-            "traceback",
         }
     )
     _IR_RUNTIME_COMPAT_MODULE = "pcc.ir.compat"

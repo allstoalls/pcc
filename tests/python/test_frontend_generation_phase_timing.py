@@ -45,7 +45,7 @@ def _production_generation():
     clock, output, events = _Clock(), io.StringIO(), []
     node_names = (
         "Assign", "AugAssign", "ClassDef", "Delete", "Raise", "DynType",
-        "ExprStmt", "For", "FuncDef", "If", "ImportFrom", "Module", "Name",
+        "ExprStmt", "For", "FuncDef", "Global", "If", "ImportFrom", "Module", "Name", "Pass",
         "Stmt", "StrLit", "Try", "While", "With", "Call", "ListExpr", "TupleExpr",
     )
     kinds = {name: type(name, (), {}) for name in node_names}
@@ -79,7 +79,7 @@ def _production_generation():
     namespace = dict(kinds)
     namespace.update({
         "os": os, "sys": SimpleNamespace(stderr=output), "time": clock,
-        "ir": SimpleNamespace(Module=IRModule),
+        "ir": SimpleNamespace(Module=IRModule, Context=object, Function=type("Function", (), {})),
         "marshal": SimpleNamespace(reset_boxed_i64_constants=operation("reset_constants")),
         "declare_runtime": operation("declare_runtime", {}),
         "hoist_nested_funcdefs": operation("hoist", []),
@@ -92,6 +92,7 @@ def _production_generation():
         "module_bound_builtin_names": lambda module: set(),
         "possibly_unbound_globals": lambda body: (set(), set()),
         "walrus_target_names": lambda statement: set(),
+        "recursion_counted_names": lambda module: None,
         "possibly_unbound_globals": lambda body: ((), ()),
         "_lexical_scope_nodes": lambda body: iter(body),
         "pipeline_memory": SimpleNamespace(worker_gc_detail_enabled=lambda module: False),
@@ -103,9 +104,9 @@ def _production_generation():
 
     class Host(namespace["GenerationLoweringMixin"]):
         def __init__(self, *, skip_main=True, freestanding=False, fail_body=False):
-            function = node("FuncDef", name="work", body=())
+            function = node("FuncDef", name="work", body=(), is_async=False)
             klass = node("ClassDef", name="Example", body=())
-            block_function = node("FuncDef", name="conditional", body=())
+            block_function = node("FuncDef", name="conditional", body=(), is_async=False)
             block_class = node("ClassDef", name="ConditionalClass", body=())
             block = node("If", cond=None, body=(block_function, block_class), else_body=())
             body = () if freestanding else (function, klass, block)
@@ -142,7 +143,7 @@ def _production_generation():
             events.append("program_main")
 
     for name in (
-        "_di_init", "_declare_printf", "_rewrite_traceback_handler_bindings",
+        "_di_init", "_declare_printf",
         "_collect_module_del_targets", "_prescan_function_module_globals",
         "_declare_user_function", "_prescan_nested_imports", "_ensure_module_global_name",
         "_predeclare_native_builtin_module_attr_stores", "_emit_module_teardown",

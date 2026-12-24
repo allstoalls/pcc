@@ -33,8 +33,7 @@ Not supported, with a NotImplementedError before any of the source runs:
 template strings. A frame has no ``f_generator``, the ``gi_frame`` of a
 generator that waits has only its code and first line, and a generator that
 another one delegates to with ``yield from`` has the ``f_back`` of its own
-caller. The ``traceback`` module prints no carets under the lines of the
-source. The flags that ``compile``, ``eval`` and ``exec`` inherit are those of
+caller. The flags that ``compile``, ``eval`` and ``exec`` inherit are those of
 a source that calls them, not of compiled code.
 """
 

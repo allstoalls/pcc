@@ -2127,6 +2127,9 @@ def parse_source(source, filename, mode, flags=0, module=None, version=15):
             error = explain(parser)
         # How the parser found it is not the program's business.
         error.__context__ = None
+        if parser.refusal is None:
+            # traceback looks here for a misspelled keyword.
+            error._metadata = (0, 0, "".join(parser.lines))
         raise error
     if parser.single:
         place = parser.tokens.place()
