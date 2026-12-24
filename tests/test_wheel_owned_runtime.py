@@ -6,6 +6,7 @@ these tests do not qualify a full runtime or an installed native compiler.
 """
 
 from pathlib import Path
+import os
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -50,6 +51,17 @@ def _tiny_runtime(tmp_path, monkeypatch, target):
     # Parent-local mocks exercise the serial build, not worker processes.
     monkeypatch.setenv("PCC_RUNTIME_BUILD_JOBS", "1")
     monkeypatch.setattr(owned, "_compile_runtime_module", frontend)
+    real_admission = owned.require_native_provisioning_allowed
+
+    def admit_only_tiny_fixture():
+        # Admit only this in-process fake frontend, its private source tree,
+        # and the serial route: no worker may launch an actual compiler.
+        if (owned._compile_runtime_module is not frontend
+                or os.environ.get("PCC_RUNTIME_BUILD_JOBS") != "1"
+                or os.environ.get("PCC_RUNTIME_DIR") != str(runtime)):
+            real_admission()
+
+    monkeypatch.setattr(owned, "require_native_provisioning_allowed", admit_only_tiny_fixture)
     for name in ("PCC_RUNTIME_BUILD", "PCC_WITH_THREADS", "PCC_RUNTIME_IR_PASSES",
                  "PCC_REFCOUNT_KIND", "PCC_RUNTIME_DIR", "PCC_RUNTIME_ARCHIVE",
                  "PCC_BUILD_RUNTIME_ARCHIVE"):
@@ -128,6 +140,18 @@ def test_self_wheel_reuses_owned_source_and_rebuilds_changed_configuration(
     verify_runtime_archive_manifest(archive, runtime_root=runtime)
     assert archive.read_bytes() != before_source_change
     assert len(calls) == 5
+
+
+def test_tiny_wheel_fixture_keeps_real_provisioning_guard(tmp_path, monkeypatch):
+    from pcc.driver.native_provisioning import NativeProvisioningError
+
+    real_frontend = owned._compile_runtime_module
+    _module, hook, runtime, compiled, _calls = _tiny_runtime(tmp_path, monkeypatch, TARGETS[0])
+    monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    monkeypatch.setattr(owned, "_compile_runtime_module", real_frontend)
+    with pytest.raises(NativeProvisioningError, match="automatic native test provisioning is disabled"):
+        hook._run_make(runtime, "libpy_runtime_pcc_py.a", "self")
+    assert not compiled and not (runtime / "libpy_runtime_pcc_py.a").exists()
 
 
 def test_wheel_make_requires_an_explicit_labeled_host_oracle(tmp_path, monkeypatch):
