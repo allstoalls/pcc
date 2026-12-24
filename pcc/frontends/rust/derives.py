@@ -184,10 +184,12 @@ def helper_attribute(parser, first):
 
 def helper_attributes(parser, allowed):
     """Field/variant attributes: retained helpers when a procedural derive
-    owns them; otherwise left for the ordinary parser to diagnose."""
+    owns them; any other attribute is a gap."""
     found = []
     while allowed and parser.token.text == '#' and parser.tokens[parser.pos + 1].text == '[':
         parser.take()
         parser.take()
         found.append(helper_attribute(parser, parser.take()))
+    if parser.token.text == '#':
+        raise parser.token.error('attributes on fields and enum variants are not implemented')
     return found

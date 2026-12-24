@@ -40,6 +40,39 @@ _KEYWORDS = set("as async await break const continue crate dyn else enum extern 
 _OPERATORS = ("<<=", ">>=", "->", "=>", "::", "==", "!=", "<=", ">=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "..=", "..")
 
 
+_RANGE_GAP = "range expressions outside a for loop are not implemented"
+_FLOAT_GAP = "floating-point literals are not implemented"
+
+
+def _number(source: str, start: int) -> tuple[int, str]:
+    """The end and kind of the numeric literal at `start`.
+
+    Rust Reference tokens.html#floating-point-literals: a decimal literal is
+    floating-point with a `.` that no `.`, `_` or identifier follows, with an
+    exponent, or with an `f32`/`f64` suffix.
+    """
+    def word(end):
+        while end < len(source) and source[end].isascii() and (source[end].isalnum() or source[end] == "_"):
+            end += 1
+        return end
+
+    end, kind = word(start + 1), "integer"
+    if source.startswith(("0x", "0o", "0b"), start):
+        return end, kind
+    if all(char in "0123456789_" for char in source[start:end]) and source.startswith(".", end):
+        following = source[end + 1:end + 2]
+        if not (following in {".", "_"} or following.isalpha()):
+            end, kind = word(end + 1), "float"
+    # What follows the digits: an exponent, a type suffix or nothing.
+    tail = source[start:end].lstrip("0123456789_.")
+    if (tail in {"e", "E"} and source[end:end + 1] in {"+", "-"}
+            and source[end + 1:end + 2] in set("0123456789_")):
+        return word(end + 1), "float"
+    if tail in {"f32", "f64"} or tail[:1] in {"e", "E"} and tail[1:2] in set("0123456789_"):
+        kind = "float"
+    return end, kind
+
+
 def lex(source: str) -> list[Token]:
     tokens: list[Token] = []
     i, line, col = 0, 1, 1
@@ -130,17 +163,22 @@ def lex(source: str) -> list[Token]:
             advance(end)
             continue
         if char.isascii() and char.isdigit():
-            end = i + 1
-            while end < len(source) and source[end].isascii() and (source[end].isalnum() or source[end] == "_"):
-                end += 1
-            tokens.append(Token(source[i:end], "integer", ln, column))
+            end, kind = _number(source, i)
+            if kind == "float" and tokens and tokens[-1].text == ".":
+                # `pair.1.0` selects two tuple fields.
+                end, kind = i + 1, "integer"
+                while end < len(source) and source[end] in "0123456789_":
+                    end += 1
+            tokens.append(Token(source[i:end], kind, ln, column))
             advance(end)
             continue
         op = next((op for op in _OPERATORS if source.startswith(op, i)), None)
         # `$` is a Rust token (reference/tokens.html#punctuation) used only by
         # macros by example; the parser reports macro syntax as a gap. `@`
-        # separates an identifier pattern from its subpattern.
-        if op is None and char in "{}()[];,:.+-*/%!=<>&|^#?$@":
+        # separates an identifier pattern from its subpattern. `~` has been no
+        # operator since Rust 1.0 but is still a token, for macros and for the
+        # unstable `~const Trait` bound.
+        if op is None and char in "{}()[];,:.+-*/%!=<>&|^#?$@~":
             op = char
         if op is None:
             raise Token(char, "", ln, column).error(f"unsupported Rust token {char!r}")
@@ -880,6 +918,8 @@ class Parser:
                     lifetimes.append(lifetime.text)
                 else:
                     arguments.append(self.type())
+                    if self.token.text == "=":
+                        raise self.token.error("associated item constraints in this generic argument list are not implemented")
                 if len(arguments) + (len(lifetimes) if lifetimes is not None else 0) > 16:
                     raise start.error("generic argument count exceeds implementation limit (16)")
                 if self.generic_close():
@@ -966,6 +1006,8 @@ class Parser:
                 raise self.token.error('higher-ranked trait bounds are not implemented')
             if self.token.text == '(':
                 raise self.token.error('parenthesized trait bounds are not implemented')
+            if self.token.text == '~':
+                raise self.token.error('const trait bounds are not implemented')
             relaxed = self.accept('?')
             path = self.take().text if self.token.text in {'crate', 'self', 'super'} else self.name().text
             while self.accept('::'):
@@ -1076,7 +1118,7 @@ class Parser:
             self.expect("=")
             literal = self.take()
             if literal.kind != "integer":
-                raise literal.error("associated constant requires an integer literal")
+                raise literal.error("associated constant initializers other than an integer literal are not implemented")
         self.expect(";")
         return AssociatedConst(name, ty, literal, documentation)
 
@@ -1663,8 +1705,8 @@ class Parser:
                     if self.accept(":"):
                         while self.token.text != "{":
                             bound = self.token
-                            if bound.kind == "lifetime" or bound.text in {"?", "for"}:
-                                raise bound.error("lifetime, relaxed and higher-ranked supertraits are not implemented")
+                            if bound.kind == "lifetime" or bound.text in {"?", "for", "~"}:
+                                raise bound.error("lifetime, relaxed, higher-ranked and const supertraits are not implemented")
                             name_path = self.type()
                             if not isinstance(name_path, str):
                                 raise bound.error("generic supertraits are not implemented")
@@ -1813,6 +1855,8 @@ class Parser:
                 if self.union_item():
                     raise self.token.error("union items require untagged overlapping field layout and "
                                            "unsafe field reads, which are not implemented")
+                if self.token.text == "type":
+                    raise self.token.error("type alias items are not implemented")
                 unsafe = self.accept("unsafe")
                 abi = "Rust"
                 if self.accept("extern"):
@@ -2275,6 +2319,10 @@ class Parser:
                     kind, binding, value = "pattern_let", pattern.token, (pattern, annotation)
                 else:
                     wildcard = self.token.text == "_"
+                    if (self.token.text in {"Self", "self", "super", "crate"} or self.token.kind == "name"
+                            and self.tokens[self.pos + 1].text in {"::", "(", "{"}):
+                        raise self.token.error("struct, tuple struct and enum variant patterns in let statements "
+                                               "are not implemented")
                     binding = self.take() if wildcard else self.name()
                     if wildcard and mutable:
                         raise binding.error("wildcard let patterns cannot be mutable")
@@ -2282,7 +2330,7 @@ class Parser:
                     kind, value = ("wildcard_let" if wildcard else "let"), (annotation, mutable)
                 self.expect("=")
                 init = self.expression()
-                if kind == "pattern_let" and self.token.text == "else":
+                if self.token.text == "else":
                     raise self.token.error("let-else statements are not implemented")
                 end = self.expect(";")
                 if attributes:
@@ -2458,13 +2506,19 @@ class Parser:
             return self.text_macro(token)
         self.unknown_macro(token)
 
-    def expression(self, minimum: int = 1, allow_struct: bool = True, *, complete_block: bool = False) -> Expr:
+    def expression(self, minimum: int = 1, allow_struct: bool = True, *, complete_block: bool = False,
+                   range_start: bool = False) -> Expr:
+        """One expression; `range_start` lets the caller read a `..` after it."""
         token = self.take()
         text = token.text
         if token.kind in {"doc_inner", "doc_outer"}:
             raise token.error("documentation attributes on statements and nested block expressions are not implemented")
         if token.kind in {"integer", "byte"}:
             expr = integer_expression(token)
+        elif token.kind == "float":
+            raise token.error(_FLOAT_GAP)
+        elif text in {"..", "..="}:
+            raise token.error(_RANGE_GAP)
         elif token.kind == "character":
             expr = Expr("character", token, ord(token.literal_value))
         elif token.kind == "string":
@@ -2543,7 +2597,7 @@ class Parser:
                 destructure = pattern
                 pattern = Pattern("binding", replace(pattern.token, text=FOR_ELEMENT), False)
             self.expect("in")
-            source = self.expression(allow_struct=False)
+            source = self.expression(allow_struct=False, range_start=True)
             if self.token.text in {"..", "..="}:
                 # Rust Reference range expressions: `start..end` / `start..=end`.
                 # Both bounds are evaluated once, start first, before the loop.
@@ -2583,6 +2637,8 @@ class Parser:
             expr = Expr(text, token, children=children)
         elif text in {"-", "!"}:
             expr = Expr("unary", token, text, [self.expression(12, allow_struct=allow_struct)])
+        elif text == "~":
+            raise token.error("`~` cannot be used as a unary operator; `!` is bitwise not")
         elif text in {"&", "*"}:
             mutable = text == "&" and self.accept("mut")
             expr = Expr("borrow" if text == "&" else "deref", token, mutable,
@@ -2696,6 +2752,8 @@ class Parser:
                 raise operator.error("comparison operators cannot be chained")
             right = self.expression(level if level == 1 else level + 1, allow_struct=allow_struct)
             expr = Expr("assign" if level == 1 else "binary", operator, op, [expr, right])
+        if minimum == 1 and not range_start and self.token.text in {"..", "..="}:
+            raise self.token.error(_RANGE_GAP)
         # A bare qualified trait path is an associated constant only after
         # concrete trait/owner/member resolution; semantic checking still
         # rejects stored method values and other unsupported projections.
@@ -2797,6 +2855,8 @@ class Parser:
             if token.text == "-":
                 self.take()
                 literal = self.take()
+                if literal.kind == "float":
+                    raise literal.error(_FLOAT_GAP)
                 if literal.kind != "integer":
                     raise literal.error("negative literal pattern requires an integer")
                 value = Expr("unary", token, "-", [Expr("integer", literal, literal.text)])
@@ -2865,6 +2925,8 @@ class Parser:
                 result.children.append(self.pattern(alternatives=False))
         elif token.text == "ref":
             raise token.error("ref binding patterns are not implemented")
+        elif token.kind == "float":
+            raise token.error(_FLOAT_GAP)
         elif token.kind == "string":
             result = Pattern("string_literal", token, token.literal_value)
         elif token.text in {"&", "&&"}:
@@ -2878,6 +2940,8 @@ class Parser:
                 result = Pattern("reference", token, False, children=[result])
         else:
             raise token.error("range, named-field and rest patterns are not implemented")
+        if self.token.text in {"..", "..="}:
+            raise self.token.error("range, named-field and rest patterns are not implemented")
         if alternatives and self.accept("|"):
             options = [result, self.pattern(alternatives=False)]
             while self.accept("|"):
