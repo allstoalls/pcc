@@ -74,9 +74,9 @@ def _ascii(data):
             "argument should be bytes, buffer or ASCII string, not '" + _type_name(data)[:100] + "'") from None
 
 
-def _reverse_table(alphabet, size, pad):
+def _reverse_table(alphabet, size, pad, function):
     if type(alphabet) is not bytes:
-        raise TypeError("alphabet must be bytes, not " + _type_name(alphabet))
+        raise TypeError(function + "() argument 'alphabet' must be bytes, not " + _type_name(alphabet))
     if len(alphabet) != size:
         raise ValueError("alphabet must have length " + str(size))
     table = _DECODE_TABLES.get(alphabet)
@@ -105,7 +105,7 @@ def _width(wrapcol):
     if wrapcol < 0:
         raise ValueError("Cannot convert negative int")
     if wrapcol > 2 * _sys.maxsize + 1:
-        raise OverflowError("Python int too large to convert to C size_t")
+        raise OverflowError("Python int too large for C size_t")
     return wrapcol
 
 
@@ -194,7 +194,7 @@ def a2b_base64(data, /, *, strict_mode=_NOTHING, padded=True, alphabet=BASE64_AL
     data = _ascii(data)
     strict = ignorechars is not _NOTHING if strict_mode is _NOTHING else bool(strict_mode)
     ignored = _octets(ignorechars) if ignorechars is not _NOTHING and strict else b""
-    table = _reverse_table(alphabet, 64, True)
+    table = _reverse_table(alphabet, 64, True, "a2b_base64")
     pad_ignored = not strict or _PAD in ignored
     size: int = len(data)
     out = bytearray()
@@ -434,7 +434,7 @@ def a2b_base85(data, /, *, alphabet=BASE85_ALPHABET, ignorechars=b"", canonical=
     """
     data = _ascii(data)
     ignored = _octets(ignorechars)
-    table = _reverse_table(alphabet, 85, False)
+    table = _reverse_table(alphabet, 85, False, "a2b_base85")
     out = bytearray()
     held: int = 0
     position: int = 0
@@ -503,7 +503,7 @@ def a2b_base32(data, /, *, padded=True, alphabet=BASE32_ALPHABET, ignorechars=b"
     """
     data = _ascii(data)
     ignored = _octets(ignorechars)
-    table = _reverse_table(alphabet, 32, True)
+    table = _reverse_table(alphabet, 32, True, "a2b_base32")
     pad_ignored = _PAD in ignored
     out = bytearray()
     position: int = 0
@@ -529,7 +529,6 @@ def a2b_base32(data, /, *, padded=True, alphabet=BASE32_ALPHABET, ignorechars=b"
         if pads and not pad_ignored:
             raise Error("Excess data after padding" if position + pads == 8
                         else "Discontinuous padding not allowed")
-        pads = 0
         held = (held << 5) | digit
         bits += 5
         if bits >= 8:
@@ -537,6 +536,8 @@ def a2b_base32(data, /, *, padded=True, alphabet=BASE32_ALPHABET, ignorechars=b"
             out.append(held >> bits)
             held &= (1 << bits) - 1
         position = (position + 1) & 7
+        if position == 0:
+            pads = 0
     if position in (1, 3, 6):
         raise Error("Invalid base32-encoded string: number of data characters ("
                     + str(len(out) // 5 * 8 + position)

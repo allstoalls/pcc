@@ -54,6 +54,7 @@ class Random:
             previous = (1812433253 * (previous ^ (previous >> 30)) + i) & _WORD
             state[i] = previous
             i += 1
+        previous = state[0]
         count: int = len(key)
         i = 1
         j: int = 0

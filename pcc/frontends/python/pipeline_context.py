@@ -518,6 +518,13 @@ def build_closed_world_context(
                         # object under either view; the annotation lets an
                         # importer type ``os.pathsep`` as str.
                         value_ty = annotation
+                    if value_ty is None and (
+                        _closed_world_is_node(annotation, (_FloatType, _BoolType))
+                        or (_closed_world_is_node(annotation, _IntType) and not module_box_int_abi)
+                    ):
+                        # ``inf: float = float("inf")`` keeps an unboxed double:
+                        # the annotation fixes the slot, whatever computes it.
+                        value_ty = annotation
                     if value_ty is None and value is not None:
                         # Computed module-top binding (e.g. ``V = 5 + 3``,
                         # ``V = f() + 8``).  pcc cannot statically type the RHS,
