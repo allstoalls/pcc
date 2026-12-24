@@ -841,6 +841,8 @@ class CppParser:
             else:
                 break
         if requires_typename:
+            from pcc.frontends.cpp.template_id_members import require_named_member
+            require_named_member(self)
             self._unsupported(token, "typename requires an implemented qualified class template member type")
         if dtype is None:
             try:

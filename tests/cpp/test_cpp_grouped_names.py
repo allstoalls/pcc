@@ -111,8 +111,8 @@ def test_grouped_parameters_keep_type_identity_and_parameter_scope():
 @pytest.mark.parametrize(
     "source,code",
     (
-        ("int (&function)();", "cpp.unsupported.references"),
-        ("int (&&function)();", "cpp.unsupported.references"),
+        ("int (&function)();", "cpp.reference-initializer-required"),
+        ("int (&&function)();", "cpp.reference-initializer-required"),
         ("int Scope::function();", "cpp.unsupported.qualified-names"),
         ("int (::function)();", "cpp.unsupported.qualified-names"),
         ("using T=int; int function(int ((T)), T value);", "cpp.not-a-type"),

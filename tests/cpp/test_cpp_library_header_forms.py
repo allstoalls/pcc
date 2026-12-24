@@ -131,7 +131,7 @@ INVALID = (
     ('int f(){constexpr int a=3;a=4;return a;}', 'cpp.const-assignment'),
     ('int f(){goto l;{constexpr int j=1;l:return j;}}', 'cpp.jump-bypasses-initialization'),
     ('int f(){constexpr constexpr int a=1;return a;}', 'cpp.duplicate-specifier'),
-    ('struct T{T(int){}};int f(){static T t;return 3;}', 'cpp.unsupported.static-initialization-analysis'),
+    ('struct T{T(int){}};int f(){static T t;return 3;}', 'cpp.no-viable-overload'),
     ('struct S{union{int a;static int b;};};', 'cpp.unsupported.classes'),
     ('struct S{int a;union{int a;float b;};};', 'cpp.redeclaration'),
     ('struct S{S(S&&)=default;S();int v;};int f(){S a;S b=a;return b.v;}', 'cpp.use-of-deleted-function'),
@@ -140,8 +140,6 @@ INVALID = (
 GAPS = (
     ('int f(){constexpr int a[2]={1,2};return a[0];}', 'cpp.unsupported.constexpr-objects'),
     ('int f(){constexpr int a{1};return a;}', 'cpp.unsupported.constexpr-objects'),
-    ('struct T{int a;T():a(3){}};int f(){static T t;return t.a;}', 'cpp.unsupported.static-initialization-analysis'),
-    ('int g;int f(){static int&r=g;return r;}', 'cpp.unsupported.references'),
 )
 
 

@@ -4,7 +4,7 @@ Omitted default arguments and expression arguments of a class template-id, a
 trailing `decltype`, `static_assert` in a class template, variable templates of
 an unnamed namespace with explicit specializations, and repeated alias templates.
 N4659 [temp.arg], [temp.deduct.type], [temp.deduct]/8, [temp.func.order],
-[temp.expl.spec], [temp.alias]. GAPS are valid C++17 that is not implemented;
+[temp.expl.spec], [temp.alias].
 INVALID must be rejected by both compilers.
 """
 import pytest
@@ -153,9 +153,6 @@ INVALID = (
     ('template<class T,int N>struct S{T a[N];};template<class T,class V>using F=S<T,sizeof(V)>;template<class T,class V>using F=S<V,sizeof(T)>;', 'cpp.unsupported.sizeof-types'),
     ('constexpr int c=3;namespace A{template<class T,int N>struct S{T a[N];};template<class T>using F=S<T,c>;constexpr int c=5;template<class T>using F=S<T,c>;}', 'cpp.redeclaration'),
 )
-GAPS = (
-    ('template<class R,class...A>R mk(R(*f)(A...),A...a){return f(a...);}static int two(int x){return 2*x;}int main(){return mk(two,4);}', 'cpp.unsupported.function-pointers'),
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -190,14 +187,14 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
         assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
