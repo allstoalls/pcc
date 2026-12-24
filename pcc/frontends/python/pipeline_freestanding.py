@@ -207,6 +207,9 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "file_flock": ("flock", "__error"),
         "socket_send": ("send", "__error"),
         "socket_recv": ("recv", "__error"),
+        "socket_sendto": ("sendto", "__error"),
+        "socket_recvfrom": ("recvfrom", "__error"),
+        "write_no_sigpipe": ("write", "__error"),
         "socket_accept": ("accept", "__error"),
         "socket_shutdown": ("shutdown", "__error"),
         "socket_sockname": ("getsockname", "__error"),
@@ -260,6 +263,9 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
             "posix_spawn_file_actions_adddup2",
             "posix_spawn_file_actions_destroy",
             "posix_spawn_file_actions_init",
+            "posix_spawnattr_destroy",
+            "posix_spawnattr_init",
+            "posix_spawnattr_setflags",
         ),
         "dynamic_library_open": ("dlopen",),
         "dynamic_library_open_global": ("dlopen",),
@@ -312,6 +318,8 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         symbol = ("pcc_platform_" if intrinsic in ("getenv", "setenv", "unsetenv") else "pcc_win_") + intrinsic
         if intrinsic == "dynamic_library_open_global":
             symbol = "pcc_win_dynamic_library_open"
+        elif intrinsic == "write_no_sigpipe":
+            symbol = "pcc_win_write"
         boundary_by_intrinsic[intrinsic] = boundary_by_intrinsic.get(intrinsic, ()) + (symbol,)
     from pcc.frontends.python.codegen.kernel_intrinsics import boundary_symbols as kernel_boundary_symbols
     boundary_by_intrinsic.update(kernel_boundary_symbols())

@@ -22,6 +22,8 @@ accept = extern("accept", (c_int64, c_ptr, c_ptr), c_int64)
 shutdown = extern("shutdown", (c_int64, c_int), c_int)
 send = extern("send", (c_int64, c_ptr, c_int, c_int), c_int)
 recv = extern("recv", (c_int64, c_ptr, c_int, c_int), c_int)
+sendto = extern("sendto", (c_int64, c_ptr, c_int, c_int, c_ptr, c_int), c_int)
+recvfrom = extern("recvfrom", (c_int64, c_ptr, c_int, c_int, c_ptr, c_ptr), c_int)
 setsockopt = extern("setsockopt", (c_int64, c_int, c_int, c_ptr, c_int), c_int)
 getsockopt = extern("getsockopt", (c_int64, c_int, c_int, c_ptr, c_ptr), c_int)
 getsockname = extern("getsockname", (c_int64, c_ptr, c_ptr), c_int)
@@ -186,6 +188,37 @@ def socket_recv(fd: i64, buffer: c_ptr, size: i64, flags: i64) -> i64:
     result: i64 = recv(raw(fd), buffer, size, flags)
     if result == -1:
         return failure()
+    return result
+
+
+@c_abi_export("pcc_win_socket_sendto")
+def socket_sendto(fd: i64, buffer: c_ptr, size: i64, flags: i64, address: c_ptr, length: i64) -> i64:
+    if size < 0 or size > 2147483647 or length < 2 or length > 128:
+        return -22
+    copied = stack_alloc(128)
+    index: i64 = 0
+    while index < length:
+        store_i8(copied, index, load_i8(address, index))
+        index = index + 1
+    if load_i8(copied, 0) == 10 and load_i8(copied, 1) == 0:
+        store_i8(copied, 0, 23)
+    result: i64 = sendto(raw(fd), buffer, size, flags & -16385, copied, length)
+    if result == -1:
+        return failure()
+    return result
+
+
+@c_abi_export("pcc_win_socket_recvfrom")
+def socket_recvfrom(fd: i64, buffer: c_ptr, size: i64, flags: i64, address: c_ptr, length: c_ptr) -> i64:
+    if size < 0:
+        return -22
+    if size > 2147483647:
+        size = 2147483647
+    result: i64 = recvfrom(raw(fd), buffer, size, flags, address, length)
+    if result == -1:
+        return failure()
+    if load_i8(address, 0) == 23:
+        store_i8(address, 0, 10)
     return result
 
 
