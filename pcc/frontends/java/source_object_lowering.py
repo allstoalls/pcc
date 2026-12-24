@@ -65,7 +65,8 @@ def borrowed_local(node):
 
 
 class ObjectLowerer(SourceLowerer):
-    def __init__(self, program, project, target):
+    def __init__(self, program, project, target, assertions=False):
+        self.assertions = assertions
         self.program = program
         self.project = project
         self.module = ir.Module(name="java_" + program.name.encode("utf-8").hex())
@@ -1075,6 +1076,15 @@ class ObjectLowerer(SourceLowerer):
             value = self.own(node.children[0])
             self.builder.call(self.library(TRAPS, "uncaught", "(Ljava/lang/Throwable;)V"), [value])
             self.builder.unreachable()
+        elif kind == "assert":
+            if self.assertions:
+                condition, failure = node.children
+                failed = self.function.append_basic_block("assert_failed")
+                done = self.function.append_basic_block("assert_done")
+                self.builder.cbranch(self.expression(condition), done, failed)
+                self.builder.position_at_end(failed)
+                self.statement(failure)
+                self.builder.position_at_end(done)
         elif kind == "constructor_call":
             self.construct(self.this_handle, node.symbol.method, node.children)
             program = self.project.program_of(self.method.owner)

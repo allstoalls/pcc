@@ -83,6 +83,13 @@ class FinalFlow(BlankFinalFlow):
             for child in node.children:
                 incoming = self.expression(child, incoming)
             return None if node.kind == "throw" else incoming
+        if node.kind == "assert":
+            # JLS 16.2.8: V is unassigned after the statement only if it is
+            # unassigned both before it and after a true condition.
+            condition, failure = node.children
+            when_true, when_false = self.condition(condition, incoming)
+            self.statement(failure, when_false)
+            return self.point(incoming, when_true)
         return super().statement(node, incoming)
 
     def check(self, statements):
@@ -1284,6 +1291,14 @@ class ObjectAnalyzer(SourceAnalyzer):
                 self.require_handled(value.dtype, node.token)
             node.completes = False
             return None
+        if kind == "assert":
+            # JLS 16.2.8: nothing is newly assigned after the statement,
+            # because a disabled assertion evaluates neither expression.
+            condition, failure = node.children
+            _, when_false = self.condition(condition, set(assigned))
+            self.statement(failure, when_false)
+            node.completes = True
+            return set(assigned)
         if kind == "enhanced_for":
             return self.enhanced_for(node, set(assigned))
         if kind == "constructor_call":

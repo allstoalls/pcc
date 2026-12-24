@@ -71,8 +71,14 @@ lowering supplies. The library is partial. A member it does not define is report
 as `java.unsupported.implicit-type-metadata` and never bound to a similar one. A
 name that starts with `Pcc` is internal to the library.
 
+An `assert` statement is always checked, and evaluated only when the program is
+compiled with `assertions=True`, the counterpart of `java -ea`. The default is
+that of `java`: no assertion runs. The status holds for the whole program and is
+fixed at compile time. JLS 14.10 also enables an assertion that runs before its
+class has been initialized; pcc applies the chosen status there too.
+
 These valid constructs still have a stable diagnostic instead of code:
-`try`/`synchronized`/`assert`, generic methods, bounded type parameters, unchecked
+`try`/`synchronized`, generic methods, bounded type parameters, unchecked
 casts, inner, local and anonymous classes, enums, method references, class
 literals, `instanceof` patterns, `switch` expressions and `switch` on strings,
 `volatile`, array `clone`, `float` and `double` arrays, run-time conversion of a
@@ -91,6 +97,8 @@ Tests of this domain:
 - `test_source_object_projects.py` does the same for the unchanged production
   sources of Commons Numbers Primes and ZXing Reed-Solomon, called by a small
   driver.
+- `test_source_assert_statements.py` compares `assert` with OpenJDK 26 under
+  `-ea` and `-da`.
 - `test_source_object_library.py` checks and compiles every library body.
 - `static_domain.py` lets the older tests observe the static domain on its own.
 

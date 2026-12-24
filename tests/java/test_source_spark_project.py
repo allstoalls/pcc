@@ -22,7 +22,7 @@ SKETCH = "common/sketch/src/main/java/org/apache/spark/util/sketch/"
 
 # The object domain's parser on each production unit of common/sketch.
 FRONTIER = {
-    "BitArray": ("79:5", "assert-statements"),
+    "BitArray": ("118:28", "object-expressions"),  # instanceof pattern
     "BloomFilter": ("47:10", "member-types"),  # enum Version
     "BloomFilterBase": ("52:28", "object-expressions"),  # item instanceof String str
     "BloomFilterImpl": ("20:16", "on-demand-imports"),  # import java.io.*
@@ -30,7 +30,7 @@ FRONTIER = {
     "CountMinSketch": ("56:10", "member-types"),  # enum Version
     "CountMinSketchImpl": ("20:16", "on-demand-imports"),
     "IncompatibleMergeException": None,
-    "Murmur3_x86_32": ("61:5", "assert-statements"),
+    "Murmur3_x86_32": None,
     "Platform": ("151:5", "runtime-statements"),  # try
     "Utils": ("30:22", "object-expressions"),  # instanceof pattern
 }

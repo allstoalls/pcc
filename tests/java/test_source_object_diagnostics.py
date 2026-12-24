@@ -18,7 +18,6 @@ def program(body="", members="", imports=""):
 GAPS = {
     "try": (program("try{zero();}finally{}"), "runtime-statements", "try statements require shared exception unwinding"),
     "synchronized": (program("synchronized(o){}"), "runtime-statements", "synchronized statements require shared exception"),
-    "assert": (program("assert zero()==0;"), "assert-statements", "assertion status"),
     "generic-method": (program(members="static <T> T id(T t){return t;}"), "generic-declarations", "type-argument inference"),
     "bounded-parameter": (program(members="static class B<T extends Number>{}"), "generic-declarations", "bounded type parameters"),
     "unchecked-cast": (program("Box<String> b=(Box<String>)o;", "static class Box<T>{T t;}"), "generic-declarations", "heap-pollution"),

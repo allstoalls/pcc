@@ -375,6 +375,19 @@ class ObjectParser(SourceParser):
 
     # Expressions ---------------------------------------------------------
 
+    def statement(self, in_block=False):
+        token = self.peek()
+        if token.text != "assert":
+            return super().statement(in_block)
+        self.take()
+        condition = self.expression()
+        detail = [self.expression()] if self.accept(":") else []
+        self.expect(";")
+        # JLS 14.10: a failure throws an AssertionError made from the detail.
+        error = NamedType(tuple(replace(token, text=name) for name in ("java", "lang", "AssertionError")))
+        failure = Node("throw", token, children=[Node("class_new", token, error, detail)])
+        return Node("assert", token, children=[condition, failure])
+
     def array_initializer(self, dtype):
         token = self.expect("{")
         values = []
@@ -491,7 +504,7 @@ class ObjectParser(SourceParser):
             token.error(text + " statements require shared exception unwinding or monitors",
                         code="java.unsupported.runtime-statements")
         if text == "assert":
-            token.error("assert statements require assertion status", code="java.unsupported.assert-statements")
+            token.error("assert is a statement, not an expression")
         if text in DECLARED | {"void"}:
             token.error("class literals and array method references require java.lang.Class",
                         code="java.unsupported.object-expressions")
